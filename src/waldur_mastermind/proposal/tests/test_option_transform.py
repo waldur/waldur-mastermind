@@ -129,3 +129,50 @@ class AwardedResourceTransformTest(AwardedResourcesBase):
         self.assertEqual(
             self.requested_resource.resource.attributes["bucket"], "acme-metrics-prod"
         )
+
+
+RELEASE_PICKER = {
+    "order": ["release_version"],
+    "options": {
+        "release_version": {"type": "release", "label": "Platform version"},
+    },
+}
+
+
+class RequestedResourceReleaseTest(PrepaidFixture, test.APITestCase):
+    """A release option left in place while the offering publishes no
+    releases asks for nothing: a request keeps no release the order placed
+    on award would refuse."""
+
+    def setUp(self):
+        super().setUp()
+        self.offering.options = RELEASE_PICKER
+        self.offering.save()
+        self.url = factories.RequestedResourceFactory.get_list_url(self.proposal)
+        self.client.force_authenticate(self.fixture.proposal_creator)
+
+    def create(self, **attributes):
+        return self.client.post(
+            self.url,
+            {
+                "requested_offering_uuid": self.requested_offering.uuid.hex,
+                "attributes": attributes,
+                "limits": {"cpu_hours": 10},
+            },
+            format="json",
+        )
+
+    def test_release_is_dropped_while_releases_are_off(self):
+        response = self.create(release_version="v1.0.0")
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertNotIn("release_version", response.data["attributes"])
+
+    def test_release_is_kept_while_releases_are_on(self):
+        self.offering.plugin_options = {"releases_enabled": True}
+        self.offering.save()
+
+        response = self.create(release_version="v1.0.0")
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(response.data["attributes"]["release_version"], "v1.0.0")

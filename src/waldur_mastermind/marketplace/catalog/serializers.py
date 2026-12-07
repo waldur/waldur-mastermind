@@ -79,6 +79,7 @@ from waldur_mastermind.common.serializers import (
     MAX_TRANSFORM_AFFIX_LENGTH,
     OPTION_GROUPS,
     PATTERN_FIELD_TYPES,
+    RELEASE_FIELD_TYPE,
     RESOURCE_REFERENCE_DEFAULT_STATES,
     RESOURCE_REFERENCE_FIELD_TYPE,
     RESOURCE_REFERENCE_MAX_COUNT,
@@ -1612,18 +1613,8 @@ class ReleasePluginOptionsSerializer(serializers.Serializer):
     releases_enabled = serializers.BooleanField(
         required=False,
         help_text="If set to True, the offering publishes releases: an order may "
-        "name one, and a resource may move to another under the rules below.",
-    )
-    release_label = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        max_length=100,
-        help_text="What the UI calls a release, such as 'Platform version'. "
-        "'Release' when empty.",
-    )
-    release_required = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, an order must name a release.",
+        "name one through the offering's release option, and a resource may "
+        "move to another under the rules below.",
     )
     release_upgrade_policy = serializers.ChoiceField(
         choices=catalog_releases.UPGRADE_POLICY_CHOICES,
@@ -3213,6 +3204,7 @@ FIELD_TYPES = (
     CIDR_FIELD_TYPE,
     IPSEC_VPN_CONFIG_FIELD_TYPE,
     SECRET_FIELD_TYPE,
+    RELEASE_FIELD_TYPE,
 )
 
 
@@ -3523,6 +3515,13 @@ class K8sDefaultConfigurationSerializer(serializers.Serializer):
     )
 
     # Configuration options
+    kubernetes_version_enabled = serializers.BooleanField(
+        required=False,
+        help_text="Whether customers pick the cluster's Kubernetes version from "
+        "available_kubernetes_versions. Turn it off where something else "
+        "decides the version, such as the release the order names; an order "
+        "then names none. On when omitted.",
+    )
     available_kubernetes_versions = serializers.CharField(
         required=False,
         help_text="Comma-separated list of Kubernetes versions (e.g., 1.32.0,1.33.0,1.34.0)",
@@ -4231,22 +4230,58 @@ class OfferingOptionsSerializer(serializers.Serializer):
         self.for_resource = for_resource
         super().__init__(*args, **kwargs)
 
+    def _validate_release_option(self, options):
+        """The release is picked by one order option of the release type, and
+        that option holds it under its reserved name; no other option takes
+        the name, and a resource option never picks a release."""
+        for name, option in options.items():
+            is_release = option.get("type") == RELEASE_FIELD_TYPE
+            if is_release and self.for_resource:
+                raise serializers.ValidationError(
+                    {
+                        "options": _(
+                            "Option %s: a release is picked when ordering, not "
+                            "as a resource option."
+                        )
+                        % name
+                    }
+                )
+            if is_release and option.get("visible_if"):
+                # A hidden release is stripped from the order, which a
+                # required one then refuses for a field the customer
+                # cannot see.
+                raise serializers.ValidationError(
+                    {
+                        "options": _("Option %s: a release option is always shown.")
+                        % name
+                    }
+                )
+            if is_release and name != catalog_releases.RELEASE_ATTRIBUTE:
+                raise serializers.ValidationError(
+                    {
+                        "options": _(
+                            "Option %(name)s: a release option is named %(key)s."
+                        )
+                        % {"name": name, "key": catalog_releases.RELEASE_ATTRIBUTE}
+                    }
+                )
+            if not is_release and name in catalog_releases.RESERVED_ATTRIBUTES:
+                raise serializers.ValidationError(
+                    {
+                        "options": _(
+                            "%s is reserved for offering releases and names only "
+                            "a release option."
+                        )
+                        % name
+                    }
+                )
+
     def validate(self, attrs):
         # Forms show only the options named in order: every option gets a
         # place, each key once, and keys naming no option go.
         attrs = option_order.normalize_options_order(attrs)
         options = attrs.get("options", {})
-        reserved = sorted(set(options) & set(catalog_releases.RESERVED_ATTRIBUTES))
-        if reserved:
-            raise serializers.ValidationError(
-                {
-                    "options": _(
-                        "%s is reserved for offering releases and cannot name "
-                        "an option."
-                    )
-                    % ", ".join(reserved)
-                }
-            )
+        self._validate_release_option(options)
         self._validate_visible_if(options, attrs.get("order") or [])
         if not self.for_resource:
             for name, option in options.items():

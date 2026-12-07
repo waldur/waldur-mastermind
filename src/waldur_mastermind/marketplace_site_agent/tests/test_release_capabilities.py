@@ -83,10 +83,12 @@ class EnableReleasesTest(test.APITestCase):
     def test_enabled_offering_keeps_its_other_options_editable(self):
         self.offering.plugin_options = dict(RELEASE_OPTIONS)
         self.offering.save()
-        response = self.enable({**RELEASE_OPTIONS, "release_label": "Platform"})
+        response = self.enable({**RELEASE_OPTIONS, "release_upgrade_policy": "patch"})
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.offering.refresh_from_db()
-        self.assertEqual(self.offering.plugin_options["release_label"], "Platform")
+        self.assertEqual(
+            self.offering.plugin_options["release_upgrade_policy"], "patch"
+        )
 
     def test_basic_offering_is_not_checked(self):
         self.offering.type = marketplace_enums.BASIC_OFFERING
