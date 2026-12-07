@@ -1057,91 +1057,20 @@ class BaseResourceViewSet(
         resource = cast(resources_models.Resource, self.get_object())
         serializer = self.get_serializer(data=request.data, instance=resource)
         serializer.is_valid(raise_exception=True)
-        response = self._change_options(request, resource, serializer)
-        # A secret option's value is never part of the options: it is stored
-        # encrypted once the change is accepted. It takes effect now, also when
-        # the change itself waits for an order.
-        option_secrets.store_submitted_secrets(
-            resource, serializer.option_secrets, request.user
+        order = resources_services.update_resource_options(
+            resource=resource,
+            actor=orders_services.OrderActor.from_request(request),
+            options=serializer.validated_data.get("options", {}),
+            submitted=serializer.submitted_options,
+            secrets=serializer.option_secrets,
+            accepting_terms_of_service=self._accepting_terms_of_service(request),
         )
-        return response
-
-    def _change_options(self, request, resource, serializer):
-        # A changed formula input changes the limits calculated from it, and so
-        # the price: it is always ordered, with the new limits on the order,
-        # which needs order creation rights whatever the offering says.
-        # The validated options repeat the release the resource runs, which
-        # only switch_release changes: an order for other options leaves it
-        # out, or it would read as a release change.
-        new_options = catalog_releases.without_release(
-            serializer.validated_data.get("options", {})
+        if order is not None:
+            return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
+        return Response(
+            {"status": _("Resource options are submitted")},
+            status=status.HTTP_200_OK,
         )
-        changed = catalog_limits.changed_derived_inputs(resource, new_options)
-        if changed:
-            orders_permissions.check_order_creation_permission_as_consumer(
-                request, self, resource
-            )
-            limits = resources_limits.validate_limits(
-                resource.limits or {},
-                resource.offering,
-                resource,
-                attributes=catalog_limits.derived_limit_inputs(resource, new_options),
-                fallback=resource.limits,
-            )
-            # A pending update order reserves its unique values, so they are
-            # re-checked under the lock in the transaction that creates it.
-            with transaction.atomic():
-                serializer.lock_and_validate_unique_options()
-                return self.create_resource_order(
-                    request=request,
-                    resource=resource,
-                    plan=resource.plan,
-                    type=OrderTypes.UPDATE,
-                    limits=limits,
-                    attributes={
-                        # A resource ordered before its resource option existed
-                        # has the old value only in its attributes.
-                        "old_options": {
-                            **(resource.options or {}),
-                            **{
-                                name: catalog_limits.derived_limit_inputs(resource).get(
-                                    name
-                                )
-                                for name in changed
-                            },
-                        },
-                        "new_options": new_options,
-                        "old_limits": resource.limits,
-                    },
-                )
-
-        # Check if offering requires order creation for option changes
-        if resource.offering.plugin_options.get(
-            "create_orders_on_resource_option_change"
-        ):
-            # Store old options for comparison
-            old_options = resource.options or {}
-
-            # Create order for option change; as above, it reserves the values.
-            with transaction.atomic():
-                serializer.lock_and_validate_unique_options()
-                return self.create_resource_order(
-                    request=request,
-                    resource=resource,
-                    plan=resource.plan,
-                    type=OrderTypes.UPDATE,
-                    attributes={
-                        "old_options": old_options,
-                        "new_options": new_options,
-                    },
-                )
-        else:
-            # Direct update without order
-            serializer.save()
-            return Response(
-                {"status": _("Resource options are submitted")},
-                status=status.HTTP_200_OK,
-            )
 
     update_options_permissions = [
         resources_permissions.check_tos_consent_permission,
@@ -1903,68 +1832,14 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         for target_resource in target_resources.values():
             self.check_reallocation_target_permissions(request, target_resource)
 
-        resources_utils.validate_reallocation(
-            source_resource,
-            limits_to_reallocate,
-            targets,
-            target_resources,
-            may_lower_increase_only=orders_permissions.may_lower_increase_only_limits(
-                request, source_resource
-            ),
+        source_order, target_orders = resources_services.reallocate_limits(
+            source=source_resource,
+            targets=targets,
+            target_resources=target_resources,
+            limits=limits_to_reallocate,
+            actor=orders_services.OrderActor.from_request(request),
+            accepting_terms_of_service=self._accepting_terms_of_service(request),
         )
-
-        source_new_limits = resources_utils.calculate_new_limits(
-            source_resource.limits, limits_to_reallocate, subtract=True
-        )
-
-        actor = orders_services.OrderActor.from_request(request)
-        # One source order and the target orders: all are placed, or none.
-        with transaction.atomic():
-            # The offering type re-derives the source's limits, so moving a
-            # component a sum adds up lowers the sum too: the increase-only
-            # check runs on what is ordered, beyond the components named above.
-            source_order = orders_services.place_order(
-                project=source_resource.project,
-                offering=source_resource.offering,
-                resource=source_resource,
-                actor=actor,
-                plan=source_resource.plan,
-                type=OrderTypes.UPDATE,
-                limits=source_new_limits,
-                attributes={"old_limits": source_resource.limits},
-                accepting_terms_of_service=bool(
-                    request.data.get("accepting_terms_of_service", False)
-                ),
-            )
-
-            target_orders = []
-            for target_data in targets:
-                # The instance authorized above, so that each order goes where
-                # its permissions were checked.
-                target_resource = target_resources[target_data["resource_uuid"]]
-                self.ensure_resource_operations_allowed(target_resource)
-                target_orders.append(
-                    orders_services.place_order(
-                        project=target_resource.project,
-                        offering=target_resource.offering,
-                        resource=target_resource,
-                        actor=actor,
-                        plan=target_resource.plan,
-                        type=OrderTypes.UPDATE,
-                        limits=resources_utils.calculate_new_limits(
-                            target_resource.limits,
-                            target_data["allocated_limits"],
-                            subtract=False,
-                        ),
-                        attributes={"old_limits": target_resource.limits},
-                        accepting_terms_of_service=bool(
-                            request.data.get("accepting_terms_of_service", False)
-                        ),
-                        # A target only gains what the source gives up.
-                        skip=orders_services.OrderCheckSkip.LIMIT_INCREASE_ONLY,
-                    )
-                )
-
         return Response(
             {
                 "source_order_uuid": source_order.uuid.hex,
