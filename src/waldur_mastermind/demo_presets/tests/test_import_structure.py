@@ -64,12 +64,18 @@ from waldur_mastermind.policy.tests import factories as policy_factories
 from waldur_mastermind.proposal import call_templates
 from waldur_mastermind.proposal.enums import COITypes, ProposalDisclosureLevels
 from waldur_mastermind.proposal.models import (
+    AssignmentBatch,
+    AssignmentItem,
     AwardedResource,
     Call,
     CallAssignmentConfiguration,
     CallCOIConfiguration,
+    CallManagingOrganisation,
+    CallOfferingComponent,
     CallPanel,
     CallProposalRole,
+    CallResourcePool,
+    CallResourceTemplate,
     CallTemplate,
     CallWorkflowStep,
     Proposal,
@@ -77,7 +83,11 @@ from waldur_mastermind.proposal.models import (
     ProposalRoleAssignment,
     ProposalRun,
     ProposalWorkflowStepInstance,
+    RequestedOffering,
+    RequestedResource,
     Review,
+    ReviewerSuggestion,
+    Round,
     RoundStep,
     StepContribution,
     WorkflowCriterion,
@@ -6407,6 +6417,209 @@ class ImportProposalHistoryTest(TestCase):
         self.assertEqual(Feed.objects.filter(event__uuid=self.EVENT).count(), 1)
         # Imported again without --update: skipped, and not warned about again.
         self.assertNotIn("Event scope", self._import(data))
+
+    def test_a_created_time_that_cannot_be_read_is_reported(self):
+        data = self._history()
+        data["proposal_runs"][0]["created"] = "10/01/2025"
+        started = timezone.now()
+
+        output = self._import(data)
+
+        self.assertIn(
+            f"Entry {self.RUN}: created '10/01/2025' is not a date and time", output
+        )
+        self.assertGreaterEqual(ProposalRun.objects.get(uuid=self.RUN).created, started)
+
+    # A call matches these by key, not uuid.
+    KEYED_MODELS = (CallProposalRole, CallWorkflowStep, CallPanel)
+    CREATED_MODELS = (
+        CallManagingOrganisation,
+        Call,
+        CallCOIConfiguration,
+        CallAssignmentConfiguration,
+        RequestedOffering,
+        CallResourceTemplate,
+        CallOfferingComponent,
+        Round,
+        CallResourcePool,
+        RoundStep,
+        Proposal,
+        ProposalRun,
+        ProposalWorkflowStepInstance,
+        ProposalRoleAssignment,
+        RequestedResource,
+        AwardedResource,
+        Review,
+        StepContribution,
+        ProposalChangeRequest,
+    )
+    ASSIGNMENT_MODELS = (AssignmentBatch, AssignmentItem, ReviewerSuggestion)
+    # The export sections of those models.
+    CREATED_SECTIONS = (
+        "call_managing_organisations",
+        "calls",
+        "call_proposal_roles",
+        "call_workflow_steps",
+        "call_coi_configurations",
+        "call_assignment_configurations",
+        "requested_offerings",
+        "call_resource_templates",
+        "call_offering_components",
+        "rounds",
+        "call_resource_pools",
+        "round_steps",
+        "call_panels",
+        "proposals",
+        "proposal_runs",
+        "proposal_workflow_step_instances",
+        "proposal_role_assignments",
+        "requested_resources",
+        "awarded_resources",
+        "reviews",
+        "step_contributions",
+        "proposal_change_requests",
+        "assignment_batches",
+        "assignment_items",
+        "reviewer_suggestions",
+    )
+
+    def _backdate(self, models):
+        """Give each row a created time of its own, long before the import."""
+        start = datetime.datetime(2024, 1, 1, tzinfo=datetime.UTC)
+        pks = [
+            (model, pk)
+            for model in models
+            for pk in model.objects.values_list("pk", flat=True)
+        ]
+        for hours, (model, pk) in enumerate(pks):
+            model.objects.filter(pk=pk).update(
+                created=start + datetime.timedelta(hours=hours)
+            )
+
+    def _created_times(self, models):
+        return {
+            model.__name__: sorted(
+                model.objects.values_list(
+                    "key" if model in self.KEYED_MODELS else "uuid", "created"
+                )
+            )
+            for model in models
+        }
+
+    def _export(self):
+        path = os.path.join(self.temp_dir, "export.json")
+        call_command("export_structure", "-o", path, stdout=StringIO())
+        return path
+
+    def _add_call_rows(self):
+        """A row of each call and proposal model the history leaves out."""
+        requested_offering = proposal_factories.RequestedOfferingFactory(call=self.call)
+        proposal_factories.CallResourceTemplateFactory(
+            call=self.call, requested_offering=requested_offering
+        )
+        rule = CallOfferingComponent.objects.create(
+            requested_offering=requested_offering,
+            component_type="cpu",
+            max_per_proposal=100,
+        )
+        CallResourcePool.objects.create(
+            offering_component=rule, round=self.round, offered_total=1000
+        )
+        CallCOIConfiguration.objects.get_or_create(call=self.call)
+        CallAssignmentConfiguration.objects.get_or_create(call=self.call)
+        CallPanel.objects.create(call=self.call, key="physics", name="Physics")
+        requested = proposal_factories.RequestedResourceFactory(
+            proposal=self.proposal,
+            requested_offering=requested_offering,
+            resource=None,
+        )
+        AwardedResource.objects.create(
+            proposal=self.proposal,
+            requested_offering=requested_offering,
+            requested_resource=requested,
+        )
+        proposal_factories.ReviewFactory(
+            proposal=self.proposal, reviewer=self.rapporteur
+        )
+        StepContribution.objects.create(
+            proposal_step=ProposalWorkflowStepInstance.objects.get(uuid=self.ADMIN),
+            contributor=self.chair,
+        )
+
+    def _add_assignment_rows(self):
+        pool_entry = proposal_factories.CallReviewerPoolFactory(call=self.call)
+        batch = proposal_factories.AssignmentBatchFactory(
+            call=self.call, reviewer_pool_entry=pool_entry
+        )
+        proposal_factories.AssignmentItemFactory(batch=batch, proposal=self.proposal)
+        ReviewerSuggestion.objects.create(
+            call=self.call, reviewer=pool_entry.reviewer, affinity_score=0.8
+        )
+
+    def test_call_and_proposal_rows_keep_their_created_times(self):
+        self._import(self._history())
+        self._add_call_rows()
+        models = self.KEYED_MODELS + self.CREATED_MODELS
+        self._backdate(models)
+        before = self._created_times(models)
+        self.assertTrue(all(before.values()))
+
+        path = self._export()
+        call_command("cleanup_structure", stdout=StringIO())
+        self.assertFalse(Proposal.objects.exists())
+        call_command("import_structure", "-i", path, stdout=StringIO())
+
+        self.assertEqual(self._created_times(models), before)
+
+    def test_reviewer_assignments_keep_their_created_times(self):
+        self._add_assignment_rows()
+        self._backdate(self.ASSIGNMENT_MODELS)
+        before = self._created_times(self.ASSIGNMENT_MODELS)
+        self.assertTrue(all(before.values()))
+
+        path = self._export()
+        # Reviewer profiles and pools are not exported, so a cleanup would
+        # take the reviewers with it: only these rows are dropped.
+        AssignmentBatch.objects.all().delete()
+        ReviewerSuggestion.objects.all().delete()
+        call_command("import_structure", "-i", path, stdout=StringIO())
+
+        self.assertEqual(self._created_times(self.ASSIGNMENT_MODELS), before)
+
+    def test_an_update_import_takes_the_created_times_of_the_file(self):
+        self._import(self._history())
+        self._add_call_rows()
+        self._add_assignment_rows()
+        models = self.KEYED_MODELS + self.CREATED_MODELS + self.ASSIGNMENT_MODELS
+        self._backdate(models)
+        # Each row's time is its own, so the times alone show every row moved.
+        before = {
+            model.__name__: sorted(model.objects.values_list("created", flat=True))
+            for model in models
+        }
+
+        with open(self._export()) as f:
+            data = json.load(f)
+        a_day = datetime.timedelta(days=1)
+        for section in self.CREATED_SECTIONS:
+            for entry in data[section]:
+                entry["created"] = (
+                    datetime.datetime.fromisoformat(entry["created"]) + a_day
+                ).isoformat()
+        # Found by their customer and by their slot rather than by uuid.
+        (organisation,) = data["call_managing_organisations"]
+        organisation["uuid"] = uuid.uuid4().hex
+        (contribution,) = data["step_contributions"]
+        contribution["uuid"] = uuid.uuid4().hex
+        self._import(data, "--update")
+
+        self.assertEqual(
+            {
+                model.__name__: sorted(model.objects.values_list("created", flat=True))
+                for model in models
+            },
+            {name: [time + a_day for time in times] for name, times in before.items()},
+        )
 
 
 class CallPanelsRoundTripTest(TestCase):
