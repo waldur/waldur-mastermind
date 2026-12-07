@@ -5,6 +5,7 @@ from rest_framework import serializers
 
 from waldur_mastermind.common.serializers import get_hidden_options, validate_options
 from waldur_mastermind.marketplace import model_lists
+from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
 from waldur_mastermind.marketplace.resources import option_references
 
@@ -25,13 +26,35 @@ def clean_option_change(order, new_options, lock=True, user=None):
         raise serializers.ValidationError(
             {"new_options": _("Expected an object of option values.")}
         )
+    # The release an order moves to was checked by switch_release, under the
+    # offering's rules: an edit may repeat it, not change it, and it is no
+    # resource option of the offering's to validate. Another option change
+    # may repeat the release the resource runs, as a client sending the whole
+    # option set does, and leaves it out.
+    placed = (order.attributes or {}).get("new_options") or {}
+    current_options = (order.resource.options if order.resource else None) or {}
+    if catalog_releases.is_release_change(order.attributes):
+        new_options = catalog_releases.check_options_keep_release(placed, new_options)
+        # A release change holds only the release.
+        if new_options:
+            raise serializers.ValidationError(
+                {
+                    "new_options": _(
+                        "A release change cannot change other options. Order "
+                        "them separately."
+                    )
+                }
+            )
+        return {catalog_releases.RELEASE_ATTRIBUTE: catalog_releases.release_of(placed)}
+    new_options = catalog_releases.check_options_keep_release(
+        current_options, new_options
+    )
     resource_options = order.offering.resource_options
     if not resource_options or not resource_options.get("options"):
         raise serializers.ValidationError(
             _("Metadata for resource options is not defined.")
         )
     options = resource_options["options"]
-    current_options = (order.resource.options if order.resource else None) or {}
     hidden = get_hidden_options(options, {**current_options, **new_options})
     cleaned = validate_options(
         model_lists.selection_options(order.offering, options),

@@ -19,6 +19,7 @@ from waldur_core.structure import permissions as structure_permissions
 from waldur_mastermind.common.serializers import strip_hidden_options
 from waldur_mastermind.marketplace import model_lists, plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog.options import k8s_egress, network_options
 from waldur_mastermind.marketplace.enums import (
     SUPPORT_OFFERING,
@@ -149,10 +150,19 @@ def copy_order_options_to_resource(order):
     resource with the value it was first ordered with.
     """
     resource = order.resource
-    if not resource or not (order.offering.resource_options or {}).get("options"):
+    if not resource:
         return
-    resource.options = resource_options_from_attributes(
-        order.offering, order.attributes
+    if (order.offering.resource_options or {}).get("options"):
+        options = resource_options_from_attributes(order.offering, order.attributes)
+    elif catalog_releases.release_of(order.attributes) != catalog_releases.release_of(
+        resource.options
+    ):
+        options = catalog_releases.without_release(resource.options)
+    else:
+        return
+    # The release ordered is not one of the offering's options.
+    resource.options = (
+        catalog_releases.with_ordered_release(options, order.attributes) or {}
     )
     resource.save(update_fields=["options"])
 

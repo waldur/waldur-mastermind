@@ -342,6 +342,25 @@ def check_order_creation_permission_as_consumer(request, view, resource):
     check_order_creation_permission(request, view, resource)
 
 
+@access.describes(
+    access.any_of(
+        access.permission(
+            PermissionEnum.UPDATE_RESOURCE_OPTIONS, ["offering.customer"]
+        ),
+        access.permission(PermissionEnum.CREATE_ORDER, ["project"]),
+    ),
+    needs_object=True,
+)
+def check_order_creation_permission_for_release(
+    request, view, resource: resources_models.Resource = None
+):
+    """Order authorization for a release change, which is always an order:
+    the consumer needs order creation rights; the offering's provider does not."""
+    if resource is None:
+        return
+    check_order_creation_permission_as_consumer(request, view, resource)
+
+
 def may_lower_increase_only_limits(
     request, resource: resources_models.Resource, plan=None
 ) -> bool:

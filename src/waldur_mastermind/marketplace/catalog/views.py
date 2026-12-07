@@ -108,6 +108,7 @@ from waldur_mastermind.marketplace.catalog import filters as catalog_filters
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
+from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.handlers import get_plan_scopes
@@ -5202,6 +5203,106 @@ class ProviderOfferingToSManagementViewset(core_views.ActionsViewSet):
             ["offering.customer"],
         )
     ]
+
+
+@extend_schema_view(
+    list=extend_schema(
+        summary="List offering releases",
+        description="Returns the releases of offerings, newest first by SemVer "
+        "precedence. Filter by offering to list one offering's releases.",
+    ),
+    retrieve=extend_schema(summary="Retrieve an offering release"),
+    create=extend_schema(
+        summary="Create an offering release",
+        description="Adds a release to an offering. The version must be SemVer "
+        "2.0.0 and differ in precedence from the offering's other releases.",
+    ),
+    update=extend_schema(
+        summary="Update an offering release",
+        description="Updates a release. Its offering and version cannot change.",
+    ),
+    partial_update=extend_schema(summary="Partially update an offering release"),
+    destroy=extend_schema(
+        summary="Delete an offering release",
+        description="Deletes a release that no live resource runs and no "
+        "unfinished order asks for; deprecate it otherwise.",
+    ),
+)
+class OfferingReleaseViewSet(core_views.ActionsViewSet):
+    """The releases an offering publishes (see catalog.releases)."""
+
+    queryset = catalog_models.OfferingRelease.objects.select_related(
+        "offering"
+    ).order_by("pk")
+    serializer_class = catalog_serializers.OfferingReleaseSerializer
+    lookup_field = "uuid"
+    filter_backends = (DjangoFilterBackend,)
+    filterset_class = catalog_filters.OfferingReleaseFilter
+
+    @access.shows(
+        "Releases of the offerings the caller may order, of the offerings of "
+        "the resources they see, of the offerings they act on as provider, "
+        "and of the offerings of organizations where they hold a role. Staff "
+        "and support see all."
+    )
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        user = self.request.user
+        if user.is_staff or user.is_support:
+            return queryset
+        orderable = (
+            catalog_models.Offering.objects.all()
+            .filter_by_ordering_availability_for_user(user)
+            .values("pk")
+        )
+        return queryset.filter(
+            Q(offering__in=orderable)
+            | Q(offering__in=offering_resources.get().offering_ids_visible_to(user))
+            | Q(offering__in=get_connected_offerings(user))
+            | Q(offering__customer__in=get_connected_customers(user))
+        )
+
+    def list(self, request, *args, **kwargs):
+        # SemVer precedence is not a database order: an offering has few
+        # releases, so they are sorted here.
+        releases = catalog_releases.ordered(self.filter_queryset(self.get_queryset()))
+        page = self.paginate_queryset(releases)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
+
+    @access.describes(
+        access.custom(
+            f"Staff, or who holds {PermissionEnum.UPDATE_OFFERING.value} on the "
+            "offering named in the request or on its organization."
+        )
+    )
+    def check_create_permissions(request, view, obj=None):
+        # Only the offering is resolved before the check: the rest of the
+        # validation would tell anyone which releases another provider's
+        # offering has.
+        if not isinstance(request.data, dict):
+            raise ValidationError(_("Expected an object."))
+        field = view.get_serializer().fields["offering"]
+        try:
+            offering = field.to_internal_value(request.data.get("offering"))
+        except ValidationError as e:
+            raise ValidationError({"offering": e.detail})
+        if has_permission(
+            request, PermissionEnum.UPDATE_OFFERING, offering
+        ) or has_permission(request, PermissionEnum.UPDATE_OFFERING, offering.customer):
+            return
+        raise PermissionDenied()
+
+    create_permissions = [check_create_permissions]
+    update_permissions = partial_update_permissions = destroy_permissions = [
+        permission_factory(
+            PermissionEnum.UPDATE_OFFERING,
+            ["offering", "offering.customer"],
+        )
+    ]
+
+    def perform_destroy(self, instance):
+        catalog_releases.delete_release(instance)
 
 
 @extend_schema_view(

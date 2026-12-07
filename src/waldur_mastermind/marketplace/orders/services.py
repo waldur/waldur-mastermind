@@ -47,6 +47,7 @@ from waldur_core.logging.enums import EventType
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import hooks, plugins, signals
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
@@ -208,6 +209,9 @@ def place_order(
                 (offering.resource_options or {}).get("options"),
             )
             orders_utils.validate_unique_order_values(offering, attributes)
+            catalog_releases.lock_release(
+                offering, catalog_releases.release_of(attributes)
+            )
             resource = build_new_resource(
                 project=project,
                 offering=offering,
@@ -392,7 +396,10 @@ def build_new_resource(
         attributes=attributes,
         name=name if name is not None else attributes.get("name") or "",
         slug=slug or "",
-        options=orders_utils.resource_options_from_attributes(offering, attributes),
+        options=catalog_releases.with_ordered_release(
+            orders_utils.resource_options_from_attributes(offering, attributes),
+            attributes,
+        ),
     )
     if end_date is EndDate.FROM_ATTRIBUTES:
         end_date = resources_utils.validate_end_date(
@@ -436,7 +443,11 @@ def check_new_order(
         skip=skip,
         skip_cls=OrderCheckSkip,
     )
-    return CheckedNewOrder(attributes=cleaned_attrs, spending_limits=cleaned_limits)
+    # A caller that settled the order form elsewhere may leave the release out.
+    release_version = catalog_releases.release_of(cleaned_attrs)
+    if release_version or not skip & OrderCheckSkip.ORDER_FORM:
+        cleaned_attrs = catalog_releases.with_new_order_release(offering, cleaned_attrs)
+    return CheckedNewOrder(cleaned_attrs, cleaned_limits)
 
 
 def offering_requires_start_date(offering: catalog_models.Offering) -> bool:
@@ -507,6 +518,9 @@ def update_pending_order(
                 (order.offering.resource_options or {}).get("options"),
             )
             order_checks.check_pending_unique_options(order, changes["attributes"])
+            if order.type == OrderTypes.CREATE:
+                version = catalog_releases.release_of(changes["attributes"])
+                catalog_releases.lock_release(order.offering, version)
             new_options = changes["attributes"].get("new_options")
             if (
                 order.type == OrderTypes.UPDATE
@@ -1188,9 +1202,12 @@ def _complete_create_or_restore_order(
     output: str | None,
 ) -> orders_models.Order | None:
     _mark_order_done(order, output)
+    update_fields: list[str] = []
     if resource.state != ResourceStates.OK:
         resource.set_state_ok()
-        resource.save(update_fields=["state"])
+        update_fields.append("state")
+    if update_fields:
+        resource.save(update_fields=update_fields)
 
     signals.resource_creation_succeeded.send(
         sender=resources_models.Resource, instance=resource

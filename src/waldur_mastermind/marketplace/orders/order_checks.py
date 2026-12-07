@@ -42,6 +42,7 @@ from waldur_mastermind.common.serializers import (
 from waldur_mastermind.marketplace import billing_mode, model_lists, plugins
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog.options import (
     derived_limits,
     k8s_sites,
@@ -591,6 +592,10 @@ def clean_pending_order_edit(
             changes["attributes"], secrets = _clean_edited_attributes(
                 order, actor, options, changes["attributes"]
             )
+        if order.type == OrderTypes.CREATE:
+            changes["attributes"] = catalog_releases.with_edited_order_release(
+                order.offering, order.attributes, changes["attributes"]
+            )
         changes["attributes"] = network_options.strip_secrets(
             order.offering, changes["attributes"]
         )
@@ -837,6 +842,15 @@ def clean_submitted_provider_attributes(
                 provider=order.offering.customer,
                 stored=order.attributes,
             )
+        cleared = catalog_releases.RELEASE_ATTRIBUTE in attributes
+        attributes = catalog_releases.with_edited_order_release(
+            order.offering, order.attributes, attributes
+        )
+        release = catalog_releases.release_of(attributes)
+        # Merged into the order's attributes: a cleared release must stay.
+        if cleared and not release:
+            attributes[catalog_releases.RELEASE_ATTRIBUTE] = ""
+        catalog_releases.lock_release(order.offering, release)
         _validate_unique_provider_create_values(order, attributes)
     return network_options.strip_secrets(order.offering, attributes)
 

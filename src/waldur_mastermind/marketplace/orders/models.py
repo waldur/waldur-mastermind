@@ -23,6 +23,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.marketplace import signals
+from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog.models import (
     Plan,
 )
@@ -332,6 +333,13 @@ class Order(
             self.type == OrderTypes.UPDATE
             and "old_limits" in attributes
             and attributes.get("action") != "renew"
+        )
+
+    @property
+    def is_release_change(self) -> bool:
+        """An update order that moves the resource to another release."""
+        return self.type == OrderTypes.UPDATE and catalog_releases.is_release_change(
+            self.attributes
         )
 
     @property

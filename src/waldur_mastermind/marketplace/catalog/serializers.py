@@ -130,6 +130,7 @@ from waldur_mastermind.marketplace.catalog import permissions as catalog_permiss
 from waldur_mastermind.marketplace.catalog import (
     provider_accounts as provider_accounts_policy,
 )
+from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.fields import PublicPlanField
 from waldur_mastermind.marketplace.catalog.options import (
@@ -204,6 +205,22 @@ def validate_auto_approve_for_roles_is_staff_only(request, instance, plugin_opti
     if old_value != plugin_options["auto_approve_for_roles"]:
         raise rf_exceptions.ValidationError(
             {"plugin_options": _("Only staff can change the auto-approval roles.")}
+        )
+
+
+def validate_release_options(instance, plugin_options, offering_type=None):
+    """Releases can be turned on only where the offering's integration carries
+    a release change out (``PluginSpec.release_refusal``). An offering that has
+    them on already is not checked again, so its other options stay editable."""
+    if not plugin_options or not plugin_options.get("releases_enabled"):
+        return
+    if instance is not None and (instance.plugin_options or {}).get("releases_enabled"):
+        return
+    offering = instance or catalog_models.Offering(type=offering_type or "")
+    reason = plugins.manager.get_release_refusal(offering)
+    if reason:
+        raise rf_exceptions.ValidationError(
+            {"plugin_options": {"releases_enabled": [reason]}}
         )
 
 
@@ -1588,7 +1605,47 @@ class OfferingAccountSettingsSerializer(serializers.Serializer):
     login_shell = AccountSettingSerializer()
 
 
+class ReleasePluginOptionsSerializer(serializers.Serializer):
+    """Whether an offering publishes releases, and the rules for changing them
+    (see catalog.releases)."""
+
+    releases_enabled = serializers.BooleanField(
+        required=False,
+        help_text="If set to True, the offering publishes releases: an order may "
+        "name one, and a resource may move to another under the rules below.",
+    )
+    release_label = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=100,
+        help_text="What the UI calls a release, such as 'Platform version'. "
+        "'Release' when empty.",
+    )
+    release_required = serializers.BooleanField(
+        required=False,
+        help_text="If set to True, an order must name a release.",
+    )
+    release_upgrade_policy = serializers.ChoiceField(
+        choices=catalog_releases.UPGRADE_POLICY_CHOICES,
+        required=False,
+        help_text="Which releases a resource may move to: none; patch, within "
+        "its major.minor; minor, within its major version; or any. Any when "
+        "omitted.",
+    )
+    release_allow_downgrade = serializers.BooleanField(
+        required=False,
+        help_text="If set to True, a resource may also move to an earlier release.",
+    )
+    release_minimum_stability = serializers.ChoiceField(
+        choices=catalog_releases.STABILITY_CHOICES,
+        required=False,
+        help_text="The least stable release that may be ordered or moved to: "
+        "stable, rc, beta or alpha. Stable when omitted.",
+    )
+
+
 class MergedPluginOptionsSerializer(
+    ReleasePluginOptionsSerializer,
     AccountOptionsSerializer,
     LifecyclePluginOptionsSerializer,
     OpenStackPluginOptionsSerializer,
@@ -4179,6 +4236,17 @@ class OfferingOptionsSerializer(serializers.Serializer):
         # place, each key once, and keys naming no option go.
         attrs = option_order.normalize_options_order(attrs)
         options = attrs.get("options", {})
+        reserved = sorted(set(options) & set(catalog_releases.RESERVED_ATTRIBUTES))
+        if reserved:
+            raise serializers.ValidationError(
+                {
+                    "options": _(
+                        "%s is reserved for offering releases and cannot name "
+                        "an option."
+                    )
+                    % ", ".join(reserved)
+                }
+            )
         self._validate_visible_if(options, attrs.get("order") or [])
         if not self.for_resource:
             for name, option in options.items():
@@ -5975,6 +6043,11 @@ class OfferingCreateSerializer(ProviderOfferingDetailsSerializer):
         )
         validate_uses_robot_accounts(self.instance, attrs.get("plugin_options", {}))
         validate_api_key_options(self.instance, attrs.get("plugin_options", {}))
+        validate_release_options(
+            self.instance,
+            attrs.get("plugin_options", {}),
+            attrs.get("type", getattr(self.instance, "type", None)),
+        )
         if "agent_configuration" in attrs:
             policy = agent_configuration_policy.get()
             policy.validate(
@@ -6576,6 +6649,7 @@ class OfferingIntegrationUpdateSerializer(serializers.ModelSerializer):
         )
         validate_uses_robot_accounts(self.instance, attrs.get("plugin_options", {}))
         validate_api_key_options(self.instance, attrs.get("plugin_options", {}))
+        validate_release_options(self.instance, attrs.get("plugin_options", {}))
         if "agent_configuration" in attrs:
             agent_configuration_policy.get().validate(
                 self.instance.type,
@@ -8707,3 +8781,90 @@ class SwitchBillingModeSerializer(serializers.Serializer):
         choices=SwitchBillingModes.CHOICES,
         help_text="Switch all builtin components to monthly (LIMIT), prepaid (ONE_TIME + is_prepaid), or usage-based billing.",
     )
+
+
+class OfferingReleaseSerializer(
+    core_serializers.AugmentedSerializerMixin,
+    serializers.HyperlinkedModelSerializer,
+):
+    """A release of an offering (see catalog.releases)."""
+
+    offering = serializers.HyperlinkedRelatedField(
+        queryset=catalog_models.Offering.objects.all(),
+        view_name="marketplace-provider-offering-detail",
+        lookup_field="uuid",
+    )
+    offering_uuid = serializers.UUIDField(read_only=True, source="offering.uuid")
+    stability = serializers.SerializerMethodField()
+
+    class Meta:
+        model = catalog_models.OfferingRelease
+        fields = (
+            "url",
+            "uuid",
+            "offering",
+            "offering_uuid",
+            "version",
+            "status",
+            "released_at",
+            "changelog",
+            "min_upgrade_from",
+            "stability",
+            "created",
+            "modified",
+        )
+        read_only_fields = ("uuid", "created", "modified")
+        protected_fields = ("offering", "version")
+        extra_kwargs = {
+            "url": {
+                "lookup_field": "uuid",
+                "view_name": "marketplace-offering-release-detail",
+            },
+        }
+
+    @extend_schema_field(
+        serializers.ChoiceField(choices=catalog_releases.STABILITY_CHOICES)
+    )
+    def get_stability(self, release) -> str:
+        """stable, rc, beta or alpha, from the version's pre-release."""
+        try:
+            return catalog_releases.parse(release.version).stability
+        except ValueError:
+            return catalog_releases.STABILITY_ALPHA
+
+    def validate_version(self, value):
+        catalog_releases.validate_version(value)
+        return value
+
+    def validate_min_upgrade_from(self, value):
+        if value:
+            catalog_releases.validate_version(value)
+        return value
+
+    def validate(self, attrs):
+        offering = attrs.get("offering") or self.instance.offering
+        version = attrs.get("version") or self.instance.version
+        key = catalog_releases.parse(version).key
+        others = catalog_models.OfferingRelease.objects.filter(offering=offering)
+        if self.instance is not None:
+            others = others.exclude(pk=self.instance.pk)
+        duplicate = catalog_releases.find_same_precedence(others, version)
+        if duplicate is not None:
+            raise serializers.ValidationError(
+                {
+                    "version": _("The offering already has release %s.")
+                    % duplicate.version
+                }
+            )
+        minimum = attrs.get(
+            "min_upgrade_from", self.instance.min_upgrade_from if self.instance else ""
+        )
+        if minimum and catalog_releases.parse(minimum).key >= key:
+            raise serializers.ValidationError(
+                {
+                    "min_upgrade_from": _(
+                        "Enter a version earlier than the release itself."
+                    )
+                }
+            )
+        return attrs

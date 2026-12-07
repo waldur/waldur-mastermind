@@ -549,6 +549,9 @@ class OrderDetailsSerializer(BaseOrderSerializer):
             return "renew"
         if "old_limits" in order.attributes:
             return "update_limits"
+        # A release change is an option change that holds only the release.
+        if order.is_release_change:
+            return "release_change"
         if "new_options" in order.attributes:
             return "update_options"
         return "plan_switch"

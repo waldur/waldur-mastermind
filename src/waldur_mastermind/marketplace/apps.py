@@ -559,6 +559,8 @@ class MarketplaceConfig(AppConfig):
                 can_update_limits=True,
                 can_terminate_order=True,
                 supports_order_retry=True,
+                # The provider carries a release change out and reports it done.
+                supports_releases=True,
             )
         )
 

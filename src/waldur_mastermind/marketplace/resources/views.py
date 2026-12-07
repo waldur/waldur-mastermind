@@ -80,6 +80,7 @@ from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
+from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.permissions import OFFERING_SEEN_ACCESS
@@ -119,6 +120,7 @@ from waldur_mastermind.marketplace.resources import permissions as resources_per
 from waldur_mastermind.marketplace.resources import (
     provider_consumer_serializers as resources_provider_consumer_serializers,
 )
+from waldur_mastermind.marketplace.resources import releases as resources_releases
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
@@ -267,6 +269,7 @@ class BaseResourceViewSet(
         "offering_for_subresources",
         "order_period_usage",
         "plan_periods",
+        "release_targets",
         "team",
     )
 
@@ -1118,7 +1121,12 @@ class BaseResourceViewSet(
         # A changed formula input changes the limits calculated from it, and so
         # the price: it is always ordered, with the new limits on the order,
         # which needs order creation rights whatever the offering says.
-        new_options = serializer.validated_data.get("options", {})
+        # The validated options repeat the release the resource runs, which
+        # only switch_release changes: an order for other options leaves it
+        # out, or it would read as a release change.
+        new_options = catalog_releases.without_release(
+            serializer.validated_data.get("options", {})
+        )
         changed = catalog_limits.changed_derived_inputs(resource, new_options)
         if changed:
             orders_permissions.check_order_creation_permission_as_consumer(
@@ -1164,7 +1172,6 @@ class BaseResourceViewSet(
         ):
             # Store old options for comparison
             old_options = resource.options or {}
-            new_options = serializer.validated_data.get("options", {})
 
             # Create order for option change; as above, it reserves the values.
             with transaction.atomic():
@@ -1715,6 +1722,101 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     switch_plan_serializer_class = resources_serializers.ResourceSwitchPlanSerializer
 
     @extend_schema(
+        summary="List the releases a resource may move to",
+        description="Returns the release the resource runs, the offering's "
+        "release settings, and the releases the offering's rules let it move "
+        "to, newest first. Each target lists the releases the move brings in, "
+        "with their changelogs.",
+        responses=resources_serializers.ResourceReleaseTargetsSerializer,
+    )
+    @action(detail=True, methods=["get"])
+    def release_targets(self, request, uuid=None):
+        resource = cast(resources_models.Resource, self.get_object())
+        offering = resource.offering
+        settings = catalog_releases.ReleaseSettings.of(offering)
+        releases = list(offering.releases.all()) if settings.enabled else []
+        current = resources_releases.current_release(resource)
+        pending_order = resources_releases.unfinished_change(resource).first()
+        pending = catalog_releases.release_of(
+            (pending_order.attributes or {}).get("new_options")
+            if pending_order
+            else None
+        )
+        # Nothing is offered while the resource cannot move at all, so that
+        # the reason, not an empty list, is what a client shows.
+        change_refusal = resources_releases.change_refusal(resource)
+        targets = (
+            []
+            if change_refusal
+            else [
+                release
+                for release in catalog_releases.ordered(releases)
+                if catalog_releases.refusal(settings, current, release) is None
+            ]
+        )
+        if not change_refusal and not targets:
+            change_refusal = str(
+                _("No release can replace the current one under this offering's rules.")
+            )
+        context = {
+            **self.get_serializer_context(),
+            "current": current,
+            "releases": releases,
+        }
+        data = {
+            "current_version": current,
+            "current": catalog_releases.find(releases, current) if current else None,
+            "pending_version": pending or "",
+            "settings": {
+                "enabled": settings.enabled,
+                "label": settings.label,
+                "upgrade_policy": settings.upgrade_policy,
+            },
+            "targets": targets,
+            "change_refusal": change_refusal or "",
+        }
+        return Response(
+            resources_serializers.ResourceReleaseTargetsSerializer(
+                data, context=context
+            ).data
+        )
+
+    @extend_schema(
+        summary="Move a resource to another release",
+        description="Creates an update order that moves the resource to another "
+        "release of its offering, within the offering's rules (see "
+        "release_targets). The order is an option change that holds only the "
+        "release_version option; the resource records the new release when it "
+        "is done. It costs nothing and changes neither plan nor limits. "
+        "update_options cannot change the release.",
+        request=resources_serializers.ResourceSwitchReleaseSerializer,
+        responses=orders_serializers.OrderUUIDSerializer,
+    )
+    @action(detail=True, methods=["post"])
+    def switch_release(self, request, uuid=None):
+        resource = cast(resources_models.Resource, self.get_object())
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        comment = serializer.validated_data.get("request_comment") or None
+        return resources_releases.change_release(
+            resource,
+            serializer.validated_data["release_version"],
+            lambda locked, release: self.create_resource_order(
+                request=request,
+                resource=locked,
+                type=OrderTypes.UPDATE,
+                attributes=catalog_releases.release_change_attributes(
+                    resources_releases.current_release(locked), release.version
+                ),
+                request_comment=comment,
+            ),
+        )
+
+    switch_release_serializer_class = (
+        resources_serializers.ResourceSwitchReleaseSerializer
+    )
+
+    @extend_schema(
         summary="Update resource limits",
         description="Creates a marketplace order to update the limits (e.g., CPU, RAM) for a resource. This action is asynchronous and may require approval.",
         request=resources_serializers.ResourceUpdateLimitsSerializer,
@@ -1981,6 +2083,20 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     ]
 
     switch_plan_validators = [
+        core_validators.StateValidator(resources_models.Resource.States.OK),
+    ]
+
+    # Moving to another release is a change of what the resource runs, asked
+    # for as an options change is: by who may change its options.
+    switch_release_permissions = [
+        resources_permissions.check_tos_consent_permission,
+        permission_factory(
+            PermissionEnum.UPDATE_RESOURCE_OPTIONS,
+            ["project", "project.customer", "offering.customer"],
+        ),
+        orders_permissions.check_order_creation_permission_for_release,
+    ]
+    switch_release_validators = [
         core_validators.StateValidator(resources_models.Resource.States.OK),
     ]
 

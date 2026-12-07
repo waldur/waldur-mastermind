@@ -66,6 +66,7 @@ class MarketplaceSlurmConfig(AppConfig):
         from waldur_mastermind.marketplace.plugins import PluginSpec, manager
         from waldur_mastermind.marketplace.resources import models as resources_models
         from waldur_mastermind.marketplace_site_agent import (
+            capabilities,
             executors,
             handlers,
             models,
@@ -91,6 +92,8 @@ class MarketplaceSlurmConfig(AppConfig):
                 # hold a fraction. The advisory says what is known about the
                 # individual offering instead of capping the whole type.
                 limit_precision_advisory=utils.get_limit_precision_advisory,
+                supports_releases=True,
+                release_refusal=capabilities.get_release_refusal,
             )
         )
 

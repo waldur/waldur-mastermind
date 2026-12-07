@@ -27,11 +27,14 @@ from waldur_mastermind.marketplace.enums import (
     AccountScopes,
     AccountSettingSources,
     BillingModes,
+    OfferingReleaseStatuses,
     OfferingStates,
     OfferingUserStates,
     OrderFlowChoices,
     OrderStates,
     OrderTypes,
+    ReleaseStabilities,
+    ReleaseUpgradePolicies,
     RenewalLimitDecreasePolicies,
     RenewalTerms,
     ResourceApiKeyActions,
@@ -128,6 +131,11 @@ SPECTACULAR_SETTINGS = {
         "OrderFlowStepKeyEnum": list(OrderFlowChoices.STEPS),
         "OrderFlowActorEnum": list(OrderFlowChoices.ACTORS),
         "OrderFlowTerminalKeyEnum": list(OrderFlowChoices.TERMINALS),
+        # Offering releases: on the release, the offering's plugin options
+        # and a resource's release targets.
+        "OfferingReleaseStatusEnum": OfferingReleaseStatuses.CHOICES,
+        "ReleaseUpgradePolicyEnum": ReleaseUpgradePolicies.CHOICES,
+        "ReleaseStabilityEnum": ReleaseStabilities.CHOICES,
         # A bucket's versioning, on the bucket row and in its details.
         "S3VersioningStatusEnum": S3VersioningStatuses.CHOICES,
         # On the offering's plugin options and in the browser's capabilities.
