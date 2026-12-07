@@ -23,7 +23,7 @@ from rest_framework import serializers
 from waldur_core.core.models import User
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.utils import get_users
-from waldur_mastermind.proposal import models
+from waldur_mastermind.proposal import models, science_fields
 from waldur_mastermind.proposal.enums import (
     ProposalRoleEligibility,
     ProposalStates,
@@ -126,13 +126,14 @@ def panel_for(call, sub_domain):
 
 
 def route(proposal):
-    """Send ``proposal`` to the panel covering its science sub-domain, unless
-    it already has one. Called when its evaluation starts, under the
-    proposal's row lock. Returns the panel it was sent to now, or None when
+    """Send ``proposal`` to the panel covering the sub-domain of its primary
+    science field, unless it already has one. Called when its evaluation
+    starts, under the proposal's row lock, so the fields read are those the
+    applicant last saved. Returns the panel it was sent to now, or None when
     it already had one or none covers it."""
     if proposal.panel_id is not None:
         return None
-    panel = panel_for(proposal.round.call, proposal.science_sub_domain)
+    panel = panel_for(proposal.round.call, science_fields.primary_sub_domain(proposal))
     if panel is None:
         return None
     proposal.panel = panel

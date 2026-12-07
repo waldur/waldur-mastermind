@@ -143,9 +143,18 @@ nothing of it.
 
 Each call has a field configuration (`CallProposalFieldConfig`, exposed as
 `proposal_field_config` on the call) that marks the project summary,
-description, science sub-domain and supporting documentation as required,
+description, science fields and supporting documentation as required,
 optional or hidden. Submission, and resubmission of changes that unlock a
 field, refuse a proposal whose required fields are empty.
+
+- **Science fields.** A proposal names up to 20 research fields
+  (`science_fields`), each a science sub-domain with a share in whole percent,
+  in the applicant's order. A draft may be saved with shares totalling less
+  than 100, never more; submission refuses fields that do not total exactly
+  100, whether the field is required or optional. The field with the largest
+  share, the first listed on a tie, is the primary one (`is_primary`): its
+  sub-domain routes the proposal to a panel. Proposals are filtered by any of
+  their fields with `science_domain_uuid` and `science_sub_domain_uuid`.
 
 - **Minimum number of supporting documents.** While supporting documentation
   is required, `minimum_supporting_documents` (1 by default, never below 1)
@@ -240,8 +249,10 @@ reviewers.
   and clears them as chair.
 - Within a call no science domain, and no sub-domain, is mapped to two panels.
 - When a proposal's evaluation starts (on submission or at the cut-off) it
-  goes to the panel mapping its sub-domain, else the panel mapping that
-  sub-domain's domain, else to none. The routing is logged as
+  goes to the panel mapping the sub-domain of its primary science field (the
+  largest share, the first listed on a tie), else the panel mapping that
+  sub-domain's domain, else to none. The fields read are those last saved, so
+  an applicant's edits before submission decide the panel. The routing is logged as
   `proposal_panel_changed`.
 - `POST /api/proposal-proposals/{uuid}/set_panel/` moves a submitted proposal.
   Allowed to those who manage the call and to the completer of the
@@ -1015,7 +1026,8 @@ unfiltered file is worse than an error.
 
 The proposal export carries the proposal's identity, its created and submitted
 dates, its applicant and organisation, its state and current workflow step, the
-science sub-domain and the requested duration, **one column per requested
+primary science sub-domain, every science field with its share, and the
+requested duration, **one column per requested
 offering component** with the amount asked for, and the review counts, average
 score and individual scores. Rejected reviews — declined, expired or dropped
 for a conflict of interest — are left out of the counts, so "assigned" minus

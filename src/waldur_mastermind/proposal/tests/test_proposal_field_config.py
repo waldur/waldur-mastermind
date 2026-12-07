@@ -26,7 +26,7 @@ class SeedingTest(test.APITestCase):
             {
                 "project_summary": ProposalFieldStates.REQUIRED,
                 "description": ProposalFieldStates.OPTIONAL,
-                "science_sub_domain": ProposalFieldStates.OPTIONAL,
+                "science_fields": ProposalFieldStates.OPTIONAL,
                 "supporting_documentation": ProposalFieldStates.OPTIONAL,
             },
         )
@@ -42,6 +42,13 @@ class SeedingTest(test.APITestCase):
         self.assertEqual(states["description"], ProposalFieldStates.REQUIRED)
         self.assertEqual(states["supporting_documentation"], ProposalFieldStates.HIDDEN)
 
+    @override_config(DEFAULT_PROPOSAL_HIDDEN_FIELDS=["science_sub_domain"])
+    def test_a_default_naming_the_former_field_still_applies(self):
+        call = factories.CallFactory()
+
+        states = models.CallProposalFieldConfig.objects.get(call=call).get_states()
+        self.assertEqual(states["science_fields"], ProposalFieldStates.HIDDEN)
+
     def test_raising_the_installation_default_leaves_existing_calls_alone(self):
         call = factories.CallFactory()
 
@@ -49,13 +56,13 @@ class SeedingTest(test.APITestCase):
             DEFAULT_PROPOSAL_REQUIRED_FIELDS=[
                 "project_summary",
                 "description",
-                "science_sub_domain",
+                "science_fields",
             ]
         ):
             states = models.CallProposalFieldConfig.get_states_for_call(call)
 
         self.assertEqual(states["description"], ProposalFieldStates.OPTIONAL)
-        self.assertEqual(states["science_sub_domain"], ProposalFieldStates.OPTIONAL)
+        self.assertEqual(states["science_fields"], ProposalFieldStates.OPTIONAL)
 
     def test_a_call_without_a_config_row_falls_back_to_model_defaults(self):
         call = factories.CallFactory()
@@ -118,11 +125,11 @@ class ConfigurationApiTest(test.APITestCase):
         # Loosening rather than tightening: the fixture's call already has a
         # proposal, so nothing here may become required (see LockingTest).
         self.patch_config(
-            "call_manager", {"field_science_sub_domain": ProposalFieldStates.HIDDEN}
+            "call_manager", {"field_science_fields": ProposalFieldStates.HIDDEN}
         )
 
         states = self.current_states()
-        self.assertEqual(states["science_sub_domain"], ProposalFieldStates.HIDDEN)
+        self.assertEqual(states["science_fields"], ProposalFieldStates.HIDDEN)
         self.assertEqual(states["project_summary"], ProposalFieldStates.REQUIRED)
         self.assertEqual(states["description"], ProposalFieldStates.OPTIONAL)
 
@@ -175,11 +182,11 @@ class LockingTest(test.APITestCase):
 
     def test_hidden_to_required_is_refused(self):
         config = models.CallProposalFieldConfig.objects.get(call=self.call)
-        config.field_science_sub_domain = ProposalFieldStates.HIDDEN
+        config.field_science_fields = ProposalFieldStates.HIDDEN
         config.save()
 
         response = self.patch_config(
-            {"field_science_sub_domain": ProposalFieldStates.REQUIRED}
+            {"field_science_fields": ProposalFieldStates.REQUIRED}
         )
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
@@ -266,20 +273,52 @@ class SubmitValidationTest(test.APITestCase):
 
         self.assertNotIn("project_summary", str(response.data))
 
-    def test_a_required_science_domain_must_be_set(self):
-        self.set_state("science_sub_domain", ProposalFieldStates.REQUIRED)
+    def test_required_science_fields_must_be_given(self):
+        self.set_state("science_fields", ProposalFieldStates.REQUIRED)
 
         response = self.client.post(self.url)
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("science_sub_domain", str(response.data))
+        self.assertIn("Science fields are required", str(response.data))
 
-        self.proposal.science_sub_domain = structure_factories.ScienceSubDomainFactory()
-        self.proposal.save()
+        factories.set_science_fields(
+            self.proposal, (structure_factories.ScienceSubDomainFactory(), 100)
+        )
 
         response = self.client.post(self.url)
 
-        self.assertNotIn("science_sub_domain", str(response.data))
+        self.assertNotIn("Science fields", str(response.data))
+
+    @data("optional", "required")
+    def test_science_field_shares_must_total_100_to_submit(self, state):
+        self.set_state("science_fields", state)
+        factories.set_science_fields(
+            self.proposal,
+            (structure_factories.ScienceSubDomainFactory(), 50),
+            (structure_factories.ScienceSubDomainFactory(), 30),
+        )
+
+        response = self.client.post(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("total 80%", str(response.data))
+
+    def test_optional_science_fields_may_be_left_out(self):
+        self.set_state("science_fields", ProposalFieldStates.OPTIONAL)
+
+        response = self.client.post(self.url)
+
+        self.assertNotIn("Science fields", str(response.data))
+
+    def test_hidden_science_fields_are_not_checked(self):
+        self.set_state("science_fields", ProposalFieldStates.HIDDEN)
+        factories.set_science_fields(
+            self.proposal, (structure_factories.ScienceSubDomainFactory(), 50)
+        )
+
+        response = self.client.post(self.url)
+
+        self.assertNotIn("science fields", str(response.data))
 
     def test_a_required_documentation_field_counts_attachments(self):
         self.set_state("supporting_documentation", ProposalFieldStates.REQUIRED)
@@ -296,7 +335,7 @@ class DuplicateCallTest(test.APITestCase):
         self.call = self.fixture.call
         config = models.CallProposalFieldConfig.objects.get(call=self.call)
         config.field_description = ProposalFieldStates.REQUIRED
-        config.field_science_sub_domain = ProposalFieldStates.HIDDEN
+        config.field_science_fields = ProposalFieldStates.HIDDEN
         config.save()
         self.client.force_authenticate(self.fixture.staff)
 
@@ -310,7 +349,7 @@ class DuplicateCallTest(test.APITestCase):
         new_call = models.Call.objects.get(uuid=response.data["uuid"])
         states = models.CallProposalFieldConfig.get_states_for_call(new_call)
         self.assertEqual(states["description"], ProposalFieldStates.REQUIRED)
-        self.assertEqual(states["science_sub_domain"], ProposalFieldStates.HIDDEN)
+        self.assertEqual(states["science_fields"], ProposalFieldStates.HIDDEN)
 
     def test_duplicate_can_skip_the_field_config(self):
         response = self.client.post(

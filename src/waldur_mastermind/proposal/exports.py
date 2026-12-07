@@ -31,7 +31,13 @@ from django.db.models import Exists, OuterRef, Prefetch
 from django.http import FileResponse, StreamingHttpResponse
 
 from waldur_mastermind.marketplace.enums import BillingTypes
-from waldur_mastermind.proposal import contributions, models, review_scale, utils
+from waldur_mastermind.proposal import (
+    contributions,
+    models,
+    review_scale,
+    science_fields,
+    utils,
+)
 from waldur_mastermind.proposal.enums import (
     RequestedOfferingStates,
     WorkflowStepInstanceStatuses,
@@ -242,6 +248,11 @@ class CallExportSchema:
         return "1 month" if months == 1 else f"{months} months"
 
 
+def primary_sub_domain_name(proposal):
+    sub_domain = science_fields.primary_sub_domain(proposal)
+    return sub_domain.name if sub_domain else ""
+
+
 PROPOSAL_HEADERS = [
     "Proposal ID",
     "Name",
@@ -253,7 +264,9 @@ PROPOSAL_HEADERS = [
     "Workflow step",
     "Created",
     "Submitted",
-    "Science sub-domain",
+    "Primary science sub-domain",
+    # Every field with its share, e.g. "Astrophysics 60%; Plasma physics 40%".
+    "Science fields",
     # What the proposal asks for. What was granted is not read back here — it
     # needs a query per proposal — so the header must not claim more.
     "Requested duration",
@@ -328,11 +341,13 @@ def proposal_queryset(
         queryset.select_related(
             "round",
             "created_by",
-            "science_sub_domain",
             "current_step__call_step",
         )
         .prefetch_related(
-            "requestedresource_set", "review_set", _active_steps_prefetch()
+            "requestedresource_set",
+            "review_set",
+            _active_steps_prefetch(),
+            science_fields.prefetch(),
         )
         .order_by("round__cutoff_time", "slug", "id")
     )
@@ -435,7 +450,8 @@ def proposal_rows(schema: CallExportSchema, queryset) -> Iterator[list[str]]:
             # Empty for proposals submitted before the field existed — see its
             # help_text. Never guessed.
             _timestamp(proposal.submitted_at),
-            _text(proposal.science_sub_domain and proposal.science_sub_domain.name),
+            _text(primary_sub_domain_name(proposal)),
+            _text(science_fields.describe(proposal)),
             schema.duration_label(proposal),
             *(
                 _format_amount(amounts.get((offering_id, component_type)))

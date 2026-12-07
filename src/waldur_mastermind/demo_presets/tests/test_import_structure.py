@@ -5793,7 +5793,11 @@ class ImportProposalRecordTest(TestCase):
             proposal.submitted_at,
             datetime.datetime(2026, 1, 15, 10, tzinfo=datetime.UTC),
         )
-        self.assertEqual(proposal.science_sub_domain, sub_domain)
+        # A dump from before proposals had several fields: one at 100%.
+        self.assertEqual(
+            [(f.sub_domain, f.share) for f in proposal.science_fields.all()],
+            [(sub_domain, 100)],
+        )
         self.assertEqual(proposal.completed_by, completer)
         self.assertTrue(proposal.decision_held)
 
@@ -5812,8 +5816,77 @@ class ImportProposalRecordTest(TestCase):
         )
 
         proposal = Proposal.objects.get(uuid="ae000000000000000000000000000001")
-        self.assertIsNone(proposal.science_sub_domain)
+        self.assertFalse(proposal.science_fields.exists())
         self.assertIn("science sub-domain 9.99 not found", output)
+
+    def test_science_fields_are_imported_with_their_shares(self):
+        astro = structure_factories.ScienceSubDomainFactory(code="1.3")
+        plasma = structure_factories.ScienceSubDomainFactory(code="1.4")
+        output = self._run(
+            {
+                "rounds": [self._round()],
+                "proposals": [
+                    self._proposal(
+                        science_fields=[
+                            {"code": "1.4", "share": 70},
+                            {"code": "9.99", "share": 10},
+                            {"code": "1.3", "share": 20},
+                        ]
+                    )
+                ],
+            }
+        )
+
+        proposal = Proposal.objects.get(uuid="ae000000000000000000000000000001")
+        self.assertEqual(
+            [(f.sub_domain, f.share) for f in proposal.science_fields.all()],
+            [(plasma, 70), (astro, 20)],
+        )
+        self.assertIn("science sub-domain 9.99 not found", output)
+
+    def test_science_fields_over_100_are_left_out(self):
+        structure_factories.ScienceSubDomainFactory(code="1.3")
+        structure_factories.ScienceSubDomainFactory(code="1.4")
+        output = self._run(
+            {
+                "rounds": [self._round()],
+                "proposals": [
+                    self._proposal(
+                        science_fields=[
+                            {"code": "1.3", "share": 70},
+                            {"code": "1.4", "share": 70},
+                        ]
+                    )
+                ],
+            }
+        )
+
+        proposal = Proposal.objects.get(uuid="ae000000000000000000000000000001")
+        self.assertFalse(proposal.science_fields.exists())
+        self.assertIn("science fields refused", output)
+
+    def test_a_share_out_of_range_or_missing_keeps_the_proposal(self):
+        structure_factories.ScienceSubDomainFactory(code="1.3")
+        structure_factories.ScienceSubDomainFactory(code="1.4")
+        output = self._run(
+            {
+                "rounds": [self._round()],
+                "proposals": [
+                    self._proposal(
+                        science_fields=[
+                            {"code": "1.3", "share": 0},
+                            {"code": "1.4"},
+                        ]
+                    )
+                ],
+            }
+        )
+
+        # The proposal is imported; only its fields are refused.
+        proposal = Proposal.objects.get(uuid="ae000000000000000000000000000001")
+        self.assertFalse(proposal.science_fields.exists())
+        self.assertIn("science field 1.4 has no valid share", output)
+        self.assertIn("science fields refused", output)
 
     def test_update_without_the_new_keys_keeps_stored_values(self):
         self._run(
@@ -5872,9 +5945,9 @@ class ImportProposalRecordTest(TestCase):
             lifecycle_state="closed",
             closed_at=timezone.now(),
         )
-        proposal = proposal_factories.ProposalFactory(
-            round=round_obj, state="accepted", science_sub_domain=sub_domain
-        )
+        other = structure_factories.ScienceSubDomainFactory(code="2.2")
+        proposal = proposal_factories.ProposalFactory(round=round_obj, state="accepted")
+        proposal_factories.set_science_fields(proposal, (sub_domain, 60), (other, 40))
         Proposal.objects.filter(pk=proposal.pk).update(
             submitted_at=timezone.now(), slug="EHPC-REG-2026-001"
         )
@@ -5882,9 +5955,8 @@ class ImportProposalRecordTest(TestCase):
         call_command("export_structure", "-o", export_path, stdout=StringIO())
         with open(export_path) as f:
             exported = json.load(f)
-        Proposal.objects.filter(pk=proposal.pk).update(
-            submitted_at=None, slug="X", science_sub_domain=None
-        )
+        Proposal.objects.filter(pk=proposal.pk).update(submitted_at=None, slug="X")
+        proposal_factories.set_science_fields(proposal)
         type(round_obj).objects.filter(pk=round_obj.pk).update(
             lifecycle_state=None, closed_at=None
         )
@@ -5898,7 +5970,10 @@ class ImportProposalRecordTest(TestCase):
         round_obj.refresh_from_db()
         self.assertEqual(proposal.slug, "EHPC-REG-2026-001")
         self.assertIsNotNone(proposal.submitted_at)
-        self.assertEqual(proposal.science_sub_domain, sub_domain)
+        self.assertEqual(
+            [(f.sub_domain, f.share) for f in proposal.science_fields.all()],
+            [(sub_domain, 60), (other, 40)],
+        )
         self.assertEqual(round_obj.lifecycle_state, "closed")
         self.assertIsNotNone(round_obj.closed_at)
 
@@ -6561,6 +6636,18 @@ class ImportProposalHistoryTest(TestCase):
                 )
             ),
         }
+
+    def test_a_part_named_before_its_field_was_renamed_is_renamed(self):
+        data = self._history()
+        data["proposal_change_requests"][0]["unlocked_parts"] = [
+            "field:science_sub_domain",
+            "documents",
+        ]
+
+        self._import(data)
+
+        (change,) = self._snapshot()["changes"]
+        self.assertEqual(change[4], ["field:science_fields", "documents"])
 
     def test_history_is_written_as_recorded(self):
         self._import(self._history())

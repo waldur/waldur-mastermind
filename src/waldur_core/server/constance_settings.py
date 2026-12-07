@@ -206,7 +206,7 @@ OFFERING_TYPE_CHOICES = [
 PROPOSAL_CONFIGURABLE_FIELD_CHOICES = [
     ("project_summary", "Summary"),
     ("description", "Description"),
-    ("science_sub_domain", "Science domain"),
+    ("science_fields", "Science fields"),
     ("supporting_documentation", "Supporting documentation"),
 ]
 

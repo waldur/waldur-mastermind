@@ -285,6 +285,16 @@ class ProposalFilter(django_filters.FilterSet):
         method="filter_panel_uuid",
         label="Panel UUID",
     )
+    science_domain_uuid = core_filters.RelatedUUIDFilter(
+        view_name="science-domain-detail",
+        method="filter_science_domain_uuid",
+        label="Only proposals naming a science field in this domain",
+    )
+    science_sub_domain_uuid = core_filters.RelatedUUIDFilter(
+        view_name="science-sub-domain-detail",
+        method="filter_science_sub_domain_uuid",
+        label="Only proposals naming this science sub-domain as one of their fields",
+    )
     changes_requested = django_filters.BooleanFilter(
         method="filter_changes_requested",
         widget=BooleanWidget,
@@ -485,6 +495,15 @@ class ProposalFilter(django_filters.FilterSet):
         return proposals_with_known_panel(
             queryset.filter(panel__uuid=value), self.request.user
         )
+
+    def filter_science_domain_uuid(self, queryset, name, value):
+        """Any of the proposal's fields counts, not only the primary one."""
+        return queryset.filter(
+            science_fields__sub_domain__domain__uuid=value
+        ).distinct()
+
+    def filter_science_sub_domain_uuid(self, queryset, name, value):
+        return queryset.filter(science_fields__sub_domain__uuid=value).distinct()
 
     def filter_as_role(self, queryset, name, value):
         """Narrow the readable queryset to what one of the reader's roles reaches.
@@ -1353,6 +1372,13 @@ PROPOSAL_FACETS = (
         label="panel__name",
         params=("panel_uuid",),
         visible=lambda view, rows: proposals_with_known_panel(rows, view.request.user),
+    ),
+    # A proposal counts under every domain one of its fields is in.
+    Facet(
+        "science_domain",
+        field="science_fields__sub_domain__domain__uuid",
+        label="science_fields__sub_domain__domain__name",
+        params=("science_domain_uuid",),
     ),
 )
 

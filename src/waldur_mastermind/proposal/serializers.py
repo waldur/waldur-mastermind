@@ -143,6 +143,7 @@ from . import (
     review_scale,
     reviewer_suggestions,
     round_reports,
+    science_fields,
     step_discussions,
     step_inputs,
     utils,
@@ -5093,6 +5094,58 @@ class ProposalDocumentationListSerializer(serializers.ListSerializer):
         return super().to_representation(documents)
 
 
+class ProposalScienceFieldListSerializer(serializers.ListSerializer):
+    def validate(self, attrs):
+        return science_fields.validate_entries(attrs)
+
+
+class ProposalScienceFieldSerializer(serializers.ModelSerializer):
+    """One science field of a proposal. A list of them is written whole: it
+    replaces the proposal's fields, in its order."""
+
+    sub_domain = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=structure_models.ScienceSubDomain.objects.all(),
+    )
+    share = serializers.IntegerField(
+        min_value=1,
+        max_value=science_fields.FULL_SHARE,
+        help_text=(
+            "Share of the proposal in this field, in whole percent. The shares "
+            "of a submitted proposal total 100."
+        ),
+    )
+    sub_domain_name = serializers.ReadOnlyField(source="sub_domain.name")
+    sub_domain_code = serializers.ReadOnlyField(source="sub_domain.code")
+    domain_uuid = serializers.UUIDField(
+        source="sub_domain.domain.uuid", format="hex", read_only=True
+    )
+    domain_name = serializers.ReadOnlyField(source="sub_domain.domain.name")
+    is_primary = serializers.SerializerMethodField(
+        help_text=(
+            "The field with the largest share, the first listed on a tie: its "
+            "sub-domain routes the proposal to a panel."
+        )
+    )
+
+    class Meta:
+        model = models.ProposalScienceField
+        fields = (
+            "sub_domain",
+            "share",
+            "sub_domain_name",
+            "sub_domain_code",
+            "domain_uuid",
+            "domain_name",
+            "is_primary",
+        )
+        list_serializer_class = ProposalScienceFieldListSerializer
+
+    def get_is_primary(self, row) -> bool:
+        primary = science_fields.primary(row.proposal)
+        return primary is not None and primary.pk == row.pk
+
+
 class ProposalDocumentationSerializer(serializers.ModelSerializer):
     serializer_field_mapping = {
         **serializers.ModelSerializer.serializer_field_mapping,
@@ -5168,11 +5221,16 @@ class GrandfatheredProjectSummaryField(serializers.CharField):
 
 
 class ProposalUpdateProjectDetailsSerializer(serializers.ModelSerializer):
-    science_sub_domain = serializers.SlugRelatedField(
-        slug_field="uuid",
-        queryset=structure_models.ScienceSubDomain.objects.all(),
-        allow_null=True,
+    science_fields = ProposalScienceFieldSerializer(
+        many=True,
         required=False,
+        # Checked before each row is: a row costs a query.
+        max_length=science_fields.MAX_FIELDS,
+        error_messages={"max_length": science_fields.TOO_MANY_FIELDS_MESSAGE},
+        help_text=(
+            "The proposal's science fields, in order. Replaces those it has; "
+            "left out, they are kept."
+        ),
     )
     # As on ProposalSerializer: the form saves through this action, so what
     # create sanitises must be sanitised here too.
@@ -5199,7 +5257,7 @@ class ProposalUpdateProjectDetailsSerializer(serializers.ModelSerializer):
             "name",
             "description",
             "project_summary",
-            "science_sub_domain",
+            "science_fields",
             "requested_duration_months",
         ]
 
@@ -5250,6 +5308,15 @@ class ProposalUpdateProjectDetailsSerializer(serializers.ModelSerializer):
         self._refuse_locked_changes(attrs)
         return attrs
 
+    @staticmethod
+    def changes(proposal, name, value):
+        """Whether ``value`` differs from what the proposal holds for ``name``."""
+        if name == "science_fields":
+            return science_fields.signature(value) != science_fields.signature(
+                science_fields.rows(proposal)
+            )
+        return value != getattr(proposal, name)
+
     def _refuse_locked_changes(self, attrs):
         """Once submitted, a field changes only while an open request for
         changes unlocks it. A field sent with the value it has is no change."""
@@ -5260,7 +5327,7 @@ class ProposalUpdateProjectDetailsSerializer(serializers.ModelSerializer):
         locked = [
             name
             for name, value in attrs.items()
-            if value != getattr(proposal, name)
+            if self.changes(proposal, name, value)
             and ChangeRequestParts.field(name) not in unlocked
         ]
         if locked:
@@ -5268,6 +5335,13 @@ class ProposalUpdateProjectDetailsSerializer(serializers.ModelSerializer):
             raise IncorrectStateException(
                 {name: change_requests.LOCKED_MESSAGE for name in locked}
             )
+
+    def update(self, instance, validated_data):
+        fields = validated_data.pop("science_fields", None)
+        instance = super().update(instance, validated_data)
+        if fields is not None and self.changes(instance, "science_fields", fields):
+            science_fields.replace(instance, fields)
+        return instance
 
 
 class ProposalRunSerializer(serializers.ModelSerializer):
@@ -5683,20 +5757,16 @@ class ProposalSerializer(
     oecd_fos_2007_label = serializers.CharField(
         read_only=True, source="get_oecd_fos_2007_code_display"
     )
-    science_sub_domain = serializers.SlugRelatedField(
-        slug_field="uuid",
-        queryset=structure_models.ScienceSubDomain.objects.all(),
-        allow_null=True,
+    science_fields = ProposalScienceFieldSerializer(
+        many=True,
         required=False,
-    )
-    science_sub_domain_name = serializers.ReadOnlyField(
-        source="science_sub_domain.name",
-    )
-    science_domain_uuid = serializers.ReadOnlyField(
-        source="science_sub_domain.domain.uuid",
-    )
-    science_domain_name = serializers.ReadOnlyField(
-        source="science_sub_domain.domain.name",
+        # Checked before each row is: a row costs a query.
+        max_length=science_fields.MAX_FIELDS,
+        error_messages={"max_length": science_fields.TOO_MANY_FIELDS_MESSAGE},
+        help_text=(
+            "The research fields the proposal names, each a science sub-domain "
+            "with a share, in the applicant's order."
+        ),
     )
     panel_uuid = serializers.UUIDField(
         source="panel.uuid",
@@ -5925,10 +5995,7 @@ class ProposalSerializer(
             "call_adoption_required",
             "oecd_fos_2007_code",
             "oecd_fos_2007_label",
-            "science_sub_domain",
-            "science_sub_domain_name",
-            "science_domain_uuid",
-            "science_domain_name",
+            "science_fields",
             "panel_uuid",
             "panel_name",
             "allocation_comment",
@@ -6008,9 +6075,14 @@ class ProposalSerializer(
         attrs["round"] = call_round
         return attrs
 
+    @transaction.atomic
     def create(self, validated_data):
         validated_data["created_by"] = self.context["request"].user
-        return super().create(validated_data)
+        fields = validated_data.pop("science_fields", None)
+        proposal = super().create(validated_data)
+        if fields:
+            science_fields.replace(proposal, fields)
+        return proposal
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
