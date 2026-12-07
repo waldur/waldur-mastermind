@@ -18,6 +18,12 @@ Order-backed commands
     ``place_resource_order`` and ``draft_resource_order`` are the shared
     parts, also used by the actions not yet moved here and by previews.
 
+Direct commands
+    Moving a resource to another project, setting its end date, slug or one
+    of its flags, and adjusting a prepaid resource's dates write the resource
+    at once, under its lock, without an order. The flags and the slug record a
+    ``reversion`` revision naming the actor.
+
 Change requests
     A project member who may not change a resource's limits or end date files
     a ``ResourceLimitChangeRequest`` or ``ResourceEndDateChangeRequest``, and
@@ -44,10 +50,13 @@ Locks
 
 from __future__ import annotations
 
+import datetime
+import logging
 from collections.abc import Callable, Collection, Sequence
 from decimal import Decimal
 from typing import Any
 
+import reversion
 from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
 from django.utils import timezone
@@ -58,6 +67,7 @@ from waldur_core.core import validators as core_validators
 from waldur_core.core.enums import ReviewStates
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.models import User
+from waldur_core.structure import models as structure_models
 from waldur_core.structure import utils as structure_utils
 from waldur_core.user_actions.models import UserAction
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
@@ -74,11 +84,15 @@ from waldur_mastermind.marketplace.orders import resource_changes
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import limits as resources_limits
+from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import option_secrets
 from waldur_mastermind.marketplace.resources import permissions as resources_permissions
 from waldur_mastermind.marketplace.resources import releases as resources_releases
+from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
+
+logger = logging.getLogger(__name__)
 
 type ChangeRequest = (
     resources_models.ResourceLimitChangeRequest
@@ -822,3 +836,275 @@ def update_resource_options(
             resource.save()
         option_secrets.store_submitted_secrets(resource, secrets, actor.user)
     return order
+
+
+# --------------------------------------------------------------------------
+# Direct commands
+
+
+def _any_state(resource: resources_models.Resource) -> None:
+    """Direct commands that the view admits in any state."""
+
+
+def move_resource(
+    *,
+    resource: resources_models.Resource,
+    project: structure_models.Project,
+    actor: User | None = None,
+) -> resources_models.Resource:
+    """Move ``resource``, its backend scope, its orders and its invoice items
+    to ``project``.
+
+    All of it moves, or none: ``MoveResourceException`` from moving the
+    invoice items undoes what was moved before it.
+    """
+    with transaction.atomic():
+        resource = _lock_resource(resource, _any_state)
+        resources_utils.move_resource(resource, project)
+    logger.info(
+        "%s has moved resource %s to project %s",
+        actor.full_name if actor else "System",
+        resource.uuid,
+        project.uuid,
+    )
+    return resource
+
+
+def set_slug(
+    *,
+    resource: resources_models.Resource,
+    slug: str,
+    actor: User,
+    by_staff: bool = False,
+) -> bool:
+    """Set ``resource``'s slug; whether it changed.
+
+    Only staff (``by_staff``) may change it once the resource is being or has
+    been provisioned with a backend account named after it.
+    """
+    with transaction.atomic():
+        resource = _lock_resource(resource, _any_state)
+        # The creation order too, so an agent cannot set a backend_id or the
+        # order start executing before the save.
+        list(
+            orders_models.Order.objects.select_for_update()
+            .filter(resource=resource, type=OrderTypes.CREATE)
+            .values_list("pk", flat=True)
+        )
+        old_slug = resource.slug
+        if slug == old_slug:
+            return False
+        if (
+            not by_staff
+            and resources_models.Resource.objects.filter(pk=resource.pk)
+            .filter(resources_models.slug_locked_q())
+            .exists()
+        ):
+            raise ValidationError(
+                {
+                    "slug": _(
+                        "The slug cannot be changed: the resource is being or "
+                        "has been provisioned with a backend account named "
+                        "after it."
+                    )
+                }
+            )
+        resource.slug = slug
+        with reversion.create_revision():
+            resource.save(update_fields=["slug"])
+            reversion.set_user(actor)
+            reversion.set_comment(f"Slug changed from '{old_slug}' to '{slug}'")
+    logger.info("%s has changed slug from %s to %s", actor.full_name, old_slug, slug)
+    return True
+
+
+def _set_flag(
+    resource: resources_models.Resource,
+    field: str,
+    value: bool,
+    actor: User,
+    label: str,
+) -> bool:
+    with transaction.atomic():
+        resource = _lock_resource(resource, _any_state)
+        old = getattr(resource, field)
+        if value == old:
+            return False
+        setattr(resource, field, value)
+        with reversion.create_revision():
+            resource.save(update_fields=[field])
+            reversion.set_user(actor)
+            reversion.set_comment(f"{label} changed from {old} to {value}")
+    logger.info(
+        "%s has changed %s from %s to %s for resource %s",
+        actor.full_name,
+        field,
+        old,
+        value,
+        resource.uuid,
+    )
+    return True
+
+
+def set_downscaled(
+    *, resource: resources_models.Resource, downscaled: bool, actor: User
+) -> bool:
+    """Set ``resource``'s downscaled flag; whether it changed."""
+    return _set_flag(resource, "downscaled", downscaled, actor, "Downscaled")
+
+
+def set_restrict_member_access(
+    *, resource: resources_models.Resource, restrict: bool, actor: User
+) -> bool:
+    """Set ``resource``'s restrict_member_access flag; whether it changed."""
+    return _set_flag(
+        resource, "restrict_member_access", restrict, actor, "Restrict member access"
+    )
+
+
+def set_paused(
+    *, resource: resources_models.Resource, paused: bool, actor: User
+) -> bool:
+    """Set ``resource``'s paused flag; whether it changed.
+
+    The pause is taken over from the project grace period either way: a pause
+    set here is not lifted when the end date is extended, and unpausing during
+    the grace period lasts until the next grace-period run.
+    """
+    with transaction.atomic():
+        resource = _lock_resource(resource, _any_state)
+        old = resource.paused
+        took_over = resource.paused_by_grace_period
+        if paused == old and not took_over:
+            return False
+        resource.paused = paused
+        resource.paused_by_grace_period = False
+        with reversion.create_revision():
+            resource.save(update_fields=["paused", "paused_by_grace_period"])
+            reversion.set_user(actor)
+            reversion.set_comment(
+                f"Paused changed from {old} to {paused}"
+                if paused != old
+                else "Pause taken over from the project grace period"
+            )
+    logger.info(
+        "%s has set paused from %s to %s for resource %s",
+        actor.full_name,
+        old,
+        paused,
+        resource.uuid,
+    )
+    return paused != old
+
+
+_ADJUSTABLE_STATES = (
+    ResourceStates.CREATING,
+    ResourceStates.UPDATING,
+    ResourceStates.OK,
+    ResourceStates.ERRED,
+)
+
+
+def _check_dates_adjustable(resource: resources_models.Resource) -> None:
+    if resource.state not in _ADJUSTABLE_STATES:
+        raise ValidationError(
+            _(
+                "Dates can only be adjusted on resources in OK, ERRED, "
+                "CREATING, or UPDATING state."
+            )
+        )
+
+
+def adjust_prepaid_dates(
+    *,
+    resource: resources_models.Resource,
+    start_date: datetime.date,
+    end_date: datetime.date,
+    actor: User,
+    comment: str = "",
+) -> None:
+    """Move a prepaid resource's service window: the start date of the order
+    that created it and its end date, together.
+
+    Regenerates no invoice, issues no credit and sends no notification.
+    """
+    with transaction.atomic():
+        resource = _lock_resource(resource, _check_dates_adjustable)
+        if not resource.offering.components.filter(is_prepaid=True).exists():
+            raise ValidationError(_("Action is only available for prepaid resources."))
+        creation_order = (
+            orders_models.Order.objects.select_for_update()
+            .filter(resource=resource, type=OrderTypes.CREATE)
+            .order_by("created")
+            .first()
+        )
+        with reversion.create_revision():
+            if creation_order is not None:
+                creation_order.start_date = start_date
+                creation_order.save(update_fields=["start_date"])
+            resource.end_date = end_date
+            resource.end_date_requested_by = actor
+            resource.save(update_fields=["end_date", "end_date_requested_by"])
+            reversion.set_user(actor)
+            reversion.set_comment(
+                comment
+                or f"Staff adjusted dates: start_date={start_date}, end_date={end_date}"
+            )
+        resources_log.log_resource_end_date_has_been_updated(
+            resource,
+            actor,
+            "End date of marketplace resource %(resource_name)s has been"
+            " adjusted by staff. End date: %(end_date)s. User: %(user)s.",
+        )
+    logger.info(
+        "%s adjusted dates of resource %s to start=%s end=%s",
+        actor.full_name,
+        resource.uuid,
+        start_date,
+        end_date,
+    )
+
+
+class _Unchanged:
+    """``set_end_date`` was given no end date: only who set it is recorded."""
+
+
+UNCHANGED = _Unchanged()
+
+
+def set_end_date(
+    *,
+    resource: resources_models.Resource,
+    actor: User,
+    message: str,
+    end_date: datetime.date | None | _Unchanged = UNCHANGED,
+    check_bounds: bool = True,
+    by_staff: bool = False,
+) -> resources_models.Resource:
+    """Write ``end_date`` onto ``resource`` and record ``actor`` as who set it.
+
+    ``check_bounds`` re-checks a set date against the resource and its
+    offering under the lock (``validate_end_date_for_resource``); the
+    deprecated provider and staff actions have bounds of their own and leave
+    it off. Only the end date and who set it are written, so nothing a
+    concurrent request changed is undone. The owners are told of the
+    termination date after the commit, and ``message`` is logged.
+    """
+    with transaction.atomic():
+        resource = _lock_resource(resource, _any_state)
+        update_fields = ["end_date_requested_by"]
+        if not isinstance(end_date, _Unchanged):
+            if end_date and check_bounds:
+                resources_utils.validate_end_date_for_resource(resource, end_date)
+            resource.end_date = end_date
+            update_fields.append("end_date")
+        resource.end_date_requested_by = actor
+        resource.save(update_fields=update_fields)
+        resource_uuid, actor_uuid = resource.uuid.hex, actor.uuid.hex
+        transaction.on_commit(
+            lambda: resources_tasks.notify_about_resource_termination.delay(
+                resource_uuid, actor_uuid, by_staff
+            )
+        )
+        resources_log.log_resource_end_date_has_been_updated(resource, actor, message)
+    return resource

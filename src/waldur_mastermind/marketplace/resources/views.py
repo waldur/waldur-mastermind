@@ -575,7 +575,9 @@ class BaseResourceViewSet(
         request_serializer.is_valid(raise_exception=True)
         project = request_serializer.validated_data["project"]
         try:
-            resources_utils.move_resource(resource, project)
+            resource = resources_services.move_resource(
+                resource=resource, project=project, actor=request.user
+            )
         except resources_utils.MoveResourceException as exception:
             error_message = str(exception)
             return JsonResponse({"error_message": error_message}, status=409)
@@ -605,52 +607,17 @@ class BaseResourceViewSet(
         resource: resources_models.Resource = self.get_object()
         serializer = self.get_serializer(resource, data=request.data)
         serializer.is_valid(raise_exception=True)
-        new_slug = serializer.validated_data["slug"]
-
-        with transaction.atomic():
-            # Lock the resource and its creation order, so an agent cannot set a
-            # backend_id or the order start executing before the save.
-            resource = resources_models.Resource.objects.select_for_update().get(
-                pk=resource.pk
-            )
-            list(
-                orders_models.Order.objects.select_for_update()
-                .filter(resource=resource, type=OrderTypes.CREATE)
-                .values_list("pk", flat=True)
-            )
-            old_slug = resource.slug
-            if new_slug == old_slug:
-                return Response(
-                    {"status": _("Resource slug is not changed.")},
-                    status=status.HTTP_200_OK,
-                )
-
-            if (
-                not has_staff_access(request)
-                and resources_models.Resource.objects.filter(pk=resource.pk)
-                .filter(resources_models.slug_locked_q())
-                .exists()
-            ):
-                raise rf_exceptions.ValidationError(
-                    {
-                        "slug": _(
-                            "The slug cannot be changed: the resource is being or "
-                            "has been provisioned with a backend account named "
-                            "after it."
-                        )
-                    }
-                )
-            resource.slug = new_slug
-            with reversion.create_revision():
-                resource.save(update_fields=["slug"])
-                reversion.set_user(request.user)
-                reversion.set_comment(f"Slug changed from '{old_slug}' to '{new_slug}'")
-        logger.info(
-            "%s has changed slug from %s to %s",
-            request.user.full_name,
-            old_slug,
-            new_slug,
+        changed = resources_services.set_slug(
+            resource=resource,
+            slug=serializer.validated_data["slug"],
+            actor=request.user,
+            by_staff=has_staff_access(request),
         )
+        if not changed:
+            return Response(
+                {"status": _("Resource slug is not changed.")},
+                status=status.HTTP_200_OK,
+            )
         return Response(
             {"status": _("Resource slug has been changed.")},
             status=status.HTTP_200_OK,
@@ -678,23 +645,11 @@ class BaseResourceViewSet(
         resource: resources_models.Resource = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        new_downscaled = serializer.validated_data["downscaled"]
-        old_downscaled = resource.downscaled
-        if new_downscaled != old_downscaled:
-            resource.downscaled = new_downscaled
-            with reversion.create_revision():
-                resource.save(update_fields=["downscaled"])
-                reversion.set_user(request.user)
-                reversion.set_comment(
-                    f"Downscaled changed from {old_downscaled} to {new_downscaled}"
-                )
-            logger.info(
-                "%s has changed downscaled from %s to %s for resource %s",
-                request.user.full_name,
-                old_downscaled,
-                new_downscaled,
-                resource.uuid,
-            )
+        if resources_services.set_downscaled(
+            resource=resource,
+            downscaled=serializer.validated_data["downscaled"],
+            actor=request.user,
+        ):
             return Response(
                 {"status": _("Resource downscaled flag has been changed.")},
                 status=status.HTTP_200_OK,
@@ -722,35 +677,11 @@ class BaseResourceViewSet(
         resource: resources_models.Resource = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        new_paused = serializer.validated_data["paused"]
-        old_paused = resource.paused
-        # Staff take the pause over from the project grace period either way: a
-        # staff pause is not lifted when the end date is extended, and unpausing
-        # during the grace period lasts until the next grace-period run.
-        took_over = resource.paused_by_grace_period
-        if new_paused == old_paused and not took_over:
-            return Response(
-                {"status": _("Resource paused flag is not changed.")},
-                status=status.HTTP_200_OK,
-            )
-        resource.paused = new_paused
-        resource.paused_by_grace_period = False
-        with reversion.create_revision():
-            resource.save(update_fields=["paused", "paused_by_grace_period"])
-            reversion.set_user(request.user)
-            reversion.set_comment(
-                f"Paused changed from {old_paused} to {new_paused}"
-                if new_paused != old_paused
-                else "Pause taken over from the project grace period"
-            )
-        logger.info(
-            "%s has set paused from %s to %s for resource %s",
-            request.user.full_name,
-            old_paused,
-            new_paused,
-            resource.uuid,
-        )
-        if new_paused == old_paused:
+        if not resources_services.set_paused(
+            resource=resource,
+            paused=serializer.validated_data["paused"],
+            actor=request.user,
+        ):
             return Response(
                 {"status": _("Resource paused flag is not changed.")},
                 status=status.HTTP_200_OK,
@@ -777,23 +708,11 @@ class BaseResourceViewSet(
         resource: resources_models.Resource = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        new_restrict = serializer.validated_data["restrict_member_access"]
-        old_restrict = resource.restrict_member_access
-        if new_restrict != old_restrict:
-            resource.restrict_member_access = new_restrict
-            with reversion.create_revision():
-                resource.save(update_fields=["restrict_member_access"])
-                reversion.set_user(request.user)
-                reversion.set_comment(
-                    f"Restrict member access changed from {old_restrict} to {new_restrict}"
-                )
-            logger.info(
-                "%s has changed restrict_member_access from %s to %s for resource %s",
-                request.user.full_name,
-                old_restrict,
-                new_restrict,
-                resource.uuid,
-            )
+        if resources_services.set_restrict_member_access(
+            resource=resource,
+            restrict=serializer.validated_data["restrict_member_access"],
+            actor=request.user,
+        ):
             return Response(
                 {"status": _("Resource restrict_member_access flag has been changed.")},
                 status=status.HTTP_200_OK,
@@ -826,65 +745,12 @@ class BaseResourceViewSet(
         resource: resources_models.Resource = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        start_date = serializer.validated_data["start_date"]
-        end_date = serializer.validated_data["end_date"]
-        comment = serializer.validated_data.get("comment", "")
-
-        allowed_states = (
-            ResourceStates.CREATING,
-            ResourceStates.UPDATING,
-            ResourceStates.OK,
-            ResourceStates.ERRED,
-        )
-        if resource.state not in allowed_states:
-            raise rf_exceptions.ValidationError(
-                _(
-                    "Dates can only be adjusted on resources in OK, ERRED, "
-                    "CREATING, or UPDATING state."
-                )
-            )
-
-        if not resource.offering.components.filter(is_prepaid=True).exists():
-            raise rf_exceptions.ValidationError(
-                _("Action is only available for prepaid resources.")
-            )
-
-        with transaction.atomic():
-            resource = resources_models.Resource.objects.select_for_update().get(
-                pk=resource.pk
-            )
-            creation_order = (
-                orders_models.Order.objects.select_for_update()
-                .filter(resource=resource, type=OrderTypes.CREATE)
-                .order_by("created")
-                .first()
-            )
-            with reversion.create_revision():
-                if creation_order is not None:
-                    creation_order.start_date = start_date
-                    creation_order.save(update_fields=["start_date"])
-                resource.end_date = end_date
-                resource.end_date_requested_by = request.user
-                resource.save(update_fields=["end_date", "end_date_requested_by"])
-                reversion.set_user(request.user)
-                reversion.set_comment(
-                    comment
-                    or f"Staff adjusted dates: start_date={start_date}, end_date={end_date}"
-                )
-
-        template = (
-            "End date of marketplace resource %(resource_name)s has been"
-            " adjusted by staff. End date: %(end_date)s. User: %(user)s."
-        )
-        resources_log.log_resource_end_date_has_been_updated(
-            resource, request.user, template
-        )
-        logger.info(
-            "%s adjusted dates of resource %s to start=%s end=%s",
-            request.user.full_name,
-            resource.uuid,
-            start_date,
-            end_date,
+        resources_services.adjust_prepaid_dates(
+            resource=resource,
+            start_date=serializer.validated_data["start_date"],
+            end_date=serializer.validated_data["end_date"],
+            actor=request.user,
+            comment=serializer.validated_data.get("comment", ""),
         )
         return Response(
             {"status": _("Resource dates have been adjusted.")},
@@ -895,6 +761,14 @@ class BaseResourceViewSet(
 
     adjust_dates_serializer_class = resources_serializers.AdjustResourceDatesSerializer
 
+    @staticmethod
+    def _end_date_change(serializer) -> dict:
+        """The end date the request sets, if it names one: one that leaves it
+        out records only who set the date."""
+        if "end_date" in serializer.validated_data:
+            return {"end_date": serializer.validated_data["end_date"]}
+        return {}
+
     def _set_end_date(self, request, is_staff_action):
         resource: resources_models.Resource = self.get_object()
         if not is_staff_action:
@@ -903,13 +777,6 @@ class BaseResourceViewSet(
             data=request.data, instance=resource, context={"request": request}
         )
         serializer.is_valid(raise_exception=True)
-        serializer.save()
-        transaction.on_commit(
-            lambda: resources_tasks.notify_about_resource_termination.delay(
-                resource.uuid.hex, request.user.uuid.hex, is_staff_action
-            )
-        )
-
         if not is_staff_action:
             template = (
                 "End date of marketplace resource %(resource_name)s has been updated by provider."
@@ -922,8 +789,14 @@ class BaseResourceViewSet(
                 " End date: %(end_date)s."
                 " User: %(user)s."
             )
-        resources_log.log_resource_end_date_has_been_updated(
-            resource, request.user, template
+        resources_services.set_end_date(
+            resource=resource,
+            actor=request.user,
+            message=template,
+            **self._end_date_change(serializer),
+            # This deprecated serializer has bounds of its own.
+            check_bounds=False,
+            by_staff=is_staff_action,
         )
 
         return Response(status=status.HTTP_200_OK)
@@ -949,14 +822,11 @@ class BaseResourceViewSet(
             data=request.data, instance=resource, context={"request": request}
         )
         serializer.is_valid(raise_exception=True)
-        serializer.save()
-        transaction.on_commit(
-            lambda: resources_tasks.notify_about_resource_termination.delay(
-                resource.uuid.hex, request.user.uuid.hex, False
-            )
-        )
-        resources_log.log_resource_end_date_has_been_updated(
-            resource, request.user, template
+        resources_services.set_end_date(
+            resource=resource,
+            actor=request.user,
+            message=template,
+            **self._end_date_change(serializer),
         )
         return Response(status=status.HTTP_200_OK)
 
