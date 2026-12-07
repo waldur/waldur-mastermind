@@ -31,6 +31,7 @@ from waldur_mastermind.common.serializers import (
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.catalog.options import k8s_sites, network_options
 from waldur_mastermind.marketplace.enums import OfferingStates, OrderStates
 from waldur_mastermind.marketplace.orders import services as orders_services
@@ -1883,6 +1884,8 @@ def normalize_option_values(attributes, offering):
         values = validate_options(options, attributes, optional=True)
     except serializers.ValidationError as e:
         raise serializers.ValidationError({"attributes": e.detail})
+    # Nothing to pick from: the order placed on award would refuse it.
+    values = catalog_services.without_unpublished_release(offering, values)
     # Such a cluster is checked against the project ordering it, which a
     # request does not have yet: its VPCs, or the sites its organization can
     # order.

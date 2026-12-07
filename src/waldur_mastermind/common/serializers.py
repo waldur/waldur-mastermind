@@ -306,6 +306,7 @@ class K8sConfigField(serializers.DictField):
 
     def to_internal_value(self, data):
         value = super().to_internal_value(data)
+        self._validate_kubernetes_version(value)
         validate_k8s_ingress_rules(value, self.default_configs)
         egress_rules = value.get("egress_rules")
         if egress_rules is not None:
@@ -319,6 +320,16 @@ class K8sConfigField(serializers.DictField):
         self._validate_node_roles(value)
         self._validate_node_configuration(value)
         return value
+
+    def _validate_kubernetes_version(self, value):
+        """An offering that leaves the version to something else, such as the
+        release its order names, takes none from the customer. A version sent
+        anyway is dropped rather than refused: an order placed before the
+        provider turned the choice off still carries one, and editing or
+        approving that order resubmits it."""
+        if self.default_configs.get("kubernetes_version_enabled") is not False:
+            return
+        value.pop("kubernetes_version", None)
 
     # Node roles a cluster may include, by the key of the order value, the
     # offering's mode for it, and the mode when the offering sets none: a
@@ -1755,6 +1766,12 @@ POLICY_FIELD_CLASSES = (*CLEANED_FIELD_CLASSES, SecretField)
 # Option types the customer never fills in; any value sent for one is dropped.
 NON_INPUT_FIELD_TYPES = frozenset({"component_sum"})
 
+# The order form's pick of an offering release. Its value is a version, which
+# the offering's release rules check: whether the offering takes releases at
+# all, whether one is required, and whether that one may be ordered
+# (marketplace.catalog.releases). Here it is only a string, never required.
+RELEASE_FIELD_TYPE = "release"
+
 
 # Option types whose value can decide whether another option is shown.
 VISIBLE_IF_FIELD_TYPES = ("boolean", "select_string", "select_string_multi")
@@ -2201,6 +2218,12 @@ def validate_options(
         params = {}
         field_type = option.get("type", "")
         if field_type in NON_INPUT_FIELD_TYPES:
+            continue
+        if field_type == RELEASE_FIELD_TYPE:
+            # Null, like empty, names no release.
+            fields[name] = serializers.CharField(
+                required=False, allow_blank=True, allow_null=True
+            )
             continue
         field_class = FIELD_CLASSES.get(field_type, serializers.CharField)
 

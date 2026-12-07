@@ -2,11 +2,13 @@
 
 A provider may publish releases of what an offering delivers
 (``catalog.models.OfferingRelease``), each with a SemVer 2.0.0 version and a
-changelog. A release travels under the name ``release_version``, which no
-offering option or resource option may take:
+changelog. A release travels under the name ``release_version``, which only
+the offering's release option may take (``release_option``):
 
 - a create order names the release it asks for in
-  ``attributes["release_version"]``; the new resource starts with it in its
+  ``attributes["release_version"]``, which the order form fills from the
+  release option, an order option of the ``release`` type placed among the
+  offering's other options; the new resource starts with it in its
   options, so ``Resource.options["release_version"]`` is the release it runs;
 - a release change is an ordinary option change: an update order with
   ``old_options`` and ``new_options`` that hold only ``release_version``
@@ -18,7 +20,8 @@ offering option or resource option may take:
 
 Releases are off unless the offering's ``plugin_options`` turn them on
 (``releases_enabled``). The same plugin options decide which release may
-replace which (``ReleaseSettings``).
+replace which; the release option's label names a release, and its required
+flag makes an order name one (``ReleaseSettings``).
 
 Versions are ordered by SemVer precedence: ``1.0.0-alpha.1 < 1.0.0-beta.1 <
 1.0.0-rc.1 < 1.0.0-rc.2 < 1.0.0``. A leading ``v`` and build metadata
@@ -37,6 +40,7 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 from waldur_core.core.exceptions import IncorrectStateException
+from waldur_mastermind.common.serializers import RELEASE_FIELD_TYPE
 from waldur_mastermind.marketplace import plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import offering_resources
@@ -205,6 +209,16 @@ def stability_rank(stability: str) -> int:
     return STABILITIES.index(stability)
 
 
+def release_option(offering: catalog_models.Offering) -> dict[str, Any] | None:
+    """The order option that picks the release, if the offering has one: the
+    option of the release type, which only ``release_version`` can name."""
+    options = (offering.options or {}).get("options") or {}
+    option = options.get(RELEASE_ATTRIBUTE)
+    if isinstance(option, dict) and option.get("type") == RELEASE_FIELD_TYPE:
+        return option
+    return None
+
+
 @dataclasses.dataclass(frozen=True)
 class ReleaseSettings:
     """The release rules of an offering, from its plugin options."""
@@ -218,13 +232,17 @@ class ReleaseSettings:
 
     @classmethod
     def of(cls, offering: catalog_models.Offering) -> ReleaseSettings:
+        """The rules in the offering's plugin options. What the release is
+        called, and whether an order must name one, are the label and the
+        required flag of its release option (``release_option``)."""
         options: dict[str, Any] = offering.plugin_options or {}
         policy = options.get("release_upgrade_policy")
         stability = options.get("release_minimum_stability")
+        picker = release_option(offering) or {}
         return cls(
             enabled=bool(options.get("releases_enabled")),
-            label=options.get("release_label") or "",
-            required=bool(options.get("release_required")),
+            label=str(picker.get("label") or ""),
+            required=bool(picker.get("required")),
             upgrade_policy=policy
             if policy in dict(UPGRADE_POLICY_CHOICES)
             else UPGRADE_ANY,

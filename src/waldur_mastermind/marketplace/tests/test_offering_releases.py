@@ -37,10 +37,23 @@ PASTED = [
 
 RELEASE_OPTIONS = {
     "releases_enabled": True,
-    "release_label": "Platform version",
     "release_upgrade_policy": "any",
     "release_minimum_stability": "alpha",
 }
+
+
+def release_picker(required=False, label="Platform version"):
+    """Order options with the option that picks the release."""
+    return {
+        "order": ["release_version"],
+        "options": {
+            "release_version": {
+                "type": "release",
+                "label": label,
+                "required": required,
+            }
+        },
+    }
 
 
 @ddt
@@ -309,8 +322,6 @@ class ReleaseApiTest(test.APITestCase):
     def test_settings_round_trip_through_update_integration(self):
         options = {
             "releases_enabled": True,
-            "release_label": "Distribution",
-            "release_required": True,
             "release_upgrade_policy": "minor",
             "release_allow_downgrade": True,
             "release_minimum_stability": "rc",
@@ -338,6 +349,7 @@ class ReleaseOrderTest(test.APITestCase):
             state=OfferingStates.ACTIVE,
             shared=True,
             plugin_options={**RELEASE_OPTIONS, "release_minimum_stability": "stable"},
+            options=release_picker(),
         )
         self.plan = factories.PlanFactory(offering=self.offering)
         for version in PASTED + ["v1.1.0", "v2.0.0"]:
@@ -429,10 +441,7 @@ class ReleaseOrderTest(test.APITestCase):
         )
 
     def test_order_edit_cannot_drop_a_required_release(self):
-        self.offering.plugin_options = {
-            **self.offering.plugin_options,
-            "release_required": True,
-        }
+        self.offering.options = release_picker(required=True)
         self.offering.save()
         response = self.order(attributes={"name": "x", "release_version": "v1.0.0"})
         order = models.Order.objects.get(uuid=response.data["uuid"])
@@ -445,10 +454,7 @@ class ReleaseOrderTest(test.APITestCase):
     def test_order_edit_repeating_no_release_is_not_checked_again(self):
         response = self.order(attributes={"name": "x"})
         order = models.Order.objects.get(uuid=response.data["uuid"])
-        self.offering.plugin_options = {
-            **self.offering.plugin_options,
-            "release_required": True,
-        }
+        self.offering.options = release_picker(required=True)
         self.offering.save()
         order = self.edit(order, {"name": "y", "release_version": ""})
         self.assertEqual(order.attributes["name"], "y")
@@ -501,12 +507,37 @@ class ReleaseOrderTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_required_release(self):
-        self.offering.plugin_options["release_required"] = True
+        self.offering.options = release_picker(required=True)
         self.offering.save()
-        self.assertEqual(self.order().status_code, status.HTTP_400_BAD_REQUEST)
-        self.offering.plugin_options["release_required"] = False
+        response = self.order()
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("release_version", response.data)
+        self.offering.options = release_picker(required=False)
         self.offering.save()
         self.assertEqual(self.order().status_code, status.HTTP_201_CREATED)
+
+    def test_offering_without_releases_ignores_a_required_picker(self):
+        # A release option left in place while releases are off asks for
+        # nothing: the order form leaves it out, and so may the order.
+        self.offering.options = release_picker(required=True)
+        self.offering.plugin_options = {}
+        self.offering.save()
+        self.assertEqual(self.order().status_code, status.HTTP_201_CREATED)
+
+    def test_label_and_required_come_from_the_release_option(self):
+        self.offering.options = release_picker(required=True, label="Distribution")
+        settings = releases.ReleaseSettings.of(self.offering)
+        self.assertEqual(settings.label, "Distribution")
+        self.assertTrue(settings.required)
+        self.offering.options = {}
+        settings = releases.ReleaseSettings.of(self.offering)
+        self.assertEqual(settings.label, "")
+        self.assertFalse(settings.required)
+
+    def test_null_release_names_none(self):
+        response = self.order(attributes={"release_version": None})
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertFalse(response.data["attributes"].get("release_version"))
 
     def test_offering_without_releases_refuses_one(self):
         self.offering.plugin_options = {}
@@ -531,6 +562,7 @@ class SwitchReleaseTest(test.APITestCase):
                 "release_minimum_stability": "stable",
                 "release_upgrade_policy": "minor",
             },
+            options=release_picker(),
         )
         self.plan = factories.PlanFactory(offering=self.offering)
         for version in PASTED + ["v1.1.0", "v2.0.0"]:
@@ -850,6 +882,48 @@ class SwitchReleaseTest(test.APITestCase):
 
 
 class ReservedAttributeTest(SimpleTestCase):
+    def test_release_option_takes_the_release_name(self):
+        serializer = catalog_serializers.OfferingOptionsSerializer(
+            data=release_picker(required=True)
+        )
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+
+    def test_release_option_under_another_name_is_refused(self):
+        serializer = catalog_serializers.OfferingOptionsSerializer(
+            data={
+                "order": ["version"],
+                "options": {"version": {"type": "release", "label": "Version"}},
+            }
+        )
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("release_version", str(serializer.errors["options"]))
+
+    def test_release_option_is_always_shown(self):
+        # Hidden, it would be stripped from the order, and a required one
+        # then refuses the order for a field the customer cannot see.
+        serializer = catalog_serializers.OfferingOptionsSerializer(
+            data={
+                "order": ["pinned", "release_version"],
+                "options": {
+                    "pinned": {"type": "boolean", "label": "Pin a release"},
+                    "release_version": {
+                        "type": "release",
+                        "label": "Platform version",
+                        "required": True,
+                        "visible_if": {"field": "pinned", "values": [True]},
+                    },
+                },
+            }
+        )
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("always shown", str(serializer.errors["options"]))
+
+    def test_resource_options_take_no_release_option(self):
+        serializer = catalog_serializers.OfferingOptionsSerializer(
+            data=release_picker(), for_resource=True
+        )
+        self.assertFalse(serializer.is_valid())
+
     def test_options_cannot_take_release_attribute_names(self):
         for name in releases.RESERVED_ATTRIBUTES:
             serializer = catalog_serializers.OfferingOptionsSerializer(
