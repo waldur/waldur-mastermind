@@ -15,7 +15,7 @@ from waldur_mastermind.marketplace.enums import OfferingStates
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import availability as availability_module
-from . import bindings, dependencies, enums, filters, models
+from . import bindings, dependencies, enums, filters, models, template_quotes
 from . import permissions as environment_permissions
 
 # Who InfosystemSerializer.validate lets create an infosystem: the permission
@@ -2408,6 +2408,14 @@ class CapacityQuoteRequestSerializer(TemplateQuoteRequestSerializer):
         help_text=_("Price on this offering only; every fitting one if empty."),
     )
     sizings = CapacitySizingSerializer(many=True)
+    exact = serializers.BooleanField(
+        default=False,
+        help_text=_(
+            "Simulate the organization's month, with its discounts and "
+            "credit, instead of the plans' own estimates. Slow: for a few "
+            "sizings on one offering."
+        ),
+    )
 
     def validate_sizings(self, value):
         if not value:
@@ -2563,6 +2571,12 @@ class CapacityQuoteComponentSerializer(serializers.Serializer):
 
 
 class CapacityQuoteSerializer(serializers.Serializer):
+    exact = serializers.BooleanField(
+        help_text=_(
+            "Whether the prices are the organization's own, simulated, or "
+            "the plans' estimates before its discounts and credit."
+        )
+    )
     category_uuid = serializers.CharField()
     category_title = serializers.CharField()
     components = CapacityQuoteComponentSerializer(many=True)
@@ -2596,6 +2610,7 @@ def serialize_capacity_quote(result) -> dict:
 
     category = result["category"]
     return {
+        "exact": result["exact"],
         "category_uuid": category.uuid.hex,
         "category_title": category.title,
         "components": [
@@ -2692,6 +2707,90 @@ class CostPlanRequestSerializer(TemplateQuoteRequestSerializer):
             "(test, staging, production)."
         ),
     )
+
+
+class DraftComponentSerializer(serializers.Serializer):
+    """A function of a template put together in the calculator."""
+
+    uuid = serializers.RegexField(
+        r"^[0-9a-f]{32}$",
+        help_text=_(
+            "The caller's id for the function, 32 hex digits: choices and "
+            "exclusions name it."
+        ),
+    )
+    name = serializers.CharField(max_length=150)
+    role = serializers.ChoiceField(
+        choices=enums.ComponentRoles.CHOICES, default=enums.ComponentRoles.OTHER
+    )
+    category = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=catalog_models.Category.objects.all()
+    )
+    offering_type = serializers.CharField(
+        max_length=100, required=False, allow_blank=True, default=""
+    )
+    sizing = serializers.DictField(
+        child=serializers.IntegerField(min_value=0),
+        help_text=_("Amounts by category component type, such as vcpu, ram, storage."),
+    )
+    count = serializers.IntegerField(min_value=1, max_value=100, default=1)
+
+
+class DraftRequestMixin(serializers.Serializer):
+    """The functions of a template put together in the calculator, priced
+    or started as a saved template's would be."""
+
+    components = DraftComponentSerializer(many=True)
+
+    def validate_components(self, value):
+        if not value:
+            raise serializers.ValidationError(_("Add at least one function."))
+        if len(value) > template_quotes.MAX_DRAFT_COMPONENTS:
+            raise serializers.ValidationError(
+                _("At most %(count)s functions can be priced at once.")
+                % {"count": template_quotes.MAX_DRAFT_COMPONENTS}
+            )
+        for field in ("uuid", "name"):
+            values = [item[field] for item in value]
+            if len(set(values)) != len(values):
+                raise serializers.ValidationError(
+                    _("Each function needs a %(field)s of its own.") % {"field": field}
+                )
+        return value
+
+    @staticmethod
+    def draft(validated_data) -> template_quotes.Draft:
+        return template_quotes.Draft(
+            name=str(_("Custom")),
+            components=[
+                models.TemplateComponent(
+                    # As saved components hold it, so that ``uuid.hex`` works.
+                    uuid=models.TemplateComponent._meta.get_field("uuid").to_python(
+                        item["uuid"]
+                    ),
+                    name=item["name"],
+                    role=item["role"],
+                    category=item["category"],
+                    offering_type=item["offering_type"],
+                    sizing={k: v for k, v in item["sizing"].items() if v},
+                    count=item["count"],
+                    required_count=1,
+                )
+                for item in validated_data["components"]
+            ],
+        )
+
+
+class DraftQuoteRequestSerializer(DraftRequestMixin, TemplateQuoteRequestSerializer):
+    pass
+
+
+class DraftCostPlanRequestSerializer(DraftRequestMixin, CostPlanRequestSerializer):
+    pass
+
+
+class DraftApplyRequestSerializer(DraftRequestMixin, TemplateApplyRequestSerializer):
+    pass
 
 
 class TemplateExtendRequestSerializer(serializers.Serializer):

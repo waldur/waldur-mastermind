@@ -78,7 +78,10 @@ def get_cost_plan_pdf_data(plan: dict, customer) -> dict:
             },
             {
                 "label": str(_("Template")),
-                "value": f"{template.name} (v{template.version})",
+                # A template put together in the calculator has no version.
+                "value": f"{template.name} (v{template.version})"
+                if template.version is not None
+                else template.name or str(_("Custom")),
             },
             {"label": str(_("Size")), "value": str(plan["tier"]).capitalize()},
             {

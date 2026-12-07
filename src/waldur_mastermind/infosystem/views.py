@@ -654,6 +654,8 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     module_features = {
         "quote": enums.COST_ESTIMATION,
         "cost_plan_pdf": enums.COST_ESTIMATION,
+        "draft_quote": enums.COST_ESTIMATION,
+        "draft_cost_plan_pdf": enums.COST_ESTIMATION,
     }
     create_permissions = update_permissions = partial_update_permissions = [
         structure_permissions.is_staff
@@ -689,6 +691,21 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
                 "organization may order only."
             )
         ],
+        "draft_quote": [
+            access.custom(
+                "As for quote: whoever may create infosystems in the "
+                "organization named, and staff and support; any signed-in "
+                "user without an organization."
+            )
+        ],
+        "draft_cost_plan_pdf": [
+            access.custom(
+                "As for quote: whoever may create infosystems in the "
+                "organization named, and staff and support; any signed-in "
+                "user without an organization."
+            )
+        ],
+        "draft_apply": [serializers.CREATES_INFOSYSTEM],
     }
 
     @extend_schema(
@@ -728,7 +745,9 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
     def capacity_quote(self, request):
         """Price raw capacity for an organization: each sizing (an
         environment in a year of a forecast) on the offerings of a category,
-        with the cheapest plan that covers it. Nothing is saved."""
+        with the cheapest plan that covers it. By the plans' own estimates,
+        or with ``exact`` by simulating the organization's month. Nothing is
+        saved."""
         serializer = serializers.CapacityQuoteRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -740,12 +759,89 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
                 data["category"],
                 [(item["key"], item["sizing"]) for item in data["sizings"]],
                 data.get("offering"),
+                exact=data["exact"],
             )
         except template_quotes.TemplateError as e:
             raise exceptions.ValidationError(str(e))
         return Response(serializers.serialize_capacity_quote(result))
 
     capacity_quote_permissions = []
+
+    @extend_schema(
+        request=serializers.DraftQuoteRequestSerializer,
+        responses={200: serializers.QuoteSerializer},
+    )
+    @action(detail=False, methods=["post"])
+    def draft_quote(self, request):
+        """Price functions put together in the calculator, as quote prices a
+        template's: each with the offerings that can provide it, the one
+        chosen (or the cheapest), and the total. Nothing is saved."""
+        serializer = serializers.DraftQuoteRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        _check_may_price(request, data["customer"])
+        try:
+            result = template_quotes.quote(
+                serializer.draft(data),
+                data["customer"],
+                data["project"],
+                data["tier"],
+                data["kind"],
+                data.get("choices"),
+            )
+        except template_quotes.TemplateError as e:
+            raise exceptions.ValidationError(str(e))
+        return Response(serializers.serialize_quote(result))
+
+    draft_quote_permissions = []
+
+    @extend_schema(
+        request=serializers.DraftCostPlanRequestSerializer,
+        responses={(200, "application/pdf"): OpenApiTypes.BINARY},
+        description=(
+            "The cost plan as PDF of functions put together in the calculator, "
+            "as cost_plan_pdf makes it of a template."
+        ),
+    )
+    @action(detail=False, methods=["post"])
+    def draft_cost_plan_pdf(self, request):
+        serializer = serializers.DraftCostPlanRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        _check_may_price(request, data["customer"])
+        plan = template_quotes.cost_plan(
+            serializer.draft(data),
+            data["customer"],
+            data["project"],
+            data["tier"],
+            data.get("choices"),
+            excluded=data.get("excluded"),
+        )
+        content = cost_plan_document.create_cost_plan_pdf(plan, data["customer"])
+        response = HttpResponse(content, content_type="application/pdf")
+        response["Content-Disposition"] = 'attachment; filename="cost-plan.pdf"'
+        return response
+
+    draft_cost_plan_pdf_permissions = []
+
+    @extend_schema(
+        request=serializers.DraftApplyRequestSerializer,
+        responses={201: serializers.InfosystemEnvironmentSerializer},
+    )
+    @action(detail=False, methods=["post"])
+    def draft_apply(self, request):
+        """Start an environment from functions put together in the
+        calculator, as apply starts one from a template: planned components
+        on the offerings chosen (or the cheapest), in a new infosystem or the
+        one named."""
+        serializer = serializers.DraftApplyRequestSerializer(
+            data=request.data, context={"request": request}
+        )
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        return self._apply(serializer.draft(data), data, template=None)
+
+    draft_apply_permissions = []
 
     @extend_schema(
         request=serializers.CostPlanRequestSerializer,
@@ -795,14 +891,20 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
             data=request.data, context={"request": request}
         )
         serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
+        return self._apply(template, serializer.validated_data, template=template)
+
+    apply_permissions = []
+
+    def _apply(self, source, data, template):
+        """The environment ``source`` starts, in a new infosystem made from
+        ``template`` (none for a draft) or the one named."""
         with transaction.atomic():
             infosystem = data.get("infosystem") or models.Infosystem.objects.create(
                 customer=data["customer"], name=data["name"], template=template
             )
             try:
                 environment = template_quotes.apply(
-                    template,
+                    source,
                     infosystem,
                     data["project"],
                     kind=data["kind"],
@@ -823,8 +925,6 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
             ).data,
             status=status.HTTP_201_CREATED,
         )
-
-    apply_permissions = []
 
     @extend_schema(
         request=serializers.TemplateExtendRequestSerializer,

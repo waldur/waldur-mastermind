@@ -447,6 +447,156 @@ class CapacityQuoteTest(QuoteFixture):
         response = self.capacity([{"key": "prod:1", "sizing": {"vcpu": 1}}])
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
+    def test_the_forecast_is_priced_by_the_plans_own_estimates(self):
+        with mock.patch.object(
+            template_quotes.billing_simulation, "simulate"
+        ) as simulate:
+            response = self.capacity(
+                [{"key": "prod:1", "sizing": {"vcpu": 4, "ram": 8}}]
+            )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        simulate.assert_not_called()
+        self.assertFalse(response.data["exact"])
+        row = self.offerings(response)["Cheap VMs"]["rows"][0]
+        # 4 vCPU at 2 and 8 GB RAM at 1, a month.
+        self.assertEqual(Decimal(row["monthly"]), Decimal(16))
+
+    def test_estimates_leave_out_plans_the_organization_may_not_order(self):
+        group = structure_factories.OrganizationGroupFactory()
+        self.cheap_plan.organization_groups.add(group)
+        response = self.capacity([{"key": "prod:1", "sizing": {"vcpu": 4}}])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertFalse(self.offerings(response)["Cheap VMs"]["complete"])
+
+    def test_an_exact_quote_simulates_the_organizations_month(self):
+        with mock.patch.object(
+            template_quotes.billing_simulation,
+            "simulate",
+            wraps=template_quotes.billing_simulation.simulate,
+        ) as simulate:
+            response = self.capacity(
+                [{"key": "prod:1", "sizing": {"vcpu": 4, "ram": 8}}],
+                offering=self.cheap.uuid.hex,
+                exact=True,
+            )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(simulate.called)
+        self.assertTrue(response.data["exact"])
+        row = response.data["offerings"][0]["rows"][0]
+        self.assertEqual(Decimal(row["monthly"]), Decimal(16))
+
+    def test_an_exact_quote_takes_a_few_sizings_only(self):
+        sizings = [
+            {"key": f"env:{n}", "sizing": {"vcpu": n + 1}}
+            for n in range(template_quotes.MAX_EXACT_SIZINGS + 1)
+        ]
+        response = self.capacity(sizings, exact=True)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class DraftQuoteTest(QuoteFixture):
+    """Functions put together in the calculator, not saved as a template,
+    priced and started as a template's are."""
+
+    def functions(self):
+        return [
+            {
+                "uuid": "a" * 32,
+                "name": "app",
+                "role": enums.ComponentRoles.APPLICATION,
+                "category": self.category.uuid.hex,
+                "sizing": {"vcpu": 4, "ram": 8},
+                "count": 2,
+            },
+            {
+                "uuid": "b" * 32,
+                "name": "db",
+                "category": self.category.uuid.hex,
+                "sizing": {"vcpu": 2, "ram": 4},
+            },
+        ]
+
+    def post(self, action, **data):
+        payload = {
+            "customer": self.customer.uuid.hex,
+            "project": self.project.uuid.hex,
+            "components": self.functions(),
+        }
+        payload.update(data)
+        return self.client.post(
+            reverse(f"infosystem-template-{action}"), payload, format="json"
+        )
+
+    def test_a_draft_costs_what_the_same_template_costs(self):
+        draft = self.post("draft-quote")
+        self.assertEqual(draft.status_code, status.HTTP_200_OK, draft.data)
+        template = self.client.post(
+            template_url(self.template, "quote"),
+            {"customer": self.customer.uuid.hex, "project": self.project.uuid.hex},
+            format="json",
+        )
+        self.assertEqual(draft.data["monthly"], template.data["monthly"])
+        self.assertEqual(
+            [c["uuid"] for c in draft.data["components"]], ["a" * 32, "b" * 32]
+        )
+
+    def test_a_choice_names_a_function_by_its_uuid(self):
+        response = self.post("draft-quote", choices={"a" * 32: self.dear.uuid.hex})
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        # Dear VMs cannot price vcpu, so the cheapest that fits is kept.
+        app = response.data["components"][0]
+        self.assertEqual(app["chosen_offering_uuid"], self.cheap.uuid.hex)
+
+    def test_functions_need_names_of_their_own(self):
+        functions = self.functions()
+        functions[1]["name"] = "app"
+        response = self.post("draft-quote", components=functions)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("components", response.data)
+
+    def test_a_draft_needs_a_function(self):
+        response = self.post("draft-quote", components=[])
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_list_prices_need_no_organization(self):
+        response = self.client.post(
+            reverse("infosystem-template-draft-quote"),
+            {"components": self.functions()},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_owner_of_another_organization_cannot_quote(self):
+        self.client.force_authenticate(structure_fixtures.ProjectFixture().owner)
+        response = self.post("draft-quote")
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_the_cost_plan_of_a_draft_is_a_pdf(self):
+        response = self.post("draft-cost-plan-pdf", excluded={"test": ["b" * 32]})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertTrue(response.content.startswith(b"%PDF"))
+
+    def test_a_draft_starts_an_infosystem(self):
+        response = self.post("draft-apply", name="Shop")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        environment = models.InfosystemEnvironment.objects.get(
+            uuid=response.data["uuid"]
+        )
+        self.assertEqual(environment.infosystem.name, "Shop")
+        self.assertIsNone(environment.infosystem.template)
+        app = environment.components.get(name="app")
+        self.assertEqual(app.kind, enums.ComponentKinds.PLANNED)
+        self.assertEqual(app.intended_plan, self.cheap_plan)
+        self.assertEqual(app.planned_limits, {"vcpu": 4, "ram": 8})
+        self.assertEqual(app.planned_count, 2)
+        self.assertFalse(environment.dependencies.exists())
+
+    def test_a_user_who_may_not_create_infosystems_cannot_start_one(self):
+        self.client.force_authenticate(self.fixture.user)
+        response = self.post("draft-apply", name="Shop")
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
 
 class TemplateAccessTest(test.APITestCase):
     def setUp(self):

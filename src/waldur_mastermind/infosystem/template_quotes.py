@@ -57,6 +57,33 @@ class TemplateError(Exception):
     pass
 
 
+# At most this many functions in a template put together in the calculator.
+MAX_DRAFT_COMPONENTS = 50
+
+
+@dataclasses.dataclass
+class Draft:
+    """A template put together in the calculator and saved nowhere: its
+    functions are unsaved template components, told apart by their uuid, and
+    it has no connections between them."""
+
+    components: list[models.TemplateComponent]
+    name: str = ""
+    version = None
+
+
+def _components(template) -> list[models.TemplateComponent]:
+    if isinstance(template, Draft):
+        return list(template.components)
+    return list(template.components.select_related("category"))
+
+
+def _dependencies(template) -> list:
+    if isinstance(template, Draft):
+        return []
+    return list(template.dependencies.all())
+
+
 def scaled(component: models.TemplateComponent, tier: str, profile: str):
     """The sizing and count of ``component`` in a tier and an environment."""
     factor = TIERS[tier] * PROFILES[profile]["size"]
@@ -177,6 +204,18 @@ class ListPricer:
         )
 
 
+class EstimatePricer(ListPricer):
+    """The plan's own estimate at the limits ordered, for an organization:
+    only the plans it may order are priced, but no discount, credit or price
+    agreed with it applies. A plan is priced in microseconds where the
+    simulation of the organization's month takes a second, which is what a
+    forecast of many environments over many years can afford."""
+
+    def __init__(self, customer, project):
+        self.customer = customer
+        self.project = project
+
+
 def _pricer(customer, project, month=None):
     return Pricer(customer, project, month) if customer else ListPricer()
 
@@ -245,7 +284,7 @@ def candidate(offering, component, sizing, pricer: Pricer | ListPricer) -> Candi
 
 
 def quote(
-    template: models.InfosystemTemplate,
+    template: models.InfosystemTemplate | Draft,
     customer,
     project,
     tier=DEFAULT_TIER,
@@ -266,7 +305,7 @@ def quote(
     rows = []
     total = Decimal(0)
     complete = True
-    for component in template.components.select_related("category"):
+    for component in _components(template):
         sizing, count = scaled(component, tier, profile)
         candidates = [
             candidate(offering, component, sizing, pricer)
@@ -312,6 +351,9 @@ def quote(
 # How many sizings one capacity quote may price: every environment of a
 # forecast in every year of it.
 MAX_CAPACITY_SIZINGS = 200
+# How many of them an exact quote may price: each one simulates the
+# organization's month for every plan of every offering.
+MAX_EXACT_SIZINGS = 10
 
 
 @dataclasses.dataclass
@@ -334,18 +376,35 @@ def capacity_quote(
     sizings: list[tuple[str, dict]],
     offering=None,
     month=None,
+    exact=False,
 ) -> dict:
     """Raw capacity priced on a category's offerings: each named sizing (an
     environment in a year of a forecast) on every offering the organization
     may order, or on ``offering`` only, with the cheapest plan that covers it.
-    An all-zero sizing costs nothing and is not priced."""
+    An all-zero sizing costs nothing and is not priced.
+
+    By the plans' own estimates unless ``exact``: an exact quote simulates
+    the organization's month, with its discounts and credit, and is for a
+    few sizings on one offering."""
     if len(sizings) > MAX_CAPACITY_SIZINGS:
         raise TemplateError(
             _("At most %(count)s sizings can be priced at once.")
             % {"count": MAX_CAPACITY_SIZINGS}
         )
+    if exact and len(sizings) > MAX_EXACT_SIZINGS:
+        raise TemplateError(
+            _("At most %(count)s sizings can be priced exactly at once.")
+            % {"count": MAX_EXACT_SIZINGS}
+        )
+    if exact and customer is None:
+        raise TemplateError(_("Exact prices are for an organization."))
     need = _CapacityNeed(category=category)
-    pricer = _pricer(customer, project, month)
+    if exact:
+        pricer = _pricer(customer, project, month)
+    elif customer is not None:
+        pricer = EstimatePricer(customer, project)
+    else:
+        pricer = ListPricer()
     offerings = _offerings(need, customer)
     if offering is not None:
         offerings = [o for o in offerings if o.pk == offering.pk]
@@ -379,7 +438,7 @@ def capacity_quote(
             r["offering"].name,
         )
     )
-    return {"category": category, "offerings": results}
+    return {"category": category, "offerings": results, "exact": exact}
 
 
 def _unique_name(infosystem, name):
@@ -394,7 +453,7 @@ def _unique_name(infosystem, name):
 
 @transaction.atomic
 def apply(
-    template: models.InfosystemTemplate,
+    template: models.InfosystemTemplate | Draft,
     infosystem: models.Infosystem,
     project,
     kind=enums.EnvironmentKinds.PRODUCTION,
@@ -424,12 +483,13 @@ def _add_components(environment, template, result, only=None) -> dict:
     that name instead. ``only``, when given, are the template component uuids
     to add."""
     existing = {c.name: c for c in environment.components.all()}
+    # By uuid: the functions of a draft are not saved and have no pk.
     by_template = {}
     added, kept = [], []
     for row in result["components"]:
         component = row["component"]
         if component.name in existing:
-            by_template[component.pk] = existing[component.name]
+            by_template[component.uuid.hex] = existing[component.name]
             kept.append(component.name)
             continue
         if only is not None and component.uuid.hex not in only:
@@ -450,12 +510,12 @@ def _add_components(environment, template, result, only=None) -> dict:
             critical=component.critical,
             entry_point=component.entry_point,
         )
-        by_template[component.pk] = created
+        by_template[component.uuid.hex] = created
         added.append(created)
     dependencies = 0
-    for dependency in template.dependencies.all():
-        source = by_template.get(dependency.from_component_id)
-        target = by_template.get(dependency.to_component_id)
+    for dependency in _dependencies(template):
+        source = by_template.get(dependency.from_component.uuid.hex)
+        target = by_template.get(dependency.to_component.uuid.hex)
         if source is None or target is None:
             continue
         _, made = models.Dependency.objects.get_or_create(
@@ -598,7 +658,7 @@ PLAN_PHASES = (
 
 
 def cost_plan(
-    template: models.InfosystemTemplate,
+    template: models.InfosystemTemplate | Draft,
     customer,
     project,
     tier=DEFAULT_TIER,
@@ -631,7 +691,7 @@ def cost_plan(
             phase_row = next(
                 r
                 for r in quotes[phase]["components"]
-                if r["component"].pk == component.pk
+                if r["component"].uuid.hex == uuid
             )
             item = next(
                 (
