@@ -3778,11 +3778,26 @@ class StorageDataTypeSerializer(serializers.Serializer):
     label = serializers.CharField()
 
 
+class StoredHexUUIDField(serializers.UUIDField):
+    """A UUID taken in any form and given as 32 hex digits. Offering options
+    are JSON, so they hold it as a string, which a plain UUIDField cannot give
+    back: it expects a UUID object."""
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("format", "hex")
+        super().__init__(**kwargs)
+
+    def to_representation(self, value):
+        if isinstance(value, str):
+            value = self.to_internal_value(value)
+        return super().to_representation(value)
+
+
 class ResourceReferenceConfigSerializer(serializers.Serializer):
     """Which existing resources a resource_reference input accepts."""
 
     offering_uuids = serializers.ListField(
-        child=serializers.UUIDField(format="hex"),
+        child=StoredHexUUIDField(),
         allow_empty=False,
         help_text=_(
             "Offerings whose resources may be referred to; the provider's own."
