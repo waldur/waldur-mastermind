@@ -1,6 +1,7 @@
 from waldur_mastermind.marketplace import (
     provider_offerings,
     provider_plans,
+    provider_resources,
     service_providers,
 )
 from waldur_mastermind.marketplace.catalog import urls as catalog_urls
@@ -39,6 +40,7 @@ def register_in(router):
     accounts_urls.register_urls(router)
     orders_urls.register_urls(router)
     resources_urls.register_urls(router)
+    provider_resources.register_urls(router)
     api_keys_urls.register_urls(router)
     s3_browser_urls.register_urls(router)
     maintenance_urls.register_urls(router)

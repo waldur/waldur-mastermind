@@ -33,6 +33,11 @@ Presets whose `_metadata.rebase_billing_history` is `true` (`credit_realistic`,
 `public_sector_accounting`) have their invoices and usages moved on load so the newest month
 is the current one; the others keep the dates they were generated with.
 
+A resource may give `end_date_in_days` instead of `end_date`: the loader sets its end date to
+that many days after the load date (negative for one already past its end). `resource_renewal`
+uses it to keep one resource expired and the others inside its reminder windows. Both shifts
+apply only through `demo_presets load` and the presets API, not `import_structure`.
+
 To regenerate `public_sector_accounting`:
 
 ```bash

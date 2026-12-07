@@ -5,7 +5,7 @@ from decimal import ROUND_CEILING, Decimal
 from typing import TYPE_CHECKING, cast
 
 from dateutil.relativedelta import relativedelta
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Index, Q, Sum, UniqueConstraint
 from django.utils import timezone
 from django.utils.text import slugify
@@ -36,6 +36,7 @@ from waldur_mastermind.marketplace.catalog.models import (
     Plan,
 )
 from waldur_mastermind.marketplace.enums import (
+    RESOURCE_SLUG_MAX_LENGTH,
     BillingTypes,
     DiscountAggregations,
     LimitDecreasePolicies,
@@ -47,6 +48,8 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
     UsageLimitAction,
 )
+from waldur_mastermind.marketplace.pricing import periods as pricing_periods
+from waldur_mastermind.marketplace.resources import lifecycle
 
 if TYPE_CHECKING:
     from waldur_mastermind.marketplace.orders.models import Order
@@ -60,14 +63,6 @@ logger = logging.getLogger(__name__)
 # The furthest a lowered prepaid limit moves the paid-up end date when none of
 # its components sets a maximum renewal duration: 50 years, the renewal cap.
 MAX_STRETCH_MONTHS = 600
-
-
-def term_quantity(difference, months) -> Decimal:
-    """The units a change of ``difference`` is charged for over ``months``
-    calendar months (``core_utils.calendar_months``), to the precision the
-    invoice item stores; a credit negative."""
-    precision = Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES)
-    return (Decimal(difference) * Decimal(months)).quantize(precision)
 
 
 class CostEstimateMixin(models.Model):
@@ -89,7 +84,7 @@ class CostEstimateMixin(models.Model):
 
     def _get_cost_dates(self):
         """Return (start_date, end_date) for prepaid duration calculation."""
-        start_date = getattr(self, "start_date", None) or timezone.now().date()
+        start_date = getattr(self, "start_date", None) or timezone.localdate()
         end_date = getattr(self, "end_date", None)
         return start_date, end_date
 
@@ -126,7 +121,7 @@ class CostEstimateMixin(models.Model):
 
         # Proactive policy validation for new resources. PolicyException is
         # a DRF ValidationError, so letting it propagate yields HTTP 400
-        # from OrderCreateSerializer.create and rolls back the transaction.
+        # from orders.services.place_order and rolls back the transaction.
         if self._should_validate_cost_policies():
             self._validate_project_cost_policies()
 
@@ -231,12 +226,6 @@ class ResourceDetailsMixin(
         blank=True,
         help_text=_("Timestamp of the last end_date change."),
     )
-
-
-# Resource.slug is a SlugField (max_length 50). When slug generation is customized
-# on the offering (via a slug template or a custom length), the slug is bounded by
-# this value to leave room for a uniqueness suffix appended on collisions.
-RESOURCE_SLUG_MAX_LENGTH = 40
 
 
 # Upper bound on how far a {counter} slug template will advance its counter while
@@ -479,11 +468,23 @@ class Resource(
         end_date_changed = not self._state.adding and self.tracker.has_changed(
             "end_date"
         )
-        super().save(*args, **kwargs)
+        # One transaction for a save and what it means, when it may mean
+        # something: the lifecycle events go out from post_save
+        # (resources.lifecycle), and a receiver that cannot follow the change
+        # (billing, plan periods) undoes it.
+        if lifecycle.may_announce(self, update_fields):
+            with transaction.atomic():
+                super().save(*args, **kwargs)
+        else:
+            super().save(*args, **kwargs)
         if end_date_changed:
             Resource.objects.filter(pk=self.pk).update(
                 end_date_updated_at=timezone.now()
             )
+
+    def has_open_plan_period(self) -> bool:
+        """Whether a plan period of the resource is open: it is in service."""
+        return ResourcePlanPeriod.objects.filter(resource=self, end=None).exists()
 
     def _update_terminated_at(self, update_fields: set[str] | None):
         # Done here because the transition is not the only way in:
@@ -1140,7 +1141,9 @@ class Resource(
                         "end": current_end_date,
                         "days": remaining_days,
                         "months_exact": remaining_months,
-                        "quantity": term_quantity(increase, remaining_months),
+                        "quantity": pricing_periods.term_quantity(
+                            increase, remaining_months
+                        ),
                     }
                 )
             lines.append(
@@ -1210,7 +1213,7 @@ class Resource(
                 "end": term_end,
                 "days": (term_end - today).days,
                 "months_exact": months,
-                "quantity": term_quantity(increase, months),
+                "quantity": pricing_periods.term_quantity(increase, months),
             }
             line["total"] = quantize_price(line["unit_price"] * line["quantity"])
             line.update(
@@ -1315,7 +1318,7 @@ class Resource(
                 "months": remaining_months,
                 "days": remaining_days,
                 "months_exact": months_exact,
-                "quantity": term_quantity(difference, months_exact),
+                "quantity": pricing_periods.term_quantity(difference, months_exact),
             }
             # Priced on the absolute amount and signed afterwards, so a credit is
             # rounded the way the invoice rounds its negative item.

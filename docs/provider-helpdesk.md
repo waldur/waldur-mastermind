@@ -322,7 +322,7 @@ Each backend implements `from_settings(settings_dict)` classmethod and `_get_con
 | `/api/provider-tickets/{uuid}/assign/` | POST | Assign to team member |
 | `/api/provider-tickets/{uuid}/claim/` | POST | Claim ticket for self |
 | `/api/provider-tickets/{uuid}/customer_context/` | GET | Get caller/resource context |
-| `/api/provider-tickets/{uuid}/stats/` | GET | Provider-scoped statistics |
+| `/api/provider-tickets/stats/` | GET | Provider-scoped statistics |
 
 ### Provider Team Management
 
@@ -330,7 +330,7 @@ Each backend implements `from_settings(settings_dict)` classmethod and `_get_con
 |----------|--------|-------------|
 | `/api/provider-support-users/` | GET/POST | List/create team members |
 | `/api/provider-support-users/{uuid}/` | GET/PATCH/DELETE | Manage team member |
-| `/api/provider-support-users/{uuid}/team_workload/` | GET | View team workload |
+| `/api/provider-support-users/team_workload/` | GET | View team workload |
 
 ### Provider Canned Responses
 

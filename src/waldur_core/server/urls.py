@@ -33,11 +33,11 @@ from waldur_mastermind.marketplace.accounts.views import (
     ServiceProviderCourseAccountsViewSet,
     ServiceProviderProjectServiceAccountsViewSet,
 )
-from waldur_mastermind.marketplace.catalog.views import (
+from waldur_mastermind.marketplace.catalog.views import ServiceProviderOfferingsViewSet
+from waldur_mastermind.marketplace.resources.provider_consumers import (
     ServiceProviderCustomerProjectsViewSet,
     ServiceProviderCustomersViewSet,
     ServiceProviderKeysViewSet,
-    ServiceProviderOfferingsViewSet,
     ServiceProviderProjectPermissionsViewSet,
     ServiceProviderProjectsViewSet,
     ServiceProviderUserCustomersViewSet,

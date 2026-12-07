@@ -88,6 +88,8 @@ FIELD_LABELS = {
     "assigns_roles": "Assigns roles",
     "checklist": "Checklist",
     "min_score_threshold": "Minimum score",
+    "review_score_min": "Lowest score",
+    "review_score_max": "Highest score",
 }
 
 SEVERITY_LABELS = {"error": "Error", "warning": "Warning", "info": "Note"}

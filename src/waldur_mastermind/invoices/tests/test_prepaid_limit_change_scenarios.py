@@ -47,7 +47,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     RenewalTerms,
 )
-from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories
@@ -888,7 +888,9 @@ class PrepaidLimitChangeScenarioTest(PrepaidScenarioMixin, test.APITestCase):
         self.resource.save()
 
         with self.captureOnCommitCallbacks(execute=True):
-            orders_callbacks.resource_update_succeeded(self.resource)
+            orders_services.complete_order(
+                order_or_resource=self.resource, order_type=OrderTypes.UPDATE
+            )
 
         # 150 x 2.56 x 7 7/30 to 3 Jul 2027, and 200 x 2.56 x 12.
         self.assertEqual(self._invoiced(), Decimal("2777.60") + Decimal("6144"))
@@ -903,7 +905,9 @@ class PrepaidLimitChangeScenarioTest(PrepaidScenarioMixin, test.APITestCase):
                 setattr(self.resource, name, value)
             self.resource.save()
         with self.captureOnCommitCallbacks(execute=True):
-            orders_callbacks.resource_update_succeeded(self.resource)
+            orders_services.complete_order(
+                order_or_resource=self.resource, order_type=OrderTypes.UPDATE
+            )
         order.refresh_from_db()
         return order
 

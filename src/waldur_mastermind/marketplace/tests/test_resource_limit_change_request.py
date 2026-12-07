@@ -13,6 +13,7 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import BillingTypes, OrderTypes
 from waldur_mastermind.marketplace.orders import resource_changes
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources import views as resources_views
 from waldur_mastermind.marketplace.tests import factories, fixtures
@@ -1044,8 +1045,7 @@ class ResourceLimitChangeRequestIncreaseOnlyTest(test.APITestCase):
         order = resource_changes.create_limit_update_order(
             self.resource,
             {"storage": 50},
-            self.fixture.staff,
-            validate_order=lambda order: None,
+            orders_services.OrderActor.system(self.fixture.staff),
         )
 
         self.assertEqual(order.limits, {"storage": 50})

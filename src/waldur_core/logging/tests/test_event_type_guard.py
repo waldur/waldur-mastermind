@@ -3,7 +3,7 @@ from unittest import mock
 from django.urls import reverse
 from rest_framework import status, test
 
-from waldur_core.logging import tasks, utils
+from waldur_core.logging import models, tasks, utils
 from waldur_core.structure.models import Customer
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
@@ -74,3 +74,55 @@ class EventTypeGuardTest(test.APITestCase):
 
         self.assertEqual(len(self.listed(staff, event_type=[GUARDED])), 1)
         self.assertTrue(self.hook_matches(staff, self.guarded))
+
+
+class EventTypesSharingAGuardTest(test.APITestCase):
+    """Event types guarded by one rule are excluded together: the rule is
+    asked once per listing, not once per type."""
+
+    def setUp(self):
+        self.fixture = structure_fixtures.CustomerFixture()
+        self.customer = self.fixture.customer
+        self.owner = self.fixture.owner
+        self.events = {
+            event_type: factories.EventFactory(event_type=event_type)
+            for event_type in ("guarded_one", "guarded_two", "plain_event")
+        }
+        for event in self.events.values():
+            factories.FeedFactory(scope=self.customer, event=event)
+        self.guard_calls = 0
+        patcher = mock.patch.dict(utils._event_type_guards, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        utils.register_event_type_guard("guarded_one", self.hidden_customers)
+        utils.register_event_type_guard("guarded_two", self.hidden_customers)
+
+    def hidden_customers(self, user):
+        self.guard_calls += 1
+        return Customer.objects.filter(id=self.customer.id)
+
+    def test_both_types_are_hidden_and_the_rule_is_asked_once(self):
+        self.client.force_authenticate(self.owner)
+        response = self.client.get(
+            EVENTS_URL,
+            {
+                "scope": structure_factories.CustomerFactory.get_url(self.customer),
+                "event_type": list(self.events),
+            },
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [e["uuid"] for e in response.data],
+            [self.events["plain_event"].uuid.hex],
+        )
+        self.assertEqual(self.guard_calls, 1)
+
+    def test_exclusion_tests_the_event_type_before_the_feed(self):
+        # "Of these types, and on a hidden feed": the type test is what keeps
+        # the planner from expecting the exclusion to drop half the events.
+        queryset = utils.exclude_hidden_events(self.owner, models.Event.objects.all())
+        sql = str(queryset.query)
+
+        self.assertEqual(sql.count("NOT ("), 1, sql)
+        self.assertLess(sql.index('"event_type" IN'), sql.index("logging_feed"))

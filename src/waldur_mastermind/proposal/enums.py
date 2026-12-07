@@ -637,12 +637,15 @@ class StepKinds:
     )
 
 
-# The one scale every review is scored on: its summary score and the score of
-# each criterion of its step. Score gates, score spreads and the averages
-# across a call compare reviews of different steps, so the scale is not
-# configurable per step. A summary score of 0 means "not rated yet".
+# The scale a new call's reviews are scored on: whole points from 1 to 5. A
+# call sets its own (``Call.review_score_*``, see ``review_scale``). Score
+# gates, score spreads and the averages across a call compare reviews of
+# different steps, so the scale is the call's, not a step's.
 REVIEW_SCORE_MIN = 1
 REVIEW_SCORE_MAX = 5
+REVIEW_SCORE_STEP = 1
+# The highest score a call's scale may reach.
+REVIEW_SCORE_LIMIT = 100
 # A criterion's weight in the review's overall score, relative to the other
 # criteria of its step.
 CRITERION_WEIGHT_MAX = 100

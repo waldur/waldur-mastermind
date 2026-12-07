@@ -10,7 +10,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
 )
-from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -137,7 +137,9 @@ class ChildResourceUsageTest(ChildOfferingBase):
             state=OrderStates.EXECUTING,
             plan=self.plan,
         )
-        orders_callbacks.resource_creation_succeeded(self.resource)
+        orders_services.complete_order(
+            order_or_resource=self.resource, order_type=OrderTypes.CREATE
+        )
         self.plan_period = models.ResourcePlanPeriod.objects.get(resource=self.resource)
 
     def report_usage(self, component_type):

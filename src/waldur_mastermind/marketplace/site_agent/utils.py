@@ -417,6 +417,18 @@ def _agent_covered_user_ids(
     )
 
 
+def stamp_glauth_integration_status(offering, request):
+    """Mark this offering's GLAUTH_SYNC integration as active and timestamped."""
+    integration_status, _ = site_agent_models.IntegrationStatus.objects.get_or_create(
+        offering=offering,
+        agent_type=site_agent_models.IntegrationStatus.AgentTypes.GLAUTH_SYNC,
+    )
+    integration_status.set_last_request_timestamp()
+    integration_status.service_name = request.headers.get("User-Agent", "")
+    integration_status.set_backend_active()
+    integration_status.save()
+
+
 def prepare_messages(
     offering: catalog_models.Offering,
     message_payload: dict,

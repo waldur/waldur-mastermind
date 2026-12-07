@@ -152,6 +152,17 @@ def send_resource_update_message_to_queue(
     utils.push_resource_update_message(instance, force=True)
 
 
+def push_resource_when_grace_period_changes(
+    sender, resource: resources_models.Resource, event_type=None, **kwargs
+):
+    """Tell the offering's agent that the resource's grace period window moved.
+
+    The grace flag in the message is computed, not stored, so no save of the
+    resource announces it; marketplace sends the event when it logs it.
+    """
+    utils.push_resource_update_message(resource)
+
+
 def send_account_message(
     account: accounts_models.ProjectServiceAccount | accounts_models.CourseAccount,
     created=True,

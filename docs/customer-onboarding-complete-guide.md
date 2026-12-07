@@ -273,7 +273,7 @@ class ValidationMethod:
                      ▼
 ┌─────────────────────────────────────────────────────────────┐
 │  Step 1: start_verification                                  │
-│  POST /api/onboarding/verifications/start_verification/     │
+│  POST /api/onboarding-verifications/start_verification/     │
 │  {                                                            │
 │    "validation_method": "ariregister",                       │
 │    "legal_person_identifier": "12345678",                    │
@@ -286,14 +286,14 @@ class ValidationMethod:
                      ▼
 ┌─────────────────────────────────────────────────────────────┐
 │  Step 2: Complete checklists (optional)                      │
-│  POST /api/onboarding/verifications/{uuid}/submit_answers/  │
+│  POST /api/onboarding-verifications/{uuid}/submit_answers/  │
 │  → User answers intent questions (purpose, goals, etc.)      │
 └────────────────────┬────────────────────────────────────────┘
                      │
                      ▼
 ┌─────────────────────────────────────────────────────────────┐
 │  Step 3: run_validation                                      │
-│  POST /api/onboarding/verifications/{uuid}/run_validation/  │
+│  POST /api/onboarding-verifications/{uuid}/run_validation/  │
 │  {                                                            │
 │    "civil_number": "38904032767"  # User's personal ID       │
 │  }                                                            │
@@ -337,7 +337,7 @@ class ValidationMethod:
 
 Request:
 ```json
-POST /api/onboarding/verifications/{uuid}/run_validation/
+POST /api/onboarding-verifications/{uuid}/run_validation/
 {
   "civil_number": "38904032767"
 }
@@ -465,7 +465,7 @@ When automatic validation fails or is unavailable, users can request manual revi
                      ▼
 ┌──────────────────────────────────────────────────────────┐
 │  Step 1: User creates justification                       │
-│  POST /api/onboarding/justifications/create_justification/│
+│  POST /api/onboarding-justifications/create_justification/│
 │  {                                                         │
 │    "verification_uuid": "abc-def",                        │
 │    "user_justification": "I am the CEO but not yet..."   │
@@ -476,11 +476,9 @@ When automatic validation fails or is unavailable, users can request manual revi
                      ▼
 ┌──────────────────────────────────────────────────────────┐
 │  Step 2: User uploads supporting documents                │
-│  POST /api/onboarding/justification-documentation/       │
-│  {                                                         │
-│    "justification_uuid": "xyz-123",                       │
-│    "file": <company_registry_extract.pdf>                │
-│  }                                                         │
+│  POST .../{uuid}/attach_document/                         │
+│  (multipart/form-data, one file per request)              │
+│    file: <company_registry_extract.pdf>                   │
 │  → Multiple files can be uploaded                         │
 └────────────────────┬─────────────────────────────────────┘
                      │
@@ -489,7 +487,7 @@ When automatic validation fails or is unavailable, users can request manual revi
 │  Step 3: User completes BOTH checklists                   │
 │  - ONBOARDING_CUSTOMER_DATA: email, address, VAT, etc.   │
 │  - ONBOARDING_INTENT_DATA: purpose, goals, description   │
-│  POST /api/onboarding/verifications/{uuid}/submit_answers/│
+│  POST /api/onboarding-verifications/{uuid}/submit_answers/│
 │  → Must complete ALL required questions                   │
 └────────────────────┬─────────────────────────────────────┘
                      │
@@ -508,9 +506,8 @@ When automatic validation fails or is unavailable, users can request manual revi
                      ├─ APPROVE ──────┐
                      │                 ▼
                      │    ┌──────────────────────────────┐
-                     │    │  POST .../review_justification/│
+                     │    │  POST .../{uuid}/approve/     │
                      │    │  {                            │
-                     │    │    "decision": "approved",    │
                      │    │    "staff_notes": "..."       │
                      │    │  }                            │
                      │    │  → Verification.status=VERIFIED│
@@ -520,9 +517,8 @@ When automatic validation fails or is unavailable, users can request manual revi
                      └─ REJECT ───────┐
                                        ▼
                           ┌──────────────────────────────┐
-                          │  POST .../review_justification/│
+                          │  POST .../{uuid}/reject/      │
                           │  {                            │
-                          │    "decision": "rejected",    │
                           │    "staff_notes": "..."       │
                           │  }                            │
                           │  → Verification.status=FAILED │
@@ -534,15 +530,19 @@ When automatic validation fails or is unavailable, users can request manual revi
 
 **List Pending Justifications:**
 ```bash
-GET /api/onboarding/justifications/?validation_decision=pending
+GET /api/onboarding-justifications/?validation_decision=pending
 ```
 
-**Review Justification:**
+**Review Justification:** approve or reject it with a separate action. Both take optional `staff_notes`.
 ```bash
-POST /api/onboarding/justifications/{uuid}/review_justification/
+POST /api/onboarding-justifications/{uuid}/approve/
 {
-  "decision": "approved",  # or "rejected"
   "staff_notes": "Verified company registration extract. User is listed as CEO."
+}
+
+POST /api/onboarding-justifications/{uuid}/reject/
+{
+  "staff_notes": "The extract does not list the user as a board member."
 }
 ```
 
@@ -696,18 +696,18 @@ verification.get_onboarding_metadata_display()
 **Via API:**
 ```bash
 # Create question
-POST /api/checklists/questions/
+POST /api/checklists-admin-questions/
 {
-  "checklist": "<checklist-uuid>",
+  "checklist": "https://waldur.example.com/api/checklists-admin/<checklist-uuid>/",
   "description": "Company website",
   "question_type": "text_input",
   "required": false
 }
 
 # Create field mapping
-POST /api/onboarding/question-metadata/
+POST /api/onboarding-question-metadata/
 {
-  "question": "<question-uuid>",
+  "question": "https://waldur.example.com/api/checklists-admin-questions/<question-uuid>/",
   "maps_to_customer_field": "homepage"
 }
 ```
@@ -788,16 +788,17 @@ Customer can only be created when:
 
 | Endpoint | Method | Purpose |
 |----------|--------|---------|
-| `/api/onboarding/verifications/start_verification/` | POST | Create verification |
-| `/api/onboarding/verifications/{uuid}/run_validation/` | POST | Run automatic validation |
-| `/api/onboarding/verifications/{uuid}/checklist/` | GET | Get checklist questions |
-| `/api/onboarding/verifications/{uuid}/submit_answers/` | POST | Submit checklist answers |
-| `/api/onboarding/verifications/{uuid}/create_customer/` | POST | Create customer |
-| `/api/onboarding/verifications/available_checklists/` | GET | Preview checklists |
-| `/api/onboarding/justifications/create_justification/` | POST | Request manual review |
-| `/api/onboarding/justifications/{uuid}/review_justification/` | POST | Staff review (approve/reject) |
-| `/api/onboarding/justification-documentation/` | POST | Upload documents |
-| `/api/onboarding/validation-methods/` | GET | List available validation methods |
+| `/api/onboarding-verifications/start_verification/` | POST | Create verification |
+| `/api/onboarding-verifications/{uuid}/run_validation/` | POST | Run automatic validation |
+| `/api/onboarding-verifications/{uuid}/checklist/` | GET | Get checklist questions |
+| `/api/onboarding-verifications/{uuid}/submit_answers/` | POST | Submit checklist answers |
+| `/api/onboarding-verifications/{uuid}/create_customer/` | POST | Create customer |
+| `/api/onboarding-verifications/available_checklists/` | GET | Preview checklists |
+| `/api/onboarding-justifications/create_justification/` | POST | Request manual review |
+| `/api/onboarding-justifications/{uuid}/approve/` | POST | Staff approves the justification |
+| `/api/onboarding-justifications/{uuid}/reject/` | POST | Staff rejects the justification |
+| `/api/onboarding-justifications/{uuid}/attach_document/` | POST | Upload a supporting document |
+| `/api/onboarding/supported-countries/` | GET | List countries with automatic validation |
 | `/api/onboarding/person-identifier-fields/` | GET | Get required fields per method |
 
 ### Key API Examples
@@ -805,7 +806,7 @@ Customer can only be created when:
 #### 1. Start Verification (Automatic)
 
 ```http
-POST /api/onboarding/verifications/start_verification/
+POST /api/onboarding-verifications/start_verification/
 Content-Type: application/json
 
 {
@@ -834,7 +835,7 @@ Response:
 #### 2. Run Validation
 
 ```http
-POST /api/onboarding/verifications/abc-def-ghi/run_validation/
+POST /api/onboarding-verifications/abc-def-ghi/run_validation/
 Content-Type: application/json
 
 {
@@ -871,7 +872,7 @@ Failure Response:
 #### 3. Get Checklist
 
 ```http
-GET /api/onboarding/verifications/abc-def-ghi/checklist/?checklist_type=intent
+GET /api/onboarding-verifications/abc-def-ghi/checklist/?checklist_type=intent
 ```
 
 Response:
@@ -900,7 +901,7 @@ Response:
 #### 4. Submit Answers
 
 ```http
-POST /api/onboarding/verifications/abc-def-ghi/submit_answers/
+POST /api/onboarding-verifications/abc-def-ghi/submit_answers/
 Content-Type: application/json
 
 [
@@ -918,7 +919,7 @@ Content-Type: application/json
 #### 5. Create Justification
 
 ```http
-POST /api/onboarding/justifications/create_justification/
+POST /api/onboarding-justifications/create_justification/
 Content-Type: application/json
 
 {
@@ -931,8 +932,9 @@ Response:
 ```json
 {
   "uuid": "just-123-uuid",
-  "verification": "abc-def-ghi",
-  "user": "user-uuid",
+  "verification": "https://waldur.example.com/api/onboarding-verifications/abc-def-ghi/",
+  "verification_uuid": "abc-def-ghi",
+  "user": "https://waldur.example.com/api/users/user-uuid/",
   "user_justification": "I am the CEO...",
   "validation_decision": "pending",
   "created": "2026-01-27T10:15:00Z"
@@ -942,21 +944,19 @@ Response:
 #### 6. Upload Documentation
 
 ```http
-POST /api/onboarding/justification-documentation/
+POST /api/onboarding-justifications/just-123-uuid/attach_document/
 Content-Type: multipart/form-data
 
-justification_uuid: just-123-uuid
 file: <company_registration.pdf>
 ```
 
 #### 7. Review Justification (Staff)
 
 ```http
-POST /api/onboarding/justifications/just-123-uuid/review_justification/
+POST /api/onboarding-justifications/just-123-uuid/approve/
 Content-Type: application/json
 
 {
-  "decision": "approved",
   "staff_notes": "Verified company registration document. User is listed as CEO. Documents are valid and recent."
 }
 ```
@@ -966,19 +966,18 @@ Response:
 {
   "uuid": "just-123-uuid",
   "validation_decision": "approved",
-  "validated_by": "staff-uuid",
+  "validated_by": "https://waldur.example.com/api/users/staff-uuid/",
   "validated_at": "2026-01-27T11:00:00Z",
-  "staff_notes": "Verified company registration...",
-  "verification": {
-    "status": "verified"
-  }
+  "staff_notes": "Verified company registration..."
 }
 ```
+
+The verification is now `verified`: `GET /api/onboarding-verifications/abc-def-ghi/` shows its `status`.
 
 #### 8. Create Customer
 
 ```http
-POST /api/onboarding/verifications/abc-def-ghi/create_customer/
+POST /api/onboarding-verifications/abc-def-ghi/create_customer/
 ```
 
 Response:
@@ -1073,8 +1072,8 @@ Template context:
 
 **Solution:**
 ```python
-# Check available methods
-GET /api/onboarding/validation-methods/
+# Check whether a method has a backend: 404 if it does not
+GET /api/onboarding/person-identifier-fields/?validation_method=ariregister
 
 # Verify backend registration
 from waldur_core.onboarding.backends import backend_registry
@@ -1099,11 +1098,11 @@ ARIREGISTER_PASSWORD=your_password
 **Solution:**
 ```python
 # Check completion status
-GET /api/onboarding/verifications/{uuid}/checklist/?checklist_type=customer
-GET /api/onboarding/verifications/{uuid}/checklist/?checklist_type=intent
+GET /api/onboarding-verifications/{uuid}/checklist/?checklist_type=customer
+GET /api/onboarding-verifications/{uuid}/checklist/?checklist_type=intent
 
 # Complete missing answers
-POST /api/onboarding/verifications/{uuid}/submit_answers/
+POST /api/onboarding-verifications/{uuid}/submit_answers/
 ```
 
 #### 4. "Customer with registration code X already exists"

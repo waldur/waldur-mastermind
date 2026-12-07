@@ -550,6 +550,39 @@ class OfferingUser(BaseAccount):
         return f"{self.offering.name}: {self.username}"
 
 
+class AccountCreationFailure(models.Model):
+    """Why Waldur last failed to create a user's account in an offering.
+
+    One row per (offering, user), overwritten on every failure, so the offering
+    page can say why a member is still without an account. It is kept apart from
+    the event log on purpose: events are a history, may be pruned by
+    ``EVENT_RETENTION_DAYS``, and finding the latest one per member means
+    searching JSON context. The row is removed once the account exists.
+    """
+
+    offering = models.ForeignKey(
+        "marketplace.Offering",
+        on_delete=models.CASCADE,
+        related_name="+",
+    )
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="+")
+    reason = models.TextField(blank=True)
+    first_failed_at = models.DateTimeField()
+    last_failed_at = models.DateTimeField()
+
+    class Meta:
+        app_label = "marketplace"
+        constraints = [
+            UniqueConstraint(
+                fields=["offering", "user"],
+                name="marketplace_account_creation_failure_unique",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.user} on {self.offering}: {self.reason}"
+
+
 class OfferingUserGroup(TimeStampedModel, common_mixins.BackendMetadataMixin):
     """
     User groups for offerings.

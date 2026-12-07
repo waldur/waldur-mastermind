@@ -17,9 +17,10 @@ from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     OfferingUserStates,
+    OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.orders.callbacks import resource_creation_succeeded
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
@@ -119,7 +120,9 @@ class OfferingUserCreationTest(test.APITestCase):
             side_effect=accounts_tasks.create_or_restore_offering_users_for_project,
         ):
             with self.captureOnCommitCallbacks(execute=True):
-                resource_creation_succeeded(self.resource)
+                orders_services.complete_order(
+                    order_or_resource=self.resource, order_type=OrderTypes.CREATE
+                )
 
         # Verify that publish_messages.delay was called
         mocked_publish_messages.assert_called()
@@ -149,7 +152,9 @@ class OfferingUserCreationTest(test.APITestCase):
             side_effect=accounts_tasks.create_or_restore_offering_users_for_project,
         ):
             with self.captureOnCommitCallbacks(execute=True):
-                resource_creation_succeeded(self.resource)
+                orders_services.complete_order(
+                    order_or_resource=self.resource, order_type=OrderTypes.CREATE
+                )
 
         self.assertTrue(
             marketplace_models.OfferingUser.objects.filter(
@@ -170,7 +175,9 @@ class OfferingUserCreationTest(test.APITestCase):
             side_effect=accounts_tasks.create_or_restore_offering_users_for_project,
         ):
             with self.captureOnCommitCallbacks(execute=True):
-                resource_creation_succeeded(self.resource)
+                orders_services.complete_order(
+                    order_or_resource=self.resource, order_type=OrderTypes.CREATE
+                )
         offering_user = marketplace_models.OfferingUser.objects.get(
             offering=self.resource.offering, user=self.offering_admin
         )

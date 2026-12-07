@@ -1427,6 +1427,13 @@ CONSTANCE_CONFIG = {
         "If True, service providers only see offering users whose profiles have "
         "all exposed attributes filled (per OfferingUserAttributeConfig).",
     ),
+    "OFFERING_USER_STUCK_AFTER_HOURS": (
+        24,
+        "Hours after which service providers are warned about an offering user "
+        "that is still waiting to be created, validated or deleted, and about a "
+        "site agent resource that has not been synced.",
+        int,
+    ),
     "DISABLED_OFFERING_TYPES": (
         [],
         "List of offering types disabled for creation and selection.",
@@ -1865,6 +1872,15 @@ CONSTANCE_CONFIG = {
         90,
         "Number of days to retain SLURM policy evaluation log entries before automatic cleanup.",
     ),
+    "SLURM_POLICY_COMMAND_HISTORY_RETENTION_DAYS": (
+        90,
+        "Number of days to retain the SLURM commands sent for a resource by a periodic usage policy before automatic cleanup.",
+    ),
+    "SLURM_POLICY_COMMAND_HISTORY_MAX_PER_RESOURCE": (
+        500,
+        "Most SLURM command history entries kept for each resource of a periodic usage policy, "
+        "however recent; the cleanup deletes the older ones.",
+    ),
     # HPC workspace (FirecREST) settings
     "FIRECREST_ALLOWED_API_URLS": (
         "",
@@ -2242,6 +2258,7 @@ CONSTANCE_CONFIG_FIELDSETS = {
         "SHOW_OFFERING_COVER_IMAGE",
         "ENFORCE_USER_CONSENT_FOR_OFFERINGS",
         "ENFORCE_OFFERING_USER_PROFILE_COMPLETENESS",
+        "OFFERING_USER_STUCK_AFTER_HOURS",
         "ALLOW_SERVICE_PROVIDER_OFFERING_MANAGEMENT",
     ),
     "Marketplace notifications": (
@@ -2627,7 +2644,11 @@ CONSTANCE_CONFIG_FIELDSETS = {
         "ARROW_CONSUMPTION_SYNC_INTERVAL_HOURS",
         "ARROW_BILLING_CHECK_INTERVAL_HOURS",
     ),
-    "SLURM Policy": ("SLURM_POLICY_EVALUATION_LOG_RETENTION_DAYS",),
+    "SLURM Policy": (
+        "SLURM_POLICY_EVALUATION_LOG_RETENTION_DAYS",
+        "SLURM_POLICY_COMMAND_HISTORY_RETENTION_DAYS",
+        "SLURM_POLICY_COMMAND_HISTORY_MAX_PER_RESOURCE",
+    ),
     "HPC workspace": (
         "FIRECREST_ALLOWED_API_URLS",
         "SLURM_MONITOR_ALLOWED_API_URLS",

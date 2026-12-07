@@ -90,3 +90,22 @@ class PaginatedListOrderingTest(test.APITestCase):
         self.assertTrue(page_queries)
         for sql in page_queries:
             self.assertIn('"structure_project"."id"', sql.split("ORDER BY")[-1])
+
+
+class LinkHeaderTest(test.APITestCase):
+    """Lists other than the event log send plain RFC 8288 links."""
+
+    def test_links_carry_only_their_relation(self):
+        self.client.force_authenticate(factories.UserFactory(is_staff=True))
+        for _ in range(3):
+            factories.ProjectFactory()
+
+        response = self.client.get(
+            factories.ProjectFactory.get_list_url(), {"page_size": 1, "page": 2}
+        )
+
+        entries = response["Link"].split(", ")
+        self.assertEqual(
+            [entry.split(">; ", 1)[1] for entry in entries],
+            ['rel="first"', 'rel="prev"', 'rel="next"', 'rel="last"'],
+        )

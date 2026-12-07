@@ -4,12 +4,8 @@ import uuid as uuid_lib
 from typing import Literal
 
 from django.contrib.contenttypes.models import ContentType
-from django.core.exceptions import (
-    ValidationError,
-)
-from django.db.models import (
-    QuerySet,
-)
+from django.core.exceptions import ValidationError
+from django.db.models import QuerySet
 from django.urls import resolve
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.drainage import set_override
@@ -20,6 +16,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import SAFE_METHODS
 
 from waldur_core.checklist import models as checklist_models
+from waldur_core.checklist import utils as checklist_utils
 from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core import models as core_models
@@ -32,10 +29,7 @@ from waldur_core.core.models import (
 from waldur_core.core.validators import validate_ssh_public_key
 from waldur_core.permissions import serializers as permission_serializers
 from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.utils import (
-    has_permission,
-    has_permission_on_any_source,
-)
+from waldur_core.permissions.utils import has_permission, has_permission_on_any_source
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure.enums import ProjectKind
@@ -44,7 +38,9 @@ from waldur_mastermind.marketplace.accounts import (
     service_accounts as accounts_service_accounts,
 )
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.accounts import warnings as account_warnings
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
     CourseAccountState,
     OfferingUserRuntimeStates,
@@ -54,6 +50,152 @@ from waldur_mastermind.marketplace.enums import (
     ServiceAccountState,
     ServiceAccountStatesType,
 )
+
+
+class AccountOptionsChangeSerializer(serializers.Serializer):
+    account_options = catalog_serializers.ProviderAccountOptionsSerializer(
+        help_text=(
+            "Changes to the provider's account options, merged into the current "
+            "ones key by key; a blank value removes a setting."
+        )
+    )
+
+
+class AccountSettingChangeSerializer(serializers.Serializer):
+    before = catalog_serializers.InheritedAccountSettingSerializer()
+    after = catalog_serializers.InheritedAccountSettingSerializer()
+
+
+class AccountSettingChangesSerializer(serializers.Serializer):
+    account_scope = AccountSettingChangeSerializer()
+    username_generation_policy = AccountSettingChangeSerializer()
+    username_anonymized_prefix = AccountSettingChangeSerializer()
+    homedir_prefix = AccountSettingChangeSerializer()
+    login_shell = AccountSettingChangeSerializer()
+
+
+class AccountExampleSerializer(serializers.Serializer):
+    username = serializers.CharField(
+        allow_blank=True,
+        help_text=(
+            "The username a person new to the offering would get; placeholders "
+            "in angle brackets stand for the person's own values."
+        ),
+    )
+    home_directory = serializers.CharField(allow_blank=True)
+    login_shell = serializers.CharField(allow_blank=True)
+
+
+class AccountRenameSerializer(serializers.Serializer):
+    username = serializers.CharField(allow_blank=True)
+    new_username = serializers.CharField(
+        allow_blank=True,
+        allow_null=True,
+        help_text="Null when the rename would first allocate a POSIX UID.",
+    )
+    home_directory = serializers.CharField(allow_blank=True)
+    new_home_directory = serializers.CharField(allow_blank=True)
+
+
+class OfferingAccountPreviewSerializer(serializers.Serializer):
+    uuid = serializers.CharField()
+    name = serializers.CharField()
+    settings = AccountSettingChangesSerializer()
+    changed = serializers.ListField(child=serializers.CharField())
+    example = AccountExampleSerializer()
+    renames = AccountRenameSerializer(many=True)
+    provider_accounts_kept = serializers.IntegerField(
+        help_text="Provider accounts that keep their username and POSIX values."
+    )
+    accounts_keeping_home_or_shell = serializers.IntegerField(
+        help_text=(
+            "Existing accounts that keep their home directory and login shell; "
+            "the change applies to accounts created afterwards."
+        )
+    )
+
+
+class AccountOptionsVersionsSerializer(serializers.Serializer):
+    current = catalog_serializers.ProviderAccountOptionsSerializer()
+    proposed = catalog_serializers.ProviderAccountOptionsSerializer()
+
+
+class AccountOptionsPreviewSerializer(serializers.Serializer):
+    account_options = AccountOptionsVersionsSerializer()
+    warnings = serializers.ListField(
+        child=serializers.CharField(),
+        help_text=_("Things to settle before saving, e.g. a missing group range."),
+    )
+    offerings = OfferingAccountPreviewSerializer(many=True)
+    renamed = serializers.IntegerField()
+    provider_accounts_kept = serializers.IntegerField()
+    accounts_keeping_home_or_shell = serializers.IntegerField()
+    username_conflicts = serializers.IntegerField(
+        help_text=(
+            "People whose usernames disagree across offerings. Non-zero blocks "
+            "switching to per service provider accounts."
+        )
+    )
+
+
+class ServiceProviderComplianceOverviewSerializer(serializers.Serializer):
+    """Serializer for service provider compliance statistics overview."""
+
+    offering_uuid = serializers.UUIDField(read_only=True)
+    offering_name = serializers.CharField(read_only=True)
+    checklist_name = serializers.CharField(read_only=True, allow_null=True)
+    total_users = serializers.IntegerField(read_only=True)
+    users_with_completions = serializers.IntegerField(read_only=True)
+    completed_users = serializers.IntegerField(read_only=True)
+    pending_users = serializers.IntegerField(read_only=True)
+    compliance_rate = serializers.FloatField(read_only=True)
+
+
+class ServiceProviderChecklistSummarySerializer(serializers.Serializer):
+    """Serializer for service provider checklist summary data."""
+
+    checklist_uuid = serializers.UUIDField(read_only=True)
+    checklist_name = serializers.CharField(read_only=True)
+    questions_count = serializers.IntegerField(read_only=True)
+    offerings_count = serializers.IntegerField(read_only=True)
+
+
+class SetOfferingsUsernameSerializer(serializers.Serializer):
+    user_uuid = serializers.UUIDField(help_text="UUID of the user")
+    username = serializers.CharField(
+        allow_blank=True, help_text="Username for offering access"
+    )
+
+
+# Response of the profile_field_warnings endpoint: user profile field names
+# mapped to the offerings that expose them via OfferingUserAttributeConfig.
+# A raw schema, because the keys are dynamic.
+PROFILE_FIELD_WARNINGS_SCHEMA = {
+    "type": "object",
+    "additionalProperties": {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "offering_uuid": {"type": "string", "format": "uuid"},
+                "offering_name": {"type": "string"},
+            },
+            "required": ["offering_uuid", "offering_name"],
+        },
+    },
+}
+
+
+class StateTransitionErrorSerializer(serializers.Serializer):
+    detail = serializers.CharField(
+        help_text=_("Error message to be displayed to the user")
+    )
+
+
+class NameUUIDSerializer(serializers.Serializer):
+    name = serializers.CharField(read_only=True, help_text="Name of the entity")
+    uuid = serializers.UUIDField(read_only=True, help_text="UUID of the entity")
+
 
 logger = logging.getLogger(__name__)
 
@@ -221,6 +363,13 @@ class OfferingUserSerializer(
     runtime_state = serializers.ChoiceField(
         choices=OfferingUserRuntimeStates.VALUES, read_only=True
     )
+    warnings = serializers.SerializerMethodField(
+        help_text=(
+            "What needs the service provider's attention about this account. "
+            "Shown to staff, support and the offering's service provider; "
+            "empty for everyone else."
+        )
+    )
     service_provider_comment = serializers.ReadOnlyField()
     service_provider_comment_url = serializers.ReadOnlyField()
     # The provider account this one reads through, when the provider shares
@@ -334,6 +483,7 @@ class OfferingUserSerializer(
             "is_restricted",
             "state",
             "runtime_state",
+            "warnings",
             "service_provider_comment",
             "service_provider_comment_url",
             "service_provider_account_uuid",
@@ -363,6 +513,23 @@ class OfferingUserSerializer(
         self, offering_user: accounts_models.OfferingUser
     ) -> OfferingUserStatesType:
         return offering_user.get_state_display()
+
+    @extend_schema_field(
+        serializers.ListField(
+            child=serializers.ChoiceField(
+                choices=account_warnings.AccountWarnings.VALUES
+            )
+        )
+    )
+    def get_warnings(self, offering_user: accounts_models.OfferingUser) -> list[str]:
+        request = self.context.get("request")
+        if not account_warnings.sees_account_warnings(
+            request,
+            offering_user.offering,
+            self.context.setdefault("_sees_account_warnings", {}),
+        ):
+            return []
+        return account_warnings.account_warnings_of(offering_user)
 
     @extend_schema_field(serializers.IntegerField(allow_null=True))
     def get_uidnumber(self, offering_user: accounts_models.OfferingUser):
@@ -1826,3 +1993,424 @@ class ProviderUserRoleDetailsSerializer(
         for field_name in self._hidden_fields:
             data.pop(field_name, None)
         return data
+
+
+class ServiceProviderOfferingUserComplianceSerializer(serializers.ModelSerializer):
+    """Serializer for offering users with compliance status for service providers."""
+
+    user_full_name = serializers.CharField(source="user.get_full_name", read_only=True)
+    user_email = serializers.CharField(source="user.email", read_only=True)
+    offering_name = serializers.CharField(source="offering.name", read_only=True)
+    checklist_name = serializers.CharField(
+        source="offering.compliance_checklist.name", read_only=True, allow_null=True
+    )
+    completion_percentage = serializers.SerializerMethodField()
+    compliance_status = serializers.SerializerMethodField()
+    last_updated = serializers.SerializerMethodField()
+
+    class Meta:
+        model = accounts_models.OfferingUser
+        fields = (
+            "uuid",
+            "user_full_name",
+            "user_email",
+            "offering_name",
+            "checklist_name",
+            "username",
+            "state",
+            "completion_percentage",
+            "compliance_status",
+            "last_updated",
+            "created",
+        )
+        read_only_fields = fields
+
+    def _get_checklist_completion(self, obj):
+        """
+        Helper method to retrieve ChecklistCompletion for an OfferingUser.
+
+        Returns:
+            tuple: (checklist, completion) where:
+                - checklist: The compliance checklist or None if not available
+                - completion: ChecklistCompletion instance or None if not found
+        """
+        checklist = obj.offering.compliance_checklist
+        if not checklist:
+            return checklist, None
+
+        try:
+            content_type = ContentType.objects.get_for_model(obj)
+            completion = checklist_models.ChecklistCompletion.objects.get(
+                scope_content_type=content_type,
+                scope_object_id=obj.id,
+                checklist=checklist,
+            )
+            return checklist, completion
+        except checklist_models.ChecklistCompletion.DoesNotExist:
+            return checklist, None
+
+    @extend_schema_field(serializers.IntegerField(allow_null=True))
+    def get_completion_percentage(self, obj):
+        """Get completion percentage for the offering user's checklist."""
+        checklist, completion = self._get_checklist_completion(obj)
+
+        if not checklist:
+            return None
+        if not completion:
+            return 0
+
+        return completion.get_completion_percentage()
+
+    @extend_schema_field(serializers.CharField())
+    def get_compliance_status(self, obj):
+        """Get compliance status: completed, pending, or no_checklist."""
+        checklist, completion = self._get_checklist_completion(obj)
+
+        if not checklist:
+            return "no_checklist"
+        if not completion:
+            return "pending"
+
+        return "completed" if completion.is_completed else "pending"
+
+    @extend_schema_field(serializers.DateTimeField(allow_null=True))
+    def get_last_updated(self, obj):
+        """Get the last time the completion was updated."""
+        checklist, completion = self._get_checklist_completion(obj)
+
+        if not checklist or not completion:
+            return None
+
+        return completion.modified
+
+
+class UserChecklistCompletionListSerializer(serializers.ListSerializer):
+    """
+    Handles bulk optimizations for UserChecklistCompletion collections.
+    Fetches associated OfferingUser objects ONCE per page and attaches
+    them to each instance so child serializers can read them without
+    issuing additional queries.
+    """
+
+    def to_representation(self, data):
+        items = list(data)
+        scope_ids = [item.scope_object_id for item in items]
+        if scope_ids:
+            offering_users_map = {
+                ou.id: ou
+                for ou in accounts_models.OfferingUser.objects.filter(
+                    id__in=scope_ids
+                ).select_related("offering", "offering__customer", "user")
+            }
+            for item in items:
+                item._offering_user_cache = offering_users_map.get(item.scope_object_id)
+        return super().to_representation(items)
+
+
+class UserChecklistCompletionOfferingUserSerializer(serializers.ModelSerializer):
+    user_full_name = serializers.CharField(source="user.full_name", read_only=True)
+    user_email = serializers.EmailField(source="user.email", read_only=True)
+    state = serializers.CharField(source="get_state_display", read_only=True)
+
+    class Meta:
+        model = accounts_models.OfferingUser
+        fields = (
+            "uuid",
+            "username",
+            "user_full_name",
+            "user_email",
+            "state",
+            "is_restricted",
+        )
+
+
+class UserChecklistCompletionSerializer(serializers.ModelSerializer):
+    """Serializer for checklist completions associated with user's offering users."""
+
+    offering_user = serializers.SerializerMethodField()
+    offering_user_uuid = serializers.SerializerMethodField()
+    offering_name = serializers.SerializerMethodField()
+    offering_uuid = serializers.SerializerMethodField()
+    customer_provider_uuid = serializers.SerializerMethodField()
+    customer_provider_name = serializers.SerializerMethodField()
+    checklist_name = serializers.CharField(source="checklist.name", read_only=True)
+    checklist_uuid = serializers.CharField(source="checklist.uuid", read_only=True)
+    checklist_description = serializers.CharField(
+        source="checklist.description", read_only=True
+    )
+    completion_percentage = serializers.SerializerMethodField()
+    unanswered_required_questions = serializers.SerializerMethodField()
+
+    class Meta:
+        model = checklist_models.ChecklistCompletion
+        list_serializer_class = UserChecklistCompletionListSerializer
+        fields = (
+            "uuid",
+            "offering_user",
+            "offering_user_uuid",
+            "offering_name",
+            "offering_uuid",
+            "customer_provider_uuid",
+            "customer_provider_name",
+            "checklist_uuid",
+            "checklist_name",
+            "checklist_description",
+            "is_completed",
+            "completion_percentage",
+            "unanswered_required_questions",
+            "requires_review",
+            "reviewed_by",
+            "reviewed_at",
+            "review_notes",
+            "created",
+            "modified",
+        )
+        read_only_fields = fields
+
+    def _get_offering_user(self, obj):
+        """Resolve OfferingUser from per-instance cache or the database.
+
+        ``UserChecklistCompletionListSerializer`` populates
+        ``_offering_user_cache`` in bulk for list views. For single-object
+        views (or any caller that bypasses the list serializer) we fall
+        back to a single query and cache the result — including misses
+        — on the instance to avoid repeating it across the six method
+        fields that consume it.
+        """
+        if hasattr(obj, "_offering_user_cache"):
+            return obj._offering_user_cache
+        try:
+            obj._offering_user_cache = (
+                accounts_models.OfferingUser.objects.select_related(
+                    "offering", "user"
+                ).get(id=obj.scope_object_id)
+            )
+        except accounts_models.OfferingUser.DoesNotExist:
+            obj._offering_user_cache = None
+        return obj._offering_user_cache
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_offering_user_uuid(self, obj):
+        """Get the UUID of the associated OfferingUser."""
+        offering_user = self._get_offering_user(obj)
+        return str(offering_user.uuid) if offering_user else None
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_offering_name(self, obj):
+        """Get the name of the offering."""
+        offering_user = self._get_offering_user(obj)
+        return offering_user.offering.name if offering_user else None
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_offering_uuid(self, obj):
+        """Get the UUID of the offering."""
+        offering_user = self._get_offering_user(obj)
+        return str(offering_user.offering.uuid) if offering_user else None
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_customer_provider_uuid(self, obj):
+        """Get the UUID of the provider customer."""
+        offering_user = self._get_offering_user(obj)
+        return str(offering_user.offering.customer.uuid) if offering_user else None
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_customer_provider_name(self, obj):
+        """Get the name of the provider customer."""
+        offering_user = self._get_offering_user(obj)
+        return offering_user.offering.customer.name if offering_user else None
+
+    def _get_progress(self, obj):
+        """The completion's progress from the answers and questions the view
+        prefetched, worked out once."""
+        if getattr(self, "_progress_for", None) is not obj:
+            self._progress_for = obj
+            self._progress = obj.get_progress(
+                checklist_utils.latest_answers_by_question(obj.answers.all()),
+                list(obj.checklist.questions.all()),
+            )
+        return self._progress
+
+    @extend_schema_field(serializers.FloatField(min_value=0, max_value=100))
+    def get_completion_percentage(self, obj):
+        """Percentage of the questions shown to the user that have an answer."""
+        return self._get_progress(obj).percentage
+
+    @extend_schema_field(serializers.IntegerField(min_value=0))
+    def get_unanswered_required_questions(self, obj):
+        """Count of required questions shown to the user that have no answer."""
+        return len(self._get_progress(obj).unanswered_required_question_ids)
+
+    @extend_schema_field(UserChecklistCompletionOfferingUserSerializer(allow_null=True))
+    def get_offering_user(self, obj):
+        """Get the optimized representation of the associated OfferingUser."""
+        offering_user = self._get_offering_user(obj)
+        if not offering_user:
+            return None
+        return UserChecklistCompletionOfferingUserSerializer(
+            offering_user, context=self.context
+        ).data
+
+    def validate(self, attrs):
+        request = self.context["request"]
+        offering_user = self.instance
+        offering = offering_user.offering
+
+        if not has_permission(
+            request, PermissionEnum.UPDATE_OFFERING_USER, offering.customer
+        ):
+            raise rf_exceptions.PermissionDenied()
+
+        return attrs
+
+
+class OfferingUserWarningCountsSerializer(serializers.Serializer):
+    """How many of the offering's accounts carry each account warning."""
+
+    no_username = serializers.IntegerField()
+    stuck_creating = serializers.IntegerField()
+    stuck_validation = serializers.IntegerField()
+    stuck_deleting = serializers.IntegerField()
+    error = serializers.IntegerField()
+    error_without_reason = serializers.IntegerField()
+    without_access = serializers.IntegerField()
+    restricted = serializers.IntegerField()
+    username_conflict = serializers.IntegerField()
+    not_provider_backed = serializers.IntegerField()
+    missing_posix_ids = serializers.IntegerField()
+
+
+class AccountCreationFailureSerializer(serializers.Serializer):
+    reason = serializers.CharField()
+    created = serializers.DateTimeField()
+
+
+class WarningProjectSerializer(serializers.Serializer):
+    uuid = serializers.UUIDField()
+    name = serializers.CharField()
+
+
+class MissingOfferingUserSerializer(serializers.Serializer):
+    """A member expected to hold an account on the offering who has none."""
+
+    kind = serializers.ChoiceField(
+        choices=[
+            account_warnings.MissingAccountKinds.MISSING,
+            account_warnings.MissingAccountKinds.WAITING_FOR_CONSENT,
+        ],
+        help_text=(
+            "missing: Waldur should have created the account. "
+            "waiting_for_consent: the user has not accepted the offering's terms "
+            "of service, which the account waits for."
+        ),
+    )
+    user_uuid = serializers.UUIDField(source="user.uuid")
+    user_username = serializers.CharField(
+        source="user.username",
+        required=False,
+        help_text="Present when the offering exposes usernames to its provider.",
+    )
+    user_full_name = serializers.CharField(
+        source="user.full_name",
+        required=False,
+        help_text=(
+            "Present when the offering exposes full names to its provider and "
+            "the user is not waiting for consent."
+        ),
+    )
+    user_email = serializers.EmailField(
+        source="user.email",
+        allow_blank=True,
+        required=False,
+        help_text=(
+            "Present when the offering exposes emails to its provider and the "
+            "user is not waiting for consent."
+        ),
+    )
+    projects = WarningProjectSerializer(many=True)
+    last_failure = AccountCreationFailureSerializer(
+        allow_null=True,
+        help_text="The latest reported failure to create the account, if any.",
+    )
+
+    # Shared with the offering users list: what the provider may see of a user.
+    USER_ATTRIBUTE_FIELDS = {
+        "username": "user_username",
+        "full_name": "user_full_name",
+        "email": "user_email",
+    }
+    # A user who has not accepted the offering's terms has not agreed to share
+    # their profile with its provider yet.
+    WITHHELD_UNTIL_CONSENT = ("user_full_name", "user_email")
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        exposed = self.context.get("exposed_attributes")
+        if exposed is not None:
+            for attribute, field_name in self.USER_ATTRIBUTE_FIELDS.items():
+                if attribute not in exposed:
+                    data.pop(field_name, None)
+        if instance["kind"] == account_warnings.MissingAccountKinds.WAITING_FOR_CONSENT:
+            for field_name in self.WITHHELD_UNTIL_CONSENT:
+                data.pop(field_name, None)
+        return data
+
+
+class OfferingLevelWarningSerializer(serializers.Serializer):
+    code = serializers.ChoiceField(
+        choices=[
+            account_warnings.OfferingLevelWarnings.USERNAMES_NOT_GENERATED,
+            account_warnings.OfferingLevelWarnings.USERNAMES_DISABLED,
+            account_warnings.OfferingLevelWarnings.AGENT_DISCONNECTED,
+        ],
+        help_text=(
+            "usernames_not_generated: the username policy is service_provider "
+            "and accounts have waited longer than OFFERING_USER_STUCK_AFTER_HOURS "
+            "for the provider, or its site agent, to set their usernames. "
+            "usernames_disabled: the policy is service_provider but "
+            "service_provider_can_create_offering_user is off, so the site agent "
+            "generates no usernames and skips membership sync. "
+            "agent_disconnected: a site agent integration of the offering has "
+            "stopped reporting."
+        ),
+    )
+    count = serializers.IntegerField(
+        help_text=(
+            "Accounts waiting for a username, members left without an account, "
+            "or disconnected integrations."
+        )
+    )
+
+
+class ResourceWarningSerializer(serializers.Serializer):
+    resource_uuid = serializers.UUIDField(source="resource.uuid")
+    resource_name = serializers.CharField(source="resource.name")
+    project_uuid = serializers.UUIDField(source="resource.project.uuid")
+    project_name = serializers.CharField(source="resource.project.name")
+    codes = serializers.ListField(
+        child=serializers.ChoiceField(
+            choices=[
+                account_warnings.ResourceWarnings.NO_BACKEND_ID,
+                account_warnings.ResourceWarnings.MEMBER_ACCESS_RESTRICTED,
+                account_warnings.ResourceWarnings.NOT_SYNCED,
+            ]
+        ),
+        help_text=(
+            "no_backend_id: the site agent leaves the resource out of membership "
+            "sync. member_access_restricted: members are given no access. "
+            "not_synced: the site agent has run membership sync on the "
+            "offering, but not on this resource within the threshold."
+        ),
+    )
+
+
+class OfferingUserWarningsSerializer(serializers.Serializer):
+    account_warnings = OfferingUserWarningCountsSerializer()
+    missing_accounts = MissingOfferingUserSerializer(many=True)
+    hidden_incomplete_profile = serializers.IntegerField(
+        help_text=(
+            "Accounts hidden from service providers because profile completeness "
+            "is enforced and their user's profile is incomplete."
+        )
+    )
+    offering_warnings = OfferingLevelWarningSerializer(many=True)
+    resources = ResourceWarningSerializer(many=True)

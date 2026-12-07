@@ -92,9 +92,9 @@ class Command(BaseCommand):
         terminated_count = 0
         for resource in resources:
             try:
-                # Two-step transition to trigger billing cleanup via signal handler.
-                # The handler process_billing_on_resource_save checks that
-                # previous state was TERMINATING before calling _terminate().
+                # Through TERMINATING, as a terminate order goes: the save that
+                # ends the resource announces ResourceTerminated, which closes
+                # its invoice items and plan period.
                 if resource.state != ResourceStates.TERMINATING:
                     resource.set_state_terminating()
                     resource.save(update_fields=["state"])

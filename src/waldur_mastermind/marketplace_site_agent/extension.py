@@ -29,7 +29,7 @@ class MarketplaceSiteAgentExtension(WaldurExtension):
         return {
             "waldur-create-offering-users-for-site-agent-offerings": {
                 "task": "waldur_mastermind.marketplace_site_agent.sync_offering_users",
-                "schedule": timedelta(days=1),
+                "schedule": timedelta(hours=3),
                 "args": (),
             },
             "mark-offering-backend-as-disconnected-after-timeout": {

@@ -139,7 +139,14 @@ class TenantCreateSuccessTask(core_tasks.StateTransitionTask):
         # Instead, trigger only the required post-creation side-effects directly.
         signals.tenant_pull_succeeded.send(models.Tenant, instance=tenant)
         create_offerings_for_volume_and_instance(tenant)
-        return super().execute(tenant)
+        result = super().execute(tenant)
+        # Outside the creation chain, so a Keystone error here cannot leave the
+        # tenant ERRED; the hourly reconcile retries it.
+        if tenant.service_settings.get_option("federated_user_domain"):
+            core_tasks.BackendMethodTask().delay(
+                core_utils.serialize_instance(tenant), "sync_federated_tenant_access"
+            )
+        return result
 
 
 def exclude_terminated_tenants(queryset):
@@ -526,6 +533,22 @@ def pull_networks_of_unmanaged_owners():
 def create_offerings_task(serialized_tenant):
     tenant = core_utils.deserialize_instance(serialized_tenant)
     create_offerings_for_volume_and_instance(tenant)
+
+
+@shared_task(name="openstack.sync_federated_tenant_access")
+def sync_federated_tenant_access():
+    """Reconcile federated users' roles on managed tenants with project membership."""
+    tenants = (
+        models.Tenant.objects.filter(is_managed=True, state=CoreStates.OK)
+        .exclude(backend_id="")
+        .select_related("service_settings")
+    )
+    for tenant in tenants:
+        if not tenant.service_settings.get_option("federated_user_domain"):
+            continue
+        core_tasks.BackendMethodTask().delay(
+            core_utils.serialize_instance(tenant), "sync_federated_tenant_access"
+        )
 
 
 @shared_task(name="openstack.mark_stuck_updating_tenants_as_erred")

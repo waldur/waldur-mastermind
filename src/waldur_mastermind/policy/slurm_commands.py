@@ -9,24 +9,6 @@ Commands are used for:
 """
 
 
-def generate_fairshare_command(account: str, fairshare: int) -> dict:
-    """Generate sacctmgr command for setting fairshare.
-
-    Args:
-        account: SLURM account name (resource backend_id)
-        fairshare: Fairshare weight value
-
-    Returns:
-        Command dict with type, description, command, and parameters
-    """
-    return {
-        "type": "fairshare",
-        "description": f"Set fairshare weight to {fairshare} for allocation priority",
-        "command": f"sacctmgr --immediate modify account {account} set fairshare={fairshare}",
-        "parameters": {"account": account, "fairshare": fairshare},
-    }
-
-
 def generate_limits_command(account: str, limit_type: str, limits: dict) -> dict:
     """Generate sacctmgr command for setting TRES limits.
 
@@ -102,7 +84,6 @@ def generate_preview_commands(
     Args:
         account: SLURM account name (resource backend_id)
         settings: Policy settings dict containing:
-            - fairshare: int - fairshare weight
             - grp_tres_mins: dict - GrpTRESMins limits
             - max_tres_mins: dict - MaxTRESMins limits
             - grp_tres: dict - GrpTRES limits
@@ -120,10 +101,6 @@ def generate_preview_commands(
         List of command dicts, each with type, description, command, parameters
     """
     commands = []
-
-    # Fairshare command
-    if settings.get("fairshare"):
-        commands.append(generate_fairshare_command(account, settings["fairshare"]))
 
     # Limits commands
     if settings.get("grp_tres_mins"):

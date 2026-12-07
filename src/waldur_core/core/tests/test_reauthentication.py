@@ -962,7 +962,6 @@ class NoMethodWaiverTest(TokenHolderTest):
 
     def test_other_actions_still_get_the_challenge(self):
         self.assert_challenge(self.change_token_lifetime(), TOKEN_LIFETIME, methods=[])
-        self.assert_challenge(self.create_pat(), CREATE_PAT, methods=[])
         with enable_passkeys():
             self.assert_challenge(
                 self.begin_passkey_registration(), REGISTER_PASSKEY, methods=[]
@@ -1034,6 +1033,140 @@ class NoMethodWaiverTest(TokenHolderTest):
             CHANGE_EMAIL,
             methods=[],
         )
+        self.assertFalse(self.waived().exists())
+
+
+class NoMethodPersonalAccessTokenWaiverTest(TokenHolderTest):
+    """A user who signs in only through an identity provider may create and
+    rotate their own personal access tokens without a grant: with no method
+    to re-authenticate with, a deployment where everyone signs in that way
+    could not have tokens at all. Each one is recorded."""
+
+    def setUp(self):
+        super().setUp()
+        self.user.registration_method = "keycloak"
+        self.user.set_unusable_password()
+        self.user.save()
+
+    def waived(self):
+        return Event.objects.filter(
+            event_type="reauthentication_waived",
+            context__reauthentication_action=CREATE_PAT,
+        )
+
+    def test_creating_a_token_goes_through_and_is_recorded(self):
+        response = self.create_pat()
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertTrue(PersonalAccessToken.objects.filter(user=self.user).exists())
+        self.assertEqual(self.waived().count(), 1)
+
+    def test_rotating_a_token_goes_through_and_is_recorded(self):
+        pat, _ = create_pat(self.user)
+
+        response = self.client.post(f"{PAT_URL}{pat.uuid.hex}/rotate/")
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        pat.refresh_from_db()
+        self.assertFalse(pat.is_active)
+        self.assertEqual(self.waived().count(), 1)
+
+    @override_waldur_core_settings(AUTHENTICATION_METHODS=["SOCIAL_SIGNUP"])
+    def test_a_password_is_ignored_while_local_sign_in_is_disabled(self):
+        self.user.set_password(PASSWORD)
+        self.user.save()
+
+        response = self.create_pat()
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(self.waived().count(), 1)
+
+    @override_waldur_core_settings(AUTHENTICATION_METHODS=["LOCAL_SIGNIN"])
+    def test_a_password_is_asked_for_while_local_sign_in_is_enabled(self):
+        self.user.set_password(PASSWORD)
+        self.user.save()
+
+        self.assert_challenge(self.create_pat(), CREATE_PAT)
+        self.assertFalse(PersonalAccessToken.objects.filter(user=self.user).exists())
+        self.assertFalse(self.waived().exists())
+
+    def test_a_local_account_without_a_password_is_not_waived(self):
+        self.user.registration_method = "default"
+        self.user.save()
+
+        self.assert_challenge(self.create_pat(), CREATE_PAT, methods=[])
+        self.assertFalse(self.waived().exists())
+
+    def test_an_account_that_had_a_passkey_is_not_waived(self):
+        with enable_passkeys():
+            enrol_passkey(self.user)
+        PasskeyCredential.objects.filter(user=self.user).update(is_active=False)
+
+        self.assert_challenge(self.create_pat(), CREATE_PAT, methods=[])
+        self.assertFalse(self.waived().exists())
+
+    def test_a_token_with_staff_access_is_not_waived(self):
+        # A stolen session must not turn into a long-lived global credential.
+        self.user.is_staff = True
+        self.user.save()
+
+        response = self.client.post(
+            PAT_URL,
+            {
+                "name": "Global",
+                "scopes": [PermissionEnum.STAFF_ACCESS.value],
+                "expires_at": (timezone.now() + timedelta(days=30)).isoformat(),
+            },
+            format="json",
+        )
+
+        self.assert_challenge(response, CREATE_PAT, methods=[])
+        self.assertFalse(PersonalAccessToken.objects.filter(user=self.user).exists())
+        self.assertFalse(self.waived().exists())
+
+    def test_rotating_a_token_with_support_access_is_not_waived(self):
+        pat, _ = create_pat(self.user, scopes=[PermissionEnum.SUPPORT_ACCESS.value])
+
+        response = self.client.post(f"{PAT_URL}{pat.uuid.hex}/rotate/")
+
+        self.assert_challenge(response, CREATE_PAT, methods=[])
+        pat.refresh_from_db()
+        self.assertTrue(pat.is_active)
+        self.assertFalse(self.waived().exists())
+
+    def test_a_service_account_signed_in_through_single_sign_on_is_not_waived(
+        self,
+    ):
+        # Single sign-on may sign someone in to a service account by username;
+        # that session must not mint or rotate the account's tokens.
+        self.user.is_service_account = True
+        self.user.save()
+        pat, _ = create_pat(self.user)
+
+        self.assert_challenge(self.create_pat(), CREATE_PAT, methods=[])
+        self.assert_challenge(
+            self.client.post(f"{PAT_URL}{pat.uuid.hex}/rotate/"),
+            CREATE_PAT,
+            methods=[],
+        )
+        pat.refresh_from_db()
+        self.assertTrue(pat.is_active)
+        self.assertFalse(self.waived().exists())
+
+    @override_config(PAT_ENABLED=True)
+    def test_a_personal_access_token_is_refused(self):
+        _pat, token = create_pat(self.user, scopes=[PermissionEnum.LIST_ORDERS.value])
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+
+        self.assertEqual(self.create_pat().status_code, status.HTTP_403_FORBIDDEN)
+        self.assertFalse(self.waived().exists())
+
+    def test_impersonation_is_refused(self):
+        staff = make_user(is_staff=True)
+        refresh_token(self.user)
+        self.authenticate(staff, HTTP_X_IMPERSONATED_USER_UUID=self.user.uuid.hex)
+
+        self.assertEqual(self.create_pat().status_code, status.HTTP_403_FORBIDDEN)
         self.assertFalse(self.waived().exists())
 
 

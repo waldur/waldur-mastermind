@@ -223,6 +223,11 @@ class FacetsMixin:
         """Rows before any filter. Override to skip annotations facets never read."""
         return self.get_queryset()
 
+    def filter_facet_rows(self, queryset):
+        """Rows after the filters. Override when the list's ``filter_queryset``
+        narrows the filtered rows further, so facets count what the list shows."""
+        return queryset
+
     @extend_schema(
         summary="Count the values each filter can still take",
         description=(
@@ -285,7 +290,7 @@ class FacetsMixin:
             # and DISTINCT must not reach the GROUP BY, and joins made by
             # filters must not multiply rows.
             rows = queryset.model._base_manager.filter(
-                pk__in=filterset.qs.order_by().values("pk")
+                pk__in=self.filter_facet_rows(filterset.qs).order_by().values("pk")
             )
             if facet.visible:
                 rows = facet.visible(self, rows)

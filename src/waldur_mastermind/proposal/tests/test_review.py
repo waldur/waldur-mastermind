@@ -420,7 +420,7 @@ class ActionTest(test.APITestCase):
         )
         self.assertIn(user.first_name, body)
         self.assertIn("Review Progress:", body)
-        self.assertIn(str(self.review.summary_score), body)
+        self.assertIn("- Score: 4/5", body)
 
     @data(
         ("owner", status.HTTP_403_FORBIDDEN),

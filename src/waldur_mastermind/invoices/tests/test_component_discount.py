@@ -40,7 +40,7 @@ class AggregatedVolumeDiscountPassTest(test.APITestCase):
             project=self.resource.project,
             unit_price=unit_price,
             quantity=quantity,
-            unit=invoices_models.Units.QUANTITY,
+            unit=invoices_models.InvoiceItem.Units.QUANTITY,
             start=now,
             end=now,
             details={
@@ -82,7 +82,7 @@ class AggregatedVolumeDiscountPassTest(test.APITestCase):
             project=self.resource.project,
             unit_price=Decimal("10"),
             quantity=Decimal("10"),
-            unit=invoices_models.Units.QUANTITY,
+            unit=invoices_models.InvoiceItem.Units.QUANTITY,
             start=now,
             end=now,
             details={"offering_component_type": self.offering_component.type},

@@ -52,6 +52,9 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import (
+    provider_consumer_queries as resources_provider_consumer_queries,
+)
 from waldur_mastermind.marketplace.stats import serializers as stats_serializers
 from waldur_mastermind.marketplace.usage import models as usage_models
 
@@ -470,8 +473,10 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         ):
             for group in sp.customer.organization_groups.all():
                 # Get base user IDs from projects, we filter users by ToS consent for sp offerings
-                user_ids = catalog_utils.get_service_provider_user_ids(
-                    self.request.user, sp
+                user_ids = (
+                    resources_provider_consumer_queries.get_service_provider_user_ids(
+                        self.request.user, sp
+                    )
                 )
 
                 sp_offerings = catalog_models.Offering.objects.filter(
@@ -515,7 +520,9 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
         ):
             for group in sp.customer.organization_groups.all():
                 data = {
-                    "count": catalog_utils.get_service_provider_project_ids(sp).count(),
+                    "count": resources_provider_consumer_queries.get_service_provider_project_ids(
+                        sp
+                    ).count(),
                     "customer_organization_group_uuid": group.uuid.hex,
                     "customer_organization_group_name": group.name,
                 }
@@ -539,7 +546,9 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
             "customer__organization_groups"
         ):
             for group in sp.customer.organization_groups.all():
-                project_ids = catalog_utils.get_service_provider_project_ids(sp)
+                project_ids = resources_provider_consumer_queries.get_service_provider_project_ids(
+                    sp
+                )
                 projects = (
                     structure_models.Project.available_objects.filter(
                         id__in=project_ids
@@ -2424,7 +2433,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
     )
     @action(detail=False, methods=["get"])
     def openstack_instances(self, request):
-        provider = hooks.get_openstack_instance_report_provider()
+        provider = hooks.openstack_instance_report.get()
         if provider is None:
             return Response([], status=status.HTTP_200_OK)
 
@@ -2559,7 +2568,7 @@ class StatsViewSet(EagerLoadMixin, rf_viewsets.GenericViewSet):
                 }
             )
 
-        provider = hooks.get_openstack_instance_report_provider()
+        provider = hooks.openstack_instance_report.get()
         if provider is None:
             return Response([], status=status.HTTP_200_OK)
 

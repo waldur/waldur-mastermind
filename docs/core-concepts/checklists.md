@@ -411,11 +411,6 @@ User responses linked to ChecklistCompletion objects, stored as JSON with automa
 
 ## API Endpoints
 
-### Core Endpoints
-
-- `GET /api/checklists-admin-categories/` - List checklist categories
-- `GET /api/checklists-admin-categories/{uuid}/` - Category details
-
 ### Admin Endpoints (Staff Only)
 
 - `GET /api/checklists-admin/` - List checklists (staff only)
@@ -447,10 +442,10 @@ GET /api/checklists-admin/?checklist_type=offering_compliance
 GET /api/checklists-admin/?checklist_type__in=project_compliance&checklist_type__in=proposal_compliance
 ```
 
-**Combine with search to find specific checklists:**
+**Combine with other filters, such as the checklists the whole portal shares:**
 
 ```http
-GET /api/checklists-admin/?checklist_type=offering_compliance&search=cloud
+GET /api/checklists-admin/?checklist_type=offering_compliance&is_shared=true
 ```
 
 - `GET /api/checklists-admin-questions/` - List all questions (staff only)
@@ -483,9 +478,9 @@ The core checklist module provides ViewSet mixins for integration into other app
 
 Examples:
 
-- `GET /api/proposals/{uuid}/checklist/` - Get proposal checklist
-- `POST /api/proposals/{uuid}/submit_answers/` - Submit proposal answers
-- `GET /api/proposals/{uuid}/checklist_review/` - Review proposal checklist (reviewers only)
+- `GET /api/proposal-proposals/{uuid}/checklist/` - Get proposal checklist
+- `POST /api/proposal-proposals/{uuid}/submit_answers/` - Submit proposal answers
+- `GET /api/proposal-proposals/{uuid}/checklist_review/` - Review proposal checklist (reviewers only)
 - `GET /api/projects/checklist-template/?parent_uuid={customer_uuid}` - Get project checklist template
 
 ## Checklist Templates for New Object Creation
@@ -702,7 +697,7 @@ Users can remove their answers by submitting `null` as the `answer_data` value. 
 **Example - Mixed Operations:**
 
 ```http
-POST /api/proposals/{uuid}/submit_answers/
+POST /api/proposal-proposals/{uuid}/submit_answers/
 [
   {"question_uuid": "q1-uuid", "answer_data": true},        // Create/update
   {"question_uuid": "q2-uuid", "answer_data": null},        // Remove
@@ -1513,7 +1508,7 @@ Offerings can be associated with compliance checklists to ensure service provide
 Service providers can update the compliance checklist for their offerings:
 
 ```http
-POST /api/marketplace-offerings/{uuid}/update_compliance_checklist/
+POST /api/marketplace-provider-offerings/{uuid}/update_compliance_checklist/
 Content-Type: application/json
 
 {
@@ -1546,7 +1541,7 @@ For file upload questions, the integration includes additional security validati
 **File Answer Submission Example:**
 
 ```json
-POST /api/proposals/{uuid}/submit_answers/
+POST /api/proposal-proposals/{uuid}/submit_answers/
 [
   {
     "question_uuid": "file-upload-question-uuid",

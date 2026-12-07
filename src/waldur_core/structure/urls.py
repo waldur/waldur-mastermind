@@ -8,6 +8,11 @@ def register_in(router):
         core_views.PersonalAccessTokenViewSet,
         basename="personal-access-token",
     )
+    router.register(
+        r"service-account-tokens",
+        core_views.ServiceAccountTokenViewSet,
+        basename="service-account-token",
+    )
     router.register(r"customers", views.CustomerViewSet)
     router.register(r"project-types", views.ProjectTypeViewSet, basename="project_type")
     router.register(r"projects", views.ProjectViewSet)

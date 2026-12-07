@@ -156,7 +156,39 @@ Cross-app imports under `src/` are enforced statically via `tach.toml`
   integrations). Use signals/registries instead.
 - If you remove the last import of a declared dependency, remove it from
   `tach.toml` (`exact = true` enforces keeping the graph tight).
-- See `docs/guides/modularization.md` for target layers and commands.
+- See `docs/guides/modularization.md` for target layers, the neighbouring-app
+  context map, and the cross-context glossary.
+
+#### Marketplace bounded contexts and package anatomy
+
+`waldur_mastermind.marketplace` is organized into 9 bounded contexts. **Before
+modifying a marketplace package, read its context's `CONTEXT.md` (`<= 150`
+lines)** to check owned models, overloaded domain terms, ports/events, and core
+invariants instead of scanning multi-thousand-line modules:
+
+1. **Catalog** (`catalog`): `src/waldur_mastermind/marketplace/catalog/CONTEXT.md`
+2. **Pricing** (`pricing`): `src/waldur_mastermind/marketplace/pricing/CONTEXT.md`
+3. **Offering features** (`slurm_qos`, `software_catalog`, `maintenance`): `src/waldur_mastermind/marketplace/slurm_qos/CONTEXT.md`
+4. **Provisioning** (`orders`, `resources`): `src/waldur_mastermind/marketplace/orders/CONTEXT.md`
+5. **Provider accounts** (`accounts`, `posix`, `resource_projects`): `src/waldur_mastermind/marketplace/accounts/CONTEXT.md`
+6. **Metering** (`usage`): `src/waldur_mastermind/marketplace/usage/CONTEXT.md`
+7. **API keys** (`api_keys`, `s3_browser`): `src/waldur_mastermind/marketplace/api_keys/CONTEXT.md`
+8. **Site agent** (`site_agent`): `src/waldur_mastermind/marketplace/site_agent/CONTEXT.md`
+9. **Operations** (`offering_templates`, `offering_merge`, `stats`): `src/waldur_mastermind/marketplace/offering_templates/CONTEXT.md`
+
+Standard internal package anatomy across marketplace contexts:
+
+- `models.py` (or `models/`): ORM models, custom `QuerySet` methods, local FSM transitions
+- `services.py` (or `services/`): transactional, `Request`-free command functions
+- `queries.py`: non-trivial selectors and downstream `Protocol` port implementations
+- `events.py` & `handlers.py`: context domain events and subscribers to upstream events
+- `permissions.py`: declarative permission predicates
+- `views/`, `serializers/`, `filters.py`: thin DRF/OpenAPI HTTP adapters
+
+Keep `CONTEXT.md` symbols accurate when renaming/moving functions — both
+`scripts/marketplace_metrics.py --check` (M12) and
+`src/waldur_mastermind/marketplace/tests/test_context_docs.py` verify every
+dotted symbol in `CONTEXT.md`.
 
 ### Serializers
 
@@ -354,6 +386,7 @@ Detailed guides are in `docs/guides/`:
 
 - **Development Philosophy**: `development-philosophy.md` - Core principles and process
 - **Architecture**: `waldur-architecture.md` - Django app structure and patterns
+- **Modularization & Contexts**: `modularization.md` - Module boundaries (`tach`), marketplace bounded contexts, glossary, and package anatomy
 - **Testing Guide**: `waldur-testing-guide.md` - Test writing best practices
 - **Code Style**: `waldur-code-style.md` - Formatting and conventions
 - **Permissions**: `waldur-permissions.md` - Permission system details

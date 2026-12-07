@@ -354,6 +354,68 @@ Check database migrations:
   variables:
     DJANGO_SETTINGS_MODULE: waldur_core.server.base_settings
 
+# The marketplace's architecture metrics (#1486, #1487) against the baseline in
+# docs/architecture/marketplace-metrics.json. Fails when a number is worse, and
+# when one is better but not recorded: `scripts/marketplace_metrics.py --write`
+# records it. The rules are .source_analysis_rules plus the files the metrics
+# read besides src/: tach.toml (contexts' modules), the context table in
+# modularization.md, the baseline itself, and this file (the pyright paths).
+Check marketplace architecture metrics:
+  extends: .Unit test runner
+  stage: test
+  rules:
+    - if: '$SKIP_TESTS == "true" || $SKIP_TESTS == "yes"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+    - if: '$CI_COMMIT_TAG =~ /^\d+\.\d+\.\d+$/'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - src/**/*
+        - scripts/**/*
+        - pyproject.toml
+        - uv.lock
+        - tach.toml
+        - docs/guides/modularization.md
+        - docs/architecture/**/*
+        - .gitlab-ci.yml
+  script:
+    - uv run pytest -o addopts= -p no:django --noconftest scripts/tests/test_marketplace_metrics.py
+    - uv run python scripts/marketplace_metrics.py --check
+  variables:
+    DJANGO_SETTINGS_MODULE: waldur_core.server.base_settings
+
+# The API calls the guides in docs/ show, against the schema this commit
+# generates (#1501). Fails on a broken reference that is not recorded in
+# docs/architecture/docs-api-baseline.json, and on a recorded one that was fixed
+# but is still listed: `scripts/check_docs_api.py SCHEMA --write` records it.
+# --write never adds a problem; that takes --write --accept-new.
+# src/ is in the rules because renaming or removing an endpoint breaks the
+# guides that call it.
+Check API references in docs:
+  extends: .Unit test runner
+  stage: test
+  rules:
+    - if: '$SKIP_TESTS == "true" || $SKIP_TESTS == "yes"'
+      when: never
+    - if: '$SKIP_DOCS == "true" || $SKIP_DOCS == "yes"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - src/**/*
+        - docs/**/*
+        - scripts/check_docs_api.py
+        - scripts/tests/test_check_docs_api.py
+        - pyproject.toml
+        - uv.lock
+        - .gitlab-ci.yml
+  script:
+    - uv run pytest -o addopts= -p no:django --noconftest scripts/tests/test_check_docs_api.py
+    - uv run waldur spectacular --file "$CI_PROJECT_DIR/docs-api-schema.yaml"
+    - uv run python scripts/check_docs_api.py "$CI_PROJECT_DIR/docs-api-schema.yaml" --check
+  variables:
+    DJANGO_SETTINGS_MODULE: waldur_core.server.doc_settings
+
 # Violations exit 2 and warn while the rule is tuned. A git or usage failure
 # exits 1 and fails the pipeline. Merge requests only: a develop or tag run
 # would repeat a check the merge request already did. Plain Python, no uv
@@ -804,6 +866,38 @@ Run type checkings:
         src/waldur_mastermind/marketplace_support/apps.py \
         src/waldur_mastermind/marketplace_vmware/apps.py \
         src/waldur_lexis/apps.py
+    # The marketplace and invoices hook slots and every module that fills one:
+    # the providers' Protocols name each callback's parameters, and only
+    # pyright checks a registration against them.
+    - |
+      uv run pyright \
+        src/waldur_core/core/slots.py \
+        src/waldur_mastermind/marketplace/hooks.py \
+        src/waldur_mastermind/invoices/hooks.py \
+        src/waldur_mastermind/invoices/marketplace_hooks.py \
+        src/waldur_mastermind/proposal/marketplace_hooks.py \
+        src/waldur_mastermind/marketplace/checks.py \
+        src/waldur_mastermind/invoices/checks.py \
+        src/waldur_mastermind/analytics/apps.py \
+        src/waldur_mastermind/policy/apps.py \
+        src/waldur_mastermind/promotions/apps.py \
+        src/waldur_mastermind/support/apps.py \
+        src/waldur_openstack/apps.py \
+        src/waldur_pid/apps.py \
+        src/waldur_freeipa/apps.py
+    # orders.services is the one way to place, edit, review, execute and settle
+    # orders; order_checks and order_approval back its validation and rules.
+    # The resource lifecycle events are what billing and plan periods receive.
+    # catalog.services is what other apps call to keep the offerings they
+    # write consistent.
+    - |
+      uv run pyright \
+        src/waldur_mastermind/marketplace/orders/services.py \
+        src/waldur_mastermind/marketplace/orders/order_checks.py \
+        src/waldur_mastermind/marketplace/orders/order_approval.py \
+        src/waldur_mastermind/marketplace/resources/events.py \
+        src/waldur_mastermind/marketplace/resources/lifecycle.py \
+        src/waldur_mastermind/marketplace/catalog/services.py
     - |
       uv run pyright \
         src/waldur_core/structure/models.py \

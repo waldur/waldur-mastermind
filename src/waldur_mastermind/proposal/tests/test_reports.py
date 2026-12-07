@@ -165,7 +165,7 @@ class PortfolioReportTest(ReportTestBase):
         )
         # Unscored and unsubmitted reviews give no score.
         factories.ReviewFactory(
-            proposal=accepted, state=ReviewStates.SUBMITTED, summary_score=0
+            proposal=accepted, state=ReviewStates.SUBMITTED, summary_score=None
         )
         factories.ReviewFactory(
             proposal=accepted, state=ReviewStates.IN_REVIEW, summary_score=5

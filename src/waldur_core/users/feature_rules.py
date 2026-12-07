@@ -327,6 +327,32 @@ def user_micro_apps(user: User, keys=None) -> dict[str, bool]:
     return result
 
 
+def user_micro_app_config(user: User, keys=None) -> dict[str, dict]:
+    """The config of each micro-app with one that ``user`` may open: an app
+    offered to them, and every app for staff and support, who may open one
+    that is not offered."""
+    offered = user_micro_apps(user, keys)
+    sees_all = user.is_staff or user.is_support
+    return {
+        setting.name: setting.config
+        for setting in models.MicroAppSetting.objects.exclude(config={})
+        if sees_all or offered.get(setting.name)
+    }
+
+
+def user_micro_app_feedback(user: User, keys=None) -> list[str]:
+    """The micro-apps ``user`` may open that collect feedback."""
+    offered = user_micro_apps(user, keys)
+    sees_all = user.is_staff or user.is_support
+    return sorted(
+        name
+        for name in models.MicroAppSetting.objects.filter(
+            feedback_enabled=True
+        ).values_list("name", flat=True)
+        if sees_all or offered.get(name)
+    )
+
+
 # How many candidate users matched_users() checks against identity attributes,
 # which only Python can evaluate, before it answers with a lower bound.
 MATCHED_USERS_SCAN_LIMIT = 5000

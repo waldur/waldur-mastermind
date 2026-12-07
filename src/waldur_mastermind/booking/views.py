@@ -1,4 +1,3 @@
-from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema
@@ -13,11 +12,12 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
 from waldur_mastermind.booking.utils import get_offering_bookings_and_busy_slots
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.enums import BOOKING_OFFERING, ResourceStates
-from waldur_mastermind.marketplace.orders.callbacks import (
-    resource_creation_canceled,
-    resource_creation_succeeded,
+from waldur_mastermind.marketplace.enums import (
+    BOOKING_OFFERING,
+    OrderTypes,
+    ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.proposal import managers as proposal_managers
 
@@ -43,10 +43,10 @@ class ResourceViewSet(core_views.ReadOnlyActionsViewSet):
     @action(detail=True, methods=["post"])
     def reject(self, request, uuid=None):
         resource: resources_models.Resource = self.get_object()
-
-        with transaction.atomic():
-            order = resource_creation_canceled(resource, validate=True)
-
+        order = orders_services.cancel_executing_order(
+            order_or_resource=resource, order_type=OrderTypes.CREATE, validate=True
+        )
+        assert order is not None
         return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
 
     @extend_schema(
@@ -56,10 +56,13 @@ class ResourceViewSet(core_views.ReadOnlyActionsViewSet):
     @action(detail=True, methods=["post"])
     def accept(self, request, uuid=None):
         resource: resources_models.Resource = self.get_object()
-
-        with transaction.atomic():
-            order = resource_creation_succeeded(resource, validate=True)
-
+        order = orders_services.complete_order(
+            order_or_resource=resource,
+            order_type=OrderTypes.CREATE,
+            actor=request.user,
+            validate=True,
+        )
+        assert order is not None
         return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
 
     reject_validators = accept_validators = [

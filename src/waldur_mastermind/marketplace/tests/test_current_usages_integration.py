@@ -27,7 +27,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources.serializers import ResourceSerializer
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.usage.utils import (
@@ -69,7 +69,9 @@ def _create_resource_with_components(
         state=OrderStates.EXECUTING,
         plan=plan,
     )
-    orders_callbacks.resource_creation_succeeded(resource)
+    orders_services.complete_order(
+        order_or_resource=resource, order_type=OrderTypes.CREATE
+    )
     return resource, component
 
 
@@ -531,7 +533,9 @@ class PerOfferingStatsTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=plan,
         )
-        orders_callbacks.resource_creation_succeeded(resource)
+        orders_services.complete_order(
+            order_or_resource=resource, order_type=OrderTypes.CREATE
+        )
         return offering, component, resource
 
     def test_emits_one_row_per_offering(self):
@@ -721,7 +725,9 @@ class PerOfferingStatsTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=plan,
         )
-        orders_callbacks.resource_creation_succeeded(resource2)
+        orders_services.complete_order(
+            order_or_resource=resource2, order_type=OrderTypes.CREATE
+        )
 
         rows = get_components_usage_data_per_offering(
             models.Resource.objects.filter(pk__in=[resource1.pk, resource2.pk])
@@ -780,7 +786,9 @@ class OfferingUsageTimeSeriesTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=plan,
         )
-        orders_callbacks.resource_creation_succeeded(resource)
+        orders_services.complete_order(
+            order_or_resource=resource, order_type=OrderTypes.CREATE
+        )
         return offering, component, resource
 
     def test_quarterly_returns_in_period_monthly_buckets(self):
@@ -868,7 +876,9 @@ class OfferingUsageTimeSeriesTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=plan,
         )
-        orders_callbacks.resource_creation_succeeded(resource2)
+        orders_services.complete_order(
+            order_or_resource=resource2, order_type=OrderTypes.CREATE
+        )
 
         _create_usage(
             resource1, component, 200, billing_period=datetime.date(2026, 5, 1)
@@ -1021,7 +1031,9 @@ class OfferingUsageByProjectTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=self.plan,
         )
-        orders_callbacks.resource_creation_succeeded(resource)
+        orders_services.complete_order(
+            order_or_resource=resource, order_type=OrderTypes.CREATE
+        )
         return resource
 
     def test_groups_and_sorts_projects_by_usage_desc(self):

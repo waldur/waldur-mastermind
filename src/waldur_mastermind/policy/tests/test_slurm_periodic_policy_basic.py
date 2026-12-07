@@ -74,14 +74,13 @@ class TestSlurmPeriodicUsagePolicyBasic(TestCase):
         with patch.object(policy, "_get_current_period", return_value="2024-Q2"):
             settings = policy.calculate_slurm_settings(self.resource)
 
-            # Verify basic settings structure
-            self.assertIn("fairshare", settings)
+            # Verify basic settings structure; fairshare is not managed
+            self.assertNotIn("fairshare", settings)
             self.assertIn("grp_tres_mins", settings)
             self.assertNotIn("qos_threshold", settings)
             self.assertNotIn("grace_limit", settings)
 
             # Verify reasonable values
-            self.assertGreater(settings["fairshare"], 0)
             # Per-component TRES minutes: cpu and mem should be present
             self.assertIn("cpu", settings["grp_tres_mins"])
             self.assertIn("mem", settings["grp_tres_mins"])
@@ -120,6 +119,27 @@ class TestSlurmPeriodicUsagePolicyBasic(TestCase):
             slurm_total = sum(settings["grp_tres_mins"].values())
             base_total = base_cpu_minutes + base_mem_minutes
             self.assertGreaterEqual(slurm_total, base_total)
+
+    def test_none_limit_type_sends_no_tres_limit(self):
+        """limit_type=none keeps the raw usage reset but drops every TRES limit."""
+        policy = SlurmPeriodicUsagePolicy.objects.create(
+            scope=self.offering,
+            apply_to_all=True,
+            grace_ratio=0.2,
+            carryover_enabled=False,
+            raw_usage_reset=True,
+            limit_type=SlurmPeriodicUsagePolicy.LIMIT_TYPE_NONE,
+        )
+
+        with patch.object(policy, "_get_current_period", return_value="2024-Q2"):
+            settings = policy.calculate_slurm_settings(self.resource)
+
+        for key in ("grp_tres_mins", "max_tres_mins", "grp_tres"):
+            self.assertNotIn(key, settings)
+        self.assertEqual(settings["limit_type"], "none")
+        self.assertNotIn("fairshare", settings)
+        # First sync of a period still resets raw usage.
+        self.assertTrue(settings["reset_raw_usage"])
 
     def test_zero_grace_ratio_does_not_change_slurm_limit(self):
         """Test that with grace_ratio=0, SLURM limit equals base allocation."""
@@ -282,24 +302,17 @@ class TestSlurmPeriodicUsagePolicyBasic(TestCase):
             f"✅ Current period calculation working: monthly={current}, quarterly={current_quarterly}"
         )
 
-    def test_fairshare_calculation(self):
-        """Test fairshare calculation method with dict and scalar."""
-        policy = SlurmPeriodicUsagePolicy()
-
-        # Test with scalar (backward compat)
-        fairshare_1000 = policy._calculate_fairshare(1000, {})
-        self.assertEqual(fairshare_1000, 333)  # 1000 // 3
-
-        # Test with dict — uses sum of values
-        fairshare_dict = policy._calculate_fairshare({"cpu": 600, "mem": 900}, {})
-        self.assertEqual(fairshare_dict, 500)  # (600 + 900) // 3
-
-        fairshare_tiny = policy._calculate_fairshare({"cpu": 1, "mem": 1}, {})
-        self.assertEqual(fairshare_tiny, 1)  # minimum value
-
-        print(
-            f"✅ Fairshare calculations: scalar=1000→{fairshare_1000}, dict→{fairshare_dict}"
-        )
+    def test_settings_carry_no_fairshare_for_any_limit_type(self):
+        """The periodic settings never manage fairshare."""
+        for limit_type in ("GrpTRESMins", "MaxTRESMins", "GrpTRES"):
+            policy = SlurmPeriodicUsagePolicy(
+                scope=self.offering,
+                limit_type=limit_type,
+                carryover_enabled=False,
+            )
+            with patch.object(policy, "_get_current_period", return_value="2024-Q2"):
+                settings = policy.calculate_slurm_settings(self.resource)
+            self.assertNotIn("fairshare", settings, limit_type)
 
 
 class TestSlurmPeriodicUsagePolicyCore(TestCase):
@@ -352,6 +365,7 @@ class TestSlurmPeriodicUsagePolicyCore(TestCase):
             ("GrpTRESMins", "Group TRES Minutes"),
             ("MaxTRESMins", "Max TRES Minutes"),
             ("GrpTRES", "Group TRES (concurrent)"),
+            ("none", "None (policy sets no limit)"),
         ]
 
         for limit_type, description in limit_types:

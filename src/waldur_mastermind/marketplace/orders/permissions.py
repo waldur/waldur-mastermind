@@ -3,7 +3,7 @@
 import functools
 
 from django.utils.translation import gettext_lazy as _
-from rest_framework import exceptions
+from rest_framework import exceptions, serializers
 
 from waldur_core.core import access
 from waldur_core.core.models import User
@@ -13,8 +13,11 @@ from waldur_core.permissions.utils import (
     has_permission,
     has_permission_on_any_source,
 )
+from waldur_core.structure import models as structure_models
 from waldur_core.structure import permissions as structure_permissions
+from waldur_core.structure import utils as structure_utils
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.permissions import (
     offering_is_restricted,
     user_holds_restricted_role,
@@ -30,6 +33,62 @@ from waldur_mastermind.marketplace.permissions import (
     user_holds_role_in_project_scope,
 )
 from waldur_mastermind.marketplace.resources import models as resources_models
+
+
+def validate_public_offering(
+    offering: catalog_models.Offering, project: structure_models.Project, request
+):
+    """The project's organization may order the public ``offering``."""
+    # Staff can override access policy restrictions
+    if has_staff_access(request):
+        return
+
+    # Order is ok if organization groups are not defined for offering
+    if not offering.organization_groups.count():
+        return
+
+    # Order is ok if consumer and provider organization groups match
+    if (
+        project.customer.organization_groups.exists()
+        and offering.organization_groups.filter(
+            id__in=project.customer.organization_groups.all()
+        ).exists()
+    ):
+        return
+
+    raise serializers.ValidationError(
+        _(
+            "This offering is not available for ordering due to the org group limitation."
+        )
+    )
+
+
+def validate_private_offering(
+    offering: catalog_models.Offering, project: structure_models.Project, request
+):
+    """The project's organization may order the private ``offering``."""
+    # Staff can override access policy restrictions, unless the resource
+    # would be rejected later for using private service settings of another
+    # organization.
+    if has_staff_access(request):
+        scope = offering.scope
+        if not isinstance(
+            scope, structure_models.ServiceSettings
+        ) or structure_utils.is_service_settings_available_for_project(scope, project):
+            return
+
+    # Order is ok if consumer and provider organization is the same
+    if offering.customer == project.customer:
+        return
+
+    # Order is ok if consumer and provider project is the same
+    if offering.project == project:
+        return
+
+    raise serializers.ValidationError(
+        _('Offering "%s" is not allowed in organization "%s".')
+        % (offering.name, project.customer.name)
+    )
 
 
 def offering_auto_approve_roles(offering) -> list:

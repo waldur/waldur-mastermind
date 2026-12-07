@@ -18,33 +18,73 @@ class MarketplaceConfig(AppConfig):
         from waldur_core.structure import models as structure_models
         from waldur_core.structure import signals as structure_signals
         from waldur_core.structure.serializers import BaseResourceSerializer
+        from waldur_mastermind.marketplace import checks  # noqa: F401
         from waldur_mastermind.marketplace.accounts import handlers as accounts_handlers
         from waldur_mastermind.marketplace.accounts import (
             policy as accounts_policy,
+        )
+        from waldur_mastermind.marketplace.api_keys import (
+            agent_commands as api_keys_agent_commands,
         )
         from waldur_mastermind.marketplace.api_keys import handlers as api_keys_handlers
         from waldur_mastermind.marketplace.api_keys import (
             key_spending_limits as api_key_spending_limits,
         )
+        from waldur_mastermind.marketplace.api_keys import (
+            resource_api_keys as api_keys_resource_api_keys,
+        )
         from waldur_mastermind.marketplace.catalog import (
             agent_configuration as catalog_agent_configuration,
         )
+        from waldur_mastermind.marketplace.catalog import (
+            detail_loaders as catalog_detail_loaders,
+        )
         from waldur_mastermind.marketplace.catalog import handlers as catalog_handlers
         from waldur_mastermind.marketplace.catalog import (
+            offering_resources as catalog_offering_resources,
+        )
+        from waldur_mastermind.marketplace.catalog import (
             provider_accounts as catalog_provider_accounts,
+        )
+        from waldur_mastermind.marketplace.catalog import (
+            role_scopes as catalog_role_scopes,
         )
         from waldur_mastermind.marketplace.maintenance import (
             handlers as maintenance_handlers,
         )
         from waldur_mastermind.marketplace.orders import handlers as orders_handlers
         from waldur_mastermind.marketplace.posix import handlers as posix_handlers
+        from waldur_mastermind.marketplace.resource_projects import (
+            role_scope as resource_projects_role_scope,
+        )
+        from waldur_mastermind.marketplace.resources import (
+            events as resource_events,
+        )
         from waldur_mastermind.marketplace.resources import (
             filters as resources_filters,
         )
         from waldur_mastermind.marketplace.resources import (
             handlers as resources_handlers,
         )
+        from waldur_mastermind.marketplace.resources import (
+            lifecycle as resources_lifecycle,
+        )
+        from waldur_mastermind.marketplace.resources import (
+            offering_dependents as resources_offering_dependents,
+        )
+        from waldur_mastermind.marketplace.resources import (
+            offering_resources as resources_offering_resources,
+        )
+        from waldur_mastermind.marketplace.resources import (
+            resource_api_keys as resources_resource_api_keys,
+        )
+        from waldur_mastermind.marketplace.resources import (
+            role_scope as resources_role_scope,
+        )
         from waldur_mastermind.marketplace.resources import utils as resources_utils
+        from waldur_mastermind.marketplace.site_agent import (
+            api_key_commands as site_agent_api_key_commands,
+        )
         from waldur_mastermind.marketplace.site_agent import (
             handlers as site_agent_handlers,
         )
@@ -71,6 +111,7 @@ class MarketplaceConfig(AppConfig):
         from .catalog import filters as catalog_filters
         from .catalog import serializers as catalog_serializers  # noqa: F401
         from .plugins import PluginSpec, manager
+        from .resources import serializers as resources_serializers  # noqa: F401
 
         # The advertised event-group catalogue is derived from the offering
         # types a deployment holds, so the first offering of a plugin has to
@@ -302,17 +343,9 @@ class MarketplaceConfig(AppConfig):
         )
 
         signals.post_save.connect(
-            resources_handlers.create_resource_plan_period_when_resource_is_created,
+            resources_lifecycle.publish_after_save,
             sender=models.Resource,
-            dispatch_uid="waldur_mastermind.marketplace."
-            "create_resource_plan_period_when_resource_is_created",
-        )
-
-        signals.post_save.connect(
-            resources_handlers.close_resource_plan_period_when_resource_is_terminated,
-            sender=models.Resource,
-            dispatch_uid="waldur_mastermind.marketplace."
-            "close_resource_plan_period_when_resource_is_terminated",
+            dispatch_uid="waldur_mastermind.marketplace.publish_resource_lifecycle_events",
         )
 
         signals.post_save.connect(
@@ -322,11 +355,10 @@ class MarketplaceConfig(AppConfig):
             "soft_delete_resource_projects_when_resource_is_terminated",
         )
 
-        signals.post_save.connect(
-            resources_handlers.switch_resource_plan_period_when_plan_is_updated,
+        resource_events.resource_lifecycle_event.connect(
+            resources_handlers.maintain_resource_plan_periods,
             sender=models.Resource,
-            dispatch_uid="waldur_mastermind.marketplace."
-            "switch_resource_plan_period_when_plan_is_updated",
+            dispatch_uid="waldur_mastermind.marketplace.maintain_resource_plan_periods",
         )
 
         signals.post_save.connect(
@@ -393,6 +425,10 @@ class MarketplaceConfig(AppConfig):
             weak=False,
             dispatch_uid="waldur_mastermind.marketplace.add_offering_domain_fields",
         )
+        # ...and load them with the offering details; see catalog.detail_loaders.
+        catalog_detail_loaders.register(
+            slurm_qos_serializers.prefetch_partitions_and_qos_profiles
+        )
         core_signals.pre_serializer_fields.connect(
             sender=catalog_serializers.ProviderOfferingDetailsSerializer,
             receiver=site_agent_serializers.add_integration_status,
@@ -408,6 +444,30 @@ class MarketplaceConfig(AppConfig):
         catalog_provider_accounts.register(
             accounts_policy.AccountsProviderAccountsPolicy()
         )
+        # catalog decides an offering's roles; resources and resource_projects
+        # hold the objects they are granted on; see catalog.role_scopes.
+        catalog_role_scopes.register(resources_role_scope.ResourceRoleScope())
+        # catalog owns offerings and plans and asks resources about the
+        # resources created from them; see catalog.offering_resources.
+        catalog_offering_resources.register(
+            resources_offering_resources.ResourcesOfferingResources()
+        )
+        catalog_role_scopes.register(
+            resource_projects_role_scope.ResourceProjectRoleScope()
+        )
+        # A resource shows how many API keys it has; the keys are api_keys';
+        # see resources.resource_api_keys.
+        resources_resource_api_keys.register(
+            api_keys_resource_api_keys.ApiKeysResourceApiKeys()
+        )
+        # A command on a resource API key reaches the agents through the site
+        # agent; see api_keys.agent_commands.
+        api_keys_agent_commands.register(
+            site_agent_api_key_commands.SiteAgentApiKeyCommands()
+        )
+        # The resources of an offering refuse some changes of it; see
+        # dependents.
+        marketplace_dependents.register_provider(resources_offering_dependents.provider)
         # What names a component's type follows a rename or a removal of it,
         # in the same transaction; see dependents.
         marketplace_dependents.register_component_renamer(
@@ -416,30 +476,38 @@ class MarketplaceConfig(AppConfig):
         marketplace_dependents.register_component_renamer(
             site_agent_policy.follow_component_renamed
         )
+        marketplace_dependents.register_component_renamer(
+            resources_offering_resources.rename_component_type
+        )
         marketplace_dependents.register_component_remover(
             site_agent_policy.follow_components_removed
         )
 
+        marketplace_signals.offering_resource_options_changed.connect(
+            resources_handlers.fill_missing_resource_options,
+            dispatch_uid="waldur_mastermind.marketplace.fill_missing_resource_options",
+        )
+
         signals.post_save.connect(
-            catalog_handlers.disable_archived_service_settings_without_existing_resource,
+            resources_handlers.disable_archived_service_settings_without_existing_resource,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.disable_archived_service_settings_without_existing_resource",
         )
 
         signals.post_save.connect(
-            catalog_handlers.disable_service_settings_without_existing_resource_when_archived,
+            resources_handlers.disable_service_settings_without_existing_resource_when_archived,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.disable_service_settings_without_existing_resource_when_archived",
         )
 
         signals.post_save.connect(
-            catalog_handlers.enable_service_settings_with_existing_resource,
+            resources_handlers.enable_service_settings_with_existing_resource,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.enable_service_settings_whith_existing_resource",
         )
 
         signals.post_save.connect(
-            catalog_handlers.enable_service_settings_when_not_archived,
+            resources_handlers.enable_service_settings_when_not_archived,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.enable_service_settings_when_not_archived",
         )
@@ -528,6 +596,11 @@ class MarketplaceConfig(AppConfig):
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.trigger_scim_sync_on_resource_ok",
         )
+        signals.post_save.connect(
+            accounts_handlers.create_offering_users_when_resource_recovers,
+            sender=models.Resource,
+            dispatch_uid="waldur_mastermind.marketplace.create_offering_users_when_resource_recovers",
+        )
 
         signals.post_save.connect(
             resources_handlers.resource_has_been_changed,
@@ -546,6 +619,12 @@ class MarketplaceConfig(AppConfig):
             accounts_handlers.log_offering_user_created,
             sender=models.OfferingUser,
             dispatch_uid="waldur_mastermind.marketplace.log_offering_user_created",
+        )
+
+        signals.post_save.connect(
+            accounts_handlers.clear_account_creation_failure,
+            sender=models.OfferingUser,
+            dispatch_uid="waldur_mastermind.marketplace.clear_account_creation_failure",
         )
 
         signals.post_delete.connect(
@@ -831,6 +910,19 @@ class MarketplaceConfig(AppConfig):
             posix_handlers.ensure_groups_on_offering_moved,
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.ensure_groups_on_offering_moved",
+        )
+        marketplace_signals.resource_moved.connect(
+            posix_handlers.ensure_group_on_resource_moved,
+            sender=models.Resource,
+            dispatch_uid="waldur_mastermind.marketplace.ensure_group_on_resource_moved",
+        )
+        marketplace_signals.integration_polled.connect(
+            site_agent_handlers.record_integration_poll,
+            dispatch_uid="waldur_mastermind.marketplace.record_integration_poll",
+        )
+        marketplace_signals.order_info_set.connect(
+            site_agent_handlers.publish_order_info,
+            dispatch_uid="waldur_mastermind.marketplace.publish_order_info",
         )
 
         signals.post_save.connect(

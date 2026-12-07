@@ -326,7 +326,7 @@ Clean API configuration settings cache.
 
 ## cleanup_slurm_logs
 
-Manually trigger cleanup of old SLURM policy evaluation logs. Uses the SLURM_POLICY_EVALUATION_LOG_RETENTION_DAYS setting.
+Manually trigger cleanup of old SLURM policy evaluation logs and command history. Uses the SLURM_POLICY_EVALUATION_LOG_RETENTION_DAYS, SLURM_POLICY_COMMAND_HISTORY_RETENTION_DAYS and SLURM_POLICY_COMMAND_HISTORY_MAX_PER_RESOURCE settings.
 
 ## cleanup_stale_event_types
 

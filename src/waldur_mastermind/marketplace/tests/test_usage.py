@@ -3,7 +3,9 @@ import decimal
 import warnings
 
 from ddt import data, ddt
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from freezegun import freeze_time
@@ -29,7 +31,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -117,7 +119,9 @@ class SubmitUsageTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=self.plan,
         )
-        orders_callbacks.resource_creation_succeeded(self.resource)
+        orders_services.complete_order(
+            order_or_resource=self.resource, order_type=OrderTypes.CREATE
+        )
         self.plan_period = models.ResourcePlanPeriod.objects.get(resource=self.resource)
 
         CustomerRole.OWNER.add_permission(PermissionEnum.SET_RESOURCE_USAGE)
@@ -857,7 +861,9 @@ class UsageDateBackfillTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=self.plan,
         )
-        orders_callbacks.resource_creation_succeeded(self.resource)
+        orders_services.complete_order(
+            order_or_resource=self.resource, order_type=OrderTypes.CREATE
+        )
         self.plan_period = models.ResourcePlanPeriod.objects.create(
             resource=self.resource, plan=self.plan
         )
@@ -1406,7 +1412,9 @@ class UsageBackfillInvoiceTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=self.plan,
         )
-        orders_callbacks.resource_creation_succeeded(self.resource)
+        orders_services.complete_order(
+            order_or_resource=self.resource, order_type=OrderTypes.CREATE
+        )
         self.plan_period = models.ResourcePlanPeriod.objects.create(
             resource=self.resource, plan=self.plan
         )
@@ -1845,7 +1853,9 @@ class ServiceProviderUsageDateBackfillTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=self.plan,
         )
-        orders_callbacks.resource_creation_succeeded(self.resource)
+        orders_services.complete_order(
+            order_or_resource=self.resource, order_type=OrderTypes.CREATE
+        )
         self.plan_period = models.ResourcePlanPeriod.objects.create(
             resource=self.resource, plan=self.plan
         )
@@ -2819,7 +2829,9 @@ class QuarterlyLimitUsageTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=self.plan,
         )
-        orders_callbacks.resource_creation_succeeded(self.resource)
+        orders_services.complete_order(
+            order_or_resource=self.resource, order_type=OrderTypes.CREATE
+        )
         self.plan_period = models.ResourcePlanPeriod.objects.create(
             resource=self.resource, plan=self.plan
         )
@@ -2894,7 +2906,9 @@ class TotalLimitUsageTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=self.plan,
         )
-        orders_callbacks.resource_creation_succeeded(self.resource)
+        orders_services.complete_order(
+            order_or_resource=self.resource, order_type=OrderTypes.CREATE
+        )
         self.plan_period = models.ResourcePlanPeriod.objects.create(
             resource=self.resource, plan=self.plan
         )
@@ -3029,3 +3043,116 @@ class MonthEndGracePeriodTest(test.APITestCase):
             ).usage,
             12,
         )
+
+
+@freeze_time("2026-11-20")
+class ComponentUsagePlanPeriodFieldsTest(test.APITestCase):
+    def setUp(self):
+        self.fixture = structure_fixtures.ProjectFixture()
+        self.url = factories.ComponentUsageFactory.get_list_url()
+        self.resource = factories.ResourceFactory(project=self.fixture.project)
+        self.component = factories.OfferingComponentFactory(
+            offering=self.resource.offering
+        )
+        self.old_plan = factories.PlanFactory(
+            offering=self.resource.offering, name="Small"
+        )
+        self.new_plan = factories.PlanFactory(
+            offering=self.resource.offering, name="Large"
+        )
+        self.old_period = factories.ResourcePlanPeriodFactory(
+            resource=self.resource,
+            plan=self.old_plan,
+            start=parse_datetime("2026-11-01"),
+            end=parse_datetime("2026-11-10"),
+        )
+        self.new_period = factories.ResourcePlanPeriodFactory(
+            resource=self.resource,
+            plan=self.new_plan,
+            start=parse_datetime("2026-11-10"),
+        )
+        billing_period = core_utils.month_start(parse_datetime("2026-11-01"))
+        self.old_usage = factories.ComponentUsageFactory(
+            resource=self.resource,
+            component=self.component,
+            plan_period=self.old_period,
+            billing_period=billing_period,
+            date=parse_datetime("2026-11-09"),
+        )
+        self.new_usage = factories.ComponentUsageFactory(
+            resource=self.resource,
+            component=self.component,
+            plan_period=self.new_period,
+            billing_period=billing_period,
+            date=parse_datetime("2026-11-20"),
+        )
+        self.client.force_authenticate(self.fixture.staff)
+
+    def test_rows_of_a_plan_switch_month_name_their_plans(self):
+        response = self.client.get(
+            self.url,
+            {
+                "resource_uuid": self.resource.uuid.hex,
+                "billing_period_year": 2026,
+                "billing_period_month": 11,
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        rows = {row["uuid"]: row for row in response.data}
+        old_row = rows[self.old_usage.uuid.hex]
+        new_row = rows[self.new_usage.uuid.hex]
+        self.assertEqual(old_row["plan_period_uuid"], self.old_period.uuid.hex)
+        self.assertEqual(old_row["plan_uuid"], self.old_plan.uuid.hex)
+        self.assertEqual(old_row["plan_name"], "Small")
+        self.assertEqual(new_row["plan_period_uuid"], self.new_period.uuid.hex)
+        self.assertEqual(new_row["plan_uuid"], self.new_plan.uuid.hex)
+        self.assertEqual(new_row["plan_name"], "Large")
+
+    def test_detail_returns_plan_period(self):
+        response = self.client.get(
+            reverse(
+                "marketplace-component-usage-detail",
+                kwargs={"uuid": self.old_usage.uuid.hex},
+            )
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["plan_period_uuid"], self.old_period.uuid.hex)
+        self.assertEqual(response.data["plan_uuid"], self.old_plan.uuid.hex)
+        self.assertEqual(response.data["plan_name"], "Small")
+
+    def test_usage_without_plan_period_returns_nulls(self):
+        self.old_usage.plan_period = None
+        self.old_usage.save(update_fields=["plan_period"])
+        response = self.client.get(
+            reverse(
+                "marketplace-component-usage-detail",
+                kwargs={"uuid": self.old_usage.uuid.hex},
+            )
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNone(response.data["plan_period_uuid"])
+        self.assertIsNone(response.data["plan_uuid"])
+        self.assertIsNone(response.data["plan_name"])
+
+    def test_list_query_count_does_not_grow_with_rows(self):
+        params = {"resource_uuid": self.resource.uuid.hex}
+        # Warm up first, so one-time queries do not land in the baseline.
+        self.client.get(self.url, params)
+        with CaptureQueriesContext(connection) as two_rows:
+            self.client.get(self.url, params)
+
+        third_plan = factories.PlanFactory(offering=self.resource.offering)
+        factories.ComponentUsageFactory(
+            resource=self.resource,
+            component=factories.OfferingComponentFactory(
+                offering=self.resource.offering, type="ram"
+            ),
+            plan_period=factories.ResourcePlanPeriodFactory(
+                resource=self.resource, plan=third_plan
+            ),
+        )
+        with CaptureQueriesContext(connection) as three_rows:
+            response = self.client.get(self.url, params)
+
+        self.assertEqual(len(response.data), 3)
+        self.assertEqual(len(three_rows), len(two_rows))

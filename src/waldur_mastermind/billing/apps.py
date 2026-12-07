@@ -2,12 +2,6 @@ from django.apps import AppConfig
 from django.db.models import signals
 
 
-def _update_estimates_for_scopes(scopes):
-    from . import handlers
-
-    handlers.update_estimates_for_scopes(scopes)
-
-
 class BillingConfig(AppConfig):
     name = "waldur_mastermind.billing"
     verbose_name = "Billing"
@@ -17,6 +11,7 @@ class BillingConfig(AppConfig):
         from waldur_core.structure import hooks as structure_hooks
         from waldur_core.structure import serializers as structure_serializers
         from waldur_mastermind.billing.serializers import (
+            add_offering_price_estimate,
             add_price_estimate,
             add_resources_price_estimate,
             bulk_fetch_customer_billing_estimates,
@@ -24,9 +19,11 @@ class BillingConfig(AppConfig):
             get_project_estimated_cost_subquery,
         )
         from waldur_mastermind.invoices import models as invoices_models
-        from waldur_mastermind.marketplace import hooks as marketplace_hooks
         from waldur_mastermind.marketplace.catalog import (
             serializers as catalog_serializers,
+        )
+        from waldur_mastermind.marketplace.resources import (
+            provider_consumer_serializers as resources_provider_consumer_serializers,
         )
         from waldur_mastermind.policy import serializers as policy_serializers
 
@@ -97,13 +94,15 @@ class BillingConfig(AppConfig):
             get_project_estimated_cost_subquery
         )
 
-        marketplace_hooks.register_estimates_updater(_update_estimates_for_scopes)
         for serializer_cls in (
-            catalog_serializers.MarketplaceProviderCustomerProjectSerializer,
-            catalog_serializers.MarketplaceProviderCustomerSerializer,
-            catalog_serializers.ProviderOfferingSerializer,
+            resources_provider_consumer_serializers.MarketplaceProviderCustomerProjectSerializer,
+            resources_provider_consumer_serializers.MarketplaceProviderCustomerSerializer,
         ):
             core_signals.pre_serializer_fields.connect(
                 sender=serializer_cls,
                 receiver=add_resources_price_estimate,
             )
+        core_signals.pre_serializer_fields.connect(
+            sender=catalog_serializers.ProviderOfferingSerializer,
+            receiver=add_offering_price_estimate,
+        )

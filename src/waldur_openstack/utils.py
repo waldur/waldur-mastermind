@@ -1,4 +1,5 @@
 import logging
+import uuid
 from ipaddress import ip_network
 
 from django.db import IntegrityError, transaction
@@ -9,6 +10,8 @@ from waldur_core.core.permissions import has_staff_access
 from waldur_core.core.utils import stable_topological_sort
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
+from waldur_core.permissions import utils as permissions_utils
+from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.permissions.utils import check_pat_binding_on_path
 from waldur_openstack.models import (
@@ -484,3 +487,94 @@ def drop_unshared_networks_of_unmanaged_owners(settings_id):
             logger.info(
                 "Keeping unmanaged tenant %s: it shares a network again.", owner
             )
+
+
+FEDERATED_ADMIN_ROLES = frozenset({RoleEnum.PROJECT_ADMIN, RoleEnum.PROJECT_MANAGER})
+# Project roles that map to OpenStack access, directly or as the template of a
+# custom role. Other custom roles may be view-only, so they grant nothing.
+FEDERATED_MEMBER_ROLES = FEDERATED_ADMIN_ROLES | {RoleEnum.PROJECT_MEMBER}
+
+# Waldur user fields that can identify a user in the federated Keystone domain.
+# preferred_username is not a User field: it is the identity provider's claim,
+# persisted to User.details when listed in the provider's extra_fields.
+FEDERATED_USER_PREFERRED_USERNAME = "preferred_username"
+FEDERATED_USER_FIELDS = (
+    "username",
+    "email",
+    "civil_number",
+    FEDERATED_USER_PREFERRED_USERNAME,
+)
+FEDERATED_OPTION_NAMES = (
+    "federated_user_domain",
+    "federated_member_role",
+    "federated_admin_role",
+    "federated_user_field",
+    "federated_user_match",
+    "federated_registration_method",
+    "federated_idp_id",
+    "federated_protocol_id",
+)
+FEDERATED_USER_MATCH_ID = "id"
+FEDERATED_USER_MATCH_NAME = "name"
+FEDERATED_USER_MATCH_FEDERATION = "federation"
+FEDERATED_USER_MATCHES = (
+    FEDERATED_USER_MATCH_ID,
+    FEDERATED_USER_MATCH_NAME,
+    FEDERATED_USER_MATCH_FEDERATION,
+)
+
+
+def get_federated_user_identifier(user, settings) -> str | None:
+    """Value of the configured Waldur user field that identifies the user in
+    the federated Keystone domain, or None if the user has none.
+
+    When matched by ID, a UUID is returned without dashes: users registered
+    through an identity provider have its subject UUID as their Waldur
+    username, and the third-party vexxhost keystone-keycloak-backend identity
+    driver uses it in that form as the user ID. Keystone federation keeps the
+    subject as sent, so it is returned unchanged for the other matches.
+
+    With federated_registration_method set, only users who registered through
+    that identity provider have one: local accounts and users of other
+    providers have no Keystone user to find.
+    """
+    registration_method = settings.get_option("federated_registration_method")
+    if registration_method and user.registration_method != registration_method:
+        return None
+    field = settings.get_option("federated_user_field")
+    if field == FEDERATED_USER_PREFERRED_USERNAME:
+        value = (user.details or {}).get(field)
+    else:
+        value = getattr(user, field, None)
+    if not value:
+        return None
+    if settings.get_option("federated_user_match") == FEDERATED_USER_MATCH_ID:
+        try:
+            return uuid.UUID(value).hex
+        except ValueError:
+            pass
+    return value
+
+
+def get_federated_project_roles(tenant: Tenant, user) -> frozenset[str]:
+    """Keystone roles a Waldur user should hold on a tenant's project.
+
+    Only project membership counts: customer roles do not grant access, and
+    of the project roles only the known ones (FEDERATED_MEMBER_ROLES), or
+    custom roles cloned from them. Admins and managers get the admin role
+    besides the member role, not instead of it: services check role:member
+    literally, and the admin role implies member only on clouds bootstrapped
+    since 2023.2. Empty if the user holds no such role on the project.
+    """
+    role_names = set()
+    for permission in permissions_utils.get_permissions(tenant.project, user):
+        role_names.add(permission.role.name)
+        if permission.role.template_id:
+            role_names.add(permission.role.template.name)
+    if not role_names & FEDERATED_MEMBER_ROLES:
+        return frozenset()
+    settings = tenant.service_settings
+    keystone_roles = {settings.get_option("federated_member_role")}
+    if role_names & FEDERATED_ADMIN_ROLES:
+        keystone_roles.add(settings.get_option("federated_admin_role"))
+    return frozenset(keystone_roles)

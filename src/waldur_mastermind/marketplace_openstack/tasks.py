@@ -1,4 +1,5 @@
 import logging
+from decimal import Decimal
 from typing import cast
 
 from celery import shared_task
@@ -13,12 +14,10 @@ from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     OPENSTACK_TENANT_OFFERING,
     OPENSTACK_VOLUME_OFFERING,
-    OrderStates,
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
-from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 # Absolute, as in metrics.py: a relative import loads a second model class.
@@ -179,7 +178,7 @@ def terminate_child_resources_of_terminated_tenants():
     Traceability: for each reconciled resource it records a completed TERMINATE
     ``Order`` (created directly in the DONE state, so no processing/executor and
     no backend call is triggered) carrying a ``reason`` in its attributes, and
-    routes the state change through ``callbacks.resource_deletion_succeeded`` so
+    routes the state change through ``orders.services.complete_order`` so
     the standard ``MARKETPLACE_RESOURCE_TERMINATE_SUCCEEDED`` event appears in the
     resource's audit log.
     """
@@ -223,18 +222,19 @@ def terminate_child_resources_of_terminated_tenants():
             with transaction.atomic():
                 # DONE state => no order processing / executor / backend call is
                 # triggered (see marketplace.handlers order post_save handlers).
-                orders_models.Order.objects.create(
+                orders_services.record_executed_order(
                     project=resource.project,
-                    resource=resource,
                     offering=resource.offering,
+                    resource=resource,
                     type=OrderTypes.TERMINATE,
-                    state=OrderStates.DONE,
                     created_by=None,
-                    cost=0,
+                    cost=Decimal(0),
                     attributes={"reason": reason},
                 )
                 # Flips the resource to TERMINATED and emits the audit event.
-                orders_callbacks.resource_deletion_succeeded(resource)
+                orders_services.complete_order(
+                    order_or_resource=resource, order_type=OrderTypes.TERMINATE
+                )
         except Exception:
             logger.exception(
                 "Failed to terminate orphaned child resource %s (%s).",
@@ -349,6 +349,8 @@ def sync_instance_metric_offerings(offering_id):
     for tenant_offering in catalog_models.Offering.objects.filter(
         parent_id=offering_id,
         type__in=(OPENSTACK_INSTANCE_OFFERING, OPENSTACK_VOLUME_OFFERING),
+        # Aggregates hold no resources, so they have no metrics.
+        object_id__isnull=False,
     ).select_related("parent"):
         try:
             metrics.sync_tenant_offering(tenant_offering)

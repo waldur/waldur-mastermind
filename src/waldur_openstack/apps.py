@@ -33,6 +33,7 @@ class OpenStackConfig(AppConfig):
 
     def ready(self):
         from waldur_core.core import models as core_models
+        from waldur_core.core import signals as core_signals
         from waldur_core.permissions import signals as permission_signals
         from waldur_core.quotas.fields import QuotaField, TotalQuotaField
         from waldur_core.quotas.models import QuotaLimit
@@ -74,6 +75,44 @@ class OpenStackConfig(AppConfig):
         permission_signals.role_revoked.connect(
             handlers.remove_ssh_key_from_tenants,
             dispatch_uid="openstack.handlers.remove_ssh_key_from_tenants",
+        )
+
+        permission_signals.role_granted.connect(
+            handlers.sync_federated_tenant_access_on_role_change,
+            dispatch_uid="openstack.handlers.sync_federated_tenant_access_on_role_granted",
+        )
+
+        permission_signals.role_revoked.connect(
+            handlers.sync_federated_tenant_access_on_role_change,
+            dispatch_uid="openstack.handlers.sync_federated_tenant_access_on_role_revoked",
+        )
+
+        permission_signals.role_updated.connect(
+            handlers.sync_federated_tenant_access_on_role_change,
+            dispatch_uid="openstack.handlers.sync_federated_tenant_access_on_role_updated",
+        )
+
+        signals.post_save.connect(
+            handlers.reconcile_federated_tenant_access_on_settings_change,
+            sender=structure_models.ServiceSettings,
+            dispatch_uid="openstack.handlers.reconcile_federated_tenant_access_on_settings_change",
+        )
+
+        signals.post_save.connect(
+            handlers.sync_federated_tenant_access_on_user_activation,
+            sender=core_models.User,
+            dispatch_uid="openstack.handlers.sync_federated_tenant_access_on_user_activation",
+        )
+
+        core_signals.user_identity_synced.connect(
+            handlers.sync_federated_tenant_access_on_identity_sync,
+            dispatch_uid="openstack.handlers.sync_federated_tenant_access_on_identity_sync",
+        )
+
+        signals.post_save.connect(
+            handlers.sync_federated_tenant_access_on_project_change,
+            sender=Tenant,
+            dispatch_uid="openstack.handlers.sync_federated_tenant_access_on_project_change",
         )
 
         signals.pre_delete.connect(
@@ -210,7 +249,7 @@ class OpenStackConfig(AppConfig):
 
         from waldur_mastermind.marketplace import hooks as marketplace_hooks
 
-        marketplace_hooks.register_openstack_instance_report_provider(
+        marketplace_hooks.openstack_instance_report.register(
             marketplace_hooks.OpenStackInstanceReportProvider(
                 get_instance_queryset=_get_instance_report_queryset,
                 serialize_instances=_build_instance_report_rows,

@@ -19,6 +19,7 @@ from django.core.management.base import CommandError
 from django.db.models import Count
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from freezegun import freeze_time
 from rest_framework import status, test
 
 from waldur_core.core.models import User
@@ -31,6 +32,7 @@ from waldur_mastermind.demo_presets.manifest import (
 )
 from waldur_mastermind.demo_presets.time_shift import (
     rebase_to_current_month,
+    resolve_relative_dates,
 )
 from waldur_mastermind.invoices.models import Invoice, InvoiceItem
 from waldur_mastermind.marketplace.enums import (
@@ -1424,6 +1426,97 @@ class SrcpPresetTest(test.APITestCase):
                 ).exists(),
                 entry,
             )
+
+
+class PresetRelativeEndDateTest(TestCase):
+    """resource_renewal's resources must sit at the same distance from their
+    end on whatever day it is loaded.
+
+    With absolute end dates, every resource expired once those dates passed,
+    and terminate_expired_resources removed them all on its first run.
+    """
+
+    # Days from the load date to each resource's end, as its name promises.
+    EXPECTED_DAYS = {
+        "vHPC-Clinical-Expired": -1,
+        "WinDesktop-Critical": 3,
+        "REDCap-Warning": 14,
+        "vHPC-Notice": 30,
+        "vHPC-Active": 180,
+    }
+
+    def setUp(self):
+        path = DemoPresetManager.get_preset_path("resource_renewal")
+        self.preset = json.loads(path.read_text())
+
+    def test_end_dates_count_from_the_load_date(self):
+        for today in (datetime.date(2026, 9, 8), datetime.date(2027, 2, 27)):
+            with self.subTest(today=today):
+                resolved = resolve_relative_dates(self.preset, today=today)
+                self.assertEqual(
+                    {
+                        r["name"]: datetime.date.fromisoformat(r["end_date"]) - today
+                        for r in resolved["resources"]
+                    },
+                    {
+                        name: datetime.timedelta(days=days)
+                        for name, days in self.EXPECTED_DAYS.items()
+                    },
+                )
+
+    def test_relative_field_is_not_passed_to_the_import(self):
+        resolved = resolve_relative_dates(self.preset, today=datetime.date(2026, 9, 8))
+        self.assertFalse(any("end_date_in_days" in r for r in resolved["resources"]))
+
+    def test_the_source_preset_is_not_mutated(self):
+        resolve_relative_dates(self.preset, today=datetime.date(2026, 9, 8))
+        self.assertTrue(all("end_date_in_days" in r for r in self.preset["resources"]))
+
+    def test_a_preset_without_relative_dates_is_left_alone(self):
+        preset = _billing_preset()
+        self.assertIs(resolve_relative_dates(preset), preset)
+
+    def test_resources_inside_the_reminder_schedule_end_on_a_reminder_day(self):
+        # Reminders go out only on the days the offering names, so a resource
+        # between them would get none on the day the preset is loaded.
+        offerings = {
+            o["uuid"]: o["plugin_options"]["resource_expiration_reminders"]
+            for o in self.preset["offerings"]
+        }
+        for resource in self.preset["resources"]:
+            days = resource["end_date_in_days"]
+            if 0 < days <= max(offerings[resource["offering_uuid"]]):
+                with self.subTest(resource=resource["name"]):
+                    self.assertIn(days, offerings[resource["offering_uuid"]])
+
+    def test_users_have_reserved_domains(self):
+        # A demo deployment with mail on must not write to real people.
+        for user in self.preset["users"]:
+            with self.subTest(user=user["username"]):
+                self.assertRegex(user["email"], r"@([\w-]+\.)*example\.org$")
+
+
+@ddt
+class PresetRelativeEndDateLoadTest(test.APITestCase):
+    @data("2026-09-08", "2027-02-27")
+    def test_loaded_resources_end_relative_to_the_load_date(self, today):
+        with freeze_time(today):
+            result = DemoPresetManager.load_preset(
+                "resource_renewal",
+                cleanup_first=True,
+                dry_run=False,
+                skip_users=False,
+                skip_roles=False,
+            )
+        self.assertTrue(result["success"], result.get("message"))
+        load_date = datetime.date.fromisoformat(today)
+        self.assertEqual(
+            {
+                name: (end_date - load_date).days
+                for name, end_date in Resource.objects.values_list("name", "end_date")
+            },
+            PresetRelativeEndDateTest.EXPECTED_DAYS,
+        )
 
 
 class PresetMonthRebaseTest(TestCase):

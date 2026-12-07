@@ -14,7 +14,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.signals import resource_limit_update_succeeded
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace_openstack import (
@@ -72,7 +72,9 @@ class BaseTenantInvoiceTest(test.APITestCase):
             limits=limits,
             state=ResourceStates.CREATING,
         )
-        orders_callbacks.resource_creation_succeeded(resource)
+        orders_services.complete_order(
+            order_or_resource=resource, order_type=OrderTypes.CREATE
+        )
         return resource
 
     def update_resource_limits(self, resource: marketplace_models.Resource, new_limits):
@@ -80,6 +82,9 @@ class BaseTenantInvoiceTest(test.APITestCase):
             project=resource.project,
             offering=self.offering,
             resource=resource,
+            # As resource_changes builds a limit change: on the resource's own
+            # plan. A different one would settle as a plan switch.
+            plan=resource.plan,
             type=OrderTypes.UPDATE,
             state=OrderStates.EXECUTING,
             limits=new_limits,
@@ -89,7 +94,9 @@ class BaseTenantInvoiceTest(test.APITestCase):
         resource_limit_update_succeeded.send(sender=resource.__class__, order=order)
 
     def delete_resource(self, resource):
-        orders_callbacks.resource_deletion_succeeded(resource)
+        orders_services.complete_order(
+            order_or_resource=resource, order_type=OrderTypes.TERMINATE
+        )
 
 
 class TenantInvoiceTest(BaseTenantInvoiceTest):
@@ -229,7 +236,9 @@ class StorageModeInvoiceTest(BaseTenantInvoiceTest):
             state=ResourceStates.CREATING,
         )
 
-        orders_callbacks.resource_creation_succeeded(self.resource)
+        orders_services.complete_order(
+            order_or_resource=self.resource, order_type=OrderTypes.CREATE
+        )
         self.resource.scope = tenant
         self.resource.save()
         tenant.set_quota_limit("vcpu", 6)

@@ -225,14 +225,30 @@ class EventFilterBackend(filters.BaseFilterBackend):
         ):
             return queryset.none()
 
-        content_type = ContentType.objects.get_for_model(User)
+        # Each way of being related picks event ids through an index of its
+        # own (the user's feed, `log_event_user`, `log_event_affected_user`,
+        # the event type), joined with UNION. An OR of them, over a join to
+        # the feed made distinct, could use none and scanned the table.
         uuid_hex = related_user.uuid.hex
-        return queryset.filter(
-            Q(feed__content_type=content_type, feed__object_id=related_user.id)
-            | Q(context__user_uuid=uuid_hex)
-            | Q(context__affected_user_uuid=uuid_hex)
-            | utils.invitation_events_addressed_to(related_user)
-        ).distinct()
+        filed = models.Feed.objects.filter(
+            content_type=ContentType.objects.get_for_model(User),
+            object_id=related_user.id,
+        ).values("event_id")
+        events = models.Event.objects.order_by()
+        acting = (
+            events.alias(user_uuid=KT("context__user_uuid"))
+            .filter(user_uuid=uuid_hex)
+            .values("pk")
+        )
+        affected = (
+            events.alias(affected_user_uuid=KT("context__affected_user_uuid"))
+            .filter(affected_user_uuid=uuid_hex)
+            .values("pk")
+        )
+        invited = events.filter(
+            utils.invitation_events_addressed_to(related_user)
+        ).values("pk")
+        return queryset.filter(pk__in=filed.union(acting, affected, invited))
 
     def get_schema_operation_parameters(self, view):
         return [

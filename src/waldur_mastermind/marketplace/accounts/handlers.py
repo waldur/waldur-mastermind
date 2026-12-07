@@ -82,6 +82,14 @@ def close_customer_service_accounts_on_customer_deletion(
     )
 
 
+def clear_account_creation_failure(
+    sender, instance: OfferingUser, created=False, **kwargs
+):
+    """An account that exists is no longer missing: drop why it was."""
+    if created:
+        accounts_utils.clear_account_failure(instance.user, instance.offering)
+
+
 def log_offering_user_created(sender, instance: OfferingUser, created=False, **kwargs):
     """Log offering user creation."""
     if not created:
@@ -418,6 +426,25 @@ def create_offering_user_for_new_resource(sender, instance: Resource, **kwargs):
             project.uuid.hex
         )
     )
+
+
+def create_offering_users_when_resource_recovers(
+    sender, instance: Resource, created=False, **kwargs
+):
+    """Create the accounts of members added while the resource was not OK.
+
+    Only an OK resource (or one whose create order is approved) gets accounts,
+    so a member added while it was ERRED or UPDATING gets none, and its return
+    to OK is the only moment to catch up. Reaching OK from CREATING is left to
+    ``resource_creation_succeeded`` (:func:`create_offering_user_for_new_resource`).
+    """
+    if created or not instance.tracker.has_changed("state"):
+        return
+    if instance.state != ResourceStates.OK:
+        return
+    if instance.tracker.previous("state") == ResourceStates.CREATING:
+        return
+    create_offering_user_for_new_resource(sender, instance)
 
 
 def create_offering_users_if_order_is_valid(

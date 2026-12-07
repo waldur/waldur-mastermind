@@ -42,12 +42,12 @@ from waldur_mastermind.marketplace.catalog.views import (
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     OfferingStates,
-    OrderStates,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.shared.permissions import any_permission
 from waldur_mastermind.marketplace.site_agent import (
     agent_import_serializers,
@@ -240,7 +240,7 @@ class BackendResourceViewSet(core_views.ActionsViewSet):
             )
 
         backend_id = backend_resource.backend_id
-        catalog_utils.validate_backend_id(backend_id, offering)
+        resources_utils.validate_backend_id(backend_id, offering)
         logger.info(
             "Importing the backend resource %s (%s)", backend_resource.name, backend_id
         )
@@ -271,20 +271,18 @@ class BackendResourceViewSet(core_views.ActionsViewSet):
             backend_id,
         )
 
-        order = orders_models.Order(
-            created=resource.created,
-            created_by=request.user,
-            resource=resource,
-            offering=resource.offering,
+        orders_services.record_executed_order(
             project=resource.project,
+            offering=resource.offering,
+            resource=resource,
+            created_by=request.user,
+            created=resource.created,
             limits=resource.limits,
-            state=OrderStates.DONE,
             consumer_reviewed_by=request.user,
             provider_reviewed_by=request.user,
             consumer_reviewed_at=resource.created,
             provider_reviewed_at=resource.created,
         )
-        order.save()
 
         logger.info(
             "The automatic order for resource %s (%s) has been created",
@@ -525,7 +523,7 @@ class ProviderOfferingSiteAgentMixin:
             )
         # Returned as built rather than through the serializer, which only
         # describes it: offering must stay the generator's block key for key.
-        provider = hooks.get_site_agent_provider()
+        provider = hooks.site_agent.get()
         if provider is None:
             raise rf_exceptions.APIException(
                 "Site agent integration is not configured."
@@ -583,7 +581,7 @@ class ProviderOfferingSiteAgentMixin:
             data=request.data
         )
         serializer.is_valid(raise_exception=True)
-        provider = hooks.get_site_agent_provider()
+        provider = hooks.site_agent.get()
         if provider is None:
             raise rf_exceptions.APIException(
                 "Site agent integration is not configured."
@@ -817,7 +815,7 @@ class ServiceProviderSiteAgentMixin:
             offerings = list(
                 self._offerings_with_readable_agent_config(request, offerings)
             )
-        provider = hooks.get_site_agent_provider()
+        provider = hooks.site_agent.get()
         if provider is None:
             raise rf_exceptions.APIException(
                 "Site agent integration is not configured."
@@ -864,7 +862,7 @@ class ServiceProviderSiteAgentMixin:
         )
         serializer.is_valid(raise_exception=True)
         validated_data = serializer.validated_data
-        provider = hooks.get_site_agent_provider()
+        provider = hooks.site_agent.get()
         if provider is None:
             raise rf_exceptions.APIException(
                 "Site agent integration is not configured."

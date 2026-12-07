@@ -2,26 +2,19 @@ import logging
 
 from django.db import models as django_models
 from django.db import transaction
-from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers, status
 from rest_framework.reverse import reverse
 
 from waldur_mastermind.common import utils as common_utils
-from waldur_mastermind.marketplace import hooks, signals
+from waldur_mastermind.marketplace import signals
 from waldur_mastermind.marketplace.catalog.limits import derived_limit_inputs
 from waldur_mastermind.marketplace.catalog.utils import validate_endpoint_domain
 from waldur_mastermind.marketplace.orders import models as orders_models
-from waldur_mastermind.marketplace.orders.callbacks import (
-    apply_new_options,
-    resource_creation_succeeded,
-    resource_update_failed,
-    resource_update_succeeded,
-)
-from waldur_mastermind.marketplace.orders.utils import order_is_previewed
+from waldur_mastermind.marketplace.orders import services as orders_services
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources.limits import validate_limits
-from waldur_mastermind.marketplace.utils import parse_date
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +73,7 @@ class BaseOrderProcessor:
         placed for real runs them. An order is previewed when its
         ``preview_skipped_checks`` is set to a list.
         """
-        if not order_is_previewed(self.order):
+        if not orders_utils.order_is_previewed(self.order):
             return False
         self.order.preview_skipped_checks.append(check)
         return True
@@ -136,7 +129,10 @@ class AbstractCreateResourceProcessor(BaseOrderProcessor):
                     scope, resources_models.Resource
                 )  # Managed Rancher Cluster case
             ):
-                resource_creation_succeeded(resource)
+                orders_services.complete_order(
+                    order_or_resource=self.order,
+                    order_type=self.order.type,
+                )
 
     def send_request(self, user):
         """
@@ -358,63 +354,12 @@ class AbstractUpdateResourceProcessor(BaseOrderProcessor):
             return
 
         if done:
-            # If the backend update is synchronous and successful, we can
-            # immediately apply the changes and send the success signal.
-
-            # Commit changes to the resource
-            with transaction.atomic():
-                resource = self.order.resource
-                if not is_renewal:
-                    self.order.forget_quoted_end_date()
-
-                # Update limits for both renewals and limit updates
-                resource.limits = self.order.limits
-
-                # A changed formula input is ordered with the limits it
-                # derives; the new value is applied with them.
-                new_options = self.order.attributes.get("new_options")
-                if new_options:
-                    apply_new_options(resource, new_options)
-
-                if is_renewal:
-                    # For renewals, also update end_date and history
-                    new_end_date_str = self.order.attributes.get("new_end_date")
-                    if new_end_date_str:
-                        resource.end_date = parse_date(new_end_date_str)
-                        resource.end_date_requested_by = user
-
-                    # Append to renewal history
-                    history = resource.attributes.get("renewal_history", [])
-                    history.append(
-                        {
-                            "date": timezone.now().isoformat(),
-                            "type": "renewal",
-                            "order_uuid": self.order.uuid.hex,
-                            "old_limits": self.order.attributes.get("old_limits"),
-                            "new_limits": resource.limits,
-                            "old_end_date": self.order.attributes.get("old_end_date"),
-                            "new_end_date": new_end_date_str,
-                            "cost": float(self.order.cost)
-                            if self.order.cost is not None
-                            else None,
-                        }
-                    )
-                    resource.attributes["renewal_history"] = history
-
-                resource.save()
-
-                if is_renewal:
-                    hooks.handle_resource_renewal(resource, self.order)
-                    # The history records what the renewal was billed, which
-                    # billing may have priced again from today.
-                    history[-1]["cost"] = (
-                        float(self.order.cost) if self.order.cost is not None else None
-                    )
-                    resource.save(update_fields=["attributes"])
-
+            # Synchronous renewals and limit updates settle through the same
+            # coordinator (orders.services.complete_order) via the signal handler.
             signals.resource_limit_update_succeeded.send(
                 sender=self.order.resource.__class__,
                 order=self.order,
+                actor=user,
             )
 
     def _process_plan_switch(self, user):
@@ -430,11 +375,13 @@ class AbstractUpdateResourceProcessor(BaseOrderProcessor):
 
         if done:
             try:
-                resource_update_succeeded(self.order.resource)
+                orders_services.complete_order(order_or_resource=self.order, actor=user)
             except Exception as e:
-                self.order.error_message = str(e)
-                self.order.save(update_fields=["error_message"])
-                resource_update_failed(self.order.resource)
+                orders_services.fail_order(
+                    order_or_resource=self.order,
+                    error_message=str(e),
+                    skip_if_finished=True,
+                )
                 logger.error(
                     f"Error switching plan for resource {self.order.resource.name}. "
                     f"Order ID: {self.order.pk}. "
@@ -443,24 +390,16 @@ class AbstractUpdateResourceProcessor(BaseOrderProcessor):
 
     def _process_options_update(self, user):
         """
-        Process an UPDATE order for resource options.
-
-        Options handling is delegated to resource_update_succeeded which:
-        - Locks the resource with select_for_update() for atomic updates
-        - Updates options from order.attributes["new_options"]
-        - Sets resource state to OK
-        - Marks order as DONE
+        Process an UPDATE order for resource options through orders.services.complete_order.
         """
         try:
-            resource_update_succeeded(self.order.resource)
+            orders_services.complete_order(order_or_resource=self.order, actor=user)
         except Exception as e:
-            # Set error message on order before calling callback
-            self.order.error_message = str(e)
-            self.order.save(update_fields=["error_message"])
-
-            # Use the standard callback for failed UPDATE orders
-            resource_update_failed(self.order.resource)
-
+            orders_services.fail_order(
+                order_or_resource=self.order,
+                error_message=str(e),
+                skip_if_finished=True,
+            )
             logger.error(
                 f"Error updating options for resource {self.order.resource.name}. "
                 f"Order ID: {self.order.pk}. "
@@ -544,14 +483,7 @@ class AbstractDeleteResourceProcessor(BaseOrderProcessor):
             done = self.send_request(user, resource)
 
         if done:
-            with transaction.atomic():
-                self.order.resource.set_state_terminated()
-                self.order.resource.save(update_fields=["state"])
-
-                self.order.complete()
-                self.order.save(update_fields=["state"])
-        else:
-            pass
+            orders_services.complete_order(order_or_resource=self.order)
 
 
 class DeleteScopedResourceProcessor(AbstractDeleteResourceProcessor):

@@ -1033,6 +1033,12 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
         }
     )
 
+    # The periodic sync tracks usage, carryover, fairshare and QoS actions but
+    # writes no TRES limit. A limit the site agent writes when a resource is
+    # created or its limits change stays on the account, without grace or
+    # carryover.
+    LIMIT_TYPE_NONE = "none"
+
     # Core SLURM configuration options
     limit_type = models.CharField(
         max_length=20,
@@ -1040,9 +1046,15 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
             ("GrpTRESMins", "Group TRES Minutes"),
             ("MaxTRESMins", "Max TRES Minutes"),
             ("GrpTRES", "Group TRES (concurrent)"),
+            (LIMIT_TYPE_NONE, "None (policy sets no limit)"),
         ],
         default="GrpTRESMins",
-        help_text=_("SLURM limit type to apply"),
+        help_text=_(
+            "SLURM limit type the periodic sync writes. With 'none' it writes no "
+            "TRES limit; fairshare, raw usage reset and QoS actions still apply, "
+            "and SLURM still enforces the limit the site agent sets when a "
+            "resource is created or its limits change, without grace or carryover."
+        ),
     )
 
     tres_billing_enabled = models.BooleanField(
@@ -1274,9 +1286,6 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
             total_allocation = dict(base_allocation)
             carryover_details = {"carryover_applied": False}
 
-        # Calculate SLURM-specific values
-        fairshare = self._calculate_fairshare(total_allocation, final_config)
-
         # Convert per-component allocation to TRES minutes
         tres_minutes = self._calculate_tres_minutes(total_allocation, final_config)
 
@@ -1291,16 +1300,19 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
                 k: int(v * grace_multiplier) for k, v in tres_minutes.items()
             }
 
-        # Determine limit key from limit_type config
+        # Determine limit key from limit_type config. With "none" the
+        # settings carry no limit key, so the site agent writes no TRES limit.
         limit_type = final_config.get("limit_type", "GrpTRESMins")
-        if "GrpTRESMins" in limit_type:
-            limit_key = "grp_tres_mins"
-        elif "MaxTRESMins" in limit_type:
-            limit_key = "max_tres_mins"
+        if limit_type == self.LIMIT_TYPE_NONE:
+            limits = {}
         else:
-            limit_key = "grp_tres"
-
-        limits = {limit_key: tres_minutes}
+            if "GrpTRESMins" in limit_type:
+                limit_key = "grp_tres_mins"
+            elif "MaxTRESMins" in limit_type:
+                limit_key = "max_tres_mins"
+            else:
+                limit_key = "grp_tres"
+            limits = {limit_key: tres_minutes}
 
         # reset_raw_usage wipes SLURM's RawUsage counter on the account.
         # That belongs at the period boundary only — emitting it on every
@@ -1325,18 +1337,16 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
             and last_synced_period != current_period
         )
 
+        # Fairshare is deliberately not managed: it only compares sibling
+        # accounts, and the allocation account set here has hardly any.
         settings = {
-            "fairshare": fairshare,
             "limit_type": limit_type,
             "reset_raw_usage": reset_raw_usage,
             "carryover_details": carryover_details,
             **limits,
         }
 
-        logger.info(
-            f"Calculated SLURM settings: fairshare={fairshare}, "
-            f"allocation={total_allocation}"
-        )
+        logger.info(f"Calculated SLURM settings: allocation={total_allocation}")
 
         return settings
 
@@ -1634,21 +1644,6 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
             dict[str, float]: Usage per component type
         """
         return self._get_period_usage(resource, previous_period)
-
-    def _calculate_fairshare(self, allocation, config):
-        """Calculate fairshare value based on allocation.
-
-        Args:
-            allocation: dict[str, float] per-component allocation, or float for backward compat
-            config: Policy configuration dict
-        """
-        # Fairshare is account-level (single value in SLURM) — use sum of all components
-        if isinstance(allocation, dict):
-            total = sum(allocation.values()) if allocation else 0
-        else:
-            total = allocation
-        num_accounts = 3  # Conservative estimate for fairshare calculation
-        return max(1, int(total // num_accounts))
 
     def _calculate_tres_minutes(self, allocation, config):
         """Convert per-component allocation (hours) to TRES minutes.
@@ -2033,6 +2028,12 @@ class SlurmCommandHistory(core_models.UuidMixin, TimeStampedModel):
         indexes = [
             models.Index(fields=["resource", "billing_period"]),
             models.Index(fields=["policy", "billing_period"]),
+            # The newest rows of a resource under a policy: what the site
+            # agent's command result updates, and what the cleanup keeps.
+            models.Index(
+                fields=["policy", "resource", "-executed_at"],
+                name="slurm_cmd_hist_newest_idx",
+            ),
         ]
 
     def __str__(self):

@@ -23,8 +23,8 @@ from waldur_core.structure.models import (
     SharedServiceSettings,
 )
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
-from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 
 from . import billing_mode, executors, hooks, models
 
@@ -371,7 +371,7 @@ class OfferingUserGroupInline(admin.StackedInline):
         object_id = request.resolver_match.kwargs.get("object_id")
         if db_field.name == "projects" and object_id:
             offering = models.Offering.objects.get(id=object_id)
-            projects = catalog_utils.get_offering_projects(offering)
+            projects = resources_utils.get_offering_projects(offering)
             kwargs["queryset"] = projects
         return super().formfield_for_manytomany(db_field, request, **kwargs)
 
@@ -484,7 +484,7 @@ class OfferingAdmin(VersionAdmin, admin.ModelAdmin):
     activate.short_description = _("Activate offerings")
 
     def _get_pid_provider(self, request):
-        provider = hooks.get_pid_actions_provider()
+        provider = hooks.pid_actions.get()
         if provider is None:
             self.message_user(
                 request,
@@ -779,11 +779,11 @@ class ResourceAdmin(core_admin.ExtraActionsMixin, VersionAdmin):
 
         @property
         def executor(self):
-            provider = hooks.get_openstack_admin_provider()
+            provider = hooks.openstack_admin.get()
             return provider.get_restore_limits_executor() if provider else None
 
         def execute(self, admin_class, request, queryset):
-            if hooks.get_openstack_admin_provider() is None:
+            if hooks.openstack_admin.get() is None:
                 admin_class.message_user(
                     request,
                     _("OpenStack marketplace integration is not configured."),
@@ -829,7 +829,7 @@ class ResourceAdmin(core_admin.ExtraActionsMixin, VersionAdmin):
         ]
 
     def create_resources_for_lost_instances_and_volumes(self, request):
-        provider = hooks.get_openstack_admin_provider()
+        provider = hooks.openstack_admin.get()
         if provider is None:
             self.message_user(
                 request,

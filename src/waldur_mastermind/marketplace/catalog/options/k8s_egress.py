@@ -9,7 +9,6 @@ that option's default_configs, and a new resource takes its value from the
 ordered ``egress_rules``.
 """
 
-from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
@@ -18,7 +17,6 @@ from waldur_mastermind.common.serializers import (
     K8S_EGRESS_POLICY_KEYS,
     K8S_EGRESS_RULES_FIELD_TYPE,
 )
-from waldur_mastermind.marketplace.resources import models as resources_models
 
 SOURCE_OPTION_KEY = "k8s_config_option"
 
@@ -108,32 +106,16 @@ def ordered_egress_rules(resource_options, attributes):
     return values
 
 
-def backfill_resource_values(offering):
-    """Give existing resources a value for the offering's k8s_egress_rules options.
+def existing_resource_values(offering):
+    """How a resource of the offering that lacks a value for one of its
+    k8s_egress_rules options gets one, or None when it has no such option.
 
     A resource created before the option was added has none, which would read
     as unrestricted outbound traffic. It gets the egress rules of the cluster
-    configuration it was ordered with. Values already set are kept.
+    configuration it was ordered with: the returned ``values_for(attributes)``
+    gives them for a resource ordered with ``attributes``.
     """
     resource_options = (offering.resource_options or {}).get("options") or {}
-    names = _egress_option_names(resource_options)
-    if not names:
-        return
-    resources = (
-        resources_models.Resource.objects.filter(offering=offering)
-        .exclude(state=resources_models.Resource.States.TERMINATED)
-        .only("id", "options", "attributes")
-    )
-    with transaction.atomic():
-        for resource in resources.iterator():
-            current = resource.options or {}
-            missing = {
-                name: value
-                for name, value in ordered_egress_rules(
-                    resource_options, resource.attributes
-                ).items()
-                if name in names and name not in current
-            }
-            if missing:
-                resource.options = {**current, **missing}
-                resource.save(update_fields=["options"])
+    if not _egress_option_names(resource_options):
+        return None
+    return lambda attributes: ordered_egress_rules(resource_options, attributes)

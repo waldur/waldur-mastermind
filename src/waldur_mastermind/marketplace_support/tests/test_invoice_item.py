@@ -9,11 +9,12 @@ from freezegun.api import freeze_time
 
 from waldur_core.core import utils as core_utils
 from waldur_mastermind.common.utils import quantize_price
-from waldur_mastermind.invoices import models, utils
+from waldur_mastermind.invoices import models
 from waldur_mastermind.invoices.billing import MarketplaceBillingService
 from waldur_mastermind.invoices.tests import factories
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import SUPPORT_OFFERING
+from waldur_mastermind.marketplace.pricing import periods
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.support.tests import fixtures as support_fixtures
 
@@ -70,7 +71,7 @@ class ResourceCreationInvoiceTest(BaseSupportInvoiceTest):
     def test_existing_invoice_is_updated_on_resource_creation(self):
         start_date = timezone.datetime(2014, 2, 27, tzinfo=ZoneInfo("UTC"))
         end_date = core_utils.month_end(start_date)
-        usage_days = utils.get_full_days(start_date, end_date)
+        usage_days = periods.get_full_days(start_date, end_date)
         month_days = monthrange(start_date.year, start_date.month)[1]
         factor = quantize_price(decimal.Decimal(usage_days) / month_days)
 
@@ -89,7 +90,7 @@ class ResourceDeletionInvoiceTest(BaseSupportInvoiceTest):
     def test_invoice_price_is_not_changed_after_a_while_if_resource_is_deleted(self):
         start_date = timezone.datetime(2014, 2, 27, tzinfo=ZoneInfo("UTC"))
         end_date = core_utils.month_end(start_date)
-        usage_days = utils.get_full_days(start_date, end_date)
+        usage_days = periods.get_full_days(start_date, end_date)
         month_days = monthrange(start_date.year, start_date.month)[1]
         factor = quantize_price(decimal.Decimal(usage_days) / month_days)
 

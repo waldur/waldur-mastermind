@@ -206,7 +206,7 @@ class Invitation(
             return self.created
 
         if isinstance(self.scope, Project) and self.scope.start_date:
-            if self.scope.start_date > self.created.date():
+            if self.scope.start_date > timezone.localdate(self.created):
                 base_date = self.scope.start_date
                 base_dt = datetime.combine(base_date, time.min)
                 if settings.USE_TZ:
@@ -462,6 +462,22 @@ class MicroAppSetting(core_models.UuidMixin, TimeStampedModel):
         help_text=_("The app's directory under apps/ and its path under the portal."),
     )
     mode = models.CharField(max_length=10, choices=Modes.choices, default=Modes.OFF)
+    config = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=_(
+            "Values for the settings the app declares, such as the offerings it "
+            "works with. A setting left out takes the app's default. The "
+            "app's users can read these values, so they must not hold secrets."
+        ),
+    )
+    feedback_enabled = models.BooleanField(
+        default=False,
+        help_text=_(
+            "Whether the app offers its users the feedback launcher, when an "
+            "open feedback collector targets them."
+        ),
+    )
 
     class Meta:
         ordering = ["name"]

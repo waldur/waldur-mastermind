@@ -47,7 +47,7 @@ from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.promotions import models as promotions_models
 from waldur_mastermind.promotions.tests import factories as promotions_factories
 
-Units = invoice_models.Units
+Units = invoice_models.InvoiceItem.Units
 JANUARY = datetime.date(2027, 1, 1)
 
 

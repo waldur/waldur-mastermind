@@ -168,8 +168,9 @@ class ProposalOverviewTool(BaseTool):
         # to read: a reviewer's own score next to it gives their peers', and
         # the applicant reads no review before the decision.
         avg_score = (
-            round(review_stats["avg_score"], 1)
-            if review_stats["avg_score"] and user_can_view_review_scores(user, proposal)
+            round(float(review_stats["avg_score"]), 1)
+            if review_stats["avg_score"] is not None
+            and user_can_view_review_scores(user, proposal)
             else None
         )
 
@@ -218,6 +219,7 @@ class ProposalOverviewTool(BaseTool):
                 "total": review_stats["total"],
                 "completed": review_stats["completed"],
                 "avg_score": avg_score,
+                "score_scale": str(call.review_scale) if call else None,
             },
             "compliance": compliance_status,
             "deadline": deadline,
@@ -230,7 +232,7 @@ class ProposalOverviewTool(BaseTool):
 
         # Render directive in the result summary — LLM weights tool
         # results higher than usage_instructions for "what to do next".
-        score_clause = f", avg score {avg_score}" if avg_score else ""
+        score_clause = f", avg score {avg_score}" if avg_score is not None else ""
         summary = (
             f"Proposal '{proposal.slug}' ({proposal.state}) in call "
             f"'{call.name if call else 'N/A'}': "

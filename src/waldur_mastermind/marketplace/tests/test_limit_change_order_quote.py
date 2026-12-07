@@ -27,7 +27,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
 )
-from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace_support import utils as support_utils
@@ -276,7 +276,9 @@ class LimitChangeOrderQuoteTest(LimitChangeOrderQuoteMixin, test.APITestCase):
         models.Order.objects.filter(pk=order.pk).update(state=OrderStates.EXECUTING)
         with freeze_time("2026-12-02"):
             with self.captureOnCommitCallbacks(execute=True):
-                orders_callbacks.resource_update_succeeded(self.resource)
+                orders_services.complete_order(
+                    order_or_resource=self.resource, order_type=OrderTypes.UPDATE
+                )
 
             # 150 x 2.56 x 6 30/31 months = 2675.62, less 30%.
             self.assertEqual(self._invoiced(), Decimal("1872.93"))
@@ -322,7 +324,9 @@ class LimitChangeOrderQuoteTest(LimitChangeOrderQuoteMixin, test.APITestCase):
         self.assertEqual(order.attributes["new_end_date"], "2028-03-26")
 
         with self.captureOnCommitCallbacks(execute=True):
-            orders_callbacks.resource_update_succeeded(self.resource)
+            orders_services.complete_order(
+                order_or_resource=self.resource, order_type=OrderTypes.UPDATE
+            )
 
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.DONE)
@@ -494,7 +498,9 @@ class LimitChangeOrderQuoteTest(LimitChangeOrderQuoteMixin, test.APITestCase):
         models.Order.objects.filter(pk=order.pk).update(state=OrderStates.EXECUTING)
 
         with self.captureOnCommitCallbacks(execute=True):
-            orders_callbacks.resource_update_succeeded(self.resource)
+            orders_services.complete_order(
+                order_or_resource=self.resource, order_type=OrderTypes.UPDATE
+            )
 
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.limits, {"storage": 15})

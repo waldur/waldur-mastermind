@@ -1,5 +1,3 @@
-import logging
-
 from django.core.exceptions import (
     ValidationError,
 )
@@ -12,6 +10,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 
+from waldur_core.core import access
 from waldur_core.core import serializers as core_serializers
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import (
@@ -25,7 +24,107 @@ from waldur_mastermind.marketplace.shared.validators import validate_posix_path
 from . import ids as posix_ids
 from . import project_groups
 
-logger = logging.getLogger(__name__)
+# Who PosixIdPoolSerializer.validate lets create a pool: the permission held on
+# the organization of the service provider or offering the request names.
+# Change the two together.
+CREATES_POSIX_ID_POOL = access.permission(
+    PermissionEnum.MANAGE_POSIX_ID_POOL,
+    ["service_provider.customer", "offering.customer"],
+)
+
+
+class GlauthTreeScopeSerializer(serializers.Serializer):
+    """Scope reference inside a glauth tree group entry."""
+
+    type = serializers.ChoiceField(
+        choices=["resource", "resource_project", "project", "user"]
+    )
+    uuid = serializers.CharField()
+    name = serializers.CharField(allow_blank=True, allow_null=True)
+    slug = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    resource_uuid = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+
+
+GLAUTH_GROUP_KIND_CHOICES = (
+    ("project", "project"),
+    ("provider_project", "provider_project"),
+    ("resource_role", "resource_role"),
+    ("resource_project_role", "resource_project_role"),
+    ("personal", "personal"),
+)
+
+
+class GlauthTreeGroupSerializer(serializers.Serializer):
+    gid = serializers.IntegerField()
+    name = serializers.CharField()
+    kind = serializers.ChoiceField(choices=GLAUTH_GROUP_KIND_CHOICES)
+    scope = GlauthTreeScopeSerializer()
+    role = serializers.CharField(allow_null=True)
+    members = serializers.ListField(child=serializers.CharField())
+
+
+class GlauthTreeMembershipSerializer(serializers.Serializer):
+    gid = serializers.IntegerField()
+    group_name = serializers.CharField()
+    kind = serializers.ChoiceField(choices=GLAUTH_GROUP_KIND_CHOICES)
+    role = serializers.CharField(allow_null=True)
+
+
+class GlauthTreeUserSerializer(serializers.Serializer):
+    username = serializers.CharField()
+    uidnumber = serializers.IntegerField(allow_null=True)
+    disabled = serializers.BooleanField()
+    personal_group = serializers.IntegerField(allow_null=True)
+    mail = serializers.CharField(allow_blank=True, allow_null=True)
+    givenname = serializers.CharField(allow_blank=True, allow_null=True)
+    sn = serializers.CharField(allow_blank=True, allow_null=True)
+    login_shell = serializers.CharField(allow_blank=True, allow_null=True)
+    home_dir = serializers.CharField(allow_blank=True, allow_null=True)
+    ssh_keys = serializers.ListField(child=serializers.CharField())
+    memberships = GlauthTreeMembershipSerializer(many=True)
+
+
+class GlauthTreeRobotAccountSerializer(serializers.Serializer):
+    username = serializers.CharField()
+    uidnumber = serializers.IntegerField(allow_null=True)
+    personal_group = serializers.IntegerField(allow_null=True)
+    login_shell = serializers.CharField(allow_blank=True, allow_null=True)
+    home_dir = serializers.CharField(allow_blank=True, allow_null=True)
+    ssh_keys = serializers.ListField(child=serializers.CharField())
+
+
+class GlauthTreeOfferingSerializer(serializers.Serializer):
+    uuid = serializers.CharField()
+    name = serializers.CharField()
+    slug = serializers.CharField(allow_null=True, allow_blank=True)
+
+
+class GlauthTreeSerializer(serializers.Serializer):
+    """Structured glauth view returned by `glauth_tree` actions.
+
+    Shared shape consumed by the JSON endpoint and (internally) by the
+    TOML emitter so the two stay in sync.
+    """
+
+    offering = GlauthTreeOfferingSerializer()
+    groups = GlauthTreeGroupSerializer(many=True)
+    users = GlauthTreeUserSerializer(many=True)
+    robot_accounts = GlauthTreeRobotAccountSerializer(many=True)
+
+
+class ProviderGlauthTreeSerializer(serializers.Serializer):
+    """One GLAuth directory across the offerings of a provider that share accounts."""
+
+    offerings = GlauthTreeOfferingSerializer(many=True)
+    groups = GlauthTreeGroupSerializer(many=True)
+    users = GlauthTreeUserSerializer(many=True)
+    robot_accounts = GlauthTreeRobotAccountSerializer(many=True)
+    warnings = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="Disagreements between the offerings that could not be merged.",
+    )
 
 
 class PosixIdPoolSerializer(

@@ -5,30 +5,34 @@ boundaries across all Django apps and packages under `src/` with zero runtime
 overhead.
 
 Configuration lives in `tach.toml` at the repository root and is checked
-automatically in pre-commit (`tach-check`) and GitLab CI
+automatically in pre-commit (`tach-check`, `tach-check-external`) and GitLab CI
 (`Check module boundaries`).
 
-## Why `tach`
+## Rules `tach.toml` enforces
 
-- **Freeze the dependency graph**: every package under `src/` is declared in
-  `tach.toml` (`root_module = "forbid"`), so new untracked packages and
-  accidental cross-app imports fail CI immediately.
-- **No config rot (`exact = true`)**: removing the last import of a dependency
-  also requires removing it from `depends_on` in `tach.toml`, locking in every
-  decoupling win permanently.
-- **No Django bypasses**: `include_string_imports = true` and
-  `ignore_type_checking_imports = false` catch lazy string references and
-  `if TYPE_CHECKING:` imports.
-- **Disciplined exceptions**: `[rules]` sets both
-  `unused_ignore_directives = "error"` and
-  `require_ignore_directive_reasons = "error"`, so every `# tach-ignore` must
-  carry a reason (such as a ticket ID) and cannot outlive the import it
-  suppresses.
-- **Enforced layer architecture (`layers` + `layers_explicit_depends_on = true`)**:
-  global layer ordering prevents upward cross-layer imports across all 83
-  modules while preserving explicit per-module `depends_on` review.
-- **Public interfaces (`[[interfaces]]`)**: ready to be enabled per module as
-  stable facades are introduced.
+- **Every package is declared** (`root_module = "forbid"`): a new package under
+  `src/` that is not a `[[modules]]` entry fails the check.
+- **Declared dependencies are exact** (`exact = true`): an import needs an
+  entry in the module's `depends_on`, and an entry no import uses is an error
+  too, so removing the last import of a dependency means removing the entry.
+- **No hidden imports**: `include_string_imports = true` reads a string that
+  names a module (a Celery task name, a `mock.patch` target, a dotted path in
+  settings) as an import of it, and `ignore_type_checking_imports = false`
+  counts imports under `if TYPE_CHECKING:`.
+- **Layers** (`layers` with `layers_explicit_depends_on = true`): every module
+  declares its `layer`, and a dependency on a higher layer fails even when it
+  is listed in `depends_on`.
+- **Ignore directives need a reason and a use**: `[rules]` sets
+  `require_ignore_directive_reasons` and `unused_ignore_directives` to
+  `"error"`, so a `# tach-ignore` carries its reason and is removed with the
+  import it covers.
+- **Third-party imports match `pyproject.toml`**: `tach check-external` compares
+  them; `[external]` maps packages whose import name differs (`rename`) and lists
+  runtime-only ones (`exclude`).
+
+Migrations, tests, `docs/`, `scripts/` and `docker/` are excluded, so
+historical migrations and cross-app test fixtures do not shape the production
+boundaries.
 
 ## Everyday Commands
 
@@ -44,7 +48,7 @@ uv run tach report src/waldur_mastermind/invoices
 uv run tach report src/waldur_core/structure --dependencies -d waldur_mastermind.marketplace
 
 # Update tach.toml after intentionally adding or removing a dependency
-# (review the diff carefully; never add new upward dependencies!)
+# (review the diff carefully; never add an upward dependency)
 uv run tach sync
 
 # Visualize the module dependency graph as Mermaid
@@ -52,20 +56,85 @@ uv run tach show --mermaid -o -
 
 # Run only tests impacted by changes relative to develop
 uv run tach test --base origin/develop
+
+# List the dependencies the ORM creates and tach.toml does not declare
+DJANGO_SETTINGS_MODULE=waldur_core.server.base_settings \
+    uv run python scripts/orm_coupling_report.py --scope waldur_mastermind.marketplace --details
+
+# The marketplace's architecture metrics, with every counted site
+DJANGO_SETTINGS_MODULE=waldur_core.server.base_settings \
+    uv run python scripts/marketplace_metrics.py --details
 ```
 
-## Target Layer Architecture
+## Architecture metrics
 
-Modules in `tach.toml` are grouped top-to-bottom into six target layers.
-Higher layers may depend on lower layers; lower layers must not depend on
-higher layers:
+`scripts/marketplace_metrics.py` counts the numbers epic #1486 sets targets
+for: orders built outside `orders.services`, transactions in views and
+serializers, model-signal handlers on `Resource`, `Order` and `Offering`,
+extension mechanisms, imports of marketplace internals from other apps, writes
+to the core models from other apps, cycles between contexts, upward ORM
+reaches, file size, complexity, pyright coverage, `CONTEXT.md` files, and
+views, serializers and filters their own context never uses. Each counter's
+docstring says exactly what it counts.
+
+M13 walks every top-level symbol of a context's `views*`, `*serializers*` and
+`filters*` modules through the symbols that reference it, across `src/`. A
+symbol reached by the context's own urls, tasks, handlers or other non-HTTP
+modules, by a module-level registration, by the app shell, or by a URLconf or
+`waldur_core.server` (which route it) is in place. One that only other contexts
+reach is misplaced: move it to the one context that uses it, or to `shared`
+when several do. An app outside the marketplace using it as well does not
+change that, since the app can import it from where it belongs; one that only
+such apps use counts as published API and stays. One that nothing in
+production reaches is dead: delete it, with its tests.
+
+The baseline is `docs/architecture/marketplace-metrics.json`. The
+`Check marketplace architecture metrics` CI job fails when a number gets
+worse, and also when one gets better without the baseline recording it: run
+`--write` and commit the file in the same merge request, so that the
+improvement cannot be lost again. The script reads the context table below,
+so a new domain package belongs in that table; one that is missing is listed
+under M7.
+
+## What `tach` does not see
+
+`tach` reads imports. The ORM reaches other modules' models without one:
+
+- a lookup through a relation, `filter(resource__offering__customer=...)`;
+- a reverse accessor, `component.componentusage_set`;
+- a serializer `source="resource.offering.name"`;
+- a foreign key declared by name, `ForeignKey("OfferingTemplate")`;
+- `apps.get_model("marketplace", "Order")`.
+
+So a module can satisfy `tach check` and still depend on a module it does not
+declare, even one in a higher layer. `scripts/orm_coupling_report.py` lists
+these reaches and marks the ones that go upward. It is conservative: a lookup
+whose model it cannot pin down counts only when every model it could start
+from reaches an undeclared module, and a lookup that ends on a relation
+compares the key and joins nothing, so it does not count.
+
+Treat a reach it reports like an import: declare the dependency when it points
+the right way, or move the code or put a port in front of it when it does not.
+Inside the marketplace, the report lists only these accepted reaches:
+
+- the kernel's `apps.get_model` lookups (`managers`, `billing_mode`); see the
+  kernel below;
+- `Offering.template`, a foreign key to `offering_templates`: moving the
+  column to the template's side would take a schema migration;
+- the offering's `order_count` quota, which counts `orders.Order` rows: a
+  quota field is declared on the model it counts for.
+
+## Layers
+
+Modules are grouped top-to-bottom into six layers. A module may depend on its
+own layer and the layers below it, never on a layer above:
 
 ```mermaid
 flowchart TD
     composition["composition (waldur_core.server, waldur_mastermind.demo_presets)"]
     integrations["integrations (auth, cloud/compute providers, marketplace_* bridges)"]
     supporting["supporting (invoices, billing, proposal, policy, support, chat, ...)"]
-    marketplace["marketplace (marketplace + 16 domain submodules, marketplace_metrics)"]
+    marketplace["marketplace (marketplace, its domains and kernel, marketplace_metrics)"]
     tenancy["tenancy (structure, quotas, users, onboarding, checklist, changelog)"]
     kernel["kernel (core, permissions, logging, configuration, media, common)"]
 
@@ -76,375 +145,434 @@ flowchart TD
     tenancy --> kernel
 ```
 
-`waldur_core` (version metadata) and `waldur_core.core` (shared mixins, base
-views/serializers/models) are marked `utility = true`, so all modules may
-import them without repeating them in `depends_on`, while `waldur_core.core`'s
-own `depends_on` list remains strictly enforced.
+- `waldur_core` (version metadata) and `waldur_core.core` (shared mixins, base
+  views, serializers and models) are `utility = true`: every module may import
+  them without listing them, while `waldur_core.core`'s own `depends_on` is
+  still enforced.
+- `waldur_core.server` has `visibility = []`: no module may import it.
+  `waldur_mastermind.demo_presets` is visible to `waldur_core.server` only.
+- A lower layer that needs behaviour from a higher one declares a hook or a
+  signal, and the higher layer registers with it from its `AppConfig.ready()`:
+  `waldur_core.core.hooks`, `waldur_core.structure.hooks`,
+  `waldur_mastermind.marketplace.hooks`. The hook lives in the app that
+  *calls* it: when `invoices` calls back into `promotions` or `policy` (which
+  import `invoices`), the hook is `waldur_mastermind.invoices.hooks`, not a
+  lower layer's registry used as a go-between.
+- A new hook is a `waldur_core.core.slots.Slot` naming the app that fills it
+  (`Slot[InvoicesBillingProvider]("invoices_billing",
+  providing_app="waldur_mastermind.invoices")`). The higher app calls
+  `slot.register(provider)` from `ready()`; registering a different provider
+  twice raises. Callers read `slot.get()` when a fallback applies without the
+  app, or `slot.require()` when the port is mandatory. Tests swap a provider
+  with `with slot.override(...)`, never by patching module globals.
+- A system check (`waldur.marketplace.E001`, `waldur.invoices.E001`) fails
+  when a slot's app is installed but never filled it: a missing provider
+  otherwise falls back silently, which in billing means wrong invoices.
+- Hook or signal: a hook is a query, or a command whose effect the caller
+  depends on (a renewal billed, a discount priced). A fact the lower layer
+  only announces, with no return value and nothing it waits for, is a signal:
+  `invoices.signals.component_usage_billed`,
+  `marketplace.signals.resource_limits_updated` and
+  `resource_grace_period_changed`. The receiver decides whether the fact
+  concerns it (policy, not marketplace, knows that only a downscaled or paused
+  resource needs re-evaluation).
+- A signal an installed app must hear is listed in its sender's
+  `REQUIRED_LISTENERS`, and `waldur.marketplace.E002` / `waldur.invoices.E002`
+  fail when that app is installed but has not connected to it.
+- Type a provider's callbacks with the lower layer's own models (imported
+  under `TYPE_CHECKING`), and give callbacks whose arguments are easy to swap
+  (two dates, a year and a month) a `Protocol` with named parameters, called by
+  keyword. pyright checks each registration against it: keep the hook modules
+  and the modules that fill them in the `Run type checkings` CI job.
 
-Migrations (`**/migrations/`) and tests (`**/tests/`) are excluded from
-boundary enforcement so historical migrations and cross-app test fixtures do
-not distort production boundaries.
+## Public interfaces
 
-## Incremental Rollout Plan
+A module with `[[interfaces]]` in `tach.toml` may be imported only through
+what they expose. `expose` holds regular expressions over the import path
+after the module, matched whole: `models` allows
+`from <module> import models`, `models\..*` a name in it, so a module is
+exposed as `models(\..*)?`. `visibility` limits an interface to the modules
+it lists, by exact path.
 
-### Phase 1: Baseline (completed)
+tach reads import paths, and the codebase imports modules
+(`from …catalog import serializers as catalog_serializers`), so an interface
+decides which of a module's submodules a caller may import, not which names
+it then uses. Which views and serializers belong to which context is metric
+M13 (see Architecture metrics).
 
-- All 66 packages under `src/` are declared in `tach.toml` with `exact = true`
-  and `root_module = "forbid"`.
-- CI job `Check module boundaries` and pre-commit hook `tach-check` block any
-  new undeclared cross-module import.
-- Upward layer dependencies are annotated in `tach.toml` with
-  `# Upward dependencies (modularization debt; do not add new ones):` so
-  reviewers spot regressions immediately.
+`catalog` has three tiers:
 
-### Phase 2: Burn Down Upward Cycles (completed)
+| Interface | Exposes | Visible to |
+|-----------|---------|------------|
+| Domain | `models`, `limits`, `spending_periods`, `options`, `permissions`, `fields`, `role_scopes`, `offering_resources`, `provider_accounts`, `agent_configuration`, `detail_loaders` | everyone |
+| HTTP layer | `views`, `serializers`, `filters`, `utils` | the app shell and the marketplace contexts that compose or subclass them; `views` and `serializers` also to `waldur_core.server`, which registers the nested service-provider routes and names a serializers enum for drf-spectacular |
+| Wiring | `urls`, `handlers`, `tasks` | the app shell |
 
-All 45 original upward layer dependencies across the repository have been
-eliminated across 7 incremental waves:
-- **Wave 1 — Composition layer sealed (`waldur_core.server` `visibility = []`)**:
-  all 7 upward edges into `waldur_core.server` have been eliminated, freeing
-  `waldur_core.server`, `waldur_core.changelog`, `waldur_mastermind.feedback`,
-  and `waldur_sram` from the main dependency cycle and permanently preventing
-  any module under `src/` from importing `waldur_core.server`.
-- **Wave 2 — Kernel decoupled from business apps and auth integrations**: all 6
-  upward edges from `waldur_core.core`, `waldur_core.logging`, and
-  `waldur_core.permissions` into `waldur_mastermind.*` and `waldur_auth_social`
-  have been eliminated (zero `kernel -> waldur_mastermind.*` or
-  `kernel -> integrations` dependencies remain).
-- **Wave 3 — Tenancy quick wins (`waldur_core.users` and `waldur_core.structure`)**:
-  all 8 upward edges from `waldur_core.users` (`waldur_auth_social`,
-  `waldur_freeipa`, `waldur_mastermind.marketplace`) and `waldur_core.structure`
-  (`waldur_auth_social`, `billing`, `invoices`, `marketplace_metrics`,
-  `marketplace_remote`) have been eliminated (`waldur_core.users` now has zero
-  upward dependencies).
-- **Wave 4 — Marketplace quick wins and `demo_presets` extraction**:
-  extracted cross-app demo-preset and structure import/export orchestration from
-  `waldur_mastermind.marketplace` into the `composition`-layer app
-  `waldur_mastermind.demo_presets` (`visibility = ["waldur_core.server"]`), and
-  eliminated 9 upward edges from `waldur_mastermind.marketplace` (`analytics`,
-  `billing`, `matrix_chat`, `notifications`, `promotions`, `support`,
-  `marketplace_rancher`, `waldur_freeipa`, `waldur_pid`), reducing marketplace
-  upward dependencies from 15 to 6.
-- **Wave 5 — Seal `integrations` layer (`chat` and `marketplace` decoupled from providers, `policy`, and `proposal`)**:
-  moved HPC chat tools into `waldur_firecrest` and VM chat tools into
-  `waldur_mastermind.marketplace_openstack`, moved site-agent configuration and
-  consistency schemas into `waldur_mastermind.marketplace`, and inverted the
-  remaining provider, `policy`, and `proposal` hooks (eliminating 7 upward edges:
-  `chat` now has zero upward dependencies, `marketplace` is down to 1 upward
-  edge, and zero modules in `kernel`, `tenancy`, `marketplace`, or `supporting`
-  depend on `integrations`).
-- **Wave 6a — Seal `tenancy` layer (`waldur_core.structure` decoupled from `marketplace` and `proposal`)**:
-  extended `waldur_core.structure.hooks` with customer-role scope sources,
-  visible-customer and permission-query builders, and a cohesive
-  `MarketplaceProvider`, moved `OrganizationGroupsSerializer` into
-  `waldur_core.structure.serializers`, and registered all `marketplace` and
-  `proposal` hooks from their `AppConfig.ready()` (`waldur_core.structure` and
-  the entire `tenancy` layer now have zero upward dependencies).
-- **Wave 6b — Seal `marketplace` layer (`waldur_mastermind.marketplace` decoupled from `invoices`)**:
-  moved invoice-generation modules (`billing.py`, `billing_discount.py`,
-  `billing_limit.py`, `billing_simulation.py`, `billing_usage.py`), billing
-  management commands (`estimate_change`, `rebill_historical_usage`),
-  `ProviderInvoiceItemsViewSet`, and `MarketplaceInvoiceItemsFilter*` into
-  `waldur_mastermind.invoices`, injected `payment_profiles` onto
-  `MarketplaceProviderCustomerSerializer` via `pre_serializer_fields`, and
-  registered `InvoicesProvider` in `waldur_mastermind.marketplace.hooks`
-  (`waldur_mastermind.marketplace` and the entire `marketplace` layer now have
-  zero upward dependencies).
-- **Wave 7 — Seal `kernel` layer (`core`, `logging`, and `permissions` decoupled from `tenancy`)**:
-  introduced `waldur_core.core.hooks` (`TenancyProvider`, notification registry,
-  SCIM match-attribute validator, and changelog version populator), moved
-  `scim_pull_user` to `waldur_core.users`, moved `send_version_update_notification`
-  and changelog version helpers to `waldur_core.changelog`, moved
-  `IsStaffOrSupportUser`, backend exception classes, `get_active_tokens`,
-  `GlobalUserDataAccessLogSerializer`, and permission-path traversal into kernel
-  modules (with re-exports in `waldur_core.structure`), and registered
-  `Customer`/`Project` signals and PAT filters from `StructureConfig.ready()`.
+Apps outside the marketplace that import catalog's HTTP layer or tasks today
+are listed, module by module, in legacy interfaces at the end of `tach.toml`.
+They are not `tach-ignore`d: an ignored import drops out of tach's dependency
+graph, and a runtime import is declared as a dependency (see Where code goes).
+#1495 moves each caller to a published API and removes its entry; a new
+caller does not get one.
 
-Current snapshot (excluding `migrations/` and `tests/`, with `waldur_core.core`
-as a utility module): **67 modules, 317 declared edges, 0 upward layer
-violations** across all 6 layers.
+## The marketplace
 
-### Phase 3: Public Module Interfaces (optional, incremental)
+`waldur_mastermind.marketplace` is one Django app (`app_label = "marketplace"`)
+split into domain packages, each its own module in `tach.toml` under
+`layer = "marketplace"`.
 
-- When exposing a module facade via `[[interfaces]]`, if a handful of legacy
-  imports remain, suppress them inline with a mandatory reason/ticket reference:
-  ```python
-  # tach-ignore(WAL-1234: migrate caller to marketplace facade)
-  from waldur_mastermind.marketplace.models import Resource
-  ```
-- Restrict external imports to the facade once ready:
-  ```toml
-  [[interfaces]]
-  from = ["waldur_mastermind.marketplace"]
-  expose = [
-      "services.*",
-      "events.*",
-      "contracts.*",
-  ]
-  ```
+### Domains
 
-### Phase 4: Enforce Layers and External Dependencies (completed)
+The domain packages group into contexts. A context is the unit a change should
+stay inside: packages of one context may depend on each other, and a dependency
+between contexts runs one way only, from a later row of the table to an
+earlier one.
 
-1. **Global layer enforcement (completed)**: `layers = ["composition", "integrations", "supporting", "marketplace", "tenancy", "kernel"]`
-   and `layers_explicit_depends_on = true` are enabled in `tach.toml`, and every
-   `[[modules]]` entry declares its `layer`. Upward cross-layer
-   dependencies are structurally impossible and fail `tach check` in CI and
-   pre-commit even if listed in `depends_on`.
-2. **External dependencies (completed)**: `[external]` in `tach.toml` maps
-   non-matching import/package names (`rename`) and documents runtime-only
-   packages (`exclude`), and `tach check-external` runs in both CI
-   (`Check module boundaries`) and pre-commit (`tach-check-external`) to keep
-   `pyproject.toml` aligned with actual `src/` imports.
+| # | Context | Packages | Owns | Context doc |
+|---|---------|----------|------|-------------|
+| 1 | Catalog | `catalog` | offerings, plans, components, categories, service providers, and the rules an offering sets for what is ordered from it: options, component limits, spending periods | `src/waldur_mastermind/marketplace/catalog/CONTEXT.md` |
+| 2 | Offering features | `slurm_qos`, `software_catalog`, `maintenance` | the feature each is named after, hung off an offering | `src/waldur_mastermind/marketplace/slurm_qos/CONTEXT.md` |
+| 3 | Provisioning | `orders`, `resources` | orders and the resources they create, change and terminate: lifecycle, limits, plan periods, end dates, moves, teams | `src/waldur_mastermind/marketplace/orders/CONTEXT.md` |
+| 4 | Provider accounts | `accounts`, `posix`, `resource_projects` | who a user is at a provider: offering users, robot and service accounts, usernames, consent, POSIX ids and groups, the GLAuth directory, sub-projects within a resource | `src/waldur_mastermind/marketplace/accounts/CONTEXT.md` |
+| 5 | Metering | `usage` | component usage and quotas, usage and spending limits, usage reports | `src/waldur_mastermind/marketplace/usage/CONTEXT.md` |
+| 6 | API keys | `api_keys`, `s3_browser` | resource API keys, their spending, and the S3 browser that signs with them | `src/waldur_mastermind/marketplace/api_keys/CONTEXT.md` |
+| 7 | Site agent | `site_agent` | the agent's messages, status and configuration: an adapter over the contexts above | `src/waldur_mastermind/marketplace/site_agent/CONTEXT.md` |
+| 8 | Operations | `offering_templates`, `offering_merge`, `stats` | building offerings from templates, merging offerings, read-only aggregates: tools that act across the contexts above | `src/waldur_mastermind/marketplace/offering_templates/CONTEXT.md` |
 
-### Phase 5: Marketplace Vertical Domain Modularization (completed)
+`pricing` (`src/waldur_mastermind/marketplace/pricing/CONTEXT.md`), `shared`
+(fields, validators, log and permission helpers) and the kernel sit under every
+context. `pricing` is the ninth context — pure functions over values with no
+models or tables of its own, so it has no row in the data-ownership table above.
 
-`waldur_mastermind.marketplace` has been split vertically into 16 cohesive
-domain submodules inside the single existing `marketplace` Django app (zero
-Django migrations, preserving `app_label = "marketplace"`, Celery task names,
-signal `dispatch_uid`s, and OpenAPI schema):
+What the contexts rest on:
 
-- **Shared primitives**: `waldur_mastermind.marketplace.shared`
-- **Ring 1 (leaf domains)**:
-  - `waldur_mastermind.marketplace.software_catalog`
-  - `waldur_mastermind.marketplace.offering_merge`
-  - `waldur_mastermind.marketplace.api_keys`
-  - `waldur_mastermind.marketplace.maintenance`
-  - `waldur_mastermind.marketplace.offering_templates`
-  - `waldur_mastermind.marketplace.s3_browser`
-  - `waldur_mastermind.marketplace.slurm_qos`
-  - `waldur_mastermind.marketplace.resource_projects`
-- **Ring 2 (mid-tier domains)**:
-  - `waldur_mastermind.marketplace.accounts`
-  - `waldur_mastermind.marketplace.posix`
-  - `waldur_mastermind.marketplace.usage`
-  - `waldur_mastermind.marketplace.site_agent`
-- **Ring 3 (core domains)**:
-  - `waldur_mastermind.marketplace.catalog`
-  - `waldur_mastermind.marketplace.resources`
-  - `waldur_mastermind.marketplace.orders`
-- **Reporting (read-only aggregates over the domains above; nothing depends on it)**:
-  - `waldur_mastermind.marketplace.stats`
+- **The models form a tree rooted at `catalog`.** Every foreign key between
+  packages points to an earlier context, with one exception, listed below.
+- **The imports do not.** `accounts`, `orders`, `posix`, `resource_projects`,
+  `resources` and `usage` import each other in one cycle, so none of them can
+  be read, changed or tested apart from the rest. Most of that cycle is inside
+  a context: `orders` and `resources` import each other from about fifty
+  places, their models included, and `accounts` and `posix` from seventeen.
+  Those are one context in two packages, kept apart for size; a port between
+  them would only add indirection.
+- **What crosses contexts the wrong way is small:** the table below, about
+  twenty-five import sites. Removing it breaks the cycle.
+- **`catalog` imports no other package**, and every context may depend on it.
+  Through the ORM it reaches two, both accepted: `offering_templates` (the
+  foreign key below) and `orders`, whose rows its `order_count` quota counts.
+  It is also the largest package (24 models; `serializers.py` and `views.py`
+  are most of it) and the one most changes touch, because a feature usually
+  adds an offering rule in `catalog` and applies it in provisioning. Keep the
+  rule in `catalog` (as `catalog.limits` and `catalog.spending_periods` do) and
+  the provisioning side to one call. Split its large files within the package;
+  more packages would not make those changes any smaller.
+- **Offering features and operations change rarely.** Their worth as
+  packages is that nothing else depends on them, so an optional feature can
+  stay unloaded where it is not used; it is not change locality.
 
-Root `waldur_mastermind.marketplace` serves as a thin Django app shell
-(`apps.py`, `urls.py`, `hooks.py`, shared metadata/enums). Four root modules
-still re-export names from the domains:
+Dependencies against the order of the contexts. Do not add to them; remove one
+when you touch its code.
 
-- `models.py` imports every domain `models` module, which is how Django
-  registers their models. It is not the way to reach a model: import it from
-  the domain that owns it (`from waldur_mastermind.marketplace.catalog import
-  models as catalog_models`), so `tach.toml` records which domain a module
-  depends on. Ruff's `TID251` (`banned-api` in `pyproject.toml`) refuses
-  `waldur_mastermind.marketplace.models` outside tests, migrations and
-  `demo_presets`, whose `DemoPresetLoad` is the one model the root module
-  defines. It sees absolute imports only: a relative `from .. import models`
-  in a domain would slip past it, so do not write one.
-- `processors.py` is the API that provider plugins subclass.
-- `tasks.py` imports every domain `tasks` module. Celery autodiscovery imports
-  only this module, so a domain task that nothing imports here is never
-  registered.
-- `handlers.py` re-exports the domain handlers that `apps.py` connects through
-  it, until `utils.py`, `tasks.py` and `handlers.py` themselves are split.
+| From → to | What it is | Way out |
+|-----------|------------|---------|
+| `resources` → `usage`, `orders` → `usage` | `Resource.spending_limits` is validated and shown through `usage.spending_limits`; `resources.limits` reads `ComponentQuota`; resource handlers call usage handlers | `usage` fills the spending limit fields through `pre_serializer_fields`, answers quotas through a port, and connects its own handlers |
+| `resources` → `resource_projects`, `resources` → `accounts` | resource views and serializers list resource projects, team users with consent, and a provider user's roles | mixins from `resource_projects` and `accounts` on the composed resource viewset, serializer fields through `pre_serializer_fields` |
+| `catalog` → `offering_templates` (the foreign key `Offering.template`) | an offering records the template it was built from | the link moves to `offering_templates` |
 
-#### Marketplace kernel
+`orm_coupling_report.py --scope waldur_mastermind.marketplace` lists the ORM
+reaches between packages that `tach` does not see; the ones between contexts
+count as dependencies against the order too.
 
-Some root files are not part of the app shell but the marketplace's shared
-kernel: the domains build on them, and they build on no domain. Each is its own
-module in `tach.toml`, at its own path, so a domain that uses one of them
-depends on that file and not on the app shell:
+Pricing rules that turn plan prices, usage amounts, limits and date windows
+into billable quantities live in `pricing` (`pricing.conversion`,
+`pricing.periods`; see `src/waldur_mastermind/marketplace/pricing/CONTEXT.md`),
+shared by pre-order quotes and invoices without ORM access. Plan price rows stay
+in `catalog`, effective billing mode resolution is the kernel's `billing_mode`
+and `billing_utils`, cost estimates sit on `resources` (`CostEstimateMixin`) and
+`orders` (`cost`, `old_cost`), API key spending is `api_keys.cost`, and cached
+scope estimates are the `billing` app's. Put any shared quantity or price
+formula in `pricing` rather than computing it separately on quotes and invoices.
 
-- `enums`, `exceptions`, `attribute_types`, `import_fields`, `secret_options`,
-  `order_callback`: vocabulary, with no marketplace dependency at all;
-- `signals`, `hooks`, `dependents`: the registries and signals through which
-  other apps and domains plug in;
-- `managers`, `filter_mixins`: querysets and filter helpers;
-- `utils`: helpers no domain owns (`parse_date`, `UsernameGenerationPolicy`,
-  `get_model_serializer`);
-- `permissions`: the checks every side of the marketplace shares,
-  `has_project_permission`, `user_holds_role_in_project_scope` and
-  `ORDER_PROVIDER_SOURCES`;
-- `plugins` (`PluginSpec`), `billing_mode`, `billing_utils`, `model_lists`;
-- `task_names`: `task_name("rotate_due_api_keys")` builds the Celery name a
-  domain's task is registered under (see below);
-- `processors`: the base order processors that provider plugins subclass,
-  re-exported from `orders.processors` for plugins written against the old
-  path. A domain imports them from `orders.processors`.
+### Neighbouring apps
 
-A kernel module must not import a domain. `managers` and `billing_mode` read
-the models they query from the app registry (`apps.get_model("marketplace",
-...)`): the domains' models modules import them while they load, and an import
-back would leave the first models module half-defined. The annotations of
-`plugins`, `billing_mode`, `billing_utils` and `model_lists` name domain models; those imports
-sit under `TYPE_CHECKING` with a `# tach-ignore(type-only: ...)` directive,
-which is the only use of `tach-ignore` in the codebase: a runtime import of a
-domain from the kernel is a dependency, and declares one.
+Apps in `supporting` and `integrations` sit above `layer = "marketplace"` and
+follow three boundary rules when interacting with marketplace contexts:
 
-Root modules that belonged to one domain have moved to it: the resource events
-of `log` to `resources.log` and `get_order_scopes` to `orders.log`,
-`PublicPlanField` to `catalog.fields`, `importers` to `resources.importers` and
-`resource_changes` to `orders.resource_changes`.
+- **Upstream `models` are Published Language for reads**: downstream apps may
+  import marketplace domain `models` and `enums` to filter, join and annotate
+  `QuerySet`s downward (`PUBLIC_SURFACE` in `scripts/marketplace_metrics.py`).
+- **State changes go exclusively through upstream `services`**: downstream apps
+  do not construct `Order` rows or mutate `Order`, `Resource` and `Offering`
+  fields directly; they invoke `orders.services` (placement, review, execution
+  and settlement commands) and resource/catalog command entry points.
+- **Upstream-to-downstream communication never imports upward**: when a
+  marketplace context needs behaviour, validation or data from `supporting` or
+  `integrations`, it declares a port/guard (`dependents`, `hooks`,
+  `plugins.PluginSpec`), emits a domain event/signal (`signals`), or composes
+  serializer/view fields at the boundary — never an upward import or undeclared
+  ORM reach.
 
-A task that moved to its domain keeps the Celery name it had in the root
-(`waldur_mastermind.marketplace.rotate_due_api_keys`), since beat schedules and
-queued messages refer to it by name. A domain writes it as
-`@shared_task(name=task_name("rotate_due_api_keys"))`, or
-`task_name("tasks.process_order")` for a task registered under the root `tasks`
-module, not as the literal string: with `include_string_imports`, tach reads that string as an import of
-the root and took every such task for a dependency on the app shell.
+| App | Layer | Relationship to marketplace |
+|-----|-------|-----------------------------|
+| `invoices` | `supporting` | Monthly customer ledger (`Invoice`, `InvoiceItem`, `CustomerCredit`, `ProjectCredit`, `MonthlyCompensation`). Reads `catalog`, `resources`, `orders` and `usage` models, shares pure formulas from `pricing`, and fills `hooks.invoices_billing` and `hooks.invoices_reporting` (`hooks.InvoicesBillingProvider`, `hooks.InvoicesReportingProvider`) so marketplace can check invoice mutability and revenue aggregates without importing `invoices`. |
+| `billing` | `supporting` | Cached `PriceEstimate` rollups per `Project` and `Customer`. Subscribes to marketplace and invoice lifecycle signals and reads `catalog`, `resources` and `invoices`. |
+| `proposal` | `supporting` | Calls for proposals, reviews and resource allocations. Reads `catalog` offerings/plans, registers `dependents.register_provider` and fills `hooks.proposal` (`hooks.ProposalProvider`) to guard offerings/plans used in active calls, and places orders through provisioning entry points. |
+| `policy` | `supporting` | Cost, SLURM periodic and component usage policies (`ProjectEstimatedCostPolicy`, `CustomerEstimatedCostPolicy`, `SlurmPeriodicUsagePolicy`). Subscribes to `signals.resource_creation_validation`, `signals.resource_limits_updated` and `invoices.signals.component_usage_billed`, fills `hooks.policy` (`hooks.PolicyProvider`), and requests pause/downscale/notify actions on resources. |
+| `promotions` | `supporting` | Promotional `Campaign` discounts on offerings and resources. Fills `hooks.active_campaigns_counter` and `invoices.hooks.promotions`, and subscribes to resource activation signals to apply campaign discounts. |
+| `support` | `supporting` | Helpdesk/ticketing (`Issue`, `Comment`) and request-based order fulfilment (`marketplace_support`). Fills `hooks.unresolved_tickets_counter` and links issues to orders and resources. |
+| `chat` | `supporting` | AI assistant tools and streaming responses. Treats marketplace models and filters as read-only query surfaces and delegates actions to validated API/service entry points. |
+| `marketplace_*` (`marketplace_openstack`, `marketplace_rancher`, `marketplace_remote`, `marketplace_script`, `marketplace_site_agent`, `marketplace_support`, `marketplace_vmware`, `marketplace_openportal`) | `integrations` | Anti-corruption bridges between marketplace provisioning/metering and concrete cloud, HPC or remote backends. Each registers a `plugins.PluginSpec` with `orders.processors` subclasses, syncs backend state into `resources` / `usage` / `accounts`, and settles `Order` lifecycle via `orders.services`. |
 
-A permission check lives with the domain it guards, in that domain's
-`permissions.py`: `catalog` (who may act on an offering or a service provider,
-restricted offerings, the provider-side admin scopes behind
-`has_offering_admin_permission` and `can_see_secret_options`), `orders`
-(approving, rejecting and creating orders), `resources` (terminating a
-resource, its end date, its team), `maintenance` and `site_agent`. Only checks
-that several domains share stay in the root `permissions`, a kernel module.
+### Cross-context glossary
 
-Component limits are split the same way. The rules an offering sets on its
-components (precision, bounds, derived limits, increase-only components) are
-`catalog.limits`; checking a resource's limits against what is allocated to it,
-its quotas and its project's and organization's totals, is `resources.limits`,
-which builds on them. `validate_end_date` is in `resources.utils` and
-`validate_endpoint_domain` in `catalog.utils`.
+Several domain nouns mean different things depending on which context uses them.
+Each context's `CONTEXT.md` defines its own terms in detail; this table
+disambiguates the overloaded ones across boundaries:
 
-No domain depends on the app shell any more. Only the composition layer
-(`waldur_core.server`, `demo_presets`) and a few apps above the marketplace
-layer still import the root package itself, for its `models` registration or
-its `tasks`.
+| Term | Meaning by context |
+|------|--------------------|
+| `limit` | **`catalog`**: min/max/precision/derived/increase-only rules on an `OfferingComponent` (`catalog.limits`). **`orders` / `resources`**: requested (`Order.limits`) and active (`Resource.limits`) component allocation map (`resources.limits`). **`usage` / `api_keys`**: periodic consumer `spending_limits` on `Resource` (`usage.spending_limits`) or `ResourceApiKey` (`api_keys.key_spending_limits`), and per-user `ComponentUserUsageLimit`. **`policy`**: `limit_cost` budget threshold on `ProjectEstimatedCostPolicy` / `CustomerEstimatedCostPolicy`. |
+| `quota` | **`tenancy` (`quotas`)**: generic counter field (`QuotaField`) on `Customer`, `Project` or `Category`. **`usage`**: `ComponentQuota` — latest provider-reported `(usage, limit)` snapshot for a `(Resource, OfferingComponent)`. **`s3_browser`**: bucket/user object and byte quotas read live from the S3 gateway. |
+| `component` | **`catalog`**: `CategoryComponent` (category rollup definition), `OfferingComponent` (billable/metered dimension of an offering), and `PlanComponent` (per-plan price and fixed amount). **`pricing` / `billing_mode`**: `EffectiveComponent` resolved for built-in vs custom plan modes. **`invoices`**: billed line-item metadata in `InvoiceItem.details` (`billing_utils.get_component_details`). |
+| `period` | **`catalog`**: `LimitPeriods` (`month`, `quarterly`, `annual`, `total`) on `OfferingComponent` and spending-cap reset windows in `catalog.spending_periods`. **`pricing`**: billable interval count (`pricing.periods.get_quantity`) for a `Plan.unit`. **`resources`**: `ResourcePlanPeriod` (`[start, end)` span a resource used a plan). **`usage`**: `ComponentUsage.billing_period` (first day of the usage month). **`invoices`**: `(year, month)` accounting period of an `Invoice`. |
+| `term` | **`catalog`**: `OfferingTermsOfService` legal document version requiring `UserOfferingConsent`. **`pricing` / `orders` / `resources`**: prepaid commitment duration in months (`Order.prepaid_duration`, `pricing.periods.prepaid_term_months`) up to `Resource.end_date`. |
+| `usage` | **`usage`**: provider-reported consumption in `ComponentUsage` (monthly), `ComponentDailyUsage` (daily), `ComponentUserUsage` (per-user), and `Resource.current_usages` (latest snapshot). **`pricing`**: converted billable units (`pricing.conversion.convert_quantity`). **`api_keys`**: per-key `ResourceApiKeyDailyUsage`. **`invoices`**: post-paid `InvoiceItem` quantities synced from `ComponentUsage`. |
+| `credit` | **`invoices`**: `CustomerCredit` (organization pool), `ProjectCredit` (project sub-allocation), and `MonthlyCompensation` (monthly credit draw offsetting invoice items). **`policy`**: live remaining credit deducted from estimated cost in `EstimatedCostPolicyMixin` gates. (Marketplace contexts own no credit models.) |
+| `scope` | **`catalog`**: `Offering.scope` (backend `ServiceSettings`), `AccessSubnetOfferingScope`, and `RoleScope` (`catalog.role_scopes`). **`resources`**: `Resource.scope` (`GenericForeignKey` to the provisioned backend object, e.g. OpenStack `Tenant`). **`accounts` / `posix`**: provider-wide vs offering-level account and `PosixIdPool` sharing scope. **`usage`**: `CategoryComponentUsage.scope` (`Customer` or `Project`). **`permissions` / `policy`**: object on which a `Role` or `Policy` applies. |
+| `offering user` | **`accounts`**: `OfferingUser` row representing a `User`'s account and username on a specific `Offering` (optionally linked to a shared `ServiceProviderAccount`). **`posix`**: POSIX `uidNumber`/`gidNumber` subject rendered into GLAuth LDAP (`posix.glauth`). **`usage`**: subject of `ComponentUserUsage` and `ComponentUserUsageLimit`. **`catalog`**: holder of `UserOfferingConsent` and subject of `OfferingUserAttributeConfig` exposure rules. |
 
-There are no root `views.py`, `serializers.py`, `filters.py` or `callbacks.py`.
-Import a view, serializer, filter or callback from the domain module that
-defines it (`from waldur_mastermind.marketplace.catalog import serializers as
-catalog_serializers`), so `tach.toml` records which domain each app depends on.
-Code that registers something when its module loads (`pre_serializer_fields`
-hooks, `structure_filters` backends) lives at the bottom of the defining module,
-and `MarketplaceConfig.ready()` imports that module so every process has it.
+### When an upstream domain needs a downstream one
 
-`/api/marketplace-provider-offerings/` is served by one viewset whose actions
-belong to several domains, so it is composed in the app shell:
-`waldur_mastermind.marketplace.provider_offerings.ProviderOfferingViewSet`
-mixes each domain's `ProviderOffering<Domain>Mixin` (in that domain's
-`views.py`: `accounts`, `maintenance`, `offering_templates`, `orders`, `posix`,
-`resources`, `site_agent`, `slurm_qos`, `software_catalog`) into
-`catalog.views.BaseProviderOfferingViewSet`, which keeps the offering itself:
-lookup, visibility, lifecycle, components, plans, import and export. A mixin
-carries its actions together with their `<action>_permissions`,
-`<action>_serializer_class` and `access_declarations`
-(`core.access` merges those along the MRO). Every domain depends on `catalog`
-and `catalog` on none of the mixins, so an action that acts on another domain
-goes into that domain's mixin, not into `catalog`. Refer to the composed class
-(`provider_offerings.ProviderOfferingViewSet`), which is the one routed;
-the base class lacks the domain actions.
+An upstream domain never imports a downstream one. It uses one of these
+instead.
 
-`/api/marketplace-service-providers/` is composed the same way in
-`waldur_mastermind.marketplace.service_providers.ServiceProviderViewSet`:
-`catalog.views.BaseServiceProviderViewSet` keeps the provider's profile, team
-and API secret code, and `ServiceProvider<Domain>Mixin`s add the account
-options, offering usernames and robot accounts (`accounts`), the shared GLAuth
-directory (`posix`), the site agent configuration (`site_agent`) and the
-statistics, read from the provider's resources and orders
-(`stats.service_provider_stats`).
+**Ports.** The upstream domain declares a `Protocol` and a `register()`/`get()`
+pair; the downstream domain implements it, and `MarketplaceConfig.ready()`
+registers the implementation. A port answers with values, or with subqueries
+and expressions where the caller builds a queryset, never with the downstream
+model.
 
-An offering's detail serializers show data that other domains own
-(`software_catalogs`, `partitions`, `qos_profiles`). `catalog` keeps the names
-in `ProviderOfferingDetailsSerializer.Meta.fields`, so they keep their place in
+| Port | Answered by | What it answers |
+|------|-------------|-----------------|
+| `catalog.agent_configuration` | `site_agent.policy` | what an offering's agent configuration may hold, who may change it, what a change sets off |
+| `catalog.provider_accounts` | `accounts.policy` | username conflicts and adoption on shared accounts, who holds an account on an offering, account counts per offering |
+| `catalog.offering_resources` | `resources.offering_resources` | who uses an offering, how many resources use an offering or plan, its scope resource, a project's VPC |
+| `catalog.role_scopes` | `resources.role_scope`, `resource_projects.role_scope` | where an offering's roles are granted: the objects of an offering and of a resource |
+| `resources.resource_api_keys` | `api_keys.resource_api_keys` | whether a resource has API keys, and how many per state |
+| `api_keys.agent_commands` | `site_agent.api_key_commands` | carrying a command on an API key to the agents, and whether one received it |
+
+**Signals and registries** in the kernel. The upstream domain fires them and
+the downstream one connects in `ready()`:
+
+- `resources.events.resource_lifecycle_event`, sent by `Resource.save`
+  inside the transaction of the save with what `resources.lifecycle`
+  decided the save was: activated, terminated, plan or limits changed.
+  `invoices` bills from it and `resources` keeps plan periods by it, so a
+  receiver that raises undoes the change; receivers with external effects
+  wrap them in `transaction.on_commit`. Receive these instead of reading
+  `Resource.tracker` for those moments;
+- `signals.offering_moved` and `signals.resource_moved`, sent inside the
+  transaction that moves the offering or resource (`posix` ensures project
+  groups);
+- `signals.offering_resource_options_changed`, sent after an offering's
+  options are saved (`resources` gives its resources the option values they
+  lack, as `catalog.options.k8s_egress` says);
+- `signals.integration_polled`, sent by the order and resource list and
+  retrieve views and the GLAuth directory views, and `signals.order_info_set`,
+  sent when one side sets order information for the other. `site_agent`
+  records an agent's request against the offering's integration status and
+  tells the agents; the sender names what it served and never whether the
+  client is an agent;
+- `signals.resource_limits_updated`, sent inside the transaction that
+  applies a limit update order (`policy` re-evaluates a downscaled or paused
+  resource against its SLURM periodic policies once it commits), and
+  `signals.resource_grace_period_changed`, sent when a grace period window
+  opens, ends or is cancelled (`marketplace_site_agent` pushes the resource to
+  the offering's agent);
+- `dependents.register_provider`, asked before a change of an offering, plan,
+  component or resource option, to refuse it or name what it affects:
+  `resources` refuses deleting an offering that promised its live resources
+  to stay, removing a used component, switching a billing mode or a plan's
+  unit under resources, and unpairing an option resources changed; `proposal`
+  speaks for its calls. `dependents.PREVIEWED` are the changes shown before
+  they are made;
+- `dependents.register_component_renamer` and `register_component_remover`,
+  called inside the transaction that renames or removes a component
+  (`resources`, `api_keys`, `site_agent`; `invoices` renames the component
+  type in the offering's invoice items);
+- model signals, such as the offering state change `resources` follows to
+  update the availability of the offering's scope.
+
+**Composition** in the app shell. A route whose actions belong to several
+domains is one viewset composed from each domain's mixin; the mixin carries its
+actions with their `<action>_permissions`, `<action>_serializer_class` and
+`access_declarations`, which `core.access` merges along the MRO. Refer to the
+composed class: it is the one routed, and the base lacks the domain actions.
+
+| Route | Composed in | Base | Mixins from |
+|-------|-------------|------|-------------|
+| `/api/marketplace-provider-offerings/` | `provider_offerings` | `catalog.views.BaseProviderOfferingViewSet` | `accounts`, `maintenance`, `offering_templates`, `orders`, `posix`, `resources`, `site_agent`, `slurm_qos`, `software_catalog`, `stats` |
+| `/api/marketplace-service-providers/` | `service_providers` | `catalog.views.BaseServiceProviderViewSet` | `accounts`, `posix`, `site_agent`, `stats` |
+| `/api/marketplace-plans/` | `provider_plans` | `catalog.views.BaseProviderPlanViewSet` | `usage` |
+| `/api/marketplace-provider-resources/` | `provider_resources` | `resources.views.ProviderResourceViewSet` | `posix` |
+
+A new action goes into the mixin of the domain it acts on, or into the base
+when it acts on the base domain's object alone.
+
+**Serializer fields from another domain.** An offering's detail serializers
+show data other domains own (`software_catalogs`, `partitions`,
+`qos_profiles`). `catalog` keeps the names in
+`ProviderOfferingDetailsSerializer.Meta.fields`, so they keep their place in
 the API, and the owning domain fills them in through `pre_serializer_fields`
 (`software_catalog.serializers.add_software_catalogs`,
 `slurm_qos.serializers.add_partitions_and_qos_profiles`).
 `MarketplaceConfig.ready()` connects them with one receiver that checks
 `issubclass` on every call: a signal's sender is the exact class, and
 subclasses such as booking's `OfferingSerializer` are declared in other apps,
-some after `ready()` runs.
+some after `ready()` runs. The data such a field shows is loaded by the owning
+domain too: it registers a prefetch with `catalog.detail_loaders`
+(`slurm_qos.serializers.prefetch_partitions_and_qos_profiles`), which the
+offering views apply to a detail request.
 
-`catalog` imports nothing of `site_agent`. The offering stores its agent
-configuration (`Offering.agent_configuration`), but what the configuration may
-hold, who may change which part of it and what a change sets off belong to the
-site agent. `catalog.agent_configuration` declares the port catalog calls
-wherever it reads or writes the value (the serializer field, the type and scope
-checks, the trust check, recording a change, export and import), and
-`site_agent.policy.SiteAgentConfigurationPolicy` implements it.
-`MarketplaceConfig.ready()` registers it. What follows a component rename or
-removal goes through `dependents`: `register_component_renamer` and
-`register_component_remover` are called inside the transaction that changes the
-component, and `api_keys` and `site_agent` register there instead of being
-called from `catalog`.
+A rule that reads only the upstream domain's own data stays there, even when
+it names a downstream model: whether an offering can give resource project
+roles is `catalog`'s, read from its `enable_resource_projects` option, and it
+names the model by its content type rather than importing it.
 
-`catalog` calls no other domain's code: only the app shell's kernel modules
-(`enums`, `managers`, `plugins`, ...) and `shared`. It no longer depends on
-`orders` at all: the rule that an option value one resource or pending order
-holds is taken is `orders.unique_options`, an option-change order's checks are
-`orders.option_changes`, and the service provider statistics are
-`stats.service_provider_stats`. Its offering access checks
-(`validate_public_offering`, `validate_private_offering`) name the order only in
-annotations. It still reads the models of `resources`, `accounts` and
-`resource_projects` in its filters, serializers, views, tasks and handlers;
-those are the next to move.
+### App shell and kernel
 
-What catalog used to call is reached the other way round:
+The root package is the app shell, and no domain depends on it. It holds:
 
-- **Ports** catalog declares and another domain implements, registered in
-  `MarketplaceConfig.ready()`: `catalog.agent_configuration` (`site_agent`) and
-  `catalog.provider_accounts` (`accounts`: username conflicts and adoption when
-  an offering or provider switches to shared accounts).
-- **Signals and registries** catalog fires: `signals.offering_moved`
-  (`posix` re-creates the project groups), `dependents` component renamers and
-  removers (`api_keys`, `site_agent`), and the offering `post_save` that
-  `resources` follows to update the scope's availability.
-- **Composition** in the app shell: `provider_offerings`,
-  `service_providers` and `provider_plans` (`usage` adds `usage_stats`), and
-  the filter backends registered in `ready()` in their old order.
-- Endpoints that were another domain's move there whole:
-  `GlobalCategoriesViewSet` to `resources`, `MarketplaceAPIViewSet` to `usage`.
+- `apps.py` (signal connections, port registrations, the `ready()` imports
+  that register hooks), `urls.py`, `extension.py`, `admin.py`;
+- the composed viewsets above;
+- `models.py`, which imports every domain `models` module so Django registers
+  their models. Import a model from the domain that owns it
+  (`from waldur_mastermind.marketplace.catalog import models as catalog_models`)
+  so `tach.toml` records the dependency. Ruff's `TID251` (`banned-api` in
+  `pyproject.toml`) refuses `waldur_mastermind.marketplace.models` outside
+  tests, migrations and `demo_presets`, whose `DemoPresetLoad` is the one model
+  the root defines. It sees absolute imports only, so never write a relative
+  `from .. import models` in a domain;
+- `tasks.py`, which defines `send_metrics` and imports every domain `tasks`
+  module: Celery autodiscovery imports only this module, so a domain task that
+  nothing imports here is never registered.
 
-Every domain submodule is registered in `tach.toml` under `layer = "marketplace"`
-with explicit `depends_on` boundaries enforced by `tach check` and
-`tach check-external` (**83 total modules, 0 upward layer violations**).
+Only the composition layer and a few apps above the marketplace import the
+root package, for its model registration or its tasks.
 
-#### Wave 9: domain logic out of root `utils.py`, `tasks.py`, `handlers.py`
+The kernel is the set of root modules the domains build on. Each is its own
+module in `tach.toml`, so a domain that uses one depends on that file and not
+on the app shell. A kernel module never imports a domain.
 
-The three remaining horizontal root files (~16k LOC) now live next to the
-models they act on:
+- `enums`, `exceptions`, `attribute_types`, `import_fields`, `secret_options`,
+  `order_callback`: vocabulary;
+- `signals`, `hooks`, `dependents`: the signals and registries other apps and
+  domains plug into;
+- `managers`, `filter_mixins`: querysets and filter helpers. `managers` reads
+  the models it queries from the app registry (`apps.get_model("marketplace",
+  ...)`), as does `billing_mode`: the domains' models modules import them while
+  they load, and an import back would leave the first models module
+  half-defined;
+- `permissions`: the checks several domains share
+  (`has_project_permission`, `user_holds_role_in_project_scope`,
+  `ORDER_PROVIDER_SOURCES`);
+- `utils`: helpers no domain owns (`parse_date`, `UsernameGenerationPolicy`,
+  `get_model_serializer`, `get_viewset_from_basename`);
+- `plugins` (`PluginSpec`), `billing_mode`, `billing_utils`, `model_lists`;
+- `processors`: the order processors provider plugins subclass. A domain
+  imports them from `orders.processors`, where they are defined;
+- `task_names`: see Celery tasks below.
 
-| Domain | Helpers | Celery tasks | Signal handlers |
-|--------|---------|--------------|-----------------|
-| `accounts` | `utils.py` (offering users, usernames, consent, robot-account visibility), `service_accounts.py` (service/course account API client) | `tasks.py` | `handlers.py` |
-| `catalog` | `utils.py` (offerings, plans, components, unique options, backend-id rules, terms of service, access subnets) | `tasks.py` | `handlers.py` |
-| `orders` | `utils.py` (processing, next state, provider review, approvers) | `tasks.py` | `handlers.py` |
-| `resources` | `utils.py` (termination, moves, plan periods, grace pauses, end dates, reallocation, team visibility) | `tasks.py` | `handlers.py` |
-| `usage` | `utils.py` (current and period usage, usage-limit evaluation, usage reports) | `tasks.py` | `handlers.py` |
-| `posix` | `glauth.py` (GLAuth records and tree, POSIX groups and allocations) | | |
-| `site_agent` | `utils.py` (site-agent messages and publishing) | | `handlers.py` |
+The annotations of `hooks`, `plugins`, `billing_mode`, `billing_utils` and
+`model_lists` name domain models. Those imports sit under `TYPE_CHECKING` with
+a `# tach-ignore(type-only: ...)` directive. `tach-ignore` is used only for
+such type-only imports: a runtime import is a dependency, and is declared as
+one.
 
-Root `utils.py` keeps only what three or more domains share: limit validation,
-`UsernameGenerationPolicy`, `parse_date`/`validate_end_date`,
-`validate_endpoint_domain`, and serializer lookup. Root `tasks.py` keeps
-`send_metrics` and the generic list-pull tasks. Root `handlers.py` holds only
-the Wave 1–8 re-exports.
+### Standard package anatomy
 
-Wave 9 added no name re-exports: every caller, `apps.py` signal connection and
-`mock.patch` target points at the defining module. Rules for moving code
-between these modules:
+Each marketplace context package converges on a uniform internal file layout so
+engineers and AI agents can locate models, commands, selectors and HTTP
+adapters in one step without scanning multi-thousand-line modules:
 
-- **Celery registration**: autodiscovery imports only
-  `waldur_mastermind.marketplace.tasks`, so that module imports every domain
-  `tasks` module (as module imports at its bottom). A task moved out of it
-  keeps its registered name through
-  `@shared_task(name="waldur_mastermind.marketplace.tasks.<func>")`; beat
-  schedules in `extension.py` refer to tasks by these names.
-- **Signals**: `apps.py` connects each handler from its domain module;
-  `dispatch_uid`s are unchanged.
-- **Cross-domain helpers** are imported as modules
+- `CONTEXT.md` (in the context's lead package, `<= 150` lines): what the
+  context owns, its ubiquitous language, public interface, subscribed events
+  and core invariants; verified in CI by `scripts/marketplace_metrics.py` (M12)
+  and `src/waldur_mastermind/marketplace/tests/test_context_docs.py`.
+- `models.py` (or `models/`): ORM models, custom `QuerySet` / manager methods,
+  and local FSM state transitions.
+- `services.py` (or `services/`): transactional, `Request`-free state-changing
+  command functions (consolidating legacy `service.py`, `engine.py`,
+  `callbacks.py` and mutating functions in `utils.py` as packages are touched).
+- `queries.py`: non-trivial read-only selectors and downstream `Protocol` port
+  implementations.
+- `events.py` and `handlers.py`: context domain events and subscribers to
+  upstream events and signals.
+- `permissions.py`: declarative permission predicates (`@access.describes` and
+  `permission_factory` checks).
+- `views/` (or `views.py`), `serializers/` (or `serializers.py`), `filters.py`:
+  thin DRF and OpenAPI HTTP adapters that validate input, delegate mutations to
+  `services.py`, and serialize output.
+
+### Where code goes
+
+- **Views, serializers, filters, callbacks** live in the domain that owns the
+  object; there are no root `views.py`, `serializers.py`, `filters.py` or
+  `callbacks.py`. Import them from the defining module. A serializer that
+  only another domain's view uses belongs to that domain, even when it
+  describes an offering or a service provider: the view's domain owns the
+  endpoint, and M13 counts it otherwise.
+- **Permission checks** live with the domain they guard, in its
+  `permissions.py`: `catalog` (offerings, service providers, restricted
+  offerings, the provider-side admin scopes behind
+  `has_offering_admin_permission` and `can_see_secret_options`), `orders`
+  (approving, rejecting and creating orders), `resources` (terminating a
+  resource, its end date, its team), `maintenance` and `site_agent`. Only
+  checks several domains share go into the kernel `permissions`.
+- **Component limits**: the rules an offering sets on its components
+  (precision, bounds, derived limits, increase-only components) are
+  `catalog.limits`; checking a resource's limits against its allocation,
+  quotas and its project's and organization's totals is `resources.limits`.
+- **Orders** are made only through `orders.services`, whatever the caller:
+  `place_order` for a live order (with `draft_order` for a preview of one on
+  an existing resource), `update_pending_order` for an edit while it waits for
+  approval, `record_executed_order` for an order that records a change made
+  elsewhere (an import, a mirror, a migration, a dry run), and `order_preview`
+  for the unsaved order a permission check reads. A caller that settled a
+  check elsewhere names it in `skip` (`OrderCheckSkip`); the unique-option
+  lock and pricing always run. Building an `Order` anywhere else fails the
+  metrics check (M1).
+- **Helpers, tasks and handlers** go into the owning domain's `utils.py`,
+  `tasks.py` and `handlers.py`.
+- **Code that registers on import** (`pre_serializer_fields` receivers,
+  `structure_filters` backends) sits at the bottom of the defining module, and
+  `MarketplaceConfig.ready()` imports that module so every process has it.
+
+### Moving code between modules
+
+- **Cross-domain helpers are imported as modules**
   (`from waldur_mastermind.marketplace.resources import utils as resources_utils`),
-  not as names. That keeps imports cycle-safe (`accounts.utils` and
-  `posix.glauth` use each other). It also keeps
-  `mock.patch("…resources.utils.is_held_by_project_grace")` effective for
-  every caller.
-- **Patch targets** name the module that looks the name up: a moved logger
-  is `waldur_mastermind.marketplace.<domain>.<module>`, and `assertLogs`
+  not as names. That keeps imports cycle-safe where two modules use each other
+  (`accounts.utils` and `posix.glauth`), and keeps
+  `mock.patch("…resources.utils.is_held_by_project_grace")` effective for every
+  caller.
+- **Do not add re-exports**: callers, `apps.py` signal connections and
+  `mock.patch` targets point at the defining module. A patch target names the module that
+  looks the name up; a logger is the defining module's, and `assertLogs`
   follows it.
+- **Celery tasks** are registered as `waldur_mastermind.marketplace.<name>`,
+  whichever domain defines them, because beat schedules in `extension.py` and
+  queued messages refer to a task by that name. Build it with
+  `@shared_task(name=task_name("<name>"))`, or `task_name("tasks.<name>")` for a
+  task registered under the root `tasks` module, never as a literal string:
+  `include_string_imports` would read the string as an import of the app shell.
+- **Signal handlers** keep their `dispatch_uid` when they move; it identifies
+  the connection, not the module.
 
 ## Adding a New Django App or Package
 
 Because `root_module = "forbid"` and `layers` are enabled, any new package under
-`src/` must be added as a `[[modules]]` entry in `tach.toml` under its layer
-section with both `layer = "..."` and its explicit `depends_on` list (downward
-or same-layer dependencies only).
+`src/` must be added as a `[[modules]]` entry in `tach.toml` with its
+`layer = "..."` and its explicit `depends_on` list (dependencies on the same or
+a lower layer only).

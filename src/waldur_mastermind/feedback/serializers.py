@@ -437,6 +437,8 @@ CONTEXT_KEYS = {
     "project_uuid",
     "sentry_event_id",
     "element",
+    # The micro-app a report was sent from, by its name.
+    "micro_app",
 }
 ELEMENT_KEYS = {"selector", "label", "page", "box"}
 CONTEXT_MAX_BYTES = 16 * 1024

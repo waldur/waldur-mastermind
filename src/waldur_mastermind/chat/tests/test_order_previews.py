@@ -197,12 +197,12 @@ class PrepareOrderTest(OrderPreviewBase):
         self.assertNotIn("data", result)
 
     def test_writes_on_the_order_path_are_rolled_back(self):
-        def writes(order, request):
+        def writes(order, actor, **kwargs):
             structure_factories.ProjectFactory(customer=self.project.customer)
 
         projects = self.project.customer.projects.count()
         with mock.patch(
-            "waldur_mastermind.chat.tools.marketplace.prepare_order.validate_order",
+            "waldur_mastermind.marketplace.orders.services.check_order",
             side_effect=writes,
         ):
             data = self.execute(self.fixture.owner)["data"]

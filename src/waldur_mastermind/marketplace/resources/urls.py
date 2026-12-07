@@ -10,11 +10,6 @@ def register_urls(router):
         basename="marketplace-resource",
     )
     router.register(
-        r"marketplace-provider-resources",
-        views.ProviderResourceViewSet,
-        basename="marketplace-provider-resource",
-    )
-    router.register(
         r"marketplace-resource-limit-change-requests",
         views.ResourceLimitChangeRequestViewSet,
         basename="marketplace-resource-limit-change-request",
@@ -27,6 +22,10 @@ def register_urls(router):
 
 
 urlpatterns = [
+    re_path(
+        r"^api/marketplace-related-customers/(?P<customer_uuid>[a-f0-9]+)/$",
+        views.RelatedCustomersViewSet.as_view(),
+    ),
     re_path(
         r"^api/marketplace-global-categories/$",
         views.GlobalCategoriesViewSet.as_view(),

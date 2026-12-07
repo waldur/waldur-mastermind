@@ -8,7 +8,9 @@ as they stand when asked for, so none can fall behind them.
   that were rejected before the cause was recorded;
 - timed out: assignments left unanswered until they expired, and reviews
   rejected at their deadline;
-- average score: the mean overall score of the submitted reviews;
+- average score: the mean overall score of the submitted reviews, in points
+  while they are all on one scale, and as a percentage of each review's call
+  scale whatever the scales;
 - average review time and last review: from a submitted review's creation to
   its submission -- its last change, for reviews submitted before the
   submission time was recorded.
@@ -35,7 +37,7 @@ from django.db.models import (
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from waldur_mastermind.proposal import enums, models
+from waldur_mastermind.proposal import enums, models, review_scale
 
 Causes = enums.ReviewRejectionCauses
 ItemStatuses = enums.AssignmentItemStatuses
@@ -80,6 +82,7 @@ def annotate(queryset, user_ref="user_id"):
     """
     reviews = models.Review.objects.all()
     submitted = reviews.filter(state=States.SUBMITTED)
+    scored = submitted.filter(summary_score__isnull=False)
     rejected = reviews.filter(state=States.REJECTED)
     items = models.AssignmentItem.objects.all()
 
@@ -102,11 +105,21 @@ def annotate(queryset, user_ref="user_id"):
         )
         + _count(items.filter(status=ItemStatuses.EXPIRED), _ASSIGNEE, user_ref),
         stats_score=_per_user(
-            submitted.filter(summary_score__gt=0),
+            scored, _REVIEWER, user_ref, Avg("summary_score"), FloatField()
+        ),
+        stats_score_percent=_per_user(
+            scored,
             _REVIEWER,
             user_ref,
-            Avg("summary_score"),
+            Avg(review_scale.percent_expression()),
             FloatField(),
+        ),
+        stats_scales=_per_user(
+            scored,
+            _REVIEWER,
+            user_ref,
+            Count(review_scale.key_expression(), distinct=True),
+            IntegerField(),
         ),
         stats_review_time=_per_user(
             submitted,
@@ -138,7 +151,16 @@ def _figures(row) -> dict:
             if review_time is not None
             else None
         ),
-        "average_score_given": round(score, 2) if score is not None else None,
+        # In points only while every score is on one scale: points of
+        # different scales do not add up.
+        "average_score_given": (
+            round(score, 2) if score is not None and row.stats_scales == 1 else None
+        ),
+        "average_score_given_percent": (
+            round(row.stats_score_percent, 1)
+            if row.stats_score_percent is not None
+            else None
+        ),
         "last_review_date": (
             timezone.localdate(last_review) if last_review is not None else None
         ),

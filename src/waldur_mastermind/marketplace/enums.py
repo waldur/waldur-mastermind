@@ -869,3 +869,9 @@ INSTANCE_METRIC_KEYS = (
     "vm.disk.operations",
 )
 VOLUME_METRIC_KEYS = ("volume.io", "volume.operations")
+
+# Resource.slug is a SlugField (max_length 50). When slug generation is customized
+# on the offering (via a slug template or a custom length), the slug is bounded by
+# this value to leave room for a uniqueness suffix appended on collisions. The
+# offering's plugin options are validated against it too.
+RESOURCE_SLUG_MAX_LENGTH = 40

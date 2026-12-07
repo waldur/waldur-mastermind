@@ -350,7 +350,7 @@ Failed operations automatically transition accounts to ERRED state, which can be
 
 Service accounts can be exported for GLAuth synchronization through the offering endpoint:
 
-`GET /api/marketplace-offerings/{uuid}/glauth_users_config/`
+`GET /api/marketplace-provider-offerings/{uuid}/glauth_users_config/`
 
 This generates configuration records for:
 

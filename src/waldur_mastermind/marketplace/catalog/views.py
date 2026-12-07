@@ -5,8 +5,8 @@ import logging
 
 import reversion
 from dateutil.relativedelta import relativedelta
+from django import forms
 from django.contrib.contenttypes.models import ContentType
-from django.contrib.contenttypes.prefetch import GenericPrefetch
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.base import ContentFile
 from django.db import transaction
@@ -17,7 +17,6 @@ from django.db.models import (
     Q,
 )
 from django.db.models.aggregates import Sum
-from django.db.models.fields import IntegerField
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
@@ -47,7 +46,6 @@ from rest_framework import viewsets as rf_viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.filters import OrderingFilter
-from rest_framework.generics import ListAPIView
 from rest_framework.permissions import SAFE_METHODS
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -55,7 +53,6 @@ from rest_framework.serializers import Serializer
 
 from waldur_core.configuration import config
 from waldur_core.core import access, yaml_utils
-from waldur_core.core import models as core_models
 from waldur_core.core import permissions as core_permissions
 from waldur_core.core import utils as core_utils
 from waldur_core.core import validators as core_validators
@@ -63,10 +60,8 @@ from waldur_core.core import views as core_views
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.facets import FacetsMixin
 from waldur_core.core.mixins import EagerLoadMixin
-from waldur_core.core.models import User
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.core.utils import (
-    is_uuid_like,
     month_start,
 )
 from waldur_core.logging import event_logger
@@ -74,16 +69,12 @@ from waldur_core.logging.enums import EventType
 from waldur_core.media import utils as media_utils
 from waldur_core.permissions import models as permission_models
 from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.filters import UserPermissionFilter
 from waldur_core.permissions.fixtures import (
     CustomerRole,
 )
-from waldur_core.permissions.models import UserRole
 from waldur_core.permissions.utils import (
     check_pat_support_scope,
-    get_user_ids,
     has_permission,
-    has_permission_on_any_source,
     permission_factory,
 )
 from waldur_core.permissions.views import UserRoleMixin
@@ -94,38 +85,38 @@ from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure import utils as structure_utils
 from waldur_core.structure.executors import ServiceSettingsPullExecutor
 from waldur_core.structure.managers import (
-    filter_queryset_for_user,
     get_connected_customers,
-    get_connected_projects,
     get_organization_groups,
 )
 from waldur_core.structure.registry import SupportedServices
-from waldur_core.structure.utils_data_access import bulk_log_user_data_access
 from waldur_mastermind.common.serializers import K8S_CLUSTER_CONFIG_FIELD_TYPE
 from waldur_mastermind.marketplace import (
     billing_mode,
     dependents,
     hooks,
-    permissions,
     plugins,
-    utils,
 )
-from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import (
     agent_configuration as agent_configuration_policy,
+)
+from waldur_mastermind.marketplace.catalog import (
+    detail_loaders,
+    offering_resources,
+    spending_periods,
 )
 from waldur_mastermind.marketplace.catalog import filters as catalog_filters
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
-from waldur_mastermind.marketplace.catalog import spending_periods
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.handlers import get_plan_scopes
 from waldur_mastermind.marketplace.catalog.options import (
     derived_limits,
     display_limits,
     k8s_sites,
+    option_order,
+    resource_references,
 )
 from waldur_mastermind.marketplace.catalog.utils import (
     validate_attributes,
@@ -138,8 +129,6 @@ from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     LimitPeriods,
     OfferingStates,
-    OfferingUserStates,
-    ResourceStates,
     normalize_offering_type,
 )
 from waldur_mastermind.marketplace.import_fields import (
@@ -155,9 +144,7 @@ from waldur_mastermind.marketplace.managers import (
     OfferingQuerySet,
     filter_offering_permissions,
     get_connected_offerings,
-    get_connected_offerings_by_permission,
 )
-from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.shared.permissions import (
     any_permission,  # noqa: F401
 )
@@ -169,66 +156,9 @@ from waldur_mastermind.marketplace.shared.public_access import (  # noqa: F401
 logger = logging.getLogger(__name__)
 
 
-# Permission scopes accepting an offering-level role.
-#
-# has_permission_on_any_source walks only the paths listed here, so omitting
-# "offering" means a role granted on the offering itself (OFFERING.MANAGER) is
-# never consulted and the caller has to hold a customer-wide role instead. Both
-# scopes are listed wherever an offering-level grant should be sufficient.
-#
-# The provider's actions on one resource that use it opt in to binding_on_path:
-# each changes the resource and what belongs to it alone, so a token bound to the
-# offering or its provider may use a role on the offering's organization.
-OFFERING_SCOPED_SOURCES = ["offering", "offering.customer"]
-
-
-# A service provider manager holds their role on the ServiceProvider itself,
-# while organization owners hold theirs on its customer; accept either.
-SERVICE_PROVIDER_SOURCES = ["*", "customer"]
-
-
-def on_url_service_provider(permission, sources=SERVICE_PROVIDER_SOURCES) -> dict:
-    """``permission`` on the service provider named in the URL, as the views
-    nested under it check it: on any of ``sources`` of the provider, ``"*"``
-    being the provider itself."""
-    return access.permission(
-        permission,
-        [
-            "service_provider" if source == "*" else f"service_provider.{source}"
-            for source in sources
-        ],
-    )
-
-
 # The same two holders, reached from an offering: the provider's organization
 # and the ServiceProvider record behind it.
 OFFERING_PROVIDER_SOURCES = ["customer", "customer.serviceprovider"]
-
-
-# Who may report usage for an offering's resources: an offering manager on the
-# offering, an owner on its organization, a service provider manager on the
-# ServiceProvider record.
-USAGE_REPORTER_SOURCES = ["*", *OFFERING_PROVIDER_SOURCES]
-
-
-# The same, reached from a component usage.
-USER_USAGE_REPORTER_SOURCES = [
-    "resource.offering",
-    *(f"resource.offering.{source}" for source in OFFERING_PROVIDER_SOURCES),
-]
-
-
-# Provider side of an order; defined with the checks that read it too.
-ORDER_PROVIDER_SOURCES = permissions.ORDER_PROVIDER_SOURCES
-
-
-# Where an offering's provider-side settings may be administered from
-# (OFFERING_ADMIN_SOURCES, which can_see_secret_options reads), reached from
-# one of its resources.
-RESOURCE_OFFERING_ADMIN_SOURCES = [
-    "offering" if source == "*" else f"offering.{source}"
-    for source in catalog_utils.OFFERING_ADMIN_SOURCES
-]
 
 
 def readable_by_support(permission_function):
@@ -264,28 +194,6 @@ class BaseMarketplaceView(core_views.ActionsViewSet):
     update_permissions = partial_update_permissions = destroy_permissions = [
         structure_permissions.is_owner
     ]
-
-
-class ConnectedOfferingDetailsMixin:
-    """Mixin to provide offering details action for connected resources."""
-
-    @extend_schema(
-        summary="Get offering details",
-        description="Returns details of the offering connected to the requested object.",
-        responses=catalog_serializers.PublicOfferingDetailsSerializer,
-        filters=False,
-    )
-    @action(detail=True, methods=["get"])
-    def offering(self, request, *args, **kwargs):
-        requested_object = self.get_object()
-        if hasattr(requested_object, "offering"):
-            offering = requested_object.offering
-            serializer = catalog_serializers.PublicOfferingDetailsSerializer(
-                instance=offering, context=self.get_serializer_context()
-            )
-            return Response(serializer.data, status=status.HTTP_200_OK)
-        else:
-            return Response(status.HTTP_204_NO_CONTENT)
 
 
 @access.describes(
@@ -423,7 +331,7 @@ class BaseServiceProviderViewSet(
         readable_by_support(
             permission_factory(
                 PermissionEnum.GET_SERVICE_PROVIDER_REVENUE,
-                SERVICE_PROVIDER_SOURCES,
+                catalog_permissions.SERVICE_PROVIDER_SOURCES,
             )
         )
     ]
@@ -453,334 +361,6 @@ SERVICE_PROVIDER_UUID = OpenApiParameter(
     type=OpenApiTypes.UUID,
     location=OpenApiParameter.PATH,
 )
-
-
-class ServiceProviderConsumersMixin:
-    """A list of a service provider's consumers, nested under the provider.
-
-    The provider is looked up and its permission checked once per request.
-    A scoped PAT's binding is matched against the provider as well
-    (``get_pat_binding_parent``), not against each listed object: the
-    consumers belong to other organizations, which no binding of the
-    provider's reaches.
-    """
-
-    service_provider_permission: PermissionEnum
-
-    def has_service_provider_permission(self, service_provider):
-        return has_permission_on_any_source(
-            self.request,
-            self.service_provider_permission,
-            service_provider,
-            SERVICE_PROVIDER_SOURCES,
-        )
-
-    def get_service_provider(self):
-        if not hasattr(self, "_service_provider"):
-            service_provider = get_object_or_404(
-                catalog_models.ServiceProvider,
-                uuid=self.kwargs["service_provider_uuid"],
-            )
-            if not self.has_service_provider_permission(service_provider):
-                raise PermissionDenied()
-            self._service_provider = service_provider
-        return self._service_provider
-
-    def get_pat_binding_parent(self):
-        return self.get_service_provider()
-
-    def get_serializer_context(self):
-        return {
-            **super().get_serializer_context(),
-            "service_provider": self.get_service_provider(),
-        }
-
-
-@extend_schema_view(
-    list=extend_schema(
-        summary="List customers of a service provider",
-        description="Returns a paginated list of customers who have consumed resources from the specified service provider.",
-        parameters=[SERVICE_PROVIDER_UUID],
-    )
-)
-class ServiceProviderCustomersViewSet(
-    ServiceProviderConsumersMixin, mixins.ListModelMixin, rf_viewsets.GenericViewSet
-):
-    serializer_class = catalog_serializers.MarketplaceProviderCustomerSerializer
-    filter_backends = (DjangoFilterBackend,)
-    filterset_class = structure_filters.CustomerFilter
-    queryset = structure_models.Customer.objects.all()
-    service_provider_permission = PermissionEnum.LIST_SERVICE_PROVIDER_CUSTOMERS
-    access_declarations = {
-        "list": [on_url_service_provider(service_provider_permission)]
-    }
-
-    def get_queryset(self):
-        customer_ids = catalog_utils.get_service_provider_customer_ids(
-            self.get_service_provider()
-        )
-        return self.queryset.filter(id__in=customer_ids)
-
-
-@extend_schema_view(
-    list=extend_schema(
-        summary="List customer projects of a service provider",
-        description="Returns a paginated list of projects belonging to a specific customer that have consumed resources from the specified service provider.",
-        parameters=[
-            SERVICE_PROVIDER_UUID,
-            OpenApiParameter(
-                name="project_customer_uuid",
-                type=OpenApiTypes.UUID,
-                location=OpenApiParameter.QUERY,
-                required=True,
-                description="UUID of the customer to filter projects by.",
-                extensions={"x-waldur-operation-id": "customers_retrieve"},
-            ),
-        ],
-    )
-)
-class ServiceProviderCustomerProjectsViewSet(
-    ServiceProviderConsumersMixin, mixins.ListModelMixin, rf_viewsets.GenericViewSet
-):
-    serializer_class = catalog_serializers.MarketplaceProviderCustomerProjectSerializer
-    filter_backends = (DjangoFilterBackend,)
-    filterset_class = structure_filters.ProjectFilter
-    queryset = structure_models.Project.available_objects.all()
-    service_provider_permission = PermissionEnum.LIST_SERVICE_PROVIDER_CUSTOMER_PROJECTS
-    access_declarations = {
-        "list": [on_url_service_provider(service_provider_permission)]
-    }
-
-    def get_queryset(self):
-        service_provider = self.get_service_provider()
-        customer_uuid = self.request.query_params.get("project_customer_uuid")
-        if not customer_uuid or not is_uuid_like(customer_uuid):
-            return self.queryset.none()
-        project_ids = (
-            catalog_utils.get_service_provider_resources(service_provider)
-            .filter(project__customer__uuid=customer_uuid)
-            .values_list("project_id", flat=True)
-        )
-        return self.queryset.filter(id__in=project_ids)
-
-
-@extend_schema_view(
-    list=extend_schema(
-        summary="List projects of a service provider",
-        description="Returns a paginated list of all projects that have consumed resources from the specified service provider.",
-        parameters=[SERVICE_PROVIDER_UUID],
-    )
-)
-class ServiceProviderProjectsViewSet(
-    ServiceProviderConsumersMixin, mixins.ListModelMixin, rf_viewsets.GenericViewSet
-):
-    serializer_class = structure_serializers.ProjectSerializer
-    filter_backends = (DjangoFilterBackend,)
-    filterset_class = structure_filters.ProjectFilter
-    queryset = structure_models.Project.available_objects.all()
-    service_provider_permission = PermissionEnum.LIST_SERVICE_PROVIDER_PROJECTS
-    access_declarations = {
-        "list": [on_url_service_provider(service_provider_permission)]
-    }
-
-    def get_queryset(self):
-        project_ids = catalog_utils.get_service_provider_project_ids(
-            self.get_service_provider()
-        )
-        return self.queryset.filter(id__in=project_ids)
-
-
-@extend_schema_view(
-    list=extend_schema(
-        summary="List project permissions of a service provider",
-        description="Returns a paginated list of project permissions for all projects that have consumed resources from the specified service provider.",
-        parameters=[SERVICE_PROVIDER_UUID],
-    )
-)
-class ServiceProviderProjectPermissionsViewSet(
-    mixins.ListModelMixin, rf_viewsets.GenericViewSet
-):
-    serializer_class = structure_serializers.ProjectPermissionLogSerializer
-    queryset = UserRole.objects.all().select_related("user", "role", "created_by")
-    filter_backends = (DjangoFilterBackend,)
-    filterset_class = UserPermissionFilter
-    # What get_service_provider checks. Change the two together.
-    access_declarations = {
-        "list": [
-            on_url_service_provider(
-                PermissionEnum.LIST_SERVICE_PROVIDER_PROJECT_PERMISSIONS, ["customer"]
-            )
-        ]
-    }
-
-    def get_service_provider(self):
-        service_provider = get_object_or_404(
-            catalog_models.ServiceProvider, uuid=self.kwargs["service_provider_uuid"]
-        )
-        if not has_permission(
-            self.request,
-            PermissionEnum.LIST_SERVICE_PROVIDER_PROJECT_PERMISSIONS,
-            service_provider.customer,
-        ):
-            raise PermissionDenied()
-        return service_provider
-
-    def get_queryset(self):
-        project_ids = catalog_utils.get_service_provider_project_ids(
-            self.get_service_provider()
-        )
-        content_type = ContentType.objects.get_for_model(structure_models.Project)
-        return self.queryset.filter(
-            content_type=content_type,
-            object_id__in=project_ids,
-            is_active=True,
-            user__is_active=True,
-        ).prefetch_related(
-            GenericPrefetch(
-                "scope",
-                [structure_models.Project.available_objects.select_related("customer")],
-            ),
-        )
-
-
-@extend_schema_view(
-    list=extend_schema(
-        summary="List SSH keys of a service provider",
-        description="Returns a paginated list of SSH public keys for all users who have consumed resources from the specified service provider.",
-        parameters=[SERVICE_PROVIDER_UUID],
-    )
-)
-class ServiceProviderKeysViewSet(mixins.ListModelMixin, rf_viewsets.GenericViewSet):
-    serializer_class = structure_serializers.SshKeySerializer
-    queryset = core_models.SshPublicKey.objects.all()
-    filter_backends = (DjangoFilterBackend,)
-    filterset_class = structure_filters.SshKeyFilter
-    # What get_service_provider checks. Change the two together.
-    access_declarations = {
-        "list": [
-            access.any_of(
-                on_url_service_provider(
-                    PermissionEnum.LIST_SERVICE_PROVIDER_KEYS, ["customer"]
-                ),
-                access.custom(
-                    f"{PermissionEnum.LIST_SERVICE_PROVIDER_KEYS.value} on one "
-                    "of the provider's offerings, for the keys of that "
-                    "offering's users only."
-                ),
-            )
-        ]
-    }
-
-    def get_service_provider(self):
-        """The provider, and the offerings whose users' keys the caller may
-        list: None for every offering of the provider."""
-        service_provider = get_object_or_404(
-            catalog_models.ServiceProvider, uuid=self.kwargs["service_provider_uuid"]
-        )
-        permission = PermissionEnum.LIST_SERVICE_PROVIDER_KEYS
-        if has_permission(self.request, permission, service_provider.customer):
-            return service_provider, None
-        # An offering manager runs the offering's site agent, which looks up
-        # the keys of the offering's users.
-        # A token bound to one offering reaches that offering's users only,
-        # whether the role is on the offering or on its organization.
-        offerings = catalog_models.Offering.objects.filter(
-            customer=service_provider.customer
-        )
-        if not has_permission(self.request.user, permission, service_provider.customer):
-            offerings = offerings.filter(
-                id__in=get_connected_offerings_by_permission(
-                    self.request.user, permission
-                )
-            )
-        offering_ids = [
-            offering.id
-            for offering in offerings
-            if has_permission_on_any_source(
-                self.request,
-                permission,
-                offering,
-                ["*", "customer"],
-                binding_on_path=True,
-            )
-        ]
-        if not offering_ids:
-            raise PermissionDenied()
-        return service_provider, offering_ids
-
-    def get_queryset(self):
-        service_provider, offering_ids = self.get_service_provider()
-        user_ids = catalog_utils.get_service_provider_user_ids(
-            self.request.user, service_provider, offering_ids=offering_ids
-        )
-        return self.queryset.filter(user_id__in=user_ids).select_related("user")
-
-
-@extend_schema_view(
-    list=extend_schema(
-        summary="List users of a service provider",
-        description="Returns a paginated list of all users who have consumed resources from the specified service provider.",
-        parameters=[SERVICE_PROVIDER_UUID],
-    )
-)
-class ServiceProviderUsersViewSet(mixins.ListModelMixin, rf_viewsets.GenericViewSet):
-    serializer_class = catalog_serializers.MarketplaceServiceProviderUserSerializer
-    queryset = core_models.User.objects.all()
-    filter_backends = (DjangoFilterBackend,)
-    filterset_class = structure_filters.UserFilter
-    # What get_service_provider checks. Change the two together.
-    access_declarations = {
-        "list": [on_url_service_provider(PermissionEnum.LIST_SERVICE_PROVIDER_USERS)]
-    }
-
-    def get_service_provider(self):
-        service_provider = get_object_or_404(
-            catalog_models.ServiceProvider, uuid=self.kwargs["service_provider_uuid"]
-        )
-        if not has_permission_on_any_source(
-            self.request,
-            PermissionEnum.LIST_SERVICE_PROVIDER_USERS,
-            service_provider,
-            SERVICE_PROVIDER_SOURCES,
-        ):
-            raise PermissionDenied()
-        return service_provider
-
-    def get_queryset(self):
-        service_provider = self.get_service_provider()
-        user_ids = catalog_utils.get_service_provider_user_ids(
-            self.request.user, service_provider
-        )
-        queryset = self.queryset.filter(id__in=user_ids)
-        if config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
-            # Only users with active consent for ToS-required offerings or use offerings that don't require ToS
-            queryset = queryset.filter(
-                Q(
-                    offering_consents__offering__customer=service_provider.customer,
-                    offering_consents__offering__plugin_options__service_provider_can_create_offering_user=True,
-                    offering_consents__offering__terms_of_service_configs__is_active=True,
-                    offering_consents__revocation_date__isnull=True,
-                )
-                # Users who have resource access to resource from offering that doesn't require ToS
-                | Q(
-                    id__in=accounts_models.OfferingUser.objects.filter(
-                        offering__customer=service_provider.customer,
-                        offering__plugin_options__service_provider_can_create_offering_user=True,
-                        offering__terms_of_service_configs__isnull=True,
-                    ).values_list("user_id", flat=True)
-                )
-            )
-        return queryset.distinct()
-
-    def get_serializer_context(self):
-        context = super().get_serializer_context()
-        # During schema generation, don't query the database
-        if getattr(self, "swagger_fake_view", False):
-            return context
-        return {
-            **context,
-            "service_provider": self.get_service_provider(),
-        }
 
 
 @extend_schema_view(
@@ -852,81 +432,6 @@ class ServiceProviderOfferingsViewSet(
             instance=types, child=drf_serializers.CharField()
         )
         return Response(serializer.data)
-
-
-@extend_schema_view(
-    list=extend_schema(
-        summary="List customers of a specific user within a service provider's scope",
-        description="""Returns a paginated list of customers that a specified user has access to within the scope of a service provider.
-
-        This includes:
-        - Customers where the user has direct permissions.
-        - Customers with projects where the user has project roles.
-        - Customers related to the service provider's resources that the user can access.
-        """,
-        parameters=[
-            SERVICE_PROVIDER_UUID,
-            OpenApiParameter(
-                name="user_uuid",
-                type=OpenApiTypes.UUID,
-                location=OpenApiParameter.QUERY,
-                required=True,
-                description="UUID of the user to get related customers for.",
-                extensions={"x-waldur-operation-id": "users_retrieve"},
-            ),
-        ],
-    )
-)
-class ServiceProviderUserCustomersViewSet(
-    ServiceProviderConsumersMixin, mixins.ListModelMixin, rf_viewsets.GenericViewSet
-):
-    serializer_class = catalog_serializers.MarketplaceProviderCustomerSerializer
-    queryset = structure_models.Customer.objects.all()
-    filter_backends = (DjangoFilterBackend,)
-    filterset_class = structure_filters.CustomerFilter
-    service_provider_permission = PermissionEnum.LIST_SERVICE_PROVIDER_USER_CUSTOMERS
-    # Checked on the provider's organization alone, as
-    # has_service_provider_permission below does.
-    access_declarations = {
-        "list": [on_url_service_provider(service_provider_permission, ["customer"])]
-    }
-
-    # Checked on the provider's organization only, so a PAT is matched there too.
-    def has_service_provider_permission(self, service_provider):
-        return has_permission(
-            self.request, self.service_provider_permission, service_provider.customer
-        )
-
-    def get_pat_binding_parent(self):
-        return self.get_service_provider().customer
-
-    def get_queryset(self):
-        service_provider = self.get_service_provider()
-
-        user_uuid = self.request.query_params.get("user_uuid")
-        if not user_uuid or not is_uuid_like(user_uuid):
-            return self.queryset.none()
-
-        try:
-            user = User.objects.get(uuid=user_uuid)
-        except User.DoesNotExist:
-            return self.queryset.none()
-
-        resources = catalog_utils.get_service_provider_resources(service_provider)
-        resource_projects = resources.values_list("project_id", flat=True)
-        connected_projects = get_connected_projects(user)
-
-        resource_customers = resources.values_list("project__customer_id", flat=True)
-        connected_customers = get_connected_customers(user)
-
-        valid_projects = resource_projects.intersection(connected_projects)
-        valid_customers = resource_customers.intersection(connected_customers)
-
-        project_customers = structure_models.Project.objects.filter(
-            id__in=valid_projects
-        ).values_list("customer_id", flat=True)
-
-        return self.queryset.filter(id__in=project_customers.union(valid_customers))
 
 
 @extend_schema_view(
@@ -1185,19 +690,6 @@ def validate_offering_has_plans(offering):
         )
 
 
-def validate_offering_username_generation_policy(offering):
-    service_provider_policy = utils.UsernameGenerationPolicy.SERVICE_PROVIDER.value
-    if (
-        offering.resolve_account_setting("username_generation_policy")
-        == service_provider_policy
-    ):
-        raise rf_exceptions.ValidationError(
-            _(
-                f"Invalid generation policy service_provider_policy {service_provider_policy}"
-            )
-        )
-
-
 def _import_error(path, message):
     return rf_exceptions.ValidationError({path: [message]})
 
@@ -1319,18 +811,6 @@ def _import_lookup(model, data, key, path):
     return _import_value(model._meta.get_field(key), value, f"{path}.{key}")
 
 
-class _DryRunRollback(Exception):
-    """Raised inside a dry run's transaction to roll back what it created."""
-
-
-# Who may call a ProviderOfferingViewSet read action guarded only by its
-# lookup: OfferingCustomersFilterBackend narrows it. Change the two together.
-OFFERING_SEEN_ACCESS = access.custom(
-    "Anyone the provider offering list shows the offering to, with no further "
-    "check. It shows: " + OfferingQuerySet.USER_VISIBILITY
-)
-
-
 @extend_schema_view(
     list=extend_schema(
         summary="List provider offerings",
@@ -1409,6 +889,18 @@ class BaseProviderOfferingViewSet(
         ],
     }
 
+    def filter_queryset(self, queryset):
+        # After the list's own filters (customer, project, state, ...): an
+        # aggregate stands for its cloud's child offerings only when the caller
+        # gets that aggregate in this same list.
+        return catalog_utils.list_child_offerings(
+            self, super().filter_queryset(queryset)
+        )
+
+    def filter_facet_rows(self, queryset):
+        # Facets count the offerings the list shows (facets run as "list").
+        return catalog_utils.list_child_offerings(self, queryset)
+
     def _check_extra_field_needed(self, field_name):
         # The annotations below are expensive subqueries, so they are added only
         # when the client actually consumes the field: either it sorts by it or
@@ -1428,25 +920,7 @@ class BaseProviderOfferingViewSet(
 
         # add total_customers
         if self._check_extra_field_needed("total_customers"):
-            resources = (
-                resources_models.Resource.objects.filter(
-                    offering=OuterRef("pk"),
-                    state__in=(
-                        ResourceStates.OK,
-                        ResourceStates.UPDATING,
-                        ResourceStates.TERMINATING,
-                    ),
-                )
-                .order_by()
-                .values("offering")
-            )
-            total_customers = resources.annotate(
-                total=Count(
-                    "project__customer_id",
-                    distinct=True,
-                    output_field=IntegerField(),
-                )
-            ).values("total")
+            total_customers = offering_resources.get().consumer_count(OuterRef("pk"))
             queryset = queryset.annotate(total_customers=Coalesce(total_customers, 0))
 
         # add total_cost / total_cost_estimated
@@ -1459,14 +933,10 @@ class BaseProviderOfferingViewSet(
                 queryset, include_total_cost, include_total_cost_estimated
             )
 
-        # Prefetch nested SLURM relations to avoid N+1 when the offering detail
-        # payload includes partitions/qos_profiles — each partition nests a
-        # qos_options -> SlurmOfferingQoS chain and each QoS FKs the offering.
+        # Other domains' data on the offering details (SLURM partitions and
+        # QoS profiles, ...) is prefetched by the domains themselves.
         if self.detail:
-            queryset = queryset.prefetch_related(
-                "qos_profiles",
-                "partitions__qos_options__qos",
-            )
+            queryset = detail_loaders.apply(queryset)
             queryset = catalog_utils.annotate_scope_resource(queryset)
 
         # account_settings falls back to the offering's service provider.
@@ -1487,24 +957,6 @@ class BaseProviderOfferingViewSet(
         dependents.guard(
             dependents.Changes.OFFERING_DELETED, offering, self.request.user
         )
-
-        if offering.plugin_options.get(
-            "restrict_deletion_with_active_resources", False
-        ):
-            active_resources_count = (
-                resources_models.Resource.objects.filter(offering=offering)
-                .exclude(state=ResourceStates.TERMINATED)
-                .count()
-            )
-            if active_resources_count > 0:
-                return Response(
-                    {
-                        "detail": _(
-                            "Offering cannot be deleted since it has active resources and deletion restriction is enabled."
-                        )
-                    },
-                    status=status.HTTP_409_CONFLICT,
-                )
 
         serializer = catalog_serializers.ProviderOfferingSerializer(
             offering, many=False, context=self.get_serializer_context()
@@ -1871,11 +1323,7 @@ class BaseProviderOfferingViewSet(
                 "change",
                 {
                     "type": "string",
-                    "enum": [
-                        value
-                        for key, value in vars(dependents.Changes).items()
-                        if key.isupper()
-                    ],
+                    "enum": list(dependents.PREVIEWED),
                 },
                 location=OpenApiParameter.QUERY,
                 required=True,
@@ -1907,10 +1355,7 @@ class BaseProviderOfferingViewSet(
     def dependents(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
         change = request.query_params.get("change")
-        known = {
-            value for key, value in vars(dependents.Changes).items() if key.isupper()
-        }
-        if change not in known:
+        if change not in dependents.PREVIEWED:
             raise rf_exceptions.ValidationError({"change": _("Unknown change.")})
         obj = offering
         if change in (
@@ -2382,34 +1827,6 @@ class BaseProviderOfferingViewSet(
     update_image_permissions = media_permissions
     delete_image_permissions = media_permissions
 
-    @extend_schema(
-        summary="Get customers for an offering",
-        description="Returns a paginated list of customers who have resources for this offering.",
-        responses=catalog_serializers.ProviderOfferingCustomerSerializer(many=True),
-    )
-    @action(detail=True)
-    def customers(self, request, uuid):
-        offering: catalog_models.Offering = self.get_object()
-        active_customers = catalog_utils.get_active_customers(request, self)
-        customer_queryset = catalog_utils.get_offering_customers(
-            offering, active_customers
-        )
-        serializer_class = catalog_serializers.ProviderOfferingCustomerSerializer
-        serializer = serializer_class(
-            instance=customer_queryset, many=True, context=self.get_serializer_context()
-        )
-        page = self.paginate_queryset(serializer.data)
-        return self.get_paginated_response(page)
-
-    customers_permissions = [
-        readable_by_support(
-            permission_factory(
-                PermissionEnum.LIST_SERVICE_PROVIDER_CUSTOMERS,
-                OFFERING_PROVIDER_SOURCES,
-            )
-        )
-    ]
-
     def get_stats(self, get_queryset, serializer, serializer_context=None):
         offering: catalog_models.Offering = self.get_object()
         active_customers = catalog_utils.get_active_customers(self.request, self)
@@ -2526,108 +1943,13 @@ class BaseProviderOfferingViewSet(
             serializer_context,
         )
 
-    @extend_schema(
-        summary="Get offering statistics",
-        description="Returns basic statistics for an offering, such as the number of active resources and customers.",
-        responses={
-            200: {
-                "type": "object",
-                "properties": {
-                    "resources_count": {"type": "integer"},
-                    "customers_count": {"type": "integer"},
-                },
-            }
-        },
-    )
-    @action(detail=True)
-    def stats(self, *args, **kwargs):
-        offering: catalog_models.Offering = self.get_object()
-        resources_count = (
-            resources_models.Resource.objects.filter(offering=offering)
-            .exclude(state=ResourceStates.TERMINATED)
-            .count()
-        )
-        customers_count = (
-            resources_models.Resource.objects.filter(offering=offering)
-            .exclude(state=ResourceStates.TERMINATED)
-            .values("project__customer")
-            .distinct()
-            .count()
-        )
-        return Response(
-            {
-                "resources_count": resources_count,
-                "customers_count": customers_count,
-            },
-            status=status.HTTP_200_OK,
-        )
-
-    stats_permissions = [
-        readable_by_support(
-            permission_factory(
-                PermissionEnum.GET_SERVICE_PROVIDER_STATISTICS,
-                OFFERING_PROVIDER_SOURCES,
-            )
-        )
-    ]
-
-    @extend_schema(
-        summary="Get offering resource and user state counters",
-        description=(
-            "Returns resource and offering-user counts grouped by state for the "
-            "given offering. Requires SERVICE_PROVIDER.GET_STATISTICS on the "
-            "offering's customer or its service provider, or ORDER.LIST on the "
-            "offering, its customer, or that customer's service provider."
-        ),
-        responses=catalog_serializers.OfferingStateCountersSerializer,
-    )
-    @action(detail=True)
-    def state_counters(self, request, uuid=None):
-        offering: catalog_models.Offering = self.get_object()
-
-        resource_counts = (
-            resources_models.Resource.objects.filter(offering=offering)
-            .values("state")
-            .annotate(count=Count("id"))
-            .order_by("state")
-        )
-
-        user_counts = (
-            accounts_models.OfferingUser.objects.filter(offering=offering)
-            .values("state")
-            .annotate(count=Count("id"))
-            .order_by("state")
-        )
-
-        resource_state_map = dict(ResourceStates.CHOICES)
-        user_state_map = dict(OfferingUserStates.CHOICES)
-
-        data = {
-            "resources": [
-                {
-                    "state": resource_state_map.get(item["state"], str(item["state"])),
-                    "count": item["count"],
-                }
-                for item in resource_counts
-            ],
-            "users": [
-                {
-                    "state": user_state_map.get(item["state"], str(item["state"])),
-                    "count": item["count"],
-                }
-                for item in user_counts
-            ],
-        }
-        serializer = catalog_serializers.OfferingStateCountersSerializer(instance=data)
-        return Response(serializer.data, status=status.HTTP_200_OK)
-
     # Provider statistics, as for `stats`, or the right to list this
     # offering's orders: held on the offering (OFFERING.MANAGER and custom
     # offering roles), its customer, or that customer's service provider.
     # Either one is enough, so offering managers get in and no role or token
     # that could read these before loses them. Staff pass through the
     # permission checks themselves.
-    component_stats_permissions = state_counters_permissions = [
+    component_stats_permissions = [
         readable_by_support(
             any_permission(
                 permission_factory(
@@ -2829,6 +2151,8 @@ class BaseProviderOfferingViewSet(
             self.get_queryset()
             .filter_by_ordering_availability_for_user(request.user)
             .filter(shared=True, state=OfferingStates.ACTIVE)
+            # Catalog entries for a cloud's tenants, not offerings of their own.
+            .exclude_aggregates()
         )
         customer_ids = self.paginate_queryset(
             qs.order_by("customer__name")
@@ -2906,13 +2230,8 @@ class BaseProviderOfferingViewSet(
                             # Save the component with new type first
                             serializer.save()
 
-                            # Migrate connected objects
-                            self._migrate_component_connected_objects(
-                                offering=offering,
-                                old_component_type=original_type,
-                                new_component_type=new_type,
-                                logger=logger,
-                            )
+                            # Carry the rename into what names the type:
+                            # resource limits, spending limits, invoice items.
                             dependents.component_renamed(
                                 offering, original_type, new_type
                             )
@@ -2944,52 +2263,6 @@ class BaseProviderOfferingViewSet(
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-    def _migrate_component_connected_objects(
-        self, offering, old_component_type, new_component_type, logger
-    ):
-        """
-        Migrate connected objects when component type changes.
-        Updates Resource limits and spending limits, and InvoiceItem details.
-        """
-        # 1. Update Resource limits for resources of this offering
-        resources_updated = 0
-        for resource in resources_models.Resource.objects.filter(offering=offering):
-            if old_component_type in resource.limits:
-                old_value = resource.limits[old_component_type]
-                resource.limits[new_component_type] = resource.limits.pop(
-                    old_component_type
-                )
-                resource.save(update_fields=["limits"])
-                resources_updated += 1
-                logger.info(
-                    f"Updated Resource {resource.uuid}: {old_component_type}={old_value} -> {new_component_type}={old_value}"
-                )
-            # Spending limits are keyed by type too; left behind, they would
-            # silently stop being enforced.
-            if old_component_type in (resource.spending_limits or {}):
-                resource.spending_limits[new_component_type] = (
-                    resource.spending_limits.pop(old_component_type)
-                )
-                resource.save(update_fields=["spending_limits"])
-                logger.info(
-                    f"Updated Resource {resource.uuid}: spending limits of "
-                    f"{old_component_type} moved to {new_component_type}"
-                )
-
-        # 2. Update InvoiceItem details for historical billing data
-        updated_item_uuids = hooks.rename_offering_component_in_invoice_items(
-            offering, old_component_type, new_component_type
-        )
-        for item_uuid in updated_item_uuids:
-            logger.info(
-                f"Updated InvoiceItem {item_uuid}: offering_component_type {old_component_type} -> {new_component_type}"
-            )
-        invoice_items_updated = len(updated_item_uuids)
-
-        logger.info(
-            f"Migration summary: Updated {resources_updated} resource limits, {invoice_items_updated} invoice items"
-        )
-
     update_offering_component_serializer_class = (
         catalog_serializers.UpdateOfferingComponent
     )
@@ -3014,9 +2287,6 @@ class BaseProviderOfferingViewSet(
     @action(detail=True, methods=["post"])
     def remove_offering_component(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
-        resources_exist = resources_models.Resource.objects.filter(
-            offering=offering
-        ).exists()
 
         component_to_remove_uuid = request.data.get("uuid")
         if not component_to_remove_uuid:
@@ -3038,17 +2308,6 @@ class BaseProviderOfferingViewSet(
         dependents.guard(
             dependents.Changes.COMPONENT_REMOVED, offering_component, request.user
         )
-
-        if resources_exist:
-            return Response(
-                {
-                    "details": _(
-                        "The component %s cannot be removed because it is already used"
-                    )
-                    % offering_component.name
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
 
         # The stored flag also covers components a plugin creates rather than
         # declares, such as the OpenStack per-volume-type quotas.
@@ -3135,19 +2394,12 @@ class BaseProviderOfferingViewSet(
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Prevent switching billing mode when active resources exist
-        # to avoid billing inconsistencies
-        active_resources = resources_models.Resource.objects.filter(
-            offering=offering,
-        ).exclude(state__in=[ResourceStates.CREATING, ResourceStates.TERMINATED])
-        if active_resources.exists():
+        refusing = dependents.refusals(
+            dependents.Changes.BILLING_MODE_SWITCHED, offering, request.user
+        )
+        if refusing:
             return Response(
-                {
-                    "detail": _(
-                        "Cannot switch billing mode while there are active resources. "
-                        "All resources must be terminated first."
-                    )
-                },
+                {"detail": dependents.summary(refusing)},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -3374,80 +2626,6 @@ class BaseProviderOfferingViewSet(
     ]
 
     @extend_schema(
-        request=None,
-        responses=structure_serializers.ProjectSerializer(many=True),
-        filters=False,
-        summary="List customer projects for an offering",
-        description="Returns a paginated list of projects that have consumed resources of this offering.",
-    )
-    @action(detail=True, methods=["GET"])
-    def list_customer_projects(self, request, uuid=None):
-        offering: catalog_models.Offering = self.get_object()
-        project_ids = (
-            resources_models.Resource.objects.filter(offering=offering)
-            .exclude(state=ResourceStates.TERMINATED)
-            .values_list("project_id", flat=True)
-        )
-        projects = structure_models.Project.objects.filter(id__in=project_ids)
-        projects = structure_serializers.ProjectSerializer.eager_load(projects, request)
-        page = self.paginate_queryset(projects)
-
-        serializer = structure_serializers.ProjectSerializer(
-            instance=page,
-            many=True,
-            context={"request": request},
-        )
-        return self.get_paginated_response(serializer.data)
-
-    @extend_schema(
-        responses=structure_serializers.UserSerializer(many=True),
-        request=None,
-        filters=False,
-        summary="List customer users for an offering",
-        description="Returns a paginated list of users who have access to resources of this offering.",
-    )
-    @action(detail=True, methods=["GET"])
-    def list_customer_users(self, request, uuid=None):
-        offering: catalog_models.Offering = self.get_object()
-        project_ids = (
-            resources_models.Resource.objects.filter(offering=offering)
-            .exclude(state=ResourceStates.TERMINATED)
-            .values_list("project_id", flat=True)
-        )
-        ctype = ContentType.objects.get_for_model(structure_models.Project)
-        user_ids = get_user_ids(ctype, project_ids)
-
-        # Filter users based on consent if enforcement is enabled globally and offering requires consent
-        users = core_models.User.objects.filter(id__in=user_ids)
-
-        if (
-            config.ENFORCE_USER_CONSENT_FOR_OFFERINGS
-            and offering.has_terms_of_service()
-        ):
-            users = users.filter(
-                offering_consents__offering=offering,
-                offering_consents__revocation_date__isnull=True,
-            )
-
-        page = self.paginate_queryset(users)
-        serializer = structure_serializers.UserSerializer(
-            instance=page,
-            many=True,
-            context={"request": request, "view": self},
-        )
-        result = self.get_paginated_response(serializer.data)
-        # Flush buffered GDPR data access logs as a single bulk INSERT
-        entries = getattr(self, "_data_access_log_entries", None)
-        if entries:
-            bulk_log_user_data_access(entries, request.user, request)
-            del self._data_access_log_entries
-        return result
-
-    list_customer_projects_permissions = list_customer_users_permissions = [
-        structure_permissions.is_owner
-    ]
-
-    @extend_schema(
         summary="Move an offering",
         description="Moves an offering to a different service provider. Requires staff permissions.",
         request=catalog_serializers.MoveOfferingSerializer,
@@ -3550,104 +2728,6 @@ class BaseProviderOfferingViewSet(
 
         serializer = catalog_serializers.ToSConsentDashboardSerializer(dashboard_data)
         return Response(serializer.data, status=status.HTTP_200_OK)
-
-    @extend_schema(
-        summary="Check if backend_id is unique",
-        description="Checks if the provided backend_id has been used in resources of this offering or all offerings of the same customer. Returns true if unique, false if already used.",
-        request=catalog_serializers.CheckUniqueBackendIDSerializer,
-        responses={200: catalog_serializers.CheckUniqueBackendIDResponseSerializer},
-    )
-    @action(detail=True, methods=["post"])
-    def check_unique_backend_id(self, request, uuid=None):
-        offering = self.get_object()
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        backend_id = serializer.validated_data["backend_id"]
-        check_all_offerings = serializer.validated_data.get(
-            "check_all_offerings", False
-        )
-        use_offering_rules = serializer.validated_data.get("use_offering_rules", False)
-
-        if use_offering_rules and backend_id:
-            errors = []
-            is_valid_format = None
-
-            rules = offering.backend_id_rules or {}
-
-            # Check format if rules are configured
-            if rules.get("format", {}).get("regex"):
-                try:
-                    catalog_utils.validate_backend_id_format(backend_id, offering)
-                    is_valid_format = True
-                except rf_exceptions.ValidationError as e:
-                    is_valid_format = False
-                    errors.extend(self._extract_validation_errors(e))
-
-            # Check uniqueness: use offering's scope if configured,
-            # otherwise fall back to check_all_offerings toggle
-            uniqueness_scope = rules.get("uniqueness", {}).get("scope")
-            if uniqueness_scope:
-                is_unique = True
-                try:
-                    catalog_utils.validate_backend_id_uniqueness(backend_id, offering)
-                except rf_exceptions.ValidationError as e:
-                    is_unique = False
-                    errors.extend(self._extract_validation_errors(e))
-            else:
-                if check_all_offerings:
-                    resources_query = resources_models.Resource.objects.filter(
-                        offering__customer=offering.customer,
-                        backend_id=backend_id,
-                    )
-                else:
-                    resources_query = resources_models.Resource.objects.filter(
-                        offering=offering, backend_id=backend_id
-                    )
-                is_unique = not resources_query.exists()
-
-            return Response(
-                {
-                    "is_unique": is_unique,
-                    "is_valid_format": is_valid_format,
-                    "errors": errors,
-                }
-            )
-
-        # Original behavior (use_offering_rules=False)
-        if check_all_offerings:
-            resources_query = resources_models.Resource.objects.filter(
-                offering__customer=offering.customer, backend_id=backend_id
-            )
-        else:
-            resources_query = resources_models.Resource.objects.filter(
-                offering=offering, backend_id=backend_id
-            )
-
-        # Include all resources regardless of state (including terminated)
-        is_unique = not resources_query.exists()
-
-        return Response({"is_unique": is_unique})
-
-    check_unique_backend_id_serializer_class = (
-        catalog_serializers.CheckUniqueBackendIDSerializer
-    )
-
-    # The site agent calls this; its token carries OFFERING.MANAGE_AGENT, not
-    # OFFERING.UPDATE.
-    check_unique_backend_id_permissions = [
-        any_permission(
-            permission_factory(
-                PermissionEnum.UPDATE_OFFERING,
-                ["*", "customer", "customer.serviceprovider"],
-            ),
-            permission_factory(
-                PermissionEnum.MANAGE_OFFERING_AGENT,
-                ["*", "customer"],
-                binding_on_path=True,
-            ),
-        )
-    ]
 
     @extend_schema(
         summary="Update offering backend_id rules",
@@ -4308,6 +3388,15 @@ class BaseProviderOfferingViewSet(
         if import_data.get("resource_options") is not None:
             offering.resource_options = import_data["resource_options"]
 
+        # Imported options skip OfferingOptionsSerializer; their order still
+        # has to name every option once, or forms leave some out.
+        for key in ("options", "resource_options"):
+            setattr(
+                offering,
+                key,
+                option_order.normalize_options_order(getattr(offering, key)),
+            )
+
         # Imported options are stored as given; at least a Kubernetes option's
         # sites must be the provider's own, as when they are saved directly.
         for key in ("options", "resource_options"):
@@ -4316,6 +3405,9 @@ class BaseProviderOfferingViewSet(
                     getattr(offering, key),
                     offering.customer,
                     resource_options=key == "resource_options",
+                )
+                resource_references.check_offering_references(
+                    getattr(offering, key), offering.customer
                 )
             except ValidationError as e:
                 raise ValidationError({key: e.detail})
@@ -4902,6 +3994,18 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
     # the plans the caller may order.
     access_filtered_actions = ("plans", "plan_detail", "k8s_sites")
 
+    def filter_queryset(self, queryset):
+        # After the list's own filters (customer, project, state, ...): an
+        # aggregate stands for its cloud's child offerings only when the caller
+        # gets that aggregate in this same list.
+        return catalog_utils.list_child_offerings(
+            self, super().filter_queryset(queryset)
+        )
+
+    def filter_facet_rows(self, queryset):
+        # Facets count the offerings the list shows (facets run as "list").
+        return catalog_utils.list_child_offerings(self, queryset)
+
     @access.shows(OfferingQuerySet.ORDERING_AVAILABILITY)
     def get_queryset(self):
         user = self.request.user
@@ -4916,6 +4020,12 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
         )
         if self.detail:
             queryset = catalog_utils.annotate_scope_resource(queryset)
+        elif forms.NullBooleanField().to_python(
+            self.request.query_params.get("collapse_child_offerings")
+        ):
+            queryset = catalog_utils.annotate_aggregated_offering_count(
+                queryset, self.request
+            )
         return queryset
 
     @extend_schema(
@@ -5015,11 +4125,7 @@ class VisibleOfferings:
         self.provided = (
             catalog_models.Offering.objects.all().filter_for_user(user).values("id")
         )
-        self.consumed = (
-            resources_models.Resource.objects.all()
-            .filter_for_user(user)
-            .values("offering_id")
-        )
+        self.consumed = offering_resources.get().offering_ids_visible_to(user)
 
     def on(self, field):
         """A filter matching ``field`` against these offerings' ids."""
@@ -5723,72 +4829,6 @@ class OfferingAccessSubnetViewSet(core_views.ActionsViewSet):
             Q(offering__customer__in=connected_customers)
             | Q(offering__in=connected_offerings)
         )
-
-
-@extend_schema_view(
-    list=extend_schema(
-        summary="List related customers for a service provider",
-        description="""
-        Returns a paginated list of customers who have consumed resources from a specific service provider.
-        This endpoint helps a service provider identify all the organizations that are their clients within the platform.
-        The service provider is identified by its own customer UUID.
-        """,
-        parameters=[
-            OpenApiParameter(
-                name="customer_uuid",
-                type=OpenApiTypes.UUID,
-                location=OpenApiParameter.PATH,
-                required=True,
-                description="The UUID of the service provider's customer profile.",
-            ),
-            OpenApiParameter(
-                name="name",
-                type=OpenApiTypes.STR,
-                location=OpenApiParameter.QUERY,
-                description="Filter related customers by name (case-insensitive partial match).",
-            ),
-        ],
-    )
-)
-class RelatedCustomersViewSet(ListAPIView):
-    serializer_class = structure_serializers.BasicCustomerSerializer
-    filter_backends = (DjangoFilterBackend,)
-    filterset_class = structure_filters.NameFilterSet
-    queryset = structure_models.Customer.objects.all()  # used by OpenAPI introspector
-
-    # What get_customer and get_queryset allow. Change them together.
-    access_declarations = {
-        "get": [
-            access.custom(
-                "Any signed-in user, for an organization whose list shows it to "
-                "them (404 otherwise). It lists the organizations consuming that "
-                "organization's offerings through resources the provider "
-                "resource view shows the caller."
-            )
-        ]
-    }
-
-    def get_customer(self):
-        if "customer_uuid" not in self.kwargs:
-            raise rf_exceptions.ValidationError("Customer UUID is required.")
-        customer_uuid = self.kwargs["customer_uuid"]
-        if not is_uuid_like(customer_uuid):
-            raise rf_exceptions.ValidationError("Customer UUID is invalid.")
-        qs = filter_queryset_for_user(
-            structure_models.Customer.objects.all(), self.request.user
-        )
-        return get_object_or_404(qs, uuid=customer_uuid)
-
-    def get_queryset(self):
-        customer = self.get_customer()
-        qs = resources_models.Resource.objects.all()
-        customer_ids = (
-            qs.filter_for_service_provider(self.request.user)
-            .filter(offering__customer=customer)
-            .values_list("project__customer_id", flat=True)
-            .distinct()
-        )
-        return structure_models.Customer.objects.filter(id__in=customer_ids)
 
 
 class OfferingFileViewSet(core_views.ActionsViewSet):

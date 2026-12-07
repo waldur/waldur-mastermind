@@ -1,5 +1,4 @@
 import django_filters
-from django.apps import apps
 from django.db.models import Exists, OuterRef, Q
 from django_filters import DateFromToRangeFilter
 from django_filters.widgets import BooleanWidget
@@ -7,7 +6,6 @@ from django_filters.widgets import BooleanWidget
 from waldur_core.core import filters as core_filters
 from waldur_core.core.facets import Facet
 from waldur_core.core.filters import LooseMultipleChoiceFilter
-from waldur_core.structure import models as structure_models
 
 from . import models
 
@@ -527,74 +525,6 @@ class SoftwareTargetFilter(django_filters.FilterSet):
     def filter_gpu_arch(self, queryset, name, value):
         """Filter targets by specific GPU architecture (e.g., nvidia/cc90)."""
         return queryset.filter(gpu_architectures__contains=[value])
-
-
-class OfferingSoftwareCatalogFilter(django_filters.FilterSet):
-    """Filter for OfferingSoftwareCatalog model."""
-
-    offering_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-provider-offering-detail", field_name="offering__uuid"
-    )
-    catalog_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-category-group-detail", field_name="catalog__uuid"
-    )
-    catalog_name = django_filters.CharFilter(
-        field_name="catalog__name", lookup_expr="icontains"
-    )
-    offering_name = django_filters.CharFilter(
-        field_name="offering__name", lookup_expr="icontains"
-    )
-    partition_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-software-partition-detail", field_name="partition__uuid"
-    )
-    partition_name = django_filters.CharFilter(
-        field_name="partition__partition_name", lookup_expr="icontains"
-    )
-    has_partition = django_filters.BooleanFilter(method="filter_has_partition")
-    cpu_family = django_filters.CharFilter(method="filter_cpu_family")
-
-    o = django_filters.OrderingFilter(
-        fields=(
-            ("offering__name", "offering_name"),
-            ("catalog__name", "catalog_name"),
-            ("catalog__version", "catalog_version"),
-            ("partition__partition_name", "partition_name"),
-            ("partition__priority_tier", "partition_priority"),
-            ("created", "created"),
-        ),
-        field_labels={
-            "offering_name": "Offering name",
-            "catalog_name": "Catalog name",
-            "catalog_version": "Catalog version",
-            "partition_name": "Partition name",
-            "partition_priority": "Partition priority",
-            "created": "Created date",
-        },
-    )
-
-    class Meta:
-        model = models.OfferingSoftwareCatalog
-        fields = ["offering_uuid", "catalog_uuid", "partition_uuid", "partition_name"]
-
-    def filter_has_partition(self, queryset, name, value):
-        """Filter by whether the catalog has an associated partition."""
-        if value:
-            return queryset.filter(partition__isnull=False)
-        else:
-            return queryset.filter(partition__isnull=True)
-
-    def filter_cpu_family(self, queryset, name, value):
-        """Filter by enabled CPU family."""
-        return queryset.filter(enabled_architectures__contains=[value])
-
-    def filter_by_customer(self, queryset, name, value):
-        try:
-            customer = structure_models.Customer.objects.get(uuid=value)
-        except structure_models.Customer.DoesNotExist:
-            return queryset.none()
-        offering_model = apps.get_model("marketplace", "Offering")
-        offerings = offering_model.objects.filter(customer=customer)
-        return queryset.filter(object_id__in=offerings.values_list("id", flat=True))
 
 
 SOFTWARE_PACKAGE_FACETS = (

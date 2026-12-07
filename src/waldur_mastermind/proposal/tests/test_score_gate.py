@@ -152,6 +152,23 @@ class ScoreGateTestBase(test.APITestCase):
         )
 
 
+class ScoreFromProposalReviewsTest(ScoreGateTestBase):
+    def setUp(self):
+        super().setUp()
+        # Read by no input step: the gate averages the proposal's reviews.
+        self.decision_step.input_steps.clear()
+        self.decision.input_steps.clear()
+
+    def test_the_average_is_written_as_a_score(self):
+        self._expert_reviews(3, 2)
+        with self.assertRaisesRegex(ValueError, r"average review score \(2\.50\)"):
+            self._gate()
+
+    def test_no_reviews_are_no_score(self):
+        with self.assertRaisesRegex(ValueError, r"average review score \(none yet\)"):
+            self._gate()
+
+
 class ScoreFromInputStepsTest(ScoreGateTestBase):
     def test_consensus_grading_decides_when_made(self):
         # The experts scored high, the consensus graded low: the grading counts.

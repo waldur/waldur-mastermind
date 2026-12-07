@@ -1,8 +1,10 @@
 """What a provider, the call manager or staff may change under a running
 call, and what allocation does when the provider changed something anyway."""
 
+from unittest import mock
+
 from django.db.models import ProtectedError
-from rest_framework import status, test
+from rest_framework import serializers, status, test
 
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.configuration.testing import override_config
@@ -284,6 +286,22 @@ class AllocationRevalidatesTest(CallGuardsBase):
             marketplace_models.Order.objects.filter(
                 project=self.proposal.project
             ).exists()
+        )
+
+    def test_an_order_the_marketplace_refuses_is_recorded_on_the_item(self):
+        refusal = serializers.ValidationError(
+            {"name": "This value is already used by another resource."}
+        )
+        with mock.patch.object(
+            utils.orders_services, "place_order", side_effect=refusal
+        ):
+            utils.allocate_proposal(self.proposal)
+
+        (item,) = self.proposal.awarded_resources.all()
+        self.assertIsNone(item.resource)
+        self.assertEqual(
+            item.provision_error,
+            "name: This value is already used by another resource.",
         )
 
     def test_limits_the_offering_no_longer_accepts_are_not_ordered(self):
