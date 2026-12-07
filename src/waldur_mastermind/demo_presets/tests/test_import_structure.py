@@ -18,8 +18,10 @@ from django.utils import timezone
 from waldur_core.checklist.models import Answer, ChecklistCompletion
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.core.models import User
+from waldur_core.logging.enums import EventType
+from waldur_core.logging.models import Event, Feed
 from waldur_core.permissions.enums import RoleEnum
-from waldur_core.permissions.fixtures import ProposalRole
+from waldur_core.permissions.fixtures import CallRole, ProposalRole
 from waldur_core.permissions.models import Role, RolePermission, UserRole
 from waldur_core.structure.enums import ProjectKind
 from waldur_core.structure.models import Customer, Project
@@ -71,8 +73,13 @@ from waldur_mastermind.proposal.models import (
     CallTemplate,
     CallWorkflowStep,
     Proposal,
+    ProposalChangeRequest,
+    ProposalRoleAssignment,
+    ProposalRun,
     ProposalWorkflowStepInstance,
     Review,
+    RoundStep,
+    StepContribution,
     WorkflowCriterion,
     WorkflowVersion,
 )
@@ -5907,3 +5914,629 @@ class ImportAnswersTest(TestCase):
 
         queries(1)  # warm caches
         self.assertEqual(queries(3), queries(30))
+
+
+class ImportProposalHistoryTest(TestCase):
+    """What happened to a proposal: who held its evaluator roles, the
+    requests for changes, its post-award runs, the steps' due dates in its
+    round and the events filed on it, written as recorded."""
+
+    ADMIN = "a1000000000000000000000000000001"
+    RAPPORTEURS = "a1000000000000000000000000000002"
+    EXTENSION = "a1000000000000000000000000000003"
+    RUN = "a2000000000000000000000000000001"
+    LEAD = "a3000000000000000000000000000001"
+    REVOKED = "a3000000000000000000000000000002"
+    CHANGES = "a4000000000000000000000000000001"
+    ROUND_STEP = "a5000000000000000000000000000001"
+    EVENT = "a6000000000000000000000000000001"
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        manager = proposal_factories.CallManagingOrganisationFactory()
+        self.call, _, _ = call_templates.import_template("extreme_scale", manager, None)
+        self.round = proposal_factories.RoundFactory(call=self.call)
+        self.proposal = proposal_factories.ProposalFactory(
+            round=self.round, state="accepted"
+        )
+        self.chair = structure_factories.UserFactory()
+        self.rapporteur = structure_factories.UserFactory()
+        self.former = structure_factories.UserFactory()
+        # Rapporteurs are drawn from the call's panel members.
+        self.call.add_user(self.rapporteur, CallRole.PANEL_MEMBER)
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def _import(self, data, *args):
+        path = os.path.join(self.temp_dir, "history.json")
+        with open(path, "w") as f:
+            json.dump(data, f)
+        output = StringIO()
+        call_command("import_structure", "-i", path, *args, stdout=output)
+        return output.getvalue()
+
+    def _history(self, **changes):
+        proposal = self.proposal.uuid.hex
+        data = {
+            "round_steps": [
+                {
+                    "uuid": self.ROUND_STEP,
+                    "round_uuid": self.round.uuid.hex,
+                    "step": "committee_meeting",
+                    "due_at": "2024-05-31T12:00:00+00:00",
+                    "opened_at": "2024-05-20T09:00:00+00:00",
+                    "opened_by_uuid": self.chair.uuid.hex,
+                }
+            ],
+            "proposal_runs": [
+                {
+                    "uuid": self.RUN,
+                    "proposal_uuid": proposal,
+                    "phase": "extension",
+                    "state": "approved",
+                    "closed_at": "2025-02-01T00:00:00+00:00",
+                    "requested_end_date": "2025-12-31",
+                    "granted_end_date": "2025-10-31",
+                    "granted_by_uuid": self.chair.uuid.hex,
+                    "created": "2025-01-10T08:00:00+00:00",
+                }
+            ],
+            "proposal_workflow_step_instances": [
+                {
+                    "uuid": self.ADMIN,
+                    "proposal_uuid": proposal,
+                    "step": "administrative_check",
+                    "status": "completed",
+                    "outcome": "eligible",
+                },
+                {
+                    "uuid": self.RAPPORTEURS,
+                    "proposal_uuid": proposal,
+                    "step": "rapporteur_assignment",
+                    "status": "completed",
+                    "outcome": "done",
+                },
+                {
+                    "uuid": self.EXTENSION,
+                    "proposal_uuid": proposal,
+                    "step": "extension_request",
+                    "status": "completed",
+                    "outcome": "submitted",
+                    "run_uuid": self.RUN,
+                },
+            ],
+            "proposal_role_assignments": [
+                {
+                    "uuid": self.LEAD,
+                    "proposal_uuid": proposal,
+                    "role": "rapporteur",
+                    "user_uuid": self.rapporteur.uuid.hex,
+                    "is_lead": True,
+                    "assigned_by_uuid": self.chair.uuid.hex,
+                    "assigned_in_uuid": self.RAPPORTEURS,
+                    "coi_confirmation_required": True,
+                    "coi_confirmed_at": "2024-04-02T10:00:00+00:00",
+                    "created": "2024-04-01T10:00:00+00:00",
+                },
+                {
+                    "uuid": self.REVOKED,
+                    "proposal_uuid": proposal,
+                    "role": "rapporteur",
+                    "user_uuid": self.former.uuid.hex,
+                    "assigned_in_uuid": self.RAPPORTEURS,
+                    "revoked_at": "2024-04-03T10:00:00+00:00",
+                    "revoked_by_uuid": self.chair.uuid.hex,
+                    "revoked_reason": "Declined",
+                    "created": "2024-04-01T11:00:00+00:00",
+                },
+            ],
+            "proposal_change_requests": [
+                {
+                    "uuid": self.CHANGES,
+                    "proposal_uuid": proposal,
+                    "step_instance_uuid": self.ADMIN,
+                    "requested_by_uuid": self.chair.uuid.hex,
+                    "message": "Attach the scope document.",
+                    "unlocked_parts": ["documents"],
+                    "closed_at": "2024-03-05T10:00:00+00:00",
+                    "closed_by_uuid": self.chair.uuid.hex,
+                    "resolution": "submitted",
+                    "created": "2024-03-01T10:00:00+00:00",
+                }
+            ],
+            "events": [
+                {
+                    "uuid": self.EVENT,
+                    "event_type": EventType.PROPOSAL_STEP_COMPLETED.value,
+                    "message": "Step Administrative check was completed.",
+                    "context": {"proposal_uuid": proposal},
+                    "created": "2024-03-06T10:00:00+00:00",
+                    "scopes": [{"type": "proposal.proposal", "uuid": proposal}],
+                }
+            ],
+        }
+        for section, rows in changes.items():
+            data[section] = rows
+        return data
+
+    def _snapshot(self):
+        proposal = Proposal.objects.get(uuid=self.proposal.uuid)
+        return {
+            "assignments": sorted(
+                ProposalRoleAssignment.objects.filter(proposal=proposal).values_list(
+                    "uuid",
+                    "role__key",
+                    "user__uuid",
+                    "is_lead",
+                    "assigned_by__uuid",
+                    "assigned_in__uuid",
+                    "revoked_at",
+                    "revoked_by__uuid",
+                    "revoked_reason",
+                    "coi_confirmed_at",
+                    "created",
+                )
+            ),
+            "runs": list(
+                ProposalRun.objects.filter(proposal=proposal).values_list(
+                    "uuid",
+                    "phase",
+                    "state",
+                    "closed_at",
+                    "requested_end_date",
+                    "granted_end_date",
+                    "granted_by__uuid",
+                    "created",
+                )
+            ),
+            "run_steps": sorted(
+                ProposalWorkflowStepInstance.objects.filter(
+                    proposal=proposal, run__isnull=False
+                ).values_list("uuid", "step", "run__uuid")
+            ),
+            "changes": list(
+                ProposalChangeRequest.objects.filter(proposal=proposal).values_list(
+                    "uuid",
+                    "step_instance__uuid",
+                    "requested_by__uuid",
+                    "message",
+                    "unlocked_parts",
+                    "closed_at",
+                    "resolution",
+                    "created",
+                )
+            ),
+            "round_steps": list(
+                RoundStep.objects.filter(round__uuid=self.round.uuid).values_list(
+                    "uuid", "call_step__key", "due_at", "opened_at", "opened_by__uuid"
+                )
+            ),
+            "feeds": sorted(
+                (event.uuid.hex, event.created.isoformat())
+                for event in Event.objects.filter(
+                    feed__content_type=ContentType.objects.get_for_model(Proposal),
+                    feed__object_id=proposal.pk,
+                )
+            ),
+        }
+
+    def test_history_is_written_as_recorded(self):
+        self._import(self._history())
+
+        snapshot = self._snapshot()
+        lead, revoked = snapshot["assignments"]
+        self.assertEqual(lead[0].hex, self.LEAD)
+        self.assertTrue(lead[3])
+        self.assertEqual(lead[5].hex, self.RAPPORTEURS)
+        self.assertEqual(lead[10].isoformat(), "2024-04-01T10:00:00+00:00")
+        self.assertEqual(revoked[8], "Declined")
+        self.assertIsNotNone(revoked[6])
+        (run,) = snapshot["runs"]
+        self.assertEqual(run[1:3], ("extension", "approved"))
+        self.assertEqual(run[5], datetime.date(2025, 10, 31))
+        self.assertEqual(
+            snapshot["run_steps"],
+            [(uuid.UUID(self.EXTENSION), "extension_request", uuid.UUID(self.RUN))],
+        )
+        (change,) = snapshot["changes"]
+        self.assertEqual(change[1].hex, self.ADMIN)
+        self.assertEqual(change[4], ["documents"])
+        self.assertEqual(change[6], "submitted")
+        self.assertEqual(change[7].isoformat(), "2024-03-01T10:00:00+00:00")
+        (round_step,) = snapshot["round_steps"]
+        self.assertEqual(round_step[1], "committee_meeting")
+        self.assertEqual(round_step[2].isoformat(), "2024-05-31T12:00:00+00:00")
+        self.assertEqual(snapshot["feeds"], [(self.EVENT, "2024-03-06T10:00:00+00:00")])
+
+    def test_history_round_trips(self):
+        self._import(self._history())
+        before = self._snapshot()
+
+        export_path = os.path.join(self.temp_dir, "export.json")
+        call_command(
+            "export_structure", "-o", export_path, "--include-events", stdout=StringIO()
+        )
+        call_command("cleanup_structure", stdout=StringIO())
+        self.assertFalse(ProposalRoleAssignment.objects.exists())
+        call_command("import_structure", "-i", export_path, stdout=StringIO())
+
+        self.assertEqual(self._snapshot(), before)
+
+    def test_round_step_the_round_has_is_updated_in_place(self):
+        existing = RoundStep.objects.create(
+            round=self.round,
+            call_step=CallWorkflowStep.objects.get(
+                call=self.call, key="committee_meeting"
+            ),
+        )
+
+        self._import(self._history(), "--update")
+
+        existing.refresh_from_db()
+        self.assertEqual(RoundStep.objects.filter(round=self.round).count(), 1)
+        self.assertEqual(existing.due_at.isoformat(), "2024-05-31T12:00:00+00:00")
+
+    def test_rows_are_kept_unless_updating(self):
+        self._import(self._history())
+        changed = self._history()
+        changed["proposal_role_assignments"][1]["revoked_reason"] = "Conflict"
+
+        self._import(changed)
+        self.assertEqual(
+            ProposalRoleAssignment.objects.get(uuid=self.REVOKED).revoked_reason,
+            "Declined",
+        )
+
+        self._import(changed, "--update")
+        self.assertEqual(
+            ProposalRoleAssignment.objects.get(uuid=self.REVOKED).revoked_reason,
+            "Conflict",
+        )
+
+    def test_a_broken_row_is_reported_and_the_others_imported(self):
+        data = self._history()
+        data["proposal_role_assignments"][1]["role"] = "chairperson"
+        data["proposal_change_requests"][0]["step_instance_uuid"] = (
+            self.EXTENSION.replace("3", "9")
+        )
+        data["events"].append(
+            {
+                "uuid": "a6000000000000000000000000000002",
+                "event_type": EventType.PROPOSAL_STEP_COMPLETED.value,
+                "message": "Filed on a proposal the file does not have.",
+                "scopes": [
+                    {
+                        "type": "proposal.proposal",
+                        "uuid": "a7000000000000000000000000000001",
+                    }
+                ],
+            }
+        )
+
+        output = self._import(data)
+
+        self.assertIn("call has no evaluator role chairperson", output)
+        self.assertEqual(
+            list(ProposalRoleAssignment.objects.values_list("uuid", flat=True)),
+            [uuid.UUID(self.LEAD)],
+        )
+        self.assertFalse(ProposalChangeRequest.objects.exists())
+        self.assertEqual(Feed.objects.filter(event__uuid=self.EVENT).count(), 1)
+        # Kept, filed on no proposal: its only scope is missing.
+        self.assertFalse(
+            Feed.objects.filter(event__uuid="a6000000000000000000000000000002").exists()
+        )
+        self.assertIn("Event scope proposal.proposal", output)
+
+    def test_a_dry_run_writes_nothing(self):
+        output = self._import(self._history(), "--dry-run")
+
+        # Rows naming runs, steps and users of the same file are counted,
+        # not reported as missing.
+        self.assertNotIn("Failed", output)
+
+        self.assertFalse(ProposalRun.objects.exists())
+        self.assertFalse(RoundStep.objects.exists())
+        self.assertFalse(Event.objects.filter(uuid=self.EVENT).exists())
+
+    def test_people_who_have_left_keep_their_history(self):
+        self._import(self._history())
+        User.objects.filter(pk=self.former.pk).update(is_active=False)
+        self.call.add_user(self.former, CallRole.PANEL_MEMBER)
+        Event.objects.get(uuid=self.EVENT).feed_set.create(scope=self.former)
+
+        export_path = os.path.join(self.temp_dir, "export.json")
+        call_command(
+            "export_structure", "-o", export_path, "--include-events", stdout=StringIO()
+        )
+        with open(export_path) as f:
+            exported = json.load(f)
+        (event,) = [e for e in exported["events"] if e["uuid"] == self.EVENT]
+        self.assertIn(
+            {"type": "core.user", "uuid": self.former.uuid.hex}, event["scopes"]
+        )
+        call_command("cleanup_structure", stdout=StringIO())
+        call_command("import_structure", "-i", export_path, stdout=StringIO())
+
+        revoked = ProposalRoleAssignment.objects.get(uuid=self.REVOKED)
+        self.assertEqual(revoked.user.uuid, self.former.uuid)
+        self.assertFalse(revoked.user.is_active)
+        self.assertEqual(Feed.objects.filter(event__uuid=self.EVENT).count(), 2)
+
+    def test_an_active_holder_must_be_eligible(self):
+        applicant = structure_factories.UserFactory()
+        self.proposal.add_user(applicant, ProposalRole.MANAGER)
+        self.call.add_user(applicant, CallRole.PANEL_MEMBER)
+        outsider = structure_factories.UserFactory()
+        data = self._history()
+        lead = data["proposal_role_assignments"][0]
+        data["proposal_role_assignments"] = [
+            {
+                **lead,
+                "uuid": "a3000000000000000000000000000003",
+                "user_uuid": applicant.uuid.hex,
+                "is_lead": False,
+            },
+            {
+                **lead,
+                "uuid": "a3000000000000000000000000000004",
+                "user_uuid": outsider.uuid.hex,
+                "is_lead": False,
+            },
+            # Revoked: history, kept whoever it names.
+            {**data["proposal_role_assignments"][1], "user_uuid": outsider.uuid.hex},
+        ]
+
+        output = self._import(data)
+
+        self.assertIn("is on the applicant team", output)
+        self.assertIn("may not hold the role rapporteur", output)
+        self.assertEqual(
+            list(ProposalRoleAssignment.objects.values_list("uuid", flat=True)),
+            [uuid.UUID(self.REVOKED)],
+        )
+
+    def test_an_active_step_of_the_holders_gets_their_slots_and_round_due_date(self):
+        data = self._history()
+        data["round_steps"].append(
+            {
+                "uuid": "a5000000000000000000000000000002",
+                "round_uuid": self.round.uuid.hex,
+                "step": "individual_reports",
+                "due_at": "2024-06-15T12:00:00+00:00",
+            }
+        )
+        data["proposal_workflow_step_instances"].append(
+            {
+                "uuid": "a1000000000000000000000000000004",
+                "proposal_uuid": self.proposal.uuid.hex,
+                "step": "individual_reports",
+                "status": "active",
+            }
+        )
+        Proposal.objects.filter(pk=self.proposal.pk).update(state="in_review")
+
+        self._import(data)
+
+        step = ProposalWorkflowStepInstance.objects.get(
+            uuid="a1000000000000000000000000000004"
+        )
+        self.assertEqual(step.deadline.isoformat(), "2024-06-15T12:00:00+00:00")
+        self.assertEqual(
+            list(
+                StepContribution.objects.filter(proposal_step=step).values_list(
+                    "contributor__uuid", flat=True
+                )
+            ),
+            [self.rapporteur.uuid],
+        )
+
+    def test_a_run_and_its_steps_are_post_award(self):
+        data = self._history()
+        data["proposal_runs"].append(
+            {
+                "uuid": "a2000000000000000000000000000002",
+                "proposal_uuid": self.proposal.uuid.hex,
+                "phase": "evaluation",
+            }
+        )
+        data["proposal_workflow_step_instances"][0]["run_uuid"] = self.RUN
+
+        output = self._import(data)
+
+        self.assertIn("a run is post-award, not evaluation", output)
+        self.assertIn(
+            "step administrative_check is not of its run's phase extension", output
+        )
+        self.assertFalse(
+            ProposalWorkflowStepInstance.objects.filter(uuid=self.ADMIN).exists()
+        )
+        self.assertEqual(
+            list(ProposalRun.objects.values_list("uuid", flat=True)),
+            [uuid.UUID(self.RUN)],
+        )
+
+    def test_team_changes_of_the_proposal_round_trip(self):
+        applicant = structure_factories.UserFactory()
+        self.proposal.add_user(applicant, ProposalRole.MANAGER)
+        granted = Event.objects.get(
+            event_type=EventType.ROLE_GRANTED.value,
+            feed__content_type=ContentType.objects.get_for_model(Proposal),
+            feed__object_id=self.proposal.pk,
+        )
+
+        export_path = os.path.join(self.temp_dir, "export.json")
+        call_command(
+            "export_structure", "-o", export_path, "--include-events", stdout=StringIO()
+        )
+        call_command("cleanup_structure", stdout=StringIO())
+        call_command("import_structure", "-i", export_path, stdout=StringIO())
+
+        proposal = Proposal.objects.get(uuid=self.proposal.uuid)
+        self.assertTrue(
+            Event.objects.filter(
+                uuid=granted.uuid,
+                created=granted.created,
+                feed__content_type=ContentType.objects.get_for_model(Proposal),
+                feed__object_id=proposal.pk,
+            ).exists()
+        )
+
+    def test_a_step_completed_by_someone_who_has_left_keeps_them(self):
+        User.objects.filter(pk=self.chair.pk).update(is_active=False)
+        data = self._history()
+        data["proposal_workflow_step_instances"][0]["completed_by_uuid"] = (
+            self.chair.uuid.hex
+        )
+
+        self._import(data)
+
+        step = ProposalWorkflowStepInstance.objects.get(uuid=self.ADMIN)
+        self.assertEqual(step.completed_by_id, self.chair.pk)
+
+    def test_a_scope_without_a_uuid_leaves_the_event_on_the_others(self):
+        data = self._history()
+        data["events"][0]["scopes"].append(
+            {"type": "logging.feed", "uuid": "a8000000000000000000000000000001"}
+        )
+
+        output = self._import(data)
+
+        self.assertIn("Event scope logging.feed", output)
+        self.assertEqual(Feed.objects.filter(event__uuid=self.EVENT).count(), 1)
+        # Imported again without --update: skipped, and not warned about again.
+        self.assertNotIn("Event scope", self._import(data))
+
+
+class CallPanelsRoundTripTest(TestCase):
+    """A call's panels, who sits on them and the panel each proposal is
+    evaluated by survive an export into an empty deployment, so the
+    proposal's panel-based evaluators still qualify there."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        manager = proposal_factories.CallManagingOrganisationFactory()
+        self.call, _, _ = call_templates.import_template(
+            "regular_access", manager, None
+        )
+        round_obj = proposal_factories.RoundFactory(call=self.call)
+        self.proposal = proposal_factories.ProposalFactory(
+            round=round_obj, state="in_review"
+        )
+        self.chair, self.member, self.vice = (
+            structure_factories.UserFactory() for _ in range(3)
+        )
+        for user in (self.chair, self.member, self.vice):
+            self.call.add_user(user, CallRole.PANEL_MEMBER)
+        Call.objects.filter(pk=self.call.pk).update(
+            panel_chair=self.chair, panel_vice_chair=self.vice
+        )
+        self.panel = CallPanel.objects.get(call=self.call, key="life-sciences")
+        self.panel.members.set([self.chair, self.member])
+        self.panel.chair = self.chair
+        self.panel.save(update_fields=["chair"])
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def _import(self, data):
+        path = os.path.join(self.temp_dir, "panels.json")
+        with open(path, "w") as f:
+            json.dump(data, f)
+        output = StringIO()
+        call_command("import_structure", "-i", path, stdout=output)
+        return output.getvalue()
+
+    def _holders(self):
+        proposal = self.proposal.uuid.hex
+        return [
+            {
+                "uuid": "a3000000000000000000000000000011",
+                "proposal_uuid": proposal,
+                "role": "domain_panel_chair",
+                "user_uuid": self.chair.uuid.hex,
+            },
+            {
+                "uuid": "a3000000000000000000000000000012",
+                "proposal_uuid": proposal,
+                "role": "rapporteur",
+                "user_uuid": self.member.uuid.hex,
+                "is_lead": True,
+            },
+        ]
+
+    def _snapshot(self):
+        call = Call.objects.get(uuid=self.call.uuid)
+        return {
+            "chairs": (call.panel_chair.uuid, call.panel_vice_chair.uuid),
+            "panels": sorted(
+                (
+                    panel.key,
+                    panel.name,
+                    panel.chair.uuid if panel.chair_id else None,
+                    sorted(u.uuid for u in panel.members.all()),
+                )
+                for panel in CallPanel.objects.filter(call=call)
+            ),
+            "proposal_panel": Proposal.objects.get(uuid=self.proposal.uuid).panel.key,
+            "holders": sorted(
+                ProposalRoleAssignment.objects.filter(
+                    proposal__uuid=self.proposal.uuid
+                ).values_list("role__key", "user__uuid", "is_lead")
+            ),
+        }
+
+    def test_a_proposal_is_put_on_the_panel_its_entry_names(self):
+        output = self._import(
+            {
+                "proposals": [
+                    {
+                        "uuid": self.proposal.uuid.hex,
+                        "round_uuid": self.proposal.round.uuid.hex,
+                        "name": self.proposal.name,
+                        "panel_key": "life-sciences",
+                    }
+                ],
+                "proposal_role_assignments": self._holders(),
+            }
+        )
+
+        self.assertNotIn("Failed", output)
+        self.proposal.refresh_from_db()
+        self.assertEqual(self.proposal.panel, self.panel)
+        # On the panel, its chair and member may hold its panel-based roles.
+        self.assertEqual(
+            ProposalRoleAssignment.objects.filter(proposal=self.proposal).count(), 2
+        )
+
+    def test_a_panel_the_call_lacks_is_reported(self):
+        output = self._import(
+            {
+                "proposals": [
+                    {
+                        "uuid": self.proposal.uuid.hex,
+                        "round_uuid": self.proposal.round.uuid.hex,
+                        "name": self.proposal.name,
+                        "panel_key": "astrology",
+                    }
+                ]
+            }
+        )
+
+        self.assertIn("the call has no panel astrology", output)
+        self.proposal.refresh_from_db()
+        self.assertIsNone(self.proposal.panel)
+
+    def test_panels_and_proposal_panels_round_trip(self):
+        Proposal.objects.filter(pk=self.proposal.pk).update(panel=self.panel)
+        self._import({"proposal_role_assignments": self._holders()})
+        before = self._snapshot()
+
+        export_path = os.path.join(self.temp_dir, "export.json")
+        call_command("export_structure", "-o", export_path, stdout=StringIO())
+        call_command("cleanup_structure", stdout=StringIO())
+        self.assertFalse(CallPanel.objects.exists())
+        call_command("import_structure", "-i", export_path, stdout=StringIO())
+
+        self.assertEqual(self._snapshot(), before)

@@ -7,8 +7,10 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
+from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
+from django.core.exceptions import FieldError
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
@@ -30,7 +32,7 @@ from waldur_core.core.features import all_feature_keys
 from waldur_core.core.middleware import skip_side_effects
 from waldur_core.core.models import Feature, SshPublicKey, User
 from waldur_core.core.serializers import ConstanceSettingsSerializer
-from waldur_core.logging.models import Event
+from waldur_core.logging.models import Event, Feed
 from waldur_core.permissions.enums import ROLE_DESCRIPTIONS
 from waldur_core.permissions.models import (
     Role,
@@ -136,7 +138,9 @@ from waldur_mastermind.proposal.enums import (
     DEFAULT_CALL_STEPS_MAP,
     ContributorSources,
     ProposalDisclosureLevels,
+    ProposalRunStates,
     ReviewStates,
+    WorkflowPhases,
     parse_contributor_source,
 )
 from waldur_mastermind.proposal.models import (
@@ -161,7 +165,10 @@ from waldur_mastermind.proposal.models import (
     ExpertiseCategory,
     MatchingConfiguration,
     Proposal,
+    ProposalChangeRequest,
     ProposalProjectRoleMapping,
+    ProposalRoleAssignment,
+    ProposalRun,
     ProposalWorkflowStepInstance,
     RequestedOffering,
     RequestedResource,
@@ -174,6 +181,7 @@ from waldur_mastermind.proposal.models import (
     ReviewerPublication,
     ReviewerSuggestion,
     Round,
+    RoundStep,
     StepContribution,
 )
 from waldur_mastermind.proposal.serializers import (
@@ -757,6 +765,36 @@ class Command(BaseCommand):
                 "errors": 0,
             },
             "step_contributions": {
+                "created": 0,
+                "updated": 0,
+                "skipped": 0,
+                "errors": 0,
+            },
+            "proposal_runs": {
+                "created": 0,
+                "updated": 0,
+                "skipped": 0,
+                "errors": 0,
+            },
+            "round_steps": {
+                "created": 0,
+                "updated": 0,
+                "skipped": 0,
+                "errors": 0,
+            },
+            "proposal_role_assignments": {
+                "created": 0,
+                "updated": 0,
+                "skipped": 0,
+                "errors": 0,
+            },
+            "proposal_panels": {
+                "created": 0,
+                "updated": 0,
+                "skipped": 0,
+                "errors": 0,
+            },
+            "proposal_change_requests": {
                 "created": 0,
                 "updated": 0,
                 "skipped": 0,
@@ -1432,6 +1470,12 @@ class Command(BaseCommand):
                 data.get("call_workflow_steps", [])
             ),
         )
+        # A step's due date and opening in each round (depends on rounds and
+        # the call's steps).
+        self._safe_import(
+            "round_steps",
+            lambda: self.import_round_steps(data.get("round_steps", [])),
+        )
         self._safe_import(
             "proposals",
             lambda: self.import_proposals(data.get("proposals", [])),
@@ -1449,6 +1493,12 @@ class Command(BaseCommand):
         self._safe_import(
             "reviews",
             lambda: self.import_reviews(data.get("reviews", [])),
+        )
+        # The post-award runs of accepted proposals (extensions, the final
+        # report); their steps below name them.
+        self._safe_import(
+            "proposal_runs",
+            lambda: self.import_proposal_runs(data.get("proposal_runs", [])),
         )
         # Per-proposal workflow engine state. Created only by the submit action
         # at runtime, so preset proposals (imported directly into their target
@@ -1507,6 +1557,13 @@ class Command(BaseCommand):
             "step_contributions",
             lambda: self.import_step_contributions(data.get("step_contributions", [])),
         )
+        # Requests for changes name the step, and a reopened contribution.
+        self._safe_import(
+            "proposal_change_requests",
+            lambda: self.import_proposal_change_requests(
+                data.get("proposal_change_requests", [])
+            ),
+        )
 
         # Import user_roles AFTER proposal entities (user_roles may scope to Calls)
         self._safe_import(
@@ -1522,6 +1579,21 @@ class Command(BaseCommand):
         self._safe_import(
             "call_panels",
             lambda: self.import_call_panels(data.get("call_panels", [])),
+        )
+        # The panel evaluating each proposal, once the call's panels exist.
+        self._safe_import(
+            "proposal_panels",
+            lambda: self.link_proposal_panels(data.get("proposals", [])),
+        )
+
+        # Who holds the call's evaluator roles on each proposal: after the
+        # steps they were assigned in, and after the call roles and panels
+        # that make a holder eligible.
+        self._safe_import(
+            "proposal_role_assignments",
+            lambda: self.import_proposal_role_assignments(
+                data.get("proposal_role_assignments", [])
+            ),
         )
 
         # Import role mappings AFTER user_roles (user_roles import triggers
@@ -8379,12 +8451,15 @@ class Command(BaseCommand):
                     existing_event = Event.objects.filter(uuid=uuid).first()
                     if existing_event:
                         if self.update_existing:
+                            scopes = self._event_scopes(event_data.get("scopes"))
                             with transaction.atomic():
                                 Event.objects.filter(uuid=uuid).update(**defaults)
+                                self._set_event_feeds(existing_event, scopes)
                             self.stats["events"]["updated"] += 1
                         else:
                             self.stats["events"]["skipped"] += 1
                     else:
+                        scopes = self._event_scopes(event_data.get("scopes"))
                         with transaction.atomic():
                             event = Event.objects.create(uuid=uuid, **defaults)
                             # Update created timestamp if provided
@@ -8392,6 +8467,7 @@ class Command(BaseCommand):
                                 Event.objects.filter(pk=event.pk).update(
                                     created=created
                                 )
+                            self._set_event_feeds(event, scopes)
                         self.stats["events"]["created"] += 1
                 else:
                     existing = Event.objects.filter(uuid=uuid).exists()
@@ -8409,6 +8485,43 @@ class Command(BaseCommand):
                     )
                 )
                 self.stats["events"]["errors"] += 1
+
+    def _event_scopes(self, scopes_data):
+        """The objects an event is filed on, each given as ``{"type":
+        "<app label>.<model>", "uuid"}``; None when the entry names none. A
+        scope not found is left out with a warning, so the event still shows
+        where the others put it."""
+        if scopes_data is None:
+            return None
+        scopes = []
+        for scope in scopes_data:
+            try:
+                model = apps.get_model(scope["type"])
+                obj = model._base_manager.filter(uuid=scope.get("uuid")).first()
+            except (KeyError, LookupError, ValueError, FieldError):
+                # Not a model, or one without a uuid.
+                obj = None
+            if obj is None:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Event scope {scope.get('type')} {scope.get('uuid')} not found"
+                    )
+                )
+                continue
+            scopes.append(obj)
+        return scopes
+
+    @staticmethod
+    def _set_event_feeds(event, scopes):
+        """File the event on exactly ``scopes``, the feeds its readers find it
+        in; left alone when the entry names none. The file is the source: on
+        an update every feed of the event is replaced, so a feed whose scope
+        the file names but this portal lacks is removed."""
+        if scopes is None:
+            return
+        Feed.objects.filter(event=event).delete()
+        for scope in scopes:
+            Feed.objects.create(scope=scope, event=event)
 
     def import_constance_settings(self, settings_data):
         """
@@ -10051,12 +10164,6 @@ class Command(BaseCommand):
                     self.stats["proposal_workflow_step_instances"]["errors"] += 1
                     continue
 
-                completed_by = None
-                if inst.get("completed_by_uuid"):
-                    completed_by = User.objects.filter(
-                        uuid=inst["completed_by_uuid"]
-                    ).first()
-
                 status = inst.get("status", "pending")
                 defaults = {
                     "proposal": proposal,
@@ -10067,7 +10174,6 @@ class Command(BaseCommand):
                     "started_at": self._parse_datetime(inst.get("started_at")),
                     "deadline": self._parse_datetime(inst.get("deadline")),
                     "completed_at": self._parse_datetime(inst.get("completed_at")),
-                    "completed_by": completed_by,
                     "internal_notes": inst.get("internal_notes", ""),
                 }
 
@@ -10078,6 +10184,18 @@ class Command(BaseCommand):
                     if existing and not self.update_existing:
                         self.stats["proposal_workflow_step_instances"]["skipped"] += 1
                         continue
+                    # Who completed it, and the post-award run of a step of
+                    # one: looked up only when writing, as in a dry run the
+                    # users and runs of the same file are not there.
+                    defaults["completed_by"] = self._user_or_none(
+                        inst, "completed_by_uuid"
+                    )
+                    run = None
+                    if inst.get("run_uuid"):
+                        run = self._by_uuid(
+                            ProposalRun, inst["run_uuid"], "run", proposal=proposal
+                        )
+                    defaults["run"] = run
                     with transaction.atomic():
                         call = proposal.round.call
                         call_step = CallWorkflowStep.objects.filter(
@@ -10090,6 +10208,10 @@ class Command(BaseCommand):
                                 )
                             call_step = CallWorkflowStep.create_default(
                                 call, step, is_enabled=False
+                            )
+                        if run is not None and call_step.phase != run.phase:
+                            raise ValueError(
+                                f"step {step} is not of its run's phase {run.phase}"
                             )
                         defaults["call_step"] = call_step
                         defaults["order"] = call_step.order
@@ -10127,7 +10249,11 @@ class Command(BaseCommand):
                         if status == "active":
                             if instance.deadline is None:
                                 instance.deadline = workflow_service.step_deadline(
-                                    instance
+                                    instance,
+                                    RoundStep.objects.filter(
+                                        round_id=proposal.round_id,
+                                        call_step=call_step,
+                                    ).first(),
                                 )
                                 instance.save(update_fields=["deadline"])
                             contributions.create_contributions(instance)
@@ -10156,6 +10282,278 @@ class Command(BaseCommand):
             proposal_id__in=touched_proposals, contribution__isnull=True
         ):
             contributions.attach_review(review)
+
+    @staticmethod
+    def _by_uuid(model, uuid, what, **owner):
+        """The row of ``model`` with ``uuid``, which must belong to ``owner``
+        when given; a ``ValueError`` naming ``what`` when there is none.
+        Read past the default manager: history names people who have left
+        since, and ``User.objects`` has active users only."""
+        row = model._base_manager.filter(uuid=uuid, **owner).first()
+        if row is None:
+            raise ValueError(f"{what} {uuid} not found")
+        return row
+
+    def _user_or_none(self, data, key):
+        """The user ``data[key]`` names, or None when it names none."""
+        return self._by_uuid(User, data[key], key) if data.get(key) else None
+
+    def _write_history_row(
+        self, model, section, uuid, values, created=None, existing=None
+    ):
+        """Create the row, or with ``--update`` update the row found by
+        ``uuid`` (or the ``existing`` one given). A ``created`` time from the
+        file is kept, as history needs it."""
+        stats = self.stats[section]
+        if existing is None:
+            existing = model.objects.filter(uuid=uuid).first()
+        if existing and not self.update_existing:
+            stats["skipped"] += 1
+            return
+        if not self.dry_run:
+            with transaction.atomic():
+                if existing:
+                    for field, value in values.items():
+                        setattr(existing, field, value)
+                    existing.save()
+                    row = existing
+                else:
+                    row = model.objects.create(uuid=uuid, **values)
+                if created:
+                    model.objects.filter(pk=row.pk).update(created=created)
+        stats["updated" if existing else "created"] += 1
+
+    def _import_rows(self, model, section, rows, required, import_row):
+        """Import each row on its own: a row that fails is reported and
+        counted, and the others are still imported. A dry run counts the rows
+        without resolving what they refer to: each section is rolled back on
+        its own, so the rows of the same file they name are not there."""
+        self.stdout.write(f"Importing {section.replace('_', ' ')}...")
+        for row in rows:
+            try:
+                missing = [key for key in required if not row.get(key)]
+                if missing:
+                    raise ValueError(f"missing {', '.join(missing)}")
+                if self.dry_run:
+                    exists = model._base_manager.filter(uuid=row["uuid"]).exists()
+                    if exists and not self.update_existing:
+                        self.stats[section]["skipped"] += 1
+                    else:
+                        self.stats[section]["updated" if exists else "created"] += 1
+                    continue
+                import_row(row)
+            except Exception as e:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Failed to import {section} entry {row.get('uuid')}: {e}"
+                    )
+                )
+                self.stats[section]["errors"] += 1
+
+    def import_round_steps(self, rows):
+        """A call step in one round: its due date there and, for a step run
+        once per round, when and by whom it was opened. Matched by uuid, or
+        by round and step, as the round may have the row already."""
+
+        def import_row(data):
+            call_round = self._by_uuid(Round, data["round_uuid"], "round")
+            call_step = CallWorkflowStep.objects.filter(
+                call_id=call_round.call_id, key=data["step"]
+            ).first()
+            if call_step is None:
+                raise ValueError(f"the round's call has no step {data['step']}")
+            self._write_history_row(
+                RoundStep,
+                "round_steps",
+                data["uuid"],
+                {
+                    "round": call_round,
+                    "call_step": call_step,
+                    "due_at": self._parse_datetime(data.get("due_at")),
+                    "opened_at": self._parse_datetime(data.get("opened_at")),
+                    "opened_by": self._user_or_none(data, "opened_by_uuid"),
+                    "opened_reason": data.get("opened_reason", ""),
+                    "sent_notifications": data.get("sent_notifications", []),
+                },
+                existing=RoundStep.objects.filter(uuid=data["uuid"]).first()
+                or RoundStep.objects.filter(
+                    round=call_round, call_step=call_step
+                ).first(),
+            )
+
+        self._import_rows(
+            RoundStep, "round_steps", rows, ("uuid", "round_uuid", "step"), import_row
+        )
+
+    def import_proposal_runs(self, rows):
+        """The post-award runs of a proposal: each extension asked for, and
+        the closing run for its final report."""
+
+        def import_row(data):
+            proposal = self._by_uuid(Proposal, data["proposal_uuid"], "proposal")
+            if data["phase"] not in (WorkflowPhases.EXTENSION, WorkflowPhases.CLOSING):
+                raise ValueError(f"a run is post-award, not {data['phase']}")
+            self._write_history_row(
+                ProposalRun,
+                "proposal_runs",
+                data["uuid"],
+                {
+                    "proposal": proposal,
+                    "phase": data["phase"],
+                    "state": data.get("state", ProposalRunStates.OPEN),
+                    "opened_by": self._user_or_none(data, "opened_by_uuid"),
+                    "closed_at": self._parse_datetime(data.get("closed_at")),
+                    "requested_end_date": self._parse_date(
+                        data.get("requested_end_date")
+                    ),
+                    "requested_limits": data.get("requested_limits", {}),
+                    "granted_end_date": self._parse_date(data.get("granted_end_date")),
+                    "granted_by": self._user_or_none(data, "granted_by_uuid"),
+                    "granted_limits": data.get("granted_limits", {}),
+                    "applied_changes": data.get("applied_changes", {}),
+                },
+                created=self._parse_datetime(data.get("created")),
+            )
+
+        self._import_rows(
+            ProposalRun,
+            "proposal_runs",
+            rows,
+            ("uuid", "proposal_uuid", "phase"),
+            import_row,
+        )
+
+    def import_proposal_role_assignments(self, rows):
+        """Who held which of the call's evaluator roles on a proposal, lead or
+        not, revoked or not: written as recorded, not assigned anew, so the
+        checks of assigning today do not apply to the history."""
+
+        def import_row(data):
+            proposal = self._by_uuid(Proposal, data["proposal_uuid"], "proposal")
+            assigned_in = None
+            if data.get("assigned_in_uuid"):
+                assigned_in = self._by_uuid(
+                    ProposalWorkflowStepInstance,
+                    data["assigned_in_uuid"],
+                    "step instance",
+                    proposal=proposal,
+                )
+            role = self._call_proposal_role(proposal.round.call, data["role"])
+            user = self._by_uuid(User, data["user_uuid"], "user")
+            if not data.get("revoked_at"):
+                self._check_active_holder(proposal, role, user, data)
+            self._write_history_row(
+                ProposalRoleAssignment,
+                "proposal_role_assignments",
+                data["uuid"],
+                {
+                    "proposal": proposal,
+                    "role": role,
+                    "user": user,
+                    "is_lead": data.get("is_lead", False),
+                    "assigned_by": self._user_or_none(data, "assigned_by_uuid"),
+                    "assigned_in": assigned_in,
+                    "revoked_at": self._parse_datetime(data.get("revoked_at")),
+                    "revoked_by": self._user_or_none(data, "revoked_by_uuid"),
+                    "revoked_reason": data.get("revoked_reason", ""),
+                    "coi_confirmation_required": data.get(
+                        "coi_confirmation_required", False
+                    ),
+                    "coi_confirmed_at": self._parse_datetime(
+                        data.get("coi_confirmed_at")
+                    ),
+                    "coi_declaration_text": data.get("coi_declaration_text", ""),
+                    "coi_declaration_only": data.get("coi_declaration_only", False),
+                },
+                created=self._parse_datetime(data.get("created")),
+            )
+
+        self._import_rows(
+            ProposalRoleAssignment,
+            "proposal_role_assignments",
+            rows,
+            ("uuid", "proposal_uuid", "role", "user_uuid"),
+            import_row,
+        )
+        if not self.dry_run:
+            self._create_holder_slots({row.get("proposal_uuid") for row in rows})
+
+    @staticmethod
+    def _check_active_holder(proposal, role, user, data):
+        """A holder who still holds the role must be one who may hold it
+        today; a revoked one is history and kept as recorded."""
+        if proposal_roles.is_on_applicant_team(user, proposal):
+            raise ValueError(
+                f"user {user.uuid.hex} is on the applicant team of the proposal"
+            )
+        if not proposal_roles.is_eligible(user, role, proposal):
+            raise ValueError(
+                f"user {user.uuid.hex} may not hold the role {role.key}: it is for "
+                f"{role.get_eligible_from_display().lower()}"
+            )
+        if data.get("is_lead") and not role.allows_lead:
+            raise ValueError(f"the role {role.key} has no lead")
+
+    @staticmethod
+    def _create_holder_slots(proposal_uuids):
+        """The slots of the active steps whose contributors are an evaluator
+        role's holders: the steps were imported before the holders, so they
+        have none for them yet."""
+        for instance in ProposalWorkflowStepInstance.objects.filter(
+            proposal__uuid__in=[u for u in proposal_uuids if u],
+            status="active",
+            call_step__contributor_source__startswith=(
+                f"{ContributorSources.PROPOSAL_ROLE}:"
+            ),
+        ).select_related("call_step", "proposal"):
+            contributions.create_contributions(instance)
+
+    def import_proposal_change_requests(self, rows):
+        """Each round of changes asked for: of the applicant at a step, or of
+        a contributor whose contribution was reopened."""
+
+        def import_row(data):
+            proposal = self._by_uuid(Proposal, data["proposal_uuid"], "proposal")
+            step_instance = self._by_uuid(
+                ProposalWorkflowStepInstance,
+                data["step_instance_uuid"],
+                "step instance",
+                proposal=proposal,
+            )
+            contribution = None
+            if data.get("contribution_uuid"):
+                contribution = self._by_uuid(
+                    StepContribution,
+                    data["contribution_uuid"],
+                    "contribution",
+                    proposal_step=step_instance,
+                )
+            self._write_history_row(
+                ProposalChangeRequest,
+                "proposal_change_requests",
+                data["uuid"],
+                {
+                    "proposal": proposal,
+                    "step_instance": step_instance,
+                    "contribution": contribution,
+                    "requested_by": self._user_or_none(data, "requested_by_uuid"),
+                    "message": data["message"],
+                    "unlocked_parts": data.get("unlocked_parts", []),
+                    "due_at": self._parse_datetime(data.get("due_at")),
+                    "closed_at": self._parse_datetime(data.get("closed_at")),
+                    "closed_by": self._user_or_none(data, "closed_by_uuid"),
+                    "resolution": data.get("resolution", ""),
+                },
+                created=self._parse_datetime(data.get("created")),
+            )
+
+        self._import_rows(
+            ProposalChangeRequest,
+            "proposal_change_requests",
+            rows,
+            ("uuid", "proposal_uuid", "step_instance_uuid", "message"),
+            import_row,
+        )
 
     def adopt_step_contribution_answers(self):
         """Move answers to step forms kept on proposals into contributions."""
@@ -11073,9 +11471,13 @@ class Command(BaseCommand):
 
         Each entry is ``{"call_uuid", "key", "member_uuids", "chair_uuid"}``
         and names a panel the call already has -- one its template brought,
-        say. Members must hold the panel member role on the call and the
-        chair must be one of them, as the API requires. The seats are set on
-        every import, replacing the panel's members.
+        say. An entry that also gives the panel's ``name`` (with its
+        ``description``, ``order`` and the codes of the science domains and
+        sub-domains it covers, as an export writes them) creates the panel
+        when the call lacks it, and sets those on it. Members must hold the
+        panel member role on the call and the chair must be one of them, as
+        the API requires. The seats are set on every import, replacing the
+        panel's members.
         """
         if not entries:
             return
@@ -11089,6 +11491,20 @@ class Command(BaseCommand):
                 .select_related("call")
                 .first()
             )
+            if entry.get("name") and self.dry_run:
+                # The panel is defined here; in a dry run neither it nor its
+                # call is there to check the seats against.
+                stats["updated" if panel else "created"] += 1
+                continue
+            if entry.get("name"):
+                try:
+                    panel = self._define_call_panel(panel, entry)
+                except Exception as e:
+                    self.stdout.write(
+                        self.style.WARNING(f"Skipping panel {entry.get('key')}: {e}")
+                    )
+                    stats["errors"] += 1
+                    continue
             if panel is None:
                 self.stdout.write(
                     self.style.WARNING(
@@ -11131,6 +11547,65 @@ class Command(BaseCommand):
                 panel.chair = chair
                 panel.save(update_fields=["chair"])
             stats["updated"] += 1
+
+    @staticmethod
+    def _define_call_panel(panel, entry):
+        """Create or update the panel an entry defines; its domains are
+        matched by code."""
+        if panel is None:
+            call = Call.objects.filter(uuid=entry.get("call_uuid") or None).first()
+            if call is None:
+                raise ValueError(f"call {entry.get('call_uuid')} not found")
+            panel = CallPanel(call=call, key=entry["key"])
+        panel.name = entry["name"]
+        panel.description = entry.get("description", "")
+        if entry.get("order") is not None:
+            panel.order = entry["order"]
+        with transaction.atomic():
+            panel.save()
+            for field, model, key in (
+                ("science_domains", ScienceDomain, "science_domain_codes"),
+                ("science_sub_domains", ScienceSubDomain, "science_sub_domain_codes"),
+            ):
+                if key in entry:
+                    getattr(panel, field).set(
+                        model.objects.filter(code__in=entry[key] or [])
+                    )
+        return panel
+
+    def link_proposal_panels(self, proposals_data):
+        """Put each proposal on the panel evaluating it, which an entry names
+        by ``panel_key``: set as recorded, not routed, so no event or mail
+        comes of it. Entries without the key leave the proposal as it is."""
+        rows = [p for p in proposals_data if p.get("panel_key")]
+        if not rows:
+            return
+        self.stdout.write("Linking proposals to their panels...")
+        stats = self.stats["proposal_panels"]
+        if self.dry_run:
+            # The proposals and panels of the same file are not there.
+            stats["updated"] += len(rows)
+            return
+        for row in rows:
+            try:
+                proposal = self._by_uuid(Proposal, row.get("uuid"), "proposal")
+                panel = CallPanel.objects.filter(
+                    call_id=proposal.round.call_id, key=row["panel_key"]
+                ).first()
+                if panel is None:
+                    raise ValueError(f"the call has no panel {row['panel_key']}")
+                if proposal.panel_id == panel.pk:
+                    stats["skipped"] += 1
+                    continue
+                Proposal.objects.filter(pk=proposal.pk).update(panel=panel)
+                stats["updated"] += 1
+            except Exception as e:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Failed to link proposal {row.get('uuid')} to its panel: {e}"
+                    )
+                )
+                stats["errors"] += 1
 
     def import_call_reviewer_pools(self, pools_data):
         """Import call reviewer pool data."""
