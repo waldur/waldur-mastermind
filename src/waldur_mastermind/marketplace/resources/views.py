@@ -100,7 +100,6 @@ from waldur_mastermind.marketplace.managers import (
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
-from waldur_mastermind.marketplace.orders import resource_changes
 from waldur_mastermind.marketplace.orders import serializers as orders_serializers
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
@@ -122,6 +121,7 @@ from waldur_mastermind.marketplace.resources import (
 )
 from waldur_mastermind.marketplace.resources import releases as resources_releases
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.shared.permissions import any_permission
@@ -3587,44 +3587,17 @@ class ResourceLimitChangeRequestViewSet(EagerLoadMixin, core_views.ActionsViewSe
         )
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        comment = serializer.validated_data.get("comment")
-
-        resource = limit_change_request.resource
-        requested_limits = limit_change_request.requested_limits
-
-        if resource.state != resources_models.Resource.States.OK:
-            raise ValidationError(_("Resource is not in OK state."))
-
-        if resource.limits == requested_limits:
-            raise ValidationError(
-                _("Requested limits are identical to the current resource limits.")
-            )
-
-        # Re-checked here rather than trusted from creation time: the offering
-        # may have stopped accepting these while the request waited. Reject and
-        # cancel stay open so such requests can still be closed out.
-        if not resources_utils.offering_allows_limit_change_requests(resource.offering):
-            raise ValidationError(
-                _("This offering no longer accepts limit change requests.")
-            )
-
-        # The resource's limits may have grown since the request was filed,
-        # turning it into a decrease; the approver must be exempt to grant it.
-        if not orders_permissions.may_lower_increase_only_limits(request, resource):
-            resources_utils.validate_requested_limit_increase_only(
-                resource, requested_limits
-            )
-
-        with transaction.atomic():
-            order = resource_changes.create_limit_update_order(
-                resource,
-                requested_limits,
-                orders_services.OrderActor.from_request(request),
-                # Checked above on the requested limits.
-                skip=orders_services.OrderCheckSkip.LIMIT_INCREASE_ONLY,
-            )
-            limit_change_request.approve(request.user, comment)
-
+        order = resources_services.approve_limit_change_request(
+            change_request=limit_change_request,
+            actor=orders_services.OrderActor.from_request(request),
+            comment=serializer.validated_data.get("comment"),
+            # Reads the caller's token scopes, so it is decided here.
+            may_lower_increase_only_limits=(
+                orders_permissions.may_lower_increase_only_limits(
+                    request, limit_change_request.resource
+                )
+            ),
+        )
         return Response(
             {"order_uuid": order.uuid.hex},
             status=status.HTTP_200_OK,
@@ -3642,8 +3615,11 @@ class ResourceLimitChangeRequestViewSet(EagerLoadMixin, core_views.ActionsViewSe
         )
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        comment = serializer.validated_data.get("comment")
-        limit_change_request.reject(request.user, comment)
+        resources_services.reject_limit_change_request(
+            change_request=limit_change_request,
+            user=request.user,
+            comment=serializer.validated_data.get("comment"),
+        )
         return Response(status=status.HTTP_200_OK)
 
     @extend_schema(
@@ -3656,7 +3632,9 @@ class ResourceLimitChangeRequestViewSet(EagerLoadMixin, core_views.ActionsViewSe
         limit_change_request: resources_models.ResourceLimitChangeRequest = (
             self.get_object()
         )
-        limit_change_request.cancel()
+        resources_services.cancel_limit_change_request(
+            change_request=limit_change_request
+        )
         return Response(
             {"detail": _("Resource limit change request has been canceled.")},
             status=status.HTTP_200_OK,
@@ -3732,24 +3710,6 @@ class ResourceEndDateChangeRequestViewSet(EagerLoadMixin, core_views.ActionsView
         user_can_approve_resource_end_date_change_request
     ]
 
-    @staticmethod
-    def _lock_pending_request(end_date_request):
-        """Re-read the request under a row lock and insist it is still pending.
-
-        StateValidator runs before the action, so two concurrent decisions (or
-        a decision racing the requester's cancel) can both pass it. Must be
-        called inside transaction.atomic().
-        """
-        locked = resources_models.ResourceEndDateChangeRequest.objects.select_for_update().get(
-            pk=end_date_request.pk
-        )
-        if locked.state != ReviewStates.PENDING:
-            raise ValidationError(
-                _("This end date change request has already been %(state)s.")
-                % {"state": locked.get_state_display()}
-            )
-        return locked
-
     @extend_schema(
         request=ReviewCommentSerializer,
         responses={status.HTTP_200_OK: None},
@@ -3763,44 +3723,11 @@ class ResourceEndDateChangeRequestViewSet(EagerLoadMixin, core_views.ActionsView
         )
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        comment = serializer.validated_data.get("comment")
-
-        with transaction.atomic():
-            end_date_request = self._lock_pending_request(end_date_request)
-            resource = end_date_request.resource
-            requested_end_date = end_date_request.requested_end_date
-
-            if resource.state != resources_models.Resource.States.OK:
-                raise ValidationError(_("Resource is not in OK state."))
-
-            if resource.end_date == requested_end_date:
-                raise ValidationError(
-                    _("Requested end date is identical to the current end date.")
-                )
-
-            # Re-checked here rather than trusted from creation time, for the
-            # same reason the date is: the offering may have stopped accepting
-            # these while the request waited — the option turned off, or a
-            # prepaid component added, which routes extensions through renewal
-            # instead.
-            if not resources_utils.offering_allows_end_date_change_requests(
-                resource.offering
-            ):
-                raise ValidationError(
-                    _("This offering no longer accepts end date change requests.")
-                )
-
-            # Likewise the date: it may have stopped being acceptable while the
-            # request waited, for instance because the project end date moved in.
-            resources_utils.validate_end_date_for_resource(resource, requested_end_date)
-
-            # The end date is a Waldur-side concept — moving it provisions and
-            # releases nothing — so the approval writes it directly. The
-            # approver is recorded as the requester of the date, mirroring the
-            # direct path.
-            resource_changes.apply_end_date(resource, requested_end_date, request.user)
-
-            end_date_request.approve(request.user, comment)
+        resources_services.approve_end_date_change_request(
+            change_request=end_date_request,
+            user=request.user,
+            comment=serializer.validated_data.get("comment"),
+        )
 
         return Response(status=status.HTTP_200_OK)
 
@@ -3816,10 +3743,11 @@ class ResourceEndDateChangeRequestViewSet(EagerLoadMixin, core_views.ActionsView
         )
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        comment = serializer.validated_data.get("comment")
-        with transaction.atomic():
-            end_date_request = self._lock_pending_request(end_date_request)
-            end_date_request.reject(request.user, comment)
+        resources_services.reject_end_date_change_request(
+            change_request=end_date_request,
+            user=request.user,
+            comment=serializer.validated_data.get("comment"),
+        )
         return Response(status=status.HTTP_200_OK)
 
     @extend_schema(
@@ -3892,9 +3820,9 @@ class ResourceEndDateChangeRequestViewSet(EagerLoadMixin, core_views.ActionsView
         end_date_request: resources_models.ResourceEndDateChangeRequest = (
             self.get_object()
         )
-        with transaction.atomic():
-            end_date_request = self._lock_pending_request(end_date_request)
-            end_date_request.cancel()
+        resources_services.cancel_end_date_change_request(
+            change_request=end_date_request
+        )
         return Response(
             {"detail": _("Resource end date change request has been canceled.")},
             status=status.HTTP_200_OK,
