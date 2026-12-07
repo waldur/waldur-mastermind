@@ -4,13 +4,13 @@ from unittest import mock
 from rest_framework import serializers, test
 
 from waldur_mastermind.marketplace import orderability
-from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     BillingModes,
     BillingTypes,
     OfferingStates,
 )
+from waldur_mastermind.marketplace.resources import limits as resource_limits
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -88,7 +88,7 @@ class OrderProblemEdgeCasesTest(test.APITestCase):
         self.assertIn("Invalid types: cores", problem)
         # As the order endpoint refuses them.
         with self.assertRaises(serializers.ValidationError):
-            marketplace_utils.validate_limits(
+            resource_limits.validate_limits(
                 {"cores": 4}, self.offering, is_creation=True, plan=self.usage_plan
             )
         self.assertEqual(
