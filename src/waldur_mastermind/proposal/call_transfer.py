@@ -37,6 +37,7 @@ from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist import serializers as checklist_serializers
 from waldur_core.checklist.utils import SELECT_QUESTION_TYPES, map_option_references
+from waldur_core.permissions import enums as permissions_enums
 from waldur_core.permissions import models as permissions_models
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
@@ -701,6 +702,7 @@ class _Importer:
     def _role(self, ref, model, what, context):
         self._mapping(ref, context)
         name = self._text(ref.get("name"), f"{context}.name", required=True)
+        name = permissions_enums.RETIRED_ROLE_REPLACEMENTS.get(name, name)
         return self._unique(
             permissions_models.Role.objects.filter(
                 name=name,

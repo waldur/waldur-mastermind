@@ -365,9 +365,9 @@ class DefaultRoleMappingTest(test.APITestCase):
         self.assertEqual(
             self._mappings(call),
             {
-                (RoleEnum.PROPOSAL_MANAGER, RoleEnum.PROJECT_PRINCIPAL_INVESTIGATOR),
-                (RoleEnum.PROPOSAL_ADMIN, RoleEnum.PROJECT_CO_INVESTIGATOR),
-                (RoleEnum.PROPOSAL_MEMBER, RoleEnum.PROJECT_COLLABORATOR),
+                (RoleEnum.PROPOSAL_MANAGER, RoleEnum.PROJECT_MANAGER),
+                (RoleEnum.PROPOSAL_ADMIN, RoleEnum.PROJECT_ADMIN),
+                (RoleEnum.PROPOSAL_MEMBER, RoleEnum.PROJECT_MEMBER),
             },
         )
 
