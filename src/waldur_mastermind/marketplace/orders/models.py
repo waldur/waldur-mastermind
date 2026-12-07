@@ -272,7 +272,7 @@ class Order(
 
         For orders, end_date comes from the resource or order attributes.
         """
-        start_date = self.start_date or timezone.now().date()
+        start_date = self.start_date or timezone.localdate()
         end_date = None
         if self.resource_id and self.resource and self.resource.end_date:
             end_date = self.resource.end_date
@@ -454,7 +454,7 @@ class Order(
                 end_date = None
             if end_date and self.resource_id and self.resource:
                 start_date = (
-                    self.resource.created.date()
+                    timezone.localdate(self.resource.created)
                     if hasattr(self.resource.created, "date")
                     else self.resource.created
                 )

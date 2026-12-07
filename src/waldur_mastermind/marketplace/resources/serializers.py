@@ -711,7 +711,7 @@ class AdjustResourceDatesSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"end_date": _("End date must be after start date.")}
             )
-        if attrs["end_date"] < timezone.now().date():
+        if attrs["end_date"] < timezone.localdate():
             raise serializers.ValidationError(
                 {"end_date": _("End date must not be in the past.")}
             )
@@ -1785,7 +1785,7 @@ class ResourceUpdateSerializer(serializers.ModelSerializer):
         if not end_date:
             return end_date  # Allowing end_date to be cleared is valid
 
-        if end_date < timezone.datetime.today().date():
+        if end_date < timezone.localdate():
             raise serializers.ValidationError(
                 _("End date cannot be earlier than the current date.")
             )
@@ -1809,7 +1809,7 @@ class ResourceUpdateSerializer(serializers.ModelSerializer):
         creation_order = resource.creation_order
         end_date = validate_end_date(
             offering=resource.offering,
-            created_date=resource.created.date(),
+            created_date=timezone.localdate(resource.created),
             end_date=end_date,
             start_date=creation_order.start_date if creation_order else None,
             project_end_date=resource.project.end_date if resource.project else None,
@@ -1937,7 +1937,7 @@ class ResourceEndDateByProviderSerializer(
     def validate_end_date(self, end_date):
         if not end_date:
             return
-        invoice_threshold = timezone.datetime.today() - datetime.timedelta(days=90)
+        invoice_threshold = timezone.localdate() - datetime.timedelta(days=90)
         if hooks.has_recent_invoice_items(self.instance, invoice_threshold):
             raise serializers.ValidationError(
                 _(
@@ -1945,8 +1945,8 @@ class ResourceEndDateByProviderSerializer(
                 )
             )
 
-        min_end_date = timezone.datetime.today() + datetime.timedelta(days=7)
-        if end_date < min_end_date.date():
+        min_end_date = timezone.localdate() + datetime.timedelta(days=7)
+        if end_date < min_end_date:
             raise serializers.ValidationError(
                 _("Please set at least 7 days in advance.")
             )

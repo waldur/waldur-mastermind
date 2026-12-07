@@ -1235,7 +1235,7 @@ def validate_end_date_for_resource(resource: resources_models.Resource, end_date
     creation_order = resource.creation_order
     return validate_end_date(
         offering=resource.offering,
-        created_date=resource.created.date(),
+        created_date=timezone.localdate(resource.created),
         end_date=end_date,
         start_date=creation_order.start_date if creation_order else None,
         project_end_date=resource.project.end_date if resource.project else None,
@@ -1915,7 +1915,7 @@ def validate_end_date(
     default_offset = options.get("default_resource_termination_offset_in_days")
 
     latest_date = parse_date(options.get("latest_date_for_resource_termination"))
-    today = timezone.now().date()
+    today = timezone.localdate()
     offset_base = (
         start_date if start_date and start_date > created_date else created_date
     )
