@@ -54,6 +54,7 @@ from waldur_mastermind.marketplace.enums import (
     UsageLimitAction,
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resource_projects import (
@@ -354,15 +355,8 @@ def _force_approve_pending_terminate_order(pending_order):
     Used by the scheduled end-date termination path so a resource past its
     end date is terminated even if the order's creator lacks APPROVE_ORDER.
     The order's `created_by` is left untouched — only who reviewed it changes.
-
-    Local import: order_approval.py imports this module (utils) at module
-    scope, and views.py imports both — importing either back here at module
-    level would be circular, so both stay function-local, confined to this
-    one helper.
     """
-    from waldur_mastermind.marketplace.orders import order_approval
-
-    order_approval.confirm_pending_terminate_order(
+    orders_services.confirm_pending_terminate_order(
         pending_order, core_utils.get_system_robot()
     )
 
@@ -404,8 +398,9 @@ def terminate_resource(
             ]
         ),
     ):
-        order.cancel(termination_comment)
-        order.save()
+        orders_services.cancel_order(
+            order=order, actor=user, termination_comment=termination_comment
+        )
 
     if orders_models.Order.objects.filter(
         resource=resource, state=OrderStates.EXECUTING

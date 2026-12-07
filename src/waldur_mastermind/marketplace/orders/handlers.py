@@ -17,9 +17,8 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
-from waldur_mastermind.marketplace.orders import order_approval
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
-from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders.log import get_order_scopes
 from waldur_mastermind.marketplace.orders.models import Order
 from waldur_mastermind.marketplace.orders.permissions import (
@@ -113,45 +112,12 @@ def notify_approvers_when_order_is_created(
         OrderStates.PENDING_PROVIDER,
     ):
         if order_should_not_be_reviewed_by_consumer(order):
-            # An order can arrive with its consumer review already recorded --
-            # proposal allocation stamps the call manager who accepted the
-            # proposal. review_by_consumer overwrites both fields and saves
-            # every column, so recording it again would discard that
-            # timestamp and cost one extra UPDATE per granted resource.
-            if order.consumer_reviewed_by_id is None:
-                order.review_by_consumer(order.created_by)
-            next_state = orders_utils.next_order_state(order)
-            if next_state in (
-                OrderStates.PENDING_PROJECT,
-                OrderStates.PENDING_START_DATE,
-            ):
-                order.state = next_state
-                order.save(update_fields=["state"])
-                return
-            if next_state == OrderStates.EXECUTING:
-                order.set_state_executing()
-                order.save()
-                logger.info(
-                    "Processing order %s (%s) without approvals, resource %s",
-                    order,
-                    order.id,
-                    order.resource,
-                )
-                orders_tasks.process_order_on_commit(
-                    order, orders_utils.get_order_processing_user(order)
-                )
-            else:
-                order.state = OrderStates.PENDING_PROVIDER
-                order.save(update_fields=["state"])
-                transaction.on_commit(
-                    lambda: orders_tasks.notify_provider_about_pending_order.delay(
-                        order.uuid
-                    )
-                )
+            orders_services.advance_new_order(order=order)
         else:
+            order_uuid = order.uuid
             transaction.on_commit(
                 lambda: orders_tasks.notify_consumer_about_pending_order.delay(
-                    order.uuid
+                    order_uuid
                 )
             )
 
@@ -210,7 +176,7 @@ def maybe_auto_approve_order_for_project(
         return
 
     order_pk = instance.pk
-    transaction.on_commit(lambda: order_approval.try_apply_auto_approval(order_pk))
+    transaction.on_commit(lambda: orders_services.try_apply_auto_approval(order_pk))
 
 
 def process_invitations_and_orders_when_project_start_date_is_unset(

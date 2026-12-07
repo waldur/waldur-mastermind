@@ -26,7 +26,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.test_billing_mode import (
     make_openstack_offering,
@@ -78,7 +78,9 @@ class PlanSwitchBillingModeBase(test.APITestCase):
             limits=dict(limits),
             state=ResourceStates.CREATING,
         )
-        orders_callbacks.resource_creation_succeeded(resource)
+        orders_services.complete_order(
+            order_or_resource=resource, order_type=OrderTypes.CREATE
+        )
         resource.refresh_from_db()
         return resource
 
@@ -341,8 +343,9 @@ class PlanSwitchExposureTest(PlanSwitchBillingModeBase):
             state=OrderStates.EXECUTING,
         )
 
-        with mock.patch("waldur_mastermind.marketplace.orders.callbacks.transaction"):
-            orders_callbacks.resource_update_succeeded(resource)
+        orders_services.complete_order(
+            order_or_resource=resource, order_type=OrderTypes.UPDATE
+        )
 
         resource.refresh_from_db()
         self.assertEqual(resource.plan, self.usage_plan)

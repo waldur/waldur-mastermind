@@ -42,7 +42,7 @@ from waldur_mastermind.chat.tools.output_schemas import (
     obj,
 )
 from waldur_mastermind.chat.tools.tool_sets import prices_shown
-from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
+from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_approval, order_rules
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
@@ -346,9 +346,8 @@ def approval(access: AccessContext, order: orders_models.Order) -> dict:
     reasons = [rule.text]
     if not consumer_skips:
         # The project's auto-approval rule, or its organization's, clears an
-        # order waiting for the consumer; it reads the order as it would be
-        # saved.
-        order.state = OrderStates.PENDING_CONSUMER
+        # order waiting for the consumer; draft/build_order builds it in
+        # PENDING_CONSUMER by default.
         auto_approval_rule = order_approval.evaluate_auto_approval(order)
         if auto_approval_rule is not None:
             consumer_skips = True

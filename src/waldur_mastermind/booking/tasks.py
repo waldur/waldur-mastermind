@@ -2,8 +2,12 @@ from celery import shared_task
 from django.utils import timezone
 
 from waldur_core.core import utils as core_utils
-from waldur_mastermind.marketplace.enums import BOOKING_OFFERING, ResourceStates
-from waldur_mastermind.marketplace.orders.callbacks import resource_creation_canceled
+from waldur_mastermind.marketplace.enums import (
+    BOOKING_OFFERING,
+    OrderTypes,
+    ResourceStates,
+)
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import utils
@@ -30,4 +34,8 @@ def reject_past_bookings():
     )
     for resource in resources:
         if resource.attributes["schedules"][-1]["start"] < str(timezone.now()):
-            resource_creation_canceled(resource, validate=True)
+            orders_services.cancel_executing_order(
+                order_or_resource=resource,
+                order_type=OrderTypes.CREATE,
+                validate=True,
+            )

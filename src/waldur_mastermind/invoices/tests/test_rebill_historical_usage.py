@@ -34,7 +34,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -72,7 +72,9 @@ class RebillHistoricalUsageTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=self.plan,
         )
-        orders_callbacks.resource_creation_succeeded(resource)
+        orders_services.complete_order(
+            order_or_resource=resource, order_type=OrderTypes.CREATE
+        )
         return resource
 
     def _bill_usage(self, resource, plan_period, year, month, amount, day=15):

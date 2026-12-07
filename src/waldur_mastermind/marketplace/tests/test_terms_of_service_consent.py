@@ -39,9 +39,10 @@ from waldur_mastermind.marketplace.catalog.tasks import (
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     OfferingStates,
+    OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.orders.callbacks import resource_creation_succeeded
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.tests.factories import (
     CategoryFactory,
@@ -697,7 +698,9 @@ class TermsOfServiceConsentTest(APITestCase):
         new_resource.state = ResourceStates.OK
         new_resource.save()
 
-        resource_creation_succeeded(new_resource)
+        orders_services.complete_order(
+            order_or_resource=new_resource, order_type=OrderTypes.CREATE
+        )
 
         # Check that OfferingUser was created
         offering_user = models.OfferingUser.objects.filter(
@@ -721,7 +724,9 @@ class TermsOfServiceConsentTest(APITestCase):
         new_resource.save()
 
         # Trigger the resource creation succeeded callback
-        resource_creation_succeeded(new_resource)
+        orders_services.complete_order(
+            order_or_resource=new_resource, order_type=OrderTypes.CREATE
+        )
 
         offering_user = models.OfferingUser.objects.filter(
             user=self.user,
@@ -773,7 +778,9 @@ class TermsOfServiceConsentTest(APITestCase):
         new_resource.save()
 
         # Trigger the resource creation succeeded callback
-        resource_creation_succeeded(new_resource)
+        orders_services.complete_order(
+            order_or_resource=new_resource, order_type=OrderTypes.CREATE
+        )
 
         offering_user_1 = models.OfferingUser.objects.filter(
             user=self.user,
@@ -807,7 +814,9 @@ class TermsOfServiceConsentTest(APITestCase):
         )
         resource_1.state = ResourceStates.OK
         resource_1.save()
-        resource_creation_succeeded(resource_1)
+        orders_services.complete_order(
+            order_or_resource=resource_1, order_type=OrderTypes.CREATE
+        )
 
         resource_2 = ResourceFactory(
             project=other_project,
@@ -816,7 +825,9 @@ class TermsOfServiceConsentTest(APITestCase):
         )
         resource_2.state = ResourceStates.OK
         resource_2.save()
-        resource_creation_succeeded(resource_2)
+        orders_services.complete_order(
+            order_or_resource=resource_2, order_type=OrderTypes.CREATE
+        )
 
         # Check that OfferingUser was created for the user in both projects (same user-offering)
         offering_user = models.OfferingUser.objects.filter(
@@ -1725,7 +1736,9 @@ class TermsOfServiceConsentTest(APITestCase):
         )
         resource_without_tos.state = ResourceStates.OK
         resource_without_tos.save()
-        resource_creation_succeeded(resource_without_tos)
+        orders_services.complete_order(
+            order_or_resource=resource_without_tos, order_type=OrderTypes.CREATE
+        )
         accounts_tasks.create_or_restore_offering_users_for_user(
             self.user.uuid.hex, self.project.uuid.hex
         )
@@ -1770,7 +1783,9 @@ class TermsOfServiceConsentTest(APITestCase):
         )
         resource_without_tos.state = ResourceStates.OK
         resource_without_tos.save()
-        resource_creation_succeeded(resource_without_tos)
+        orders_services.complete_order(
+            order_or_resource=resource_without_tos, order_type=OrderTypes.CREATE
+        )
         accounts_tasks.create_or_restore_offering_users_for_user(
             self.user.uuid.hex, self.project.uuid.hex
         )

@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import test
 
@@ -9,7 +10,6 @@ from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     BillingTypes,
 )
-from waldur_mastermind.marketplace.orders.callbacks import create_resource_plan_period
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_openstack import models as openstack_models
 from waldur_openstack import signals as openstack_signals
@@ -30,7 +30,9 @@ class UsagesSynchronizationTest(test.APITestCase):
         self.resource.offering.type = OPENSTACK_TENANT_OFFERING
         self.resource.offering.save()
         create_offering_components(self.resource.offering)
-        create_resource_plan_period(self.resource)
+        marketplace_models.ResourcePlanPeriod.objects.create(
+            resource=self.resource, plan=self.resource.plan, start=timezone.now()
+        )
 
     def assert_usage_equal(self, name, value):
         self.resource.refresh_from_db()
@@ -133,7 +135,9 @@ class UsageBasedTenantSynchronizationTest(test.APITestCase):
         )
         cores_component.billing_type = BillingTypes.USAGE
         cores_component.save(update_fields=["billing_type"])
-        create_resource_plan_period(self.resource)
+        marketplace_models.ResourcePlanPeriod.objects.create(
+            resource=self.resource, plan=self.resource.plan, start=timezone.now()
+        )
 
     def test_cores_usage_accumulates_on_first_poll(self):
         """First pull defaults to a 1-hour elapsed window: usage = current × 1h."""

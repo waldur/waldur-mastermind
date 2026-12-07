@@ -62,7 +62,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.maintenance import models as maintenance_models
 from waldur_mastermind.marketplace.orders import models as orders_models
-from waldur_mastermind.marketplace.orders.callbacks import sync_order_state
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources.utils import get_or_create_plan_period
 from waldur_mastermind.marketplace.usage import models as usage_models
@@ -804,7 +804,7 @@ class OrderPullTask(BackgroundPullTask):
                 remote_order.state.value,
                 ORDER_STATES_MAP[correct_local_order_state],
             )
-            sync_order_state(local_order, correct_local_order_state)
+            orders_services.sync_order_state(local_order, correct_local_order_state)
 
         local_resource = local_order.resource
 
@@ -816,10 +816,16 @@ class OrderPullTask(BackgroundPullTask):
         pull_fields(("error_message",), local_order, remote_order.to_dict())
 
     def set_instance_erred(self, instance: orders_models.Order, error_message):
-        """Mark order as erred and save error message"""
-        instance.set_state_erred()
-        instance.error_message = error_message
-        instance.save(update_fields=["state", "error_message"])
+        """Mark order as erred and save error message."""
+        if instance.state in OrderStates.PENDING_STATES:
+            orders_services.fail_order(
+                order_or_resource=instance,
+                error_message=error_message,
+                skip_if_finished=True,
+            )
+        elif instance.error_message != error_message:
+            instance.error_message = error_message
+            instance.save(update_fields=["error_message"])
 
 
 class OrderStatePullTask(OrderPullTask):
@@ -875,15 +881,9 @@ class ErredOrderPullTask(OrderPullTask):
                 local_order,
                 remote_order.state.value,
             )
-            local_order.state = correct_local_order_state
-            local_order.save(update_fields=["state"])
-
-            if local_order.type == OrderTypes.UPDATE:
-                local_resource.set_state_updating()
-            if local_order.type == OrderTypes.TERMINATE:
-                local_resource.set_state_terminating()
-
-            local_resource.save(update_fields=["state"])
+            orders_services.start_order_execution(
+                order=local_order, update_resource_state=True
+            )
 
         backend_id = remote_order.marketplace_resource_uuid
         if backend_id and local_resource.backend_id != backend_id:

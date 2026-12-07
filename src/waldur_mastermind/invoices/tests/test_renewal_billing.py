@@ -27,7 +27,7 @@ from waldur_mastermind.marketplace.enums import (
     RenewalTerms,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories
@@ -184,7 +184,9 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
         self.resource.state = ResourceStates.UPDATING
         self.resource.save()
 
-        orders_callbacks.resource_update_succeeded(self.resource)
+        orders_services.complete_order(
+            order_or_resource=self.resource, order_type=OrderTypes.UPDATE
+        )
 
         self.assertEqual(order.cost, Decimal("3375"))
         self.assertEqual(self._invoiced_total() - before, order.cost)
@@ -262,7 +264,9 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
         self.resource.state = ResourceStates.UPDATING
         self.resource.save()
 
-        orders_callbacks.resource_update_succeeded(self.resource)
+        orders_services.complete_order(
+            order_or_resource=self.resource, order_type=OrderTypes.UPDATE
+        )
         self.resource.refresh_from_db()
         order.refresh_from_db()
         MarketplaceBillingService.handle_renewal(self.resource, order)
@@ -313,7 +317,9 @@ class PrepaidRenewalBillingTest(PrepaidRenewalMixin, test.APITestCase):
         self.resource.state = ResourceStates.UPDATING
         self.resource.save()
 
-        orders_callbacks.resource_update_succeeded(self.resource)
+        orders_services.complete_order(
+            order_or_resource=self.resource, order_type=OrderTypes.UPDATE
+        )
 
         self.assertFalse(self._renewal_items(order).exists())
         supplementary = self._supplementary_items()

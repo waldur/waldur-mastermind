@@ -885,14 +885,16 @@ Run type checkings:
         src/waldur_openstack/apps.py \
         src/waldur_pid/apps.py \
         src/waldur_freeipa/apps.py
-    # orders.services is the one way to place, edit and record orders: its
-    # signatures are what every caller builds an order with. The resource
-    # lifecycle events are what billing and plan periods receive.
+    # orders.services is the one way to place, edit, review, execute and settle
+    # orders; order_checks and order_approval back its validation and rules.
+    # The resource lifecycle events are what billing and plan periods receive.
     # catalog.services is what other apps call to keep the offerings they
     # write consistent.
     - |
       uv run pyright \
         src/waldur_mastermind/marketplace/orders/services.py \
+        src/waldur_mastermind/marketplace/orders/order_checks.py \
+        src/waldur_mastermind/marketplace/orders/order_approval.py \
         src/waldur_mastermind/marketplace/resources/events.py \
         src/waldur_mastermind/marketplace/resources/lifecycle.py \
         src/waldur_mastermind/marketplace/catalog/services.py
