@@ -1,4 +1,4 @@
-from ddt import data, ddt
+from ddt import data, ddt, unpack
 from rest_framework import status, test
 
 from waldur_core.permissions.enums import PermissionEnum
@@ -220,3 +220,30 @@ class ResourceUpdateOptionsTest(test.APITestCase):
             },
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    @data(
+        ("owner", "update_options", None),
+        ("owner", "update_options", ["storage"]),
+        ("owner", "update_options", "storage"),
+        ("offering_owner", "update_options_direct", None),
+        ("offering_owner", "update_options_direct", ["storage"]),
+        ("offering_owner", "update_options_direct", "storage"),
+    )
+    @unpack
+    def test_options_that_are_not_an_object_are_refused(self, user, action, options):
+        self.resource.options = {"storage": 512}
+        self.resource.save()
+        if action == "update_options_direct":
+            url = factories.ResourceFactory.get_provider_resource_url(
+                self.resource, action
+            )
+        else:
+            url = factories.ResourceFactory.get_url(self.resource, action)
+        self.client.force_authenticate(getattr(self.fixture, user))
+
+        response = self.client.post(url, {"options": options}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("options", response.data)
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.options, {"storage": 512})
