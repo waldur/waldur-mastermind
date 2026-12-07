@@ -1982,6 +1982,7 @@ class Command(BaseCommand):
                 "auto_detect_institutional": config.auto_detect_institutional,
                 "auto_detect_named_personnel": config.auto_detect_named_personnel,
                 "invitation_proposal_disclosure": config.invitation_proposal_disclosure,
+                "created": _iso(config.created),
             }
             for config in CallCOIConfiguration.objects.select_related("call").order_by(
                 "call__name", "uuid"
@@ -1999,6 +2000,7 @@ class Command(BaseCommand):
                 "max_auto_reassign_attempts": config.max_auto_reassign_attempts,
                 "assignment_expiration_days": config.assignment_expiration_days,
                 "send_reminder_before_expiry_days": config.send_reminder_before_expiry_days,
+                "created": _iso(config.created),
             }
             for config in CallAssignmentConfiguration.objects.select_related(
                 "call"
@@ -2076,6 +2078,7 @@ class Command(BaseCommand):
                 "max_per_proposal": _number(rule.max_per_proposal),
                 "default_amount": _number(rule.default_amount),
                 "is_fixed": rule.is_fixed,
+                "created": _iso(rule.created),
             }
             for rule in CallOfferingComponent.objects.select_related(
                 "requested_offering"
@@ -2090,6 +2093,7 @@ class Command(BaseCommand):
                 "offering_component_uuid": pool.offering_component.uuid.hex,
                 "round_uuid": pool.round.uuid.hex if pool.round else None,
                 "offered_total": _number(pool.offered_total),
+                "created": _iso(pool.created),
             }
             for pool in CallResourcePool.objects.select_related(
                 "offering_component", "round"
@@ -2109,6 +2113,7 @@ class Command(BaseCommand):
                 "min_holders": role.min_holders,
                 "max_holders": role.max_holders,
                 "allows_lead": role.allows_lead,
+                "created": _iso(role.created),
             }
             for role in CallProposalRole.objects.select_related("call").order_by(
                 "call__name", "key"
@@ -2130,7 +2135,11 @@ class Command(BaseCommand):
             .prefetch_related("assigns_roles", "input_steps")
             .order_by("call__name", "order", "id")
         ):
-            row = {"call_uuid": step.call.uuid.hex, "key": step.key}
+            row = {
+                "call_uuid": step.call.uuid.hex,
+                "key": step.key,
+                "created": _iso(step.created),
+            }
             for field in CALL_WORKFLOW_STEP_FIELDS:
                 row[field] = getattr(step, field)
             if step.min_score_threshold is not None:
@@ -2183,6 +2192,7 @@ class Command(BaseCommand):
                     else None,
                     "internal_notes": instance.internal_notes,
                     "run_uuid": instance.run.uuid.hex if instance.run_id else None,
+                    "created": _iso(instance.created),
                 }
             )
         return rows
@@ -2213,6 +2223,7 @@ class Command(BaseCommand):
                         user.uuid.hex for user in proposal_panels.members_of(panel)
                     ),
                     "chair_uuid": _uuid(chair),
+                    "created": _iso(panel.created),
                 }
             )
         return rows
@@ -2254,6 +2265,7 @@ class Command(BaseCommand):
                 "opened_by_uuid": _uuid(row.opened_by),
                 "opened_reason": row.opened_reason,
                 "sent_notifications": row.sent_notifications,
+                "created": _iso(row.created),
             }
             for row in RoundStep.objects.select_related(
                 "round", "call_step", "opened_by"
@@ -2683,6 +2695,7 @@ class Command(BaseCommand):
                     "submitted_at": contribution.submitted_at.isoformat()
                     if contribution.submitted_at
                     else None,
+                    "created": _iso(contribution.created),
                 }
             )
         return rows
@@ -2711,6 +2724,7 @@ class Command(BaseCommand):
                     "rejection_reason": s.rejection_reason,
                     "matched_keywords": s.matched_keywords,
                     "top_matching_proposals": s.top_matching_proposals,
+                    "created": _iso(s.created),
                 }
             )
         return suggestions

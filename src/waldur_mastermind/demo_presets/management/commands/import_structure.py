@@ -8660,6 +8660,9 @@ class Command(BaseCommand):
                                 CallManagingOrganisation.objects.filter(
                                     uuid=uuid
                                 ).update(**defaults)
+                                self._keep_created(
+                                    CallManagingOrganisation, org_data, uuid=uuid
+                                )
                             self.stats["call_managing_organisations"]["updated"] += 1
                         else:
                             self.stats["call_managing_organisations"]["skipped"] += 1
@@ -8674,6 +8677,11 @@ class Command(BaseCommand):
                                     CallManagingOrganisation.objects.filter(
                                         customer=customer
                                     ).update(**defaults)
+                                    self._keep_created(
+                                        CallManagingOrganisation,
+                                        org_data,
+                                        customer=customer,
+                                    )
                                 self.stats["call_managing_organisations"][
                                     "updated"
                                 ] += 1
@@ -8685,6 +8693,9 @@ class Command(BaseCommand):
                             with transaction.atomic():
                                 CallManagingOrganisation.objects.create(
                                     uuid=uuid, **defaults
+                                )
+                                self._keep_created(
+                                    CallManagingOrganisation, org_data, uuid=uuid
                                 )
                             self.stats["call_managing_organisations"]["created"] += 1
                 else:
@@ -8783,12 +8794,14 @@ class Command(BaseCommand):
                         if self.update_existing:
                             with transaction.atomic():
                                 Call.objects.filter(uuid=uuid).update(**defaults)
+                                self._keep_created(Call, call_data, uuid=uuid)
                             self.stats["calls"]["updated"] += 1
                         else:
                             self.stats["calls"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             Call.objects.create(uuid=uuid, **defaults)
+                            self._keep_created(Call, call_data, uuid=uuid)
                         self.stats["calls"]["created"] += 1
                 else:
                     existing = Call.objects.filter(uuid=uuid).exists()
@@ -9011,12 +9024,16 @@ class Command(BaseCommand):
                                 RequestedOffering.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                                self._keep_created(
+                                    RequestedOffering, ro_data, uuid=uuid
+                                )
                             self.stats["requested_offerings"]["updated"] += 1
                         else:
                             self.stats["requested_offerings"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             RequestedOffering.objects.create(uuid=uuid, **defaults)
+                            self._keep_created(RequestedOffering, ro_data, uuid=uuid)
                         self.stats["requested_offerings"]["created"] += 1
                 else:
                     existing = RequestedOffering.objects.filter(uuid=uuid).exists()
@@ -9101,12 +9118,18 @@ class Command(BaseCommand):
                                 CallResourceTemplate.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                                self._keep_created(
+                                    CallResourceTemplate, template_data, uuid=uuid
+                                )
                             self.stats["call_resource_templates"]["updated"] += 1
                         else:
                             self.stats["call_resource_templates"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             CallResourceTemplate.objects.create(uuid=uuid, **defaults)
+                            self._keep_created(
+                                CallResourceTemplate, template_data, uuid=uuid
+                            )
                         self.stats["call_resource_templates"]["created"] += 1
                 else:
                     existing = CallResourceTemplate.objects.filter(uuid=uuid).exists()
@@ -9126,8 +9149,30 @@ class Command(BaseCommand):
                 )
                 self.stats["call_resource_templates"]["errors"] += 1
 
-    def _upsert(self, section, model, uuid, defaults):
-        """Create or, with update_existing, update the ``model`` row ``uuid``."""
+    def _created_of(self, entry):
+        """The ``created`` time an entry carries. A value that is not a date
+        and time is reported, and the row keeps the time of the import."""
+        value = entry.get("created")
+        created = self._parse_datetime(value)
+        if value and created is None:
+            self.stdout.write(
+                self.style.WARNING(
+                    f"Entry {entry.get('uuid') or entry.get('key')}: created "
+                    f"{value!r} is not a date and time, keeping the import time"
+                )
+            )
+        return created
+
+    def _keep_created(self, model, entry, **lookup):
+        """Give the row found by ``lookup`` the ``created`` time its entry
+        carries: for migrated history it is part of the record."""
+        created = self._created_of(entry)
+        if created and not self.dry_run:
+            model.objects.filter(**lookup).update(created=created)
+
+    def _upsert(self, section, model, uuid, defaults, entry):
+        """Create or, with update_existing, update the ``model`` row ``uuid``,
+        giving it the ``created`` time of its ``entry``."""
         existing = model.objects.filter(uuid=uuid).exists()
         if existing and not self.update_existing:
             self.stats[section]["skipped"] += 1
@@ -9137,6 +9182,7 @@ class Command(BaseCommand):
                 model.objects.filter(uuid=uuid).update(**defaults)
             else:
                 model.objects.create(uuid=uuid, **defaults)
+            self._keep_created(model, entry, uuid=uuid)
         self.stats[section]["updated" if existing else "created"] += 1
 
     def import_call_offering_components(self, components_data):
@@ -9175,6 +9221,7 @@ class Command(BaseCommand):
                             "default_amount": default,
                             "is_fixed": is_fixed,
                         },
+                        data,
                     )
             except Exception as e:
                 self.stdout.write(
@@ -9221,6 +9268,7 @@ class Command(BaseCommand):
                             "round": call_round,
                             "offered_total": data["offered_total"],
                         },
+                        data,
                     )
             except Exception as e:
                 self.stdout.write(
@@ -9308,12 +9356,14 @@ class Command(BaseCommand):
                         if self.update_existing:
                             with transaction.atomic():
                                 Round.objects.filter(uuid=uuid).update(**defaults)
+                                self._keep_created(Round, round_data, uuid=uuid)
                             self.stats["rounds"]["updated"] += 1
                         else:
                             self.stats["rounds"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             Round.objects.create(uuid=uuid, **defaults)
+                            self._keep_created(Round, round_data, uuid=uuid)
                         self.stats["rounds"]["created"] += 1
                 else:
                     existing = Round.objects.filter(uuid=uuid).exists()
@@ -9448,12 +9498,14 @@ class Command(BaseCommand):
                         if self.update_existing:
                             with transaction.atomic():
                                 Proposal.objects.filter(uuid=uuid).update(**defaults)
+                                self._keep_created(Proposal, proposal_data, uuid=uuid)
                             self.stats["proposals"]["updated"] += 1
                         else:
                             self.stats["proposals"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             Proposal.objects.create(uuid=uuid, **defaults)
+                            self._keep_created(Proposal, proposal_data, uuid=uuid)
                         self.stats["proposals"]["created"] += 1
                 else:
                     existing = Proposal.objects.filter(uuid=uuid).exists()
@@ -9551,12 +9603,16 @@ class Command(BaseCommand):
                                 RequestedResource.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                                self._keep_created(
+                                    RequestedResource, rr_data, uuid=uuid
+                                )
                             self.stats["requested_resources"]["updated"] += 1
                         else:
                             self.stats["requested_resources"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             RequestedResource.objects.create(uuid=uuid, **defaults)
+                            self._keep_created(RequestedResource, rr_data, uuid=uuid)
                         self.stats["requested_resources"]["created"] += 1
                 else:
                     existing = RequestedResource.objects.filter(uuid=uuid).exists()
@@ -9653,6 +9709,7 @@ class Command(BaseCommand):
                             AwardedResource.objects.filter(uuid=uuid).update(**defaults)
                         else:
                             AwardedResource.objects.create(uuid=uuid, **defaults)
+                        self._keep_created(AwardedResource, awarded_data, uuid=uuid)
                         # An award in the dump is the award: never refill it
                         # from the request afterwards.
                         Proposal.objects.filter(
@@ -9803,12 +9860,14 @@ class Command(BaseCommand):
                         if self.update_existing:
                             with transaction.atomic():
                                 Review.objects.filter(uuid=uuid).update(**defaults)
+                                self._keep_created(Review, review_data, uuid=uuid)
                             self.stats["reviews"]["updated"] += 1
                         else:
                             self.stats["reviews"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             Review.objects.create(uuid=uuid, **defaults)
+                            self._keep_created(Review, review_data, uuid=uuid)
                         self.stats["reviews"]["created"] += 1
                     if review_data.get("criteria_scores"):
                         review = Review.objects.get(uuid=uuid)
@@ -9904,6 +9963,7 @@ class Command(BaseCommand):
                         role = CallProposalRole(call=call, key=key, **values)
                         role.full_clean()
                         role.save()
+                    self._keep_created(CallProposalRole, role_data, call=call, key=key)
                 self.stats["call_proposal_roles"][
                     "updated" if existing else "created"
                 ] += 1
@@ -10075,6 +10135,7 @@ class Command(BaseCommand):
                         step = CallWorkflowStep.create_default(call, key, **values)
                         self._clean_step(step)
                         notification_rules.seed_default_rules(step)
+                    self._keep_created(CallWorkflowStep, step_data, pk=step.pk)
                     if assigns_roles is not None:
                         CallWorkflowStep.check_assigned_roles(
                             step.kind, call.pk, assigns_roles
@@ -10235,6 +10296,9 @@ class Command(BaseCommand):
                             self.stats["proposal_workflow_step_instances"][
                                 "created"
                             ] += 1
+                        self._keep_created(
+                            ProposalWorkflowStepInstance, inst, uuid=uuid
+                        )
                         # Keep the proposal's pointer consistent with its
                         # active step (the submit/advance actions do this).
                         if (
@@ -10375,6 +10439,7 @@ class Command(BaseCommand):
                     "opened_reason": data.get("opened_reason", ""),
                     "sent_notifications": data.get("sent_notifications", []),
                 },
+                created=self._created_of(data),
                 existing=RoundStep.objects.filter(uuid=data["uuid"]).first()
                 or RoundStep.objects.filter(
                     round=call_round, call_step=call_step
@@ -10412,7 +10477,7 @@ class Command(BaseCommand):
                     "granted_limits": data.get("granted_limits", {}),
                     "applied_changes": data.get("applied_changes", {}),
                 },
-                created=self._parse_datetime(data.get("created")),
+                created=self._created_of(data),
             )
 
         self._import_rows(
@@ -10465,7 +10530,7 @@ class Command(BaseCommand):
                     "coi_declaration_text": data.get("coi_declaration_text", ""),
                     "coi_declaration_only": data.get("coi_declaration_only", False),
                 },
-                created=self._parse_datetime(data.get("created")),
+                created=self._created_of(data),
             )
 
         self._import_rows(
@@ -10544,7 +10609,7 @@ class Command(BaseCommand):
                     "closed_by": self._user_or_none(data, "closed_by_uuid"),
                     "resolution": data.get("resolution", ""),
                 },
-                created=self._parse_datetime(data.get("created")),
+                created=self._created_of(data),
             )
 
         self._import_rows(
@@ -11197,12 +11262,18 @@ class Command(BaseCommand):
                                 CallCOIConfiguration.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                                self._keep_created(
+                                    CallCOIConfiguration, config_data, uuid=uuid
+                                )
                             self.stats["call_coi_configurations"]["updated"] += 1
                         else:
                             self.stats["call_coi_configurations"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             CallCOIConfiguration.objects.create(uuid=uuid, **defaults)
+                            self._keep_created(
+                                CallCOIConfiguration, config_data, uuid=uuid
+                            )
                         self.stats["call_coi_configurations"]["created"] += 1
                 else:
                     existing = CallCOIConfiguration.objects.filter(uuid=uuid).exists()
@@ -11295,6 +11366,9 @@ class Command(BaseCommand):
                                 CallAssignmentConfiguration.objects.filter(
                                     uuid=uuid
                                 ).update(**defaults)
+                                self._keep_created(
+                                    CallAssignmentConfiguration, config_data, uuid=uuid
+                                )
                         stats["updated"] += 1
                     else:
                         stats["skipped"] += 1
@@ -11303,6 +11377,9 @@ class Command(BaseCommand):
                         with transaction.atomic():
                             CallAssignmentConfiguration.objects.create(
                                 uuid=uuid, **defaults
+                            )
+                            self._keep_created(
+                                CallAssignmentConfiguration, config_data, uuid=uuid
                             )
                     stats["created"] += 1
 
@@ -11472,12 +11549,12 @@ class Command(BaseCommand):
         Each entry is ``{"call_uuid", "key", "member_uuids", "chair_uuid"}``
         and names a panel the call already has -- one its template brought,
         say. An entry that also gives the panel's ``name`` (with its
-        ``description``, ``order`` and the codes of the science domains and
-        sub-domains it covers, as an export writes them) creates the panel
-        when the call lacks it, and sets those on it. Members must hold the
-        panel member role on the call and the chair must be one of them, as
-        the API requires. The seats are set on every import, replacing the
-        panel's members.
+        ``description``, ``order``, ``created`` time and the codes of the
+        science domains and sub-domains it covers, as an export writes them)
+        creates the panel when the call lacks it, and sets those on it.
+        Members must hold the panel member role on the call and the chair
+        must be one of them, as the API requires. The seats are set on every
+        import, replacing the panel's members.
         """
         if not entries:
             return
@@ -11499,6 +11576,7 @@ class Command(BaseCommand):
             if entry.get("name"):
                 try:
                     panel = self._define_call_panel(panel, entry)
+                    self._keep_created(CallPanel, entry, pk=panel.pk)
                 except Exception as e:
                     self.stdout.write(
                         self.style.WARNING(f"Skipping panel {entry.get('key')}: {e}")
@@ -12158,12 +12236,14 @@ class Command(BaseCommand):
                                 ReviewerSuggestion.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                                self._keep_created(ReviewerSuggestion, item, uuid=uuid)
                             self.stats["reviewer_suggestions"]["updated"] += 1
                         else:
                             self.stats["reviewer_suggestions"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             ReviewerSuggestion.objects.create(uuid=uuid, **defaults)
+                            self._keep_created(ReviewerSuggestion, item, uuid=uuid)
                         self.stats["reviewer_suggestions"]["created"] += 1
                 else:
                     self.stats["reviewer_suggestions"]["created"] += 1
@@ -12346,12 +12426,16 @@ class Command(BaseCommand):
                                 AssignmentBatch.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                                self._keep_created(
+                                    AssignmentBatch, batch_data, uuid=uuid
+                                )
                             self.stats["assignment_batches"]["updated"] += 1
                         else:
                             self.stats["assignment_batches"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             AssignmentBatch.objects.create(uuid=uuid, **defaults)
+                            self._keep_created(AssignmentBatch, batch_data, uuid=uuid)
                         self.stats["assignment_batches"]["created"] += 1
                 else:
                     existing = AssignmentBatch.objects.filter(uuid=uuid).exists()
@@ -12484,6 +12568,7 @@ class Command(BaseCommand):
                             uuid=uuid, **values
                         )
                         stats["updated"] += 1
+                    self._keep_created(StepContribution, row, uuid=uuid)
             except Exception as e:
                 self.stdout.write(
                     self.style.WARNING(
@@ -12570,12 +12655,14 @@ class Command(BaseCommand):
                                 AssignmentItem.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                                self._keep_created(AssignmentItem, item_data, uuid=uuid)
                             self.stats["assignment_items"]["updated"] += 1
                         else:
                             self.stats["assignment_items"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             AssignmentItem.objects.create(uuid=uuid, **defaults)
+                            self._keep_created(AssignmentItem, item_data, uuid=uuid)
                         self.stats["assignment_items"]["created"] += 1
                 else:
                     existing = AssignmentItem.objects.filter(uuid=uuid).exists()
