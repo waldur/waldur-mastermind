@@ -4,8 +4,6 @@ from collections import defaultdict
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
-from django.utils import timezone
-from reversion import revisions as reversion
 
 from waldur_core.core import utils as core_utils
 from waldur_core.core.utils import get_system_robot
@@ -26,7 +24,7 @@ from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.policy import models, tasks
 
-from . import enums, structures
+from . import enums, resource_flags, structures
 
 logger = logging.getLogger(__name__)
 
@@ -96,65 +94,13 @@ def _save_resource_with_reversion(
 
     Caller should pass system_robot to avoid repeated get_system_robot() lookups.
     """
-    old_value = getattr(resource, field_name)
-    setattr(resource, field_name, new_value)
-    update_fields = [field_name, "attributes"]
-    if field_name == "paused" and not new_value and resource.paused_by_grace_period:
-        # A lifted pause no longer belongs to the grace period.
-        resource.paused_by_grace_period = False
-        update_fields.append("paused_by_grace_period")
-
-    scope_name = str(policy.scope) if policy.scope else ""
-
-    # Collect policy details for audit trail (varies by policy type)
-    policy_details = {}
-    if hasattr(policy, "limit_cost"):
-        policy_details["limit_cost"] = str(policy.limit_cost)
-    if hasattr(policy, "limit_type"):
-        policy_details["limit_type"] = policy.limit_type
-    if hasattr(policy, "grace_ratio"):
-        policy_details["grace_ratio"] = str(policy.grace_ratio)
-    if hasattr(policy, "actions") and isinstance(policy.actions, str):
-        policy_details["actions"] = policy.actions
-
-    comment = (
-        f"Policy action '{action_name}': {field_name} changed from {old_value} to {new_value}. "
-        f"Policy: {type(policy).__name__} {policy.uuid.hex}. "
-        f"Scope: {scope_name}."
+    resource_flags.save_flag_changes(
+        resource,
+        policy,
+        [(action_name, field_name, new_value)],
+        extra_comment=extra_comment,
+        system_robot=system_robot,
     )
-    if policy_details.get("limit_cost"):
-        comment += f" Threshold: {policy_details['limit_cost']}."
-    if extra_comment:
-        comment += f" {extra_comment}"
-
-    # Store attribution metadata on the resource for frontend tooltips
-    if not resource.attributes:
-        resource.attributes = {}
-    attribution = resource.attributes.get("_policy_attribution", {})
-    attribution[field_name] = {
-        "policy_class": type(policy).__name__,
-        "policy_uuid": policy.uuid.hex,
-        "action": action_name,
-        "scope_name": scope_name,
-        "timestamp": timezone.now().isoformat(),
-        **policy_details,
-    }
-    resource.attributes["_policy_attribution"] = attribution
-
-    if system_robot is None:
-        system_robot = get_system_robot()
-
-    # Mark as mocked to prevent re-entrant policy evaluation: the resource.save()
-    # triggers post_save → policy handler, which would evaluate other policies on the
-    # same project and potentially raise PolicyException, crashing the current action.
-    resource.is_mocked = True
-    try:
-        with reversion.create_revision():
-            resource.save(update_fields=update_fields)
-            reversion.set_user(system_robot)
-            reversion.set_comment(comment)
-    finally:
-        resource.is_mocked = False
 
 
 def _emit_events_bulk(pending_events):
@@ -525,8 +471,8 @@ def lift_slurm_actions(policy, action_names):
     the resource's usage now is. Over the threshold the action held it; under
     it, the policy's next evaluation would have lifted it -- but usage can drop
     (a new period, a raised allocation) before that evaluation runs, and a
-    deleted policy has none. Telling the action's own flags apart is not an
-    option: the per-resource evaluation does not record who set them. A flag
+    deleted policy has none. The action's own flags are not told apart by
+    their attribution: flags set before every path recorded one carry none. A flag
     staff set by hand (``set_paused`` / ``set_downscaled``) is lifted too, as
     the policy's own evaluation already lifts one under the threshold.
 
