@@ -90,6 +90,10 @@ from waldur_mastermind.common.serializers import (
     TRANSFORM_CASES,
     TRANSFORM_FIELD_TYPES,
     VISIBLE_IF_FIELD_TYPES,
+    VISIBLE_IF_NOT_EMPTY_EXCLUDED_TYPES,
+    VISIBLE_IF_OPERATOR_IN,
+    VISIBLE_IF_OPERATOR_NOT_EMPTY,
+    VISIBLE_IF_OPERATORS,
     VISIBLE_IF_STRUCTURED_FIELD_KEYS,
     VISIBLE_IF_STRUCTURED_FIELD_TYPES,
     CidrOptionPolicySerializer,
@@ -3911,14 +3915,38 @@ class OptionVisibleIfSerializer(serializers.Serializer):
             "such as k8s_cluster.install_longhorn."
         )
     )
-    values = serializers.ListField(
-        child=OptionVisibleIfValueField(),
-        allow_empty=False,
+    operator = serializers.ChoiceField(
+        choices=VISIBLE_IF_OPERATORS,
+        required=False,
         help_text=_(
-            "The option is shown when the referenced option has one of these values. "
-            "For a multi-select option, when any of its selected values is listed."
+            "in (the default): the option is shown when the referenced option "
+            "has one of the values. not_empty: when the referenced option has "
+            "any value; a blank text, an empty list or nothing is no value, "
+            "while 0 is a value. not_empty cannot refer to a boolean option."
         ),
     )
+    values = serializers.ListField(
+        child=OptionVisibleIfValueField(),
+        # An empty list is refused in validate() for the in operator; the
+        # not_empty operator drops whatever values it is sent.
+        allow_empty=True,
+        required=False,
+        help_text=_(
+            "The option is shown when the referenced option has one of these values. "
+            "For a multi-select option, when any of its selected values is listed. "
+            "Required unless the operator is not_empty, which does not use them."
+        ),
+    )
+
+    def validate(self, attrs):
+        if attrs.get("operator") == VISIBLE_IF_OPERATOR_NOT_EMPTY:
+            # The rule asks only whether there is a value; values mean nothing.
+            attrs.pop("values", None)
+        elif not attrs.get("values"):
+            raise serializers.ValidationError(
+                {"values": _("Values are required unless the operator is not_empty.")}
+            )
+        return attrs
 
 
 # Option types whose value can be required to be unique across an offering.
@@ -4325,6 +4353,10 @@ class OfferingOptionsSerializer(serializers.Serializer):
                 )
             parent = options[field]
             parent_type = parent.get("type")
+            operator = rule.get("operator") or VISIBLE_IF_OPERATOR_IN
+            if operator == VISIBLE_IF_OPERATOR_NOT_EMPTY:
+                self._validate_not_empty_visible_if(parent_type, keys, params)
+                continue
             values = rule["values"]
             if keys:
                 self._validate_nested_visible_if(parent_type, keys, values, params)
@@ -4352,6 +4384,39 @@ class OfferingOptionsSerializer(serializers.Serializer):
                     ),
                     params,
                 )
+
+    def _validate_not_empty_visible_if(self, parent_type, keys, params):
+        """A rule on whether an option has a value: any input may control
+        it, as a whole, except a switch, whose "off" may or may not be sent,
+        and one whose value is not kept with the others."""
+        if keys:
+            raise self._visible_if_error(
+                _(
+                    "Option %(name)s can name a key inside %(field)s only to "
+                    "check it for given values."
+                ),
+                params,
+            )
+        if parent_type == "boolean":
+            # A switch the customer never touched sends nothing, one ticked
+            # and unticked sends false: the same "off" would hide the option
+            # in one case and show it in the other.
+            raise self._visible_if_error(
+                _(
+                    "Option %(field)s referenced by option %(name)s is a "
+                    "switch: list the values that show the option instead."
+                ),
+                params,
+            )
+        if parent_type in VISIBLE_IF_NOT_EMPTY_EXCLUDED_TYPES:
+            raise self._visible_if_error(
+                _(
+                    "Option %(field)s referenced by option %(name)s cannot "
+                    "decide whether it is shown: its value is not kept with "
+                    "the order."
+                ),
+                params,
+            )
 
     def _validate_nested_visible_if(self, parent_type, keys, values, params):
         """A rule on a key inside a structured option: the option must hold an

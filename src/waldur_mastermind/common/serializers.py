@@ -1759,6 +1759,17 @@ NON_INPUT_FIELD_TYPES = frozenset({"component_sum"})
 # Option types whose value can decide whether another option is shown.
 VISIBLE_IF_FIELD_TYPES = ("boolean", "select_string", "select_string_multi")
 
+# How a visible_if rule reads the option it refers to: "in" shows the option
+# when that one has one of the rule's values, "not_empty" when it has any.
+VISIBLE_IF_OPERATOR_IN = "in"
+VISIBLE_IF_OPERATOR_NOT_EMPTY = "not_empty"
+VISIBLE_IF_OPERATORS = (VISIBLE_IF_OPERATOR_IN, VISIBLE_IF_OPERATOR_NOT_EMPTY)
+
+# Option types that cannot decide whether another option has a value: a
+# secret is never stored with the other values, so a stored order or
+# resource would read as having none.
+VISIBLE_IF_NOT_EMPTY_EXCLUDED_TYPES = NON_INPUT_FIELD_TYPES | {SECRET_FIELD_TYPE}
+
 # Option types whose value is an object: a visible_if rule may name a key
 # inside it with a dotted path, such as "k8s_cluster.install_longhorn". The
 # keys a rule may name, per type: those whose meaning is settled.
@@ -2035,11 +2046,31 @@ def _option_value_matches(option, value, values):
     return False
 
 
+def _is_empty_option_value(value):
+    """A blank text, an empty list or object, or nothing; False and 0 are values."""
+    if isinstance(value, str):
+        return not value.strip()
+    if isinstance(value, list | tuple | dict):
+        return not value
+    return value is None
+
+
+def _visible_if_matches(option, value, rule):
+    """Whether a submitted option value satisfies a visible_if rule."""
+    operator = rule.get("operator") or VISIBLE_IF_OPERATOR_IN
+    if operator == VISIBLE_IF_OPERATOR_NOT_EMPTY:
+        return not _is_empty_option_value(value)
+    if operator == VISIBLE_IF_OPERATOR_IN:
+        return _option_value_matches(option, value, rule.get("values") or [])
+    return False
+
+
 def get_hidden_options(options, values):
     """Names of the options hidden by their visible_if rules.
 
     An option with a visible_if rule is shown only when the option it refers
-    to is itself shown and its value matches one of the rule's values. A hidden
+    to is itself shown and its value matches one of the rule's values, or,
+    for a rule with the not_empty operator, has any value at all. A hidden
     option counts as having no value, so hiding cascades down a chain. A rule
     that refers to an unknown option, or that is part of a cycle, hides the
     option; both are rejected when the offering is saved.
@@ -2065,6 +2096,13 @@ def get_hidden_options(options, values):
             rule_values = rule.get("values") or []
             if parent is None or parent in path:
                 result = False
+            elif (
+                keys
+                and (rule.get("operator") or VISIBLE_IF_OPERATOR_IN)
+                != VISIBLE_IF_OPERATOR_IN
+            ):
+                # Only a rule on given values may name a key inside an option.
+                result = False
             elif keys:
                 parent_option = as_dict(options[parent])
                 result = (
@@ -2075,10 +2113,8 @@ def get_hidden_options(options, values):
                     )
                 )
             else:
-                result = is_visible(parent, path | {name}) and _option_value_matches(
-                    as_dict(options[parent]),
-                    values.get(parent),
-                    rule_values,
+                result = is_visible(parent, path | {name}) and _visible_if_matches(
+                    as_dict(options[parent]), values.get(parent), rule
                 )
         visibility[name] = result
         return result
