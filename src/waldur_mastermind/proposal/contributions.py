@@ -15,6 +15,8 @@ step, never mix with another's.
 """
 
 from collections import defaultdict
+from decimal import Decimal
+from fractions import Fraction
 from uuid import UUID
 
 from django.contrib.auth import get_user_model
@@ -1003,23 +1005,23 @@ def criterion_key(criterion) -> str:
     return UUID(str(criterion.uuid)).hex
 
 
-def weighted_review_score(criteria, scores: dict) -> int | None:
+def weighted_review_score(criteria, scores: dict, scale) -> Decimal | None:
     """The overall score ``scores`` give a review on ``criteria``: their
-    average weighted by each criterion's weight, rounded half up.
+    average weighted by each criterion's weight, rounded half up to the
+    nearest score of ``scale``.
 
     Criteria without a score are left out. None when none is scored.
     """
     weighted = [
-        (criterion.weight, scores[criterion_key(criterion)])
+        (criterion.weight, Fraction(str(scores[criterion_key(criterion)])))
         for criterion in criteria
-        if scores.get(criterion_key(criterion))
+        if scores.get(criterion_key(criterion)) is not None
     ]
     if not weighted:
         return None
     total_weight = sum(weight for weight, _ in weighted)
     total = sum(weight * score for weight, score in weighted)
-    # Whole numbers throughout, so that x.5 rounds up exactly.
-    return (2 * total + total_weight) // (2 * total_weight)
+    return scale.nearest(total / total_weight)
 
 
 def reviews_in_step(step):
@@ -1610,9 +1612,13 @@ def contribution_scores(instance) -> list[float]:
     if not counted:
         return []
     scores = {}
-    for review in models.Review.objects.filter(
-        contribution__in=counted, state=models.Review.States.SUBMITTED
-    ).select_related("contribution"):
+    for review in (
+        models.Review.objects.filter(
+            contribution__in=counted, state=models.Review.States.SUBMITTED
+        )
+        .filter(summary_score__isnull=False)
+        .select_related("contribution")
+    ):
         scores[review.contribution.pk] = float(review.summary_score)
     checklist_id = instance.call_step.checklist_id
     if checklist_id:

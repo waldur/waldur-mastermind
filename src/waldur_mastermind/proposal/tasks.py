@@ -30,6 +30,7 @@ from waldur_mastermind.proposal import (
     notification_rules,
     proposal_roles,
     provider_calls,
+    review_scale,
     round_reports,
     runs,
     step_discussions,
@@ -43,7 +44,6 @@ from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal import status_labels as step_status_labels
 from waldur_mastermind.proposal.enums import (
     AWARD_RESPONSE_KEY,
-    REVIEW_SCORE_MAX,
     CallStates,
     ChangeRequestParts,
     NotificationRuleRecipients,
@@ -693,6 +693,10 @@ def _call_manager_emails_off_team(proposal):
     )
 
 
+def _rounded_score(value):
+    return None if value is None else round(value, 2)
+
+
 def criterion_scores(review) -> list[dict]:
     """The review's score on each criterion of its step, for a mail:
     ``{name, weight, score}`` in the criteria's order, score None when unrated.
@@ -723,8 +727,8 @@ def notify_call_managers_about_new_review(review_uuid):
         "call_name": review.proposal.round.call.name,
         "reviewer_name": review.reviewer.full_name,
         "submission_date": review.modified,
-        "score": review.summary_score,
-        "max_score": str(REVIEW_SCORE_MAX),
+        "score": review_scale.number(review.summary_score),
+        "max_score": review_scale.display(review.proposal.round.call.review_score_max),
         "criteria": criterion_scores(review),
         **review_counts,
     }
@@ -1446,15 +1450,18 @@ def reviews_completed_mails(proposal):
         else "N/A",
         "call_name": call.name,
         "reviews_count": completed_reviews.count(),
-        "average_score": completed_reviews.aggregate(avg_score=Avg("summary_score"))[
-            "avg_score"
-        ],
+        "average_score": review_scale.number(
+            _rounded_score(
+                completed_reviews.aggregate(avg_score=Avg("summary_score"))["avg_score"]
+            )
+        ),
+        "max_score": review_scale.display(call.review_score_max),
         "reviews": [
             {
                 "reviewer_name": review.reviewer.full_name
                 if review.reviewer
                 else "N/A",
-                "score": review.summary_score,
+                "score": review_scale.number(review.summary_score),
                 "criteria": criterion_scores(review),
                 "submitted_at": review.modified,
             }

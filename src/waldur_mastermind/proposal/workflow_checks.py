@@ -21,11 +21,13 @@ run on calls only.
 
 import dataclasses
 from collections.abc import Callable
+from decimal import Decimal
 
 from django.db.models import Count
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
+from waldur_core.checklist.enums import QuestionTypes
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import OfferingStates
@@ -34,6 +36,7 @@ from waldur_mastermind.proposal import (
     call_transfer,
     models,
     provider_calls,
+    review_scale,
     serializers,
     utils,
     workflow_diff,
@@ -1787,6 +1790,118 @@ def score_gate_without_scores(context):
                 [
                     _ref("step", "min_score_threshold", step["key"]),
                     _ref("step", "input_steps", step["key"]),
+                ],
+            )
+        )
+    return findings
+
+
+def _review_scale(context):
+    return review_scale.ReviewScale.from_values(context.description["call"]["settings"])
+
+
+def _may_score_by_ratings(context, step):
+    """Whether ``step``'s contributions may score the proposal with the rating
+    questions of its form rather than reviews (``contributions.step_score``):
+    those answers have the question's range, not the call's scale."""
+    if step["contributors"]["source"] == ContributorSources.NONE:
+        return False
+    if step["checklist"] is None:
+        return False
+    for form in context.document.get("checklists") or []:
+        if isinstance(form, dict) and form.get("name") == step["checklist"]["name"]:
+            return any(
+                isinstance(question, dict)
+                and question.get("question_type") == QuestionTypes.RATING
+                for question in form.get("questions") or []
+            )
+    # A form the document does not carry may have rating questions.
+    return True
+
+
+def _gate_may_read_ratings(context, step):
+    """Whether ``step``'s score threshold may be checked against rating
+    answers: a step without work of its own reads its input steps' scores
+    first (``workflow_service.gate_score``)."""
+    return _reads_proposal_reviews(step) and any(
+        (source := context.by_key.get(key))
+        and source["enabled"]
+        and _may_score_by_ratings(context, source)
+        for key in step["input_steps"]
+    )
+
+
+@rule(
+    "score_threshold_above_scale",
+    ERROR,
+    gettext_lazy("Score threshold above the scale"),
+)
+def score_threshold_above_scale(context):
+    """A score threshold above the highest score of the call's scale is
+    never reached: every proposal stops at the step."""
+    scale = _review_scale(context)
+    return [
+        context.finding(
+            step["key"],
+            "min_score_threshold",
+            _(
+                "The step needs a score of %(threshold)s, and the call's scores "
+                "go up to %(max)s. Every proposal would stop here."
+            )
+            % {
+                "threshold": review_scale.display(step["min_score_threshold"]),
+                "max": review_scale.display(scale.max),
+            },
+            [
+                _ref("step", "min_score_threshold", step["key"]),
+                _ref("call", "review_score_max"),
+            ],
+        )
+        for step in context.enabled
+        if step["min_score_threshold"] is not None
+        and Decimal(str(step["min_score_threshold"])) > scale.max
+        and not _gate_may_read_ratings(context, step)
+    ]
+
+
+@rule(
+    "score_spread_beyond_scale",
+    WARNING,
+    gettext_lazy("Score condition beyond the scale"),
+)
+def score_spread_beyond_scale(context):
+    """Two scores of the call's scale lie at most its range apart: a step
+    running only on a wider spread never runs."""
+    scale = _review_scale(context)
+    findings = []
+    for step in context.enabled:
+        condition = step["run_condition"] or {}
+        spread = condition.get("score_spread_above")
+        if spread is None or Decimal(str(spread)) < scale.range:
+            continue
+        source = context.by_key.get(condition.get("step"))
+        # A contribution without a review is scored by its form's ratings
+        # (``contributions.contribution_scores``), whose range may be wider.
+        if source is not None and _may_score_by_ratings(context, source):
+            continue
+        findings.append(
+            context.finding(
+                step["key"],
+                "run_condition",
+                _(
+                    "Step '%(step)s' runs only when scores lie more than "
+                    "%(points)s points apart, and the call's scores lie at most "
+                    "%(range)s points apart: it never runs."
+                )
+                % {
+                    "step": step["name"],
+                    "points": review_scale.display(spread),
+                    "range": review_scale.display(scale.range),
+                },
+                [
+                    _ref("step", "run_condition", step["key"]),
+                    _ref("call", "review_score_min"),
+                    _ref("call", "review_score_max"),
                 ],
             )
         )

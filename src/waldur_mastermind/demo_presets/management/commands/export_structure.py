@@ -78,7 +78,7 @@ from waldur_mastermind.policy.models import (
     ProjectEstimatedCostPolicy,
     SlurmPeriodicUsagePolicy,
 )
-from waldur_mastermind.proposal import contributions, proposal_roles
+from waldur_mastermind.proposal import contributions, proposal_roles, review_scale
 from waldur_mastermind.proposal.models import (
     AssignmentBatch,
     AssignmentItem,
@@ -1918,6 +1918,9 @@ class Command(BaseCommand):
                     "reviews_visible_to_submitters": call.reviews_visible_to_submitters,
                     "fixed_duration_in_days": call.fixed_duration_in_days,
                     "allowed_duration_months": call.allowed_duration_months,
+                    "review_score_min": str(call.review_score_min),
+                    "review_score_max": str(call.review_score_max),
+                    "review_score_step": str(call.review_score_step),
                     "created": call.created.isoformat() if call.created else None,
                     "modified": call.modified.isoformat() if call.modified else None,
                 }
@@ -2343,7 +2346,7 @@ class Command(BaseCommand):
                     "reviewer_uuid": review.reviewer.uuid.hex,
                     "reviewer_username": review.reviewer.username,
                     "state": review.state,
-                    "summary_score": review.summary_score,
+                    "summary_score": review_scale.number(review.summary_score),
                     "criteria_scores": self._review_criteria_scores(review),
                     "summary_public_comment": review.summary_public_comment,
                     "summary_private_comment": review.summary_private_comment,

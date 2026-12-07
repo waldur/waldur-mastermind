@@ -1779,9 +1779,12 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         "hold a role on, such as call manager or reviewer."
     )
     def get_queryset(self):
-        return filter_queryset_for_user(
+        queryset = filter_queryset_for_user(
             super().get_queryset(), self.request.user
         ).order_by("created")
+        if self.action in ("list", "retrieve"):
+            queryset = models.Call.annotate_has_scored_reviews(queryset)
+        return queryset
 
     # Writes that change what the call exports as its settings and workflow
     # record a workflow version once they commit. Every other write action is
@@ -11185,6 +11188,9 @@ class ReviewViewSet(FacetsMixin, ActionsViewSet):
     def submit(self, request, uuid=None):
         review: models.Review = self.get_object()
         with transaction.atomic():
+            # The call before the review, as saving a score takes them: a
+            # draft saved during the submission does not deadlock with it.
+            review.proposal.round.call.lock_review_scale()
             # Locked and checked again: the review may have been closed since
             # the validator read it -- its proposal decided, say
             # (``handlers.close_open_reviews_on_decision``) -- and a submission

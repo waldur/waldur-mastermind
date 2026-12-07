@@ -4,6 +4,7 @@ import logging
 import re
 import uuid
 from datetime import datetime
+from decimal import Decimal
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -139,6 +140,7 @@ from . import (
     panels,
     proposal_roles,
     rankings,
+    review_scale,
     reviewer_suggestions,
     round_reports,
     step_discussions,
@@ -737,9 +739,27 @@ class UserRequestedResourceSerializer(serializers.HyperlinkedModelSerializer):
         }
 
 
-# Each criterion is rated on the review's own 1-5 scale.
-REVIEW_SCORE_MIN = enums.REVIEW_SCORE_MIN
-REVIEW_SCORE_MAX = enums.REVIEW_SCORE_MAX
+class ReviewScaleSerializer(serializers.Serializer):
+    min = serializers.FloatField(help_text="The lowest score.")
+    max = serializers.FloatField(help_text="The highest score.")
+    step = serializers.FloatField(
+        help_text="The step between two scores: 1 for whole points, 0.5 for "
+        "half points."
+    )
+
+
+class ScoreField(serializers.DecimalField):
+    """A score as the API reads and writes it: a JSON number, 4 or 4.5."""
+
+    def to_representation(self, value):
+        # The renderer writes any Decimal as a string, whatever the field's
+        # coerce_to_string says.
+        return review_scale.number(super().to_representation(value))
+
+
+def score_field(**kwargs):
+    kwargs.setdefault("min_value", 0)
+    return ScoreField(max_digits=5, decimal_places=2, coerce_to_string=False, **kwargs)
 
 
 class ReviewCriterionSerializer(serializers.Serializer):
@@ -762,18 +782,34 @@ def _criteria_of(review, context) -> list:
     return cache[review.pk]
 
 
-def _summary_from_criteria(review, scores: dict, context) -> int:
-    """The criterion scores' weighted average, rounded half up."""
-    return contributions.weighted_review_score(_criteria_of(review, context), scores)
+def _summary_from_criteria(review, scores: dict, context):
+    """The criterion scores' weighted average, rounded half up to the
+    nearest score of the call's scale."""
+    # The scale as validate_criteria_scores, which runs first, reloaded it.
+    return contributions.weighted_review_score(
+        _criteria_of(review, context), scores, review.proposal.round.call.review_scale
+    )
+
+
+def validate_summary_score(proposal, value):
+    """``value`` as a score of ``proposal``'s call's scale."""
+    if value is None:
+        return None
+    scale = proposal.round.call.lock_review_scale()
+    score = scale.score(value)
+    if score is None:
+        raise serializers.ValidationError({"summary_score": scale.message()})
+    return score
 
 
 def validate_criteria_scores(review, scores, context) -> dict:
     """``scores`` keyed by hex criterion UUID, each one a criterion of the
-    step the review is given in and rated 1-5."""
+    step the review is given in and rated on its call's scale."""
     if not isinstance(scores, dict):
         raise serializers.ValidationError(
             _("Expected an object of scores keyed by criterion.")
         )
+    scale = review.proposal.round.call.lock_review_scale()
     keys = {_criterion_key(c) for c in _criteria_of(review, context)}
     normalized = {}
     errors = {}
@@ -787,17 +823,11 @@ def validate_criteria_scores(review, scores, context) -> dict:
             continue
         if value is None:
             continue
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, int)
-            or not REVIEW_SCORE_MIN <= value <= REVIEW_SCORE_MAX
-        ):
-            errors[key] = _("A score is a whole number from %(min)s to %(max)s.") % {
-                "min": REVIEW_SCORE_MIN,
-                "max": REVIEW_SCORE_MAX,
-            }
+        score = scale.score(value)
+        if score is None:
+            errors[key] = scale.message()
             continue
-        normalized[hex_key] = value
+        normalized[hex_key] = review_scale.number(score)
     if errors:
         raise serializers.ValidationError(errors)
     return normalized
@@ -865,22 +895,33 @@ class ProposalReviewSerializer(
     criteria = serializers.SerializerMethodField(
         help_text=(
             "The criteria of the step the review is given in, each rated "
-            "1-5 in criteria_scores and weighted in the summary_score. Empty "
-            "when the step has none, and the review is then rated by its "
-            "summary_score alone."
+            "on score_scale in criteria_scores and weighted in the "
+            "summary_score. Empty when the step has none, and the review is "
+            "then rated by its summary_score alone."
         )
     )
-    criteria_scores = serializers.DictField(
-        child=serializers.IntegerField(
-            min_value=REVIEW_SCORE_MIN,
-            max_value=REVIEW_SCORE_MAX,
-            allow_null=True,
-        ),
+    score_scale = serializers.SerializerMethodField(
+        help_text=(
+            "The scale the review is scored on, its call's: every score is "
+            "a number from min to max in steps of step."
+        )
+    )
+    summary_score = score_field(
+        allow_null=True,
         required=False,
         help_text=(
-            "Score per criterion, 1-5, keyed by criterion UUID. Writing it "
-            "replaces the scores, and summary_score becomes their weighted "
-            "average, rounded half up."
+            "The review's overall score, on score_scale; null until rated. "
+            "When the step has criteria, it is their weighted average."
+        ),
+    )
+    criteria_scores = serializers.DictField(
+        child=score_field(allow_null=True),
+        required=False,
+        help_text=(
+            "Score per criterion, on score_scale, keyed by criterion UUID. "
+            "Writing it replaces the scores, and summary_score becomes their "
+            "weighted average, rounded half up to the nearest score of the "
+            "scale."
         ),
     )
 
@@ -904,6 +945,7 @@ class ProposalReviewSerializer(
             "rejection_cause",
             "review_end_date",
             "summary_score",
+            "score_scale",
             "criteria",
             "criteria_scores",
             "summary_public_comment",
@@ -966,7 +1008,12 @@ class ProposalReviewSerializer(
                 )
             # Scored once the review exists and its step is known.
             attrs.pop("criteria_scores", None)
-        elif "criteria_scores" in attrs:
+        if "summary_score" in attrs:
+            attrs["summary_score"] = validate_summary_score(
+                self.instance.proposal if self.instance else attrs["proposal"],
+                attrs["summary_score"],
+            )
+        if self.instance and "criteria_scores" in attrs:
             scores = validate_criteria_scores(
                 self.instance, attrs["criteria_scores"], self.context
             )
@@ -977,6 +1024,10 @@ class ProposalReviewSerializer(
                 )
 
         return attrs
+
+    @extend_schema_field(ReviewScaleSerializer())
+    def get_score_scale(self, obj):
+        return obj.proposal.round.call.review_scale.as_dict()
 
     @extend_schema_field(ReviewCriterionSerializer(many=True))
     def get_criteria(self, obj):
@@ -1139,12 +1190,13 @@ class ReviewRejectSerializer(serializers.Serializer):
 
 
 class ReviewSubmitSerializer(serializers.ModelSerializer):
+    summary_score = score_field(
+        allow_null=True,
+        required=False,
+        help_text="The review's overall score, on the review's score_scale.",
+    )
     criteria_scores = serializers.DictField(
-        child=serializers.IntegerField(
-            min_value=REVIEW_SCORE_MIN,
-            max_value=REVIEW_SCORE_MAX,
-            allow_null=True,
-        ),
+        child=score_field(allow_null=True),
         required=False,
         help_text=(
             "Score per criterion, keyed by criterion UUID; the review's saved "
@@ -1165,6 +1217,10 @@ class ReviewSubmitSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         attrs = super().validate(attrs)
         review = self.instance
+        if "summary_score" in attrs:
+            attrs["summary_score"] = validate_summary_score(
+                review.proposal, attrs["summary_score"]
+            )
         criteria = _criteria_of(review, self.context)
         if criteria:
             scores = validate_criteria_scores(
@@ -3936,6 +3992,40 @@ class ProtectedCallSerializer(PublicCallSerializer):
         "Used by the frontend to gate slug-template and checklist fields."
     )
 
+    review_score_min = score_field(
+        required=False,
+        min_value=0,
+        max_value=enums.REVIEW_SCORE_LIMIT,
+        help_text=(
+            "The lowest score of the call's review scale. Cannot be changed "
+            "once a review of the call is scored."
+        ),
+    )
+    review_score_max = score_field(
+        required=False,
+        min_value=0,
+        max_value=enums.REVIEW_SCORE_LIMIT,
+        help_text=(
+            "The highest score of the call's review scale. Cannot be changed "
+            "once a review of the call is scored."
+        ),
+    )
+    review_score_step = score_field(
+        required=False,
+        min_value=Decimal("0.01"),
+        max_value=enums.REVIEW_SCORE_LIMIT,
+        help_text=(
+            "The step between two scores of the call's review scale: 1 for "
+            "whole points, 0.5 for half points. It divides the range from the "
+            "lowest to the highest score. Cannot be changed once a review of "
+            "the call is scored."
+        ),
+    )
+    has_scored_reviews = serializers.SerializerMethodField(
+        help_text="Whether a review of the call is scored: the review scale "
+        "can no longer be changed."
+    )
+
     target_decision_days = serializers.IntegerField(
         required=False,
         allow_null=True,
@@ -3963,6 +4053,10 @@ class ProtectedCallSerializer(PublicCallSerializer):
     @extend_schema_field(serializers.BooleanField())
     def get_has_proposals(self, obj) -> bool:
         return models.Proposal.objects.filter(round__call=obj).exists()
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_has_scored_reviews(self, obj) -> bool:
+        return obj.has_scored_reviews()
 
     class Meta(PublicCallSerializer.Meta):
         fields = PublicCallSerializer.Meta.fields + (
@@ -4000,6 +4094,10 @@ class ProtectedCallSerializer(PublicCallSerializer):
             "budget_enforcement",
             "applicant_cc_roles",
             "target_decision_days",
+            "review_score_min",
+            "review_score_max",
+            "review_score_step",
+            "has_scored_reviews",
             "template_uuid",
             "template_name",
             "template_version",
@@ -4051,6 +4149,7 @@ class ProtectedCallSerializer(PublicCallSerializer):
         self._validate_order_author(attrs)
         self._validate_chairs(attrs)
         self._validate_duration_policy(attrs)
+        self._validate_review_scale(attrs)
         if attrs.get("compliance_checklist") is not None:
             refuse_form_of_another_organisation(
                 attrs["compliance_checklist"],
@@ -4068,6 +4167,24 @@ class ProtectedCallSerializer(PublicCallSerializer):
                 _("The logo must not be larger than 2 MB.")
             )
         return image
+
+    def _validate_review_scale(self, attrs):
+        """The scale the call is left with is one, and stays as it is once a
+        review is scored. The settings page may change one of its values per
+        request, so the others are read from the call."""
+        if not any(field in attrs for field in review_scale.FIELDS):
+            return
+        call = self.instance if isinstance(self.instance, models.Call) else None
+        if call:
+            # Till the request commits: a review scored meanwhile either
+            # counts below or is checked against the new scale.
+            call.lock_review_scale()
+        scale = review_scale.ReviewScale.from_values(
+            attrs, call.review_scale if call else None
+        )
+        found = call.review_scale_errors(scale) if call else review_scale.errors(scale)
+        if found:
+            raise serializers.ValidationError(found)
 
     def _validate_duration_policy(self, attrs):
         """A call fixes the length of its projects or offers a list, not both.
@@ -6457,7 +6574,14 @@ class PortfolioReportBlockSerializer(serializers.Serializer):
     )
     mean_score = serializers.FloatField(
         allow_null=True,
-        help_text="Mean overall score of the submitted reviews, 1-5.",
+        help_text="Mean overall score of the submitted reviews, in points. "
+        "Null when they were scored on calls with different scales.",
+    )
+    mean_score_percent = serializers.FloatField(
+        allow_null=True,
+        help_text="Mean overall score of the submitted reviews, as a "
+        "percentage of each review's call scale: 0 for the lowest score, 100 "
+        "for the highest.",
     )
     active_rounds = serializers.IntegerField(
         help_text="Rounds open for submissions now: within their submission "
@@ -6629,7 +6753,14 @@ class ReviewerReportRowSerializer(ReviewerReportCountsSerializer):
     )
     mean_score = serializers.FloatField(
         allow_null=True,
-        help_text="Mean overall score of the submitted reviews, 1-5.",
+        help_text="Mean overall score of the submitted reviews, in points. "
+        "Null when the report covers calls with different scales.",
+    )
+    mean_score_percent = serializers.FloatField(
+        allow_null=True,
+        help_text="Mean overall score of the submitted reviews, as a "
+        "percentage of each review's call scale: 0 for the lowest score, 100 "
+        "for the highest.",
     )
     last_submitted_at = serializers.DateTimeField(allow_null=True)
 
@@ -7484,7 +7615,19 @@ class ReviewerStatsSerializer(serializers.Serializer):
     average_score_given = serializers.FloatField(
         read_only=True,
         allow_null=True,
-        help_text=_("Mean overall score of the submitted reviews, 1-5."),
+        help_text=_(
+            "Mean overall score of the submitted reviews, in points. Null "
+            "when they were scored on calls with different scales."
+        ),
+    )
+    average_score_given_percent = serializers.FloatField(
+        read_only=True,
+        allow_null=True,
+        help_text=_(
+            "Mean overall score of the submitted reviews, as a percentage of "
+            "each review's call scale: 0 for the lowest score, 100 for the "
+            "highest."
+        ),
     )
     last_review_date = serializers.DateField(
         read_only=True,

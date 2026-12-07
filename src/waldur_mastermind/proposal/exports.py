@@ -31,7 +31,7 @@ from django.db.models import Exists, OuterRef, Prefetch
 from django.http import FileResponse, StreamingHttpResponse
 
 from waldur_mastermind.marketplace.enums import BillingTypes
-from waldur_mastermind.proposal import contributions, models, utils
+from waldur_mastermind.proposal import contributions, models, review_scale, utils
 from waldur_mastermind.proposal.enums import (
     RequestedOfferingStates,
     WorkflowStepInstanceStatuses,
@@ -416,7 +416,11 @@ def proposal_rows(schema: CallExportSchema, queryset) -> Iterator[list[str]]:
             for review in reviews
             if review.state == models.Review.States.SUBMITTED
         ]
-        scores = [review.summary_score for review in submitted]
+        scores = [
+            review_scale.number(review.summary_score)
+            for review in submitted
+            if review.summary_score is not None
+        ]
 
         yield [
             proposal.slug,
@@ -491,9 +495,8 @@ def review_rows(criteria: list[tuple[str, str]], queryset) -> Iterator[list[str]
             _text(review.reviewer and review.reviewer.full_name),
             _text(review.reviewer and review.reviewer.email),
             review.get_state_display(),
-            # A score is only meaningful once the review is in: the field
-            # defaults to 0, and reporting that as a verdict would be a lie.
-            review.summary_score if submitted else "",
+            # A score is only meaningful once the review is in.
+            review_scale.cell(review.summary_score) if submitted else "",
             review.summary_public_comment,
             _timestamp(review.review_end_date),
             _timestamp(review.created),

@@ -126,6 +126,7 @@ from waldur_mastermind.proposal import (
     contributions,
     notification_rules,
     proposal_roles,
+    review_scale,
     reviewer_membership,
     workflow_service,
     workflow_versions,
@@ -8656,6 +8657,11 @@ class Command(BaseCommand):
                     "allowed_duration_months": call_data.get("allowed_duration_months")
                     or [],
                     "compliance_checklist": compliance_checklist,
+                    **{
+                        field: call_data[field]
+                        for field in review_scale.FIELDS
+                        if call_data.get(field) is not None
+                    },
                 }
 
                 if not self.dry_run:
@@ -9653,7 +9659,7 @@ class Command(BaseCommand):
                     "proposal": proposal,
                     "reviewer": reviewer,
                     "state": state,
-                    "summary_score": review_data.get("summary_score", 0),
+                    "summary_score": self._review_summary_score(proposal, review_data),
                     "summary_public_comment": review_data.get(
                         "summary_public_comment", ""
                     ),
@@ -9714,6 +9720,16 @@ class Command(BaseCommand):
                     )
                 )
                 self.stats["reviews"]["errors"] += 1
+
+    def _review_summary_score(self, proposal, review_data):
+        """The review's summary score; none for the 0 older dumps wrote for
+        an unrated review, unless the call's scale starts at 0."""
+        score = review_data.get("summary_score")
+        if score is None or (
+            not score and proposal.round.call.review_scale.score(score) is None
+        ):
+            return None
+        return score
 
     def _review_criteria_scores(self, review, scores_by_name):
         """``scores_by_name`` keyed by criterion UUID, as the review stores them.

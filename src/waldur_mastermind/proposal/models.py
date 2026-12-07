@@ -3,6 +3,7 @@ import json
 import logging
 import secrets
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Literal, cast
 
 from django.conf import settings
@@ -10,7 +11,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ObjectDoesNotExist
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Exists, OuterRef, Q
 from django.db.models.functions import Coalesce
 from django.utils import timezone
@@ -96,7 +97,13 @@ from waldur_mastermind.proposal.enums import (
     UndecidedAtRoundCompletion,
 )
 
-from . import managers, proposal_roles, reviewer_standing, submission_checks
+from . import (
+    managers,
+    proposal_roles,
+    review_scale,
+    reviewer_standing,
+    submission_checks,
+)
 from . import status_labels as step_status_labels
 
 logger = logging.getLogger(__name__)
@@ -180,6 +187,9 @@ EVALUATION_START_LOCKED_MESSAGE = _(
 PUBLISH_RESULTS_LOCKED_MESSAGE = _(
     "Cannot change when results are published while the call holds decisions "
     "that have not been published yet."
+)
+REVIEW_SCALE_LOCKED_MESSAGE = _(
+    "Cannot change the review score scale once a review of the call is scored."
 )
 # Where a message shows a round's cut-off and the round has none. Plain text:
 # mail contexts are serialised.
@@ -620,6 +630,38 @@ class Call(
             "a draft proposal holds several resource requests."
         ),
     )
+    review_score_min = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=enums.REVIEW_SCORE_MIN,
+        validators=[MinValueValidator(0)],
+        help_text=(
+            "The lowest score of the call's review scale. Cannot be changed "
+            "once a review of the call is scored."
+        ),
+    )
+    review_score_max = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=enums.REVIEW_SCORE_MAX,
+        validators=[MaxValueValidator(enums.REVIEW_SCORE_LIMIT)],
+        help_text=(
+            "The highest score of the call's review scale. Cannot be changed "
+            "once a review of the call is scored."
+        ),
+    )
+    review_score_step = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=enums.REVIEW_SCORE_STEP,
+        validators=[MinValueValidator(Decimal("0.01"))],
+        help_text=(
+            "The step between two scores of the call's review scale: 1 for "
+            "whole points, 0.5 for half points. It divides the range from the "
+            "lowest to the highest score. Cannot be changed once a review of "
+            "the call is scored."
+        ),
+    )
 
     coi_configuration: "CallCOIConfiguration"
     round_set: models.Manager["Round"]
@@ -652,6 +694,94 @@ class Call(
 
     def has_held_decisions(self):
         return Proposal.objects.filter(round__call=self, decision_held=True).exists()
+
+    @property
+    def review_scale(self) -> review_scale.ReviewScale:
+        return review_scale.ReviewScale.of(self)
+
+    @staticmethod
+    def _scored_reviews(call):
+        """The reviews of ``call`` -- a call or an ``OuterRef`` to one -- that
+        have a score, overall or on a criterion."""
+        return Review.objects.filter(proposal__round__call=call).filter(
+            Q(summary_score__isnull=False) | ~Q(criteria_scores={})
+        )
+
+    @classmethod
+    def annotate_has_scored_reviews(cls, queryset):
+        """``queryset`` with ``has_scored_reviews_annotated`` on each call, so
+        that a list of calls asks once rather than once per call."""
+        return queryset.annotate(
+            has_scored_reviews_annotated=Exists(cls._scored_reviews(OuterRef("pk")))
+        )
+
+    def has_scored_reviews(self) -> bool:
+        """Whether a review of the call has a score, overall or on a
+        criterion: from then on the scale stays as it was scored on."""
+        annotated = getattr(self, "has_scored_reviews_annotated", None)
+        if annotated is not None:
+            return annotated
+        return self._scored_reviews(self).exists()
+
+    def lock_review_scale(self) -> "review_scale.ReviewScale":
+        """The review scale as saved, reloaded with the call's row locked: a
+        scale change and a score checked against the scale wait for each
+        other, so that no score is saved on a scale it was not checked
+        against. Take it before locking a review of the call.
+
+        The price: every save of a score on the call waits for the one before
+        it to commit, since the lock conflicts with itself. Reviewers of one
+        call therefore save one after the other, and a change to the call
+        waits for them too. A shared lock would let scores be saved side by
+        side, but Django cannot take one."""
+        # Inside the request's transaction this is a savepoint and the lock
+        # lasts until the request commits; without one select_for_update would
+        # raise, so it opens its own.
+        with transaction.atomic():
+            self.refresh_from_db(
+                fields=review_scale.FIELDS,
+                from_queryset=Call.objects.select_for_update(no_key=True),
+            )
+        return self.review_scale
+
+    def _saved_review_scale(self) -> "review_scale.ReviewScale":
+        """The review scale as committed, with the call's row locked as
+        ``lock_review_scale`` locks it, but leaving the unsaved values of this
+        instance alone: every way of changing the scale -- the API, a
+        template, a transfer, the admin -- then waits for the scores being
+        saved, and they for it."""
+        with transaction.atomic():
+            saved = (
+                Call.objects.select_for_update(no_key=True)
+                .filter(pk=self.pk)
+                .values(*review_scale.FIELDS)
+                .first()
+            )
+        return review_scale.ReviewScale.from_values(saved or {})
+
+    def review_scale_errors(self, scale=None) -> dict:
+        """Why ``scale`` -- the call's own when not given -- cannot be the
+        call's review scale, by field."""
+        scale = scale or self.review_scale
+        found = review_scale.errors(scale)
+        if found or not self.pk:
+            return found
+        loaded = review_scale.ReviewScale.from_values(
+            {field: self.tracker.previous(field) for field in review_scale.FIELDS}
+        )
+        if scale == loaded:
+            # Not a change: no lock taken on every other save of the call.
+            return {}
+        saved = self._saved_review_scale()
+        changed = [
+            field
+            for field, name in review_scale.ATTRIBUTES.items()
+            if getattr(scale, name) != getattr(saved, name)
+        ]
+        # Asked fresh, never from an annotation read before the lock.
+        if changed and self._scored_reviews(self).exists():
+            return {changed[0]: REVIEW_SCALE_LOCKED_MESSAGE}
+        return {}
 
     def has_proposals_under_evaluation(self):
         return Proposal.objects.filter(
@@ -764,6 +894,9 @@ class Call(
             and self.has_held_decisions()
         ):
             raise ValidationError({"publish_results": PUBLISH_RESULTS_LOCKED_MESSAGE})
+        scale_errors = self.review_scale_errors()
+        if scale_errors:
+            raise ValidationError(scale_errors)
         if (
             self.pk
             and self.tracker.has_changed("evaluation_start")
@@ -5438,13 +5571,15 @@ class Review(
         db_index=True,
         max_length=10,
     )
-    summary_score = models.PositiveSmallIntegerField(
+    summary_score = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        null=True,
         blank=True,
-        default=0,
-        validators=[MaxValueValidator(enums.REVIEW_SCORE_MAX)],
         help_text=(
-            "The review's overall score, 1-5 (0 until rated). When the step "
-            "has criteria, it is their weighted average."
+            "The review's overall score on its call's review scale; null "
+            "until rated. When the step has criteria, it is their weighted "
+            "average, rounded half up to the nearest score of the scale."
         ),
     )
     criteria_scores = models.JSONField(
@@ -5452,7 +5587,7 @@ class Review(
         blank=True,
         help_text=(
             "The reviewer's score per criterion of the step the review is "
-            "given in, 1-5, keyed by criterion UUID."
+            "given in, on its call's review scale, keyed by criterion UUID."
         ),
     )
     rejection_cause = models.CharField(
