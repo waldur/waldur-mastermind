@@ -4148,10 +4148,10 @@ A notification to the call manager about a new review submission.
     Review summary:
     - Reviewer: {{ reviewer_name }}
     - Submission date: {{ submission_date }}
-    - Score: {{ score }}/{{ max_score }}
+    - Score: {% if score is not None %}{{ score }}/{{ max_score }}{% else %}not rated{% endif %}
     {% if criteria %}
     Scores per criterion:
-    {% for c in criteria %}- {{ c.name }}: {% if c.score %}{{ c.score }}/{{ max_score }}{% else %}not rated{% endif %}
+    {% for c in criteria %}- {{ c.name }}: {% if c.score is not None %}{{ c.score }}/{{ max_score }}{% else %}not rated{% endif %}
     {% endfor %}{% endif %}
     Review Progress:
     - Submitted reviews: {{ submitted_reviews }}
@@ -4183,12 +4183,12 @@ A notification to the call manager about a new review submission.
             <strong>Review summary:</strong><br>
             - Reviewer: {{ reviewer_name }}<br>
             - Submission date: {{ submission_date }}<br>
-            - Score: {{ score }}/{{ max_score }}
+            - Score: {% if score is not None %}{{ score }}/{{ max_score }}{% else %}not rated{% endif %}
         </p>
         {% if criteria %}
         <p>
             <strong>Scores per criterion:</strong><br>
-            {% for c in criteria %}- {{ c.name }}: {% if c.score %}{{ c.score }}/{{ max_score }}{% else %}not rated{% endif %}<br>
+            {% for c in criteria %}- {{ c.name }}: {% if c.score is not None %}{{ c.score }}/{{ max_score }}{% else %}not rated{% endif %}<br>
             {% endfor %}
         </p>
         {% endif %}
@@ -5891,11 +5891,11 @@ Notifies call managers when all required reviews for a proposal have been submit
     - Proposal: {{ proposal_name }}
     - Submitted by: {{ submitter_name }}
     - Number of submitted reviews: {{ reviews_count }}
-    - Average score: {{ average_score }}/5
+    - Average score: {% if average_score is not None %}{{ average_score }}/{{ max_score }}{% else %}not rated{% endif %}
 
     Review details:
-    {% for r in reviews %}{{ forloop.counter }}. {{ r.reviewer_name }} - {{ r.score }}/5 - {{ r.submitted_at|date:"Y-m-d H:i" }}
-    {% for c in r.criteria %}   - {{ c.name }}: {% if c.score %}{{ c.score }}/5{% else %}not rated{% endif %}
+    {% for r in reviews %}{{ forloop.counter }}. {{ r.reviewer_name }} - {% if r.score is not None %}{{ r.score }}/{{ max_score }}{% else %}not rated{% endif %} - {{ r.submitted_at|date:"Y-m-d H:i" }}
+    {% for c in r.criteria %}   - {{ c.name }}: {% if c.score is not None %}{{ c.score }}/{{ max_score }}{% else %}not rated{% endif %}
     {% endfor %}{% empty %}No individual reviews available.
     {% endfor %}
     ACTION REQUIRED: Please review the evaluation and make a decision on this proposal.
@@ -5929,7 +5929,7 @@ Notifies call managers when all required reviews for a proposal have been submit
           <li><strong>Proposal:</strong> {{ proposal_name }}</li>
           <li><strong>Submitted by:</strong> {{ submitter_name }}</li>
           <li><strong>Number of submitted reviews:</strong> {{ reviews_count }}</li>
-          <li><strong>Average score:</strong> {{ average_score }}/5</li>
+          <li><strong>Average score:</strong> {% if average_score is not None %}{{ average_score }}/{{ max_score }}{% else %}not rated{% endif %}</li>
         </ul>
 
         <h3>Review details</h3>
@@ -5937,12 +5937,12 @@ Notifies call managers when all required reviews for a proposal have been submit
           {% for r in reviews %}
           <li>
             <strong>{{ r.reviewer_name }}</strong>
-            &nbsp;-&nbsp;{{ r.score }}/5
+            &nbsp;-&nbsp;{% if r.score is not None %}{{ r.score }}/{{ max_score }}{% else %}not rated{% endif %}
             &nbsp;-&nbsp;{{ r.submitted_at|date:"Y-m-d H:i" }}
             {% if r.criteria %}
             <ul>
               {% for c in r.criteria %}
-              <li>{{ c.name }}: {% if c.score %}{{ c.score }}/5{% else %}not rated{% endif %}</li>
+              <li>{{ c.name }}: {% if c.score is not None %}{{ c.score }}/{{ max_score }}{% else %}not rated{% endif %}</li>
               {% endfor %}
             </ul>
             {% endif %}

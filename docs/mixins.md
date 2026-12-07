@@ -8,6 +8,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ReviewerChecklistMixin`](#reviewerchecklistmixin) | `waldur_core.checklist.mixins` | Mixin for ViewSets that provide checklist review functionality to reviewers |
 | [`UserChecklistMixin`](#userchecklistmixin) | `waldur_core.checklist.mixins` | Mixin for ViewSets that provide checklist functionality to end users |
 | [`LatestAnswerTestMixin`](#latestanswertestmixin) | `waldur_core.checklist.tests.test_latest_answers` | No description available |
+| [`RepeatingGroupMixin`](#repeatinggroupmixin) | `waldur_core.checklist.tests.test_repeating_group` | No description available |
 | [`ChecklistEditGuardMixin`](#checklisteditguardmixin) | `waldur_core.checklist.views` | Runs the checklist edit guards before a question, option or dependency is wri... |
 | [`ConstanceTableMixin`](#constancetablemixin) | `waldur_core.configuration.tests.utils` | Gives a test django-constance's settings table |
 | [`ExcludedFieldsAdminMixin`](#excludedfieldsadminmixin) | `waldur_core.core.admin` | This mixin allows to toggle display of fields in Django model admin according... |
@@ -238,6 +239,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`TwoProjectsMixin`](#twoprojectsmixin) | `waldur_openstack.tests.test_port_token_bindings` | A user who administers projects A and B, each with a tenant |
 | [`SharedSubnetMixin`](#sharedsubnetmixin) | `waldur_openstack.tests.test_rbac_shared_subnet_actions` | No description available |
 | [`UnmanagedOwnerShareMixin`](#unmanagedownersharemixin) | `waldur_openstack.tests.test_unmanaged_owner_share` | No description available |
+| [`FederatedAccessBackendTestMixin`](#federatedaccessbackendtestmixin) | `waldur_openstack.tests.unittests.test_federated_access` | No description available |
 | [`LBaaSAuditMixin`](#lbaasauditmixin) | `waldur_openstack.views` | Emit lifecycle audit events for LBaaS resources on create/update/delete |
 | [`UnmanagedOwnerReadOnlyMixin`](#unmanagedownerreadonlymixin) | `waldur_openstack.views` | Refuse write actions on a tenant Waldur does not manage, and on its networks |
 | [`RoleMixin`](#rolemixin) | `waldur_rancher.models` | Make subclasses preserve the alters_data attribute on overridden methods |
@@ -314,6 +316,12 @@ Default permissions are IsAdminUser but should be overridden with app-specific p
 ### LatestAnswerTestMixin
 
 **Module:** `waldur_core.checklist.tests.test_latest_answers`
+
+**Description:** No description available.
+
+### RepeatingGroupMixin
+
+**Module:** `waldur_core.checklist.tests.test_repeating_group`
 
 **Description:** No description available.
 
@@ -2863,6 +2871,12 @@ A user who administers projects A and B, each with a tenant.
 ### UnmanagedOwnerShareMixin
 
 **Module:** `waldur_openstack.tests.test_unmanaged_owner_share`
+
+**Description:** No description available.
+
+### FederatedAccessBackendTestMixin
+
+**Module:** `waldur_openstack.tests.unittests.test_federated_access`
 
 **Description:** No description available.
 

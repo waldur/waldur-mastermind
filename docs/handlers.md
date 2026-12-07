@@ -605,8 +605,8 @@ td:nth-child(4) {
 | `join_pool_on_role_grant` | `Custom Signal (role_granted)` | `—` | Whoever is given the call's reviewer role is in its pool, accepted. |
 | `leave_pool_on_role_revoke` | `Custom Signal (role_revoked)` | `—` | Whoever loses the call's reviewer role is no longer an accepted member |
 | `lift_slurm_actions_upon_policy_deletion` | `Django Signal (post_delete)` | `policy.SlurmPeriodicUsagePolicy` | Lift the pause and downscale a deleted SLURM policy held. |
-| `limit_update_failed` | `Custom Signal (resource_limit_update_failed)` | `marketplace.Resource` | Handle failed limit updates. |
-| `limit_update_succeeded` | `Custom Signal (resource_limit_update_succeeded)` | `marketplace.Resource` | Handle successful limit updates. |
+| `limit_update_failed` | `Custom Signal (resource_limit_update_failed)` | `marketplace.Resource` | Handle failed limit updates via orders.services.fail_order. |
+| `limit_update_succeeded` | `Custom Signal (resource_limit_update_succeeded)` | `marketplace.Resource` | Handle successful limit updates via the unified completion coordinator. |
 | `log_access_subnet_offering_scope_deletion` | `Django Signal (post_delete)` | `marketplace.AccessSubnetOfferingScope` | Log an access subnet losing an offering scope. |
 | `log_access_subnet_offering_scope_save` | `Django Signal (post_save)` | `marketplace.AccessSubnetOfferingScope` | Log an access subnet gaining an offering scope. |
 | `log_affiliate` | `Django Signal (post_save)` | `invoices.CustomerAffiliate` | Audit staff changes of affiliate terms. Scoped to the affiliate |
@@ -887,8 +887,15 @@ td:nth-child(4) {
 | `log_subnet_cleaned` | `Django Signal (post_delete)` | `openstack.SubNet` | Log subnet cleanup. |
 | `log_tenant_quota_update` | `Django Signal (post_save)` | `quotas.QuotaLimit` | Log tenant quota updates. |
 | `move_tenant_objects_with_it` | `Django Signal (post_save)` | `openstack.Tenant` | A tenant's networks, ports, routers and the rest go where it goes. |
+| `reconcile_federated_tenant_access_on_settings_change` | `Django Signal (post_save)` | `structure.ServiceSettings` | Changed federated access options change which roles Waldur manages, so |
 | `remove_ssh_key_from_all_tenants_on_it_deletion` | `Django Signal (pre_delete)` | `core.SshPublicKey` | Delete key from all tenants that are accessible for user on key deletion. |
 | `remove_ssh_key_from_tenants` | `Custom Signal (role_revoked)` | `—` | Delete user ssh keys from tenants that he does not have access now. |
+| `sync_federated_tenant_access_on_identity_sync` | `Custom Signal (user_identity_synced)` | `—` | A login can change the user field that maps the user to Keystone (e.g. |
+| `sync_federated_tenant_access_on_project_change` | `Django Signal (post_save)` | `openstack.Tenant` | A tenant moved to another project changes who should have access to it: |
+| `sync_federated_tenant_access_on_role_change` | `Custom Signal (role_granted)` | `—` | Mirror a project role change to the project's OpenStack tenants, so the |
+| `sync_federated_tenant_access_on_role_change` | `Custom Signal (role_revoked)` | `—` | Mirror a project role change to the project's OpenStack tenants, so the |
+| `sync_federated_tenant_access_on_role_change` | `Custom Signal (role_updated)` | `—` | Mirror a project role change to the project's OpenStack tenants, so the |
+| `sync_federated_tenant_access_on_user_activation` | `Django Signal (post_save)` | `core.User` | A deactivated user loses access to their tenants straight away, rather |
 
 ## Application: `waldur_openstack_replication`
 
@@ -933,7 +940,7 @@ td:nth-child(4) {
 
 ## Summary
 
-Total unique handlers found: 849
+Total unique handlers found: 856
 
 - **waldur_auth_saml2**: 1 handlers
 - **waldur_auth_social**: 2 handlers
@@ -943,7 +950,7 @@ Total unique handlers found: 849
 - **waldur_lexis**: 1 handlers
 - **waldur_mastermind**: 430 handlers
 - **waldur_openportal**: 10 handlers
-- **waldur_openstack**: 15 handlers
+- **waldur_openstack**: 22 handlers
 - **waldur_openstack_replication**: 1 handlers
 - **waldur_rancher**: 12 handlers
 - **waldur_sram**: 6 handlers
