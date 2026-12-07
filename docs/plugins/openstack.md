@@ -102,6 +102,142 @@ Tenants, instances and volumes are marketplace resources: they are created with 
 | Quota Retrieval | Fetch tenant quotas | `GET /api/openstack-tenants/{uuid}/` (`quotas` field); `POST /api/openstack-tenants/{uuid}/pull_quotas/` refreshes them |
 | Quota Update | Modify tenant quotas | `POST /api/openstack-tenants/{uuid}/set_quotas/` |
 
+#### Federated User Access
+
+When Waldur and OpenStack share an identity provider (for example Keycloak),
+members of a Waldur project can be given access to the project's tenants with
+their own identity, so they can also use them in Horizon or the OpenStack CLI.
+
+It is enabled per OpenStack service settings:
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `federated_user_domain` | (empty, disabled) | Keystone domain that holds the identity provider's users |
+| `federated_member_role` | `member` | Keystone role for every project member |
+| `federated_admin_role` | `manager` | Keystone role for `PROJECT.ADMIN` and `PROJECT.MANAGER`, besides the member role |
+| `federated_user_field` | `username` | Waldur user field that identifies the user: `username`, `email`, `civil_number` or `preferred_username` |
+| `federated_user_match` | `id` | How that field finds the Keystone user: `id`, `name` or `federation` |
+| `federated_registration_method` | (empty, all users) | Only sync Waldur users with this registration method, e.g. `keycloak` |
+| `federated_idp_id` | (empty) | Keystone identity provider ID, required for `federation` |
+| `federated_protocol_id` | `openid` | Keystone federation protocol ID, used by `federation` |
+
+Admins and managers get the admin role in addition to the member role, not
+instead of it: Nova, Neutron, Cinder and Octavia check `role:member`
+literally, and `manager` implies `member` only on clouds bootstrapped with
+2023.2 or later. A project-scoped `manager` adds little on top of `member`
+(in Neutron, for example, QoS, logging and floating IPs with a chosen
+address), so `federated_admin_role` can also be set to `member`.
+
+A role that does not exist in Keystone, such as `manager` before 2023.2, is
+skipped with a warning; the other role is still synced.
+
+Avoid `admin` as `federated_admin_role`: most OpenStack services treat it as
+cloud-wide administration rather than administration of one project.
+
+`federated_user_match` depends on how Keystone gets the identity provider's
+users:
+
+- `id`, the default: a domain-specific identity driver that uses the
+  provider's subject UUID, without dashes, as the Keystone user ID. The
+  third-party [vexxhost keystone-keycloak-backend](https://github.com/vexxhost/keystone-keycloak-backend)
+  driver does this, and the user's Waldur username is that subject. Keystone
+  only knows a user after it has listed or looked them up, so a user it has
+  not seen yet is skipped until it has.
+- `name`: a domain-specific driver that names users by `preferred_username`
+  or email. The user is looked up by name in `federated_user_domain`; a name
+  that matches no user, or more than one, is skipped.
+- `federation`: standard Keystone federation (OS-FEDERATION, for example OIDC
+  through the `mapped` plugin and Horizon WebSSO). Keystone creates a shadow
+  user at the first OpenStack login, with an ID derived from, but not equal
+  to, the subject, so the user is found by `federated_idp_id`,
+  `federated_protocol_id` and their federated identity (`unique_id`), and
+  must be in `federated_user_domain`. The Keystone mapping must therefore set
+  the user's `id` (or, without one, `name`) to the value of
+  `federated_user_field`, for example the `sub` claim for `username` or the
+  email claim for `email`, and place users in that domain, through the
+  mapping's `domain` or the identity provider's. Keystone stores the identity
+  URL-quoted, as `alice%40example.org` for `alice@example.org`, and the sync
+  quotes the field value the same way. Users who have not signed in to
+  OpenStack yet are skipped; the hourly sync picks them up once they have.
+
+  This leaves a gap at first login: a new member who signs in to Horizon for
+  the first time sees no projects, because Waldur could not grant roles to a
+  user Keystone did not have yet. Their roles follow with the next hourly
+  sync, up to an hour later, and show after they sign in again. Pre-creating
+  the shadow users, which Keystone supports since Ussuri, would close the
+  gap; it is tracked in waldur/waldur-mastermind#926.
+
+`preferred_username` is not a Waldur user field but the identity provider's
+claim. Add it to the identity provider's extra fields so it is saved to the
+user's details at login; users who have not signed in since are skipped until
+they do, and the hourly sync then picks them up.
+
+Users with an empty `federated_user_field`, and IDs that are not in
+`federated_user_domain`, are skipped. No Keystone users are created.
+
+Set `federated_registration_method` to the identity provider's name (the
+registration method of the users who signed up through it, such as
+`keycloak`), so local accounts and users of other identity providers are not
+looked up in Keystone on every sync. Left empty, every project member is.
+
+Only project membership grants access; customer roles do not. Of the project
+roles, `PROJECT.MEMBER`, `PROJECT.ADMIN` and `PROJECT.MANAGER` map to
+OpenStack, and so do custom roles cloned from one of them; other custom
+project roles, which may be view-only, grant nothing. Roles are synced:
+
+- when a project role is granted, revoked or updated (`sync_federated_user_access`)
+- when a user is deactivated, which revokes their roles, or reactivated
+  (`sync_federated_user_access`)
+- when a user signs in through the identity provider, unless users are mapped
+  by `username`, which does not change (`sync_federated_user_access`)
+- when a tenant has been created, as a separate task, so a Keystone error does
+  not fail the tenant (`sync_federated_tenant_access`)
+- when a tenant is moved to another project (`sync_federated_tenant_access`)
+- when any `federated_*` option changes, for all tenants of the settings
+  (`reconcile_federated_tenant_access`)
+- hourly, for all managed tenants (`openstack.sync_federated_tenant_access`),
+  which also revokes roles left behind by missed changes, such as a deactivated
+  user
+
+The sync only manages the two configured roles, and only for users of
+`federated_user_domain`; other role assignments on the tenant are left alone.
+Waldur's own tenant user and service user are never changed, even when they
+are in `federated_user_domain`.
+
+Changing the options reconciles every managed tenant of the settings straight
+away. What the previous options managed and the new ones do not is revoked
+first:
+
+- clearing `federated_user_domain` switches the feature off and revokes the
+  configured roles from every user of that domain on the tenants;
+- changing `federated_user_domain` revokes them from users of the old domain;
+- renaming `federated_member_role` or `federated_admin_role` revokes the old
+  role, and the sync then grants the new one.
+
+Switching the feature on grants the roles without waiting for the hourly sync.
+
+Each role it grants or revokes is logged as an
+`openstack_tenant_federated_role_granted` or
+`openstack_tenant_federated_role_revoked` event on the tenant, its project and
+its organization.
+
+Each sync lists the tenant's assignments of the two roles and looks each of
+their users up once in Keystone; with a domain-specific identity driver, every
+lookup is a call to the identity provider. A user Keystone no longer knows,
+for example one deleted at the identity provider, has their roles revoked.
+If a lookup fails otherwise, the sync stops without revoking anything.
+
+The sync manages direct role assignments only, so it does not combine with
+access managed by Keystone federation mappings:
+
+- With mapping schema 3.0 (Keystone 2026.1), a mapping that assigns projects
+  removes, at every login, the direct project assignments it does not list,
+  including those this sync grants. Do not let such a mapping assign projects
+  to the users this sync manages.
+- Access a user has through groups, for example groups assigned by a mapping,
+  is not visible to the sync. Removing the user from the Waldur project does
+  not take that access away; manage it through the mapping or the groups.
+
 ### Nova (Compute Service)
 
 | Operation | Description | API Endpoint |
