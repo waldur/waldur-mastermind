@@ -6,6 +6,7 @@ from typing import NamedTuple
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.postgres.indexes import GinIndex
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 from model_utils.models import TimeStampedModel
@@ -664,7 +665,9 @@ class QuestionDependency(core_models.UuidMixin, TimeStampedModel):
         Question, on_delete=models.CASCADE, related_name="dependent_questions"
     )
     required_answer_value = models.JSONField(
-        help_text=_("The answer value(s) that make this question visible")
+        # Blank only for the not_empty operator; clean() refuses it otherwise.
+        blank=True,
+        help_text=_("The answer value(s) that make this question visible"),
     )
     operator = models.CharField(
         max_length=20, choices=enums.OPERATORS, default="equals"
@@ -672,6 +675,16 @@ class QuestionDependency(core_models.UuidMixin, TimeStampedModel):
 
     def __str__(self):
         return f"{self.question.description[:30]}... depends on {self.depends_on_question.description[:30]}..."
+
+    def clean(self):
+        field = self._meta.get_field("required_answer_value")
+        if self.operator == "not_empty":
+            # It compares against nothing, but the column is not nullable.
+            self.required_answer_value = []
+        elif self.required_answer_value in field.empty_values:
+            raise ValidationError(
+                {"required_answer_value": field.error_messages["blank"]}
+            )
 
     @staticmethod
     def is_circular(question, depends_on_question):

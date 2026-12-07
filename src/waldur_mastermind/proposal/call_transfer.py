@@ -1413,13 +1413,18 @@ class _Importer:
         operator = self._text(values.get("operator"), f"{context}.operator") or (
             "equals"
         )
-        required_answer_value = self._option_uuids(
-            depends_on,
-            values.get("required_answer_value"),
-            f"{context}.required_answer_value",
+        # not_empty ignores its value, so a stale option name must not fail it.
+        required_answer_value = (
+            []
+            if operator == "not_empty"
+            else self._option_uuids(
+                depends_on,
+                values.get("required_answer_value"),
+                f"{context}.required_answer_value",
+            )
         )
         try:
-            checklist_serializers.QuestionDependencySerializer().validate(
+            attrs = checklist_serializers.QuestionDependencySerializer().validate(
                 {
                     "question": question,
                     "depends_on_question": depends_on,
@@ -1432,7 +1437,7 @@ class _Importer:
         dependency = checklist_models.QuestionDependency(
             question=question,
             depends_on_question=depends_on,
-            required_answer_value=required_answer_value,
+            required_answer_value=attrs["required_answer_value"],
             operator=operator,
         )
         self._validate(dependency, context)

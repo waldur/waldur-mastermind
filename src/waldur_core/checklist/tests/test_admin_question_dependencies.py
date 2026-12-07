@@ -1,4 +1,5 @@
 from ddt import data, ddt
+from django.core.exceptions import ValidationError
 from rest_framework import status, test
 
 from waldur_core.checklist import enums, models
@@ -87,6 +88,50 @@ class QuestionDependencyAdminCreateTest(test.APITestCase):
         payload["required_answer_value"] = True
         response = self.client.post(self.url, payload)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_not_empty_needs_no_value(self):
+        self.client.force_authenticate(self.fixture.staff)
+        payload = self._get_payload()
+        payload["operator"] = "not_empty"
+        del payload["required_answer_value"]
+        response = self.client.post(self.url, payload)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(response.data["required_answer_value"], [])
+
+    def test_not_empty_drops_a_given_value(self):
+        self.client.force_authenticate(self.fixture.staff)
+        payload = self._get_payload()
+        payload["operator"] = "not_empty"
+        payload["required_answer_value"] = "anything"
+        response = self.client.post(self.url, payload)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(response.data["required_answer_value"], [])
+
+    def test_value_is_required_unless_not_empty(self):
+        # A boolean condition takes None as a value, but the column does not.
+        self.client.force_authenticate(self.fixture.staff)
+        parent = factories.QuestionFactory(
+            checklist=self.fixture.checklist,
+            question_type=enums.QuestionTypes.BOOLEAN,
+        )
+        payload = self._get_payload()
+        payload["depends_on_question"] = factories.QuestionFactory.get_admin_url(parent)
+        payload["operator"] = "equals"
+        del payload["required_answer_value"]
+        response = self.client.post(self.url, payload)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    @data(*[choice[0] for choice in enums.QuestionTypes.CHOICES])
+    def test_not_empty_is_valid_for_every_question_type(self, question_type):
+        self.client.force_authenticate(self.fixture.staff)
+        parent = factories.QuestionFactory(
+            checklist=self.fixture.checklist, question_type=question_type
+        )
+        payload = self._get_payload()
+        payload["depends_on_question"] = factories.QuestionFactory.get_admin_url(parent)
+        payload["operator"] = "not_empty"
+        response = self.client.post(self.url, payload)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
 
     def test_date_question_dependency_with_string_date(self):
         """Test that date question dependencies work with string date values"""
@@ -280,3 +325,36 @@ class QuestionVisibilityTest(test.APITestCase):
         self.assertEqual(
             len(self.fixture.checklist.get_visible_questions(completion)), 2
         )
+
+
+@ddt
+class QuestionDependencyCleanTest(test.APITestCase):
+    """Django admin and the call import validate the model, not the serializer."""
+
+    def setUp(self):
+        fixture = fixtures.CheckListFixture()
+        self.dependency = models.QuestionDependency(
+            question=factories.QuestionFactory(checklist=fixture.checklist),
+            depends_on_question=factories.QuestionFactory(
+                checklist=fixture.checklist,
+                question_type=enums.QuestionTypes.BOOLEAN,
+            ),
+            operator="equals",
+        )
+
+    @data(None, "", [], {})
+    def test_value_is_required(self, value):
+        self.dependency.required_answer_value = value
+        with self.assertRaises(ValidationError) as e:
+            self.dependency.full_clean()
+        self.assertIn("required_answer_value", e.exception.message_dict)
+
+    def test_false_is_a_value(self):
+        self.dependency.required_answer_value = False
+        self.dependency.full_clean()
+
+    def test_not_empty_needs_no_value(self):
+        self.dependency.operator = "not_empty"
+        self.dependency.required_answer_value = None
+        self.dependency.full_clean()
+        self.assertEqual(self.dependency.required_answer_value, [])
