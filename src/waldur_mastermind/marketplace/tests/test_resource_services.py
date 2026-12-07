@@ -1,9 +1,12 @@
 """Direct tests of ``marketplace.resources.services``."""
 
+import datetime
 import re
 from datetime import timedelta
+from decimal import Decimal
 from unittest import mock
 
+from django.contrib.contenttypes.models import ContentType
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -13,10 +16,14 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 
 from waldur_core.core.enums import ReviewStates
 from waldur_core.core.exceptions import IncorrectStateException
+from waldur_core.user_actions.models import UserAction
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     BillingTypes,
+    LimitPeriods,
+    OfferingStates,
+    OrderStates,
     OrderTypes,
     ResourceStates,
 )
@@ -427,6 +434,57 @@ class OrderBackedCommandsTest(test.APITestCase):
 
         self.assertFalse(self.orders(OrderTypes.TERMINATE).exists())
 
+    def pending_termination(self):
+        """A termination waiting for consumer approval, as the provider's
+        offering routes it."""
+        order = factories.OrderFactory(
+            resource=self.resource,
+            project=self.resource.project,
+            offering=self.offering,
+            type=OrderTypes.TERMINATE,
+            state=OrderStates.PENDING_CONSUMER,
+        )
+        self.move_on(ResourceStates.TERMINATING)
+        return order
+
+    def test_termination_confirms_the_one_waiting_instead_of_doubling_it(self):
+        pending = self.pending_termination()
+
+        order = services.request_termination(resource=self.stale(), actor=self.actor)
+
+        self.assertEqual(order.pk, pending.pk)
+        order.refresh_from_db()
+        self.assertNotEqual(order.state, OrderStates.PENDING_CONSUMER)
+        self.assertEqual(self.orders(OrderTypes.TERMINATE).count(), 1)
+
+    def test_waiting_termination_is_confirmed_only_by_who_may_approve_it(self):
+        pending = self.pending_termination()
+
+        with self.assertRaisesMessage(
+            exceptions.ValidationError, "Pending order for resource already exists."
+        ):
+            services.request_termination(
+                resource=self.stale(), actor=actor_for(self.fixture.member)
+            )
+
+        pending.refresh_from_db()
+        self.assertEqual(pending.state, OrderStates.PENDING_CONSUMER)
+
+    def test_restore_takes_the_unique_options_lock_before_the_resource(self):
+        self.offering.options = {
+            "options": {"key": {"type": "string", "label": "Key", "unique": True}}
+        }
+        self.offering.save()
+        self.move_on(ResourceStates.TERMINATED)
+
+        with CaptureQueriesContext(connection) as queries:
+            services.request_restore(resource=self.stale(), actor=self.actor)
+
+        self.assertEqual(
+            row_lock_tables(queries)[:2],
+            ["marketplace_offering", "marketplace_resource"],
+        )
+
     def test_restore_brings_a_terminated_resource_back_to_creating(self):
         self.move_on(ResourceStates.TERMINATED)
 
@@ -447,3 +505,65 @@ class OrderBackedCommandsTest(test.APITestCase):
         self.assertFalse(self.orders(OrderTypes.RESTORE).exists())
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.state, ResourceStates.OK)
+
+
+class RenewalCommandTest(test.APITestCase):
+    def setUp(self):
+        offering = factories.OfferingFactory(
+            type=BASIC_OFFERING, state=OfferingStates.ACTIVE
+        )
+        component = factories.OfferingComponentFactory(
+            offering=offering,
+            billing_type=BillingTypes.ONE_TIME,
+            is_prepaid=True,
+            limit_period=LimitPeriods.MONTH,
+            type="storage",
+            name="Storage",
+        )
+        plan = factories.PlanFactory(
+            offering=offering,
+            unit=models.Plan.Units.PER_MONTH,
+            unit_price=Decimal("0"),
+        )
+        factories.PlanComponentFactory(
+            plan=plan, component=component, price=Decimal("4.5")
+        )
+        self.fixture = fixtures.MarketplaceFixture()
+        self.resource = factories.ResourceFactory(
+            offering=offering,
+            plan=plan,
+            project=self.fixture.project,
+            limits={"storage": 50},
+            end_date=timezone.localdate() + datetime.timedelta(days=10),
+        )
+        self.resource.set_state_ok()
+        self.resource.save()
+
+    def expiring_reminder(self):
+        return UserAction.objects.create(
+            user=self.fixture.owner,
+            action_type="expiring_resource",
+            title="Resource expires soon",
+            description="Renew it",
+            urgency=UserAction.UrgencyChoices.HIGH,
+            content_type=ContentType.objects.get_for_model(self.resource),
+            object_id=self.resource.id,
+            resource_uuid=self.resource.uuid,
+        )
+
+    def test_renewal_orders_an_update_priced_at_the_quote(self):
+        reminder = self.expiring_reminder()
+
+        order = services.request_renewal(
+            resource=self.resource,
+            actor=actor_for(self.fixture.staff),
+            extension_months=12,
+        )
+
+        self.assertEqual(order.type, OrderTypes.UPDATE)
+        self.assertEqual(order.attributes["action"], "renew")
+        self.assertEqual(order.attributes["extension_months"], 12)
+        self.assertEqual(set(order.attributes["unit_prices"]), {"storage"})
+        self.assertGreater(order.cost, 0)
+        reminder.refresh_from_db()
+        self.assertTrue(reminder.is_silenced)

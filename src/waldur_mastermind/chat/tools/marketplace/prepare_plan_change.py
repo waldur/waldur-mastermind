@@ -19,9 +19,9 @@ from waldur_mastermind.chat.tools.output_schemas import (
     obj,
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
-from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog.models import Plan
 from waldur_mastermind.marketplace.enums import OrderTypes
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.resources.views import ConsumerResourceViewSet
 
 ACTION = "switch_plan"
@@ -169,18 +169,11 @@ class PreparePlanChangeTool(BaseTool):
             )
         limits = None
         if passed:
-            # The new plan may round a derived limit differently, or not bill
-            # its component as a limit at all, which refuses the switch.
+            # The limits the switch itself would order, which may refuse it.
             passed, limits = order_preview.run_check(
                 checks,
                 "limits",
-                lambda: catalog_limits.apply_derived_limits(
-                    resource.limits or {},
-                    resource.offering,
-                    catalog_limits.derived_limit_inputs(resource),
-                    plan=plan,
-                    fallback=resource.limits,
-                ),
+                lambda: resources_services.plan_switch_limits(resource, plan),
             )
         order = None
         # The price is only meaningful for a plan the switch would accept.

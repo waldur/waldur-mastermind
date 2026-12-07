@@ -44,6 +44,7 @@ from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
+from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -439,7 +440,7 @@ def request_limit_update(
     actor: orders_services.OrderActor,
     limits: dict,
     request_comment: str = "",
-    attachment=None,
+    attachment: UploadedFile | None = None,
     accepting_terms_of_service: bool = False,
 ) -> orders_models.Order:
     """Order ``resource``'s limits changed to ``limits``."""
@@ -449,7 +450,10 @@ def request_limit_update(
         limits = resources_limits.validate_limits(limits, resource.offering, resource)
         if resource.limits == limits:
             raise ValidationError(
-                "Impossible to create update orders with limits set to exactly the same."
+                _(
+                    "Impossible to create update orders with limits set to "
+                    "exactly the same."
+                )
             )
         return place_resource_order(
             resource=resource,
@@ -509,7 +513,7 @@ def request_renewal(
     extension_months: int,
     limits: dict | None = None,
     request_comment: str = "",
-    attachment=None,
+    attachment: UploadedFile | None = None,
     accepting_terms_of_service: bool = False,
 ) -> orders_models.Order:
     """Order the subscription of a prepaid ``resource`` extended.
@@ -551,6 +555,8 @@ def request_renewal(
             "extension_months": extension_months,
             # The prices the quote used, so the invoice matches it even if the
             # plan price changes before the renewal is approved.
+            # A plan component without a component has no type to bill under,
+            # and the invoice looks these prices up by type.
             "unit_prices": {
                 c.component.type: str(c.price)
                 for c in resource.plan.components.all()
