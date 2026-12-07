@@ -619,7 +619,7 @@ class EndDateChangeRequestConcurrentDecisionTest(BaseEndDateChangeRequestTest):
 
         response = self.post(request_obj, "approve", self.fixture.owner)
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
         request_obj.refresh_from_db()
         self.assertEqual(request_obj.state, ReviewStates.REJECTED)
         self.resource.refresh_from_db()
@@ -631,7 +631,7 @@ class EndDateChangeRequestConcurrentDecisionTest(BaseEndDateChangeRequestTest):
 
         response = self.post(request_obj, "approve", self.fixture.owner)
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.end_date, original_end_date)
 
@@ -640,7 +640,7 @@ class EndDateChangeRequestConcurrentDecisionTest(BaseEndDateChangeRequestTest):
 
         response = self.post(request_obj, "reject", self.fixture.owner)
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
         request_obj.refresh_from_db()
         self.assertEqual(request_obj.state, ReviewStates.APPROVED)
 
@@ -649,7 +649,7 @@ class EndDateChangeRequestConcurrentDecisionTest(BaseEndDateChangeRequestTest):
 
         response = self.post(request_obj, "cancel", self.fixture.member)
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
         request_obj.refresh_from_db()
         self.assertEqual(request_obj.state, ReviewStates.APPROVED)
 

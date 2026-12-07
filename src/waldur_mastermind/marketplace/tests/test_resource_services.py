@@ -1,0 +1,312 @@
+"""Direct tests of ``marketplace.resources.services``."""
+
+import re
+from datetime import timedelta
+from unittest import mock
+
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+from rest_framework import exceptions, test
+from rest_framework.request import Request
+from rest_framework.test import APIRequestFactory, force_authenticate
+
+from waldur_core.core.enums import ReviewStates
+from waldur_core.core.exceptions import IncorrectStateException
+from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace.enums import (
+    BASIC_OFFERING,
+    BillingTypes,
+    OrderTypes,
+    ResourceStates,
+)
+from waldur_mastermind.marketplace.orders import permissions as orders_permissions
+from waldur_mastermind.marketplace.orders.services import OrderActor
+from waldur_mastermind.marketplace.resources import services
+from waldur_mastermind.marketplace.tests import factories, fixtures
+
+
+def actor_for(user) -> OrderActor:
+    """An order actor carrying a request, as a view would pass it."""
+    django_request = APIRequestFactory().post("/")
+    force_authenticate(django_request, user=user)
+    return OrderActor.from_request(Request(django_request))
+
+
+def row_lock_tables(queries) -> list[str]:
+    """The table of each ``SELECT ... FOR UPDATE`` in ``queries``, in order."""
+    return [
+        re.search(r'FROM "(\w+)"', query["sql"]).group(1)
+        for query in queries
+        if "FOR UPDATE" in query["sql"]
+    ]
+
+
+def stale_copy(change_request, state):
+    """``change_request`` as a view loaded it, after the database moved on."""
+    type(change_request).objects.filter(pk=change_request.pk).update(state=state)
+    return change_request
+
+
+class LimitChangeRequestServicesTest(test.APITestCase):
+    def setUp(self):
+        self.fixture = fixtures.MarketplaceFixture()
+        self.resource = self.fixture.resource
+        self.resource.state = ResourceStates.OK
+        self.resource.limits = {"storage": 100}
+        self.resource.save()
+        self.offering = self.resource.offering
+        self.offering.shared = True
+        self.offering.plugin_options = {
+            **self.offering.plugin_options,
+            "enable_resource_limit_change_requests": True,
+        }
+        self.offering.save()
+        factories.OfferingComponentFactory(
+            offering=self.offering,
+            type="storage",
+            billing_type=BillingTypes.LIMIT,
+        )
+        self.approver = self.fixture.staff
+
+    def pending(self, limits=None, created_by=None):
+        return factories.ResourceLimitChangeRequestFactory(
+            resource=self.resource,
+            created_by=created_by or self.fixture.manager,
+            state=ReviewStates.PENDING,
+            requested_limits=limits or {"storage": 500},
+        )
+
+    def update_orders(self):
+        return models.Order.objects.filter(
+            resource=self.resource, type=OrderTypes.UPDATE
+        )
+
+    def approve(self, change_request, approver=None, **kwargs):
+        return services.approve_limit_change_request(
+            change_request=change_request,
+            actor=actor_for(approver or self.approver),
+            **kwargs,
+        )
+
+    def test_approve_places_an_update_order_and_records_the_review(self):
+        change_request = self.pending()
+
+        order = self.approve(change_request, comment="Granted")
+
+        self.assertEqual(order.type, OrderTypes.UPDATE)
+        self.assertEqual(order.resource, self.resource)
+        self.assertEqual(order.limits["storage"], 500)
+        change_request.refresh_from_db()
+        self.assertEqual(change_request.state, ReviewStates.APPROVED)
+        self.assertEqual(change_request.reviewed_by, self.approver)
+        self.assertEqual(change_request.review_comment, "Granted")
+
+    def test_approving_a_withdrawn_request_places_no_order(self):
+        change_request = stale_copy(self.pending(), ReviewStates.CANCELED)
+
+        with self.assertRaises(IncorrectStateException):
+            self.approve(change_request)
+
+        self.assertFalse(self.update_orders().exists())
+        change_request.refresh_from_db()
+        self.assertEqual(change_request.state, ReviewStates.CANCELED)
+
+    def test_second_approval_on_an_updating_resource_is_refused(self):
+        first = self.pending()
+        second = self.pending({"storage": 700}, created_by=self.fixture.admin)
+        # Loaded, as a second view would, before the first approval moves the
+        # resource on.
+        second = models.ResourceLimitChangeRequest.objects.select_related(
+            "resource"
+        ).get(pk=second.pk)
+        self.approve(first)
+
+        with self.assertRaisesMessage(
+            exceptions.ValidationError, "Resource is not in OK state."
+        ):
+            self.approve(second)
+
+        self.assertEqual(self.update_orders().count(), 1)
+        second.refresh_from_db()
+        self.assertEqual(second.state, ReviewStates.PENDING)
+
+    def test_only_an_exempt_approver_lowers_an_increase_only_limit(self):
+        self.offering.components.filter(type="storage").update(limit_increase_only=True)
+        change_request = self.pending({"storage": 50})
+
+        # The consumer's owner is bound by the rule.
+        with self.assertRaises(exceptions.ValidationError):
+            self.approve(change_request, approver=self.fixture.owner)
+        self.assertFalse(self.update_orders().exists())
+
+        # Staff are exempt.
+        order = self.approve(change_request)
+        self.assertEqual(order.limits["storage"], 50)
+
+    def test_exemption_is_decided_on_the_plan_read_under_the_lock(self):
+        change_request = models.ResourceLimitChangeRequest.objects.select_related(
+            "resource"
+        ).get(pk=self.pending().pk)
+        # Which components may only grow follows the plan. The resource
+        # switched plans after the view loaded the request.
+        new_plan = factories.PlanFactory(offering=self.offering)
+        models.Resource.objects.filter(pk=self.resource.pk).update(plan=new_plan)
+
+        with mock.patch.object(
+            orders_permissions,
+            "may_lower_increase_only_limits",
+            wraps=orders_permissions.may_lower_increase_only_limits,
+        ) as decided:
+            self.approve(change_request)
+
+        checked_resource = decided.call_args.args[1]
+        self.assertEqual(checked_resource.plan_id, new_plan.id)
+
+    def test_approve_locks_the_resource_before_the_request(self):
+        change_request = self.pending()
+
+        with CaptureQueriesContext(connection) as queries:
+            self.approve(change_request)
+
+        locks = row_lock_tables(queries)
+        self.assertEqual(
+            locks[:2],
+            ["marketplace_resource", "marketplace_resourcelimitchangerequest"],
+        )
+
+    def test_reject_records_the_review(self):
+        change_request = self.pending()
+
+        services.reject_limit_change_request(
+            change_request=change_request, user=self.approver, comment="No"
+        )
+
+        change_request.refresh_from_db()
+        self.assertEqual(change_request.state, ReviewStates.REJECTED)
+        self.assertEqual(change_request.reviewed_by, self.approver)
+        self.assertEqual(change_request.review_comment, "No")
+
+    def test_rejecting_an_approved_request_is_refused(self):
+        change_request = stale_copy(self.pending(), ReviewStates.APPROVED)
+
+        with self.assertRaises(IncorrectStateException):
+            services.reject_limit_change_request(
+                change_request=change_request, user=self.approver
+            )
+
+        change_request.refresh_from_db()
+        self.assertEqual(change_request.state, ReviewStates.APPROVED)
+
+    def test_cancel_withdraws_the_request(self):
+        change_request = self.pending()
+
+        services.cancel_limit_change_request(change_request=change_request)
+
+        change_request.refresh_from_db()
+        self.assertEqual(change_request.state, ReviewStates.CANCELED)
+
+    def test_withdrawing_an_approved_request_is_refused(self):
+        change_request = stale_copy(self.pending(), ReviewStates.APPROVED)
+
+        with self.assertRaises(IncorrectStateException):
+            services.cancel_limit_change_request(change_request=change_request)
+
+        change_request.refresh_from_db()
+        self.assertEqual(change_request.state, ReviewStates.APPROVED)
+
+
+class EndDateChangeRequestServicesTest(test.APITestCase):
+    def setUp(self):
+        self.fixture = fixtures.MarketplaceFixture()
+        self.offering = self.fixture.offering
+        self.offering.type = BASIC_OFFERING
+        self.offering.plugin_options = {
+            "enable_resource_end_date_change_requests": True
+        }
+        self.offering.save()
+        self.resource = factories.ResourceFactory(
+            offering=self.offering,
+            plan=self.fixture.plan,
+            project=self.fixture.project,
+            state=ResourceStates.OK,
+            end_date=timezone.now().date() + timedelta(days=30),
+        )
+        self.requested_end_date = timezone.now().date() + timedelta(days=120)
+        self.approver = self.fixture.owner
+
+    def pending(self):
+        return models.ResourceEndDateChangeRequest.objects.create(
+            resource=self.resource,
+            requested_end_date=self.requested_end_date,
+            created_by=self.fixture.member,
+            state=ReviewStates.PENDING,
+        )
+
+    def test_approve_writes_the_date_and_records_the_review(self):
+        change_request = self.pending()
+
+        services.approve_end_date_change_request(
+            change_request=change_request, user=self.approver, comment="Fine"
+        )
+
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.end_date, self.requested_end_date)
+        self.assertEqual(self.resource.end_date_requested_by, self.approver)
+        change_request.refresh_from_db()
+        self.assertEqual(change_request.state, ReviewStates.APPROVED)
+        self.assertEqual(change_request.reviewed_by, self.approver)
+        self.assertEqual(change_request.review_comment, "Fine")
+
+    def test_approving_a_rejected_request_leaves_the_date(self):
+        original_end_date = self.resource.end_date
+        change_request = stale_copy(self.pending(), ReviewStates.REJECTED)
+
+        with self.assertRaises(IncorrectStateException):
+            services.approve_end_date_change_request(
+                change_request=change_request, user=self.approver
+            )
+
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.end_date, original_end_date)
+
+    def test_approve_locks_the_resource_before_the_request(self):
+        change_request = self.pending()
+
+        with CaptureQueriesContext(connection) as queries:
+            services.approve_end_date_change_request(
+                change_request=change_request, user=self.approver
+            )
+
+        self.assertEqual(
+            row_lock_tables(queries)[:2],
+            ["marketplace_resource", "marketplace_resourceenddatechangerequest"],
+        )
+
+    def test_reject_records_the_review(self):
+        change_request = self.pending()
+
+        services.reject_end_date_change_request(
+            change_request=change_request, user=self.approver, comment="No"
+        )
+
+        change_request.refresh_from_db()
+        self.assertEqual(change_request.state, ReviewStates.REJECTED)
+        self.assertEqual(change_request.review_comment, "No")
+
+    def test_withdrawing_a_rejected_request_is_refused(self):
+        change_request = stale_copy(self.pending(), ReviewStates.REJECTED)
+
+        with self.assertRaises(IncorrectStateException):
+            services.cancel_end_date_change_request(change_request=change_request)
+
+        change_request.refresh_from_db()
+        self.assertEqual(change_request.state, ReviewStates.REJECTED)
+
+    def test_cancel_withdraws_the_request(self):
+        change_request = self.pending()
+
+        services.cancel_end_date_change_request(change_request=change_request)
+
+        change_request.refresh_from_db()
+        self.assertEqual(change_request.state, ReviewStates.CANCELED)
