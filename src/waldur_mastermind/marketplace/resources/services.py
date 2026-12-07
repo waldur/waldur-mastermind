@@ -241,10 +241,20 @@ def approve_end_date_change_request(
             raise ValidationError(
                 _("This offering no longer accepts end date change requests.")
             )
-        # apply_end_date checks the date against the resource and its offering
+        # set_end_date checks the date against the resource and its offering
         # again: it may have stopped being acceptable while the request waited,
         # for instance because the project end date moved in.
-        resource_changes.apply_end_date(resource, requested_end_date, user)
+        set_end_date(
+            resource=resource,
+            actor=user,
+            message=(
+                "End date of marketplace resource %(resource_name)s has been"
+                " updated through an approved change request."
+                " End date: %(end_date)s."
+                " User: %(user)s."
+            ),
+            end_date=requested_end_date,
+        )
         change_request.approve(user, comment)
 
 
@@ -1069,7 +1079,7 @@ class _Unchanged:
     """``set_end_date`` was given no end date: only who set it is recorded."""
 
 
-UNCHANGED = _Unchanged()
+_UNCHANGED = _Unchanged()
 
 
 def set_end_date(
@@ -1077,7 +1087,7 @@ def set_end_date(
     resource: resources_models.Resource,
     actor: User,
     message: str,
-    end_date: datetime.date | None | _Unchanged = UNCHANGED,
+    end_date: datetime.date | None | _Unchanged = _UNCHANGED,
     check_bounds: bool = True,
     by_staff: bool = False,
 ) -> resources_models.Resource:

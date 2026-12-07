@@ -894,6 +894,45 @@ class DirectCommandsTest(test.APITestCase):
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.slug, "new-slug")
 
+    def test_unchanged_slug_is_not_written(self):
+        self.assertFalse(
+            services.set_slug(
+                resource=self.stale(), slug=self.resource.slug, actor=self.staff
+            )
+        )
+
+    def test_prepaid_dates_move_the_start_and_the_end_together(self):
+        factories.OfferingComponentFactory(
+            offering=self.resource.offering, type="prepaid", is_prepaid=True
+        )
+        # The first order that created the resource is the one moved.
+        creation_order = (
+            models.Order.objects.filter(resource=self.resource, type=OrderTypes.CREATE)
+            .order_by("created")
+            .first()
+        ) or factories.OrderFactory(
+            resource=self.resource,
+            project=self.resource.project,
+            offering=self.resource.offering,
+            type=OrderTypes.CREATE,
+            state=OrderStates.DONE,
+        )
+        start_date = timezone.now().date() + timedelta(days=5)
+        end_date = start_date + timedelta(days=365)
+
+        services.adjust_prepaid_dates(
+            resource=self.stale(),
+            start_date=start_date,
+            end_date=end_date,
+            actor=self.staff,
+        )
+
+        creation_order.refresh_from_db()
+        self.assertEqual(creation_order.start_date, start_date)
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.end_date, end_date)
+        self.assertEqual(self.resource.end_date_requested_by, self.staff)
+
     def test_dates_of_a_resource_terminated_meanwhile_are_not_adjusted(self):
         factories.OfferingComponentFactory(
             offering=self.resource.offering, type="prepaid", is_prepaid=True
@@ -934,6 +973,25 @@ class DirectCommandsTest(test.APITestCase):
         notify.delay.assert_called_once_with(
             self.resource.uuid.hex, self.staff.uuid.hex, True
         )
+
+    def test_end_date_bounds_are_checked_when_it_is_written(self):
+        stale = self.stale()
+        # The project's end moved in after the view loaded the resource.
+        project = self.resource.project
+        project.end_date = timezone.now().date() + timedelta(days=10)
+        project.save()
+
+        with self.assertRaises(exceptions.ValidationError) as caught:
+            services.set_end_date(
+                resource=stale,
+                actor=self.staff,
+                message="End date set. User: %(user)s.",
+                end_date=timezone.now().date() + timedelta(days=30),
+            )
+
+        self.assertIn("end_date", caught.exception.detail)
+        self.resource.refresh_from_db()
+        self.assertIsNone(self.resource.end_date)
 
     def test_no_end_date_records_only_who_set_it(self):
         end_date = timezone.now().date() + timedelta(days=30)
