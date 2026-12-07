@@ -214,7 +214,7 @@ class TerminateChildResourcesOfTerminatedTenantsTest(BaseOpenStackTest):
         )
 
     @mock.patch(
-        "waldur_mastermind.marketplace_openstack.tasks.orders_callbacks.resource_deletion_succeeded"
+        "waldur_mastermind.marketplace_openstack.tasks.orders_services.complete_order"
     )
     def test_failure_on_one_resource_is_isolated_and_rolled_back(self, mock_callback):
         mock_callback.side_effect = Exception("boom")

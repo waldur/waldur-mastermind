@@ -552,60 +552,40 @@ class Order(
     def set_state_erred(self):
         pass
 
-    def save(self, *args, **kwargs):
-        # Track the latest updates for output and error details explicitly.
-        update_fields = kwargs.get("update_fields")
-        normalized_update_fields = (
-            set(update_fields) if update_fields is not None else None
-        )
-
-        output_changed = self.pk and self.tracker.has_changed("output")
-        error_message_changed = self.pk and self.tracker.has_changed("error_message")
-        error_traceback_changed = self.pk and self.tracker.has_changed(
-            "error_traceback"
-        )
-        provider_message_changed = self.pk and any(
-            self.tracker.has_changed(field)
-            for field in (
+    _TRACKED_TIMESTAMP_GROUPS = (
+        (("output",), "output_updated_at", True),
+        (("error_message", "error_traceback"), "error_updated_at", True),
+        (
+            (
                 "provider_message",
                 "provider_message_url",
                 "provider_message_attachment",
-            )
-        )
-        consumer_message_changed = self.pk and any(
-            self.tracker.has_changed(field)
-            for field in ("consumer_message", "consumer_message_attachment")
-        )
-        if output_changed or error_message_changed or error_traceback_changed:
-            now = timezone.now()
-            if output_changed:
-                self.output_updated_at = now
-            if error_message_changed or error_traceback_changed:
-                self.error_updated_at = now
+            ),
+            "provider_message_updated_at",
+            False,
+        ),
+        (
+            ("consumer_message", "consumer_message_attachment"),
+            "consumer_message_updated_at",
+            False,
+        ),
+    )
 
-            if normalized_update_fields is not None:
-                if output_changed:
-                    normalized_update_fields.add("output")
-                    normalized_update_fields.add("output_updated_at")
-                if error_message_changed:
-                    normalized_update_fields.add("error_message")
-                if error_traceback_changed:
-                    normalized_update_fields.add("error_traceback")
-                if error_message_changed or error_traceback_changed:
-                    normalized_update_fields.add("error_updated_at")
-
-        if provider_message_changed or consumer_message_changed:
-            now = timezone.now()
-            if provider_message_changed:
-                self.provider_message_updated_at = now
-            if consumer_message_changed:
-                self.consumer_message_updated_at = now
-
-            if normalized_update_fields is not None:
-                if provider_message_changed:
-                    normalized_update_fields.add("provider_message_updated_at")
-                if consumer_message_changed:
-                    normalized_update_fields.add("consumer_message_updated_at")
+    def _stamp_tracked_timestamps(
+        self, normalized_update_fields: set[str] | None
+    ) -> None:
+        if self.pk:
+            stamped_at = None
+            for watched, ts_field, add_watched in self._TRACKED_TIMESTAMP_GROUPS:
+                changed = [f for f in watched if self.tracker.has_changed(f)]
+                if not changed:
+                    continue
+                stamped_at = stamped_at or timezone.now()
+                setattr(self, ts_field, stamped_at)
+                if normalized_update_fields is not None:
+                    normalized_update_fields.add(ts_field)
+                    if add_watched:
+                        normalized_update_fields.update(changed)
 
         # Only on the state change itself: an order approved before this field
         # existed must not be stamped whenever it is saved again.
@@ -618,9 +598,14 @@ class Order(
             if normalized_update_fields is not None:
                 normalized_update_fields.add("approved_at")
 
+    def save(self, *args, **kwargs):
+        update_fields = kwargs.get("update_fields")
+        normalized_update_fields = (
+            set(update_fields) if update_fields is not None else None
+        )
+        self._stamp_tracked_timestamps(normalized_update_fields)
         if normalized_update_fields is not None:
             kwargs["update_fields"] = list(normalized_update_fields)
-
         super().save(*args, **kwargs)
 
     def get_log_fields(self):

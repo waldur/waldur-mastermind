@@ -1,6 +1,6 @@
 # Provisioning
 
-Provisioning owns the lifecycle of orders and the resources they create, update, restore, move, or terminate. It splits across two tightly collaborating packages — `orders` (change requests, approval workflows, processor dispatch, callbacks) and `resources` (provisioned instances, plan periods, limits, end dates, option secrets, consumer/provider views).
+Provisioning owns the lifecycle of orders and the resources they create, update, restore, move, or terminate. It splits across two tightly collaborating packages — `orders` (order placement, review/control commands, processor dispatch, unified settlement) and `resources` (provisioned instances, plan periods, limits, end dates, option secrets, consumer/provider views).
 
 ## Owns
 
@@ -13,17 +13,17 @@ Provisioning owns the lifecycle of orders and the resources they create, update,
 - **Order** (`orders.models.Order`): a state-machine request (`pending-consumer` -> `pending-provider` -> `pending-project` / `pending-start-date` -> `executing` -> `done` / `erred` / `canceled` / `rejected`) of `OrderTypes` (`Create`, `Update`, `Terminate`, `Restore`) targeting a `Resource`.
 - **Resource** (`resources.models.Resource`): the marketplace representation of a provisioned offering instance in a `Project` (`Creating`, `OK`, `Updating`, `Terminating`, `Terminated`, `Erred`), optionally linked via `Resource.scope` (`GenericForeignKey`) to a provider plugin's backend model (for example an OpenStack `Tenant` or `Instance`).
 - **Limit** (`Resource.limits`, `Order.limits`): a component-type -> numeric allocation map requested on an order and active on a resource, validated against `catalog.limits` and aggregate quotas in `resources.limits.validate_limits`.
-- **Plan period** (`resources.models.ResourcePlanPeriod`): a `[start, end)` interval recording which `Plan` a `Resource` was billed under; opened on creation or plan switch and closed on switch or termination (`orders.callbacks.create_resource_plan_period`, `orders.callbacks.close_resource_plan_period`).
+- **Plan period** (`resources.models.ResourcePlanPeriod`): a `[start, end)` interval recording which `Plan` a `Resource` was billed under; opened on creation or plan switch and closed on switch or termination (`resources.handlers`).
 - **Term / End date** (`Resource.end_date`, `Order.prepaid_duration`): the termination or prepaid commitment horizon of a resource; changes can be requested through `ResourceEndDateChangeRequest` or renewal/update orders (`orders.resource_changes`).
 - **Option secret** (`resources.models.ResourceOptionSecret`): an encrypted secret resource option value stored separately from `Resource.options` and audited on set/reveal (`resources.option_secrets`).
 
 ## Public interface
 
 - **Read models**: `orders.models.Order`, `resources.models.Resource`, `resources.models.ResourcePlanPeriod`, `resources.models.ResourceLimitChangeRequest`, `resources.models.ResourceEndDateChangeRequest`.
-- **Order processing, approval & callbacks**:
+- **Order commands, processing & settlement**:
+  - `orders.services`: sole owner of `Order` construction and state transitions (`place_order`, `draft_order`, `update_pending_order`, `record_executed_order`, `order_preview`, `advance_new_order`, `approve_by_consumer`, `confirm_pending_terminate_order`, `try_apply_auto_approval`, `approve_by_project`, `approve_by_provider`, `reject_by_consumer`, `reject_by_provider`, `cancel_order`, `retry_order`, `set_order_provider_info`, `set_order_consumer_info`, `start_order_execution`, `complete_order`, `fail_order`, `cancel_executing_order`, `sync_order_state`, `sync_resource_state`).
   - `orders.processors`: base processor hierarchy (`BaseOrderProcessor`, `CreateResourceProcessor`, `UpdateScopedResourceProcessor`, `DeleteScopedResourceProcessor`, `BasicCreateResourceProcessor`, `BasicUpdateResourceProcessor`, `BasicDeleteResourceProcessor`) subclassed by provider plugins.
-  - `orders.callbacks`: `resource_creation_succeeded`, `resource_creation_failed`, `resource_creation_canceled`, `resource_update_succeeded`, `resource_update_failed`, `resource_deletion_succeeded`, `resource_deletion_failed`, `sync_order_state`.
-  - `orders.order_approval` & `orders.order_rules`: `try_apply_auto_approval`, `evaluate_auto_approval`, `transition_order_from_consumer_approval`, `decide`, `simulate`.
+  - `orders.order_approval` & `orders.order_rules`: `effective_rule`, `eligible_rule`, `evaluate_auto_approval`, `decide`, `simulate`.
   - `orders.resource_changes`: `create_limit_update_order`, `apply_end_date`, `validate_granted_order`.
   - `orders.utils` & `orders.tasks`: `process_order`, `process_order_on_commit`, `validate_order`.
 - **Resource lifecycle, limits & queries**:
@@ -49,7 +49,7 @@ Provisioning owns the lifecycle of orders and the resources they create, update,
 
 ## Core invariants
 
-- **Single active order per resource**: a resource in an updating/terminating transition refuses conflicting state-changing orders; `orders.handlers.update_resource_state_on_order_creation` and `orders.callbacks` keep `Order.state` and `Resource.state` synchronized.
+- **Single active order per resource**: a resource in an updating/terminating transition refuses conflicting state-changing orders; `orders.handlers.update_resource_state_on_order_creation` and `orders.services` keep `Order.state` and `Resource.state` synchronized under fixed `Resource`-then-`Order` row locks.
 - **Unique resource options lock the offering**: `orders.unique_options.lock_offering_for_unique_options` and `resources.utils.lock_and_validate_unique_options_of_resource` serialize concurrent writes with `select_for_update` so duplicate option values cannot race.
 - **Plan periods are contiguous and non-overlapping per active plan**: `resources.handlers.maintain_resource_plan_periods` opens, switches and closes `ResourcePlanPeriod` history from the same lifecycle events `invoices` bills from, so billing and plan periods cannot drift apart.
 - **A save decides once what happened to a resource**: `resources.lifecycle.classify` is the only definition of activation and termination; nothing re-derives them from `Resource.tracker`.

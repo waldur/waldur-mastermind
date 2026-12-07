@@ -15,15 +15,18 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.utils import RoleChange
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.models import (
     Offering,
 )
 from waldur_mastermind.marketplace.catalog.options import k8s_egress
-from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
-from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.enums import (
+    OfferingStates,
+    OrderTypes,
+    ResourceStates,
+)
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
 )
@@ -134,6 +137,23 @@ def release_end_date_pause_when_resource_end_date_changes(
     )
 
 
+def _create_resource_plan_period(resource: resources_models.Resource) -> None:
+    resources_models.ResourcePlanPeriod.objects.create(
+        resource=resource,
+        plan=resource.plan,
+        start=now(),
+        end=None,
+    )
+
+
+def _close_resource_plan_period(resource: resources_models.Resource) -> None:
+    resources_models.ResourcePlanPeriod.objects.filter(
+        resource=resource,
+        plan=resource.plan,
+        end=None,
+    ).update(end=now())
+
+
 def maintain_resource_plan_periods(
     sender, event: resource_events.ResourceLifecycleEvent, **kwargs
 ):
@@ -155,13 +175,13 @@ def open_resource_plan_period_on_activation(resource: Resource):
     """
     if not resource.plan or resource.has_open_plan_period():
         return
-    orders_callbacks.create_resource_plan_period(resource)
+    _create_resource_plan_period(resource)
 
 
 def close_resource_plan_period_on_termination(resource: Resource):
     if not resource.plan:
         return
-    orders_callbacks.close_resource_plan_period(resource)
+    _close_resource_plan_period(resource)
 
 
 def soft_delete_resource_projects_when_resource_is_terminated(
@@ -195,7 +215,7 @@ def switch_resource_plan_period_on_plan_change(
         ).update(end=now())
 
     if resource.plan:
-        orders_callbacks.create_resource_plan_period(resource)
+        _create_resource_plan_period(resource)
 
     # Hourly usage accumulates "current value × hours since the last poll".
     # Restart that clock at the switch so the first poll under the new plan
@@ -220,7 +240,7 @@ def change_order_state(sender, instance, created=False, **kwargs):
             core_utils.serialize_instance(instance),
         )
     else:
-        orders_callbacks.sync_resource_state(instance, resource)
+        orders_services.sync_resource_state(instance, resource)
 
 
 def terminate_resource(sender, instance, **kwargs):
@@ -235,7 +255,9 @@ def terminate_resource(sender, instance, **kwargs):
             core_utils.serialize_instance(instance),
         )
     else:
-        orders_callbacks.resource_deletion_succeeded(resource)
+        orders_services.complete_order(
+            order_or_resource=resource, order_type=OrderTypes.TERMINATE
+        )
 
 
 def connect_resource_handlers(*resources):
@@ -322,59 +344,21 @@ def sync_limits(sender, instance: Resource, created=False, **kwargs):
     transaction.on_commit(lambda: usage_handlers.update_or_create_quotas(instance))
 
 
-@transaction.atomic()
 def limit_update_succeeded(sender, order: orders_models.Order, **kwargs):
-    """Handle successful limit updates."""
-    resource = order.resource
-    # Billing may have moved the end date through a fresh instance once the
-    # processor's save committed (lowered prepaid limits that stretch the paid
-    # term). Saving this instance in full would write the old date back.
-    resource.refresh_from_db(
-        fields=["end_date", "end_date_updated_at", "end_date_requested_by"]
-    )
-    old_limits = resource.limits
-    resource.limits = order.limits
-    if resource.state != ResourceStates.OK:
-        resource.set_state_ok()
-    resource.save()
-    # Billing may have replaced a stale quote on the order with the one it
-    # billed; completing saves the order in full.
-    order.refresh_from_db(fields=["attributes", "cost", "old_cost"])
-    order.complete()
-    order.save(update_fields=["state"])
-    logger.info(
-        "Resource limits have been updated. Resource: %s, old limits: %s, new limits: %s, created by: %s",
-        core_utils.serialize_instance(resource),
-        old_limits,
-        resource.limits,
-        order.created_by,
-    )
-    resources_log.log_resource_limit_update_succeeded(resource)
-
-    marketplace_signals.resource_limits_updated.send(
-        sender=resources_models.Resource, resource=resource
-    )
+    """Handle successful limit updates via the unified completion coordinator."""
+    del sender
+    orders_services.complete_order(order_or_resource=order, actor=kwargs.get("actor"))
 
 
-def limit_update_failed(sender, order: orders_models.Order, error_message, **kwargs):
-    """Handle failed limit updates."""
-    order.set_state_erred()
-    order.error_message = error_message
-    order.save()
-    resource = order.resource
-    logger.info(
-        "Resource limit update failed. Resource: %s, requested limits: %s, created by: %s, "
-        "error message: %s",
-        core_utils.serialize_instance(resource),
-        resource.limits,
-        order.created_by,
-        error_message,
-    )
-    event_logger.emit(
-        "Updating limits of resource {resource_name} has failed.",
-        event_type=EventType.MARKETPLACE_RESOURCE_UPDATE_LIMITS_FAILED,
-        event_context={"resource": resource},
-        scopes=resources_log.get_resource_scopes(resource),
+def limit_update_failed(sender, order: orders_models.Order, error_message="", **kwargs):
+    """Handle failed limit updates via orders.services.fail_order."""
+    del sender
+    resolved_error = str(error_message or kwargs.get("message", ""))
+    orders_services.fail_order(
+        order_or_resource=order,
+        error_message=resolved_error,
+        limit_update=True,
+        skip_if_finished=True,
     )
 
 

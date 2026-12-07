@@ -302,9 +302,9 @@ follow three boundary rules when interacting with marketplace contexts:
   import marketplace domain `models` and `enums` to filter, join and annotate
   `QuerySet`s downward (`PUBLIC_SURFACE` in `scripts/marketplace_metrics.py`).
 - **State changes go exclusively through upstream `services`**: downstream apps
-  do not construct `Order` rows or mutate `Resource` and `Offering` fields
-  directly; they invoke marketplace command entry points (and `orders.callbacks`
-  from provider bridges).
+  do not construct `Order` rows or mutate `Order`, `Resource` and `Offering`
+  fields directly; they invoke `orders.services` (placement, review, execution
+  and settlement commands) and resource/catalog command entry points.
 - **Upstream-to-downstream communication never imports upward**: when a
   marketplace context needs behaviour, validation or data from `supporting` or
   `integrations`, it declares a port/guard (`dependents`, `hooks`,
@@ -321,7 +321,7 @@ follow three boundary rules when interacting with marketplace contexts:
 | `promotions` | `supporting` | Promotional `Campaign` discounts on offerings and resources. Fills `hooks.active_campaigns_counter` and `invoices.hooks.promotions`, and subscribes to resource activation signals to apply campaign discounts. |
 | `support` | `supporting` | Helpdesk/ticketing (`Issue`, `Comment`) and request-based order fulfilment (`marketplace_support`). Fills `hooks.unresolved_tickets_counter` and links issues to orders and resources. |
 | `chat` | `supporting` | AI assistant tools and streaming responses. Treats marketplace models and filters as read-only query surfaces and delegates actions to validated API/service entry points. |
-| `marketplace_*` (`marketplace_openstack`, `marketplace_rancher`, `marketplace_remote`, `marketplace_script`, `marketplace_site_agent`, `marketplace_support`, `marketplace_vmware`, `marketplace_openportal`) | `integrations` | Anti-corruption bridges between marketplace provisioning/metering and concrete cloud, HPC or remote backends. Each registers a `plugins.PluginSpec` with `orders.processors` subclasses, syncs backend state into `resources` / `usage` / `accounts`, and translates `Order` commands via `orders.callbacks`. |
+| `marketplace_*` (`marketplace_openstack`, `marketplace_rancher`, `marketplace_remote`, `marketplace_script`, `marketplace_site_agent`, `marketplace_support`, `marketplace_vmware`, `marketplace_openportal`) | `integrations` | Anti-corruption bridges between marketplace provisioning/metering and concrete cloud, HPC or remote backends. Each registers a `plugins.PluginSpec` with `orders.processors` subclasses, syncs backend state into `resources` / `usage` / `accounts`, and settles `Order` lifecycle via `orders.services`. |
 
 ### Cross-context glossary
 

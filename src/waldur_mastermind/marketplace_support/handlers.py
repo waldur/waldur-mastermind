@@ -20,8 +20,8 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
 )
@@ -37,17 +37,57 @@ logger = logging.getLogger(__name__)
 
 
 RESOURCE_CALLBACKS = {
-    (OrderTypes.CREATE, True): orders_callbacks.resource_creation_succeeded,
-    (OrderTypes.CREATE, False): orders_callbacks.resource_creation_canceled,
-    (OrderTypes.UPDATE, True): orders_callbacks.resource_update_succeeded,
-    (OrderTypes.UPDATE, False): orders_callbacks.resource_update_failed,
-    (OrderTypes.TERMINATE, True): orders_callbacks.resource_deletion_succeeded,
-    (OrderTypes.TERMINATE, False): orders_callbacks.resource_deletion_failed,
+    (OrderTypes.CREATE, True): (
+        "resource_creation_succeeded",
+        lambda resource: orders_services.complete_order(
+            order_or_resource=resource, order_type=OrderTypes.CREATE
+        ),
+    ),
+    (OrderTypes.CREATE, False): (
+        "resource_creation_canceled",
+        lambda resource: orders_services.cancel_executing_order(
+            order_or_resource=resource, order_type=OrderTypes.CREATE
+        ),
+    ),
+    (OrderTypes.UPDATE, True): (
+        "resource_update_succeeded",
+        lambda resource: orders_services.complete_order(
+            order_or_resource=resource, order_type=OrderTypes.UPDATE
+        ),
+    ),
+    (OrderTypes.UPDATE, False): (
+        "resource_update_failed",
+        lambda resource: orders_services.fail_order(
+            order_or_resource=resource, order_type=OrderTypes.UPDATE
+        ),
+    ),
+    (OrderTypes.TERMINATE, True): (
+        "resource_deletion_succeeded",
+        lambda resource: orders_services.complete_order(
+            order_or_resource=resource, order_type=OrderTypes.TERMINATE
+        ),
+    ),
+    (OrderTypes.TERMINATE, False): (
+        "resource_deletion_failed",
+        lambda resource: orders_services.fail_order(
+            order_or_resource=resource, order_type=OrderTypes.TERMINATE
+        ),
+    ),
     # A rejected restoration ticket returns the resource to TERMINATED rather
     # than ERRED, mirroring CREATE: the restore simply did not happen, and the
     # user can request it again (restore_validators require TERMINATED).
-    (OrderTypes.RESTORE, True): orders_callbacks.resource_restore_succeeded,
-    (OrderTypes.RESTORE, False): orders_callbacks.resource_restore_canceled,
+    (OrderTypes.RESTORE, True): (
+        "resource_restore_succeeded",
+        lambda resource: orders_services.complete_order(
+            order_or_resource=resource, order_type=OrderTypes.RESTORE
+        ),
+    ),
+    (OrderTypes.RESTORE, False): (
+        "resource_restore_canceled",
+        lambda resource: orders_services.cancel_executing_order(
+            order_or_resource=resource, order_type=OrderTypes.RESTORE
+        ),
+    ),
 }
 
 
@@ -271,9 +311,9 @@ def update_order_if_issue_was_complete(
     _update_order_output_safely(order, issue)
 
     callback_key = (order.type, resolved_value)
-    callback = RESOURCE_CALLBACKS.get(callback_key)
+    callback_entry = RESOURCE_CALLBACKS.get(callback_key)
 
-    if callback is None:
+    if callback_entry is None:
         # This handler runs inside issue.save(), which in turn runs inside the
         # helpdesk webhook request. Raising here would return a 500 to the
         # ticketing system and leave the order stuck, so degrade to a no-op and
@@ -297,9 +337,11 @@ def update_order_if_issue_was_complete(
         _flush_processing_log(issue, log_entries)
         return
 
+    callback_name, callback = callback_entry
+
     logger.info(
         "Invoking callback %s for order %s (key=%s)",
-        callback.__name__,
+        callback_name,
         order.uuid,
         callback_key,
     )
@@ -310,7 +352,7 @@ def update_order_if_issue_was_complete(
             "order_uuid": str(order.uuid),
             "order_type": order.type,
             "order_state_before": order.state,
-            "callback": callback.__name__,
+            "callback": callback_name,
             "callback_key": str(callback_key),
         }
     )
@@ -321,7 +363,7 @@ def update_order_if_issue_was_complete(
 
         logger.info(
             "Callback %s completed for order %s. Order state after: %s, result: %s",
-            callback.__name__,
+            callback_name,
             order.uuid,
             order.state,
             result,
@@ -337,7 +379,7 @@ def update_order_if_issue_was_complete(
     except Exception as e:
         logger.exception(
             "Callback %s failed for order %s: %s",
-            callback.__name__,
+            callback_name,
             order.uuid,
             str(e),
         )

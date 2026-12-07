@@ -98,8 +98,8 @@ from waldur_mastermind.marketplace.managers import (
     ResourceQuerySet,
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
-from waldur_mastermind.marketplace.orders import order_approval, resource_changes
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
+from waldur_mastermind.marketplace.orders import resource_changes
 from waldur_mastermind.marketplace.orders import serializers as orders_serializers
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
@@ -513,7 +513,7 @@ class BaseResourceViewSet(
         pending_order = orders_utils.get_pending_consumer_terminate_order(resource)
         if pending_order:
             self.check_pending_termination(request, resource, pending_order)
-            order = order_approval.confirm_pending_terminate_order(
+            order = orders_services.confirm_pending_terminate_order(
                 pending_order, request.user
             )
             return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)

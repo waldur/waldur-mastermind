@@ -1,14 +1,12 @@
 import logging
 from typing import cast
 
-from django.db import transaction
 from django.db.models import (
     Q,
     Subquery,
 )
 from django.utils.translation import gettext_lazy as _
 from django_filters.rest_framework import DjangoFilterBackend
-from django_fsm import TransitionNotAllowed
 from drf_spectacular.utils import (
     OpenApiExample,
     OpenApiResponse,
@@ -52,10 +50,8 @@ from waldur_core.structure.managers import (
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace import plugins
 from waldur_mastermind.marketplace import signals as marketplace_signals
-from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
-from waldur_mastermind.marketplace.catalog.options import k8s_sites
 from waldur_mastermind.marketplace.catalog.views import (
     BaseMarketplaceView,
     readable_by_support,
@@ -65,27 +61,19 @@ from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     SUPPORT_OFFERING,
     OrderStates,
-    OrderTypes,
-    ResourceStates,
 )
 from waldur_mastermind.marketplace.managers import (
     ORDERS_VISIBLE_TO_USER,
     filter_orders_for_user,
 )
-from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.orders import filters as orders_filters
 from waldur_mastermind.marketplace.orders import log as orders_log
 from waldur_mastermind.marketplace.orders import models as orders_models
-from waldur_mastermind.marketplace.orders import order_approval, order_flow_description
+from waldur_mastermind.marketplace.orders import order_flow_description
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import serializers as orders_serializers
-from waldur_mastermind.marketplace.orders import tasks as orders_tasks
-from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.permissions import ORDER_PROVIDER_SOURCES
-from waldur_mastermind.marketplace.resources import limits as resources_limits
-from waldur_mastermind.marketplace.resources import log as resources_log
-from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.marketplace.resources import option_references
 from waldur_mastermind.marketplace.resources.views import (
     CONNECTED_RESOURCE_ACCESS,
     ConnectedOfferingDetailsMixin,
@@ -113,44 +101,6 @@ def _validate_offering_supports_retry(order: orders_models.Order):
     if not plugins.manager.supports_order_retry(order.offering.type):
         raise rf_exceptions.MethodNotAllowed(
             _("Retry is not supported for offerings of type %s" % order.offering.type)
-        )
-
-
-_RESOURCE_FAILURE_EVENTS = {
-    OrderTypes.CREATE: (
-        EventType.MARKETPLACE_RESOURCE_CREATE_FAILED,
-        "Resource {resource_name} creation has failed.",
-    ),
-    OrderTypes.UPDATE: (
-        EventType.MARKETPLACE_RESOURCE_UPDATE_FAILED,
-        "Resource {resource_name} update has failed.",
-    ),
-    OrderTypes.TERMINATE: (
-        EventType.MARKETPLACE_RESOURCE_TERMINATE_FAILED,
-        "Resource {resource_name} deletion has failed.",
-    ),
-}
-
-
-def _emit_resource_failure_event(order, resource):
-    event_info = _RESOURCE_FAILURE_EVENTS.get(order.type)
-    if event_info:
-        event_type, message = event_info
-        event_context = {"resource": resource}
-        # The reason otherwise lives only on the order, so a resource's activity
-        # log read "deletion has failed" and the consumer had to open the order
-        # to learn it was, say, a backend refusing to remove a user that still
-        # owns buckets. The activity log is where people look first, and unlike
-        # the resource's own error_message it keeps one entry per attempt.
-        if order.error_message:
-            message = f"{message.rstrip('.')}: {{error_message}}"
-            event_context["error_message"] = order.error_message
-        event_logger.emit(
-            message,
-            event_type=event_type,
-            event_context=event_context,
-            scopes=resources_log.get_resource_scopes(resource),
-            level="error",
         )
 
 
@@ -382,30 +332,9 @@ class OrderViewSet(
     @action(detail=True, methods=["post"])
     def approve_by_consumer(self, request, uuid=None):
         order: orders_models.Order = self.get_object()
-        if (
-            order.type != OrderTypes.TERMINATE
-            and order.offering.plugin_options.get("require_purchase_order_upload")
-            and not order.attachment
-        ):
-            raise rf_exceptions.ValidationError(
-                _("Purchase order is required for approval.")
-            )
-
-        with transaction.atomic():
-            order = (
-                orders_models.Order.objects.select_for_update(of=("self",))
-                .select_related("project", "offering", "plan")
-                .get(pk=order.pk)
-            )
-            if order.state != OrderStates.PENDING_CONSUMER:
-                raise rf_exceptions.ValidationError(
-                    _("Order is not pending consumer review.")
-                )
-            order.review_by_consumer(request.user)
-            outcome = order_approval.transition_order_from_consumer_approval(
-                order, request.user
-            )
-
+        outcome = orders_services.approve_by_consumer(
+            order=order, reviewer=request.user
+        )
         messages = {
             "pending_project": "Order is pending project activation.",
             "pending_provider": "Order is pending provider approval.",
@@ -454,141 +383,23 @@ class OrderViewSet(
         },
     )
     @action(detail=True, methods=["post"])
-    @transaction.atomic
     def approve_by_provider(self, request, uuid=None):
-        order = self._lock_order_pending_provider()
+        order: orders_models.Order = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        attributes = serializer.validated_data.get("attributes")
-        if order.type == OrderTypes.CREATE:
-            # Whatever path stored the order's cluster, it reaches the
-            # provider only once checked against the order's project.
-            k8s_sites.check_k8s_clusters(
-                (order.offering.options or {}).get("options"),
-                {**(order.attributes or {}), **(attributes or {})},
-                order.project,
-                # Requirements the provider set since the order was placed do
-                # not hold it back; whose VPCs and flavors it uses still does.
-                enforce_limits=False,
-            )
-            # The resources the order refers to must still be there, in a
-            # state the input accepts; a value no check described yet (an
-            # imported order) is stored described.
-            options = (order.offering.options or {}).get("options")
-            checked = option_references.check_resource_references(
-                options,
-                {**(order.attributes or {}), **(attributes or {})},
-                order.project,
-                provider=order.offering.customer,
-            )
-            described = {
-                name: checked[name]
-                for name in option_references.get_resource_reference_options(options)
-                if name in checked
-                and checked[name] != (order.attributes or {}).get(name)
-            }
-            if described:
-                attributes = {**(attributes or {}), **described}
-        if attributes:
-            order.attributes.update(
-                orders_utils.keep_renewal_order_attributes(order, attributes)
-            )
-            update_fields = ["attributes"]
-            if order.type == OrderTypes.CREATE:
-                # The provider may have changed an input that limits are
-                # derived from; the limits, and so the price, follow it.
-                limits = catalog_limits.apply_derived_limits(
-                    order.limits or {},
-                    order.offering,
-                    order.attributes,
-                    plan=order.plan,
-                )
-                if limits != (order.limits or {}):
-                    resources_limits.validate_limits(
-                        limits, order.offering, is_creation=True, plan=order.plan
-                    )
-                    order.limits = limits
-                    order.init_cost()
-                    update_fields += ["limits", "cost"]
-                # The resource took its options and attributes from the order
-                # when it was placed; they follow the provider's change.
-                orders_utils.copy_order_options_to_resource(order)
-                orders_utils.copy_order_attributes_to_resource(order)
-            elif (
-                order.type == OrderTypes.UPDATE
-                and "old_limits" in order.attributes
-                and order.attributes.get("new_options")
-                and order.resource
-            ):
-                # The same for a changed formula input on an existing resource.
-                limits = resources_limits.validate_limits(
-                    order.limits or {},
-                    order.offering,
-                    order.resource,
-                    plan=order.plan,
-                    attributes=catalog_limits.derived_limit_inputs(
-                        order.resource, order.attributes["new_options"]
-                    ),
-                    fallback=order.resource.limits,
-                )
-                if limits != (order.limits or {}):
-                    order.limits = limits
-                    order.init_cost()
-                    update_fields += ["limits", "cost", "old_cost"]
-            order.save(update_fields=update_fields)
-        order.review_by_provider(request.user)
-
-        # After provider approval, check for the order's own start_date
-        if (
-            orders_utils.next_order_state(order, provider_reviewed=True)
-            == OrderStates.PENDING_START_DATE
-        ):
-            order.state = OrderStates.PENDING_START_DATE
-            order.save(update_fields=["state"])
-            logger.info(
-                "Order %s (%s) is pending start date %s after provider approval.",
-                order,
-                order.id,
-                order.start_date,
-            )
-            response_serializer = orders_serializers.OrderInfoResponseSerializer(
-                {"detail": "Order is pending start date."}
-            )
-            return Response(response_serializer.data, status=status.HTTP_200_OK)
-
-        order.set_state_executing()
-        order.save(update_fields=["state"])
-        logger.info(
-            "Processing order %s (%s) after provider approval, resource %s",
-            order,
-            order.id,
-            order.resource,
+        outcome = orders_services.approve_by_provider(
+            order=order,
+            reviewer=request.user,
+            provider_attributes=serializer.validated_data.get("attributes"),
         )
-        orders_tasks.process_order_on_commit(order, request.user)
+        messages = {
+            "pending_start_date": "Order is pending start date.",
+            "executing": "Order has been approved and is being processed.",
+        }
         response_serializer = orders_serializers.OrderInfoResponseSerializer(
-            {"detail": "Order has been approved and is being processed."}
+            {"detail": messages[outcome]}
         )
         return Response(response_serializer.data, status=status.HTTP_200_OK)
-
-    def _lock_order_pending_provider(self) -> orders_models.Order:
-        """Lock the order row and re-check its state.
-
-        The state validator runs before the row is locked, so a person and a
-        polling site agent reviewing at the same moment could both pass it and
-        approve (or approve and reject) the same order.
-
-        The callers' @transaction.atomic is only a savepoint by default:
-        ActionsViewSet.dispatch already runs in a transaction while
-        WALDUR_CORE.USE_ATOMIC_TRANSACTION is True. It keeps the row lock
-        meaningful when an operator turns that setting off.
-        """
-        order = self.get_object()
-        order = orders_models.Order.objects.select_for_update().get(pk=order.pk)
-        if order.state != OrderStates.PENDING_PROVIDER:
-            raise IncorrectStateException(
-                _("Order is no longer pending provider review.")
-            )
-        return order
 
     def _check_provider_consumer_messaging_enabled(order):
         if not order.offering.plugin_options.get("enable_provider_consumer_messaging"):
@@ -625,32 +436,17 @@ class OrderViewSet(
         order: orders_models.Order = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-
-        update_fields = []
-        for field in (
-            "provider_message",
-            "provider_message_url",
-            "provider_message_attachment",
-        ):
-            if field in serializer.validated_data:
-                value = serializer.validated_data[field]
-                if (
-                    field == "provider_message_attachment"
-                    and order.provider_message_attachment
-                ):
-                    order.provider_message_attachment.delete(save=False)
-                setattr(order, field, value)
-                update_fields.append(field)
-
-        if update_fields:
-            order.save(update_fields=update_fields)
-
-        transaction.on_commit(
-            lambda: orders_tasks.notify_consumer_about_provider_info.delay(
-                order.uuid.hex
-            )
+        data = serializer.validated_data
+        orders_services.set_order_provider_info(
+            order=order,
+            provider_message=data.get("provider_message", orders_services.UNSET),
+            provider_message_url=data.get(
+                "provider_message_url", orders_services.UNSET
+            ),
+            provider_message_attachment=data.get(
+                "provider_message_attachment", orders_services.UNSET
+            ),
         )
-
         response_serializer = orders_serializers.OrderInfoResponseSerializer(
             {"detail": "Provider info has been saved."}
         )
@@ -682,28 +478,14 @@ class OrderViewSet(
         order: orders_models.Order = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-
-        update_fields = []
-        for field in ("consumer_message", "consumer_message_attachment"):
-            if field in serializer.validated_data:
-                value = serializer.validated_data[field]
-                if (
-                    field == "consumer_message_attachment"
-                    and order.consumer_message_attachment
-                ):
-                    order.consumer_message_attachment.delete(save=False)
-                setattr(order, field, value)
-                update_fields.append(field)
-
-        if update_fields:
-            order.save(update_fields=update_fields)
-
-        transaction.on_commit(
-            lambda: orders_tasks.notify_provider_about_consumer_info.delay(
-                order.uuid.hex
-            )
+        data = serializer.validated_data
+        orders_services.set_order_consumer_info(
+            order=order,
+            consumer_message=data.get("consumer_message", orders_services.UNSET),
+            consumer_message_attachment=data.get(
+                "consumer_message_attachment", orders_services.UNSET
+            ),
         )
-
         response_serializer = orders_serializers.OrderInfoResponseSerializer(
             {"detail": "Consumer info has been saved."}
         )
@@ -733,22 +515,13 @@ class OrderViewSet(
         order: orders_models.Order = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        if orders_permissions.order_should_not_be_reviewed_by_consumer(order):
-            raise rf_exceptions.ValidationError(
-                "Review of order by consumer is not required."
-            )
-        if order.consumer_reviewed_by:
-            raise rf_exceptions.ValidationError(
-                "Order is already reviewed by consumer."
-            )
-        order.error_message = serializer.validated_data.get("error_message", "")
-        order.error_traceback = serializer.validated_data.get("error_traceback", "")
-        order.consumer_rejection_comment = serializer.validated_data.get(
-            "consumer_rejection_comment", ""
+        orders_services.reject_by_consumer(
+            order=order,
+            reviewer=request.user,
+            comment=serializer.validated_data.get("consumer_rejection_comment", ""),
+            error_message=serializer.validated_data.get("error_message", ""),
+            error_traceback=serializer.validated_data.get("error_traceback", ""),
         )
-        order.review_by_consumer(request.user)
-        order.reject()
-        order.save()
         return Response(status=status.HTTP_200_OK)
 
     reject_by_provider_validators = [
@@ -782,17 +555,15 @@ class OrderViewSet(
         },
     )
     @action(detail=True, methods=["post"])
-    @transaction.atomic
     def reject_by_provider(self, request, uuid=None):
-        order = self._lock_order_pending_provider()
+        order: orders_models.Order = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        order.provider_rejection_comment = serializer.validated_data.get(
-            "provider_rejection_comment", ""
+        orders_services.reject_by_provider(
+            order=order,
+            reviewer=request.user,
+            comment=serializer.validated_data.get("provider_rejection_comment", ""),
         )
-        order.review_by_provider(request.user)
-        order.reject()
-        order.save()
         return Response(status=status.HTTP_200_OK)
 
     cancel_permissions = [
@@ -822,8 +593,7 @@ class OrderViewSet(
     @action(detail=True, methods=["post"])
     def cancel(self, request, uuid=None):
         order: orders_models.Order = self.get_object()
-        order.cancel()
-        order.save(update_fields=["state"])
+        orders_services.cancel_order(order=order, actor=request.user)
         return Response(status=status.HTTP_202_ACCEPTED)
 
     set_state_executing_validators = [
@@ -853,8 +623,7 @@ class OrderViewSet(
     @action(detail=True, methods=["post"])
     def set_state_executing(self, request, uuid=None):
         order: orders_models.Order = self.get_object()
-        order.set_state_executing()
-        order.save(update_fields=["state"])
+        orders_services.start_order_execution(order=order, actor=request.user)
         return Response(status=status.HTTP_200_OK)
 
     set_state_done_validators = [
@@ -882,19 +651,7 @@ class OrderViewSet(
     @action(detail=True, methods=["post"])
     def set_state_done(self, request, uuid=None):
         order: orders_models.Order = self.get_object()
-        # Lock the resource so no concurrent write lands between completing the
-        # order and moving the resource. The block is only a savepoint by
-        # default: ActionsViewSet.dispatch already runs in a transaction while
-        # WALDUR_CORE.USE_ATOMIC_TRANSACTION is True. It keeps the two steps one
-        # commit, and the lock meaningful, when an operator turns that off.
-        with transaction.atomic():
-            if order.resource_id:
-                order.resource = (
-                    resources_models.Resource.objects.select_for_update().get(
-                        pk=order.resource_id
-                    )
-                )
-            orders_callbacks.sync_order_state(order, OrderStates.DONE)
+        orders_services.complete_order(order_or_resource=order, actor=request.user)
         return Response(status=status.HTTP_200_OK)
 
     set_state_erred_validators = [
@@ -932,54 +689,14 @@ class OrderViewSet(
     @action(detail=True, methods=["post"])
     def set_state_erred(self, request, uuid=None):
         order: orders_models.Order = self.get_object()
-
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-
-        with transaction.atomic():
-            # Lock and re-check: Order.set_state_erred accepts any source state,
-            # so a late or racing report would otherwise reopen a finished order
-            # and move its resource as if the order had just failed.
-            order = orders_models.Order.objects.select_for_update().get(pk=order.pk)
-            if order.state not in OrderStates.PENDING_STATES:
-                raise IncorrectStateException(
-                    _("Order is already finished and cannot be marked as erred.")
-                )
-            order.set_state_erred()
-            # Both fields are optional; an omitted one is stored empty.
-            order.error_message = serializer.validated_data.get("error_message", "")
-            order.error_traceback = serializer.validated_data.get("error_traceback", "")
-            order.save(update_fields=["state", "error_message", "error_traceback"])
-
-            resource = order.resource
-            if resource:
-                resource = resources_models.Resource.objects.select_for_update().get(
-                    pk=resource.pk
-                )
-                if order.type == OrderTypes.TERMINATE:
-                    # A resource terminated by another path stays terminated:
-                    # one failed attempt to remove it must not bring it back.
-                    if resource.state not in (
-                        ResourceStates.OK,
-                        ResourceStates.TERMINATED,
-                    ):
-                        resource.set_state_ok()
-                        resource.save(update_fields=["state"])
-                else:
-                    # update_resource_state_on_order_rejection_error_or_cancellation
-                    # already ran as a side effect of order.save() above and may have
-                    # resolved a failed Create order to Terminated (when the resource
-                    # never got a backend_id, i.e. nothing was ever provisioned).
-                    # Don't clobber that decision back to Erred.
-                    if resource.state not in (
-                        ResourceStates.ERRED,
-                        ResourceStates.TERMINATED,
-                    ):
-                        resource.set_state_erred()
-                        resource.save(update_fields=["state"])
-
-                _emit_resource_failure_event(order, resource)
-
+        orders_services.fail_order(
+            order_or_resource=order,
+            error_message=serializer.validated_data.get("error_message", ""),
+            error_traceback=serializer.validated_data.get("error_traceback", ""),
+            terminate_never_provisioned=True,
+        )
         return Response(status=status.HTTP_200_OK)
 
     set_state_erred_serializer_class = orders_serializers.OrderErrorDetailsSerializer
@@ -1006,59 +723,7 @@ class OrderViewSet(
     @action(detail=True, methods=["post"])
     def retry(self, request, uuid=None):
         order: orders_models.Order = self.get_object()
-
-        with transaction.atomic():
-            order = orders_models.Order.objects.select_for_update().get(pk=order.pk)
-
-            if order.state != OrderStates.ERRED:
-                raise rf_exceptions.ValidationError(
-                    _("Order must be in erred state to retry.")
-                )
-
-            resource = order.resource
-            resource = resources_models.Resource.objects.select_for_update().get(
-                pk=resource.pk
-            )
-
-            try:
-                if order.type == OrderTypes.CREATE:
-                    resource.set_state_creating()
-                elif order.type == OrderTypes.UPDATE:
-                    resource.set_state_updating()
-                elif order.type == OrderTypes.TERMINATE:
-                    resource.set_state_terminating()
-                else:
-                    raise rf_exceptions.ValidationError(
-                        _("Retry is not supported for %(type)s orders.")
-                        % {"type": order.get_type_display()}
-                    )
-            except TransitionNotAllowed:
-                raise rf_exceptions.ValidationError(
-                    _(
-                        "Cannot retry: resource state %(state)s does not allow transition."
-                    )
-                    % {"state": resource.get_state_display()}
-                )
-
-            resource.error_message = ""
-            resource.error_traceback = ""
-            resource.save(update_fields=["state", "error_message", "error_traceback"])
-
-            order.set_state_executing()
-            order.error_message = ""
-            order.error_traceback = ""
-            order.completed_at = None
-            order.save(
-                update_fields=[
-                    "state",
-                    "error_message",
-                    "error_traceback",
-                    "completed_at",
-                ]
-            )
-
-        orders_tasks.process_order_on_commit(order, request.user)
-
+        orders_services.retry_order(order=order, actor=request.user)
         return Response(status=status.HTTP_200_OK)
 
     destroy_permissions = [

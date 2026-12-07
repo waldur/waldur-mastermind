@@ -14,19 +14,10 @@ from waldur_core.core.fields import NaturalChoiceField
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import serializers as structure_serializers
-from waldur_mastermind.common.serializers import (
-    get_hidden_options,
-    validate_options,
-)
 from waldur_mastermind.marketplace import (
     billing_mode,
-    model_lists,
     order_callback,
     plugins,
-)
-from waldur_mastermind.marketplace.catalog.options import (
-    k8s_sites,
-    network_options,
 )
 from waldur_mastermind.marketplace.catalog.utils import validate_attributes
 from waldur_mastermind.marketplace.enums import (
@@ -38,11 +29,8 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_flow_description
 from waldur_mastermind.marketplace.orders import services as orders_services
-from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
-from waldur_mastermind.marketplace.orders import utils as orders_utils
-from waldur_mastermind.marketplace.orders.option_changes import clean_option_change
 from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.marketplace.resources import option_references, option_secrets
+from waldur_mastermind.marketplace.resources import option_secrets
 from waldur_mastermind.marketplace.resources import permissions as resources_permissions
 
 # The smallest price step, used to render prices with a fixed number of places.
@@ -198,68 +186,10 @@ class OrderUpdateSerializer(BaseOrderSerializer):
         )
 
 
+# Provider-supplied attributes on approval; validated and applied under a row
+# lock by orders.services.approve_by_provider.
 class OrderApproveByProviderSerializer(serializers.Serializer):
     attributes = serializers.JSONField(required=False)
-
-    def validate_attributes(self, attributes):
-        if not attributes:
-            return attributes
-        order = self.context["view"].get_object()
-        new_options = attributes.get("new_options")
-        if new_options:
-            # The approve view's transaction holds the lock until saved.
-            attributes["new_options"] = clean_option_change(order, new_options)
-        if order.type == OrderTypes.CREATE:
-            options = (order.offering.options or {}).get("options")
-            if options:
-                # The provider's values are checked and transformed as the
-                # ordered ones were, so the checks below see what is stored.
-                hidden = get_hidden_options(
-                    options, {**(order.attributes or {}), **attributes}
-                )
-                attributes = validate_options(
-                    model_lists.selection_options(order.offering, options),
-                    attributes,
-                    optional=True,
-                    hidden=hidden,
-                    stored=order.attributes,
-                )
-                model_lists.validate_selection(order.offering, attributes)
-                attributes = k8s_sites.check_k8s_clusters(
-                    options, attributes, order.project
-                )
-                attributes = option_references.check_resource_references(
-                    options,
-                    attributes,
-                    order.project,
-                    provider=order.offering.customer,
-                    stored=order.attributes,
-                )
-            self._validate_unique_create_values(order, attributes)
-        return network_options.strip_secrets(order.offering, attributes)
-
-    def _validate_unique_create_values(self, order, attributes):
-        # The provider's values replace the ordered ones and are copied to the
-        # resource's options, so the ones that change are checked. The approve
-        # view runs in a transaction, which holds the lock until they are saved.
-        current = order.attributes or {}
-        changed = {
-            key for key, value in attributes.items() if current.get(key) != value
-        }
-        if not changed:
-            return
-        orders_unique_options.lock_offering_for_unique_options(
-            order.offering,
-            (order.offering.options or {}).get("options"),
-            (order.offering.resource_options or {}).get("options"),
-        )
-        orders_utils.validate_unique_order_values(
-            order.offering,
-            {**current, **attributes},
-            keys=changed,
-            exclude_resource=order.resource,
-            exclude_order=order,
-        )
 
 
 class OrderProviderInfoSerializer(serializers.Serializer):

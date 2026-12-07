@@ -31,7 +31,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.policy import models as policy_models
 from waldur_mastermind.policy import policy_actions
@@ -70,7 +70,9 @@ class BasePolicyPreviewTest(test.APITestCase):
             state=OrderStates.EXECUTING,
             plan=self.plan,
         )
-        orders_callbacks.resource_creation_succeeded(resource)
+        orders_services.complete_order(
+            order_or_resource=resource, order_type=OrderTypes.CREATE
+        )
         if state != ResourceStates.OK:
             models.Resource.objects.filter(pk=resource.pk).update(state=state)
             resource.refresh_from_db()

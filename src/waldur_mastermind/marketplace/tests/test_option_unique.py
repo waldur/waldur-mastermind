@@ -455,7 +455,10 @@ class OrderApproveByProviderUniqueTest(test.APITestCase):
     def test_taken_value_is_rejected(self):
         response = self.approve({"namespace": "team-b"})
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn(TAKEN, str(response.data))
+        # Reported under the field the provider submitted, as the approval
+        # serializer reported it before the checks moved into orders.services.
+        self.assertEqual(list(response.data), ["attributes"])
+        self.assertIn(TAKEN, str(response.data["attributes"]))
 
     def test_free_value_is_accepted(self):
         response = self.approve({"namespace": "team-c"})
@@ -501,7 +504,8 @@ class OrderApproveCreateUniqueTest(test.APITestCase):
     def test_changing_to_a_taken_value_is_rejected(self):
         response = self.approve({"bucket": "backups"})
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn(TAKEN, str(response.data))
+        self.assertEqual(list(response.data), ["attributes"])
+        self.assertIn(TAKEN, str(response.data["attributes"]))
         self.order.refresh_from_db()
         self.assertEqual(self.order.attributes, {"bucket": "archive"})
 

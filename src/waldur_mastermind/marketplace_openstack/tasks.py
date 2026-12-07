@@ -17,7 +17,6 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.orders import callbacks as orders_callbacks
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 
@@ -179,7 +178,7 @@ def terminate_child_resources_of_terminated_tenants():
     Traceability: for each reconciled resource it records a completed TERMINATE
     ``Order`` (created directly in the DONE state, so no processing/executor and
     no backend call is triggered) carrying a ``reason`` in its attributes, and
-    routes the state change through ``callbacks.resource_deletion_succeeded`` so
+    routes the state change through ``orders.services.complete_order`` so
     the standard ``MARKETPLACE_RESOURCE_TERMINATE_SUCCEEDED`` event appears in the
     resource's audit log.
     """
@@ -233,7 +232,9 @@ def terminate_child_resources_of_terminated_tenants():
                     attributes={"reason": reason},
                 )
                 # Flips the resource to TERMINATED and emits the audit event.
-                orders_callbacks.resource_deletion_succeeded(resource)
+                orders_services.complete_order(
+                    order_or_resource=resource, order_type=OrderTypes.TERMINATE
+                )
         except Exception:
             logger.exception(
                 "Failed to terminate orphaned child resource %s (%s).",

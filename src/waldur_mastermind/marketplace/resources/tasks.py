@@ -29,6 +29,7 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
@@ -750,13 +751,19 @@ def mark_resources_as_erred_after_timeout():
     )
 
     for order in stale_orders:
-        order.fail()
-        order.error_message = "Execution has timed out."
-        order.save(update_fields=["state", "error_message"])
+        failed = orders_services.fail_order(
+            order_or_resource=order,
+            error_message="Execution has timed out.",
+            mark_completed=True,
+            skip_if_finished=True,
+        )
+        if failed is None:
+            # Settled by its backend since the query ran: its resource is not
+            # stale either.
+            continue
         resource = order.resource
-        resource.set_state_erred()
         resource.backend_metadata.update({"state": "Erred"})
-        resource.save(update_fields=["state", "backend_metadata"])
+        resource.save(update_fields=["backend_metadata"])
         scope = cast(structure_models.BaseResource, resource.scope)
         if scope:
             scope.set_erred()
