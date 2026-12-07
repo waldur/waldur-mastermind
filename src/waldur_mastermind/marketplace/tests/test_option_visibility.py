@@ -734,6 +734,20 @@ class NestedVisibleIfTest(test.APITestCase):
                 value,
             )
 
+    def test_blank_operator_counts_as_in(self):
+        # An imported offering skips the serializer, so a blank operator can
+        # be stored; it means "in", as it does in homeport.
+        options = copy.deepcopy(LONGHORN_OPTIONS)
+        options["options"]["longhorn_backups"]["visible_if"]["operator"] = ""
+
+        self.assertEqual(
+            self.hidden({"k8s_cluster": {"install_longhorn": True}}, options), set()
+        )
+        self.assertEqual(
+            self.hidden({"k8s_cluster": {"install_longhorn": False}}, options),
+            {"longhorn_backups"},
+        )
+
     def test_path_into_an_option_that_is_not_structured_hides(self):
         options = copy.deepcopy(LONGHORN_OPTIONS)
         options["options"]["k8s_cluster"]["type"] = "string"
@@ -823,3 +837,292 @@ class OrderNestedVisibleIfTest(BaseOrderCreateTest):
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertIs(self.stored_order(response).attributes["longhorn_backups"], True)
+
+
+# The cluster is configured only once a platform resource is selected: a rule
+# on whether an input has a value rather than on which value it has.
+PLATFORM_OPTIONS = {
+    "order": ["platform", "k8s_cluster"],
+    "options": {
+        "platform": {
+            "type": "resource_reference",
+            "label": "Platform",
+            "required": False,
+            "resource_reference_config": {"offering_uuids": []},
+        },
+        "k8s_cluster": {
+            "type": "k8s_cluster_config",
+            "label": "Cluster",
+            "required": True,
+            "visible_if": {"field": "platform", "operator": "not_empty"},
+        },
+    },
+}
+
+
+class NotEmptyVisibleIfTest(test.APITestCase):
+    def hidden(self, controller_type, value):
+        options = {
+            "first": {"type": controller_type, "label": "First"},
+            "second": {
+                "type": "string",
+                "label": "Second",
+                "visible_if": {"field": "first", "operator": "not_empty"},
+            },
+        }
+        values = {} if value is ... else {"first": value}
+        return get_hidden_options(options, values)
+
+    def test_reference_without_a_resource_hides(self):
+        for value in ([], None, ...):
+            self.assertEqual(
+                self.hidden("resource_reference", value), {"second"}, value
+            )
+
+    def test_reference_with_a_resource_shows(self):
+        uuid = "9f0e1ab6c0a64b0bb8b8b1fd4f1a1e7a"
+        for value in ([uuid], [{"uuid": uuid}], uuid):
+            self.assertEqual(self.hidden("resource_reference", value), set(), value)
+
+    def test_blank_text_and_empty_objects_hide(self):
+        for value in ("", "   ", {}, []):
+            self.assertEqual(self.hidden("string", value), {"second"}, value)
+
+    def test_false_and_zero_are_values(self):
+        self.assertEqual(self.hidden("boolean", False), set())
+        self.assertEqual(self.hidden("integer", 0), set())
+        self.assertEqual(self.hidden("string", "x"), set())
+        self.assertEqual(self.hidden("k8s_cluster_config", {"name": "a"}), set())
+
+    def test_values_are_ignored(self):
+        options = {
+            "first": {"type": "string"},
+            "second": {
+                "type": "string",
+                "visible_if": {
+                    "field": "first",
+                    "operator": "not_empty",
+                    "values": ["other"],
+                },
+            },
+        }
+        self.assertEqual(get_hidden_options(options, {"first": "x"}), set())
+
+    def test_hidden_controlling_input_hides(self):
+        options = {
+            "enabled": {"type": "boolean"},
+            "first": {
+                "type": "string",
+                "visible_if": {"field": "enabled", "values": [True]},
+            },
+            "second": {
+                "type": "string",
+                "visible_if": {"field": "first", "operator": "not_empty"},
+            },
+        }
+        self.assertEqual(
+            get_hidden_options(options, {"enabled": False, "first": "x"}),
+            {"first", "second"},
+        )
+        self.assertEqual(
+            get_hidden_options(options, {"enabled": True, "first": "x"}), set()
+        )
+
+    def test_explicit_in_operator_behaves_as_before(self):
+        options = copy.deepcopy(BACKUP_OPTIONS["options"])
+        options["velero_backups_account"]["visible_if"]["operator"] = "in"
+        self.assertNotIn(
+            "velero_backups_account",
+            get_hidden_options(options, {"velero_backups": True}),
+        )
+        self.assertIn(
+            "velero_backups_account",
+            get_hidden_options(options, {"velero_backups": False}),
+        )
+
+    def test_unknown_operator_hides(self):
+        options = {
+            "first": {"type": "string"},
+            "second": {
+                "type": "string",
+                "visible_if": {"field": "first", "operator": "gt"},
+            },
+        }
+        self.assertEqual(get_hidden_options(options, {"first": "x"}), {"second"})
+
+
+class OfferingNotEmptyVisibleIfSaveTest(test.APITestCase):
+    setUp = OfferingVisibleIfSaveTest.setUp
+    create_offering = OfferingVisibleIfSaveTest.create_offering
+    assert_rejected = OfferingVisibleIfSaveTest.assert_rejected
+
+    def options(self, controller, rule=None):
+        return {
+            "order": ["first", "second"],
+            "options": {
+                "first": {"label": "First", **controller},
+                "second": {
+                    "type": "string",
+                    "label": "Second",
+                    "visible_if": rule or {"field": "first", "operator": "not_empty"},
+                },
+            },
+        }
+
+    def saved_rule(self, response):
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        offering = models.Offering.objects.get(uuid=response.data["uuid"])
+        return offering.options["options"]["second"]["visible_if"]
+
+    def test_rule_on_a_reference_is_saved(self):
+        platform = factories.OfferingFactory(customer=self.customer)
+        offering = factories.OfferingFactory(customer=self.customer)
+        options = copy.deepcopy(PLATFORM_OPTIONS)
+        options["options"]["platform"]["resource_reference_config"] = {
+            "offering_uuids": [platform.uuid.hex]
+        }
+        response = self.client.post(
+            factories.OfferingFactory.get_url(offering, "update_options"),
+            {"options": options},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        offering.refresh_from_db()
+        self.assertEqual(
+            offering.options["options"]["k8s_cluster"]["visible_if"],
+            {"field": "platform", "operator": "not_empty"},
+        )
+
+    def test_any_input_type_may_control_the_rule(self):
+        for controller in (
+            {"type": "string"},
+            {"type": "integer"},
+            {"type": "select_string", "choices": ["a", "b"]},
+            {"type": "k8s_cluster_config"},
+        ):
+            response = self.create_offering(self.options(controller))
+            self.assertEqual(
+                self.saved_rule(response),
+                {"field": "first", "operator": "not_empty"},
+                controller,
+            )
+
+    def test_values_are_dropped(self):
+        response = self.create_offering(
+            self.options(
+                {"type": "string"},
+                {"field": "first", "operator": "not_empty", "values": ["x"]},
+            )
+        )
+
+        self.assertEqual(
+            self.saved_rule(response), {"field": "first", "operator": "not_empty"}
+        )
+
+    def test_empty_values_are_dropped(self):
+        response = self.create_offering(
+            self.options(
+                {"type": "string"},
+                {"field": "first", "operator": "not_empty", "values": []},
+            )
+        )
+
+        self.assertEqual(
+            self.saved_rule(response), {"field": "first", "operator": "not_empty"}
+        )
+
+    def test_explicit_in_operator_is_saved(self):
+        response = self.create_offering(
+            self.options(
+                {"type": "boolean"},
+                {"field": "first", "operator": "in", "values": [True]},
+            )
+        )
+
+        self.assertEqual(
+            self.saved_rule(response),
+            {"field": "first", "operator": "in", "values": [True]},
+        )
+
+    def test_in_operator_needs_values(self):
+        for rule in (
+            {"field": "first", "operator": "in"},
+            {"field": "first", "operator": "in", "values": []},
+            {"field": "first", "values": []},
+        ):
+            self.assert_rejected(self.options({"type": "boolean"}, rule))
+
+    def test_unknown_operator_is_refused(self):
+        self.assert_rejected(
+            self.options(
+                {"type": "boolean"},
+                {"field": "first", "operator": "gt", "values": [True]},
+            )
+        )
+
+    def test_boolean_cannot_control_the_rule(self):
+        # An untouched switch sends nothing, an unticked one sends false.
+        self.assert_rejected(self.options({"type": "boolean"}))
+
+    def test_secret_and_summed_inputs_cannot_control_the_rule(self):
+        self.assert_rejected(self.options({"type": "secret"}))
+        self.assert_rejected(self.options({"type": "component_sum"}))
+
+    def test_key_inside_a_cluster_input_is_refused(self):
+        options = copy.deepcopy(LONGHORN_OPTIONS)
+        options["options"]["longhorn_backups"]["visible_if"] = {
+            "field": "k8s_cluster.topology",
+            "operator": "not_empty",
+        }
+        self.assert_rejected(options)
+
+    def test_controlling_input_must_come_first(self):
+        options = self.options({"type": "string"})
+        options["order"] = ["second", "first"]
+        self.assert_rejected(options)
+
+
+class OrderNotEmptyVisibleIfTest(BaseOrderCreateTest):
+    order = OrderVisibleIfTest.order
+    stored_order = OrderVisibleIfTest.stored_order
+
+    def setUp(self):
+        super().setUp()
+        self.platform = factories.OfferingFactory(state=OfferingStates.ACTIVE)
+        self.options = copy.deepcopy(PLATFORM_OPTIONS)
+        self.options["options"]["platform"]["resource_reference_config"] = {
+            "offering_uuids": [self.platform.uuid.hex]
+        }
+
+    def create_offering(self, options):
+        # A reference names resources of the provider's own offerings.
+        return factories.OfferingFactory(
+            customer=self.platform.customer,
+            state=OfferingStates.ACTIVE,
+            options=copy.deepcopy(options),
+        )
+
+    def test_cluster_is_hidden_until_a_resource_is_selected(self):
+        offering = self.create_offering(self.options)
+
+        for platform in ([], None):
+            attributes = {"k8s_cluster": {"name": "dropped"}}
+            if platform is not None:
+                attributes["platform"] = platform
+            response = self.order(offering, attributes)
+            self.assertEqual(
+                response.status_code, status.HTTP_201_CREATED, response.data
+            )
+            self.assertNotIn("k8s_cluster", self.stored_order(response).attributes)
+
+    def test_cluster_is_required_once_a_resource_is_selected(self):
+        offering = self.create_offering(self.options)
+        resource = factories.ResourceFactory(
+            offering=self.platform, project=self.project, state=ResourceStates.OK
+        )
+
+        response = self.order(offering, {"platform": [resource.uuid.hex]})
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("k8s_cluster", str(response.data))
