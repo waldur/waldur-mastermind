@@ -122,6 +122,57 @@ class ResourceReferenceSettingsTest(test.APITestCase):
         self.assertFalse(serializer.is_valid())
         self.assertIn("min_count", str(serializer.errors))
 
+    def test_offering_created_with_a_reference_option_is_returned(self):
+        factories.ServiceProviderFactory(customer=self.provider)
+        response = self.client.post(
+            factories.OfferingFactory.get_list_url(),
+            {
+                "name": "Add-on",
+                "category": factories.CategoryFactory.get_url(),
+                "customer": structure_factories.CustomerFactory.get_url(self.provider),
+                "type": "Marketplace.Basic",
+                "options": {
+                    "order": ["platform"],
+                    "options": {"platform": reference_option([self.platform.uuid])},
+                },
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        config = response.data["options"]["options"]["platform"][
+            "resource_reference_config"
+        ]
+        self.assertEqual(config["offering_uuids"], [self.platform.uuid.hex])
+
+    def test_resource_option_is_returned_in_the_stored_form(self):
+        # Taken in any form, given back as the 32 hex digits it is stored as.
+        factories.ServiceProviderFactory(customer=self.provider)
+        option = reference_option([self.platform.uuid])
+        option["resource_reference_config"]["offering_uuids"] = [
+            str(self.platform.uuid).upper()
+        ]
+        response = self.client.post(
+            factories.OfferingFactory.get_list_url(),
+            {
+                "name": "Add-on",
+                "category": factories.CategoryFactory.get_url(),
+                "customer": structure_factories.CustomerFactory.get_url(self.provider),
+                "type": "Marketplace.Basic",
+                "resource_options": {
+                    "order": ["platform"],
+                    "options": {"platform": option},
+                },
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        config = response.data["resource_options"]["options"]["platform"][
+            "resource_reference_config"
+        ]
+        self.assertEqual(config["offering_uuids"], [self.platform.uuid.hex])
+
     def test_another_providers_offering_is_refused(self):
         foreign = factories.OfferingFactory()
 
