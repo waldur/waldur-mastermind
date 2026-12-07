@@ -52,6 +52,9 @@ from waldur_core.structure.models import (
 )
 from waldur_core.users.models import GroupInvitation, Invitation, PermissionRequest
 from waldur_mastermind.demo_presets import settings_reset
+from waldur_mastermind.demo_presets.management.commands.cleanup_structure import (
+    ROLES_RESTART_WARNING,
+)
 from waldur_mastermind.invoices import ledger, lots
 from waldur_mastermind.invoices.models import (
     AffiliateFeeAccrual,
@@ -1047,6 +1050,8 @@ class Command(BaseCommand):
 
         # Print summary
         self.print_summary()
+        if not self.dry_run and self.stats["roles"]["created"]:
+            self.stdout.write(self.style.WARNING(ROLES_RESTART_WARNING))
 
     def _perform_import(self, data, skip_users, skip_roles):
         """Perform the actual import operations."""

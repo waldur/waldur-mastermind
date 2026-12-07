@@ -911,6 +911,27 @@ class ImportStructureCommandTest(TestCase):
         self.assertTrue(role.is_system_role)
         self.assertTrue(role.is_active)
 
+    def test_creating_roles_tells_to_restart(self):
+        content_type = ContentType.objects.get_for_model(Customer)
+        self._create_test_json(
+            {
+                "roles": [
+                    {
+                        "uuid": uuid.uuid4().hex,
+                        "name": "RecreatedRole",
+                        "content_type": f"{content_type.app_label}.{content_type.model}",
+                    }
+                ]
+            }
+        )
+        output = self._call_import_command("-i", self.test_file_path)
+        self.assertIn("restart the API and Celery workers", output)
+
+    def test_creating_no_roles_says_nothing(self):
+        self._create_test_json({"roles": []})
+        output = self._call_import_command("-i", self.test_file_path)
+        self.assertNotIn("restart the API and Celery workers", output)
+
     def test_import_role_permissions(self):
         """Test importing role permissions."""
         content_type = ContentType.objects.get_for_model(Customer)
