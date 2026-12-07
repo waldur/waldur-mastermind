@@ -2750,6 +2750,486 @@
     },
     {
       "component_schema": null,
+      "name": "gitlab-pipeline",
+      "package": "waldur-site-agent-gitlab-pipeline",
+      "roles": [
+        "order_processing",
+        "membership_sync",
+        "reporting"
+      ],
+      "secret_settings": [
+        "gitlab_token"
+      ],
+      "sensitive_component_settings": [],
+      "sensitive_settings": [
+        "common_variables",
+        "context_variable",
+        "gitlab_url",
+        "operations",
+        "operations.*.play_jobs",
+        "operations.*.variables",
+        "outputs.artifact_path",
+        "outputs.endpoints[].url",
+        "params",
+        "project",
+        "ref",
+        "resource_id",
+        "verify_tls"
+      ],
+      "settings_schema": {
+        "$defs": {
+          "EndpointSpec": {
+            "additionalProperties": false,
+            "description": "An access endpoint shown on the Waldur resource, rendered from the pipeline outputs.",
+            "properties": {
+              "name": {
+                "description": "Template for the endpoint name",
+                "minLength": 1,
+                "title": "Name",
+                "type": "string"
+              },
+              "url": {
+                "description": "Template for the endpoint URL",
+                "minLength": 1,
+                "sensitive": true,
+                "title": "Url",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "url"
+            ],
+            "title": "EndpointSpec",
+            "type": "object"
+          },
+          "OperationSpec": {
+            "additionalProperties": false,
+            "description": "How one Waldur operation is run as a pipeline.",
+            "properties": {
+              "play_jobs": {
+                "description": "Manual jobs the plugin plays when the pipeline waits for them",
+                "items": {
+                  "type": "string"
+                },
+                "sensitive": true,
+                "title": "Play Jobs",
+                "type": "array"
+              },
+              "variables": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Pipeline variables; each value is a template",
+                "sensitive": true,
+                "title": "Variables",
+                "type": "object"
+              }
+            },
+            "title": "OperationSpec",
+            "type": "object"
+          },
+          "OutputsSpec": {
+            "additionalProperties": false,
+            "description": "Results a pipeline job publishes as an artifact, written back to the Waldur resource.",
+            "properties": {
+              "artifact_path": {
+                "description": "Path of the file inside the job's artifacts",
+                "minLength": 1,
+                "sensitive": true,
+                "title": "Artifact Path",
+                "type": "string"
+              },
+              "endpoints": {
+                "description": "Access endpoints rendered from ``outputs``",
+                "items": {
+                  "$ref": "#/$defs/EndpointSpec"
+                },
+                "title": "Endpoints",
+                "type": "array"
+              },
+              "format": {
+                "default": "json",
+                "description": "Format of the file",
+                "enum": [
+                  "json",
+                  "dotenv"
+                ],
+                "title": "Format",
+                "type": "string"
+              },
+              "job": {
+                "description": "Name of the job in the triggered pipeline",
+                "minLength": 1,
+                "title": "Job",
+                "type": "string"
+              }
+            },
+            "required": [
+              "job",
+              "artifact_path"
+            ],
+            "title": "OutputsSpec",
+            "type": "object"
+          },
+          "ParamSpec": {
+            "additionalProperties": false,
+            "description": "A named value computed from the order; other templates use it as ``params.<name>``.",
+            "properties": {
+              "allow_decrease": {
+                "default": true,
+                "description": "For an int: whether an update may lower the value. The value before the update is computed from the resource, so a param read only from `order` is not checked",
+                "title": "Allow Decrease",
+                "type": "boolean"
+              },
+              "frozen": {
+                "default": false,
+                "description": "Compute once at creation and store on the resource; later orders reuse the stored value, so renaming the resource or its customer cannot retarget the infrastructure",
+                "title": "Frozen",
+                "type": "boolean"
+              },
+              "pattern": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Regular expression the value must match in full",
+                "title": "Pattern"
+              },
+              "required": {
+                "default": false,
+                "description": "Reject the order when the value is missing or empty; otherwise it is null",
+                "title": "Required",
+                "type": "boolean"
+              },
+              "reserved": {
+                "description": "Values that are refused (compared case-insensitively)",
+                "items": {
+                  "type": "string"
+                },
+                "title": "Reserved",
+                "type": "array"
+              },
+              "type": {
+                "default": "str",
+                "description": "Type the rendered text is converted to",
+                "enum": [
+                  "str",
+                  "int",
+                  "bool",
+                  "json"
+                ],
+                "title": "Type",
+                "type": "string"
+              },
+              "value": {
+                "description": "Template for the value",
+                "minLength": 1,
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "title": "ParamSpec",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Settings for the ``gitlab-pipeline`` backend.",
+        "properties": {
+          "allocation_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Prefix for resource (allocation) backend ids",
+            "title": "Allocation Prefix"
+          },
+          "backend_id_max_retries": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Attempts to find a unique backend id (default 50)",
+            "title": "Backend Id Max Retries"
+          },
+          "cancel_on_timeout": {
+            "default": false,
+            "description": "Cancel a running pipeline that timed out. A pipeline that waits for a manual job is always cancelled, since nothing is running",
+            "title": "Cancel On Timeout",
+            "type": "boolean"
+          },
+          "check_all_offerings": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Check backend id uniqueness against every offering, not only this one",
+            "title": "Check All Offerings"
+          },
+          "check_backend_id_uniqueness": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Check a new backend id against the offering's history",
+            "title": "Check Backend Id Uniqueness"
+          },
+          "common_variables": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Variables set on every pipeline (templates); operations override them",
+            "sensitive": true,
+            "title": "Common Variables",
+            "type": "object"
+          },
+          "concurrency_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Template; at most one pipeline per key runs at a time and later orders wait. Unset: pipelines run concurrently",
+            "title": "Concurrency Key"
+          },
+          "context_variable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "WALDUR_CONTEXT",
+            "description": "Variable holding the whole order context as JSON; null to leave it out",
+            "sensitive": true,
+            "title": "Context Variable"
+          },
+          "customer_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Prefix for customer-level backend ids",
+            "title": "Customer Prefix"
+          },
+          "default_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Account new user associations are created under",
+            "title": "Default Account"
+          },
+          "gitlab_token": {
+            "description": "Access token with api scope and a role that may run pipelines on ref (on a protected branch: push or merge to it) and set pipeline variables",
+            "minLength": 1,
+            "secret": true,
+            "title": "Gitlab Token",
+            "type": "string"
+          },
+          "gitlab_token_type": {
+            "default": "private",
+            "description": "'private' sends PRIVATE-TOKEN, 'oauth' sends Authorization: Bearer",
+            "enum": [
+              "private",
+              "oauth"
+            ],
+            "title": "Gitlab Token Type",
+            "type": "string"
+          },
+          "gitlab_url": {
+            "description": "GitLab base URL, e.g. https://gitlab.example.com",
+            "minLength": 1,
+            "sensitive": true,
+            "title": "Gitlab Url",
+            "type": "string"
+          },
+          "operations": {
+            "additionalProperties": {
+              "$ref": "#/$defs/OperationSpec"
+            },
+            "description": "Pipeline per Waldur operation; 'create' is required",
+            "propertyNames": {
+              "enum": [
+                "create",
+                "update",
+                "terminate"
+              ]
+            },
+            "sensitive": true,
+            "title": "Operations",
+            "type": "object"
+          },
+          "outputs": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/OutputsSpec"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Read results from a job artifact when a create or update pipeline succeeds"
+          },
+          "params": {
+            "additionalProperties": {
+              "$ref": "#/$defs/ParamSpec"
+            },
+            "description": "Named values computed from the order, in order of declaration",
+            "sensitive": true,
+            "title": "Params",
+            "type": "object"
+          },
+          "periodic_limits": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Periodic limits subscription (event mode)",
+            "title": "Periodic Limits"
+          },
+          "pipeline_timeout_minutes": {
+            "default": 240,
+            "description": "An order whose pipeline has not finished after this long is erred",
+            "exclusiveMinimum": 0,
+            "title": "Pipeline Timeout Minutes",
+            "type": "integer"
+          },
+          "project": {
+            "description": "Project path (group/name) or numeric ID",
+            "minLength": 1,
+            "sensitive": true,
+            "title": "Project",
+            "type": "string"
+          },
+          "project_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Prefix for project-level backend ids",
+            "title": "Project Prefix"
+          },
+          "ref": {
+            "default": "main",
+            "description": "Branch or tag pipelines run on",
+            "minLength": 1,
+            "sensitive": true,
+            "title": "Ref",
+            "type": "string"
+          },
+          "request_timeout": {
+            "default": 30,
+            "description": "HTTP timeout in seconds",
+            "exclusiveMinimum": 0,
+            "title": "Request Timeout",
+            "type": "number"
+          },
+          "resource_id": {
+            "default": "{{ resource.slug }}",
+            "description": "Template for the resource's backend ID; computed once, at creation",
+            "minLength": 1,
+            "sensitive": true,
+            "title": "Resource Id",
+            "type": "string"
+          },
+          "resource_id_pattern": {
+            "default": "[A-Za-z0-9][A-Za-z0-9_./-]*",
+            "description": "Regular expression the backend ID must match in full",
+            "title": "Resource Id Pattern",
+            "type": "string"
+          },
+          "soft_delete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "On termination, keep the backend resource and only remove its users",
+            "title": "Soft Delete"
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Verify GitLab's TLS certificate",
+            "sensitive": true,
+            "title": "Verify Tls",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "gitlab_url",
+          "gitlab_token",
+          "project",
+          "operations"
+        ],
+        "title": "GitLabPipelineBackendSettingsSchema",
+        "type": "object"
+      },
+      "version": "1.0.8rc19"
+    },
+    {
+      "component_schema": null,
       "name": "harbor",
       "package": "waldur-site-agent-harbor",
       "roles": [
@@ -4704,7 +5184,7 @@
                   }
                 ],
                 "default": false,
-                "description": "Use STARTTLS for connection",
+                "description": "Upgrade an ldap:// connection to TLS before the bind; ignored for ldaps://",
                 "sensitive": true,
                 "title": "Use Starttls"
               },
@@ -5190,7 +5670,7 @@
                   }
                 ],
                 "default": false,
-                "description": "Use STARTTLS",
+                "description": "Upgrade an ldap:// connection to TLS before the bind; ignored for ldaps://",
                 "sensitive": true,
                 "title": "Use Starttls"
               }
@@ -6555,7 +7035,9 @@
         "group_prefix",
         "nextcloud_url",
         "oidc_provider_id",
-        "preprovision_users"
+        "plan_resource_modes",
+        "preprovision_users",
+        "resource_mode"
       ],
       "settings_schema": {
         "additionalProperties": false,
@@ -6710,7 +7192,7 @@
               }
             ],
             "default": null,
-            "description": "user_oidc provider id (occ user_oidc:provider); needed for preprovision_users",
+            "description": "user_oidc provider id (occ user_oidc:provider); needed for preprovision_users and personal resources",
             "sensitive": true,
             "title": "Oidc Provider Id"
           },
@@ -6728,6 +7210,62 @@
             "description": "Periodic limits subscription (event mode)",
             "title": "Periodic Limits"
           },
+          "personal_base_quota_gb": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Quota every user has without personal storage, in GiB (set it to Nextcloud's default quota); personal storage comes on top (default 0)",
+            "title": "Personal Base Quota Gb"
+          },
+          "personal_quota_on_removal": {
+            "anyOf": [
+              {
+                "enum": [
+                  "default",
+                  "none"
+                ],
+                "type": "string"
+              },
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Personal quota a user goes back to when leaving a personal resource: bytes, 'default' (Nextcloud's default quota, the default) or 'none'",
+            "title": "Personal Quota On Removal"
+          },
+          "plan_resource_modes": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "enum": [
+                    "group_folder",
+                    "personal"
+                  ],
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Resource mode per plan, keyed by plan UUID or plan name",
+            "sensitive": true,
+            "title": "Plan Resource Modes"
+          },
           "preprovision_users": {
             "anyOf": [
               {
@@ -6738,7 +7276,7 @@
               }
             ],
             "default": null,
-            "description": "Create accounts via user_oidc before the first login (default false)",
+            "description": "Create accounts via user_oidc before the first login (default false; personal resources always do)",
             "sensitive": true,
             "title": "Preprovision Users"
           },
@@ -6754,6 +7292,24 @@
             "default": null,
             "description": "Prefix for project-level backend ids",
             "title": "Project Prefix"
+          },
+          "resource_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "group_folder",
+                  "personal"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What a resource provisions: a shared Group Folder ('group_folder', default) or the members' personal quota ('personal')",
+            "sensitive": true,
+            "title": "Resource Mode"
           },
           "soft_delete": {
             "anyOf": [
@@ -9432,7 +9988,7 @@
                   }
                 ],
                 "default": false,
-                "description": "Use STARTTLS",
+                "description": "Upgrade an ldap:// connection to TLS before the bind; ignored for ldaps://",
                 "sensitive": true,
                 "title": "Use Starttls"
               },
