@@ -1,4 +1,5 @@
 import datetime
+import uuid
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -23,6 +24,14 @@ SELECT_QUESTION_TYPES = frozenset(
 # ValidationError when its questions must not change; the checklist app cannot
 # know those rules without importing the apps that use it.
 CHECKLIST_EDIT_GUARDS: list[Callable[["Checklist"], None]] = []
+
+
+def uuid_hex_or_none(value) -> str | None:
+    """``value`` as a UUID in hex, or None when it is not one."""
+    try:
+        return uuid.UUID(str(value)).hex
+    except (TypeError, ValueError, AttributeError):
+        return None
 
 
 def validate_checklist_editable(checklist: "Checklist") -> None:
@@ -288,6 +297,12 @@ def is_valid_answer(
 
     if question_type == enums.QuestionTypes.MULTIPLE_FILES:
         return isinstance(answer_data, list)
+
+    # Rows of cells; Question.group_answer_errors checks the cells.
+    if question_type == enums.QuestionTypes.REPEATING_GROUP:
+        return isinstance(answer_data, list) and all(
+            isinstance(row, dict) for row in answer_data
+        )
 
     return _is_valid_trigger_value(answer_data, question_type)
 

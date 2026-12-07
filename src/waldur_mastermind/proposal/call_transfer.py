@@ -228,12 +228,23 @@ def _option_labels(question, value):
 def _dump_checklist(checklist, call=None):
     """The definition of an evaluation form: its questions, their options and
     the dependencies between them. A dependency names the question it depends
-    on by its position in ``questions``."""
+    on by its position in ``questions``; a question of a repeating group names
+    its group the same way, as ``parent``, and follows it."""
     questions = list(
         checklist.questions.order_by("order", "id").prefetch_related(
             "question_options", "dependencies__depends_on_question__question_options"
         )
     )
+    children = {}
+    for question in questions:
+        if question.parent_id is not None:
+            children.setdefault(question.parent_id, []).append(question)
+    questions = [
+        member
+        for question in questions
+        if question.parent_id is None
+        for member in [question, *children.get(question.pk, [])]
+    ]
     position = {question.pk: index for index, question in enumerate(questions)}
     entries = []
     for question in questions:
@@ -241,6 +252,8 @@ def _dump_checklist(checklist, call=None):
         for field in _ANSWER_VALUE_FIELDS:
             entry[field] = _option_labels(question, entry[field])
         entry["options"] = [_dump(option) for option in question.question_options.all()]
+        if question.parent_id is not None:
+            entry["parent"] = position[question.parent_id]
         entry["dependencies"] = [
             {
                 **_dump(dependency),
@@ -1308,7 +1321,11 @@ class _Importer:
             question_context = f"{context}.questions[{index}]"
             questions.append(
                 self._create_question(
-                    checklist, index, question_values, question_context
+                    checklist,
+                    index,
+                    question_values,
+                    question_context,
+                    [q for q, _, _ in questions],
                 )
             )
         # A dependency names an earlier or later question by its position.
@@ -1339,13 +1356,31 @@ class _Importer:
                 {context: f"The question has no option {e.args[0]!r}."}
             )
 
-    def _create_question(self, checklist, index, values, context):
+    def _create_question(self, checklist, index, values, context, earlier=()):
+        """A question of the form; ``earlier`` are the form's questions
+        created before it, among which a question of a repeating group finds
+        its group by position."""
         self._mapping(values, context)
         question = self._assign(
             checklist_models.Question(checklist=checklist), values, context
         )
         if "order" not in values:
             question.order = index
+        parent = values.get("parent")
+        if parent is not None:
+            if (
+                not isinstance(parent, int)
+                or isinstance(parent, bool)
+                or not 0 <= parent < len(earlier)
+            ):
+                raise serializers.ValidationError(
+                    {
+                        f"{context}.parent": (
+                            "Expected the position of an earlier question of this form."
+                        )
+                    }
+                )
+            question.parent = earlier[parent]
         self._validate(question, context)
         question.save()
 
@@ -1386,6 +1421,8 @@ class _Importer:
             if getattr(question, f.attname) != f.get_default()
         }
         attrs["question_type"] = question.question_type
+        attrs["checklist"] = checklist
+        attrs["parent"] = question.parent
         if not question.review_answer_value:
             # A review operator with no value to compare against triggers
             # nothing; forms made outside the admin API carry such leftovers.
@@ -1701,6 +1738,7 @@ _NESTED_KEYS = frozenset(
         "questions",
         "options",
         "dependencies",
+        "parent",
         _CALL_REFERENCE_CODE,
     }
 )

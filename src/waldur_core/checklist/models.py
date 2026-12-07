@@ -64,14 +64,32 @@ class Checklist(
     )
 
     def get_questions(self):
-        """Questions in display order, with what visibility and serializers read prefetched."""
-        return self.questions.order_by("order").prefetch_related(
-            "question_options", "dependencies__depends_on_question"
+        """Top-level questions in display order, with what visibility and
+        serializers read prefetched.
+
+        A question inside a repeating group is answered as part of its group's
+        answer, so it is reached through the group's ``children``, never listed
+        on its own.
+        """
+        return (
+            self.questions.filter(parent__isnull=True)
+            .order_by("order")
+            .prefetch_related(
+                "question_options",
+                "dependencies__depends_on_question",
+                "children__question_options",
+            )
         )
 
     def get_visibility_questions(self):
-        """Questions in display order with only what visibility reads prefetched."""
-        return self.questions.order_by("order").prefetch_related("dependencies")
+        """Top-level questions in display order with only what visibility and
+        progress read prefetched: a repeating group's questions tell whether
+        its rows are complete."""
+        return (
+            self.questions.filter(parent__isnull=True)
+            .order_by("order")
+            .prefetch_related("dependencies", "children__question_options")
+        )
 
     def get_visible_questions(
         self, completion, answers=None, questions=None
@@ -103,13 +121,23 @@ class Checklist(
             questions = self.get_visibility_questions()
         visible_ids = utils.visible_question_ids(questions, answers)
         visible = [question for question in questions if question.id in visible_ids]
+        answered_ids = {
+            question.id
+            for question in visible
+            if question.id in answers
+            # A repeating group with rows still being filled in is unanswered.
+            and (
+                not question.is_repeating_group
+                or question.is_group_answer_complete(answers[question.id].answer_data)
+            )
+        }
         unanswered = {
             question.id
             for question in visible
-            if question.required and question.id not in answers
+            if question.required and question.id not in answered_ids
         }
         if visible:
-            answered = sum(1 for question in visible if question.id in answers)
+            answered = len(answered_ids)
             percentage = round((answered / len(visible)) * 100, 1)
         else:
             percentage = 100
@@ -132,6 +160,30 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
     )
     order = models.PositiveIntegerField(default=0)
     required = models.BooleanField(default=False)
+    parent = models.ForeignKey(
+        to="self",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="children",
+        help_text=_(
+            "Repeating group the question belongs to. Its answers are kept in "
+            "the group's answer, one value per row."
+        ),
+    )
+    min_items = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text=_(
+            "Fewest rows a REPEATING_GROUP answer may have. "
+            "A required group needs at least one row either way."
+        ),
+    )
+    max_items = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text=_("Most rows a REPEATING_GROUP answer may have."),
+    )
     question_type = models.CharField(
         max_length=20,
         choices=enums.QuestionTypes.CHOICES,
@@ -327,11 +379,134 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         else:  # Default to AND logic
             return all(dependencies_results)
 
+    @property
+    def is_repeating_group(self) -> bool:
+        return self.question_type == enums.QuestionTypes.REPEATING_GROUP
+
+    def get_children(self) -> list["Question"]:
+        """The questions of a repeating group, in display order.
+
+        ``all()`` keeps a prefetch of ``children`` usable."""
+        return sorted(self.children.all(), key=lambda child: (child.order, child.id))
+
+    def normalize_answer(self, answer_data):
+        """The answer as it is stored.
+
+        A repeating group's rows are keyed by their questions' UUIDs in hex,
+        cells left empty are dropped, and so are rows left empty; a group with
+        no rows left has no answer. Other answers are stored as they are sent.
+        """
+        if not self.is_repeating_group or not isinstance(answer_data, list):
+            return answer_data
+        rows = []
+        for row in answer_data:
+            if not isinstance(row, dict):
+                rows.append(row)  # refused by validation
+                continue
+            cells = {
+                utils.uuid_hex_or_none(key) or key: value
+                for key, value in row.items()
+                if value not in (None, "", [])
+            }
+            if cells:
+                rows.append(cells)
+        return rows or None
+
+    def group_answer_errors(self, answer_data) -> list[str]:
+        """What keeps a repeating group's rows from being saved, as messages.
+
+        A row names only the group's questions, by UUID, and gives each a
+        valid answer of its own type; there are no more rows than
+        ``max_items``. A row may leave a required question unanswered, and
+        there may be fewer rows than ``min_items``: a draft holds rows still
+        being filled in, and ``is_group_answer_complete`` tells when they are
+        done.
+        """
+        if not isinstance(answer_data, list):
+            return [_("The answer must be a list of rows.")]
+        if self.max_items is not None and len(answer_data) > self.max_items:
+            return [
+                _("At most %(count)s rows are allowed.") % {"count": self.max_items}
+            ]
+        children = {child.uuid.hex: child for child in self.get_children()}
+        errors = []
+        for number, row in enumerate(answer_data, start=1):
+            if not isinstance(row, dict):
+                errors.append(
+                    _("Row %(row)s is not a row of answers.") % {"row": number}
+                )
+                continue
+            for key, value in row.items():
+                child = children.get(utils.uuid_hex_or_none(key))
+                if child is None:
+                    errors.append(
+                        _("Row %(row)s answers a question that is not in the group.")
+                        % {"row": number}
+                    )
+                elif value not in (None, "", []) and not child.is_valid_answer(value):
+                    errors.append(
+                        _(
+                            "Row %(row)s: %(value)r is not a valid answer to “%(question)s”."
+                        )
+                        % {"row": number, "value": value, "question": child.description}
+                    )
+        return errors
+
+    def is_group_answer_complete(self, answer_data) -> bool:
+        """Whether a repeating group is fully answered: its rows can be saved,
+        there are at least ``min_items`` of them, and at least one, and every
+        row answers each required question of the group."""
+        if not answer_data or self.group_answer_errors(answer_data):
+            return False
+        if self.min_items is not None and len(answer_data) < self.min_items:
+            return False
+        required = [child.uuid.hex for child in self.get_children() if child.required]
+        for row in answer_data:
+            cells = {utils.uuid_hex_or_none(key): value for key, value in row.items()}
+            if any(cells.get(key) in (None, "", []) for key in required):
+                return False
+        return True
+
+    def iter_group_rows(self, answer_data):
+        """Each row of a repeating group's answer as ``(question, value)``
+        pairs, in the order of the group's questions, leaving out what the row
+        does not answer."""
+        if not isinstance(answer_data, list):
+            return
+        children = self.get_children()
+        for row in answer_data:
+            if not isinstance(row, dict):
+                continue
+            cells = {utils.uuid_hex_or_none(key): value for key, value in row.items()}
+            yield [
+                (child, cells[child.uuid.hex])
+                for child in children
+                if cells.get(child.uuid.hex) not in (None, "", [])
+            ]
+
+    def group_answer_text(self, answer_data, cell_text) -> str:
+        """A repeating group's answer as text: a line per row, each cell as
+        ``question: value``, with ``cell_text(question, value)`` writing the
+        value."""
+        lines = []
+        for row in self.iter_group_rows(answer_data):
+            cells = []
+            for child, value in row:
+                text = cell_text(child, value)
+                if text not in (None, ""):
+                    cells.append(f"{child.description}: {text}")
+            if cells:
+                lines.append("; ".join(cells))
+        return "\n".join(lines)
+
     def is_valid_answer(
         self, answer_data: list[str] | str | int | float | bool | datetime.date | None
     ) -> bool:
         if self.required and answer_data is None:
             return False
+
+        if self.is_repeating_group:
+            return answer_data is None or not self.group_answer_errors(answer_data)
 
         # First check basic type validation
         if not utils.is_valid_answer(answer_data, self.question_type):
@@ -602,6 +777,16 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         Returns:
             Human-readable answer data (labels for select-type questions, original data for others)
         """
+        if self.is_repeating_group:
+            # Each row with its select answers resolved to labels.
+            return [
+                {
+                    child.uuid.hex: child.get_answer_display(value)
+                    for child, value in row
+                }
+                for row in self.iter_group_rows(answer_data)
+            ]
+
         if self.question_type not in [
             enums.QuestionTypes.SINGLE_SELECT,
             enums.QuestionTypes.MULTI_SELECT,

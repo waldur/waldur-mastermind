@@ -854,3 +854,72 @@ class CallTransferFormsTest(test.APITestCase):
         new_call = self.imported_call(self.export())
         form = new_call.workflow_steps.get(key="administrative_check").checklist
         self.assertTrue(form.questions.filter(description="Notes").exists())
+
+    def _add_repeating_group(self):
+        # Ordered after its questions, so the export must move it ahead of them.
+        group = checklist_factories.QuestionFactory(
+            checklist=self.form,
+            order=9,
+            description="Codes",
+            question_type=QuestionTypes.REPEATING_GROUP,
+            operator="",
+            min_items=1,
+            max_items=5,
+        )
+        checklist_factories.QuestionFactory(
+            checklist=self.form,
+            parent=group,
+            order=0,
+            description="Code name",
+            question_type=QuestionTypes.TEXT_INPUT,
+            operator="",
+            required=True,
+        )
+        kind = checklist_factories.QuestionFactory(
+            checklist=self.form,
+            parent=group,
+            order=1,
+            description="Kind",
+            question_type=QuestionTypes.SINGLE_SELECT,
+            operator="",
+        )
+        checklist_factories.QuestionOptionFactory(question=kind, label="GPU")
+        return group
+
+    def test_repeating_group_travels_with_its_questions(self):
+        self._add_repeating_group()
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        names = [q["description"] for q in questions]
+        group_position = names.index("Codes")
+        self.assertEqual(
+            names[group_position : group_position + 3], ["Codes", "Code name", "Kind"]
+        )
+        self.assertEqual(questions[group_position + 1]["parent"], group_position)
+        self.assertNotIn("parent", questions[group_position])
+
+        new_call = self.imported_call(exported)
+        form = new_call.workflow_steps.get(key="administrative_check").checklist
+        group = form.questions.get(description="Codes")
+        self.assertEqual(group.max_items, 5)
+        self.assertEqual(
+            [(c.description, c.required) for c in group.get_children()],
+            [("Code name", True), ("Kind", False)],
+        )
+        self.assertEqual(
+            [o.label for o in group.get_children()[1].question_options.all()],
+            ["GPU"],
+        )
+
+    def test_question_of_a_group_must_name_an_earlier_group(self):
+        self._add_repeating_group()
+        for parent in (99, 0):
+            with self.subTest(parent=parent):
+                exported = self.export()
+                questions = exported["checklists"][0]["questions"]
+                child = next(q for q in questions if q.get("parent") is not None)
+                child["parent"] = parent
+                response = self.import_(exported)
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+                )

@@ -42,6 +42,7 @@ class QuestionTypes:
     DATETIME = "datetime"
     LIKERT = "likert"
     RICH_TEXT = "rich_text"
+    REPEATING_GROUP = "repeating_group"
 
     CHOICES = [
         (BOOLEAN, _("Yes/No/N/A")),
@@ -62,7 +63,28 @@ class QuestionTypes:
         (DATETIME, _("Date and time")),
         (LIKERT, _("Likert scale")),
         (RICH_TEXT, _("Rich text")),
+        (REPEATING_GROUP, _("Repeating group")),
     ]
+
+    # The types a question inside a repeating group may take: a plain value per
+    # row. Files would need storing and access checks per cell, and ratings and
+    # Likert answers are read as scores at the top level only.
+    REPEATING_GROUP_CHILD_TYPES = (
+        BOOLEAN,
+        SINGLE_SELECT,
+        MULTI_SELECT,
+        TEXT_INPUT,
+        TEXT_AREA,
+        NUMBER,
+        DATE,
+        PHONE_NUMBER,
+        YEAR,
+        EMAIL,
+        URL,
+        COUNTRY,
+        DATETIME,
+        RICH_TEXT,
+    )
 
 
 class LikertScaleLengths:

@@ -7,7 +7,7 @@ from uuid import UUID
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.management.base import BaseCommand
-from django.db.models import Q
+from django.db.models import F, Q
 from rest_framework.authtoken.models import Token
 
 from waldur_core.checklist.models import (
@@ -1560,8 +1560,9 @@ class Command(BaseCommand):
     def export_questions(self):
         """Export question data."""
         questions = []
-        for question in Question.objects.select_related("checklist").order_by(
-            "checklist", "order"
+        # A repeating group comes before its questions, which name it.
+        for question in Question.objects.select_related("checklist", "parent").order_by(
+            "checklist", F("parent").asc(nulls_first=True), "order"
         ):
             questions.append(
                 {
@@ -1576,6 +1577,11 @@ class Command(BaseCommand):
                     "dependency_logic_operator": question.dependency_logic_operator,
                     "requires_review": question.always_requires_review,
                     "max_files": question.max_files_count,
+                    "parent_uuid": question.parent.uuid.hex
+                    if question.parent
+                    else None,
+                    "min_items": question.min_items,
+                    "max_items": question.max_items,
                 }
             )
         return questions
