@@ -85,6 +85,16 @@ from waldur_mastermind.proposal.models import (
 )
 from waldur_openstack.models import Flavor, Image, Instance, Tenant, Volume
 
+# Every API and Celery process caches system roles and checks permissions
+# with the cached row's id. Roles deleted here come back under new ids (an
+# import, a preset load), and until restarted the running processes refuse
+# what those roles allow.
+ROLES_RESTART_WARNING = (
+    "Roles were replaced: restart the API and Celery workers once the roles "
+    "are back (import_structure, demo_presets load). Until then they refuse "
+    "users what their roles allow."
+)
+
 
 class Command(BaseCommand):
     help = """
@@ -275,6 +285,8 @@ class Command(BaseCommand):
 
         # Print summary
         self.print_summary()
+        if not self.dry_run and self.stats["roles"]["deleted"]:
+            self.stdout.write(self.style.WARNING(ROLES_RESTART_WARNING))
 
         failed = sorted(name for name, stats in self.stats.items() if stats["errors"])
         if strict and failed and not self.dry_run:
