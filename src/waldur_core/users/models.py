@@ -467,7 +467,8 @@ class MicroAppSetting(core_models.UuidMixin, TimeStampedModel):
         blank=True,
         help_text=_(
             "Values for the settings the app declares, such as the offerings it "
-            "works with. A setting left out takes the app's default."
+            "works with. A setting left out takes the app's default. The "
+            "app's users can read these values, so they must not hold secrets."
         ),
     )
     feedback_enabled = models.BooleanField(

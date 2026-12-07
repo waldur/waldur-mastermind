@@ -1126,6 +1126,10 @@ class FeatureRuleViewSet(ActionsViewSet):
         )
 
 
+# Tells a setting that was removed from one set to a falsy value.
+_MISSING = object()
+
+
 @extend_schema(
     description="Who each deployed micro-app is offered to. An app without a "
     "setting follows the user.show_micro_apps feature. Staff manage them; "
@@ -1138,22 +1142,58 @@ class MicroAppSettingViewSet(ActionsViewSet):
     safe_methods_permissions = [structure_permissions.is_staff_or_support]
     unsafe_methods_permissions = [structure_permissions.is_staff]
 
-    def _emit(self, setting):
-        event_logger.emit(
-            "Micro-app {app_name} has been set to {app_mode} by {user_username}.",
-            event_type=EventType.MICRO_APP_SETTING_UPDATED,
-            event_context={
-                "app_name": setting.name,
-                "app_mode": setting.mode,
-                "user": self.request.user,
-            },
+    def _emit(self, setting, before=None):
+        """Record what a save changed, one event for each kind of change: the
+        mode, the app's settings, and feedback collection. ``before`` holds
+        the values before an update; a new setting is compared with the
+        defaults, and its mode is always recorded."""
+        context = {
+            "app_name": setting.name,
+            "app_mode": setting.mode,
+            "user": self.request.user,
+        }
+        if before is None or before["mode"] != setting.mode:
+            event_logger.emit(
+                "Micro-app {app_name} has been set to {app_mode} by {user_username}.",
+                event_type=EventType.MICRO_APP_SETTING_UPDATED,
+                event_context=context,
+            )
+        old_config = before["config"] if before else {}
+        changed = sorted(
+            key
+            for key in set(old_config) | set(setting.config)
+            if old_config.get(key, _MISSING) != setting.config.get(key, _MISSING)
         )
+        if changed:
+            event_logger.emit(
+                "Settings {changed_settings} of micro-app {app_name} have been "
+                "changed by {user_username}.",
+                event_type=EventType.MICRO_APP_SETTING_UPDATED,
+                event_context={**context, "changed_settings": ", ".join(changed)},
+            )
+        old_feedback = before["feedback_enabled"] if before else False
+        if old_feedback != setting.feedback_enabled:
+            event_logger.emit(
+                "Feedback collection for micro-app {app_name} has been switched "
+                "{feedback_state} by {user_username}.",
+                event_type=EventType.MICRO_APP_SETTING_UPDATED,
+                event_context={
+                    **context,
+                    "feedback_state": "on" if setting.feedback_enabled else "off",
+                },
+            )
 
     def perform_create(self, serializer):
         self._emit(serializer.save())
 
     def perform_update(self, serializer):
-        self._emit(serializer.save())
+        instance = serializer.instance
+        before = {
+            "mode": instance.mode,
+            "config": dict(instance.config),
+            "feedback_enabled": instance.feedback_enabled,
+        }
+        self._emit(serializer.save(), before)
 
     def perform_destroy(self, instance):
         # Its audience goes with it: rules for an app without a setting would

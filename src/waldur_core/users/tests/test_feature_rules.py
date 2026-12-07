@@ -678,3 +678,98 @@ class MicroAppFeedbackTest(BaseFeatureRuleTest):
             self.me_features(self.support)["micro_app_feedback"],
             ["off-app", "open-app"],
         )
+
+
+@mock.patch(
+    "waldur_core.users.micro_apps_registry.deployed_micro_apps",
+    return_value=None,
+)
+class MicroAppSettingEventsTest(BaseFeatureRuleTest):
+    """The audit trail names what a save changed: the mode, the settings, or
+    feedback collection, each in its own event."""
+
+    def messages(self):
+        return list(
+            Event.objects.filter(event_type="micro_app_setting_updated")
+            .order_by("created")
+            .values_list("message", flat=True)
+        )
+
+    def patch(self, setting, data):
+        self.client.force_authenticate(self.staff)
+        url = "http://testserver" + reverse(
+            "micro-app-setting-detail", kwargs={"uuid": setting.uuid.hex}
+        )
+        response = self.client.patch(url, data, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_creating_a_setting_names_everything_it_sets(self, _registry):
+        self.client.force_authenticate(self.staff)
+        response = self.client.post(
+            APPS_URL,
+            {
+                "name": "pilot-app",
+                "mode": "all",
+                "config": {"offerings": ["a"]},
+                "feedback_enabled": True,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        messages = self.messages()
+        self.assertEqual(len(messages), 3, messages)
+        self.assertIn("has been set to all", messages[0])
+        self.assertIn("offerings", messages[1])
+        self.assertIn("switched on", messages[2])
+
+    def test_a_settings_change_names_the_keys_and_not_the_mode(self, _registry):
+        setting = models.MicroAppSetting.objects.create(
+            name="pilot-app", mode="all", config={"offerings": ["a"], "kept": True}
+        )
+        self.patch(setting, {"config": {"offerings": ["b"], "kept": True, "new": 1}})
+        messages = self.messages()
+        self.assertEqual(len(messages), 1, messages)
+        self.assertIn("pilot-app", messages[0])
+        self.assertIn("new, offerings", messages[0])
+        self.assertNotIn("kept", messages[0])
+        self.assertIn(self.staff.username, messages[0])
+
+    def test_a_removed_setting_is_named(self, _registry):
+        setting = models.MicroAppSetting.objects.create(
+            name="pilot-app", mode="all", config={"offerings": ["a"]}
+        )
+        self.patch(setting, {"config": {}})
+        messages = self.messages()
+        self.assertEqual(len(messages), 1, messages)
+        self.assertIn("offerings", messages[0])
+
+    def test_switching_feedback_says_which_way(self, _registry):
+        setting = models.MicroAppSetting.objects.create(name="pilot-app", mode="all")
+        self.patch(setting, {"feedback_enabled": True})
+        self.patch(setting, {"feedback_enabled": False})
+        messages = self.messages()
+        self.assertEqual(len(messages), 2, messages)
+        self.assertIn("switched on", messages[0])
+        self.assertIn("switched off", messages[1])
+
+    def test_a_mode_change_writes_the_mode_event_only(self, _registry):
+        setting = models.MicroAppSetting.objects.create(
+            name="pilot-app", mode="all", config={"offerings": ["a"]}
+        )
+        self.patch(setting, {"mode": "off"})
+        messages = self.messages()
+        self.assertEqual(len(messages), 1, messages)
+        self.assertIn("has been set to off", messages[0])
+
+    def test_a_save_that_changes_nothing_writes_nothing(self, _registry):
+        setting = models.MicroAppSetting.objects.create(
+            name="pilot-app",
+            mode="all",
+            config={"offerings": ["a"]},
+            feedback_enabled=True,
+        )
+        self.patch(
+            setting,
+            {"mode": "all", "config": {"offerings": ["a"]}, "feedback_enabled": True},
+        )
+        self.assertEqual(self.messages(), [])
