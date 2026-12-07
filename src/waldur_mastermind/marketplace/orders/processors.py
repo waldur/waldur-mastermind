@@ -217,6 +217,10 @@ class AbstractUpdateResourceProcessor(BaseOrderProcessor):
         """Checks if the order is for updating resource options."""
         return "new_options" in self.order.attributes
 
+    def is_release_change_order(self):
+        """Checks if the order moves the resource to another release."""
+        return self.order.is_release_change
+
     def validate_order(self, request):
         if self.is_update_limit_order() or self.is_renewal_order():
             # For both limit updates and renewals, we must validate the final
@@ -240,6 +244,11 @@ class AbstractUpdateResourceProcessor(BaseOrderProcessor):
             )
             return
 
+        if self.is_release_change_order():
+            # Checked against the offering's release rules when placed; there
+            # is no backend request to validate.
+            return
+
         # Fallback for plan switch and other generic updates
         self.validate_request(request)
 
@@ -257,13 +266,20 @@ class AbstractUpdateResourceProcessor(BaseOrderProcessor):
         Handles:
         1. Prepaid resource renewals (end_date + optional limit changes).
         2. Standard resource limit updates.
-        3. Plan switches.
+        3. Release changes, left executing unless the processor carries them out.
+        4. Option changes.
+        5. Plan switches.
         """
         # Renewal is a specific type of limit update, so check for it first.
         if self.is_renewal_order():
             self._process_renewal_or_limit_update(user, is_renewal=True)
         elif self.is_update_limit_order():
             self._process_renewal_or_limit_update(user, is_renewal=False)
+        elif self.is_release_change_order():
+            # A release change is an option change too, so it is told apart
+            # first: completing it the way other option changes complete
+            # would record a release that nothing has moved the resource to.
+            self._process_release_change(user)
         elif self.is_update_options_order():
             self._process_options_update(user)
         else:
@@ -404,6 +420,33 @@ class AbstractUpdateResourceProcessor(BaseOrderProcessor):
                 f"Error updating options for resource {self.order.resource.name}. "
                 f"Order ID: {self.order.pk}. "
                 f"Exception: {str(e)}."
+            )
+
+    def release_change_process(self, user) -> bool:
+        """Carry out a release change; True when it is done.
+
+        Nothing in Waldur upgrades what a resource runs, so by default the
+        order stays executing until the provider, or its agent, reports it
+        done or erred. A processor whose backend can change the release
+        itself overrides this.
+        """
+        return False
+
+    def _process_release_change(self, user):
+        if not self.release_change_process(user):
+            return
+        try:
+            orders_services.complete_order(order_or_resource=self.order, actor=user)
+        except Exception as e:
+            orders_services.fail_order(
+                order_or_resource=self.order,
+                error_message=str(e),
+                skip_if_finished=True,
+            )
+            logger.error(
+                f"Error changing the release of resource {self.order.resource.name}. "
+                f"Order ID: {self.order.pk}. "
+                f"Exception: {e}."
             )
 
     def send_request(self, user):

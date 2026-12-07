@@ -91,6 +91,15 @@ class AgentProcessor(core_models.UuidMixin, TimeStampedModel, core_models.NameMi
     backend_version = models.CharField(
         _("Backend version"), max_length=100, blank=True, null=True
     )
+    capabilities = models.JSONField(
+        _("Capabilities"),
+        default=list,
+        blank=True,
+        help_text=_(
+            "What the processor's backend can carry out, as the agent reported "
+            "it when it registered, for example release_changes."
+        ),
+    )
 
     class Meta:
         verbose_name = _("Agent processor")

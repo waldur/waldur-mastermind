@@ -875,3 +875,50 @@ VOLUME_METRIC_KEYS = ("volume.io", "volume.operations")
 # this value to leave room for a uniqueness suffix appended on collisions. The
 # offering's plugin options are validated against it too.
 RESOURCE_SLUG_MAX_LENGTH = 40
+
+
+class OfferingReleaseStatuses:
+    """Whether a release of an offering may still be ordered or moved to."""
+
+    AVAILABLE = "available"
+    DEPRECATED = "deprecated"
+
+    CHOICES = (
+        (AVAILABLE, "Available"),
+        (DEPRECATED, "Deprecated"),
+    )
+
+
+class ReleaseUpgradePolicies:
+    """Which releases a resource may move to: none; within its major.minor
+    (patch); within its major version (minor); or any."""
+
+    NONE = "none"
+    PATCH = "patch"
+    MINOR = "minor"
+    ANY = "any"
+
+    CHOICES = (
+        (NONE, "None"),
+        (PATCH, "Patch"),
+        (MINOR, "Minor"),
+        (ANY, "Any"),
+    )
+
+
+class ReleaseStabilities:
+    """How stable a release is, from its SemVer pre-release identifier."""
+
+    ALPHA = "alpha"
+    BETA = "beta"
+    RC = "rc"
+    STABLE = "stable"
+
+    # Least stable first.
+    ORDER = (ALPHA, BETA, RC, STABLE)
+    CHOICES = (
+        (STABLE, "Stable"),
+        (RC, "Release candidate"),
+        (BETA, "Beta"),
+        (ALPHA, "Alpha"),
+    )

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.db import utils as db_utils
+from django.utils.translation import gettext_lazy as _
 
 from waldur_core.configuration import config
 from waldur_mastermind.marketplace.enums import normalize_offering_type
@@ -140,6 +141,15 @@ class PluginSpec:
     # before the rest of order validation, so the user is told what to order
     # instead of being asked for a plan the offering can never take.
     order_refusal: Callable[[Offering], str | None] | None = None
+    # Whether offerings of this type may publish releases. Only an integration
+    # that leaves a release change to the provider, or carries it out, may:
+    # one that completes or forwards update orders on its own would mark the
+    # change done without making it, or hand it to a backend that knows no
+    # releases.
+    supports_releases: bool = False
+    # Why an offering of a type that supports releases cannot publish them
+    # now, or None.
+    release_refusal: Callable[[Offering], str | None] | None = None
 
     # -- Catalog management ------------------------------------------------
     # Whether offering components may be created or deleted over the API.
@@ -293,6 +303,15 @@ class PluginManager:
         if refusal is None:
             return None
         return refusal(offering)
+
+    def get_release_refusal(self, offering) -> str | None:
+        """Why this offering cannot publish releases, or None when it can."""
+        spec = self.get_spec(offering.type)
+        if not spec.supports_releases:
+            return _("This offering's integration cannot carry out release changes.")
+        if spec.release_refusal is None:
+            return None
+        return spec.release_refusal(offering)
 
     def get_resource_model(self, offering_type: str):
         """

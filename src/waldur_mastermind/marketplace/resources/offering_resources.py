@@ -7,11 +7,12 @@ answer, registered in ``MarketplaceConfig.ready()``.
 
 import logging
 
-from django.db.models import Count, Exists, IntegerField, OuterRef, Subquery
+from django.db.models import Count, Exists, IntegerField, OuterRef, Q, Subquery
 
 from waldur_mastermind.marketplace.catalog.offering_resources import ProjectVpc
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
+    OrderStates,
     ResourceStates,
 )
 from waldur_mastermind.marketplace.resources import models as resources_models
@@ -92,6 +93,24 @@ class ResourcesOfferingResources:
 
     def plan_live_resource_count(self, plan) -> int:
         return _live().filter(plan=plan).count()
+
+    def release_in_use(self, offering, version: str) -> bool:
+        return (
+            _live()
+            .filter(offering=offering)
+            .filter(
+                Q(options__release_version=version)
+                | Q(
+                    Q(order__attributes__release_version=version)
+                    | Q(order__attributes__new_options__release_version=version),
+                    order__state__in=(
+                        *OrderStates.PENDING_STATES,
+                        OrderStates.EXECUTING,
+                    ),
+                )
+            )
+            .exists()
+        )
 
     def plan_resource_count_subquery(self):
         return (

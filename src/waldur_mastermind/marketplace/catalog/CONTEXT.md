@@ -6,7 +6,7 @@ Catalog is the root context of the marketplace. It owns what a service provider 
 
 - Package: `catalog`
 - Core catalog models in `catalog.models`: `ServiceProvider`, `CategoryGroup`, `Category`, `CategoryColumn`, `CategoryComponent`, `CategoryHelpArticle`, `OfferingGroup`, `Section`, `Attribute`, `AttributeOption`, `Tag`
-- Offering and pricing data models in `catalog.models`: `Offering`, `OfferingProfile`, `OfferingComponent`, `Plan`, `PlanComponent`, `Screenshot`, `OfferingFile`, `OfferingAccessEndpoint`
+- Offering and pricing data models in `catalog.models`: `Offering`, `OfferingProfile`, `OfferingComponent`, `Plan`, `PlanComponent`, `Screenshot`, `OfferingFile`, `OfferingAccessEndpoint`, `OfferingRelease`
 - Governance and network scope models in `catalog.models`: `OfferingTermsOfService`, `UserOfferingConsent`, `OfferingUserAttributeConfig`, `AccessSubnetOfferingScope`, `OfferingAccessSubnet`
 
 ## Ubiquitous language
@@ -16,6 +16,7 @@ Catalog is the root context of the marketplace. It owns what a service provider 
 - **Limit** (`catalog.limits`): offering-level constraints on component values — min/max bounds, decimal precision, derived formulas (`catalog.options.derived_limits`), display caps (`catalog.options.display_limits`), and increase-only policies (`catalog.limits.increase_only_components`).
 - **Spending period** (`catalog.spending_periods`): calendar window (`monthly`, `quarterly`, `annual`, `total`) configured on a usage-based component within which a resource or API key may cap usage.
 - **Scope**: `Offering.scope` is the optional backend `ServiceSettings` (or provider object) backing the offering; `AccessSubnetOfferingScope` binds organization CIDR allowlists to an offering.
+- **Release** (`catalog.models.OfferingRelease`): an optional SemVer-versioned release of what an offering delivers, with a markdown changelog. Off unless the offering's `plugin_options` enable releases; `catalog.releases.ReleaseSettings` reads those rules. A release travels as `release_version` (`catalog.releases.RELEASE_ATTRIBUTE`), a name no offering or resource option may take: in a create order's attributes, then in the resource's options, which hold the release it runs. A release change is an option change holding only that option (`catalog.releases.release_change_attributes`), placed only through `switch_release`; `update_options` cannot change it (`catalog.releases.check_options_keep_release`). Versions are strings, not rows, so a merge keeps the meaning. Releases are turned on only where the integration carries a change out (`catalog.serializers.validate_release_options`).
 - **Terms of Service consent** (`catalog.models.UserOfferingConsent`): a user's recorded acceptance (or revocation) of an `OfferingTermsOfService` version.
 
 ## Public interface
@@ -24,6 +25,7 @@ Catalog is the root context of the marketplace. It owns what a service provider 
 - **Domain rules & helpers**:
   - `catalog.limits`: `validate_min_max_limit`, `validate_limit_precision`, `apply_derived_limits`, `validate_limit_increase_only`, `get_components_map`
   - `catalog.spending_periods`: `period_bounds`, `resets_at`, `validate_order`, `validate_component_periods`
+  - `catalog.releases`: `parse`, `ReleaseSettings`, `check_new_order_release`, `with_new_order_release`, `with_ordered_release`, `check_options_keep_release`, `release_of`, `is_release_change`, `release_change_attributes`, `find`, `find_same_precedence`, `refusal`, `targets`, `releases_between`, `delete_release`, `integration_refusal` (asks the plugin's `PluginSpec.release_refusal`; a site-agent offering takes releases only while every order-processing agent reports the `release_changes` capability)
   - `catalog.options.derived_limits`, `catalog.options.display_limits`, `catalog.options.k8s_egress`, `catalog.options.k8s_sites`, `catalog.options.network_options`, `catalog.options.option_order`, `catalog.options.resource_references`
   - `catalog.services`: `normalize_offering_options`
   - `catalog.utils`: `move_offering`, `offering_owns_pricing`, `get_plans_available_for_user`, `validate_attributes`, `validate_backend_id_rules`

@@ -1129,3 +1129,24 @@ class OfferingTermsOfServiceFilter(django_filters.FilterSet):
             "version",
             "requires_reconsent",
         ]
+
+
+class OfferingReleaseFilter(django_filters.FilterSet):
+    offering = core_filters.URLFilter(
+        view_name="marketplace-provider-offering-detail",
+        field_name="offering__uuid",
+        label="Offering URL",
+    )
+    offering_uuid = core_filters.RelatedUUIDFilter(
+        view_name="marketplace-provider-offering-detail",
+        field_name="offering__uuid",
+        label="Offering UUID",
+    )
+    status = django_filters.ChoiceFilter(
+        choices=catalog_models.OfferingRelease.Statuses.CHOICES
+    )
+    version = django_filters.CharFilter(field_name="version", label="Version")
+
+    class Meta:
+        model = catalog_models.OfferingRelease
+        fields = []

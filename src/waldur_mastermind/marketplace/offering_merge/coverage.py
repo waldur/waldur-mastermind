@@ -585,6 +585,13 @@ MERGE_COVERAGE: dict[str, CoverageEntry] = _entries(
         area=AREA_OFFERING_CONFIGURATION,
     ),
     E(
+        "marketplace.OfferingRelease.offering",
+        KEEP_ON_SOURCE,
+        "Release catalogue of the source. Moved resources keep their release "
+        "version, which names a release of the target when it has one.",
+        area=AREA_OFFERING_CONFIGURATION,
+    ),
+    E(
         "marketplace.OfferingFile.offering",
         KEEP_ON_SOURCE,
         "Documents of the source.",

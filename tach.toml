@@ -1526,6 +1526,7 @@ expose = [
     "models(\\..*)?",
     "limits(\\..*)?",
     "spending_periods(\\..*)?",
+    "releases(\\..*)?",
     "options(\\..*)?",
     "permissions(\\..*)?",
     "fields(\\..*)?",
