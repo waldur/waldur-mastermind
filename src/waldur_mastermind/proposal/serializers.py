@@ -7041,6 +7041,38 @@ def _scalar_display(value) -> str | None:
     return str(value)
 
 
+def answer_display(question, value):
+    """An answer as text: option labels for select questions, file names and
+    sizes for file questions, a line per row for a repeating group."""
+    if question.question_type == checklist_enums.QuestionTypes.REPEATING_GROUP:
+        return question.group_answer_text(value, answer_display) or None
+    if question.question_type in ("single_select", "multi_select"):
+        option_uuids = value if isinstance(value, list) else [value]
+        labels = list(
+            checklist_models.QuestionOption.objects.filter(
+                question=question, uuid__in=[str(u) for u in option_uuids]
+            )
+            .order_by("order")
+            .values_list("label", flat=True)
+        )
+        return ", ".join(labels) if labels else None
+    if question.question_type in (
+        checklist_enums.QuestionTypes.FILE,
+        checklist_enums.QuestionTypes.MULTIPLE_FILES,
+    ):
+        files = value if isinstance(value, list) else [value]
+        labels = [_file_label(item) for item in files]
+        return ", ".join(label for label in labels if label) or None
+    if isinstance(value, bool):
+        return _("Yes") if value else _("No")
+    if value in (None, ""):
+        return None
+    if isinstance(value, list):
+        items = [_scalar_display(item) for item in value]
+        return ", ".join(item for item in items if item) or None
+    return _scalar_display(value)
+
+
 class TechnicalAssessmentAnswerSerializer(serializers.Serializer):
     """One reviewer's answer to a technical-assessment question, with a
     human-readable ``answer_display``: option labels for select questions,
@@ -7054,33 +7086,7 @@ class TechnicalAssessmentAnswerSerializer(serializers.Serializer):
 
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_answer_display(self, obj):
-        question = obj.question
-        value = obj.answer_data
-        if question.question_type in ("single_select", "multi_select"):
-            option_uuids = value if isinstance(value, list) else [value]
-            labels = list(
-                checklist_models.QuestionOption.objects.filter(
-                    question=question, uuid__in=[str(u) for u in option_uuids]
-                )
-                .order_by("order")
-                .values_list("label", flat=True)
-            )
-            return ", ".join(labels) if labels else None
-        if question.question_type in (
-            checklist_enums.QuestionTypes.FILE,
-            checklist_enums.QuestionTypes.MULTIPLE_FILES,
-        ):
-            files = value if isinstance(value, list) else [value]
-            labels = [_file_label(item) for item in files]
-            return ", ".join(label for label in labels if label) or None
-        if isinstance(value, bool):
-            return _("Yes") if value else _("No")
-        if value in (None, ""):
-            return None
-        if isinstance(value, list):
-            items = [_scalar_display(item) for item in value]
-            return ", ".join(item for item in items if item) or None
-        return _scalar_display(value)
+        return answer_display(obj.question, obj.answer_data)
 
 
 class ContributionDelegationCandidateSerializer(serializers.Serializer):

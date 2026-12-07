@@ -6780,6 +6780,13 @@ class Command(BaseCommand):
                         "requires_review", False
                     ),
                     "max_files_count": question_data.get("max_files"),
+                    "parent": Question.objects.filter(
+                        uuid=question_data["parent_uuid"]
+                    ).first()
+                    if question_data.get("parent_uuid")
+                    else None,
+                    "min_items": question_data.get("min_items"),
+                    "max_items": question_data.get("max_items"),
                 }
 
                 if not self.dry_run:

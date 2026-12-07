@@ -482,9 +482,11 @@ def question_columns(call, call_step=None, step_ids=None) -> list[QuestionColumn
     questions: dict[int, list] = {}
     for question in (
         checklist_models.Question.objects.filter(
-            checklist_id__in={step.checklist_id for step in steps}
+            checklist_id__in={step.checklist_id for step in steps},
+            # A repeating group's questions are written in the group's cell.
+            parent__isnull=True,
         )
-        .prefetch_related("question_options")
+        .prefetch_related("question_options", "children__question_options")
         .order_by("order", "id")
     ):
         questions.setdefault(question.checklist_id, []).append(question)
@@ -520,6 +522,9 @@ def answer_value(question, answer_data):
     if answer_data in (None, "", []):
         return ""
     question_type = question.question_type
+    if question_type == QuestionTypes.REPEATING_GROUP:
+        # A line per row, each cell headed by its question.
+        return question.group_answer_text(answer_data, answer_value)
     if question_type in (QuestionTypes.SINGLE_SELECT, QuestionTypes.MULTI_SELECT):
         labels = _option_labels(question)
         values = answer_data if isinstance(answer_data, list) else [answer_data]

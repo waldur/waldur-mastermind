@@ -1510,7 +1510,9 @@ def prefetch_answers(contributions):
     }
     questions = {checklist_id: [] for checklist_id in checklist_ids}
     for question in (
-        checklist_models.Question.objects.filter(checklist_id__in=checklist_ids)
+        checklist_models.Question.objects.filter(
+            checklist_id__in=checklist_ids, parent__isnull=True
+        )
         .order_by("order")
         .prefetch_related("dependencies")
     ):
