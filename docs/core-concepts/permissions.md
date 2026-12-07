@@ -93,23 +93,19 @@ The platform includes several predefined system roles:
 - `PROJECT.MANAGER` - Project management capabilities
 - `PROJECT.MEMBER` - Basic project member access
 
-A project awarded through a call has a team of its own: by default the call's
-role mapping makes the proposal's manager, administrator and member its
+A project awarded through a call gets its team from the call's role mapping:
+by default the proposal's manager, administrator and member become the
+project's `PROJECT.MANAGER`, `PROJECT.ADMIN` and `PROJECT.MEMBER`. A call
+manager can change the mapping per call.
+
 `PROJECT.PRINCIPAL_INVESTIGATOR`, `PROJECT.CO_INVESTIGATOR` and
-`PROJECT.COLLABORATOR`. Each names a template in `permissions.yaml`
-(`PROJECT.MANAGER`, `PROJECT.ADMIN`, `PROJECT.MEMBER`) and is matched as that
-role wherever a role is looked up by name (`get_users`, `has_user`, the
-one-manager rule), so its holders get the same notifications. What they may
-do comes from their own permissions, and none of them changes what the call
-awarded: not the project's or its resources' names and descriptions, nor
-limits, plan, end dates, new orders or change requests. The
-allocation changes only through the call's own workflow (an extension
-request). The principal investigator manages the team.
+`PROJECT.COLLABORATOR` are retired duplicates of those three roles. They are
+inactive in `permissions.yaml` and are no longer granted; existing grants,
+invitations and call mappings were moved to the original roles.
 
 On a project, whoever manages the team through a role on the project itself
-grants no role that allows more than their own: a principal investigator adds
-collaborators, not a `PROJECT.MANAGER`. Staff, and those managing the team
-through the organization, are not narrowed.
+grants no role that allows more than their own. Staff, and those managing the
+team through the organization, are not narrowed.
 
 Changes to dates and limits that a role may not make directly are asked for
 with permissions of their own (`PROJECT.REQUEST_END_DATE_CHANGE`,

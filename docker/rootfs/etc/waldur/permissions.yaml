@@ -413,12 +413,12 @@
     - RESOURCE.REQUEST_END_DATE_CHANGE
     - RESOURCE.REQUEST_LIMITS_CHANGE
 
-# The team of a project awarded through a call (the call's role mapping hands
-# these out). Each acts as its template for notifications and lookups, but
-# what was awarded -- the project's and its resources' names and
-# descriptions, limits, plan, dates, new orders -- is changed only through the
-# call's own workflow, so none of them holds those permissions.
+# Retired: duplicates of PROJECT.MANAGER, PROJECT.ADMIN and PROJECT.MEMBER,
+# kept inactive until they are deleted. Calls map proposal roles to the
+# original project roles, and proposal migration 0114 moved existing grants,
+# invitations and call mappings onto them.
 - role: PROJECT.PRINCIPAL_INVESTIGATOR
+  is_active: false
   description: Principal investigator
   scope: project
   template: PROJECT.MANAGER
@@ -442,6 +442,7 @@
     - RESOURCE_PROJECT.DELETE_PERMISSION
 
 - role: PROJECT.CO_INVESTIGATOR
+  is_active: false
   description: Co-investigator
   scope: project
   template: PROJECT.ADMIN
@@ -454,6 +455,7 @@
     - RESOURCE.PULL
 
 - role: PROJECT.COLLABORATOR
+  is_active: false
   description: Collaborator
   scope: project
   template: PROJECT.MEMBER

@@ -4884,7 +4884,7 @@
       "uuid": "04000000000000000000000000000004",
       "user_uuid": "a4000000000000000000000000000006",
       "user_username": "pi_quantum",
-      "role_name": "PROJECT.CO_INVESTIGATOR",
+      "role_name": "PROJECT.ADMIN",
       "scope_type": "structure.project",
       "scope_uuid": "c4000000000000000000000000000001",
       "is_active": true
@@ -4911,7 +4911,7 @@
       "uuid": "04000000000000000000000000000007",
       "user_uuid": "00000000000000000000000000000004",
       "user_username": "manager",
-      "role_name": "PROJECT.PRINCIPAL_INVESTIGATOR",
+      "role_name": "PROJECT.MANAGER",
       "scope_type": "structure.project",
       "scope_uuid": "c4000000000000000000000000000001",
       "is_active": true
@@ -4920,7 +4920,7 @@
       "uuid": "04000000000000000000000000000008",
       "user_uuid": "00000000000000000000000000000005",
       "user_username": "member",
-      "role_name": "PROJECT.COLLABORATOR",
+      "role_name": "PROJECT.MEMBER",
       "scope_type": "structure.project",
       "scope_uuid": "c4000000000000000000000000000001",
       "is_active": true
@@ -5546,7 +5546,7 @@
       "uuid": "04000000000000000000000000000045",
       "user_uuid": "a4000000000000000000000000000006",
       "user_username": "pi_quantum",
-      "role_name": "PROJECT.PRINCIPAL_INVESTIGATOR",
+      "role_name": "PROJECT.MANAGER",
       "scope_type": "structure.project",
       "scope_uuid": "c4000000000000000000000000000004",
       "is_active": true
@@ -5555,7 +5555,7 @@
       "uuid": "04000000000000000000000000000046",
       "user_uuid": "a4000000000000000000000000000007",
       "user_username": "pi_materials",
-      "role_name": "PROJECT.PRINCIPAL_INVESTIGATOR",
+      "role_name": "PROJECT.MANAGER",
       "scope_type": "structure.project",
       "scope_uuid": "c4000000000000000000000000000004",
       "is_active": true
@@ -5564,7 +5564,7 @@
       "uuid": "04000000000000000000000000000047",
       "user_uuid": "00000000000000000000000000000004",
       "user_username": "manager",
-      "role_name": "PROJECT.PRINCIPAL_INVESTIGATOR",
+      "role_name": "PROJECT.MANAGER",
       "scope_type": "structure.project",
       "scope_uuid": "c4000000000000000000000000000005",
       "is_active": true
@@ -5573,7 +5573,7 @@
       "uuid": "04000000000000000000000000000110",
       "user_uuid": "a4000000000000000000000000000008",
       "user_username": "pi_climate",
-      "role_name": "PROJECT.PRINCIPAL_INVESTIGATOR",
+      "role_name": "PROJECT.MANAGER",
       "scope_type": "structure.project",
       "scope_uuid": "c4000000000000000000000000000006",
       "is_active": true
@@ -7283,43 +7283,43 @@
       "uuid": "d1000000000000000000000000000001",
       "call_uuid": "ca200000000000000000000000000001",
       "proposal_role": "PROPOSAL.MANAGER",
-      "project_role": "PROJECT.PRINCIPAL_INVESTIGATOR"
+      "project_role": "PROJECT.MANAGER"
     },
     {
       "uuid": "d1000000000000000000000000000002",
       "call_uuid": "ca200000000000000000000000000001",
       "proposal_role": "PROPOSAL.MEMBER",
-      "project_role": "PROJECT.COLLABORATOR"
+      "project_role": "PROJECT.MEMBER"
     },
     {
       "uuid": "d1000000000000000000000000000003",
       "call_uuid": "ca200000000000000000000000000002",
       "proposal_role": "PROPOSAL.MANAGER",
-      "project_role": "PROJECT.PRINCIPAL_INVESTIGATOR"
+      "project_role": "PROJECT.MANAGER"
     },
     {
       "uuid": "d1000000000000000000000000000004",
       "call_uuid": "ca200000000000000000000000000002",
       "proposal_role": "PROPOSAL.MEMBER",
-      "project_role": "PROJECT.COLLABORATOR"
+      "project_role": "PROJECT.MEMBER"
     },
     {
       "uuid": "d1000000000000000000000000000005",
       "call_uuid": "ca200000000000000000000000000005",
       "proposal_role": "PROPOSAL.MANAGER",
-      "project_role": "PROJECT.PRINCIPAL_INVESTIGATOR"
+      "project_role": "PROJECT.MANAGER"
     },
     {
       "uuid": "d1000000000000000000000000000006",
       "call_uuid": "ca200000000000000000000000000005",
       "proposal_role": "PROPOSAL.MEMBER",
-      "project_role": "PROJECT.COLLABORATOR"
+      "project_role": "PROJECT.MEMBER"
     },
     {
       "uuid": "d1000000000000000000000000000007",
       "call_uuid": "ca200000000000000000000000000003",
       "proposal_role": "PROPOSAL.MANAGER",
-      "project_role": "PROJECT.PRINCIPAL_INVESTIGATOR"
+      "project_role": "PROJECT.MANAGER"
     }
   ],
   "call_workflow_steps": [],

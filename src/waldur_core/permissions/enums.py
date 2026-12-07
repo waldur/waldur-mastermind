@@ -11,9 +11,8 @@ class RoleEnum(StrEnum):
     PROJECT_ADMIN = "PROJECT.ADMIN"
     PROJECT_MANAGER = "PROJECT.MANAGER"
     PROJECT_MEMBER = "PROJECT.MEMBER"
-    # The team of a project awarded through a call: each acts as the role it
-    # names as its template (notifications, the one-manager rule), with the
-    # allocation itself left to the call's own workflow.
+    # Retired duplicates of the three above, inactive in permissions.yaml and
+    # no longer handed out; kept until existing deployments drop them.
     PROJECT_PRINCIPAL_INVESTIGATOR = "PROJECT.PRINCIPAL_INVESTIGATOR"
     PROJECT_CO_INVESTIGATOR = "PROJECT.CO_INVESTIGATOR"
     PROJECT_COLLABORATOR = "PROJECT.COLLABORATOR"
@@ -63,6 +62,16 @@ ROLE_DESCRIPTIONS: dict[str, str] = {
     # OpenAPI schema, so it is keyed by name here instead.
     "CUSTOMER.CALL_ORGANIZER": "Organization call organizer",
     OFFERING_EVALUATOR: "Offering evaluator",
+}
+
+
+# Retired system roles -> the role that replaces them. A call document
+# exported while they were in use still names them; importing it maps them
+# to their replacements instead of dropping the mapping.
+RETIRED_ROLE_REPLACEMENTS: dict[str, str] = {
+    RoleEnum.PROJECT_PRINCIPAL_INVESTIGATOR: RoleEnum.PROJECT_MANAGER,
+    RoleEnum.PROJECT_CO_INVESTIGATOR: RoleEnum.PROJECT_ADMIN,
+    RoleEnum.PROJECT_COLLABORATOR: RoleEnum.PROJECT_MEMBER,
 }
 
 
