@@ -80,8 +80,8 @@
         }
       },
       "info": {
-        "read_model_imports": 416,
-        "public_imports": 362
+        "read_model_imports": 417,
+        "public_imports": 365
       }
     },
     "M6": {
@@ -93,7 +93,7 @@
           "better": "lower"
         },
         "instance_writes": {
-          "value": 80,
+          "value": 74,
           "better": "lower"
         }
       },

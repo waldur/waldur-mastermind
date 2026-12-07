@@ -4,12 +4,22 @@ import datetime
 from decimal import Decimal
 from unittest.mock import patch
 
+from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase
 from django.utils import timezone
+from reversion.models import Version
 
+from waldur_core.core.utils import get_system_robot
+from waldur_core.logging import middleware as logging_middleware
+from waldur_core.logging import models as logging_models
 from waldur_core.logging.tests.factories import (
     EventConsumerFactory,
     EventSubscriptionQueueFactory,
+)
+from waldur_core.structure.tests.factories import UserFactory
+from waldur_mastermind.chat.tools.access import AccessContext
+from waldur_mastermind.chat.tools.account.explain_resource_paused_reason import (
+    ExplainResourcePausedReasonTool,
 )
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace_site_agent.tests.factories import (
@@ -215,6 +225,114 @@ class TestSlurmCeleryPolicyEvaluation(TestCase):
         # Verify automatic recovery (restrictions removed)
         self.assertFalse(self.resource_high_usage.downscaled)
         self.assertFalse(self.resource_high_usage.paused)
+
+    def _evaluate_as_person(self, resource):
+        # As the evaluation runs when a person's request led to it: the site
+        # agent reporting usage, or staff on the evaluate endpoint.
+        logging_middleware.set_event_context(
+            {"user_username": "requesting_user", "user_uuid": "0" * 32}
+        )
+        try:
+            tasks.evaluate_resource_against_policy(
+                str(resource.uuid), str(self.policy.uuid)
+            )
+        finally:
+            logging_middleware.reset_event_context()
+        resource.refresh_from_db()
+
+    def _events(self, resource, event_type):
+        return logging_models.Event.objects.filter(
+            event_type=event_type,
+            feed__object_id=resource.id,
+            feed__content_type=ContentType.objects.get_for_model(resource),
+        )
+
+    def test_restriction_is_attributed_to_the_policy_and_the_system_robot(self):
+        resource = self.resource_high_usage
+        self._create_component_usage(resource, self.component, 1500)
+        before = Version.objects.get_for_object(resource).count()
+
+        self._evaluate_as_person(resource)
+
+        self.assertTrue(resource.paused)
+        self.assertTrue(resource.downscaled)
+        attribution = resource.attributes["_policy_attribution"]
+        for field_name, action in (
+            ("paused", "request_slurm_resource_pausing"),
+            ("downscaled", "request_slurm_resource_downscaling"),
+        ):
+            self.assertEqual(
+                attribution[field_name]["policy_class"], "SlurmPeriodicUsagePolicy"
+            )
+            self.assertEqual(
+                attribution[field_name]["policy_uuid"], self.policy.uuid.hex
+            )
+            self.assertEqual(attribution[field_name]["action"], action)
+
+        # Both flags in one save, so one revision.
+        versions = Version.objects.get_for_object(resource)
+        self.assertEqual(versions.count(), before + 1)
+        revision = versions.first().revision
+        self.assertEqual(revision.user, get_system_robot())
+        self.assertIn("paused changed from False to True", revision.comment)
+        self.assertIn("downscaled changed from False to True", revision.comment)
+        self.assertIn("Usage: 150.0%", revision.comment)
+
+    def test_events_name_the_system_robot_and_the_person_as_initiator(self):
+        resource = self.resource_high_usage
+        self._create_component_usage(resource, self.component, 1500)
+
+        self._evaluate_as_person(resource)
+
+        events = list(
+            self._events(resource, "marketplace_resource_update_succeeded")
+        ) + list(self._events(resource, "slurm_policy_evaluation"))
+        self.assertTrue(events)
+        for event in events:
+            self.assertEqual(event.context.get("user_username"), "system_robot")
+            self.assertEqual(
+                event.context.get("initiated_by_username"), "requesting_user"
+            )
+
+    def test_chat_tool_reports_the_pause_as_a_slurm_policy_pause(self):
+        resource = self.resource_high_usage
+        self._create_component_usage(resource, self.component, 1500)
+        self._evaluate_as_person(resource)
+
+        result = ExplainResourcePausedReasonTool().execute(
+            AccessContext(UserFactory(is_staff=True)),
+            {"resource_uuid": str(resource.uuid)},
+        )
+
+        self.assertEqual(result["data"]["primary_cause"], "slurm_grace")
+
+    def test_lift_is_attributed_to_the_policy_and_the_system_robot(self):
+        resource = self.resource_high_usage
+        resource.paused = True
+        resource.downscaled = True
+        resource.save()
+        self._create_component_usage(resource, self.component, 300)
+
+        self._evaluate_as_person(resource)
+
+        self.assertFalse(resource.paused)
+        self.assertFalse(resource.downscaled)
+        attribution = resource.attributes["_policy_attribution"]
+        self.assertEqual(attribution["paused"]["policy_uuid"], self.policy.uuid.hex)
+        self.assertEqual(attribution["downscaled"]["policy_uuid"], self.policy.uuid.hex)
+        revision = Version.objects.get_for_object(resource).first().revision
+        self.assertEqual(revision.user, get_system_robot())
+        self.assertIn("paused changed from True to False", revision.comment)
+
+    def test_no_change_writes_no_revision(self):
+        resource = self.resource_low_usage
+        self._create_component_usage(resource, self.component, 500)
+        before = Version.objects.get_for_object(resource).count()
+
+        self._evaluate_as_person(resource)
+
+        self.assertEqual(Version.objects.get_for_object(resource).count(), before)
+        self.assertNotIn("_policy_attribution", resource.attributes or {})
 
     def test_resource_independence(self):
         """Test that resources are evaluated independently."""
