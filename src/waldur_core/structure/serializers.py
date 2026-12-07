@@ -761,7 +761,7 @@ class ProjectSerializer(
             "start_date" in fields
             and isinstance(self.instance, models.Project)
             and self.instance.start_date
-            and self.instance.start_date <= timezone.now().date()
+            and self.instance.start_date <= timezone.localdate()
         ):
             fields["start_date"].read_only = True
 
@@ -844,7 +844,7 @@ class ProjectSerializer(
             return start_date
 
         # Only validate non-None values
-        if start_date < timezone.datetime.today().date():
+        if start_date < timezone.localdate():
             raise serializers.ValidationError(
                 {"start_date": _("Cannot be earlier than the current date.")}
             )
@@ -2217,7 +2217,7 @@ class ProjectEndDateChangeRequestCreateSerializer(serializers.ModelSerializer):
         return project
 
     def validate_requested_end_date(self, value):
-        if value and value <= django_timezone.now().date():
+        if value and value <= django_timezone.localdate():
             raise serializers.ValidationError(
                 _("Requested end date must be in the future.")
             )
@@ -3338,7 +3338,7 @@ class ProjectRecoverySerializer(serializers.Serializer):
             return end_date
 
         # Only validate non-None values
-        if end_date < timezone.datetime.today().date():
+        if end_date < timezone.localdate():
             raise serializers.ValidationError(
                 {"end_date": _("Cannot be earlier than the current date.")}
             )

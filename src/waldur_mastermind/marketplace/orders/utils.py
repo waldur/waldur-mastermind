@@ -319,7 +319,7 @@ def order_should_not_be_reviewed_by_provider(order: orders_models.Order):
 def order_waits_for_project_start(order: orders_models.Order) -> bool:
     """The order's project starts in the future, so nothing is done yet."""
     start = order.project.start_date
-    return bool(start and start > timezone.now().date())
+    return bool(start and start > timezone.localdate())
 
 
 def order_waits_for_start_date(order: orders_models.Order) -> bool:
@@ -327,7 +327,7 @@ def order_waits_for_start_date(order: orders_models.Order) -> bool:
     return bool(
         config.ENABLE_ORDER_START_DATE
         and order.start_date
-        and order.start_date > timezone.now().date()
+        and order.start_date > timezone.localdate()
     )
 
 

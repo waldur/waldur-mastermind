@@ -397,7 +397,7 @@ def build_new_resource(
     if end_date is EndDate.FROM_ATTRIBUTES:
         end_date = resources_utils.validate_end_date(
             offering,
-            resource.created.date(),
+            timezone.localdate(resource.created),
             parse_date(attributes.get("end_date")),
             start_date=start_date,
             project_end_date=project.end_date,

@@ -216,7 +216,7 @@ class InvitationViewSet(viewsets.ModelViewSet):
         invitation: models.Invitation = serializer.save()
         if isinstance(invitation.scope, Project):
             project = cast(Project, invitation.scope)
-            if project.start_date and project.start_date > timezone.now().date():
+            if project.start_date and project.start_date > timezone.localdate():
                 invitation.state = InvitationState.PENDING_PROJECT
                 invitation.save()
                 log.log_invitation_created(invitation, self.request.user)
@@ -363,7 +363,7 @@ class InvitationViewSet(viewsets.ModelViewSet):
 
         if isinstance(invitation.scope, Project):
             project = cast(Project, invitation.scope)
-            if project.start_date and project.start_date > timezone.now().date():
+            if project.start_date and project.start_date > timezone.localdate():
                 invitation.state = InvitationState.PENDING_PROJECT
                 invitation.created = timezone.now()
                 invitation.save(update_fields=["state", "created"])

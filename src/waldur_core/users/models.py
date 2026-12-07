@@ -206,7 +206,7 @@ class Invitation(
             return self.created
 
         if isinstance(self.scope, Project) and self.scope.start_date:
-            if self.scope.start_date > self.created.date():
+            if self.scope.start_date > timezone.localdate(self.created):
                 base_date = self.scope.start_date
                 base_dt = datetime.combine(base_date, time.min)
                 if settings.USE_TZ:

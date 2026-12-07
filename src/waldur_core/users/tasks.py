@@ -500,7 +500,7 @@ def process_pending_project_invitations():
     """Process project invitations for projects that have become active."""
     project_content_type = ContentType.objects.get_for_model(structure_models.Project)
     active_project_ids = structure_models.Project.objects.filter(
-        start_date__lte=timezone.now()
+        start_date__lte=timezone.localdate()
     ).values_list("id", flat=True)
     invitations = models.Invitation.objects.filter(
         state=InvitationState.PENDING_PROJECT,

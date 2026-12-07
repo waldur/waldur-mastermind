@@ -84,7 +84,7 @@ class CostEstimateMixin(models.Model):
 
     def _get_cost_dates(self):
         """Return (start_date, end_date) for prepaid duration calculation."""
-        start_date = getattr(self, "start_date", None) or timezone.now().date()
+        start_date = getattr(self, "start_date", None) or timezone.localdate()
         end_date = getattr(self, "end_date", None)
         return start_date, end_date
 

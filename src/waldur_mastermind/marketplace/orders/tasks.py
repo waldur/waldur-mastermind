@@ -274,7 +274,7 @@ def process_pending_start_date_orders():
     Finds orders that are pending activation due to a future start date
     and moves them to the EXECUTING state if the start date has been reached.
     """
-    today = timezone.now().date()
+    today = timezone.localdate()
     orders_to_process = orders_models.Order.objects.filter(
         state=OrderStates.PENDING_START_DATE,
         start_date__lte=today,
@@ -313,7 +313,7 @@ def process_pending_start_date_orders():
 def process_pending_project_orders():
     """Process orders for projects that have become active."""
     active_project_ids = structure_models.Project.objects.filter(
-        start_date__lte=timezone.now()
+        start_date__lte=timezone.localdate()
     ).values_list("id", flat=True)
     orders = orders_models.Order.objects.filter(
         state=OrderStates.PENDING_PROJECT, project__in=active_project_ids

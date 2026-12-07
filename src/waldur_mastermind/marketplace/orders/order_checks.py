@@ -359,7 +359,7 @@ def _check_prepaid_term(
         raise serializers.ValidationError(
             {"attributes.end_date": _("Invalid date format. Use YYYY-MM-DD.")}
         )
-    if end_date <= timezone.now().date():
+    if end_date <= timezone.localdate():
         raise serializers.ValidationError(
             {"attributes.end_date": _("End date must be in the future.")}
         )
@@ -395,7 +395,7 @@ def _check_prepaid_term(
                     }
                 )
     else:
-        start_date = order_start_date or timezone.now().date()
+        start_date = order_start_date or timezone.localdate()
         delta = relativedelta(end_date, start_date)
         duration_in_months = delta.years * 12 + delta.months
         if delta.days > 0:
@@ -419,7 +419,7 @@ def _check_start_date(
                 {"start_date": _("Start date is required.")}
             )
         return
-    if start_date < timezone.now().date():
+    if start_date < timezone.localdate():
         raise serializers.ValidationError(
             {"start_date": _("Start date cannot be in the past.")}
         )
