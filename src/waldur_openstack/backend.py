@@ -5,7 +5,7 @@ import logging
 import re
 import uuid
 from datetime import UTC
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import quote, urlparse, urlunparse
 
 import httpx
 from cinderclient import exceptions as cinder_exceptions
@@ -33,6 +33,7 @@ from waldur_core.core.utils import create_batch_fetcher, pwgen
 from waldur_core.logging import event_logger
 from waldur_core.logging.diff import compute_collection_diff
 from waldur_core.logging.enums import EventType
+from waldur_core.permissions import utils as permissions_utils
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.backend import ServiceBackend, log_backend_action
 from waldur_core.structure.models import ServiceSettings
@@ -75,8 +76,12 @@ from waldur_openstack.session import (
     with_timeout,
 )
 from waldur_openstack.utils import (
+    FEDERATED_USER_MATCH_FEDERATION,
+    FEDERATED_USER_MATCH_ID,
     drop_unshared_networks_of_unmanaged_owners,
     get_external_network_id,
+    get_federated_project_roles,
+    get_federated_user_identifier,
     holds_subnet_gateway,
     is_valid_volume_type_name,
 )
@@ -249,6 +254,11 @@ class OpenStackBackend(ServiceBackend):
         "tenant_name": "admin",
         "console_type": "novnc",
         "verify_ssl": False,
+        "federated_member_role": "member",
+        "federated_admin_role": "manager",
+        "federated_user_field": "username",
+        "federated_user_match": "id",
+        "federated_protocol_id": "openid",
     }
 
     def __init__(self, settings):
@@ -2480,6 +2490,342 @@ class OpenStackBackend(ServiceBackend):
             keystone.users.update(user=keystone_user, password=tenant.user_password)
         except keystone_exceptions.ClientException as e:
             raise OpenStackBackendError(e)
+
+    def _get_federated_access_context(self, keystone):
+        """Federated user domain ID and the roles managed for its users.
+
+        Returns None when federated access is not configured, or none of the
+        roles exists. A missing role is left out, so the others are still
+        synced: manager, for one, does not exist on clouds bootstrapped before
+        2023.2.
+        """
+        domain_name = self.settings.get_option("federated_user_domain")
+        if not domain_name:
+            return None
+        domain = keystone.domains.find(name=domain_name)
+        role_names = {
+            self.settings.get_option("federated_member_role"),
+            self.settings.get_option("federated_admin_role"),
+        }
+        roles = {}
+        for name in sorted(role_names):
+            try:
+                roles[name] = keystone.roles.find(name=name)
+            except keystone_exceptions.NotFound:
+                logger.warning(
+                    "Keystone role %s does not exist, it is not synced for "
+                    "federated users.",
+                    name,
+                )
+        if not roles:
+            return None
+        return domain.id, roles
+
+    def _is_federated_user(self, keystone, keystone_user_id, domain_id):
+        try:
+            keystone_user = keystone.users.get(keystone_user_id)
+        except keystone_exceptions.NotFound:
+            # Expected for users who have not used OpenStack, on every hourly run.
+            logger.debug(
+                "Federated user %s is not known to Keystone.", keystone_user_id
+            )
+            return False
+        if keystone_user.domain_id != domain_id:
+            logger.warning(
+                "Keystone user %s is not in the federated user domain, skipping.",
+                keystone_user_id,
+            )
+            return False
+        return True
+
+    def _resolve_federated_user(
+        self, keystone, user, domain_id, assigned_user_ids=frozenset()
+    ):
+        """Keystone ID of the federated user matching a Waldur user, or None.
+
+        Users already holding a managed role on the tenant, passed as
+        assigned_user_ids, are known to be federated and are not looked up.
+        """
+        identifier = get_federated_user_identifier(user, self.settings)
+        if not identifier:
+            return None
+        match = self.settings.get_option("federated_user_match")
+        if match == FEDERATED_USER_MATCH_ID:
+            if identifier in assigned_user_ids or self._is_federated_user(
+                keystone, identifier, domain_id
+            ):
+                return identifier
+            return None
+        if match == FEDERATED_USER_MATCH_FEDERATION:
+            idp_id = self.settings.get_option("federated_idp_id")
+            if not idp_id:
+                logger.warning(
+                    "Federated user match needs federated_idp_id, skipping %s.",
+                    identifier,
+                )
+                return None
+            # Keystone federation gives shadow users IDs derived from, but not
+            # equal to, the subject, so they are found by their federated
+            # identity. A user who has not signed in to OpenStack yet has none.
+            # Keystone stores that identity URL-quoted (its mapped plugin sets
+            # user["id"] = parse.quote(...)), so an email is alice%40example.org.
+            keystone_users = keystone.users.list(
+                idp_id=idp_id,
+                protocol_id=self.settings.get_option("federated_protocol_id"),
+                unique_id=quote(identifier),
+            )
+            keystone_users = [u for u in keystone_users if u.domain_id == domain_id]
+        else:
+            keystone_users = keystone.users.list(domain=domain_id, name=identifier)
+        if not keystone_users:
+            logger.debug("Federated user %s is not known to Keystone.", identifier)
+            return None
+        if len(keystone_users) > 1:
+            logger.warning(
+                "Expected one Keystone user %s in the federated user domain, "
+                "found %s, skipping.",
+                identifier,
+                len(keystone_users),
+            )
+            return None
+        return keystone_users[0].id
+
+    def _get_federated_role_assignments(
+        self, keystone, tenant: models.Tenant, roles, domain_id, user_id=None
+    ):
+        """Managed roles held on the tenant's project by users of the federated
+        domain, as {Keystone user ID: role names}. Other roles, and service and
+        tenant users, are left out, so the sync never touches them.
+
+        Assignments are listed per managed role and without include_names,
+        which would look up the user of every assignment on the project, and
+        report the domain of a user it cannot resolve as empty, so that user
+        was never revoked. Each user is looked up once instead; one Keystone no
+        longer knows (deleted at the identity provider) is kept, so its roles
+        are revoked. Other lookup errors raise, so an unreachable identity
+        backend revokes nothing.
+        """
+        held = {}
+        for role_name, role in sorted(roles.items()):
+            for assignment in keystone.role_assignments.list(
+                project=tenant.backend_id, role=role, user=user_id
+            ):
+                assignee = getattr(assignment, "user", None)
+                if not assignee or assignment.role["id"] != role.id:
+                    continue
+                held.setdefault(assignee["id"], set()).add(role_name)
+
+        # Waldur's own users may share the federated domain in a single-domain
+        # setup; revoking their roles would lock Waldur out of the tenant.
+        waldur_user_names = {tenant.user_username, self.settings.username}
+        assignments = {}
+        for keystone_user_id, role_names in held.items():
+            try:
+                keystone_user = keystone.users.get(keystone_user_id)
+            except keystone_exceptions.NotFound:
+                assignments[keystone_user_id] = role_names
+                continue
+            if keystone_user.domain_id != domain_id:
+                continue
+            if keystone_user.name in waldur_user_names:
+                continue
+            assignments[keystone_user_id] = role_names
+        return assignments
+
+    def _log_federated_role_change(
+        self, tenant: models.Tenant, keystone_user_id, role_name, granted, user=None
+    ):
+        if granted:
+            message = "Role {role_name} has been granted to federated user {federated_user_id} on tenant {tenant_name}."
+            event_type = EventType.OPENSTACK_TENANT_FEDERATED_ROLE_GRANTED
+        else:
+            message = "Role {role_name} has been revoked from federated user {federated_user_id} on tenant {tenant_name}."
+            event_type = EventType.OPENSTACK_TENANT_FEDERATED_ROLE_REVOKED
+        event_logger.emit(
+            message,
+            event_type=event_type,
+            event_context={
+                "tenant": tenant,
+                "federated_user_id": keystone_user_id,
+                "role_name": role_name,
+                "affected_user": user,
+            },
+            scopes=[tenant, tenant.project, tenant.project.customer],
+        )
+
+    def _set_federated_roles(
+        self,
+        keystone,
+        tenant: models.Tenant,
+        keystone_user_id,
+        roles,
+        role_names,
+        current_role_names,
+        user=None,
+    ):
+        """Leave the user with exactly role_names of the managed roles, changing
+        only what differs from current_role_names. Roles missing from Keystone
+        are not in roles and are skipped."""
+        role_names = {name for name in role_names if name in roles}
+        for name in sorted(current_role_names - role_names):
+            try:
+                keystone.roles.revoke(
+                    roles[name], user=keystone_user_id, project=tenant.backend_id
+                )
+            except keystone_exceptions.NotFound:
+                continue
+            self._log_federated_role_change(
+                tenant, keystone_user_id, name, granted=False, user=user
+            )
+        for name in sorted(role_names - current_role_names):
+            keystone.roles.grant(
+                roles[name], user=keystone_user_id, project=tenant.backend_id
+            )
+            self._log_federated_role_change(
+                tenant, keystone_user_id, name, granted=True, user=user
+            )
+
+    @log_backend_action("sync federated user access to tenant")
+    def sync_federated_user_access(self, tenant: models.Tenant, user_uuid: str):
+        """Mirror a user's Waldur project role to the tenant's OpenStack project."""
+        if not tenant.backend_id:
+            return
+        # all_objects: a deactivated user must be found to lose their roles.
+        user = core_models.User.all_objects.filter(uuid=user_uuid).first()
+        if not user or not get_federated_user_identifier(user, self.settings):
+            return
+        keystone = get_keystone_client(self.admin_session)
+        try:
+            context = self._get_federated_access_context(keystone)
+            if not context:
+                return
+            domain_id, roles = context
+            keystone_user_id = self._resolve_federated_user(keystone, user, domain_id)
+            if not keystone_user_id:
+                return
+            current = self._get_federated_role_assignments(
+                keystone, tenant, roles, domain_id, user_id=keystone_user_id
+            )
+            self._set_federated_roles(
+                keystone,
+                tenant,
+                keystone_user_id,
+                roles,
+                get_federated_project_roles(tenant, user),
+                current.get(keystone_user_id, set()),
+                user=user,
+            )
+        except keystone_exceptions.ClientException as e:
+            raise OpenStackBackendError(e)
+
+    @log_backend_action("sync federated users access to tenant")
+    def sync_federated_tenant_access(self, tenant: models.Tenant):
+        """Make federated role assignments on the tenant's OpenStack project
+        match the Waldur project membership."""
+        if not tenant.backend_id:
+            return
+        keystone = get_keystone_client(self.admin_session)
+        try:
+            context = self._get_federated_access_context(keystone)
+            if not context:
+                return
+            domain_id, roles = context
+            current = self._get_federated_role_assignments(
+                keystone, tenant, roles, domain_id
+            )
+
+            expected = {}
+            users = {}
+            for user in permissions_utils.get_users(tenant.project):
+                role_names = get_federated_project_roles(tenant, user)
+                if not role_names:
+                    continue
+                keystone_user_id = self._resolve_federated_user(
+                    keystone, user, domain_id, assigned_user_ids=current.keys()
+                )
+                if not keystone_user_id:
+                    continue
+                # Several Waldur users can map to one Keystone user (a shared
+                # email, say): it keeps the highest roles any of them has.
+                held = expected.get(keystone_user_id, frozenset())
+                if len(role_names) > len(held):
+                    users[keystone_user_id] = user
+                expected[keystone_user_id] = held | role_names
+
+            for keystone_user_id in expected.keys() | current.keys():
+                self._set_federated_roles(
+                    keystone,
+                    tenant,
+                    keystone_user_id,
+                    roles,
+                    expected.get(keystone_user_id, frozenset()),
+                    current.get(keystone_user_id, set()),
+                    user=users.get(keystone_user_id),
+                )
+        except keystone_exceptions.ClientException as e:
+            raise OpenStackBackendError(e)
+
+    @log_backend_action("reconcile federated users access after settings change")
+    def reconcile_federated_tenant_access(
+        self, tenant: models.Tenant, previous_options: dict
+    ):
+        """Bring the tenant in line with changed federated access options.
+
+        Roles managed under previous_options that the current options no longer
+        manage are revoked: all of them when the feature is switched off or
+        moved to another domain, the old name of a renamed role otherwise.
+        The tenant is then synced with the current options.
+        """
+        if not tenant.backend_id:
+            return
+        keystone = get_keystone_client(self.admin_session)
+        try:
+            self._revoke_unmanaged_federated_roles(keystone, tenant, previous_options)
+        except keystone_exceptions.ClientException as e:
+            raise OpenStackBackendError(e)
+        self.sync_federated_tenant_access(tenant)
+
+    def _revoke_unmanaged_federated_roles(
+        self, keystone, tenant: models.Tenant, previous_options: dict
+    ):
+        previous_domain = previous_options.get("federated_user_domain")
+        if not previous_domain:
+            return
+        role_names = {
+            previous_options.get(name, self.DEFAULTS[name])
+            for name in ("federated_member_role", "federated_admin_role")
+        }
+        if self.settings.get_option("federated_user_domain") == previous_domain:
+            role_names -= {
+                self.settings.get_option("federated_member_role"),
+                self.settings.get_option("federated_admin_role"),
+            }
+        if not role_names:
+            return
+        try:
+            domain = keystone.domains.find(name=previous_domain)
+        except keystone_exceptions.NotFound:
+            return
+        roles = {}
+        for name in sorted(role_names):
+            try:
+                roles[name] = keystone.roles.find(name=name)
+            except keystone_exceptions.NotFound:
+                continue
+        if not roles:
+            return
+        assignments = self._get_federated_role_assignments(
+            keystone, tenant, roles, domain.id
+        )
+        for keystone_user_id, current_role_names in assignments.items():
+            self._set_federated_roles(
+                keystone,
+                tenant,
+                keystone_user_id,
+                roles,
+                frozenset(),
+                current_role_names,
+            )
 
     @log_backend_action()
     def delete_tenant_floating_ips(self, tenant: models.Tenant):

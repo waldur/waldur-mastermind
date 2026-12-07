@@ -293,6 +293,8 @@ class EventType(StrEnum):
     OPENSTACK_SUBNET_IMPORTED = "openstack_subnet_imported"
     OPENSTACK_SUBNET_PULLED = "openstack_subnet_pulled"
     OPENSTACK_SUBNET_UPDATED = "openstack_subnet_updated"
+    OPENSTACK_TENANT_FEDERATED_ROLE_GRANTED = "openstack_tenant_federated_role_granted"
+    OPENSTACK_TENANT_FEDERATED_ROLE_REVOKED = "openstack_tenant_federated_role_revoked"
     OPENSTACK_TENANT_QUOTA_LIMIT_UPDATED = "openstack_tenant_quota_limit_updated"
     PAYMENT_ADDED = "payment_added"
     PAYMENT_CREATED = "payment_created"
@@ -828,6 +830,9 @@ EVENT_GROUP_MAPPING = {
         EventType.ROLE_CLONED,
         EventType.ROLE_CONCEALED,
         EventType.ROLE_REVEALED,
+        # Project roles mirrored to OpenStack tenants for federated users.
+        EventType.OPENSTACK_TENANT_FEDERATED_ROLE_GRANTED,
+        EventType.OPENSTACK_TENANT_FEDERATED_ROLE_REVOKED,
     ],
     EventGroup.PROJECTS: [
         EventType.PROJECT_CREATION_SUCCEEDED,
@@ -1059,6 +1064,8 @@ EVENT_GROUP_MAPPING = {
         EventType.OPENSTACK_SUBNET_IMPORTED,
         EventType.OPENSTACK_SUBNET_PULLED,
         EventType.OPENSTACK_SUBNET_UPDATED,
+        EventType.OPENSTACK_TENANT_FEDERATED_ROLE_GRANTED,
+        EventType.OPENSTACK_TENANT_FEDERATED_ROLE_REVOKED,
         EventType.OPENSTACK_TENANT_QUOTA_LIMIT_UPDATED,
         EventType.RESOURCE_ASSIGN_FLOATING_IP_FAILED,
         EventType.RESOURCE_ASSIGN_FLOATING_IP_SCHEDULED,

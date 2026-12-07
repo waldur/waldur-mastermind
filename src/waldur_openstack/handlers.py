@@ -11,6 +11,7 @@ from waldur_core.core.models import SshPublicKey
 from waldur_core.core.resolvers import register_resolver
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
+from waldur_core.permissions import utils as permissions_utils
 from waldur_core.quotas.models import QuotaLimit
 from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import models as structure_models
@@ -89,6 +90,139 @@ def remove_ssh_key_from_tenants(sender, instance, **kwargs):
                 key.name,
                 key.fingerprint_md5,
             )
+
+
+def _get_federated_tenants(projects):
+    """Managed tenants of the projects whose offering has federated access on."""
+    tenants = (
+        models.Tenant.objects.filter(project__in=projects, is_managed=True)
+        .exclude(backend_id="")
+        .select_related("service_settings")
+    )
+    return [
+        tenant
+        for tenant in tenants
+        if tenant.service_settings.get_option("federated_user_domain")
+    ]
+
+
+def _sync_federated_user_access(user, tenants):
+    """Sync the user's access to the tenants once the transaction commits, so
+    the task sees the role change that triggered it."""
+    user_uuid = user.uuid.hex
+    serialized_tenants = [core_utils.serialize_instance(tenant) for tenant in tenants]
+    if not serialized_tenants:
+        return
+
+    def _sync():
+        for serialized_tenant in serialized_tenants:
+            core_tasks.BackendMethodTask().delay(
+                serialized_tenant, "sync_federated_user_access", user_uuid
+            )
+
+    transaction.on_commit(_sync)
+
+
+def sync_federated_tenant_access_on_role_change(sender, instance, **kwargs):
+    """Mirror a project role change to the project's OpenStack tenants, so the
+    user can use them with their federated identity (e.g. in Horizon)."""
+    if not isinstance(instance.scope, structure_models.Project):
+        return
+    _sync_federated_user_access(instance.user, _get_federated_tenants([instance.scope]))
+
+
+def reconcile_federated_tenant_access_on_settings_change(
+    sender, instance, created=False, **kwargs
+):
+    """Changed federated access options change which roles Waldur manages, so
+    the tenants are reconciled at once: switching the feature on grants roles
+    without waiting for the periodic run, and switching it off, renaming a
+    role or changing the domain revokes what the previous options granted."""
+    if created or not instance.tracker.has_changed("options"):
+        return
+    previous = {
+        name: value
+        for name, value in (instance.tracker.previous("options") or {}).items()
+        if name in utils.FEDERATED_OPTION_NAMES
+    }
+    current = {
+        name: value
+        for name, value in (instance.options or {}).items()
+        if name in utils.FEDERATED_OPTION_NAMES
+    }
+    if previous == current:
+        return
+    if not previous.get("federated_user_domain") and not current.get(
+        "federated_user_domain"
+    ):
+        return
+    serialized_tenants = [
+        core_utils.serialize_instance(tenant)
+        for tenant in models.Tenant.objects.filter(
+            service_settings=instance, is_managed=True
+        ).exclude(backend_id="")
+    ]
+
+    def _reconcile():
+        for serialized_tenant in serialized_tenants:
+            core_tasks.BackendMethodTask().delay(
+                serialized_tenant, "reconcile_federated_tenant_access", previous
+            )
+
+    transaction.on_commit(_reconcile)
+
+
+def sync_federated_tenant_access_on_user_activation(
+    sender, instance, created=False, **kwargs
+):
+    """A deactivated user loses access to their tenants straight away, rather
+    than on the next periodic run, and a reactivated one gets it back."""
+    if created:
+        return
+    # previous() rather than has_changed(), as in matrix_chat: it is None for a
+    # user created inside another receiver's post_save.
+    previous = instance.tracker.previous("is_active")
+    if previous is None or previous == instance.is_active:
+        return
+    project_ids = permissions_utils.get_scope_ids(
+        instance, ContentType.objects.get_for_model(structure_models.Project)
+    )
+    _sync_federated_user_access(instance, _get_federated_tenants(project_ids))
+
+
+def sync_federated_tenant_access_on_identity_sync(sender, user, **kwargs):
+    """A login can change the user field that maps the user to Keystone (e.g.
+    preferred_username, saved to the user's details from the identity
+    provider), so their tenants are synced then rather than on the next
+    periodic run. The default username field never changes and is skipped."""
+    project_ids = permissions_utils.get_scope_ids(
+        user, ContentType.objects.get_for_model(structure_models.Project)
+    )
+    tenants = [
+        tenant
+        for tenant in _get_federated_tenants(project_ids)
+        if tenant.service_settings.get_option("federated_user_field") != "username"
+    ]
+    _sync_federated_user_access(user, tenants)
+
+
+def sync_federated_tenant_access_on_project_change(
+    sender, instance: models.Tenant, created=False, update_fields=None, **kwargs
+):
+    """A tenant moved to another project changes who should have access to it:
+    members of the old project lose it, members of the new one get it."""
+    if created or not update_fields or "project" not in update_fields:
+        return
+    if not instance.backend_id or not instance.is_managed:
+        return
+    if not instance.service_settings.get_option("federated_user_domain"):
+        return
+    serialized_tenant = core_utils.serialize_instance(instance)
+    transaction.on_commit(
+        lambda: core_tasks.BackendMethodTask().delay(
+            serialized_tenant, "sync_federated_tenant_access"
+        )
+    )
 
 
 def remove_ssh_key_from_all_tenants_on_it_deletion(
