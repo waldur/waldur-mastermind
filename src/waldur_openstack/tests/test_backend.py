@@ -7,6 +7,7 @@ from cinderclient.v2.volumes import Volume
 from ddt import data, ddt
 from django.test import TestCase
 from django.utils import timezone
+from keystoneauth1.exceptions.connection import ConnectFailure
 from neutronclient.common import exceptions as neutron_exceptions
 from novaclient import exceptions as nova_exceptions
 from novaclient.v2.flavors import Flavor
@@ -14,6 +15,8 @@ from novaclient.v2.servers import Server
 
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import CoreStates
+from waldur_core.logging import models as logging_models
+from waldur_core.logging.enums import EventType
 from waldur_openstack import models
 from waldur_openstack.backend import OpenStackBackend
 from waldur_openstack.exceptions import (
@@ -2928,6 +2931,286 @@ class PushInstancePortsTest(BaseBackendTest):
         diagnosis = "\n".join(logs.output)
         self.assertIn("Could not reclaim", diagnosis)
         self.assertIn("compute:nova", diagnosis)
+
+
+class AttachFloatingIpReplacingExistingTest(BaseBackendTest):
+    """Neutron allows one floating IP per fixed IP. Moving a floating IP onto
+    a fixed IP that already holds one detaches the holder first, and puts it
+    back if the association then fails."""
+
+    MOVED_ADDRESS = "203.0.113.10"
+    REPLACED_ADDRESS = "203.0.113.20"
+    FIXED_ADDRESS = "10.0.0.5"
+
+    def setUp(self):
+        super().setUp()
+        self.port = PortFactory(
+            tenant=self.tenant,
+            network=self.fixture.network,
+            subnet=self.fixture.subnet,
+            backend_id="target-port-backend-id",
+            fixed_ips=[
+                {
+                    "ip_address": self.FIXED_ADDRESS,
+                    "subnet_id": self.fixture.subnet.backend_id,
+                }
+            ],
+        )
+        self.floating_ip = FloatingIPFactory(
+            tenant=self.tenant,
+            service_settings=self.openstack_settings,
+            project=self.tenant.project,
+            address=self.MOVED_ADDRESS,
+            backend_id="moved-fip-backend-id",
+            backend_network_id="external-network-id",
+            runtime_state="DOWN",
+            port=None,
+        )
+        self.replaced = FloatingIPFactory(
+            tenant=self.tenant,
+            service_settings=self.openstack_settings,
+            project=self.tenant.project,
+            address=self.REPLACED_ADDRESS,
+            backend_id="replaced-fip-backend-id",
+            state=CoreStates.OK,
+            backend_network_id="external-network-id",
+            runtime_state="ACTIVE",
+            port=self.port,
+        )
+        self.mocked_neutron.list_floatingips.return_value = {
+            "floatingips": [
+                self._backend_fip(self.replaced, self.port.backend_id, "ACTIVE")
+            ]
+        }
+
+    def _backend_fip(self, floating_ip, port_id, status):
+        return {
+            "id": floating_ip.backend_id,
+            "description": "",
+            "floating_ip_address": floating_ip.address,
+            "floating_network_id": "external-network-id",
+            "fixed_ip_address": self.FIXED_ADDRESS if port_id else None,
+            "port_id": port_id,
+            "status": status,
+        }
+
+    def _neutron_update(self, fail_on=None):
+        """Answer update_floatingip as Neutron would, failing the association
+        of `fail_on` (a backend id) once."""
+        failed = []
+
+        def update(backend_id, body):
+            port_id = body["floatingip"]["port_id"]
+            if backend_id == fail_on and port_id and not failed:
+                failed.append(backend_id)
+                raise neutron_exceptions.Conflict(
+                    "Cannot associate floating IP with port using fixed IP, "
+                    "as that fixed IP already has a floating IP"
+                )
+            floating_ip = models.FloatingIP.objects.get(backend_id=backend_id)
+            return {
+                "floatingip": self._backend_fip(
+                    floating_ip, port_id, "ACTIVE" if port_id else "DOWN"
+                )
+            }
+
+        self.mocked_neutron.update_floatingip.side_effect = update
+
+    def _attach(self, **kwargs):
+        self.backend.attach_floating_ip_to_port(
+            self.floating_ip, core_utils.serialize_instance(self.port), **kwargs
+        )
+
+    def _events(self, event_type):
+        return list(
+            logging_models.Event.objects.filter(event_type=event_type).order_by("id")
+        )
+
+    def test_plain_attach_sends_only_the_port(self):
+        self.replaced.delete()
+        self._neutron_update()
+
+        self._attach()
+
+        self.mocked_neutron.list_floatingips.assert_not_called()
+        self.mocked_neutron.update_floatingip.assert_called_once_with(
+            "moved-fip-backend-id",
+            {"floatingip": {"port_id": "target-port-backend-id"}},
+        )
+        self.floating_ip.refresh_from_db()
+        self.assertEqual(self.floating_ip.port, self.port)
+
+    def test_fixed_ip_address_is_sent_to_neutron(self):
+        self.replaced.delete()
+        self._neutron_update()
+
+        self._attach(fixed_ip_address=self.FIXED_ADDRESS)
+
+        self.mocked_neutron.update_floatingip.assert_called_once_with(
+            "moved-fip-backend-id",
+            {
+                "floatingip": {
+                    "port_id": "target-port-backend-id",
+                    "fixed_ip_address": self.FIXED_ADDRESS,
+                }
+            },
+        )
+
+    def test_replace_existing_detaches_the_holder_then_associates(self):
+        self._neutron_update()
+
+        self._attach(replace_existing=True)
+
+        self.mocked_neutron.list_floatingips.assert_called_once_with(
+            port_id="target-port-backend-id", fixed_ip_address=self.FIXED_ADDRESS
+        )
+        self.assertEqual(
+            self.mocked_neutron.update_floatingip.call_args_list,
+            [
+                mock.call("replaced-fip-backend-id", {"floatingip": {"port_id": None}}),
+                mock.call(
+                    "moved-fip-backend-id",
+                    {"floatingip": {"port_id": "target-port-backend-id"}},
+                ),
+            ],
+        )
+        self.floating_ip.refresh_from_db()
+        self.replaced.refresh_from_db()
+        self.assertEqual(self.floating_ip.port, self.port)
+        self.assertEqual(self.floating_ip.runtime_state, "ACTIVE")
+        self.assertIsNone(self.replaced.port)
+        self.assertEqual(self.replaced.runtime_state, "DOWN")
+        self.assertEqual(self.replaced.state, CoreStates.OK)
+        self.assertEqual(self.replaced.tenant, self.tenant)
+        self.mocked_neutron.delete_floatingip.assert_not_called()
+
+        detached = self._events(EventType.OPENSTACK_FLOATING_IP_DETACHED)
+        attached = self._events(EventType.OPENSTACK_FLOATING_IP_ATTACHED)
+        self.assertEqual(len(detached), 1)
+        self.assertIn(self.REPLACED_ADDRESS, detached[0].message)
+        self.assertEqual(len(attached), 1)
+        self.assertIn(self.MOVED_ADDRESS, attached[0].message)
+
+    def test_replace_existing_uses_the_given_fixed_ip(self):
+        self._neutron_update()
+
+        self._attach(fixed_ip_address=self.FIXED_ADDRESS, replace_existing=True)
+
+        self.mocked_neutron.list_floatingips.assert_called_once_with(
+            port_id="target-port-backend-id", fixed_ip_address=self.FIXED_ADDRESS
+        )
+
+    def test_the_moved_floating_ip_itself_is_not_detached(self):
+        self.mocked_neutron.list_floatingips.return_value = {
+            "floatingips": [
+                self._backend_fip(self.floating_ip, self.port.backend_id, "ACTIVE")
+            ]
+        }
+        self._neutron_update()
+
+        self._attach(replace_existing=True)
+
+        self.mocked_neutron.update_floatingip.assert_called_once()
+        self.replaced.refresh_from_db()
+        self.assertEqual(self.replaced.port, self.port)
+
+    def test_failed_association_reattaches_the_replaced_floating_ip(self):
+        self._neutron_update(fail_on="moved-fip-backend-id")
+
+        with self.assertRaises(OpenStackBackendError) as error:
+            self._attach(replace_existing=True)
+
+        self.assertIn("already has a floating IP", str(error.exception))
+        self.assertEqual(
+            self.mocked_neutron.update_floatingip.call_args_list[-1],
+            mock.call(
+                "replaced-fip-backend-id",
+                {
+                    "floatingip": {
+                        "port_id": "target-port-backend-id",
+                        "fixed_ip_address": self.FIXED_ADDRESS,
+                    }
+                },
+            ),
+        )
+        self.replaced.refresh_from_db()
+        self.floating_ip.refresh_from_db()
+        self.assertEqual(self.replaced.port, self.port)
+        self.assertEqual(self.replaced.runtime_state, "ACTIVE")
+        self.assertIsNone(self.floating_ip.port)
+        self.mocked_neutron.delete_floatingip.assert_not_called()
+
+    def test_failed_reattach_is_logged_and_the_association_error_raised(self):
+        def update(backend_id, body):
+            if body["floatingip"]["port_id"]:
+                raise neutron_exceptions.Conflict("association refused")
+            return {"floatingip": self._backend_fip(self.replaced, None, "DOWN")}
+
+        self.mocked_neutron.update_floatingip.side_effect = update
+
+        with mock.patch("waldur_openstack.backend.logger") as logger:
+            with self.assertRaises(OpenStackBackendError) as error:
+                self._attach(replace_existing=True)
+
+        self.assertIn("association refused", str(error.exception))
+        logger.error.assert_called_once()
+        self.replaced.refresh_from_db()
+        self.assertIsNone(self.replaced.port)
+
+    def test_failed_detach_leaves_the_moved_floating_ip_unassociated(self):
+        self.mocked_neutron.update_floatingip.side_effect = (
+            neutron_exceptions.NeutronClientException("detach refused")
+        )
+
+        with self.assertRaises(OpenStackBackendError):
+            self._attach(replace_existing=True)
+
+        self.mocked_neutron.update_floatingip.assert_called_once_with(
+            "replaced-fip-backend-id", {"floatingip": {"port_id": None}}
+        )
+        self.replaced.refresh_from_db()
+        self.assertEqual(self.replaced.port, self.port)
+
+    def test_replace_refuses_a_holder_busy_with_another_operation(self):
+        models.FloatingIP.objects.filter(pk=self.replaced.pk).update(
+            state=CoreStates.UPDATING
+        )
+        self._neutron_update()
+
+        with self.assertRaises(OpenStackBackendError) as error:
+            self._attach(replace_existing=True)
+
+        self.assertIn(self.REPLACED_ADDRESS, str(error.exception))
+        self.mocked_neutron.update_floatingip.assert_not_called()
+
+    def test_replace_refuses_a_holder_recorded_on_another_port(self):
+        models.FloatingIP.objects.filter(pk=self.replaced.pk).update(port=None)
+        self._neutron_update()
+
+        with self.assertRaises(OpenStackBackendError):
+            self._attach(replace_existing=True)
+
+        self.mocked_neutron.update_floatingip.assert_not_called()
+
+    def test_connection_failure_on_association_reattaches_the_replaced(self):
+        def update(backend_id, body):
+            port_id = body["floatingip"]["port_id"]
+            if backend_id == "moved-fip-backend-id":
+                raise ConnectFailure("connection reset")
+            return {
+                "floatingip": self._backend_fip(
+                    self.replaced, port_id, "ACTIVE" if port_id else "DOWN"
+                )
+            }
+
+        self.mocked_neutron.update_floatingip.side_effect = update
+
+        with self.assertRaises(ConnectFailure):
+            self._attach(replace_existing=True)
+
+        self.replaced.refresh_from_db()
+        self.assertEqual(self.replaced.port, self.port)
+        self.assertEqual(self.replaced.runtime_state, "ACTIVE")
 
 
 class DetachFloatingIpFromPortTest(BaseBackendTest):

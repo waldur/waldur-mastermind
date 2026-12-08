@@ -506,6 +506,8 @@ class FloatingIPAttachExecutor(core_executors.ActionExecutor):
             "attach_floating_ip_to_port",
             state_transition="begin_updating",
             serialized_port=kwargs.get("port"),
+            fixed_ip_address=kwargs.get("fixed_ip_address"),
+            replace_existing=kwargs.get("replace_existing", False),
         )
 
 
