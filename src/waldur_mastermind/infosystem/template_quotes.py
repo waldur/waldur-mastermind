@@ -17,6 +17,7 @@ the estimate of an infosystem prices an addition.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import math
 from decimal import Decimal
@@ -33,7 +34,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes
 from waldur_mastermind.marketplace.orderability import ORDERABLE_OFFERING_STATES
 
-from . import enums, estimate, models
+from . import enums, estimate, models, template_library
 
 # Size tiers scale the sizing of every function of a template.
 TIERS = {"small": Decimal("0.5"), "medium": Decimal(1), "large": Decimal(2)}
@@ -76,6 +77,30 @@ def _components(template) -> list[models.TemplateComponent]:
     if isinstance(template, Draft):
         return list(template.components)
     return list(template.components.select_related("category"))
+
+
+def on_platform(components, platform) -> list[models.TemplateComponent]:
+    """The functions as ``platform`` (a category) runs them: each function
+    in the category of any platform moves to this one, on any of its
+    offerings; the others keep their own. Without a platform, as they are."""
+    if platform is None:
+        return components
+    platform_categories = {
+        entry["category"].pk for entry in template_library.platforms()
+    }
+    moved = []
+    for component in components:
+        if (
+            component.category_id in platform_categories
+            and component.category_id != platform.pk
+        ):
+            # An unsaved copy: the template keeps its own category, and the
+            # copy keeps the uuid choices and exclusions name it by.
+            component = copy.copy(component)
+            component.category = platform
+            component.offering_type = ""
+        moved.append(component)
+    return moved
 
 
 def _dependencies(template) -> list:
@@ -324,13 +349,15 @@ def quote(
     choices=None,
     scale=None,
     one_of_each=None,
+    platform=None,
 ) -> dict:
     """Every function of ``template`` with the offerings that can provide
     it, priced, and the one chosen: the offering named in ``choices`` (by
     template component uuid) if it fits, else the cheapest. By the plans' own
     estimates, for a ``customer`` only the plans it may order; without one,
     at the list prices of what every organization may order. ``scale`` and
-    ``one_of_each`` replace the environment kind's own sizing and count."""
+    ``one_of_each`` replace the environment kind's own sizing and count;
+    ``platform``, a category, is where the compute functions run."""
     if tier not in TIERS:
         raise TemplateError(_("Unknown size."))
     if profile not in PROFILES:
@@ -340,7 +367,7 @@ def quote(
     rows = []
     total = Decimal(0)
     complete = True
-    for component in _components(template):
+    for component in on_platform(_components(template), platform):
         sizing, count = scaled(component, tier, profile, scale, one_of_each)
         candidates = [
             candidate(offering, component, sizing, pricer)
@@ -493,6 +520,7 @@ def apply(
     name="",
     scale=None,
     one_of_each=None,
+    platform=None,
 ) -> models.InfosystemEnvironment:
     """A new environment of ``infosystem`` made of the template's functions
     as planned components, on the offerings chosen (or the cheapest), with
@@ -506,6 +534,7 @@ def apply(
         choices,
         scale=scale,
         one_of_each=one_of_each,
+        platform=platform,
     )
     environment = models.InfosystemEnvironment.objects.create(
         infosystem=infosystem,
@@ -726,6 +755,7 @@ def cost_plan(
     choices=None,
     excluded=None,
     environments: list[PlanEnvironment] | None = None,
+    platform=None,
 ) -> dict:
     """The template priced through its environments, as the calculator shows
     it: what each costs a month. Each function keeps the offering of the
@@ -751,6 +781,7 @@ def cost_plan(
             choices,
             scale=e.scale,
             one_of_each=e.one_of_each,
+            platform=platform,
         )
         for e in environments
     }
@@ -803,6 +834,7 @@ def cost_plan(
     return {
         "template": template,
         "tier": tier,
+        "platform": platform,
         "environments": environments,
         "rows": rows,
         "totals": {key: quantize_price(total) for key, total in totals.items()},

@@ -32,7 +32,9 @@ from . import (
     log,
     models,
     serializers,
+    service_pricing,
     suggestions,
+    template_library,
     template_quotes,
 )
 from . import cost_plan_pdf as cost_plan_document
@@ -656,6 +658,9 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         "cost_plan_pdf": enums.COST_ESTIMATION,
         "draft_quote": enums.COST_ESTIMATION,
         "draft_cost_plan_pdf": enums.COST_ESTIMATION,
+        "platforms": enums.COST_ESTIMATION,
+        "service_offerings": enums.COST_ESTIMATION,
+        "service_quote": enums.COST_ESTIMATION,
     }
     create_permissions = update_permissions = partial_update_permissions = [
         structure_permissions.is_staff
@@ -706,6 +711,27 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
             )
         ],
         "draft_apply": [serializers.CREATES_INFOSYSTEM],
+        "platforms": [
+            access.custom(
+                "Any signed-in user: the runtime platforms the calculator "
+                "prices on, by category."
+            )
+        ],
+        "service_offerings": [
+            access.custom(
+                "As for quote: whoever may create infosystems in the "
+                "organization named, and staff and support, its service "
+                "offerings; any signed-in user without an organization, those "
+                "every organization may order."
+            )
+        ],
+        "service_quote": [
+            access.custom(
+                "As for quote: whoever may create infosystems in the "
+                "organization named, and staff and support; any signed-in "
+                "user without an organization."
+            )
+        ],
     }
 
     @extend_schema(
@@ -732,12 +758,90 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
                 data.get("choices"),
                 scale=data.get("scale"),
                 one_of_each=data.get("one_of_each"),
+                platform=data.get("platform"),
             )
         except template_quotes.TemplateError as e:
             raise exceptions.ValidationError(str(e))
         return Response(serializers.serialize_quote(result))
 
     quote_permissions = []
+
+    @extend_schema(responses={200: serializers.PlatformSerializer(many=True)})
+    @action(detail=False, methods=["get"])
+    def platforms(self, request):
+        """The runtime platforms a template's compute functions can be
+        priced on: Kubernetes, virtual machines, each with the category of
+        this portal it is priced in."""
+        return Response(
+            serializers.PlatformSerializer(template_library.platforms(), many=True).data
+        )
+
+    platforms_permissions = []
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="customer",
+                type=uuid.UUID,
+                location=OpenApiParameter.QUERY,
+                description=_(
+                    "Its service offerings and plans; those every "
+                    "organization may order if empty."
+                ),
+                extensions={"x-waldur-operation-id": "customers_list"},
+            ),
+            OpenApiParameter(
+                name="project",
+                type=uuid.UUID,
+                location=OpenApiParameter.QUERY,
+                description=_("The project the plans are offered in."),
+                extensions={"x-waldur-operation-id": "projects_list"},
+            ),
+        ],
+        responses={200: serializers.ServiceOfferingSerializer(many=True)},
+    )
+    @action(detail=False, methods=["get"])
+    def service_offerings(self, request):
+        """The offerings of service categories, support, consulting, key
+        management and data exchange, with the plans the organization may
+        order and how each of their components is billed."""
+        serializer = serializers.ServiceQuoteRequestSerializer(
+            data=request.query_params
+        )
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        _check_may_price(request, data["customer"])
+        return Response(
+            serializers.ServiceOfferingSerializer(
+                service_pricing.offerings(data["customer"]),
+                many=True,
+                context={"customer": data["customer"], "project": data["project"]},
+            ).data
+        )
+
+    service_offerings_permissions = []
+
+    @extend_schema(
+        request=serializers.ServiceQuoteRequestSerializer,
+        responses={200: serializers.ServiceQuoteSerializer},
+    )
+    @action(detail=False, methods=["post"])
+    def service_quote(self, request):
+        """Price services ordered with an infosystem: each a month and once,
+        at the quantities given, and their totals. Nothing is saved."""
+        serializer = serializers.ServiceQuoteRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        _check_may_price(request, data["customer"])
+        try:
+            result = service_pricing.quote(
+                data["customer"], data["project"], data.get("services") or []
+            )
+        except service_pricing.ServiceError as e:
+            raise exceptions.ValidationError(str(e))
+        return Response(serializers.ServiceQuoteSerializer(result).data)
+
+    service_quote_permissions = []
 
     @extend_schema(
         request=serializers.CapacityQuoteRequestSerializer,
@@ -792,6 +896,7 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
                 data.get("choices"),
                 scale=data.get("scale"),
                 one_of_each=data.get("one_of_each"),
+                platform=data.get("platform"),
             )
         except template_quotes.TemplateError as e:
             raise exceptions.ValidationError(str(e))
@@ -822,10 +927,16 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
                 data.get("choices"),
                 excluded=data.get("excluded"),
                 environments=serializer.plan_environments(data),
+                platform=data.get("platform"),
             )
-        except template_quotes.TemplateError as e:
+            services = service_pricing.quote(
+                data["customer"], data["project"], data.get("services") or []
+            )
+        except (template_quotes.TemplateError, service_pricing.ServiceError) as e:
             raise exceptions.ValidationError(str(e))
-        content = cost_plan_document.create_cost_plan_pdf(plan, data["customer"])
+        content = cost_plan_document.create_cost_plan_pdf(
+            plan, data["customer"], services
+        )
         response = HttpResponse(content, content_type="application/pdf")
         response["Content-Disposition"] = 'attachment; filename="cost-plan.pdf"'
         return response
@@ -877,10 +988,16 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
                 data.get("choices"),
                 excluded=data.get("excluded"),
                 environments=serializer.plan_environments(data),
+                platform=data.get("platform"),
             )
-        except template_quotes.TemplateError as e:
+            services = service_pricing.quote(
+                data["customer"], data["project"], data.get("services") or []
+            )
+        except (template_quotes.TemplateError, service_pricing.ServiceError) as e:
             raise exceptions.ValidationError(str(e))
-        content = cost_plan_document.create_cost_plan_pdf(plan, data["customer"])
+        content = cost_plan_document.create_cost_plan_pdf(
+            plan, data["customer"], services
+        )
         response = HttpResponse(content, content_type="application/pdf")
         response["Content-Disposition"] = (
             f'attachment; filename="cost-plan-{template.uuid.hex}.pdf"'
@@ -925,6 +1042,7 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
                     name=data.get("environment_name", ""),
                     scale=data.get("scale"),
                     one_of_each=data.get("one_of_each"),
+                    platform=data.get("platform"),
                 )
             except template_quotes.TemplateError as e:
                 raise exceptions.ValidationError(str(e))

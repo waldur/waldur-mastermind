@@ -88,5 +88,39 @@
   ..data.totals.map(total => strong(total)),
 )
 
+#if data.services.len() > 0 {
+  v(8mm)
+  text(size: 12pt, weight: "bold", labels.services)
+  v(2mm)
+  table(
+    columns: (1fr, auto, auto),
+    align: (left, right, right),
+    inset: (x: 6pt, y: 5pt),
+    stroke: (_, y) => if y == 0 { (bottom: 0.8pt + black) } else { (bottom: hairline) },
+    table.header(
+      text(weight: "semibold", labels.service),
+      text(weight: "semibold", labels.per_month),
+      text(weight: "semibold", labels.once),
+    ),
+    ..for item in data.services {
+      (
+        {
+          strong(item.name)
+          linebreak()
+          text(size: 8pt, fill: muted, item.plan)
+          if item.details != "" {
+            text(size: 8pt, fill: muted, " · " + item.details)
+          }
+        },
+        item.monthly,
+        item.one_time,
+      )
+    },
+    strong(labels.total),
+    strong(data.service_totals.monthly),
+    strong(data.service_totals.one_time),
+  )
+}
+
 #v(6mm)
 #text(size: 8pt, fill: muted, labels.note)

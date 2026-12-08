@@ -50,7 +50,25 @@ def _cell(cell, currency) -> str:
     return _money(cell["monthly"], currency)
 
 
-def get_cost_plan_pdf_data(plan: dict, customer) -> dict:
+def _services(services, currency) -> list[dict]:
+    return [
+        {
+            "name": item["offering"].name,
+            "plan": item["plan"].name,
+            "details": " · ".join(
+                f"{line['name']} {line['quantity_ordered'].normalize():f} "
+                f"{line['measured_unit']}".strip()
+                for line in item["lines"]
+                if line["quantity"]
+            ),
+            "monthly": _money(item["monthly"], currency),
+            "one_time": _money(item["one_time"], currency),
+        }
+        for item in (services or {}).get("services", [])
+    ]
+
+
+def get_cost_plan_pdf_data(plan: dict, customer, services=None) -> dict:
     currency = config.CURRENCY_NAME
     template = plan["template"]
     kinds = {kind: str(name) for kind, name in enums.EnvironmentKinds.CHOICES}
@@ -86,6 +104,16 @@ def get_cost_plan_pdf_data(plan: dict, customer) -> dict:
                 else template.name or str(_("Custom")),
             },
             {"label": str(_("Size")), "value": str(plan["tier"]).capitalize()},
+            *(
+                [
+                    {
+                        "label": str(_("Platform")),
+                        "value": plan["platform"].title,
+                    }
+                ]
+                if plan.get("platform") is not None
+                else []
+            ),
             {
                 "label": str(_("Prices as of")),
                 "value": datetime.date.today().isoformat(),
@@ -100,11 +128,33 @@ def get_cost_plan_pdf_data(plan: dict, customer) -> dict:
                 "label": str(_("Production per year")),
                 "value": _money(plan["production_yearly"], currency),
             },
+            *(
+                [
+                    {
+                        "label": str(_("Services per month")),
+                        "value": _money(services["monthly"], currency),
+                    },
+                    {
+                        "label": str(_("Services once")),
+                        "value": _money(services["one_time"], currency),
+                    },
+                ]
+                if services and services.get("services")
+                else []
+            ),
         ],
         "phases": [label[phase] for phase in phases],
         "rows": rows,
         "totals": [_money(plan["totals"][phase], currency) for phase in phases],
+        "services": _services(services, currency),
+        "service_totals": {
+            "monthly": _money((services or {}).get("monthly"), currency),
+            "one_time": _money((services or {}).get("one_time"), currency),
+        },
         "labels": {
+            "services": str(_("Services")),
+            "service": str(_("Service")),
+            "once": str(_("once")),
             "function": str(_("Function")),
             "offering": str(_("Offering")),
             "per_month": str(_("per month")),
@@ -121,7 +171,7 @@ def get_cost_plan_pdf_data(plan: dict, customer) -> dict:
     }
 
 
-def create_cost_plan_pdf(plan: dict, customer) -> bytes:
+def create_cost_plan_pdf(plan: dict, customer, services=None) -> bytes:
     return pdf.render_pdf(
-        PDF_DIR / "cost_plan.typ", get_cost_plan_pdf_data(plan, customer)
+        PDF_DIR / "cost_plan.typ", get_cost_plan_pdf_data(plan, customer, services)
     )

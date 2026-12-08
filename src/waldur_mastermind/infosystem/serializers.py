@@ -17,7 +17,16 @@ from waldur_mastermind.marketplace.enums import OfferingStates
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import availability as availability_module
-from . import bindings, dependencies, enums, filters, models, template_quotes
+from . import (
+    bindings,
+    dependencies,
+    enums,
+    filters,
+    models,
+    service_pricing,
+    template_library,
+    template_quotes,
+)
 from . import permissions as environment_permissions
 
 # Who InfosystemSerializer.validate lets create an infosystem: the permission
@@ -2378,6 +2387,23 @@ class TemplateQuoteRequestSerializer(serializers.Serializer):
     )
     scale = environment_scale_field()
     one_of_each = environment_one_of_each_field()
+    platform = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=catalog_models.Category.objects.all(),
+        required=False,
+        allow_null=True,
+        help_text=_(
+            "The category of the runtime platform the compute functions run "
+            "on, one of the platforms listed; as the template names if empty."
+        ),
+    )
+
+    def validate_platform(self, value):
+        if value is not None and value.pk not in {
+            entry["category"].pk for entry in template_library.platforms()
+        }:
+            raise serializers.ValidationError(_("Not a runtime platform."))
+        return value
 
     def validate(self, attrs):
         customer = attrs.get("customer")
@@ -2427,6 +2453,7 @@ class CapacityQuoteRequestSerializer(TemplateQuoteRequestSerializer):
     choices = None
     scale = None
     one_of_each = None
+    platform = None
     customer = serializers.SlugRelatedField(
         slug_field="uuid", queryset=structure_models.Customer.objects.all()
     )
@@ -2563,6 +2590,95 @@ class QuoteComponentSerializer(serializers.Serializer):
     cheapest_monthly = serializers.DecimalField(
         max_digits=22, decimal_places=2, allow_null=True
     )
+
+
+class PlatformSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    name = serializers.CharField()
+    description = serializers.CharField()
+    category_uuid = serializers.CharField(source="category.uuid.hex")
+    category_title = serializers.CharField(source="category.title")
+
+
+class ServiceComponentSerializer(serializers.Serializer):
+    type = serializers.CharField()
+    name = serializers.CharField()
+    measured_unit = serializers.CharField(allow_blank=True)
+    billing_type = serializers.CharField()
+    limit_period = serializers.CharField()
+    price = serializers.DecimalField(max_digits=22, decimal_places=10)
+    amount = serializers.DecimalField(max_digits=22, decimal_places=2)
+    quantity = serializers.BooleanField(
+        help_text=_("Whether the caller says how much of it.")
+    )
+    charge = serializers.ChoiceField(
+        choices=[service_pricing.MONTHLY, service_pricing.ONE_TIME],
+        help_text=_("Whether its price is billed every month or once."),
+    )
+    problem = serializers.CharField(required=False)
+
+
+class ServicePlanSerializer(serializers.Serializer):
+    uuid = serializers.CharField(source="uuid.hex")
+    name = serializers.CharField()
+    unit = serializers.CharField()
+    components = serializers.SerializerMethodField()
+
+    @extend_schema_field(ServiceComponentSerializer(many=True))
+    def get_components(self, plan):
+        return ServiceComponentSerializer(
+            service_pricing.components(plan), many=True
+        ).data
+
+
+class ServiceOfferingSerializer(serializers.Serializer):
+    uuid = serializers.CharField(source="uuid.hex")
+    name = serializers.CharField()
+    description = serializers.CharField()
+    category_uuid = serializers.CharField(source="category.uuid.hex")
+    category_title = serializers.CharField(source="category.title")
+    provider_name = serializers.CharField(source="customer.name")
+    plans = serializers.SerializerMethodField()
+
+    @extend_schema_field(ServicePlanSerializer(many=True))
+    def get_plans(self, offering):
+        """The plans the organization in the context may order."""
+        return ServicePlanSerializer(
+            service_pricing.plans(
+                offering, self.context.get("customer"), self.context.get("project")
+            ),
+            many=True,
+        ).data
+
+
+class ServiceLineSerializer(serializers.Serializer):
+    type = serializers.CharField()
+    name = serializers.CharField()
+    measured_unit = serializers.CharField(allow_blank=True)
+    billing_type = serializers.CharField()
+    charge = serializers.CharField()
+    quantity = serializers.DecimalField(
+        source="quantity_ordered", max_digits=12, decimal_places=2
+    )
+    cost = serializers.DecimalField(max_digits=22, decimal_places=2)
+
+
+class ServiceQuoteItemSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    offering_uuid = serializers.CharField(source="offering.uuid.hex")
+    offering_name = serializers.CharField(source="offering.name")
+    category_title = serializers.CharField(source="offering.category.title")
+    plan_uuid = serializers.CharField(source="plan.uuid.hex")
+    plan_name = serializers.CharField(source="plan.name")
+    monthly = serializers.DecimalField(max_digits=22, decimal_places=2)
+    one_time = serializers.DecimalField(max_digits=22, decimal_places=2)
+    lines = ServiceLineSerializer(many=True)
+
+
+class ServiceQuoteSerializer(serializers.Serializer):
+    services = ServiceQuoteItemSerializer(many=True)
+    monthly = serializers.DecimalField(max_digits=22, decimal_places=2)
+    one_time = serializers.DecimalField(max_digits=22, decimal_places=2)
 
 
 class QuoteSerializer(serializers.Serializer):
@@ -2737,6 +2853,47 @@ class CloneEnvironmentRequestSerializer(serializers.Serializer):
     )
 
 
+class ServiceItemSerializer(serializers.Serializer):
+    key = serializers.RegexField(
+        r"^[a-z0-9-]{1,40}$",
+        help_text=_("The caller's id for the service."),
+    )
+    offering = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=catalog_models.Offering.objects.all()
+    )
+    plan = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=catalog_models.Plan.objects.all()
+    )
+    quantities = serializers.DictField(
+        child=serializers.DecimalField(
+            max_digits=12, decimal_places=2, min_value=Decimal(0)
+        ),
+        required=False,
+        help_text=_(
+            "How much of each limit and usage component, by type: a limit as "
+            "ordered, a usage as expected in a month."
+        ),
+    )
+
+
+def services_field():
+    return ServiceItemSerializer(
+        many=True,
+        required=False,
+        help_text=_("Services ordered with the infosystem, priced beside it."),
+    )
+
+
+class ServiceQuoteRequestSerializer(TemplateQuoteRequestSerializer):
+    tier = None
+    kind = None
+    choices = None
+    scale = None
+    one_of_each = None
+    platform = None
+    services = services_field()
+
+
 class CostPlanEnvironmentSerializer(serializers.Serializer):
     key = serializers.RegexField(
         r"^[a-z0-9-]{1,40}$",
@@ -2755,6 +2912,7 @@ class CostPlanRequestSerializer(TemplateQuoteRequestSerializer):
     kind = None
     scale = None
     one_of_each = None
+    services = services_field()
     environments = CostPlanEnvironmentSerializer(
         many=True,
         required=False,

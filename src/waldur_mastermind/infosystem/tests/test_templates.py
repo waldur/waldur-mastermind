@@ -14,10 +14,15 @@ from waldur_mastermind.infosystem import (
     cost_plan_pdf,
     enums,
     models,
+    service_pricing,
     template_library,
     template_quotes,
 )
-from waldur_mastermind.marketplace.enums import BillingTypes, OfferingStates
+from waldur_mastermind.marketplace.enums import (
+    BillingTypes,
+    LimitPeriods,
+    OfferingStates,
+)
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
 from . import factories
@@ -985,3 +990,206 @@ class ListPriceQuoteTest(QuoteFixture):
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("customer", response.data)
+
+
+class PlatformTest(QuoteFixture):
+    """A template's compute functions priced on another runtime platform."""
+
+    def setUp(self):
+        super().setUp()
+        # "Compute", the fixture's category, is a virtual machine platform.
+        self.kubernetes = marketplace_factories.CategoryFactory(title="Kubernetes")
+        for type_, name in (("vcpu", "vCPU"), ("ram", "RAM")):
+            marketplace_factories.CategoryComponentFactory(
+                category=self.kubernetes, type=type_, name=name
+            )
+        offering = marketplace_factories.OfferingFactory(
+            name="Clusters",
+            category=self.kubernetes,
+            billable=True,
+            shared=True,
+            state=OfferingStates.ACTIVE,
+        )
+        plan = marketplace_factories.PlanFactory(offering=offering, unit="month")
+        for type_, price in (("vcpu", "1"), ("ram", "1")):
+            component = marketplace_factories.OfferingComponentFactory(
+                offering=offering, type=type_, billing_type=BillingTypes.LIMIT
+            )
+            marketplace_factories.PlanComponentFactory(
+                plan=plan, component=component, price=Decimal(price)
+            )
+
+    def quote(self, **data):
+        payload = {"customer": self.customer.uuid.hex}
+        payload.update(data)
+        return self.client.post(
+            template_url(self.template, "quote"), payload, format="json"
+        )
+
+    def test_platforms_are_listed_by_the_categories_found(self):
+        response = self.client.get(reverse("infosystem-template-platforms"))
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            [(p["key"], p["category_uuid"]) for p in response.data],
+            [
+                ("kubernetes", self.kubernetes.uuid.hex),
+                ("virtual-machines", self.category.uuid.hex),
+            ],
+        )
+
+    def test_compute_functions_move_to_the_platform_chosen(self):
+        response = self.quote(platform=self.kubernetes.uuid.hex)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        app = next(c for c in response.data["components"] if c["name"] == "app")
+        self.assertEqual(app["category_uuid"], self.kubernetes.uuid.hex)
+        self.assertEqual([c["offering_name"] for c in app["candidates"]], ["Clusters"])
+        # 4 vCPU and 8 GB RAM at 1 each, twice.
+        self.assertEqual(Decimal(app["monthly"]), Decimal(24))
+        # The template keeps its own category.
+        self.app.refresh_from_db()
+        self.assertEqual(self.app.category, self.category)
+
+    def test_another_category_is_not_a_platform(self):
+        other = marketplace_factories.CategoryFactory(title="Databases")
+        response = self.quote(platform=other.uuid.hex)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("platform", response.data)
+
+    def test_the_environment_started_runs_on_the_platform(self):
+        response = self.client.post(
+            template_url(self.template, "apply"),
+            {
+                "customer": self.customer.uuid.hex,
+                "project": self.project.uuid.hex,
+                "name": "On Kubernetes",
+                "platform": self.kubernetes.uuid.hex,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        environment = models.InfosystemEnvironment.objects.get(
+            uuid=response.data["uuid"]
+        )
+        app = environment.components.get(name="app")
+        self.assertEqual(app.category, self.kubernetes)
+
+
+class ServiceQuoteTest(QuoteFixture):
+    """Services ordered beside the infrastructure, monthly and once."""
+
+    def setUp(self):
+        super().setUp()
+        self.support = marketplace_factories.CategoryFactory(title="Support")
+        self.offering = marketplace_factories.OfferingFactory(
+            name="Support and consulting",
+            category=self.support,
+            billable=True,
+            shared=True,
+            state=OfferingStates.ACTIVE,
+        )
+        self.plan = marketplace_factories.PlanFactory(
+            offering=self.offering, unit="month"
+        )
+        for type_, billing, period, price, amount in (
+            ("support", BillingTypes.FIXED, None, "900", 1),
+            ("onboarding", BillingTypes.ONE_TIME, None, "500", 1),
+            ("days", BillingTypes.LIMIT, LimitPeriods.TOTAL, "800", 0),
+            ("hours", BillingTypes.LIMIT, LimitPeriods.ANNUAL, "120", 0),
+            ("tickets", BillingTypes.USAGE, None, "10", 0),
+        ):
+            component = marketplace_factories.OfferingComponentFactory(
+                offering=self.offering,
+                type=type_,
+                billing_type=billing,
+                **({"limit_period": period} if period else {}),
+            )
+            marketplace_factories.PlanComponentFactory(
+                plan=self.plan,
+                component=component,
+                price=Decimal(price),
+                amount=amount,
+            )
+
+    def service(self, **quantities):
+        return {
+            "key": "support",
+            "offering": self.offering.uuid.hex,
+            "plan": self.plan.uuid.hex,
+            "quantities": quantities,
+        }
+
+    def quote(self, services, **data):
+        payload = {"customer": self.customer.uuid.hex, "services": services}
+        payload.update(data)
+        return self.client.post(
+            reverse("infosystem-template-service-quote"), payload, format="json"
+        )
+
+    def test_each_component_is_priced_as_the_invoice_bills_it(self):
+        response = self.quote([self.service(days=10, hours=24, tickets=5)])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        # 900 a month, 24 hours a year at 120 (240 a month), 5 tickets at 10.
+        self.assertEqual(Decimal(response.data["monthly"]), Decimal(1190))
+        # 500 onboarding and 10 days at 800, once.
+        self.assertEqual(Decimal(response.data["one_time"]), Decimal(8500))
+        lines = {line["type"]: line for line in response.data["services"][0]["lines"]}
+        self.assertEqual(lines["days"]["charge"], "one_time")
+        self.assertEqual(lines["hours"]["charge"], "monthly")
+
+    def test_service_offerings_list_how_each_plan_bills(self):
+        response = self.client.get(
+            reverse("infosystem-template-service-offerings"),
+            {"customer": self.customer.uuid.hex},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual([o["name"] for o in response.data], ["Support and consulting"])
+        components = {c["type"]: c for c in response.data[0]["plans"][0]["components"]}
+        self.assertTrue(components["days"]["quantity"])
+        self.assertFalse(components["support"]["quantity"])
+        self.assertEqual(components["onboarding"]["charge"], "one_time")
+
+    def test_an_offering_of_another_category_is_refused(self):
+        item = self.service()
+        item["offering"] = self.cheap.uuid.hex
+        item["plan"] = self.cheap_plan.uuid.hex
+        response = self.quote([item])
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_a_plan_of_another_offering_is_refused(self):
+        item = self.service()
+        item["plan"] = self.cheap_plan.uuid.hex
+        response = self.quote([item])
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_another_organization_may_not_price_with_this_one(self):
+        self.client.force_authenticate(structure_fixtures.ProjectFixture().owner)
+        response = self.quote([self.service()])
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_the_cost_plan_lists_the_services(self):
+        plan = template_quotes.cost_plan(self.template, self.customer, self.project)
+        services = service_pricing.quote(
+            self.customer,
+            self.project,
+            [
+                {
+                    "key": "support",
+                    "offering": self.offering,
+                    "plan": self.plan,
+                    "quantities": {"days": Decimal(10)},
+                }
+            ],
+        )
+        data = cost_plan_pdf.get_cost_plan_pdf_data(plan, self.customer, services)
+        self.assertEqual(data["services"][0]["name"], "Support and consulting")
+        self.assertIn("Services per month", [s["label"] for s in data["summary"]])
+        response = self.client.post(
+            template_url(self.template, "cost_plan_pdf"),
+            {
+                "customer": self.customer.uuid.hex,
+                "services": [self.service(days=10)],
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.content.startswith(b"%PDF"))
