@@ -56,6 +56,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
+from waldur_mastermind.marketplace.orders import queries as order_queries
 from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders.option_changes import clean_option_change
@@ -495,7 +496,7 @@ def check_availability(order: orders_models.Order) -> None:
         raise serializers.ValidationError(_("Offering is not available."))
     if order.type != OrderTypes.TERMINATE:
         structure_utils.check_project_end_date(order.project)
-        if order.offering.state not in (OfferingStates.ACTIVE, OfferingStates.PAUSED):
+        if order.offering.state not in order_queries.ORDERABLE_OFFERING_STATES:
             raise serializers.ValidationError(_("Offering is not available."))
     if orders_utils.check_pending_order_exists(order.resource):
         raise serializers.ValidationError(

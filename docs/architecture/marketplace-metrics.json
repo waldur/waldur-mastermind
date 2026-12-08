@@ -75,7 +75,7 @@
       "target": "0 unignored",
       "ratchet": {
         "bypass_imports": {
-          "value": 247,
+          "value": 246,
           "better": "lower"
         }
       },
