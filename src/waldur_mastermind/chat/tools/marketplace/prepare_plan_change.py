@@ -19,8 +19,8 @@ from waldur_mastermind.chat.tools.output_schemas import (
     obj,
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
-from waldur_mastermind.marketplace.catalog.models import Plan
 from waldur_mastermind.marketplace.enums import OrderTypes
+from waldur_mastermind.marketplace.orders import queries as orders_queries
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.resources.views import ConsumerResourceViewSet
@@ -122,13 +122,13 @@ class PreparePlanChangeTool(BaseTool):
         resource, error_result = order_preview.resolve_resource(access, args)
         if error_result:
             return error_result
-        # An active plan of the resource's offering that its organization may
-        # use.
+        # A plan of the resource's offering the switch may move to, as the
+        # order's checks hold it.
         plan = (
-            Plan.objects.filter(
-                uuid=plan_uuid, offering=resource.offering, archived=False
+            orders_queries.orderable_plans(
+                resource.offering, resource.project, access.request
             )
-            .filter_for_customer(resource.project.customer.uuid)
+            .filter(uuid=plan_uuid)
             .select_related("offering")
             .first()
         )

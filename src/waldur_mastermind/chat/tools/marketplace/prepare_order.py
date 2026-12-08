@@ -3,8 +3,6 @@
 from django.urls import reverse
 from rest_framework import exceptions as rf_exceptions
 
-from waldur_core.core.permissions import has_support_access
-from waldur_core.permissions.enums import PermissionEnum
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
     accessible_projects,
@@ -26,11 +24,11 @@ from waldur_mastermind.chat.tools.output_schemas import (
     obj,
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
-from waldur_mastermind.marketplace.catalog.models import Offering, Plan
-from waldur_mastermind.marketplace.enums import OfferingStates
+from waldur_mastermind.marketplace.catalog.models import Offering
+from waldur_mastermind.marketplace.orders import permissions as orders_permissions
+from waldur_mastermind.marketplace.orders import queries as orders_queries
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders.views import OrderViewSet
-from waldur_mastermind.marketplace.permissions import has_project_permission
 
 OUTPUT_SCHEMA = obj(
     {
@@ -352,12 +350,8 @@ def _resolve_offering_and_plan(access: AccessContext, args: dict, project):
                 },
             )
     offering = offerings_queryset_for(access.user).filter(uuid=offering_uuid).first()
-    # Who may order in the project, as OrderViewSet.check_create_permissions
-    # decides it: support and staff anywhere, else ORDER.CREATE on the project
-    # or its organization.
-    if offering is None and (
-        has_support_access(access.request)
-        or has_project_permission(access.request, PermissionEnum.CREATE_ORDER, project)
+    if offering is None and orders_permissions.may_order_in_project(
+        access.request, project
     ):
         # The catalogue lists a private offering only with a plan, but the
         # order endpoint takes one without from the project's own
@@ -367,16 +361,13 @@ def _resolve_offering_and_plan(access: AccessContext, args: dict, project):
             uuid=offering_uuid,
             shared=False,
             customer=project.customer,
-            state__in=(OfferingStates.ACTIVE, OfferingStates.PAUSED),
+            state__in=orders_queries.ORDERABLE_OFFERING_STATES,
         ).first()
     if offering is None:
         return None, None, {"type": "error", "summary": "Offering not found."}
-    # The plans the project's organization may use.
-    plans = (
-        Plan.objects.filter(offering=offering, archived=False)
-        .filter_for_customer(project.customer.uuid)
-        .distinct()
-        .order_by("name")
+    # The plans the order may be placed on, as the order's checks hold it.
+    plans = orders_queries.orderable_plans(offering, project, access.request).order_by(
+        "name"
     )
     if plan_uuid:
         plan = plans.filter(uuid=plan_uuid).first()

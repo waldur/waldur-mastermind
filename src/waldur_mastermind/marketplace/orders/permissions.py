@@ -27,6 +27,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_rules
+from waldur_mastermind.marketplace.orders import queries as order_queries
 from waldur_mastermind.marketplace.permissions import (
     ORDER_PROVIDER_SOURCES,
     has_project_permission,
@@ -60,6 +61,32 @@ def validate_public_offering(
         _(
             "This offering is not available for ordering due to the org group limitation."
         )
+    )
+
+
+def may_order_in_project(request, project: structure_models.Project) -> bool:
+    """Whether the caller may place orders in ``project``: support and staff
+    anywhere, else who holds ORDER.CREATE on the project or its organization."""
+    return has_support_access(request) or has_project_permission(
+        request, PermissionEnum.CREATE_ORDER, project
+    )
+
+
+def validate_plan_access(
+    plan: catalog_models.Plan, project: structure_models.Project, request
+):
+    """The project's organization may order on ``plan``, by its organization
+    groups."""
+    plans = catalog_models.Plan.objects.filter(pk=plan.pk)
+    if order_queries.plans_open_to(plans, project, request).exists():
+        return
+    raise serializers.ValidationError(
+        {
+            "plan": _(
+                "This plan is not available for ordering due to the org group "
+                "limitation."
+            )
+        }
     )
 
 
