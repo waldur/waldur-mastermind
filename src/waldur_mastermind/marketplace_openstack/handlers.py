@@ -646,9 +646,18 @@ def tenant_does_not_exist_in_backend(sender, instance: Tenant, created=False, **
     tenant = instance
 
     for resource in resources_models.Resource.objects.filter(scope=tenant):
-        resources_utils.terminate_resource(
-            resource, core_utils.get_system_robot(), "Does not exist in backend."
-        )
+        try:
+            resources_utils.terminate_resource(
+                resource, core_utils.get_system_robot(), "Does not exist in backend."
+            )
+        except resources_utils.TerminationRefused as exc:
+            logger.warning(
+                "Resource %s of a tenant missing in the backend was not "
+                "terminated: HTTP %s. %s",
+                resource.uuid.hex,
+                exc.status_code,
+                exc.rendered,
+            )
 
 
 def set_mtu_when_network_has_been_created(
