@@ -7,6 +7,16 @@ before it held them, and writes. As in ``orders.services``, a command that
 places an order takes an ``OrderActor``, which carries the caller's request
 for the checks that read it; the others take the acting user.
 
+Order-backed commands
+    Terminating, changing the limits or plan of, renewing and restoring a
+    resource each place an order through ``orders.services``, which the
+    provider then carries out. The command locks the resource, re-checks the
+    state the view's validators accepted on an unlocked copy, and places the
+    order under that lock, so two calls racing on one resource cannot both
+    pass ``place_order``'s pending-order check and both place an order.
+    ``place_resource_order`` and ``draft_resource_order`` are the shared
+    parts, also used by the actions not yet moved here and by previews.
+
 Change requests
     A project member who may not change a resource's limits or end date files
     a ``ResourceLimitChangeRequest`` or ``ResourceEndDateChangeRequest``, and
@@ -15,7 +25,10 @@ Change requests
     onto the resource, since moving it provisions nothing.
 
 Locks
-    A decision locks the ``Resource`` first and the request second, the
+    Everything here locks the ``Resource`` before any row it then writes, the
+    order ``orders.services`` keeps. Restore alone first takes the offering's
+    unique-options lock, the order the options update keeps. A decision locks
+    the ``Resource`` first and the request second, the
     Resource-first order the order commands keep (``orders.services``). The
     view's ``StateValidator`` ran on an unlocked copy, so the request's state
     and everything checked against the resource are read again under the
@@ -27,18 +40,37 @@ Locks
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from decimal import Decimal
+from typing import Any
+
+from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import ValidationError
 
+from waldur_core.core import validators as core_validators
 from waldur_core.core.enums import ReviewStates
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.models import User
+from waldur_core.structure import utils as structure_utils
+from waldur_core.user_actions.models import UserAction
+from waldur_mastermind.marketplace.catalog import limits as catalog_limits
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.enums import (
+    OfferingStates,
+    OrderTypes,
+    ResourceStates,
+)
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import resource_changes
 from waldur_mastermind.marketplace.orders import services as orders_services
+from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import limits as resources_limits
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import permissions as resources_permissions
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 
 type ChangeRequest = (
@@ -213,3 +245,373 @@ def cancel_end_date_change_request(
     with transaction.atomic():
         change_request = _lock_pending(change_request)
         change_request.cancel()
+
+
+# --------------------------------------------------------------------------
+# Order-backed commands
+
+
+def ensure_operations_allowed(resource: resources_models.Resource) -> None:
+    """Refuse any change to a resource of an unavailable offering."""
+    if resource.offering.state == OfferingStates.UNAVAILABLE:
+        raise ValidationError(_("Offering is unavailable."))
+
+
+def _order_fields(
+    actor: orders_services.OrderActor,
+    *,
+    accepting_terms_of_service: bool,
+    order_author: User | None,
+    order_type: int | None,
+    cost: Decimal | None,
+) -> dict[str, Any]:
+    """What an order for an action on a resource takes from its caller.
+
+    An order for somebody else (``order_author``) carries the consumer
+    approval of the actor, recorded up front as proposal allocation does: the
+    decision was taken elsewhere -- an end date reached, a cost policy fired
+    -- and the person named holds no role to approve with, so the order would
+    sit in PENDING_CONSUMER and mail every approver on the project about
+    something the robot force-approves moments later. Such an order is marked
+    ``placed_automatically``: ``created_by`` says who it is for, and
+    ``utils.get_order_processing_user`` keeps the work on the actor. A
+    one-time charge, such as a renewal fee or a plan's switch price, is the
+    ``cost`` of an update order.
+    """
+    fields: dict[str, Any] = {
+        "actor": actor,
+        "accepting_terms_of_service": accepting_terms_of_service,
+    }
+    if order_author is not None:
+        fields.update(
+            created_by=order_author,
+            placed_automatically=True,
+            consumer_reviewed_by=actor.user,
+        )
+    if order_type == OrderTypes.UPDATE and cost is not None:
+        fields["cost"] = cost
+    return fields
+
+
+def place_resource_order(
+    *,
+    resource: resources_models.Resource,
+    actor: orders_services.OrderActor,
+    accepting_terms_of_service: bool = False,
+    order_author: User | None = None,
+    cost: Decimal | None = None,
+    **order: Any,
+) -> orders_models.Order:
+    """Place an order for an action on ``resource``.
+
+    ``order`` is what ``orders.services.place_order`` takes beyond the
+    project, offering and resource. A command calls this under its resource
+    lock; the actions not yet moved here call it directly.
+    """
+    ensure_operations_allowed(resource)
+    return orders_services.place_order(
+        project=resource.project,
+        offering=resource.offering,
+        resource=resource,
+        **_order_fields(
+            actor,
+            accepting_terms_of_service=accepting_terms_of_service,
+            order_author=order_author,
+            order_type=order.get("type"),
+            cost=cost,
+        ),
+        **order,
+    )
+
+
+def draft_resource_order(
+    *,
+    resource: resources_models.Resource,
+    actor: orders_services.OrderActor,
+    accepting_terms_of_service: bool = False,
+    order_author: User | None = None,
+    cost: Decimal | None = None,
+    preview_skipped_checks: list[str] | None = None,
+    **order: Any,
+) -> orders_models.Order:
+    """The order ``place_resource_order`` would place, checked and priced but
+    not saved. Raises what placing it would.
+
+    ``preview_skipped_checks`` marks the order as only previewed: checks that
+    would call the backend are left out and named in that list (see
+    ``BaseOrderProcessor.skip_in_preview``).
+    """
+    ensure_operations_allowed(resource)
+    return orders_services.draft_order(
+        resource=resource,
+        preview_skipped_checks=preview_skipped_checks,
+        **_order_fields(
+            actor,
+            accepting_terms_of_service=accepting_terms_of_service,
+            order_author=order_author,
+            order_type=order.get("type"),
+            cost=cost,
+        ),
+        **order,
+    )
+
+
+def _lock_resource(
+    resource: resources_models.Resource,
+    check_state: Callable[[resources_models.Resource], None],
+) -> resources_models.Resource:
+    """Re-read ``resource`` under a row lock and run ``check_state`` on it.
+
+    ``check_state`` is the action's own validator, which the view already ran
+    on an unlocked copy. The caller holds a transaction.
+    """
+    locked = resources_models.Resource.objects.select_for_update(of=("self",)).get(
+        pk=resource.pk
+    )
+    check_state(locked)
+    return locked
+
+
+_OK = core_validators.StateValidator(ResourceStates.OK)
+_OK_OR_ERRED = core_validators.StateValidator(ResourceStates.OK, ResourceStates.ERRED)
+_TERMINATED = core_validators.StateValidator(ResourceStates.TERMINATED)
+
+
+def check_pending_termination(
+    *,
+    resource: resources_models.Resource,
+    actor: orders_services.OrderActor,
+    pending_order: orders_models.Order,
+) -> None:
+    """Raise unless ``actor`` may confirm ``pending_order``, the termination
+    of ``resource`` waiting for consumer approval.
+
+    Confirming approves the pending order, so the caller is checked as
+    ``approve_by_consumer`` checks it.
+    """
+    if not orders_permissions.user_can_approve_order_as_consumer(
+        actor.request, pending_order
+    ):
+        raise ValidationError(_("Pending order for resource already exists."))
+    ensure_operations_allowed(resource)
+    structure_utils.check_customer_blocked_or_archived(pending_order.project.customer)
+
+
+def request_termination(
+    *,
+    resource: resources_models.Resource,
+    actor: orders_services.OrderActor,
+    attributes: dict | None = None,
+    accepting_terms_of_service: bool = False,
+    order_author: User | None = None,
+) -> orders_models.Order:
+    """Order the termination of ``resource``, or confirm the one waiting.
+
+    A termination already waiting for consumer approval is approved rather
+    than doubled, when ``actor`` may approve it. ``order_author`` names
+    somebody else as the person the order is for; only the automated
+    termination sweeps pass it.
+    """
+    with transaction.atomic():
+        resource = _lock_resource(
+            resource, resources_permissions.validate_resource_terminate_state
+        )
+        pending_order = orders_utils.get_pending_consumer_terminate_order(resource)
+        if pending_order:
+            check_pending_termination(
+                resource=resource, actor=actor, pending_order=pending_order
+            )
+            return orders_services.confirm_pending_terminate_order(
+                pending_order, actor.user
+            )
+        return place_resource_order(
+            resource=resource,
+            actor=actor,
+            accepting_terms_of_service=accepting_terms_of_service,
+            order_author=order_author,
+            type=OrderTypes.TERMINATE,
+            attributes=attributes or {},
+        )
+
+
+def request_limit_update(
+    *,
+    resource: resources_models.Resource,
+    actor: orders_services.OrderActor,
+    limits: dict,
+    request_comment: str = "",
+    attachment: UploadedFile | None = None,
+    accepting_terms_of_service: bool = False,
+) -> orders_models.Order:
+    """Order ``resource``'s limits changed to ``limits``."""
+    with transaction.atomic():
+        resource = _lock_resource(resource, _OK)
+        # Derived limits are set by the server, so compare what it would order.
+        limits = resources_limits.validate_limits(limits, resource.offering, resource)
+        if resource.limits == limits:
+            raise ValidationError(
+                _(
+                    "Impossible to create update orders with limits set to "
+                    "exactly the same."
+                )
+            )
+        return place_resource_order(
+            resource=resource,
+            actor=actor,
+            accepting_terms_of_service=accepting_terms_of_service,
+            plan=resource.plan,
+            type=OrderTypes.UPDATE,
+            limits=limits,
+            attributes={"old_limits": resource.limits},
+            request_comment=request_comment,
+            attachment=attachment,
+        )
+
+
+def request_plan_switch(
+    *,
+    resource: resources_models.Resource,
+    actor: orders_services.OrderActor,
+    plan: catalog_models.Plan,
+    accepting_terms_of_service: bool = False,
+) -> orders_models.Order:
+    """Order ``resource`` moved to ``plan``."""
+    with transaction.atomic():
+        resource = _lock_resource(resource, _OK)
+        return place_resource_order(
+            resource=resource,
+            actor=actor,
+            accepting_terms_of_service=accepting_terms_of_service,
+            old_plan=resource.plan,
+            plan=plan,
+            type=OrderTypes.UPDATE,
+            limits=plan_switch_limits(resource, plan),
+        )
+
+
+def plan_switch_limits(
+    resource: resources_models.Resource, plan: catalog_models.Plan
+) -> dict:
+    """The limits a switch of ``resource`` to ``plan`` orders.
+
+    The new plan may round a derived limit differently, or not bill its
+    component as a limit at all, which refuses the switch.
+    """
+    return catalog_limits.apply_derived_limits(
+        resource.limits or {},
+        resource.offering,
+        catalog_limits.derived_limit_inputs(resource),
+        plan=plan,
+        fallback=resource.limits,
+    )
+
+
+def request_renewal(
+    *,
+    resource: resources_models.Resource,
+    actor: orders_services.OrderActor,
+    extension_months: int,
+    limits: dict | None = None,
+    request_comment: str = "",
+    attachment: UploadedFile | None = None,
+    accepting_terms_of_service: bool = False,
+) -> orders_models.Order:
+    """Order the subscription of a prepaid ``resource`` extended.
+
+    Optionally at new ``limits``; those left out keep their current values.
+    The order is an update whose cost is the renewal's price, and whose
+    processor moves the end date and the limits once it is done.
+    """
+    with transaction.atomic():
+        resource = _lock_resource(resource, _OK_OR_ERRED)
+        # Priced at the limits the order will apply: those left out keep their
+        # current values and derived ones are set by the server.
+        final_limits = resources_utils.renewal_limits(resource, limits)
+
+        # Extend from the current end date, or from today if it has passed
+        # (the local date, as for the end-date sweeps and the estimate). A
+        # renewal that only lowers limits extends from where the paid-up value
+        # spread over the lower limits runs out instead.
+        quote = resource.get_renewal_quote(extension_months, final_limits)
+
+        # The priced lines are recorded on the order, so that it shows what
+        # the user is charged for each term and the invoice bills exactly that.
+        renewal_lines = quote["lines"]
+        # Less the volume discount the invoice will give, where it is known
+        # now: the order cost is what the consumer is quoted and approves.
+        renewal_cost = sum(
+            (line["total"] - line["discount_total"] for line in renewal_lines),
+            Decimal("0"),
+        )
+        attributes = {
+            "name": resource.name,
+            "action": "renew",
+            "old_limits": resource.limits,
+            "old_end_date": resource.end_date.isoformat()
+            if resource.end_date
+            else None,
+            "paid_up_end_date": quote["paid_up_end_date"].isoformat(),
+            "new_end_date": quote["new_end_date"].isoformat(),
+            "extension_months": extension_months,
+            # The prices the quote used, so the invoice matches it even if the
+            # plan price changes before the renewal is approved.
+            # A plan component without a component has no type to bill under,
+            # and the invoice looks these prices up by type.
+            "unit_prices": {
+                c.component.type: str(c.price)
+                for c in resource.plan.components.all()
+                if c.component is not None
+            }
+            if resource.plan
+            else {},
+            "cost_lines": resources_utils.serialize_renewal_lines(renewal_lines),
+        }
+        order = place_resource_order(
+            resource=resource,
+            actor=actor,
+            accepting_terms_of_service=accepting_terms_of_service,
+            cost=renewal_cost,
+            plan=resource.plan,
+            type=OrderTypes.UPDATE,
+            limits=final_limits,
+            attributes=attributes,
+            request_comment=request_comment,
+            attachment=attachment,
+        )
+        # The renewal answers the reminders that the resource is expiring.
+        UserAction.objects.filter(
+            action_type="expiring_resource",
+            resource_uuid=resource.uuid,
+            is_silenced=False,
+        ).update(is_silenced=True, silenced_at=timezone.now())
+    return order
+
+
+def request_restore(
+    *,
+    resource: resources_models.Resource,
+    actor: orders_services.OrderActor,
+    accepting_terms_of_service: bool = False,
+) -> orders_models.Order:
+    """Bring a terminated ``resource`` back as it was: its attributes, plan
+    and limits.
+
+    The resource goes back to CREATING at once, so that its unique option
+    values count as taken again while the provider restores it.
+    """
+    with transaction.atomic():
+        # The offering's unique-options lock comes first, as when options are
+        # updated, then the resource's.
+        resources_utils.lock_and_validate_unique_options_of_resource(resource)
+        resource = _lock_resource(resource, _TERMINATED)
+        resource.set_state_creating()
+        resource.save(update_fields=["state"])
+        return place_resource_order(
+            resource=resource,
+            actor=actor,
+            accepting_terms_of_service=accepting_terms_of_service,
+            type=OrderTypes.RESTORE,
+            attributes=resource.attributes,
+            plan=resource.plan,
+            limits=resource.limits,
+        )

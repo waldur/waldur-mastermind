@@ -17,12 +17,12 @@
       "target": "<= 6",
       "ratchet": {
         "http_transactions": {
-          "value": 38,
+          "value": 37,
           "better": "lower"
         }
       },
       "info": {
-        "views": 31,
+        "views": 30,
         "serializers": 7
       }
     },
@@ -75,13 +75,13 @@
       "target": "0 unignored",
       "ratchet": {
         "bypass_imports": {
-          "value": 250,
+          "value": 249,
           "better": "lower"
         }
       },
       "info": {
         "read_model_imports": 417,
-        "public_imports": 365
+        "public_imports": 366
       }
     },
     "M6": {
