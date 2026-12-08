@@ -7,6 +7,7 @@ from django.test import SimpleTestCase
 from rest_framework import exceptions, status, test
 from rest_framework.exceptions import ValidationError
 
+from waldur_core.core.enums import ReviewStates
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -695,6 +696,24 @@ class ResourceDerivedLimitsUpdateTest(DerivedLimitsOrderMixin, test.APITestCase)
         response = self.update_limits({**self.resource.limits, "backup": 2000})
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("exactly the same", str(response.data))
+
+    def test_limit_change_request_differing_only_in_derived_limits_is_refused(self):
+        offering = self.resource.offering
+        offering.plugin_options = {"enable_resource_limit_change_requests": True}
+        offering.save()
+        change_request = factories.ResourceLimitChangeRequestFactory(
+            resource=self.resource,
+            created_by=self.fixture.manager,
+            state=ReviewStates.PENDING,
+            requested_limits={**self.resource.limits, "backup": 2000},
+        )
+
+        with self.assertRaisesMessage(ValidationError, "identical"):
+            resources_services.approve_limit_change_request(
+                change_request=change_request, actor=actor_for(self.fixture.staff)
+            )
+
+        self.assertFalse(models.Order.objects.filter(resource=self.resource).exists())
 
     def test_resource_without_recorded_input_keeps_its_limits(self):
         # Ordered before the option existed: nothing to derive from.

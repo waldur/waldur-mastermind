@@ -180,16 +180,21 @@ def approve_limit_change_request(
         requested_limits = change_request.requested_limits
 
         _require_ok(resource)
-        if resource.limits == requested_limits:
-            raise ValidationError(
-                _("Requested limits are identical to the current resource limits.")
-            )
         # Re-checked here rather than trusted from creation time: the offering
         # may have stopped accepting these while the request waited. Reject
         # and cancel stay open so such requests can still be closed out.
         if not resources_utils.offering_allows_limit_change_requests(resource.offering):
             raise ValidationError(
                 _("This offering no longer accepts limit change requests.")
+            )
+        # Compared as they would be ordered: the server sets derived limits, so
+        # a request that differs only in those, or leaves them out, changes
+        # nothing.
+        if resource.limits == resources_limits.validate_limits(
+            requested_limits, resource.offering, resource
+        ):
+            raise ValidationError(
+                _("Requested limits are identical to the current resource limits.")
             )
         if not orders_permissions.may_lower_increase_only_limits(
             actor.request, resource
@@ -1167,31 +1172,50 @@ def set_end_date(
     offering under the lock (``validate_end_date_for_resource``); the
     deprecated provider and staff actions have bounds of their own and leave
     it off. Only the end date and who set it are written, so nothing a
-    concurrent request changed is undone. The owners are told of the
-    termination date after the commit, and ``message`` is logged.
+    concurrent request changed is undone. When a new date is set, the owners
+    are told of the termination it schedules after the commit; a date cleared
+    or left as it was schedules none. ``message`` is logged either way.
     """
     with transaction.atomic():
         resource = _lock_resource(resource, _any_state)
         update_fields = ["end_date_requested_by"]
+        schedules_termination = False
         if not isinstance(end_date, _Unchanged):
             if end_date and check_bounds:
                 resources_utils.validate_end_date_for_resource(resource, end_date)
+            schedules_termination = bool(end_date) and end_date != resource.end_date
             resource.end_date = end_date
             update_fields.append("end_date")
         resource.end_date_requested_by = actor
         resource.save(update_fields=update_fields)
-        resource_uuid, actor_uuid = resource.uuid.hex, actor.uuid.hex
-        transaction.on_commit(
-            lambda: resources_tasks.notify_about_resource_termination.delay(
-                resource_uuid, actor_uuid, by_staff
+        if schedules_termination:
+            resource_uuid, actor_uuid = resource.uuid.hex, actor.uuid.hex
+            transaction.on_commit(
+                lambda: resources_tasks.notify_about_resource_termination.delay(
+                    resource_uuid, actor_uuid, by_staff
+                )
             )
-        )
         resources_log.log_resource_end_date_has_been_updated(resource, actor, message)
     return resource
 
 
 # --------------------------------------------------------------------------
 # Provider commands
+
+
+def _set_scope_state(resource: resources_models.Resource, transition: str) -> None:
+    """Run ``transition`` on ``resource``'s backend scope, when it has a state
+    of its own, and write the state alone.
+
+    The scope is read after the resource's lock but is not locked itself, and
+    backend tasks write it meanwhile: saving every field would put back what
+    they wrote since it was read.
+    """
+    scope = resource.scope
+    if scope is None or not hasattr(scope, transition):
+        return
+    getattr(scope, transition)()
+    scope.save(update_fields=["state"])
 
 
 def mark_resource_ok(*, resource: resources_models.Resource, actor: User) -> bool:
@@ -1214,9 +1238,7 @@ def mark_resource_ok(*, resource: resources_models.Resource, actor: User) -> boo
         resource.error_message = ""
         resource.error_traceback = ""
         resource.save(update_fields=["state", "error_message", "error_traceback"])
-        if resource.scope and hasattr(resource.scope, "set_ok"):
-            resource.scope.set_ok()
-            resource.scope.save()
+        _set_scope_state(resource, "set_ok")
     logger.info("%s has set resource %s OK", actor.full_name, resource.uuid)
     return True
 
@@ -1242,9 +1264,7 @@ def mark_resource_erred(
             update_fields.append("error_traceback")
         resource.set_state_erred()
         resource.save(update_fields=update_fields)
-        if resource.scope and hasattr(resource.scope, "set_erred"):
-            resource.scope.set_erred()
-            resource.scope.save()
+        _set_scope_state(resource, "set_erred")
     logger.info("%s has set resource %s erred", actor.full_name, resource.uuid)
 
 
@@ -1322,8 +1342,9 @@ def sync_resource_from_backend(
 
     ``values`` are fields of ``BACKEND_FIELDS``; one that differs from the
     stored value is written. The resource is re-read under its lock and saved
-    once, with only the fields that changed, which are returned and also set
-    on ``resource`` itself, so the caller's copy stays current.
+    once, with only the fields that changed, which are returned. Every value
+    is also set on ``resource`` itself, so the caller's copy stays current
+    even where it was stale and the stored value already matched.
     """
     unknown = set(values) - BACKEND_FIELDS
     if unknown:
@@ -1339,6 +1360,6 @@ def sync_resource_from_backend(
             setattr(locked, field, values[field])
         if changed:
             locked.save(update_fields=sorted(changed))
-    for field in changed:
-        setattr(resource, field, values[field])
+    for field, value in values.items():
+        setattr(resource, field, value)
     return changed
