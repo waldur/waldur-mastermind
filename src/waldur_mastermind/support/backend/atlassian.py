@@ -1615,6 +1615,10 @@ class ServiceDeskBackend(SupportBackend):
         Otherwise, updates the directly connected resource's backend_id.
         """
         from waldur_mastermind.marketplace.orders import models as orders_models
+        from waldur_mastermind.marketplace.resources import models as resources_models
+        from waldur_mastermind.marketplace.resources import (
+            services as resources_services,
+        )
 
         # Only proceed if custom field mapping is enabled
         if not self._get_config("ATLASSIAN_CUSTOM_ISSUE_FIELD_MAPPING_ENABLED"):
@@ -1632,19 +1636,19 @@ class ServiceDeskBackend(SupportBackend):
 
             # If connected to an Order, get the Order's marketplace Resource
             if isinstance(connected_object, orders_models.Order):
-                resource = connected_object.resource
-                if not resource:
+                target = connected_object.resource
+                if not target:
                     logger.debug(
                         f"Order {connected_object} does not have a connected marketplace Resource, skipping update"
                     )
                     return
             else:
-                resource = connected_object
+                target = connected_object
 
-            # Check if resource has a backend_id field (most Waldur resources do)
-            if not hasattr(resource, "backend_id"):
+            # Check if target has a backend_id field (most Waldur resources do)
+            if not hasattr(target, "backend_id"):
                 logger.debug(
-                    f"Resource {resource} does not have backend_id field, skipping update"
+                    f"Resource {target} does not have backend_id field, skipping update"
                 )
                 return
 
@@ -1667,16 +1671,21 @@ class ServiceDeskBackend(SupportBackend):
 
                 if waldur_backend_id_value and str(waldur_backend_id_value).strip():
                     # Update resource's backend_id if it differs
-                    current_backend_id = getattr(resource, "backend_id", "")
+                    current_backend_id = getattr(target, "backend_id", "")
                     new_backend_id = str(waldur_backend_id_value).strip()
 
                     if current_backend_id != new_backend_id:
                         logger.info(
-                            f"Updating resource {resource} backend_id from '{current_backend_id}' "
+                            f"Updating resource {target} backend_id from '{current_backend_id}' "
                             f"to '{new_backend_id}' based on Service Desk custom field"
                         )
-                        resource.backend_id = new_backend_id
-                        resource.save(update_fields=["backend_id"])
+                        if isinstance(target, resources_models.Resource):
+                            resources_services.sync_resource_from_backend(
+                                resource=target, backend_id=new_backend_id
+                            )
+                        else:
+                            target.backend_id = new_backend_id
+                            target.save(update_fields=["backend_id"])
 
                         logger.debug(
                             f"Successfully updated resource backend_id for issue {issue.key}"

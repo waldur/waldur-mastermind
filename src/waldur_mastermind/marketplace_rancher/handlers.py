@@ -11,6 +11,7 @@ from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.resources.utils import get_resource_state
 from waldur_mastermind.marketplace_rancher.const import (
     DEPLOYMENT_MODE_MANAGED,
@@ -33,22 +34,15 @@ def create_marketplace_resource_for_imported_cluster(
         # marketplace resources are not created.
         return
 
-    resource_params = {
-        "name": instance.name,
-        "scope": instance,
-    }
-
-    resource = resources_models.Resource(
+    resources_services.create_resource(
         project=instance.project,
         state=get_resource_state(instance.state),
         created=instance.created,
         plan=plan,
         offering=offering,
-        **resource_params,
+        name=instance.name,
+        scope=instance,
     )
-
-    resource.init_cost()
-    resource.save()
 
 
 def create_offering_user_for_rancher_user(

@@ -21,6 +21,7 @@ from waldur_mastermind.marketplace.exceptions import PolicyException
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.policy import models, tasks
 
@@ -241,8 +242,7 @@ def _keep_paused_for_project_grace(resource, hand_over=False) -> bool:
     if not resources_utils.is_held_by_project_grace(resource):
         return False
     if hand_over and not resource.paused_by_grace_period:
-        resource.paused_by_grace_period = True
-        resource.save(update_fields=["paused_by_grace_period"])
+        resources_services.hand_over_pause_to_grace_period(resource=resource)
     logger.info(
         "Resource %s stays paused: project %s is in grace period",
         resource.uuid,

@@ -80,8 +80,8 @@
         }
       },
       "info": {
-        "read_model_imports": 415,
-        "public_imports": 376
+        "read_model_imports": 416,
+        "public_imports": 395
       }
     },
     "M6": {
@@ -89,11 +89,11 @@
       "target": "0",
       "ratchet": {
         "manager_mutations": {
-          "value": 10,
+          "value": 7,
           "better": "lower"
         },
         "instance_writes": {
-          "value": 68,
+          "value": 31,
           "better": "lower"
         }
       },
@@ -162,7 +162,7 @@
       "target": "all services, events, pricing",
       "ratchet": {
         "pyright_files": {
-          "value": 12,
+          "value": 13,
           "better": "higher"
         }
       },

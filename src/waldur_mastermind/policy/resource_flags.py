@@ -10,9 +10,9 @@ policy-wide actions (``policy_actions``) and the per-resource SLURM evaluation
 """
 
 from django.utils import timezone
-from reversion import revisions as reversion
 
 from waldur_core.core.utils import get_system_robot
+from waldur_mastermind.marketplace.resources import services as resources_services
 
 
 def _policy_details(policy) -> dict:
@@ -43,20 +43,12 @@ def save_flag_changes(resource, policy, changes, extra_comment="", system_robot=
     details = _policy_details(policy)
     timestamp = timezone.now().isoformat()
 
-    if not resource.attributes:
-        resource.attributes = {}
-    attribution = resource.attributes.get("_policy_attribution", {})
-
-    update_fields = ["attributes"]
+    flags = {}
+    attribution = {}
     descriptions = []
     for action_name, field_name, new_value in changes:
         old_value = getattr(resource, field_name)
-        setattr(resource, field_name, new_value)
-        update_fields.append(field_name)
-        if field_name == "paused" and not new_value and resource.paused_by_grace_period:
-            # A lifted pause no longer belongs to the grace period.
-            resource.paused_by_grace_period = False
-            update_fields.append("paused_by_grace_period")
+        flags[field_name] = new_value
         descriptions.append(
             f"Policy action '{action_name}': {field_name} changed from "
             f"{old_value} to {new_value}."
@@ -69,7 +61,6 @@ def save_flag_changes(resource, policy, changes, extra_comment="", system_robot=
             "timestamp": timestamp,
             **details,
         }
-    resource.attributes["_policy_attribution"] = attribution
 
     comment = (
         f"{' '.join(descriptions)} "
@@ -84,14 +75,10 @@ def save_flag_changes(resource, policy, changes, extra_comment="", system_robot=
     if system_robot is None:
         system_robot = get_system_robot()
 
-    # Mark as mocked to prevent re-entrant policy evaluation: the resource.save()
-    # triggers post_save → policy handler, which would evaluate other policies on the
-    # same project and potentially raise PolicyException, crashing the current action.
-    resource.is_mocked = True
-    try:
-        with reversion.create_revision():
-            resource.save(update_fields=update_fields)
-            reversion.set_user(system_robot)
-            reversion.set_comment(comment)
-    finally:
-        resource.is_mocked = False
+    resources_services.apply_policy_flags(
+        resource=resource,
+        flags=flags,
+        attribution=attribution,
+        actor=system_robot,
+        comment=comment,
+    )

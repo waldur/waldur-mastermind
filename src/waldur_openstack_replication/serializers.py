@@ -20,6 +20,7 @@ from waldur_mastermind.marketplace.orders.permissions import (
     user_can_approve_order_as_consumer,
 )
 from waldur_mastermind.marketplace.permissions import has_project_permission
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.resources.item_serializers import validate_plan
 from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_mastermind.marketplace_openstack import AVAILABLE_LIMITS
@@ -427,7 +428,7 @@ class MigrationCreateSerializer(serializers.ModelSerializer):
 
         _apply_quotas(dst_tenant, quotas)
 
-        dst_resource = Resource.objects.create(
+        dst_resource = resources_services.create_resource(
             project=src_resource.project,
             name=name,
             description=description,
@@ -435,6 +436,7 @@ class MigrationCreateSerializer(serializers.ModelSerializer):
             plan=dst_plan,
             scope=dst_tenant,
             limits=limits,
+            init_cost=False,
         )
         validated_data["dst_resource"] = dst_resource
         validated_data.setdefault("mappings", {})

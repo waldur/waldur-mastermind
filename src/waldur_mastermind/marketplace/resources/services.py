@@ -32,13 +32,20 @@ Provider commands
     interleave.
 
 Backend state
-    What a backend reports about a resource -- its state, identifiers, end
-    date, report, attributes and options -- is mirrored onto it by
-    ``sync_resource_from_backend``, as reported: a remote state is written
-    as it is, not through the state machine, since the remote may move
-    between states that no local transition links. The resource is saved
-    once, under its lock, so the lifecycle events ``Resource.save`` sends
-    reach billing and plan periods.
+    What a backend or provider plugin reports about a resource -- its state,
+    name, identifiers, end date, report, attributes, options, limits,
+    backend metadata, current usages, last sync timestamp and error fields --
+    is mirrored onto it by ``sync_resource_from_backend``, as reported: a
+    remote state is written as it is, not through the state machine, since
+    the remote may move between states that no local transition links. Dict
+    fields can be partially merged under the lock via ``merge``. Importing or
+    registering a backend resource outside an order goes through
+    ``create_resource``; removing a failed or duplicate resource goes through
+    ``delete_resource``. Policy-driven flag changes and grace-period pause
+    hand-overs go through ``apply_policy_flags`` and
+    ``hand_over_pause_to_grace_period``. The resource is saved once, under
+    its lock, so the lifecycle events ``Resource.save`` sends reach billing
+    and plan periods.
 
 Change requests
     A project member who may not change a resource's limits or end date files
@@ -1319,47 +1326,29 @@ def unlink_resource(*, resource: resources_models.Resource, actor: User) -> None
 
 
 # --------------------------------------------------------------------------
-# Backend state
+# Backend state, policy flags, and external resource creation/deletion
 
-#: What ``sync_resource_from_backend`` may mirror onto a resource.
-BACKEND_FIELDS = frozenset(
-    {
-        "state",
-        "backend_id",
-        "effective_id",
-        "end_date",
-        "report",
-        "attributes",
-        "options",
-    }
+from .backend_sync import (  # noqa: E402
+    BACKEND_DICT_FIELDS as BACKEND_DICT_FIELDS,
 )
-
-
-def sync_resource_from_backend(
-    *, resource: resources_models.Resource, **values: Any
-) -> set[str]:
-    """Mirror ``values``, as a backend reports them, onto ``resource``.
-
-    ``values`` are fields of ``BACKEND_FIELDS``; one that differs from the
-    stored value is written. The resource is re-read under its lock and saved
-    once, with only the fields that changed, which are returned. Every value
-    is also set on ``resource`` itself, so the caller's copy stays current
-    even where it was stale and the stored value already matched.
-    """
-    unknown = set(values) - BACKEND_FIELDS
-    if unknown:
-        raise TypeError(
-            f"sync_resource_from_backend does not mirror {', '.join(sorted(unknown))}"
-        )
-    with transaction.atomic():
-        locked = _lock_resource(resource, _any_state)
-        changed = {
-            field for field, value in values.items() if getattr(locked, field) != value
-        }
-        for field in changed:
-            setattr(locked, field, values[field])
-        if changed:
-            locked.save(update_fields=sorted(changed))
-    for field, value in values.items():
-        setattr(resource, field, value)
-    return changed
+from .backend_sync import (  # noqa: E402
+    BACKEND_FIELDS as BACKEND_FIELDS,
+)
+from .backend_sync import (  # noqa: E402
+    POLICY_FLAG_FIELDS as POLICY_FLAG_FIELDS,
+)
+from .backend_sync import (  # noqa: E402
+    apply_policy_flags as apply_policy_flags,
+)
+from .backend_sync import (  # noqa: E402
+    create_resource as create_resource,
+)
+from .backend_sync import (  # noqa: E402
+    delete_resource as delete_resource,
+)
+from .backend_sync import (  # noqa: E402
+    hand_over_pause_to_grace_period as hand_over_pause_to_grace_period,
+)
+from .backend_sync import (  # noqa: E402
+    sync_resource_from_backend as sync_resource_from_backend,
+)
