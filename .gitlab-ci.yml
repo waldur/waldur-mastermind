@@ -900,6 +900,7 @@ Run type checkings:
         src/waldur_mastermind/marketplace/orders/order_approval.py \
         src/waldur_mastermind/marketplace/resources/services.py \
         src/waldur_mastermind/marketplace/resources/events.py \
+        src/waldur_mastermind/marketplace/orders/events.py \
         src/waldur_mastermind/marketplace/resources/lifecycle.py \
         src/waldur_mastermind/marketplace/catalog/services.py
     - |

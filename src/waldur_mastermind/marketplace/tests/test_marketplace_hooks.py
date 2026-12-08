@@ -44,8 +44,10 @@ from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import provider_offerings
 from waldur_mastermind.marketplace import signals as marketplace_signals
+from waldur_mastermind.marketplace.accounts import handlers as accounts_handlers
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.orders import events as orders_events
 from waldur_mastermind.marketplace.resources import events as resource_events
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import (
@@ -54,6 +56,7 @@ from waldur_mastermind.marketplace.resources import (
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.site_agent import agent_configuration
+from waldur_mastermind.marketplace.site_agent import handlers as site_agent_handlers
 from waldur_mastermind.marketplace.stats import views as stats_views
 from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_mastermind.marketplace.usage import serializers as usage_serializers
@@ -62,6 +65,9 @@ from waldur_mastermind.marketplace_openstack import (
 )
 from waldur_mastermind.marketplace_rancher import const as rancher_const
 from waldur_mastermind.marketplace_site_agent import config_builder
+from waldur_mastermind.marketplace_site_agent import (
+    handlers as site_agent_module_handlers,
+)
 from waldur_mastermind.marketplace_site_agent import utils as site_agent_utils
 from waldur_mastermind.notifications import maintenance_handlers
 from waldur_mastermind.notifications import models as notifications_models
@@ -586,23 +592,35 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             downscaled=True, paused=False, offering_id=7, uuid="abc"
         )
         unrestricted = mock.MagicMock(downscaled=False, paused=False)
-        with (
-            mock.patch.object(
-                policy_handlers, "schedule_slurm_policy_evaluation"
-            ) as schedule_mock,
-            mock.patch.object(
-                policy_handlers.transaction,
-                "on_commit",
-                side_effect=lambda callback: callback(),
-            ),
-        ):
-            marketplace_signals.resource_limits_updated.send(
-                sender=resources_models.Resource, resource=unrestricted
-            )
-            marketplace_signals.resource_limits_updated.send(
-                sender=resources_models.Resource, resource=restricted
-            )
+        with mock.patch.object(
+            policy_handlers, "schedule_slurm_policy_evaluation"
+        ) as schedule_mock:
+            for resource in (unrestricted, restricted):
+                domain_events.publish(
+                    orders_events.ResourceLimitsApplied(resource=resource, order=None)
+                )
         schedule_mock.assert_called_once_with(7, "abc")
+
+    def test_order_event_subscribers_run_on_commit(self):
+        # Nothing at startup notices a missing subscription, so this does.
+        expected = {
+            orders_events.ResourceProvisioned: (
+                accounts_handlers.create_offering_user_for_new_resource
+            ),
+            orders_events.ResourceLimitsApplied: (
+                policy_handlers.reevaluate_slurm_policies_when_limits_updated
+            ),
+            orders_events.OrderInfoSet: site_agent_handlers.publish_order_info,
+        }
+        for event_type, handler in expected.items():
+            with self.subTest(event_type.__name__):
+                self.assertIn(
+                    (handler, domain_events.Tier.ON_COMMIT),
+                    [
+                        (s.handler, s.tier)
+                        for s in domain_events.subscriptions(event_type)
+                    ],
+                )
 
     def test_required_signal_listeners_connected(self):
         self.assertEqual(
@@ -614,9 +632,10 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             pass
 
         unrelated_listener.__module__ = "waldur_mastermind.support.handlers"
-        signal = marketplace_signals.resource_limits_updated
+        signal = marketplace_signals.resource_grace_period_changed
         dispatch_uid = (
-            "waldur_mastermind.policy.reevaluate_slurm_policies_when_limits_updated"
+            "waldur_mastermind.marketplace_site_agent."
+            "push_resource_when_grace_period_changes"
         )
         signal.connect(
             unrelated_listener,
@@ -629,7 +648,7 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             dispatch_uid=dispatch_uid,
         )
         try:
-            # Another app's listener is connected, yet policy's is missing.
+            # Another app's listener is connected, yet the site agent's is missing.
             self.assertTrue(signal.has_listeners(resources_models.Resource))
             errors = marketplace_checks.marketplace_signal_listeners_connected(None)
         finally:
@@ -638,12 +657,12 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                 dispatch_uid="test_unrelated_listener",
             )
             signal.connect(
-                policy_handlers.reevaluate_slurm_policies_when_limits_updated,
+                site_agent_module_handlers.push_resource_when_grace_period_changes,
                 sender=resources_models.Resource,
                 dispatch_uid=dispatch_uid,
             )
         self.assertEqual([error.id for error in errors], ["waldur.marketplace.E002"])
-        self.assertIn("resource_limits_updated", errors[0].msg)
+        self.assertIn("resource_grace_period_changed", errors[0].msg)
 
     def test_proposal_provider_and_customer_extensions(self):
         self.assertIsNotNone(marketplace_hooks.proposal.get())

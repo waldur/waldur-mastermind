@@ -29,20 +29,13 @@ def marketplace_hooks_registered(app_configs, **kwargs):
 
 
 # Signals marketplace sends that an installed app must act on. A signal nobody
-# hears is as silent as an unregistered hook: no agent learns of a grace period,
-# no policy lifts a restriction the new limits no longer warrant.
+# hears is as silent as an unregistered hook: no agent learns of a grace period.
 REQUIRED_LISTENERS = (
     (
         "resource_grace_period_changed",
         marketplace_signals.resource_grace_period_changed,
         resources_models.Resource,
         "waldur_mastermind.marketplace_site_agent",
-    ),
-    (
-        "resource_limits_updated",
-        marketplace_signals.resource_limits_updated,
-        resources_models.Resource,
-        "waldur_mastermind.policy",
     ),
 )
 

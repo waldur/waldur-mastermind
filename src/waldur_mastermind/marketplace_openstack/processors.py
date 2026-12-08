@@ -8,7 +8,7 @@ from rest_framework import serializers
 from rest_framework.reverse import reverse
 
 from waldur_core.core import utils as core_utils
-from waldur_mastermind.marketplace import billing_mode, processors, signals
+from waldur_mastermind.marketplace import billing_mode, processors
 from waldur_mastermind.marketplace.processors import (
     copy_attributes,
     get_order_post_data,
@@ -122,11 +122,7 @@ class TenantUpdateProcessor(processors.UpdateScopedResourceProcessor):
     def update_limits_process(self, user):
         scope = self.get_resource()
         if not scope or not isinstance(scope, openstack_models.Tenant):
-            signals.resource_limit_update_failed.send(
-                sender=self.order.resource.__class__,
-                order=self.order,
-                error_message=_("Limit updating is available only for tenants."),
-            )
+            self.fail_limit_update(_("Limit updating is available only for tenants."))
             return
 
         utils.update_limits(self.order)

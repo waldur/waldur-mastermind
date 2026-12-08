@@ -60,7 +60,7 @@
         }
       },
       "info": {
-        "custom_signals": 13,
+        "custom_signals": 6,
         "dependents": 8,
         "detail_loaders": 1,
         "hook_slots": 24,
@@ -75,13 +75,13 @@
       "target": "0 unignored",
       "ratchet": {
         "bypass_imports": {
-          "value": 246,
+          "value": 244,
           "better": "lower"
         }
       },
       "info": {
-        "read_model_imports": 417,
-        "public_imports": 368
+        "read_model_imports": 415,
+        "public_imports": 376
       }
     },
     "M6": {
@@ -162,7 +162,7 @@
       "target": "all services, events, pricing",
       "ratchet": {
         "pyright_files": {
-          "value": 11,
+          "value": 12,
           "better": "higher"
         }
       },

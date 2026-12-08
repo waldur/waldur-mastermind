@@ -7,7 +7,6 @@ from rest_framework import serializers, status
 from rest_framework.reverse import reverse
 
 from waldur_mastermind.common import utils as common_utils
-from waldur_mastermind.marketplace import signals
 from waldur_mastermind.marketplace.catalog.limits import derived_limit_inputs
 from waldur_mastermind.marketplace.catalog.utils import validate_endpoint_domain
 from waldur_mastermind.marketplace.orders import models as orders_models
@@ -205,6 +204,19 @@ class CreateResourceProcessor(AbstractCreateResourceProcessor):
 
 
 class AbstractUpdateResourceProcessor(BaseOrderProcessor):
+    def fail_limit_update(self, error_message) -> None:
+        """Fail the limit update or renewal order with ``error_message``.
+
+        Plugin processors call it from ``update_limits_process`` when the
+        backend cannot take the new limits.
+        """
+        orders_services.fail_order(
+            order_or_resource=self.order,
+            error_message=str(error_message),
+            limit_update=True,
+            skip_if_finished=True,
+        )
+
     def is_update_limit_order(self):
         """Checks if the order is for updating resource limits."""
         return "old_limits" in self.order.attributes
@@ -308,10 +320,8 @@ class AbstractUpdateResourceProcessor(BaseOrderProcessor):
                     step = component.renewal_duration_step or 1
 
                     if min_dur is not None and extension_months < min_dur:
-                        signals.resource_limit_update_failed.send(
-                            sender=resource.__class__,
-                            order=self.order,
-                            error_message=_(
+                        self.fail_limit_update(
+                            _(
                                 "Renewal of {d} months is less than the minimum "
                                 "of {min} months for component '{name}'."
                             ).format(
@@ -323,10 +333,8 @@ class AbstractUpdateResourceProcessor(BaseOrderProcessor):
                         return
 
                     if max_dur is not None and extension_months > max_dur:
-                        signals.resource_limit_update_failed.send(
-                            sender=resource.__class__,
-                            order=self.order,
-                            error_message=_(
+                        self.fail_limit_update(
+                            _(
                                 "Renewal of {d} months exceeds the maximum "
                                 "of {max} months for component '{name}'."
                             ).format(
@@ -340,10 +348,8 @@ class AbstractUpdateResourceProcessor(BaseOrderProcessor):
                     if step > 1:
                         base = min_dur or 0
                         if (extension_months - base) % step != 0:
-                            signals.resource_limit_update_failed.send(
-                                sender=resource.__class__,
-                                order=self.order,
-                                error_message=_(
+                            self.fail_limit_update(
+                                _(
                                     "Renewal of {d} months is not a valid step for "
                                     "component '{name}' (step={step}, base={base})."
                                 ).format(
@@ -361,22 +367,13 @@ class AbstractUpdateResourceProcessor(BaseOrderProcessor):
             # aware of the renewal context for specific plugins.
             done = self.update_limits_process(user)
         except Exception as e:
-            # Use the correct signal for limit update failures
-            signals.resource_limit_update_failed.send(
-                sender=self.order.resource.__class__,
-                order=self.order,
-                error_message=str(e) or str(type(e)),
-            )
+            self.fail_limit_update(str(e) or str(type(e)))
             return
 
         if done:
             # Synchronous renewals and limit updates settle through the same
-            # coordinator (orders.services.complete_order) via the signal handler.
-            signals.resource_limit_update_succeeded.send(
-                sender=self.order.resource.__class__,
-                order=self.order,
-                actor=user,
-            )
+            # coordinator as asynchronous ones.
+            orders_services.complete_order(order_or_resource=self.order, actor=user)
 
     def _process_plan_switch(self, user):
         """

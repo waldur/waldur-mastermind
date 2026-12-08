@@ -39,13 +39,13 @@ Provisioning owns the lifecycle of orders and the resources they create, update,
   - `resources.role_scope.ResourceRoleScope` (answers `catalog.role_scopes`).
   - `resources.offering_dependents.provider` (`dependents.register_provider`).
 - **Lifecycle events**: `resources.events.ResourceActivated`, `resources.events.ResourceTerminated`, `resources.events.ResourcePlanChanged` and `resources.events.ResourceLimitsChanged` (together `resources.events.ResourceLifecycleEvent`), published by `Resource.save` inside its transaction (`resources.lifecycle.publish_after_save`, none under `skip_side_effects()`); `invoices` bills from them and `resources.handlers.maintain_resource_plan_periods` keeps plan periods by them, both subscribed in the transaction.
-- **Emitted signals**: `signals.resource_creation_succeeded`, `signals.resource_deletion_succeeded`, `signals.resource_limit_update_succeeded`, `signals.resource_limit_update_failed`, `signals.resource_creation_validation`, `signals.resource_moved`, `signals.integration_polled`, `signals.order_info_set`.
+- **Order events**: `orders.events.ResourceProvisioned` (a create or restore order succeeded), `orders.events.ResourceLimitsApplied` (a limit update or renewal order applied its limits) and `orders.events.OrderInfoSet` (one side left the other information), published by `orders.services` inside the command's transaction; their subscribers (`accounts`, `policy`, `site_agent`) run on commit.
+- **Emitted signals**: `signals.resource_creation_validation`, `signals.resource_moved`, `signals.integration_polled`.
 - **Composed viewsets & mixins**: `orders.views.ProviderOfferingOrdersMixin`, `resources.views.ProviderOfferingResourcesMixin`, `resources.views.ProviderResourceViewSet` (composed in `provider_resources`).
 
 ## Subscribed events
 
 - `signals.offering_resource_options_changed` -> `resources.handlers.fill_missing_resource_options`: populates newly added default/paired resource options on existing resources.
-- `signals.resource_limit_update_succeeded` / `signals.resource_limit_update_failed` -> `resources.handlers.limit_update_succeeded` / `resources.handlers.limit_update_failed`: applies new `Resource.limits` and completes or fails the updating `Order`.
 - `Offering` `post_save` -> `resources.handlers.follow_grace_windows_when_offering_grace_changes`, `resources.handlers.update_resource_scope_availability_on_offering_state_change`, and service-setting archival handlers in `resources.handlers`.
 - `waldur_core.structure.models.Project` `post_save` -> `orders.handlers.process_invitations_and_orders_when_project_start_date_is_unset` and `resources.handlers.release_grace_pauses_when_project_end_date_changes`.
 - `waldur_core.permissions.utils.register_role_change_guard` -> `resources.handlers.guard_terminated_resource_role_change`: blocks granting or modifying roles on terminated resources.

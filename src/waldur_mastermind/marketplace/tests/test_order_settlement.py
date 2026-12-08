@@ -1,11 +1,20 @@
 from unittest.mock import patch
 
+from django.db.models import signals
 from freezegun import freeze_time
 from rest_framework import test
 
+from waldur_core.core import events as domain_events
 from waldur_mastermind.common.utils import parse_datetime
 from waldur_mastermind.marketplace import models
-from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes, ResourceStates
+from waldur_mastermind.marketplace.accounts import handlers as accounts_handlers
+from waldur_mastermind.marketplace.enums import (
+    SITE_AGENT_OFFERING,
+    OrderStates,
+    OrderTypes,
+    ResourceStates,
+)
+from waldur_mastermind.marketplace.orders import events as orders_events
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.policy import models as policy_models
@@ -386,3 +395,67 @@ class LimitUpdateTriggersPolicyReevaluationTest(test.APITestCase):
         self.assertEqual(
             order.resource.limits, {"node-hours": 2000, "max_tokens": 1000000000}
         )
+
+
+class ResourceProvisionedTest(test.APITestCase):
+    def settle(self, order_type, offering=None):
+        resource = factories.ResourceFactory(
+            state=ResourceStates.CREATING,
+            **({"offering": offering} if offering else {}),
+        )
+        order = factories.OrderFactory(
+            state=OrderStates.EXECUTING,
+            type=order_type,
+            resource=resource,
+            offering=resource.offering,
+            project=resource.project,
+        )
+        with domain_events.captured() as published:
+            orders_services.complete_order(
+                order_or_resource=resource, order_type=order_type
+            )
+        return (
+            resource,
+            order,
+            [
+                event
+                for event in published
+                if isinstance(event, orders_events.ResourceProvisioned)
+            ],
+        )
+
+    def test_create_and_restore_orders_publish_it(self):
+        for order_type in (OrderTypes.CREATE, OrderTypes.RESTORE):
+            with self.subTest(order_type=order_type):
+                resource, order, provisioned = self.settle(order_type)
+                self.assertEqual(len(provisioned), 1)
+                self.assertEqual(provisioned[0].resource.pk, resource.pk)
+                self.assertEqual(provisioned[0].order.pk, order.pk)
+                self.assertEqual(provisioned[0].order_type, order_type)
+
+    @patch(
+        "waldur_mastermind.marketplace.accounts.tasks."
+        "create_or_restore_offering_users_for_project.delay"
+    )
+    def test_provisioned_resource_gets_its_offering_users(self, mock_delay):
+        # The order's own post_save handler schedules the same task when the
+        # order changes state; leave only the event's subscriber to count.
+        dispatch_uid = (
+            "waldur_mastermind.marketplace."
+            "create_offering_users_when_order_becomes_pending_provider"
+        )
+        signals.post_save.disconnect(sender=models.Order, dispatch_uid=dispatch_uid)
+        self.addCleanup(
+            signals.post_save.connect,
+            accounts_handlers.create_offering_users_if_order_is_valid,
+            sender=models.Order,
+            dispatch_uid=dispatch_uid,
+        )
+        offering = factories.OfferingFactory(
+            type=SITE_AGENT_OFFERING,
+            plugin_options={"service_provider_can_create_offering_user": True},
+        )
+
+        resource, _, _ = self.settle(OrderTypes.CREATE, offering=offering)
+
+        mock_delay.assert_called_once_with(resource.project.uuid.hex)

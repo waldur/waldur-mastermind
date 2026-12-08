@@ -25,7 +25,6 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
@@ -340,24 +339,6 @@ def sync_limits(sender, instance: Resource, created=False, **kwargs):
     if not created and not instance.tracker.has_changed("limits"):
         return
     transaction.on_commit(lambda: usage_handlers.update_or_create_quotas(instance))
-
-
-def limit_update_succeeded(sender, order: orders_models.Order, **kwargs):
-    """Handle successful limit updates via the unified completion coordinator."""
-    del sender
-    orders_services.complete_order(order_or_resource=order, actor=kwargs.get("actor"))
-
-
-def limit_update_failed(sender, order: orders_models.Order, error_message="", **kwargs):
-    """Handle failed limit updates via orders.services.fail_order."""
-    del sender
-    resolved_error = str(error_message or kwargs.get("message", ""))
-    orders_services.fail_order(
-        order_or_resource=order,
-        error_message=resolved_error,
-        limit_update=True,
-        skip_if_finished=True,
-    )
 
 
 def resource_has_been_changed(sender, instance: Resource, created=False, **kwargs):
