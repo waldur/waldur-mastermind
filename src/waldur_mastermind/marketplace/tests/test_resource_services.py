@@ -30,6 +30,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders.services import OrderActor
+from waldur_mastermind.marketplace.resources import events as resource_events
 from waldur_mastermind.marketplace.resources import option_secrets, services
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories, fixtures
@@ -1087,3 +1088,78 @@ class ProviderCommandsTest(test.APITestCase):
 
         delay.assert_called_once_with(self.resource.uuid.hex)
         self.assertTrue(models.Resource.objects.filter(pk=self.resource.pk).exists())
+
+
+class BackendSyncTest(test.APITestCase):
+    def setUp(self):
+        self.fixture = fixtures.MarketplaceFixture()
+        self.resource = self.fixture.resource
+        self.resource.state = ResourceStates.OK
+        self.resource.backend_id = "remote-1"
+        self.resource.save()
+
+    def stale(self):
+        return models.Resource.objects.get(pk=self.resource.pk)
+
+    def test_only_what_differs_is_written_and_mirrored_on_the_callers_copy(self):
+        copy = self.stale()
+
+        changed = services.sync_resource_from_backend(
+            resource=copy, backend_id="remote-1", effective_id="vm-7"
+        )
+
+        self.assertEqual(changed, {"effective_id"})
+        self.assertEqual(copy.effective_id, "vm-7")
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.effective_id, "vm-7")
+
+    def test_compares_with_the_stored_resource(self):
+        stale = self.stale()
+        models.Resource.objects.filter(pk=self.resource.pk).update(backend_id="moved")
+
+        changed = services.sync_resource_from_backend(
+            resource=stale, backend_id="remote-1"
+        )
+
+        self.assertEqual(changed, {"backend_id"})
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.backend_id, "remote-1")
+
+    def test_a_reported_state_is_written_as_it_is(self):
+        models.Resource.objects.filter(pk=self.resource.pk).update(
+            state=ResourceStates.TERMINATED
+        )
+
+        services.sync_resource_from_backend(
+            resource=self.stale(), state=ResourceStates.OK
+        )
+
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.state, ResourceStates.OK)
+
+    def test_a_reported_termination_reaches_billing(self):
+        seen = []
+
+        def record(sender, event, **kwargs):
+            seen.append(event)
+
+        resource_events.resource_lifecycle_event.connect(
+            record, sender=models.Resource, dispatch_uid="test-backend-sync"
+        )
+        self.addCleanup(
+            resource_events.resource_lifecycle_event.disconnect,
+            sender=models.Resource,
+            dispatch_uid="test-backend-sync",
+        )
+
+        services.sync_resource_from_backend(
+            resource=self.stale(), state=ResourceStates.TERMINATED
+        )
+
+        self.assertTrue(
+            any(isinstance(event, resource_events.ResourceTerminated) for event in seen)
+        )
+
+    def test_nothing_else_is_mirrored(self):
+        with self.assertRaises(TypeError):
+            services.sync_resource_from_backend(resource=self.stale(), limits={})

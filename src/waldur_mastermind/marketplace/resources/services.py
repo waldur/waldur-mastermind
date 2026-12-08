@@ -31,6 +31,15 @@ Provider commands
     under the resource's lock, so two reports for one resource do not
     interleave.
 
+Backend state
+    What a backend reports about a resource -- its state, identifiers, end
+    date, report, attributes and options -- is mirrored onto it by
+    ``sync_resource_from_backend``, as reported: a remote state is written
+    as it is, not through the state machine, since the remote may move
+    between states that no local transition links. The resource is saved
+    once, under its lock, so the lifecycle events ``Resource.save`` sends
+    reach billing and plan periods.
+
 Change requests
     A project member who may not change a resource's limits or end date files
     a ``ResourceLimitChangeRequest`` or ``ResourceEndDateChangeRequest``, and
@@ -1235,3 +1244,49 @@ def unlink_resource(*, resource: resources_models.Resource, actor: User) -> None
     resource_uuid = resource.uuid.hex
     logger.info("%s has asked to unlink resource %s", actor.full_name, resource_uuid)
     transaction.on_commit(lambda: resources_tasks.unlink_resource.delay(resource_uuid))
+
+
+# --------------------------------------------------------------------------
+# Backend state
+
+#: What ``sync_resource_from_backend`` may mirror onto a resource.
+BACKEND_FIELDS = frozenset(
+    {
+        "state",
+        "backend_id",
+        "effective_id",
+        "end_date",
+        "report",
+        "attributes",
+        "options",
+    }
+)
+
+
+def sync_resource_from_backend(
+    *, resource: resources_models.Resource, **values: Any
+) -> set[str]:
+    """Mirror ``values``, as a backend reports them, onto ``resource``.
+
+    ``values`` are fields of ``BACKEND_FIELDS``; one that differs from the
+    stored value is written. The resource is re-read under its lock and saved
+    once, with only the fields that changed, which are returned and also set
+    on ``resource`` itself, so the caller's copy stays current.
+    """
+    unknown = set(values) - BACKEND_FIELDS
+    if unknown:
+        raise TypeError(
+            f"sync_resource_from_backend does not mirror {', '.join(sorted(unknown))}"
+        )
+    with transaction.atomic():
+        locked = _lock_resource(resource, _any_state)
+        changed = {
+            field for field, value in values.items() if getattr(locked, field) != value
+        }
+        for field in changed:
+            setattr(locked, field, values[field])
+        if changed:
+            locked.save(update_fields=sorted(changed))
+    for field in changed:
+        setattr(resource, field, values[field])
+    return changed
