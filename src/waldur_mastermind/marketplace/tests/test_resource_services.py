@@ -15,7 +15,7 @@ from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from waldur_core.core import events as domain_events
-from waldur_core.core.enums import ReviewStates
+from waldur_core.core.enums import CoreStates, ReviewStates
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.user_actions.models import UserAction
@@ -1059,6 +1059,27 @@ class DirectCommandsTest(test.APITestCase):
         self.assertEqual(self.resource.end_date, end_date)
         self.assertEqual(self.resource.end_date_requested_by, self.staff)
 
+    @mock.patch(
+        "waldur_mastermind.marketplace.resources.tasks.notify_about_resource_termination"
+    )
+    def test_end_date_kept_or_cleared_schedules_no_termination(self, notify):
+        end_date = timezone.now().date() + timedelta(days=30)
+        self.write(end_date=end_date)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            # Left out, set again as it is, then cleared.
+            for change in ({}, {"end_date": end_date}, {"end_date": None}):
+                services.set_end_date(
+                    resource=self.stale(),
+                    actor=self.staff,
+                    message="End date set. User: %(user)s.",
+                    **change,
+                )
+
+        notify.delay.assert_not_called()
+        self.resource.refresh_from_db()
+        self.assertIsNone(self.resource.end_date)
+
 
 class ProviderCommandsTest(test.APITestCase):
     def setUp(self):
@@ -1106,6 +1127,46 @@ class ProviderCommandsTest(test.APITestCase):
         self.assertEqual(self.resource.state, ResourceStates.ERRED)
         self.assertEqual(self.resource.error_message, "Earlier")
         self.assertEqual(self.resource.error_traceback, "Trace")
+
+    def scoped(self, state):
+        scope = structure_factories.TestNewInstanceFactory(
+            state=state, flavor_name="small"
+        )
+        self.resource.scope = scope
+        self.resource.save()
+        return scope
+
+    def backend_writes_during(self, scope, transition):
+        """A backend task writes the scope after the command has read it."""
+        model = type(scope)
+        original = getattr(model, transition)
+
+        def write_then_transition(instance):
+            model.objects.filter(pk=instance.pk).update(flavor_name="large")
+            original(instance)
+
+        return mock.patch.object(model, transition, new=write_then_transition)
+
+    def test_set_ok_writes_the_scope_state_alone(self):
+        scope = self.scoped(CoreStates.ERRED)
+        self.write(state=ResourceStates.ERRED)
+
+        with self.backend_writes_during(scope, "set_ok"):
+            services.mark_resource_ok(resource=self.stale(), actor=self.actor)
+
+        scope.refresh_from_db()
+        self.assertEqual(scope.state, CoreStates.OK)
+        self.assertEqual(scope.flavor_name, "large")
+
+    def test_set_erred_writes_the_scope_state_alone(self):
+        scope = self.scoped(CoreStates.OK)
+
+        with self.backend_writes_during(scope, "set_erred"):
+            services.mark_resource_erred(resource=self.stale(), actor=self.actor)
+
+        scope.refresh_from_db()
+        self.assertEqual(scope.state, CoreStates.ERRED)
+        self.assertEqual(scope.flavor_name, "large")
 
     def test_report_is_replaced(self):
         report = [{"header": "Usage", "body": "All good"}]
@@ -1176,6 +1237,19 @@ class BackendSyncTest(test.APITestCase):
         self.assertEqual(changed, {"backend_id"})
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.backend_id, "remote-1")
+
+    def test_a_stale_copy_is_brought_up_to_date_where_nothing_changed(self):
+        stale = self.stale()
+        models.Resource.objects.filter(pk=self.resource.pk).update(
+            state=ResourceStates.ERRED
+        )
+
+        changed = services.sync_resource_from_backend(
+            resource=stale, state=ResourceStates.ERRED
+        )
+
+        self.assertEqual(changed, set())
+        self.assertEqual(stale.state, ResourceStates.ERRED)
 
     def test_a_reported_state_is_written_as_it_is(self):
         models.Resource.objects.filter(pk=self.resource.pk).update(
