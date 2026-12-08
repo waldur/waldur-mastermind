@@ -23,6 +23,7 @@ from waldur_core.permissions.fixtures import (
     ServiceProviderRole,
 )
 from waldur_core.permissions.models import UserRole
+from waldur_core.structure import models as structure_models
 from waldur_core.structure import utils as structure_utils
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import (
@@ -763,9 +764,17 @@ class RangeChangesTest(ScenarioTestCase):
 
 class NamesTest(ScenarioTestCase):
     def test_non_ascii_project_name(self):
+        # Such a name slugifies to nothing, so the slug is the model name.
+        project = structure_factories.ProjectFactory(name="Проект", slug="")
+        self.assertTrue(project.slug.startswith("project"))
+        self.make_resource(project=project)
+        self.assertEqual(self.group_of(project).name, project.slug)
+
+    def test_empty_slug(self):
+        # Projects created before empty slugs fell back to the model name.
         project = structure_factories.ProjectFactory(name="Проект")
-        project.slug = ""
-        project.save()
+        structure_models.Project.objects.filter(pk=project.pk).update(slug="")
+        project.refresh_from_db()
         self.make_resource(project=project)
         self.assertEqual(self.group_of(project).name, f"p{project.uuid.hex[:8]}")
 

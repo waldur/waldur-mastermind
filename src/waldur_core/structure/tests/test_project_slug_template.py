@@ -72,6 +72,13 @@ class ProjectSlugTemplateGenerationTest(TestCase):
         # p3's counter would be 3, so no collision
         self.assertEqual(p3.slug, f"{customer.slug}-003")
 
+    def test_template_rendering_empty_falls_back_to_model_name(self):
+        customer = factories.CustomerFactory(project_slug_template="{project_name}")
+        first = factories.ProjectFactory(customer=customer, name="!!!", slug="")
+        second = factories.ProjectFactory(customer=customer, name="???", slug="")
+        self.assertEqual(first.slug, "project")
+        self.assertEqual(second.slug, "project-2")
+
     def test_fallback_on_malformed_template(self):
         customer = factories.CustomerFactory(
             project_slug_template="{invalid_var}-{counter_padded}"

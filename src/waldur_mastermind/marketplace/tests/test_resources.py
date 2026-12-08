@@ -4952,6 +4952,21 @@ class ResourceSlugTemplateTest(test.APITestCase):
         resource = self._create_resource(name="A very long resource name")
         self.assertEqual(resource.slug, self.offering.slug)
 
+    def test_name_without_letters_or_digits_gets_model_name_slug(self):
+        for plugin_options in [
+            {},
+            {"resource_slug_max_length": 20},
+            {"resource_slug_template": "---"},
+        ]:
+            with self.subTest(plugin_options=plugin_options):
+                models.Resource.objects.all().delete()
+                self.offering.plugin_options = plugin_options
+                self.offering.save()
+                first = self._create_resource(name="!!!")
+                second = self._create_resource(name="???")
+                self.assertEqual(first.slug, "resource")
+                self.assertEqual(second.slug, "resource-2")
+
 
 class ResourceSlugTemplateValidatorTest(test.APITestCase):
     def _validate(self, template):

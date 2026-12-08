@@ -141,6 +141,19 @@ def generate_slug(name, klass):
         A unique slug string
     """
     base_slug = clean_slug_hyphens(slugify(name)[:SLUG_NAME_LIMIT])
+    return ensure_unique_slug(base_slug, klass)
+
+
+def ensure_unique_slug(base_slug, klass):
+    """
+    Return base_slug, or base_slug-<n> if a slug of klass already has it.
+
+    The suffix is one more than the largest numeric suffix among the slugs
+    of klass that start with base_slug. An empty base, as a name without
+    letters or digits gives, becomes the model's name: an empty slug, or one
+    starting with a hyphen, cannot be used as a backend name.
+    """
+    base_slug = base_slug or klass._meta.model_name
 
     existing_slugs = klass.objects.filter(slug__startswith=base_slug).values_list(
         "slug", flat=True
