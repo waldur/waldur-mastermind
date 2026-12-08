@@ -21,6 +21,7 @@ from waldur_mastermind.chat.tools.output_schemas import (
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.marketplace.catalog.models import Plan
 from waldur_mastermind.marketplace.enums import OrderTypes
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.resources.views import ConsumerResourceViewSet
 
@@ -178,7 +179,7 @@ class PreparePlanChangeTool(BaseTool):
         order = None
         # The price is only meaningful for a plan the switch would accept.
         plan_accepted = passed
-        skipped = []
+        preview = orders_services.Preview()
         if passed:
             passed, order = order_preview.run_check(
                 checks,
@@ -190,7 +191,7 @@ class PreparePlanChangeTool(BaseTool):
                     plan=plan,
                     type=OrderTypes.UPDATE,
                     limits=limits,
-                    preview_skipped_checks=skipped,
+                    preview=preview,
                 ),
             )
 
@@ -216,7 +217,7 @@ class PreparePlanChangeTool(BaseTool):
             "checks": checks,
             "approval": order_preview.approval(access, order) if order else None,
             **order_preview.dependents(access, resource),
-            "not_checked": skipped,
+            "not_checked": preview.skipped_checks,
         }
         head = "Dry run: the plan switch " + (
             "would be accepted." if data["can_submit"] else "would be refused."

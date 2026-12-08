@@ -194,7 +194,7 @@ class PreviewNewOrderTest(ServiceTestMixin, rf_test.APITestCase):
                 skip=OrderCheckSkip.DECIDED_ELSEWHERE & ~OrderCheckSkip.QUOTAS
             )
 
-        check_quotas.assert_called_once_with(draft.order, mock.ANY)
+        check_quotas.assert_called_once_with(draft.order, mock.ANY, preview=mock.ANY)
         self.assertEqual(draft.passed[-1], OrderStage.QUOTAS)
 
     def test_an_order_form_checked_by_the_caller_is_not_checked_again(self):
@@ -207,15 +207,51 @@ class PreviewNewOrderTest(ServiceTestMixin, rf_test.APITestCase):
         self.assertEqual(draft.passed[0], OrderStage.RESOURCE)
         self.assertEqual(draft.order.attributes, {"name": "checked"})
 
-    def test_a_previewed_order_is_marked_as_such(self):
-        skipped = []
+    def caller(self):
+        CloudCheckProcessor.called_cloud = False
+        request = Request(APIRequestFactory().post("/"))
+        request.user = self.fixture.staff
+        return OrderActor.from_request(request)
 
-        self.assertTrue(
-            orders_utils.order_is_previewed(
-                self.draft(preview_skipped_checks=skipped).order
+    def test_the_checks_a_preview_leaves_out_are_named(self):
+        with mock.patch.object(
+            orders_utils, "get_order_processor", return_value=CloudCheckProcessor
+        ):
+            draft = self.draft(
+                actor=self.caller(),
+                skip=OrderCheckSkip.DECIDED_ELSEWHERE & ~OrderCheckSkip.OFFERING_TYPE,
             )
+
+        self.assertTrue(draft.accepted, draft.error)
+        self.assertEqual(draft.skipped_checks, ("the live cloud check",))
+        self.assertFalse(CloudCheckProcessor.called_cloud)
+
+    def test_an_order_drafted_without_a_preview_runs_every_check(self):
+        resource = factories.ResourceFactory(
+            project=self.project, offering=self.offering, state=ResourceStates.OK
         )
-        self.assertFalse(orders_utils.order_is_previewed(self.draft().order))
+        with mock.patch.object(
+            orders_utils, "get_order_processor", return_value=CloudCheckProcessor
+        ):
+            orders_services.draft_order(
+                resource=resource,
+                actor=self.caller(),
+                type=OrderTypes.TERMINATE,
+                skip=OrderCheckSkip.DECIDED_ELSEWHERE & ~OrderCheckSkip.OFFERING_TYPE,
+            )
+
+        self.assertTrue(CloudCheckProcessor.called_cloud)
+
+
+class CloudCheckProcessor(CreateResourceProcessor):
+    """A processor whose validation would call the provider's cloud."""
+
+    called_cloud = False
+
+    def validate_order(self, request):
+        if self.skip_in_preview("the live cloud check"):
+            return
+        type(self).called_cloud = True
 
 
 # The stages, and the steps only placing takes, in the order they are called.

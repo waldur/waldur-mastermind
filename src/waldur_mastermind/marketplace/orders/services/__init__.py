@@ -24,6 +24,7 @@ that write its resource, so a command holding the order alone would wait on the
 resource while settlement, holding the resource, waits on the order.
 """
 
+from waldur_mastermind.marketplace.orders.previews import Preview  # noqa: F401
 from waldur_mastermind.marketplace.orders.services.execution import (  # noqa: F401
     cancel_executing_order,
     complete_order,

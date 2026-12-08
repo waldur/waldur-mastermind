@@ -209,7 +209,6 @@ class PrepareOrderTool(BaseTool):
         validated = serializer.validated_data
         plan = validated.get("plan")
         # The order the endpoint would place, through place_order's stages.
-        skipped: list[str] = []
         draft = orders_services.preview_new_order(
             project=validated["project"],
             offering=validated["offering"],
@@ -222,7 +221,6 @@ class PrepareOrderTool(BaseTool):
             ),
             resource_slug=validated.get("slug") or "",
             checked=serializer.checked_order,
-            preview_skipped_checks=skipped,
         )
         checks.extend(_stage_checks(draft))
         order = draft.order
@@ -243,7 +241,7 @@ class PrepareOrderTool(BaseTool):
             checks,
             price,
             approval,
-            skipped,
+            draft.skipped_checks,
         )
 
     @staticmethod

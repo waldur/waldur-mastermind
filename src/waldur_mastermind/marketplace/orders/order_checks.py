@@ -60,6 +60,7 @@ from waldur_mastermind.marketplace.orders import queries as order_queries
 from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders.option_changes import clean_option_change
+from waldur_mastermind.marketplace.orders.previews import Preview
 from waldur_mastermind.marketplace.orders.processors import CreateResourceProcessor
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
@@ -458,6 +459,7 @@ def check_placed_order(
     checks_limits: bool,
     skip: OrderCheckSkip,
     skip_cls: type[OrderCheckSkip],
+    preview: Preview | None = None,
 ) -> None:
     if not skip & skip_cls.AVAILABILITY:
         check_availability(order)
@@ -473,9 +475,11 @@ def check_placed_order(
     if not skip & skip_cls.TERMS_OF_SERVICE and (
         config.ENFORCE_USER_CONSENT_FOR_OFFERINGS
     ):
-        confirm_offering_consent(order, actor, accepting_terms_of_service)
+        confirm_offering_consent(
+            order, actor, accepting_terms_of_service, preview=preview
+        )
     if not skip & skip_cls.OFFERING_TYPE:
-        orders_utils.validate_order(order, actor.request)
+        orders_utils.validate_order(order, actor.request, preview=preview)
     if (
         not skip & skip_cls.LIMIT_INCREASE_ONLY
         and order.type == OrderTypes.UPDATE
@@ -508,6 +512,7 @@ def confirm_offering_consent(
     order: orders_models.Order,
     actor: OrderActor,
     accepting_terms_of_service: bool,
+    preview: Preview | None = None,
 ) -> None:
     offering = order.offering
     if has_support_access(actor.request):
@@ -524,7 +529,8 @@ def confirm_offering_consent(
         raise serializers.ValidationError(
             _("You must accept Terms of Service before creating orders.")
         )
-    if orders_utils.order_is_previewed(order):
+    if preview is not None:
+        # A preview records no consent; the order placed for real does.
         return
     active_tos = offering.terms_of_service_configs.filter(is_active=True).first()
     version = active_tos.version if active_tos else ""
@@ -536,7 +542,10 @@ def confirm_offering_consent(
 
 
 def check_quotas(
-    order: orders_models.Order, actor: OrderActor, plugin_manager: Any = None
+    order: orders_models.Order,
+    actor: OrderActor,
+    plugin_manager: Any = None,
+    preview: Preview | None = None,
 ) -> None:
     try:
         if not order.offering.scope:
@@ -549,7 +558,7 @@ def check_quotas(
     )
     if not processor_class or not issubclass(processor_class, CreateResourceProcessor):
         return
-    processor = processor_class(order)
+    processor = processor_class(order, preview=preview)
     serializer_class = processor.get_serializer_class()
     if not serializer_class:
         return
