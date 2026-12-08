@@ -15,6 +15,7 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
+from waldur_core.core import events as domain_events
 from waldur_core.core import mixins as core_mixins
 from waldur_core.core import signals as core_signals
 from waldur_core.structure import filters as structure_filters
@@ -715,12 +716,19 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             invoices_marketplace_hooks.INVOICES_REPORTING,
         )
 
-        # Billing signals are registered by invoices on marketplace models.
-        resource_receivers = resource_events.resource_lifecycle_event._live_receivers(
-            marketplace_models.Resource
-        )[0]
+        # Invoices bills from the resource lifecycle events, in their transaction:
+        # nothing at startup notices a missing or on-commit subscription.
         self.assertIn(
-            invoices_handlers.bill_resource_lifecycle_event, resource_receivers
+            (
+                invoices_handlers.bill_resource_lifecycle_event,
+                domain_events.Tier.IN_TRANSACTION,
+            ),
+            [
+                (s.handler, s.tier)
+                for s in domain_events.subscriptions(
+                    resource_events.ResourceLifecycleEvent
+                )
+            ],
         )
         usage_receivers = signals.post_save._live_receivers(
             marketplace_models.ComponentUsage

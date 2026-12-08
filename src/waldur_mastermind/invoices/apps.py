@@ -150,17 +150,17 @@ class InvoiceConfig(AppConfig):
             dispatch_uid="waldur_mastermind.invoices.create_initial_revision_Invoice",
         )
 
+        from waldur_core.core import events as domain_events
         from waldur_core.permissions.pat_filtering import register_pat_filter
         from waldur_core.structure import hooks as structure_hooks
         from waldur_mastermind.marketplace.resources import events as resource_events
-        from waldur_mastermind.marketplace.resources import models as resources_models
         from waldur_mastermind.marketplace.usage import models as usage_models
 
         from . import billing_usage, filters, marketplace_hooks, vat
 
-        resource_events.resource_lifecycle_event.connect(
+        domain_events.subscribe_in_transaction(
+            resource_events.ResourceLifecycleEvent,
             handlers.bill_resource_lifecycle_event,
-            sender=resources_models.Resource,
             dispatch_uid="waldur_mastermind.invoices.bill_resource_lifecycle_event",
         )
         signals.post_save.connect(

@@ -9,6 +9,7 @@ class MarketplaceConfig(AppConfig):
     verbose_name = "Marketplace"
 
     def ready(self):
+        from waldur_core.core import events as domain_events
         from waldur_core.core import models as core_models
         from waldur_core.core import signals as core_signals
         from waldur_core.logging import availability as event_availability
@@ -355,9 +356,9 @@ class MarketplaceConfig(AppConfig):
             "soft_delete_resource_projects_when_resource_is_terminated",
         )
 
-        resource_events.resource_lifecycle_event.connect(
+        domain_events.subscribe_in_transaction(
+            resource_events.ResourceLifecycleEvent,
             resources_handlers.maintain_resource_plan_periods,
-            sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.maintain_resource_plan_periods",
         )
 
