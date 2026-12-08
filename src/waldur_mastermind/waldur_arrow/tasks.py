@@ -23,6 +23,7 @@ from waldur_core.structure import models as structure_models
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.usage import models as usage_models
 
 from . import billing_changes, models
@@ -2303,19 +2304,12 @@ def _sync_resource_from_subscription(
 
         if resource:
             # Update existing resource
-            resource.name = info["name"]
-            resource.report = report
-            resource.current_usages = current_usages
-            # Merge attributes
-            resource.attributes = {**resource.attributes, **attributes}
-            resource.save(
-                update_fields=[
-                    "name",
-                    "report",
-                    "current_usages",
-                    "attributes",
-                    "modified",
-                ]
+            resources_services.sync_resource_from_backend(
+                resource=resource,
+                name=info["name"],
+                report=report,
+                current_usages=current_usages,
+                merge={"attributes": attributes},
             )
             logger.info(f"Updated resource {resource.uuid} for subscription {sub_id}")
 
@@ -2327,7 +2321,7 @@ def _sync_resource_from_subscription(
             # Create new resource with plan
             if not plan:
                 plan = offering.plans.first()
-            resource = resources_models.Resource.objects.create(
+            resource = resources_services.create_resource(
                 name=info["name"],
                 offering=offering,
                 project=project,
@@ -2337,6 +2331,7 @@ def _sync_resource_from_subscription(
                 report=report,
                 current_usages=current_usages,
                 attributes=attributes,
+                init_cost=False,
             )
             logger.info(f"Created resource {resource.uuid} for subscription {sub_id}")
 

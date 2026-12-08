@@ -13,7 +13,10 @@ from waldur_kubernetes import backend as kubernetes_backend
 from waldur_kubernetes.exceptions import KubernetesException
 from waldur_mastermind.marketplace.enums import SCRIPT_OFFERING, ResourceStates
 from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.marketplace.resources import serializers as resources_serializers
+from waldur_mastermind.marketplace.resources import (
+    serializers as resources_serializers,
+)
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.usage import serializers as usage_serializers
 from waldur_mastermind.marketplace_script import models as marketplace_script_models
 from waldur_mastermind.marketplace_script import serializers, utils
@@ -90,25 +93,30 @@ def pull_resource(resource_id):
                     data={"report": new_report}, context=context
                 )
                 if report_serializer.is_valid():
-                    resource.report = report_serializer.validated_data["report"]
-                    resource.save(update_fields=["report"])
+                    resources_services.sync_resource_from_backend(
+                        resource=resource,
+                        report=report_serializer.validated_data["report"],
+                    )
                 else:
                     logger.error(
                         f"Validation failed when processing report for {resource},"
                         f"{new_report}, validation errors: {report_serializer.errors}"
                     )
     except Exception as e:
-        resource.set_state_erred()
-        if e:
-            resource.error_message = str(e).splitlines()[0]
-            resource.error_traceback = str(e)
+        error_text = str(e)
+        values = {"state": ResourceStates.ERRED}
+        if error_text:
+            values["error_message"] = error_text.splitlines()[0]
+            values["error_traceback"] = error_text
+        resources_services.sync_resource_from_backend(resource=resource, **values)
     else:
         if resource.state != ResourceStates.OK:
-            resource.set_state_ok()
-            resource.error_message = ""
-            resource.error_traceback = ""
-    finally:
-        resource.save()
+            resources_services.sync_resource_from_backend(
+                resource=resource,
+                state=ResourceStates.OK,
+                error_message="",
+                error_traceback="",
+            )
 
 
 @shared_task
@@ -172,17 +180,20 @@ def resource_options_have_been_changed(resource_id, options_old):
             environment=environment,
         )
     except Exception as e:
-        resource.set_state_erred()
-        if e:
-            resource.error_message = str(e).splitlines()[0]
-            resource.error_traceback = str(e)
+        error_text = str(e)
+        values = {"state": ResourceStates.ERRED}
+        if error_text:
+            values["error_message"] = error_text.splitlines()[0]
+            values["error_traceback"] = error_text
+        resources_services.sync_resource_from_backend(resource=resource, **values)
     else:
         if resource.state != ResourceStates.OK:
-            resource.set_state_ok()
-            resource.error_message = ""
-            resource.error_traceback = ""
-    finally:
-        resource.save()
+            resources_services.sync_resource_from_backend(
+                resource=resource,
+                state=ResourceStates.OK,
+                error_message="",
+                error_traceback="",
+            )
 
 
 WALDUR_K8S_LABEL_SELECTOR = ",".join(f"{k}={v}" for k, v in WALDUR_K8S_LABELS.items())

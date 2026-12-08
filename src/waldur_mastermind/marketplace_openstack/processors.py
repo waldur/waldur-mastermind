@@ -14,6 +14,7 @@ from waldur_mastermind.marketplace.processors import (
     get_order_post_data,
 )
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace_openstack import views
 from waldur_mastermind.marketplace_openstack.utils import delete_instance
 from waldur_openstack import models as openstack_models
@@ -99,8 +100,9 @@ class TenantCreateProcessor(processors.BaseCreateResourceProcessor):
             order.save(update_fields=["limits"])
         resource = order.resource
         if limits != resource.limits:
-            resource.limits = limits
-            resource.save(update_fields=["limits"])
+            resources_services.sync_resource_from_backend(
+                resource=resource, limits=limits
+            )
         return super().send_request(user)
 
     @classmethod

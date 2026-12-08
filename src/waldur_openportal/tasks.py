@@ -21,6 +21,7 @@ from waldur_core.structure import models as structure_models
 from waldur_mastermind.invoices import models as invoice_models
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import services as resources_services
 
 from . import backend, config, exceptions, models, remote_project_service, utils
 from .board import OpenPortalBoard, _trim_job
@@ -1672,7 +1673,7 @@ def create_default_resources(serialized_managed_project):
                     logger.debug(
                         f"OpenPortal - Removing previously failed resource {existing_resource} for {offering} in {project}"
                     )
-                    existing_resource.delete()
+                    resources_services.delete_resource(resource=existing_resource)
                 elif existing_resource.state == resources_models.Resource.States.OK:
                     num_successful += 1
 
@@ -1682,7 +1683,7 @@ def create_default_resources(serialized_managed_project):
                         logger.error(
                             f"OpenPortal - Too many resources created for {offering} in {project} - deleting {existing_resource}"
                         )
-                        existing_resource.delete()
+                        resources_services.delete_resource(resource=existing_resource)
 
 
 def update_award(

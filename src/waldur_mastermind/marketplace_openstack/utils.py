@@ -25,11 +25,13 @@ from waldur_mastermind.marketplace.enums import (
     OPENSTACK_VOLUME_OFFERING,
     OfferingStates,
     OrderTypes,
+    ResourceStates,
 )
 from waldur_mastermind.marketplace.offering_merge import log as offering_merge_log
 from waldur_mastermind.marketplace.offering_merge import models as offering_merge_models
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.resources.utils import (
     get_resource_state,
     import_resource_metadata,
@@ -121,36 +123,34 @@ def create_offering_components(offering):
 def import_volume_metadata(resource: resources_models.Resource):
     import_resource_metadata(resource)
     volume = cast(openstack_models.Volume, resource.scope)
-    resource.backend_metadata["size"] = volume.size
-
-    if volume.instance:
-        resource.backend_metadata["instance_uuid"] = volume.instance.uuid.hex
-        resource.backend_metadata["instance_name"] = volume.instance.name
-    else:
-        resource.backend_metadata["instance_uuid"] = None
-        resource.backend_metadata["instance_name"] = None
-
-    if volume.type:
-        resource.backend_metadata["type_name"] = volume.type.name
-    else:
-        resource.backend_metadata["type_name"] = None
-
-    resource.save(update_fields=["backend_metadata"])
+    metadata = {
+        "size": volume.size,
+        "instance_uuid": volume.instance.uuid.hex if volume.instance else None,
+        "instance_name": volume.instance.name if volume.instance else None,
+        "type_name": volume.type.name if volume.type else None,
+    }
+    resources_services.sync_resource_from_backend(
+        resource=resource, merge={"backend_metadata": metadata}
+    )
 
 
 def import_instance_metadata(resource: resources_models.Resource):
     import_resource_metadata(resource)
     instance = cast(openstack_models.Instance, resource.scope)
-    resource.backend_metadata["internal_ips"] = instance.internal_ips
-    resource.backend_metadata["external_ips"] = instance.external_ips
-    resource.backend_metadata["flavor_name"] = instance.flavor_name
-    resource.backend_metadata["image_name"] = instance.image_name
+    metadata = {
+        "internal_ips": instance.internal_ips,
+        "external_ips": instance.external_ips,
+        "flavor_name": instance.flavor_name,
+        "image_name": instance.image_name,
+    }
     bootable_volume = instance.volumes.filter(bootable=True).first()
     if bootable_volume and (bootable_volume.image or bootable_volume.image_name):
-        resource.backend_metadata["system_volume_image_name"] = (
+        metadata["system_volume_image_name"] = (
             bootable_volume.image_name or bootable_volume.image.name
         )
-    resource.save(update_fields=["backend_metadata"])
+    resources_services.sync_resource_from_backend(
+        resource=resource, merge={"backend_metadata": metadata}
+    )
 
 
 def get_offering(offering_type, scope):
@@ -293,12 +293,11 @@ def import_usage(resource: resources_models.Resource):
     # the fresh values directly — the ComponentUsage mirror would otherwise
     # latch at the monthly peak or grow with cumulative core-hours, neither
     # of which is the at-a-glance number the user expects.
-    resource.refresh_from_db(fields=["current_usages"])
-    current = dict(resource.current_usages or {})
-    current.update({k: float(v) for k, v in usages.items()})
-    resource.current_usages = current
-    resource.last_sync = timezone.now()
-    resource.save(update_fields=["current_usages", "last_sync"])
+    resources_services.sync_resource_from_backend(
+        resource=resource,
+        last_sync=timezone.now(),
+        merge={"current_usages": {k: float(v) for k, v in usages.items()}},
+    )
 
 
 def import_limits(resource: resources_models.Resource):
@@ -311,8 +310,10 @@ def import_limits(resource: resources_models.Resource):
     if not tenant:
         return
 
-    resource.limits = import_quotas(resource.offering, tenant.quota_limits)
-    resource.save(update_fields=["limits"])
+    resources_services.sync_resource_from_backend(
+        resource=resource,
+        limits=import_quotas(resource.offering, tenant.quota_limits),
+    )
 
 
 def tenant_limit_plan_validator(limits: dict):
@@ -439,8 +440,7 @@ def import_limits_when_storage_mode_is_switched(resource: resources_models.Resou
         }
         limits.update(volume_type_limits)
 
-    resource.limits = limits
-    resource.save(update_fields=["limits"])
+    resources_services.sync_resource_from_backend(resource=resource, limits=limits)
 
 
 def push_tenant_limits(resource: resources_models.Resource):
@@ -1241,8 +1241,9 @@ def terminate_expired_instances_and_volumes_of_tenant(tenant: openstack_models.T
             resource = resources_models.Resource.objects.get(
                 project=instance.project, scope=instance
             )
-            resource.set_state_terminated()
-            resource.save()
+            resources_services.sync_resource_from_backend(
+                resource=resource, state=ResourceStates.TERMINATED
+            )
         except resources_models.Resource.DoesNotExist:
             pass
         instance.delete()
@@ -1252,8 +1253,9 @@ def terminate_expired_instances_and_volumes_of_tenant(tenant: openstack_models.T
             resource = resources_models.Resource.objects.get(
                 project=volume.project, scope=volume
             )
-            resource.set_state_terminated()
-            resource.save()
+            resources_services.sync_resource_from_backend(
+                resource=resource, state=ResourceStates.TERMINATED
+            )
         except resources_models.Resource.DoesNotExist:
             pass
         volume.delete()
@@ -1474,19 +1476,18 @@ def create_marketplace_resource_for_imported_resources(
             instance.id,
         )
         return
-    resource = resources_models.Resource(
+    common_kwargs = {
         # backend_id is None if instance is being restored from backup because
         # on database level there's uniqueness constraint enforced for backend_id
         # but in marketplace resource backend_is not nullable
-        backend_id=instance.backend_id or "",
-        project=instance.project,
-        state=get_resource_state(instance.state),
-        name=instance.name,
-        scope=instance,
-        created=instance.created,
-        plan=plan,
-        offering=offering,
-    )
+        "backend_id": instance.backend_id or "",
+        "project": instance.project,
+        "state": get_resource_state(instance.state),
+        "name": instance.name,
+        "scope": instance,
+        "created": instance.created,
+        "plan": plan,
+    }
 
     if isinstance(instance, openstack_models.Instance):
         offering = offering or get_offering(
@@ -1496,10 +1497,9 @@ def create_marketplace_resource_for_imported_resources(
         if not offering:
             return
 
-        resource.offering = offering
-
-        resource.init_cost()
-        resource.save()
+        resource = resources_services.create_resource(
+            offering=offering, **common_kwargs
+        )
         import_instance_metadata(resource)
         update_external_addresses_of_resource(resource)
 
@@ -1509,10 +1509,9 @@ def create_marketplace_resource_for_imported_resources(
         if not offering:
             return
 
-        resource.offering = offering
-
-        resource.init_cost()
-        resource.save()
+        resource = resources_services.create_resource(
+            offering=offering, **common_kwargs
+        )
         import_volume_metadata(resource)
 
     if isinstance(instance, openstack_models.Tenant):
@@ -1523,14 +1522,12 @@ def create_marketplace_resource_for_imported_resources(
         if not offering:
             return
 
-        resource.offering = offering
-        resource.init_cost()
         backend = instance.get_backend()
-
         storage_mode = offering.plugin_options.get("storage_mode")
         limits = backend.get_tenant_limits(instance, storage_mode == STORAGE_MODE_FIXED)
-        resource.limits = limits
-        resource.save()
+        resource = resources_services.create_resource(
+            offering=offering, limits=limits, **common_kwargs
+        )
         import_resource_metadata(resource)
         create_offerings_for_volume_and_instance(instance)
 
@@ -1677,9 +1674,10 @@ def update_external_addresses_of_resource(resource: resources_models.Resource):
         if floating_ip.external_address:
             external_addresses.append(floating_ip.external_address)
 
-    if resource.backend_metadata.get("external_address") != external_addresses:
-        resource.backend_metadata["external_address"] = external_addresses
-        resource.save(update_fields=["backend_metadata"])
+    resources_services.sync_resource_from_backend(
+        resource=resource,
+        merge={"backend_metadata": {"external_address": external_addresses}},
+    )
 
 
 def _ips_of_port(port: openstack_models.Port) -> list[str]:
@@ -1781,13 +1779,15 @@ def update_tenant_ip_addresses(tenant: openstack_models.Tenant):
 
     ip_index = [entries[address] for address in sorted(entries)]
     ip_addresses = [entry["address"] for entry in ip_index]
-    if (
-        resource.backend_metadata.get("ip_addresses") != ip_addresses
-        or resource.backend_metadata.get("ip_index") != ip_index
-    ):
-        resource.backend_metadata["ip_addresses"] = ip_addresses
-        resource.backend_metadata["ip_index"] = ip_index
-        resource.save(update_fields=["backend_metadata"])
+    resources_services.sync_resource_from_backend(
+        resource=resource,
+        merge={
+            "backend_metadata": {
+                "ip_addresses": ip_addresses,
+                "ip_index": ip_index,
+            }
+        },
+    )
 
 
 class _TenantIpAddressesUpdate:

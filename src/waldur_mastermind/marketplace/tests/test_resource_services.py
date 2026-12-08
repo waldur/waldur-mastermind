@@ -1282,4 +1282,111 @@ class BackendSyncTest(test.APITestCase):
 
     def test_nothing_else_is_mirrored(self):
         with self.assertRaises(TypeError):
-            services.sync_resource_from_backend(resource=self.stale(), limits={})
+            services.sync_resource_from_backend(resource=self.stale(), slug="other")
+
+    def test_merge_patches_dict_fields_under_lock_without_clobbering_other_keys(self):
+        models.Resource.objects.filter(pk=self.resource.pk).update(
+            backend_metadata={"existing": "keep", "hypervisor": "old"}
+        )
+        stale = self.stale()
+        models.Resource.objects.filter(pk=self.resource.pk).update(
+            backend_metadata={"existing": "keep", "concurrent": "added"}
+        )
+
+        changed = services.sync_resource_from_backend(
+            resource=stale,
+            merge={"backend_metadata": {"hypervisor": "node-1"}},
+        )
+
+        self.assertEqual(changed, {"backend_metadata"})
+        expected = {
+            "existing": "keep",
+            "concurrent": "added",
+            "hypervisor": "node-1",
+        }
+        self.assertEqual(stale.backend_metadata, expected)
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.backend_metadata, expected)
+
+    def test_merge_rejects_unknown_or_overlapping_fields(self):
+        with self.assertRaises(TypeError):
+            services.sync_resource_from_backend(
+                resource=self.stale(), merge={"state": {"a": 1}}
+            )
+        with self.assertRaises(TypeError):
+            services.sync_resource_from_backend(
+                resource=self.stale(),
+                limits={"cpu": 1},
+                merge={"limits": {"cpu": 2}},
+            )
+
+    def test_apply_policy_flags_updates_flags_attribution_and_clears_grace_pause(self):
+        models.Resource.objects.filter(pk=self.resource.pk).update(
+            paused=True,
+            paused_by_grace_period=True,
+            attributes={"existing": "value"},
+        )
+        copy = self.stale()
+
+        written = services.apply_policy_flags(
+            resource=copy,
+            flags={"paused": False, "downscaled": True},
+            attribution={"paused": {"action": "reset_pausing"}},
+            actor=self.fixture.staff,
+            comment="Policy test comment",
+        )
+
+        self.assertEqual(
+            written, {"attributes", "paused", "paused_by_grace_period", "downscaled"}
+        )
+        self.assertFalse(copy.paused)
+        self.assertFalse(copy.paused_by_grace_period)
+        self.assertTrue(copy.downscaled)
+        self.assertEqual(copy.attributes["existing"], "value")
+        self.assertEqual(
+            copy.attributes["_policy_attribution"]["paused"],
+            {"action": "reset_pausing"},
+        )
+        self.resource.refresh_from_db()
+        self.assertFalse(self.resource.paused)
+        self.assertFalse(self.resource.paused_by_grace_period)
+        self.assertTrue(self.resource.downscaled)
+
+    def test_apply_policy_flags_rejects_non_flag_fields(self):
+        with self.assertRaises(TypeError):
+            services.apply_policy_flags(
+                resource=self.stale(),
+                flags={"state": True},
+                attribution={},
+                actor=self.fixture.staff,
+                comment="nope",
+            )
+
+    def test_hand_over_pause_to_grace_period_is_idempotent(self):
+        copy = self.stale()
+        self.assertTrue(services.hand_over_pause_to_grace_period(resource=copy))
+        self.assertTrue(copy.paused_by_grace_period)
+        self.resource.refresh_from_db()
+        self.assertTrue(self.resource.paused_by_grace_period)
+
+        self.assertFalse(
+            services.hand_over_pause_to_grace_period(resource=self.stale())
+        )
+
+    def test_create_and_delete_resource(self):
+        created = services.create_resource(
+            project=self.fixture.project,
+            offering=self.fixture.offering,
+            name="imported-res",
+            backend_id="ext-123",
+            state=ResourceStates.OK,
+            attributes={"source": "sync"},
+            init_cost=False,
+        )
+        self.assertTrue(models.Resource.objects.filter(pk=created.pk).exists())
+        self.assertEqual(created.name, "imported-res")
+        self.assertEqual(created.backend_id, "ext-123")
+        self.assertEqual(created.attributes, {"source": "sync"})
+
+        services.delete_resource(resource=created)
+        self.assertFalse(models.Resource.objects.filter(pk=created.pk).exists())
