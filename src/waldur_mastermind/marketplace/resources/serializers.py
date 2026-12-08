@@ -9,7 +9,6 @@ from django.core.exceptions import (
     ObjectDoesNotExist,
     ValidationError,
 )
-from django.db import transaction
 from django.db.models import (
     Count,
     Manager,
@@ -2700,29 +2699,13 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
         submitted = self.initial_data.get("options")
         return list(submitted) if isinstance(submitted, dict) else []
 
-    def lock_and_validate_unique_options(self):
-        """Re-check the submitted values under the offering lock.
-
-        Must run inside the transaction that writes them.
-        """
-        resource: resources_models.Resource = self.instance
-        resources_utils.lock_offering_for_option_changes(resource.offering)
-        options = self.validated_data.get("options", {})
-        self._validate_unique_options(
-            {key: options[key] for key in self.submitted_options if key in options}
-        )
-
     def update(self, instance, validated_data):
-        with transaction.atomic():
-            self.lock_and_validate_unique_options()
-            # Saved over the row as it is under the lock: a change to the model
-            # selection is told to the resource's keys by comparing it with the
-            # stored one, which a concurrent update may have changed since the
-            # instance was read.
-            locked = resources_models.Resource.objects.select_for_update().get(
-                pk=instance.pk
-            )
-            return super().update(locked, validated_data)
+        # Saving the instance this serializer was given would write a copy
+        # that may be stale over the stored options, unlocked.
+        raise NotImplementedError(
+            "Resource options are written by resources.services "
+            "(update_resource_options, write_resource_options)."
+        )
 
 
 class ResourceOfferingSerializer(serializers.ModelSerializer):

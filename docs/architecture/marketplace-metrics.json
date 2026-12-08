@@ -17,13 +17,13 @@
       "target": "<= 6",
       "ratchet": {
         "http_transactions": {
-          "value": 29,
+          "value": 28,
           "better": "lower"
         }
       },
       "info": {
         "views": 22,
-        "serializers": 7
+        "serializers": 6
       }
     },
     "M3": {
@@ -81,7 +81,7 @@
       },
       "info": {
         "read_model_imports": 417,
-        "public_imports": 370
+        "public_imports": 368
       }
     },
     "M6": {
