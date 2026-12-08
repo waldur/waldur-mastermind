@@ -57,8 +57,11 @@ ORDER_FSM_METHODS = {
 }
 
 
+SERVICES = "src/waldur_mastermind/marketplace/orders/services/"
+
+
 class OrderTransitionOwnershipAstTest(SimpleTestCase):
-    """Static guard: orders/services.py is the sole owner of Order transitions,
+    """Static guard: orders/services/ is the sole owner of Order transitions,
     and orders/views.py has zero transaction.atomic blocks."""
 
     def test_orders_views_contains_zero_transaction_atomic_blocks(self):
@@ -73,9 +76,8 @@ class OrderTransitionOwnershipAstTest(SimpleTestCase):
 
     def test_order_transitions_live_only_in_orders_services(self):
         # Every Order FSM call and order.state assignment across production code
-        # must go through orders/services.py.
+        # must go through orders/services/.
         allowed = {
-            "src/waldur_mastermind/marketplace/orders/services.py",
             "src/waldur_mastermind/marketplace/orders/models.py",
             "src/waldur_mastermind/marketplace/orders/order_checks.py",
         }
@@ -85,7 +87,7 @@ class OrderTransitionOwnershipAstTest(SimpleTestCase):
             if "tests" in parts or "migrations" in parts:
                 continue
             rel = str(path.relative_to(ROOT))
-            if rel in allowed:
+            if rel in allowed or rel.startswith(SERVICES):
                 continue
             tree = ast.parse(path.read_text())
             for node in ast.walk(tree):

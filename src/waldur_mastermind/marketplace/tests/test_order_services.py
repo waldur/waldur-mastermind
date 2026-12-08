@@ -12,7 +12,7 @@ from rest_framework.test import APIRequestFactory
 
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace import models, plugins
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderStates,
@@ -376,7 +376,7 @@ class QuotaCheckContextTest(ServiceTestMixin, rf_test.APITestCase):
         )
 
         with mock.patch.object(
-            orders_services.plugins.manager, "get_processor", return_value=Processor
+            plugins.manager, "get_processor", return_value=Processor
         ):
             orders_services.check_quotas(order, OrderActor.from_request(request))
 

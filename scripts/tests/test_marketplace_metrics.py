@@ -100,7 +100,7 @@ def test_order_constructions_resolve_the_marketplace_order():
         """,
     )
     service = source(
-        f"{MP}.orders.services",
+        f"{MP}.orders.services.placement",
         """
         from waldur_mastermind.marketplace.orders.models import Order
 
