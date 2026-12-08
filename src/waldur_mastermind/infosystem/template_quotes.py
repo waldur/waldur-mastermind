@@ -199,9 +199,15 @@ class ListPricer:
             raise billing_simulation.SimulationError(
                 _("The plan is billed by quantity, which has no monthly price.")
             )
-        return quantize_price(
-            Decimal(str(plan.get_estimate(limits or None))) * factor * count
+        # The estimate starts from the plan's own unit price, which nothing
+        # keeps in step with its fixed components; the invoice bills the
+        # components, so they replace it.
+        estimate = (
+            Decimal(str(plan.get_estimate(limits or None)))
+            - Decimal(str(plan.unit_price or 0))
+            + Decimal(str(plan.fixed_price or 0))
         )
+        return quantize_price(estimate * factor * count)
 
 
 class EstimatePricer(ListPricer):
@@ -216,8 +222,15 @@ class EstimatePricer(ListPricer):
         self.project = project
 
 
-def _pricer(customer, project, month=None):
-    return Pricer(customer, project, month) if customer else ListPricer()
+def _pricer(customer, project, month=None, exact=False):
+    """The plans' own estimates, for an organization only the plans it may
+    order; with ``exact``, its month simulated with its discounts and
+    credit."""
+    if customer is None:
+        return ListPricer()
+    if exact:
+        return Pricer(customer, project, month)
+    return EstimatePricer(customer, project)
 
 
 def _plan_visible(plan, pricer) -> bool:
@@ -290,18 +303,18 @@ def quote(
     tier=DEFAULT_TIER,
     profile=enums.EnvironmentKinds.PRODUCTION,
     choices=None,
-    month=None,
 ) -> dict:
     """Every function of ``template`` with the offerings that can provide
     it, priced, and the one chosen: the offering named in ``choices`` (by
-    template component uuid) if it fits, else the cheapest. Without a
-    ``customer``, at the list prices of what every organization may order."""
+    template component uuid) if it fits, else the cheapest. By the plans' own
+    estimates, for a ``customer`` only the plans it may order; without one,
+    at the list prices of what every organization may order."""
     if tier not in TIERS:
         raise TemplateError(_("Unknown size."))
     if profile not in PROFILES:
         raise TemplateError(_("Unknown environment."))
     choices = choices or {}
-    pricer = _pricer(customer, project, month)
+    pricer = _pricer(customer, project)
     rows = []
     total = Decimal(0)
     complete = True
@@ -399,12 +412,7 @@ def capacity_quote(
     if exact and customer is None:
         raise TemplateError(_("Exact prices are for an organization."))
     need = _CapacityNeed(category=category)
-    if exact:
-        pricer = _pricer(customer, project, month)
-    elif customer is not None:
-        pricer = EstimatePricer(customer, project)
-    else:
-        pricer = ListPricer()
+    pricer = _pricer(customer, project, month, exact)
     offerings = _offerings(need, customer)
     if offering is not None:
         offerings = [o for o in offerings if o.pk == offering.pk]
@@ -664,7 +672,6 @@ def cost_plan(
     tier=DEFAULT_TIER,
     choices=None,
     excluded=None,
-    month=None,
 ) -> dict:
     """The template priced through its phases, as the calculator shows it:
     what test, staging and production each cost a month. Each function keeps
@@ -672,7 +679,7 @@ def cost_plan(
     template component uuids it leaves out."""
     excluded = excluded or {}
     quotes = {
-        phase: quote(template, customer, project, tier, phase, choices, month)
+        phase: quote(template, customer, project, tier, phase, choices)
         for phase in PLAN_PHASES
     }
     production = quotes[enums.EnvironmentKinds.PRODUCTION]

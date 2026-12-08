@@ -461,6 +461,22 @@ class CapacityQuoteTest(QuoteFixture):
         # 4 vCPU at 2 and 8 GB RAM at 1, a month.
         self.assertEqual(Decimal(row["monthly"]), Decimal(16))
 
+    def test_estimates_bill_fixed_components_as_the_invoice_does(self):
+        # A monthly fee the plan's own unit price does not include.
+        backup = marketplace_factories.OfferingComponentFactory(
+            offering=self.cheap, type="backup", billing_type=BillingTypes.FIXED
+        )
+        marketplace_factories.PlanComponentFactory(
+            plan=self.cheap_plan, component=backup, price=Decimal(5), amount=1
+        )
+        sizing = [{"key": "prod:1", "sizing": {"vcpu": 4, "ram": 8}}]
+        estimated = self.capacity(sizing, offering=self.cheap.uuid.hex)
+        exact = self.capacity(sizing, offering=self.cheap.uuid.hex, exact=True)
+        for response in (estimated, exact):
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+            row = response.data["offerings"][0]["rows"][0]
+            self.assertEqual(Decimal(row["monthly"]), Decimal(21))
+
     def test_estimates_leave_out_plans_the_organization_may_not_order(self):
         group = structure_factories.OrganizationGroupFactory()
         self.cheap_plan.organization_groups.add(group)
@@ -853,6 +869,14 @@ class ListPriceQuoteTest(QuoteFixture):
         self.assertEqual(listed.data["monthly"], priced.data["monthly"])
         _row, candidates = self.chosen(listed, "app")
         self.assertTrue(candidates["Cheap VMs"]["fits"])
+
+    def test_an_organization_is_priced_without_simulating_its_month(self):
+        with mock.patch.object(
+            template_quotes.billing_simulation, "simulate"
+        ) as simulate:
+            response = self.quote(customer=self.customer.uuid.hex)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        simulate.assert_not_called()
 
     def test_any_signed_in_user_may_ask(self):
         self.client.force_authenticate(structure_fixtures.UserFixture().user)

@@ -2321,9 +2321,9 @@ class TemplateQuoteRequestSerializer(serializers.Serializer):
         required=False,
         allow_null=True,
         help_text=_(
-            "Price for this organization: its discounts, and only the plans "
-            "it may order. Without it, the list prices of the offerings "
-            "every organization may order."
+            "Price for this organization: only the plans it may order, at "
+            "their own prices, before its discounts and credit. Without it, "
+            "the list prices of the offerings every organization may order."
         ),
     )
     project = serializers.SlugRelatedField(

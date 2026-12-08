@@ -109,9 +109,10 @@ def get_cost_plan_pdf_data(plan: dict, customer) -> dict:
             "total": str(_("Per month")),
             "note": str(
                 _(
-                    "Prices are net, excluding VAT, from the marketplace on the "
-                    "date above. Each phase runs the functions at the size of "
-                    "its environment."
+                    "Prices are the plans' own, net, excluding VAT, from the "
+                    "marketplace on the date above, before any discount or "
+                    "credit. Each phase runs the functions at the size of its "
+                    "environment."
                 )
             ),
         },
