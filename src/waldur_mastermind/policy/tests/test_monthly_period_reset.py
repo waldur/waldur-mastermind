@@ -16,6 +16,7 @@ from django.test import TestCase
 from freezegun import freeze_time
 from rest_framework import status, test
 
+from waldur_core.core import events as domain_events
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices.billing_usage import (
@@ -32,10 +33,8 @@ from waldur_mastermind.policy.tests.factories import SlurmPeriodicUsagePolicyFac
 
 def _disconnect_billing_signals():
     """Disconnect billing signals that conflict with freeze_time."""
-    resource_events.resource_lifecycle_event.disconnect(
-        bill_resource_lifecycle_event,
-        sender=marketplace_models.Resource,
-        dispatch_uid="waldur_mastermind.invoices.bill_resource_lifecycle_event",
+    domain_events.unsubscribe(
+        "waldur_mastermind.invoices.bill_resource_lifecycle_event"
     )
     signals.post_save.disconnect(
         schedule_component_usage_billing,
@@ -46,9 +45,9 @@ def _disconnect_billing_signals():
 
 def _reconnect_billing_signals():
     """Reconnect billing signals after tests."""
-    resource_events.resource_lifecycle_event.connect(
+    domain_events.subscribe_in_transaction(
+        resource_events.ResourceLifecycleEvent,
         bill_resource_lifecycle_event,
-        sender=marketplace_models.Resource,
         dispatch_uid="waldur_mastermind.invoices.bill_resource_lifecycle_event",
     )
     signals.post_save.connect(

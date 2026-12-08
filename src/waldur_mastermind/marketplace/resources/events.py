@@ -1,22 +1,20 @@
 """What happened to a resource, decided once when it is saved.
 
 ``resources.lifecycle.classify`` tells, for one save of a ``Resource``, which
-of these moments it was; ``Resource.save`` sends each through
-``resource_lifecycle_event`` inside the transaction of the save. Receivers
-that must hold or fall with the change (billing, plan periods) act at once:
-if one raises, the save rolls back. Receivers with external effects (Celery,
-messages to agents) wrap them in ``transaction.on_commit`` themselves.
+of these moments it was; ``Resource.save`` publishes each
+(``waldur_core.core.events``) inside the transaction of the save. Subscribers
+that must hold or fall with the change (billing, plan periods) subscribe in
+the transaction: if one raises, the save rolls back. Subscribers with external
+effects (Celery, messages to agents) subscribe on commit.
 
-The events carry the saved instance: receivers run in the same process and
-transaction, and need the resource as saved. Saves under
-``skip_side_effects()`` send none.
+The events carry the saved instance: in-transaction subscribers run in the
+same process and transaction, and need the resource as saved. Saves under
+``skip_side_effects()`` publish none.
 """
 
 import dataclasses
 import datetime
 from typing import TYPE_CHECKING, Any
-
-from django.dispatch import Signal
 
 if TYPE_CHECKING:
     from waldur_mastermind.marketplace.resources.models import Resource
@@ -56,6 +54,3 @@ class ResourceLimitsChanged:
 ResourceLifecycleEvent = (
     ResourceActivated | ResourceTerminated | ResourcePlanChanged | ResourceLimitsChanged
 )
-
-#: Sent with ``event=`` one of the events above, by ``Resource`` as sender.
-resource_lifecycle_event = Signal()

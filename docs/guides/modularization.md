@@ -361,16 +361,33 @@ model.
 | `resources.resource_api_keys` | `api_keys.resource_api_keys` | whether a resource has API keys, and how many per state |
 | `api_keys.agent_commands` | `site_agent.api_key_commands` | carrying a command on an API key to the agents, and whether one received it |
 
-**Signals and registries** in the kernel. The upstream domain fires them and
-the downstream one connects in `ready()`:
+**Domain events.** The upstream domain publishes a frozen dataclass with
+`waldur_core.core.events.publish(event)`, and the downstream one subscribes in
+`ready()` in one of two tiers:
 
-- `resources.events.resource_lifecycle_event`, sent by `Resource.save`
-  inside the transaction of the save with what `resources.lifecycle`
-  decided the save was: activated, terminated, plan or limits changed.
-  `invoices` bills from it and `resources` keeps plan periods by it, so a
-  receiver that raises undoes the change; receivers with external effects
-  wrap them in `transaction.on_commit`. Receive these instead of reading
-  `Resource.tracker` for those moments;
+- `subscribe_in_transaction`: runs inside the publisher's transaction, so a
+  subscriber that raises undoes the change. For what must hold or fall with
+  it: billing, plan periods, project groups.
+- `subscribe_on_commit`: runs once the transaction commits and never after a
+  rollback; a failure is logged and the other subscribers still run. For
+  external effects: Celery tasks, messages to agents, audit logs, emails. Such
+  a subscriber must be idempotent.
+
+Nothing is dispatched under `skip_side_effects()`. The dispatcher has no
+startup check: a test asserts that each subscription the domain cannot do
+without is in place, in its tier (`waldur_core.core.events.subscriptions()`).
+
+- `resources.events.ResourceLifecycleEvent` (`ResourceActivated`,
+  `ResourceTerminated`, `ResourcePlanChanged`, `ResourceLimitsChanged`),
+  published by `Resource.save` inside the transaction of the save with what
+  `resources.lifecycle` decided the save was. `invoices` bills from it and
+  `resources` keeps plan periods by it, both in the transaction. Subscribe to
+  these instead of reading `Resource.tracker` for those moments.
+
+**Signals and registries** in the kernel. The upstream domain fires them and
+the downstream one connects in `ready()`. The custom signals become domain
+events as the command that owns each one lands (#1493):
+
 - `signals.offering_moved` and `signals.resource_moved`, sent inside the
   transaction that moves the offering or resource (`posix` ensures project
   groups);

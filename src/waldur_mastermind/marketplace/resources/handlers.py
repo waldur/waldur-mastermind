@@ -154,9 +154,7 @@ def _close_resource_plan_period(resource: resources_models.Resource) -> None:
     ).update(end=now())
 
 
-def maintain_resource_plan_periods(
-    sender, event: resource_events.ResourceLifecycleEvent, **kwargs
-):
+def maintain_resource_plan_periods(event: resource_events.ResourceLifecycleEvent):
     """Keep a resource's plan periods in step with its lifecycle, from the
     same events billing follows, so that the two cannot drift apart."""
     if isinstance(event, resource_events.ResourceActivated):

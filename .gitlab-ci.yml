@@ -868,10 +868,12 @@ Run type checkings:
         src/waldur_lexis/apps.py
     # The marketplace and invoices hook slots and every module that fills one:
     # the providers' Protocols name each callback's parameters, and only
-    # pyright checks a registration against them.
+    # pyright checks a registration against them. The domain event dispatcher
+    # sits beside the slots.
     - |
       uv run pyright \
         src/waldur_core/core/slots.py \
+        src/waldur_core/core/events.py \
         src/waldur_mastermind/marketplace/hooks.py \
         src/waldur_mastermind/invoices/hooks.py \
         src/waldur_mastermind/invoices/marketplace_hooks.py \
