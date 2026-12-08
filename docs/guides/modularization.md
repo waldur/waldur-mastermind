@@ -170,10 +170,10 @@ flowchart TD
   otherwise falls back silently, which in billing means wrong invoices.
 - Hook or signal: a hook is a query, or a command whose effect the caller
   depends on (a renewal billed, a discount priced). A fact the lower layer
-  only announces, with no return value and nothing it waits for, is a signal:
-  `invoices.signals.component_usage_billed`,
-  `marketplace.signals.resource_limits_updated` and
-  `resource_grace_period_changed`. The receiver decides whether the fact
+  only announces, with no return value and nothing it waits for, is a domain
+  event (`marketplace.orders.events.ResourceLimitsApplied`) or, until it is
+  converted, a signal (`invoices.signals.component_usage_billed`,
+  `resource_grace_period_changed`). The receiver decides whether the fact
   concerns it (policy, not marketplace, knows that only a downscaled or paused
   resource needs re-evaluation).
 - A signal an installed app must hear is listed in its sender's
@@ -317,7 +317,7 @@ follow three boundary rules when interacting with marketplace contexts:
 | `invoices` | `supporting` | Monthly customer ledger (`Invoice`, `InvoiceItem`, `CustomerCredit`, `ProjectCredit`, `MonthlyCompensation`). Reads `catalog`, `resources`, `orders` and `usage` models, shares pure formulas from `pricing`, and fills `hooks.invoices_billing` and `hooks.invoices_reporting` (`hooks.InvoicesBillingProvider`, `hooks.InvoicesReportingProvider`) so marketplace can check invoice mutability and revenue aggregates without importing `invoices`. |
 | `billing` | `supporting` | Cached `PriceEstimate` rollups per `Project` and `Customer`. Subscribes to marketplace and invoice lifecycle signals and reads `catalog`, `resources` and `invoices`. |
 | `proposal` | `supporting` | Calls for proposals, reviews and resource allocations. Reads `catalog` offerings/plans, registers `dependents.register_provider` and fills `hooks.proposal` (`hooks.ProposalProvider`) to guard offerings/plans used in active calls, and places orders through provisioning entry points. |
-| `policy` | `supporting` | Cost, SLURM periodic and component usage policies (`ProjectEstimatedCostPolicy`, `CustomerEstimatedCostPolicy`, `SlurmPeriodicUsagePolicy`). Subscribes to `signals.resource_creation_validation`, `signals.resource_limits_updated` and `invoices.signals.component_usage_billed`, fills `hooks.policy` (`hooks.PolicyProvider`), and requests pause/downscale/notify actions on resources. |
+| `policy` | `supporting` | Cost, SLURM periodic and component usage policies (`ProjectEstimatedCostPolicy`, `CustomerEstimatedCostPolicy`, `SlurmPeriodicUsagePolicy`). Subscribes to `signals.resource_creation_validation`, `orders.events.ResourceLimitsApplied` (on commit) and `invoices.signals.component_usage_billed`, fills `hooks.policy` (`hooks.PolicyProvider`), and requests pause/downscale/notify actions on resources. |
 | `promotions` | `supporting` | Promotional `Campaign` discounts on offerings and resources. Fills `hooks.active_campaigns_counter` and `invoices.hooks.promotions`, and subscribes to resource activation signals to apply campaign discounts. |
 | `support` | `supporting` | Helpdesk/ticketing (`Issue`, `Comment`) and request-based order fulfilment (`marketplace_support`). Fills `hooks.unresolved_tickets_counter` and links issues to orders and resources. |
 | `chat` | `supporting` | AI assistant tools and streaming responses. Treats marketplace models and filters as read-only query surfaces and delegates actions to validated API/service entry points. |
@@ -383,6 +383,13 @@ without is in place, in its tier (`waldur_core.core.events.subscriptions()`).
   `resources.lifecycle` decided the save was. `invoices` bills from it and
   `resources` keeps plan periods by it, both in the transaction. Subscribe to
   these instead of reading `Resource.tracker` for those moments.
+- `orders.events.ResourceProvisioned`, `ResourceLimitsApplied` and
+  `OrderInfoSet`, published by `orders.services` when a create or restore
+  order succeeds, a limit update or renewal order applies its limits, and one
+  side of an order leaves information for the other. `accounts` creates the
+  project's offering users, `policy` re-evaluates a downscaled or paused
+  resource against its SLURM periodic policies, and `site_agent` tells the
+  agents, all on commit.
 
 **Signals and registries** in the kernel. The upstream domain fires them and
 the downstream one connects in `ready()`. The custom signals become domain
@@ -395,15 +402,10 @@ events as the command that owns each one lands (#1493):
   options are saved (`resources` gives its resources the option values they
   lack, as `catalog.options.k8s_egress` says);
 - `signals.integration_polled`, sent by the order and resource list and
-  retrieve views and the GLAuth directory views, and `signals.order_info_set`,
-  sent when one side sets order information for the other. `site_agent`
-  records an agent's request against the offering's integration status and
-  tells the agents; the sender names what it served and never whether the
-  client is an agent;
-- `signals.resource_limits_updated`, sent inside the transaction that
-  applies a limit update order (`policy` re-evaluates a downscaled or paused
-  resource against its SLURM periodic policies once it commits), and
-  `signals.resource_grace_period_changed`, sent when a grace period window
+  retrieve views and the GLAuth directory views. `site_agent` records an
+  agent's request against the offering's integration status; the sender names
+  what it served and never whether the client is an agent;
+- `signals.resource_grace_period_changed`, sent when a grace period window
   opens, ends or is cancelled (`marketplace_site_agent` pushes the resource to
   the offering's agent);
 - `dependents.register_provider`, asked before a change of an offering, plan,

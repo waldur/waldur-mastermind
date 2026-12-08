@@ -9,7 +9,6 @@ from waldur_core.core import utils as core_utils
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.middleware import get_skip_side_effects
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
 )
@@ -181,11 +180,6 @@ def notify_about_new_order(order_uuid):
 def notify_consumer_about_provider_info(order_uuid):
     order = orders_models.Order.objects.get(uuid=order_uuid)
 
-    # Sent regardless of email notification settings.
-    marketplace_signals.order_info_set.send(
-        sender=orders_models.Order, order=order, action="provider_info_set"
-    )
-
     if not order.offering.plugin_options.get("notify_about_provider_consumer_messages"):
         return
 
@@ -230,11 +224,6 @@ def notify_consumer_about_provider_info(order_uuid):
 @shared_task(name=task_name("tasks.notify_provider_about_consumer_info"))
 def notify_provider_about_consumer_info(order_uuid):
     order = orders_models.Order.objects.get(uuid=order_uuid)
-
-    # Sent regardless of email notification settings.
-    marketplace_signals.order_info_set.send(
-        sender=orders_models.Order, order=order, action="consumer_info_set"
-    )
 
     if not order.offering.plugin_options.get("notify_about_provider_consumer_messages"):
         return

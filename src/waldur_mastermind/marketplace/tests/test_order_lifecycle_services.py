@@ -19,12 +19,12 @@ from freezegun import freeze_time
 from rest_framework import serializers
 from rest_framework import test as rf_test
 
+from waldur_core.core import events as domain_events
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.logging import models as logging_models
 from waldur_core.logging.enums import EventType
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace import models, plugins
-from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     SITE_AGENT_OFFERING,
@@ -33,6 +33,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import events as orders_events
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.orders import utils as orders_utils
@@ -394,21 +395,18 @@ class UnifiedOrderSettlementParityTest(rf_test.APITestCase):
                 created_by=self.user,
                 **make_order_kwargs(plan_a, plan_b, initial_end),
             )
-            signals_seen = []
-
-            def on_limits(sender, resource, **kw):
-                signals_seen.append(resource.pk)
-
-            marketplace_signals.resource_limits_updated.connect(on_limits)
-            try:
+            with domain_events.captured() as published:
                 if mode == "sync":
                     orders_utils.process_order(order, self.user)
                 else:
                     orders_services.complete_order(
                         order_or_resource=order, actor=self.user
                     )
-            finally:
-                marketplace_signals.resource_limits_updated.disconnect(on_limits)
+            signals_seen = [
+                event
+                for event in published
+                if isinstance(event, orders_events.ResourceLimitsApplied)
+            ]
 
             order.refresh_from_db()
             resource.refresh_from_db()
@@ -505,26 +503,16 @@ class UnifiedOrderSettlementParityTest(rf_test.APITestCase):
                 state=OrderStates.EXECUTING,
                 created_by=self.user,
             )
-            deletion_signals = []
-
-            def on_deleted(sender, instance, **kw):
-                deletion_signals.append(instance.pk)
-
-            marketplace_signals.resource_deletion_succeeded.connect(on_deleted)
-            try:
-                if mode == "sync":
-                    orders_utils.process_order(order, self.user)
-                else:
-                    orders_services.complete_order(order_or_resource=order)
-            finally:
-                marketplace_signals.resource_deletion_succeeded.disconnect(on_deleted)
+            if mode == "sync":
+                orders_utils.process_order(order, self.user)
+            else:
+                orders_services.complete_order(order_or_resource=order)
 
             order.refresh_from_db()
             resource.refresh_from_db()
             self.assertEqual(order.state, OrderStates.DONE)
             self.assertEqual(resource.state, ResourceStates.TERMINATED)
             self.assertEqual(resource.api_keys.count(), 0)
-            self.assertEqual(deletion_signals, [resource.pk])
             self.assertTrue(
                 logging_models.Event.objects.filter(
                     event_type=EventType.MARKETPLACE_RESOURCE_TERMINATE_SUCCEEDED,

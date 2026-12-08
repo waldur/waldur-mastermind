@@ -15,7 +15,6 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.orders import services as orders_services
-from waldur_mastermind.marketplace.signals import resource_limit_update_succeeded
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace_openstack import (
     CORES_TYPE,
@@ -91,7 +90,7 @@ class BaseTenantInvoiceTest(test.APITestCase):
         )
         resource.set_state_updating()
         resource.save()
-        resource_limit_update_succeeded.send(sender=resource.__class__, order=order)
+        orders_services.complete_order(order_or_resource=order)
 
     def delete_resource(self, resource):
         orders_services.complete_order(

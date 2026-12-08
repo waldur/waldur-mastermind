@@ -28,6 +28,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import events as orders_events
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import handlers as resources_handlers
 from waldur_mastermind.marketplace.tests import factories, fixtures
@@ -920,11 +921,11 @@ class OfferingUserCreationWithUsernameTest(APITestCase):
             state=ResourceStates.OK,
         )
 
-        # Call the handler function inside captureOnCommitCallbacks to execute deferred callbacks
-        with self.captureOnCommitCallbacks(execute=True):
-            accounts_handlers.create_offering_user_for_new_resource(
-                None, resource, created=True
+        accounts_handlers.create_offering_user_for_new_resource(
+            orders_events.ResourceProvisioned(
+                resource=resource, order=None, order_type=OrderTypes.CREATE
             )
+        )
 
         # Verify a single batch Celery task was dispatched for the project
         mock_delay.assert_called_once_with(self.fixture.project.uuid.hex)

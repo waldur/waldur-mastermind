@@ -42,7 +42,7 @@ from waldur_mastermind.marketplace.enums import (
     SpendingLimitPeriods,
 )
 from waldur_mastermind.marketplace.models import OrderStates, ResourceStates
-from waldur_mastermind.marketplace.orders import tasks as orders_tasks
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.site_agent import handlers as mp_site_agent_handlers
 from waldur_mastermind.marketplace.site_agent import utils as mp_site_agent_utils
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
@@ -456,10 +456,14 @@ class ProducerConformanceTest(ConformanceMixin, test.APITestCase):
 
     def test_order_info_notifications(self):
         order = self.fixture.order
-        with self.capture() as received:
-            with mock.patch.object(core_utils, "broadcast_mail"):
-                orders_tasks.notify_consumer_about_provider_info(order.uuid.hex)
-                orders_tasks.notify_provider_about_consumer_info(order.uuid.hex)
+        with mock.patch.object(core_utils, "broadcast_mail"):
+            with self.capture() as received:
+                orders_services.set_order_provider_info(
+                    order=order, provider_message="Provider info"
+                )
+                orders_services.set_order_consumer_info(
+                    order=order, consumer_message="Consumer info"
+                )
         self.assert_conforms("OrderInfoMessage", received, action="provider_info_set")
         self.assert_conforms("OrderInfoMessage", received, action="consumer_info_set")
 

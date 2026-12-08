@@ -1,17 +1,5 @@
 from django.dispatch import Signal
 
-# providing_args=['order']
-resource_limit_update_succeeded = Signal()
-
-# providing_args=['order', 'error_message']
-resource_limit_update_failed = Signal()
-
-# providing_args=['instance']
-resource_creation_succeeded = Signal()
-
-# providing_args=['instance']
-resource_deletion_succeeded = Signal()
-
 # providing_args=['resource', 'cost']
 # Sent before a new resource is created to allow validation by other modules
 # Receivers can raise PolicyException to prevent creation
@@ -46,23 +34,9 @@ resource_moved = Signal()
 integration_polled = Signal()
 
 
-# providing_args=['resource']
-# Sent inside the transaction that applies a limit update order, once the
-# resource holds its new limits. policy re-evaluates a downscaled or paused
-# resource against its SLURM periodic policies, so a restriction the new limits
-# no longer warrant is lifted without waiting for the next periodic run.
-resource_limits_updated = Signal()
-
-
 # providing_args=['resource', 'event_type']
 # Sent when a resource's grace period window opens, ends or is cancelled;
 # event_type is the MARKETPLACE_RESOURCE_GRACE_PERIOD_* event just logged. The
 # site agent module pushes the resource to the offering's agent; the sender
 # need not know.
 resource_grace_period_changed = Signal()
-
-
-# providing_args=['order', 'action']
-# Sent when the provider or the consumer sets order information for the other
-# side; action is "provider_info_set" or "consumer_info_set".
-order_info_set = Signal()

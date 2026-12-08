@@ -53,6 +53,7 @@ class MarketplaceConfig(AppConfig):
         from waldur_mastermind.marketplace.maintenance import (
             handlers as maintenance_handlers,
         )
+        from waldur_mastermind.marketplace.orders import events as orders_events
         from waldur_mastermind.marketplace.orders import handlers as orders_handlers
         from waldur_mastermind.marketplace.posix import handlers as posix_handlers
         from waldur_mastermind.marketplace.resource_projects import (
@@ -366,18 +367,6 @@ class MarketplaceConfig(AppConfig):
             resources_handlers.sync_limits,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.sync_limits",
-        )
-
-        marketplace_signals.resource_limit_update_succeeded.connect(
-            resources_handlers.limit_update_succeeded,
-            sender=models.Resource,
-            dispatch_uid="waldur_mastermind.marketplace.resource_limit_update_succeeded",
-        )
-
-        marketplace_signals.resource_limit_update_failed.connect(
-            resources_handlers.limit_update_failed,
-            sender=models.Resource,
-            dispatch_uid="waldur_mastermind.marketplace.resource_limit_update_failed",
         )
 
         for resource_serializer in BaseResourceSerializer.get_subclasses():
@@ -782,9 +771,9 @@ class MarketplaceConfig(AppConfig):
             dispatch_uid="waldur_mastermind.marketplace.create_offering_users_when_order_becomes_pending_provider",
         )
 
-        marketplace_signals.resource_creation_succeeded.connect(
+        domain_events.subscribe_on_commit(
+            orders_events.ResourceProvisioned,
             accounts_handlers.create_offering_user_for_new_resource,
-            sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.create_offering_user_for_new_resource",
         )
 
@@ -923,7 +912,8 @@ class MarketplaceConfig(AppConfig):
             site_agent_handlers.record_integration_poll,
             dispatch_uid="waldur_mastermind.marketplace.record_integration_poll",
         )
-        marketplace_signals.order_info_set.connect(
+        domain_events.subscribe_on_commit(
+            orders_events.OrderInfoSet,
             site_agent_handlers.publish_order_info,
             dispatch_uid="waldur_mastermind.marketplace.publish_order_info",
         )

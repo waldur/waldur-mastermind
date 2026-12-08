@@ -34,7 +34,7 @@ Site agent is the marketplace-side adapter for `waldur-site-agent` instances run
 ## Subscribed events
 
 - `signals.integration_polled` -> `site_agent.handlers.record_integration_poll`: stamps `IntegrationStatus` when an authenticated site-agent user-agent polls `orders`, `resources`, or `glauth` endpoints (`site_agent.utils.is_site_agent_request`).
-- `signals.order_info_set` -> `site_agent.handlers.publish_order_info`: pushes provider/consumer order info updates to the message queue.
+- `orders.events.OrderInfoSet`, on commit -> `site_agent.handlers.publish_order_info`: pushes provider/consumer order info updates to the message queue.
 - `Order`, `Resource`, and `ResourceEndDateChangeRequest` `post_save` -> `site_agent.handlers.send_order_state_change_to_message_queue`, `site_agent.handlers.send_resource_state_change_to_message_queue`, `site_agent.handlers.send_end_date_change_request_to_message_queue`.
 - `OfferingUser`, `ServiceProviderAccount`, and `waldur_core.core.models.User` `post_save` / `post_delete` -> `site_agent.handlers.send_offering_user_created_message`, `site_agent.handlers.send_offering_user_updated_message`, `site_agent.handlers.send_offering_user_deleted_message`, `site_agent.handlers.send_provider_account_created_message`, `site_agent.handlers.send_provider_account_updated_message`, `site_agent.handlers.send_provider_account_deleted_message`, `site_agent.handlers.send_user_attribute_update_message`, `site_agent.handlers.send_user_account_status_message`.
 

@@ -37,6 +37,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import events as orders_events
 from waldur_mastermind.marketplace.orders.models import Order
 from waldur_mastermind.marketplace.resources.models import Resource
 
@@ -404,28 +405,31 @@ def request_offering_user_deletion_when_project_access_lost(sender, instance, **
     )
 
 
-def create_offering_user_for_new_resource(sender, instance: Resource, **kwargs):
-    """Defer offering user creation to Celery after resource creation succeeds."""
-    resource = instance
-    project = resource.project
+def _may_create_offering_users(resource: Resource) -> bool:
     offering = resource.offering
     if offering.type not in OFFERING_USER_ALLOWED_OFFERING_TYPES:
         logger.info(
             "The offering %s does not support offering users feature.", offering
         )
-        return
+        return False
 
     if not offering.plugin_options.get("service_provider_can_create_offering_user"):
         logger.info(
             "It is not allowed to create users for current offering %s.", offering
         )
-        return
+        return False
+    return True
 
-    transaction.on_commit(
-        lambda: accounts_tasks.create_or_restore_offering_users_for_project.delay(
-            project.uuid.hex
+
+def create_offering_user_for_new_resource(event: orders_events.ResourceProvisioned):
+    """Have Celery create or restore the project's offering users once a create
+    or restore order succeeded. Subscribed on commit; creating or restoring
+    them twice leaves the same users."""
+    resource = event.resource
+    if _may_create_offering_users(resource):
+        accounts_tasks.create_or_restore_offering_users_for_project.delay(
+            resource.project.uuid.hex
         )
-    )
 
 
 def create_offering_users_when_resource_recovers(
@@ -436,7 +440,7 @@ def create_offering_users_when_resource_recovers(
     Only an OK resource (or one whose create order is approved) gets accounts,
     so a member added while it was ERRED or UPDATING gets none, and its return
     to OK is the only moment to catch up. Reaching OK from CREATING is left to
-    ``resource_creation_succeeded`` (:func:`create_offering_user_for_new_resource`).
+    ``orders.events.ResourceProvisioned`` (:func:`create_offering_user_for_new_resource`).
     """
     if created or not instance.tracker.has_changed("state"):
         return
@@ -444,7 +448,14 @@ def create_offering_users_when_resource_recovers(
         return
     if instance.tracker.previous("state") == ResourceStates.CREATING:
         return
-    create_offering_user_for_new_resource(sender, instance)
+    if not _may_create_offering_users(instance):
+        return
+    project_uuid = instance.project.uuid.hex
+    transaction.on_commit(
+        lambda: accounts_tasks.create_or_restore_offering_users_for_project.delay(
+            project_uuid
+        )
+    )
 
 
 def create_offering_users_if_order_is_valid(

@@ -30,7 +30,7 @@ import enum
 import logging
 from collections.abc import Collection
 from decimal import Decimal
-from typing import Any, TypedDict, cast
+from typing import Any, Literal, TypedDict, cast
 
 from django.db import transaction
 from django.utils import timezone
@@ -39,13 +39,14 @@ from django_fsm import TransitionNotAllowed
 from rest_framework import serializers
 from rest_framework.request import Request
 
+from waldur_core.core import events as domain_events
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.models import User
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import hooks, plugins, signals
+from waldur_mastermind.marketplace import hooks, plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.enums import (
@@ -53,6 +54,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.orders import events as orders_events
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_approval, order_checks
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
@@ -1037,6 +1039,7 @@ def _set_order_party_info(
     updates: list[tuple[str, Any]],
     attachment_field: str,
     notify_task: Any,
+    action: Literal["provider_info_set", "consumer_info_set"],
 ) -> orders_models.Order:
     with transaction.atomic():
         locked, _resource = order_checks.lock_resource_then_order(order)
@@ -1051,6 +1054,7 @@ def _set_order_party_info(
         if update_fields:
             locked.save(update_fields=update_fields)
         order_uuid_hex = locked.uuid.hex
+        domain_events.publish(orders_events.OrderInfoSet(order=locked, action=action))
         transaction.on_commit(lambda: notify_task.delay(order_uuid_hex))
         order_checks.sync_order_in_memory(order, locked)
     return locked
@@ -1073,6 +1077,7 @@ def set_order_provider_info(
         ],
         "provider_message_attachment",
         orders_tasks.notify_consumer_about_provider_info,
+        "provider_info_set",
     )
 
 
@@ -1091,6 +1096,7 @@ def set_order_consumer_info(
         ],
         "consumer_message_attachment",
         orders_tasks.notify_provider_about_consumer_info,
+        "consumer_info_set",
     )
 
 
@@ -1209,8 +1215,10 @@ def _complete_create_or_restore_order(
     if update_fields:
         resource.save(update_fields=update_fields)
 
-    signals.resource_creation_succeeded.send(
-        sender=resources_models.Resource, instance=resource
+    domain_events.publish(
+        orders_events.ResourceProvisioned(
+            resource=resource, order=order, order_type=resolved_type
+        )
     )
     message = (
         "Resource {resource_name} has been restored."
@@ -1242,9 +1250,6 @@ def _complete_terminate_order(
             "Deleted %s API key row(s) of terminated resource %s", deleted, resource
         )
 
-    signals.resource_deletion_succeeded.send(
-        resources_models.Resource, instance=resource
-    )
     event_logger.emit(
         "Resource {resource_name} has been deleted.",
         event_type=EventType.MARKETPLACE_RESOURCE_TERMINATE_SUCCEEDED,
@@ -1289,8 +1294,8 @@ def _complete_update_order(
     )
     if emit_limits_updated:
         resources_log.log_resource_limit_update_succeeded(resource)
-        signals.resource_limits_updated.send(
-            sender=resources_models.Resource, resource=resource
+        domain_events.publish(
+            orders_events.ResourceLimitsApplied(resource=resource, order=order)
         )
 
     return order
