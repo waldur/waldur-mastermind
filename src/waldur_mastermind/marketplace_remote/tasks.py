@@ -64,6 +64,7 @@ from waldur_mastermind.marketplace.maintenance import models as maintenance_mode
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.resources.utils import get_or_create_plan_period
 from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_mastermind.marketplace_remote import models as remote_models
@@ -620,15 +621,20 @@ class ResourcePullTask(BackgroundPullTask):
         remote_resource = marketplace_resources_retrieve.sync(
             client=client, uuid=local_resource.backend_id
         )
-        pull_fields(RESOURCE_FIELDS, local_resource, remote_resource.to_dict())
+        values = utils.pull_values(
+            RESOURCE_FIELDS, local_resource, remote_resource.to_dict()
+        )
         if local_resource.effective_id != remote_resource.backend_id:
-            local_resource.effective_id = remote_resource.backend_id
-            local_resource.save(update_fields=["effective_id"])
+            values["effective_id"] = remote_resource.backend_id
+        resources_services.sync_resource_from_backend(resource=local_resource, **values)
         utils.import_resource_orders(local_resource)
+        # Compared with the state read before the orders were imported, as
+        # always: an imported order may move the stored one meanwhile.
         remote_state = utils.parse_resource_state(remote_resource.state.value)
         if remote_state != local_resource.state:
-            local_resource.state = remote_state
-            local_resource.save(update_fields=["state"])
+            resources_services.sync_resource_from_backend(
+                resource=local_resource, state=remote_state
+            )
 
 
 class ResourceListPullTask(BackgroundListPullTask):
@@ -810,8 +816,9 @@ class OrderPullTask(BackgroundPullTask):
 
         backend_id = remote_order.marketplace_resource_uuid
         if backend_id and local_resource.backend_id != backend_id:
-            local_resource.backend_id = backend_id
-            local_resource.save(update_fields=["backend_id"])
+            resources_services.sync_resource_from_backend(
+                resource=local_resource, backend_id=backend_id
+            )
 
         pull_fields(("error_message",), local_order, remote_order.to_dict())
 
@@ -887,8 +894,9 @@ class ErredOrderPullTask(OrderPullTask):
 
         backend_id = remote_order.marketplace_resource_uuid
         if backend_id and local_resource.backend_id != backend_id:
-            local_resource.backend_id = backend_id
-            local_resource.save(update_fields=["backend_id"])
+            resources_services.sync_resource_from_backend(
+                resource=local_resource, backend_id=backend_id
+            )
 
         pull_fields(["error_message"], local_order, remote_order.to_dict())
 
