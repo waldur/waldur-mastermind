@@ -21,8 +21,15 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import resource_changes
 from waldur_mastermind.marketplace.orders import services as orders_services
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders.processors import CreateResourceProcessor
-from waldur_mastermind.marketplace.orders.services import OrderActor, OrderCheckSkip
+from waldur_mastermind.marketplace.orders.services import (
+    CheckedNewOrder,
+    OrderActor,
+    OrderCheckSkip,
+)
+from waldur_mastermind.marketplace.resources import services as resources_services
+from waldur_mastermind.marketplace.resources.services import NewOrderStage
 from waldur_mastermind.marketplace.tests import factories
 
 UNIQUE_NAME = {
@@ -126,6 +133,91 @@ class PlaceOrderTest(ServiceTestMixin, rf_test.APITestCase):
         self.assertEqual(
             models.Resource.objects.filter(project=self.project).count(), 1
         )
+
+
+class DraftNewOrderTest(ServiceTestMixin, rf_test.APITestCase):
+    def draft(self, name="alpha", **kwargs):
+        kwargs.setdefault("actor", OrderActor.system(self.robot))
+        kwargs.setdefault("skip", OrderCheckSkip.DECIDED_ELSEWHERE)
+        return resources_services.draft_new_resource_order(
+            project=self.project,
+            offering=self.offering,
+            plan=self.plan,
+            attributes={"name": name},
+            end_date=None,
+            **kwargs,
+        )
+
+    def test_the_order_place_order_would_place_is_built_unsaved(self):
+        draft = self.draft()
+
+        self.assertTrue(draft.accepted)
+        self.assertEqual(
+            draft.passed,
+            (NewOrderStage.ORDER_FORM, NewOrderStage.RESOURCE, NewOrderStage.ORDER),
+        )
+        self.assertIsNone(draft.order.pk)
+        self.assertIsNone(draft.order.resource.pk)
+        self.assertEqual(draft.order.type, OrderTypes.CREATE)
+        self.assertEqual(draft.order.resource.name, "alpha")
+        self.assertIsNotNone(draft.order.cost)
+        self.assertFalse(models.Order.objects.exists())
+        self.assertFalse(models.Resource.objects.exists())
+
+    def test_a_refused_order_form_stops_it_before_the_order_is_built(self):
+        self.place(
+            project=structure_factories.ProjectFactory(customer=self.fixture.customer)
+        )
+
+        draft = self.draft()
+
+        self.assertEqual(draft.refused, NewOrderStage.ORDER_FORM)
+        self.assertIsInstance(draft.error, serializers.ValidationError)
+        self.assertEqual(draft.passed, ())
+        self.assertIsNone(draft.order)
+
+    def test_a_refused_order_is_still_priced(self):
+        self.fixture.customer.blocked = True
+        self.fixture.customer.save()
+
+        draft = self.draft(
+            skip=OrderCheckSkip.DECIDED_ELSEWHERE & ~OrderCheckSkip.AVAILABILITY
+        )
+
+        self.assertEqual(draft.refused, NewOrderStage.ORDER)
+        self.assertEqual(
+            draft.passed, (NewOrderStage.ORDER_FORM, NewOrderStage.RESOURCE)
+        )
+        self.assertIsNotNone(draft.order.cost)
+
+    def test_quotas_are_checked_unless_skipped(self):
+        with mock.patch.object(orders_services, "check_quotas") as check_quotas:
+            draft = self.draft(
+                skip=OrderCheckSkip.DECIDED_ELSEWHERE & ~OrderCheckSkip.QUOTAS
+            )
+
+        check_quotas.assert_called_once_with(draft.order, mock.ANY)
+        self.assertEqual(draft.passed[-1], NewOrderStage.QUOTAS)
+
+    def test_an_order_form_checked_by_the_caller_is_not_checked_again(self):
+        checked = CheckedNewOrder({"name": "checked"}, None)
+
+        with mock.patch.object(orders_services, "check_new_order") as check:
+            draft = self.draft(checked=checked)
+
+        check.assert_not_called()
+        self.assertEqual(draft.passed[0], NewOrderStage.RESOURCE)
+        self.assertEqual(draft.order.attributes, {"name": "checked"})
+
+    def test_a_previewed_order_is_marked_as_such(self):
+        skipped = []
+
+        self.assertTrue(
+            orders_utils.order_is_previewed(
+                self.draft(preview_skipped_checks=skipped).order
+            )
+        )
+        self.assertFalse(orders_utils.order_is_previewed(self.draft().order))
 
 
 class GrantedLimitOrderTest(ServiceTestMixin, rf_test.APITestCase):

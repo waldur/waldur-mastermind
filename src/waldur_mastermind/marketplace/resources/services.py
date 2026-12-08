@@ -16,7 +16,8 @@ Order-backed commands
     order under that lock, so two calls racing on one resource cannot both
     pass ``place_order``'s pending-order check and both place an order.
     ``place_resource_order`` and ``draft_resource_order`` are the shared
-    parts, also used by the actions not yet moved here and by previews.
+    parts, also used by the actions not yet moved here and by previews;
+    ``draft_new_resource_order`` previews ordering a new resource.
 
 Direct commands
     Moving a resource to another project, setting its end date, slug or one
@@ -73,18 +74,22 @@ Locks
 
 from __future__ import annotations
 
+import dataclasses
 import datetime
+import enum
 import logging
 from collections.abc import Callable, Collection, Sequence
 from decimal import Decimal
 from typing import Any
 
 import reversion
+from django.core import exceptions as django_exceptions
 from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django_fsm import TransitionNotAllowed
+from rest_framework import exceptions as rf_exceptions
 from rest_framework.exceptions import ValidationError
 
 from waldur_core.core import validators as core_validators
@@ -415,6 +420,144 @@ def draft_resource_order(
         ),
         **order,
     )
+
+
+class NewOrderStage(enum.Enum):
+    """The stages ``place_order`` runs on a new resource, in their order."""
+
+    ORDER_FORM = "order_form"  # check_new_order: offering, plan, form values
+    # build_new_resource: pricing, which asks the cost policies whether the
+    # resource may be created.
+    RESOURCE = "resource"
+    ORDER = "order"  # check_order: project, offering, terms, offering type
+    QUOTAS = "quotas"  # check_quotas: the plugins' quotas on the resource
+
+
+# What a stage refuses an order with: what REST answers 400, 403 or 409 with.
+ORDER_REFUSALS = (
+    rf_exceptions.APIException,
+    django_exceptions.ValidationError,
+    django_exceptions.PermissionDenied,
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class NewOrderDraft:
+    """The order ``place_order`` would place for a new resource, unsaved, the
+    stages it passed and the one that refused it; no order if refused unbuilt."""
+
+    order: orders_models.Order | None
+    passed: tuple[NewOrderStage, ...]
+    refused: NewOrderStage | None = None
+    error: Exception | None = None
+
+    @property
+    def accepted(self) -> bool:
+        return self.refused is None
+
+
+def draft_new_resource_order(
+    *,
+    project: structure_models.Project,
+    offering: catalog_models.Offering,
+    actor: orders_services.OrderActor,
+    plan: catalog_models.Plan | None = None,
+    attributes: dict[str, Any] | None = None,
+    limits: dict[str, Any] | None = None,
+    spending_limits: dict[str, Any] | None = None,
+    start_date: datetime.date | None = None,
+    accepting_terms_of_service: bool = False,
+    resource_name: str | None = None,
+    resource_slug: str = "",
+    end_date: datetime.date
+    | None
+    | orders_services.EndDate = orders_services.EndDate.FROM_ATTRIBUTES,
+    checked: orders_services.CheckedNewOrder | None = None,
+    preview_skipped_checks: list[str] | None = None,
+    skip: orders_services.OrderCheckSkip = orders_services.OrderCheckSkip.NONE,
+) -> NewOrderDraft:
+    """What ``orders.services.place_order`` would place for a new resource,
+    through the same stages (called through ``orders.services``, so both run
+    the same code), saving and locking nothing. Stops at the first stage that
+    refuses it and prices the order once built, refused or not. Given
+    ``checked``, the order form is not checked again; ``preview_skipped_checks``
+    marks the order as previewed (see ``BaseOrderProcessor.skip_in_preview``).
+    """
+    attributes = dict(attributes or {})
+    passed: list[NewOrderStage] = []
+    order = None
+    stage = NewOrderStage.ORDER_FORM
+    try:
+        if checked is None:
+            checked = orders_services.check_new_order(
+                project=project,
+                offering=offering,
+                actor=actor,
+                plan=plan,
+                attributes=attributes,
+                spending_limits=spending_limits,
+                start_date=start_date,
+                accepting_terms_of_service=accepting_terms_of_service,
+                skip=skip,
+            )
+            passed.append(stage)
+        attributes = dict(checked.attributes)
+        stage = NewOrderStage.RESOURCE
+        resource = orders_services.build_new_resource(
+            project=project,
+            offering=offering,
+            actor=actor,
+            plan=plan,
+            attributes=attributes,
+            limits=limits,
+            spending_limits=checked.spending_limits,
+            start_date=start_date,
+            name=resource_name,
+            slug=resource_slug,
+            end_date=end_date,
+        )
+        passed.append(stage)
+        stage = NewOrderStage.ORDER
+        order = orders_services.build_order(
+            project=project,
+            offering=offering,
+            actor=actor,
+            type=OrderTypes.CREATE,
+            plan=plan,
+            old_plan=None,
+            resource=resource,
+            attributes=attributes,
+            limits=limits,
+            start_date=start_date,
+            request_comment=None,
+            attachment=None,
+            created_by=None,
+            placed_automatically=False,
+            consumer_reviewed_by=None,
+            state=None,
+        )
+        if preview_skipped_checks is not None:
+            setattr(order, "preview_skipped_checks", preview_skipped_checks)
+        orders_services.check_order(
+            order,
+            actor,
+            accepting_terms_of_service=accepting_terms_of_service,
+            checks_limits=limits is not None,
+            skip=skip,
+        )
+        passed.append(stage)
+        if not skip & orders_services.OrderCheckSkip.QUOTAS:
+            stage = NewOrderStage.QUOTAS
+            orders_services.check_quotas(order, actor)
+            passed.append(stage)
+    except ORDER_REFUSALS as error:
+        refused: NewOrderStage | None = stage
+        refusal: Exception | None = error
+    else:
+        refused = refusal = None
+    if order is not None:
+        order.init_cost()
+    return NewOrderDraft(order, tuple(passed), refused, refusal)
 
 
 def _lock_resource(
