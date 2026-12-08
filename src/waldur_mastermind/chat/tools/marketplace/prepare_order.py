@@ -27,10 +27,11 @@ from waldur_mastermind.chat.tools.output_schemas import (
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.marketplace.catalog.models import Offering, Plan
-from waldur_mastermind.marketplace.enums import OfferingStates, OrderTypes
+from waldur_mastermind.marketplace.enums import OfferingStates
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders.views import OrderViewSet
 from waldur_mastermind.marketplace.permissions import has_project_permission
+from waldur_mastermind.marketplace.resources import services as resources_services
 
 OUTPUT_SCHEMA = obj(
     {
@@ -199,8 +200,6 @@ class PrepareOrderTool(BaseTool):
             )
             return self._result(project, offering, plan, checks)
 
-        # The stages orders.services.place_order runs, one check each.
-        actor = orders_services.OrderActor.from_request(view.request)
         serializer = view.get_serializer(data=data)
         # Validating the request runs orders.services.check_new_order.
         passed, _ = order_preview.run_check(
@@ -210,71 +209,26 @@ class PrepareOrderTool(BaseTool):
             return self._result(project, offering, plan, checks)
         validated = serializer.validated_data
         plan = validated.get("plan")
-        attributes = serializer.checked_order.attributes
-        spending_limits = serializer.checked_order.spending_limits
-        accepting = validated.get("accepting_terms_of_service", False)
-
-        # Pricing the new resource asks the cost policies whether it may be
-        # created.
-        passed, resource = order_preview.run_check(
-            checks,
-            "cost_policies",
-            lambda: orders_services.build_new_resource(
-                project=validated["project"],
-                offering=validated["offering"],
-                actor=actor,
-                plan=plan,
-                attributes=attributes,
-                limits=validated.get("limits", {}),
-                spending_limits=spending_limits,
-                start_date=validated.get("start_date"),
-                name=None,
-                slug=validated.get("slug") or "",
-                end_date=orders_services.EndDate.FROM_ATTRIBUTES,
-            ),
-        )
-        if not passed:
-            return self._result(project, offering, plan, checks)
-        order = orders_services.build_order(
+        # The order the endpoint would place, through place_order's stages.
+        skipped: list[str] = []
+        draft = resources_services.draft_new_resource_order(
             project=validated["project"],
             offering=validated["offering"],
-            actor=actor,
-            type=OrderTypes.CREATE,
+            actor=orders_services.OrderActor.from_request(view.request),
             plan=plan,
-            old_plan=None,
-            resource=resource,
-            attributes=attributes,
             limits=validated.get("limits", {}),
             start_date=validated.get("start_date"),
-            request_comment=None,
-            attachment=None,
-            created_by=None,
-            placed_automatically=False,
-            consumer_reviewed_by=None,
-            state=None,
-        )
-        # Marks the order as previewed: checks that would call the cloud are
-        # left out and named here.
-        order.preview_skipped_checks = []
-        # The checks on the order itself: organization and project state,
-        # offering availability and access, terms of service and the offering
-        # type's own validation.
-        passed, _ = order_preview.run_check(
-            checks,
-            "offering_and_project",
-            lambda: orders_services.check_order(
-                order,
-                actor,
-                accepting_terms_of_service=accepting,
-                checks_limits=False,
-                skip=orders_services.OrderCheckSkip.NONE,
+            accepting_terms_of_service=validated.get(
+                "accepting_terms_of_service", False
             ),
+            resource_slug=validated.get("slug") or "",
+            checked=serializer.checked_order,
+            preview_skipped_checks=skipped,
         )
-        if passed:
-            order_preview.run_check(
-                checks, "quotas", lambda: orders_services.check_quotas(order, actor)
-            )
-        order.init_cost()
+        checks.extend(_stage_checks(draft))
+        order = draft.order
+        if order is None:
+            return self._result(project, offering, plan, checks)
         price = order_preview.price(
             None,
             None,
@@ -290,7 +244,7 @@ class PrepareOrderTool(BaseTool):
             checks,
             price,
             approval,
-            order.preview_skipped_checks,
+            skipped,
         )
 
     @staticmethod
@@ -313,6 +267,31 @@ class PrepareOrderTool(BaseTool):
         )
         lines = order_preview.summary_lines(data)
         return {"type": "success", "data": data, "summary": " ".join([head, *lines])}
+
+
+# The checks the preview reports for the stages of orders.services.place_order.
+_STAGE_CHECKS = {
+    resources_services.NewOrderStage.ORDER_FORM: "order",
+    resources_services.NewOrderStage.RESOURCE: "cost_policies",
+    resources_services.NewOrderStage.ORDER: "offering_and_project",
+    resources_services.NewOrderStage.QUOTAS: "quotas",
+}
+
+
+def _stage_checks(draft: resources_services.NewOrderDraft) -> list[dict]:
+    checks = [
+        {"check": _STAGE_CHECKS[stage], "passed": True, "message": ""}
+        for stage in draft.passed
+    ]
+    if draft.refused is not None and draft.error is not None:
+        checks.append(
+            {
+                "check": _STAGE_CHECKS[draft.refused],
+                "passed": False,
+                "message": order_preview.exception_text(draft.error),
+            }
+        )
+    return checks
 
 
 def order_preview_argument_error(arguments: dict, definition) -> str:
