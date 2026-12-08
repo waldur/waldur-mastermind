@@ -132,12 +132,20 @@ class GenerateSlugTest(TestCase):
         self.assertEqual(slug3, "example-3")
 
     def test_generate_slug_with_empty_name(self):
-        """Should handle empty or whitespace-only names"""
-        slug = generate_slug("", TestSlugModel)
-        self.assertEqual(slug, "")
+        """A name that gives no slug falls back to the model's name"""
+        for name in ["", "   ", "!!!", "---"]:
+            with self.subTest(name=name):
+                slug = generate_slug(name, TestSlugModel)
+                self.assertEqual(slug, "testslugmodel")
 
-        slug = generate_slug("   ", TestSlugModel)
-        self.assertEqual(slug, "")
+    def test_generate_slug_with_empty_name_is_numbered_from_model_name(self):
+        """Names without letters or digits get model-2, model-3 and so on"""
+        TestSlugModel.objects.create(slug="other-9")
+        TestSlugModel.objects.create(slug=generate_slug("!!!", TestSlugModel))
+        TestSlugModel.objects.create(slug=generate_slug("???", TestSlugModel))
+
+        slug = generate_slug("---", TestSlugModel)
+        self.assertEqual(slug, "testslugmodel-3")
 
     def test_generate_slug_with_special_characters(self):
         """Should properly slugify names with special characters"""

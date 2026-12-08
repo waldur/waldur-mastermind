@@ -647,24 +647,7 @@ class Resource(
         return existing_count + 1
 
     def _ensure_slug_unique(self, base_slug):
-        existing_slugs = Resource.objects.filter(
-            slug__startswith=base_slug
-        ).values_list("slug", flat=True)
-
-        if base_slug not in existing_slugs:
-            return base_slug
-
-        max_num = 1
-        for slug in existing_slugs:
-            if slug == base_slug:
-                continue
-            try:
-                num = int(slug.split("-")[-1])
-                if num > max_num:
-                    max_num = num
-            except ValueError:
-                pass
-        return f"{base_slug}-{max_num + 1}"
+        return core_models.ensure_unique_slug(base_slug, Resource)
 
     @property
     def customer(self) -> structure_models.Customer:

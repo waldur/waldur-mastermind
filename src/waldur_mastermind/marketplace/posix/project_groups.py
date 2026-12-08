@@ -241,7 +241,8 @@ def _base_name(project) -> str:
     name = _INVALID_NAME_CHARS.sub("-", (project.slug or "").lower()).strip("-")
     name = name[:NAME_MAX_LENGTH]
     if not name or not name[0].isalpha():
-        # Non-ASCII names slugify to nothing or to a leading digit or dash.
+        # Slugs made before empty ones fell back to the model name can be
+        # empty or start with a dash; a slug can start with a digit.
         return f"p{project.uuid.hex[:8]}"
     return name
 
