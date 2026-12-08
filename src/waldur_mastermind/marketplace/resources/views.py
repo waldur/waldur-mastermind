@@ -74,7 +74,6 @@ from waldur_mastermind.marketplace import billing_mode, hooks, plugins
 from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.accounts import serializers as accounts_serializers
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
-from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
@@ -2171,23 +2170,12 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         resource = cast(resources_models.Resource, self.get_object())
         serializer = self.get_serializer(data=request.data, instance=resource)
         serializer.is_valid(raise_exception=True)
-        changed = catalog_limits.changed_derived_inputs(
-            resource, serializer.validated_data.get("options", {})
+        resources_services.write_resource_options(
+            resource=resource,
+            actor=request.user,
+            options=serializer.validated_data.get("options"),
+            submitted=serializer.submitted_options,
         )
-        if changed:
-            # Written straight to the resource, the value would no longer
-            # match the limits billed for it.
-            raise ValidationError(
-                {
-                    "options": _(
-                        "%s sets limits, so a change to it has to be ordered "
-                        "(update_options)."
-                    )
-                    % ", ".join(sorted(changed))
-                }
-            )
-        # Always update options directly without creating orders
-        serializer.save()
         return Response(
             {"status": _("Resource options have been updated directly.")},
             status=status.HTTP_200_OK,

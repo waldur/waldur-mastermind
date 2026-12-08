@@ -748,6 +748,69 @@ def reallocate_limits(
     return source_order, target_orders
 
 
+def _lock_for_options_change(
+    resource: resources_models.Resource,
+    options: dict,
+    submitted: Collection[str],
+    check_state: Callable[[resources_models.Resource], None],
+) -> resources_models.Resource:
+    """Lock ``resource`` for a change of its options and re-check the change.
+
+    The offering's unique-options lock comes first, then the resource's: a
+    pending update order reserves its unique values, so they are checked
+    under the offering's lock in the transaction that writes them or orders
+    them. No option change may be unfinished, and the submitted values that
+    change must be unique. The caller holds a transaction.
+    """
+    resources_utils.lock_offering_for_option_changes(resource.offering)
+    resource = _lock_resource(resource, check_state)
+    if resources_releases.unfinished_option_changes(resource).exists():
+        raise IncorrectStateException(
+            _("There's a pending order for changing resource options.")
+        )
+    resources_utils.validate_unique_option_changes(
+        resource, {name: options[name] for name in submitted if name in options}
+    )
+    return resource
+
+
+def write_resource_options(
+    *,
+    resource: resources_models.Resource,
+    actor: User,
+    options: dict | None,
+    submitted: Collection[str],
+) -> None:
+    """Write ``options``, validated in full, onto ``resource`` with no order:
+    the provider's own update, in any state.
+
+    A change to an option that sets limits is refused: written straight to the
+    resource, the value would no longer match the limits billed for it, so it
+    has to be ordered (``update_resource_options``). No ``options`` changes
+    nothing.
+    """
+    if options is None:
+        return
+    with transaction.atomic():
+        resource = _lock_for_options_change(resource, options, submitted, _any_state)
+        changed = catalog_limits.changed_derived_inputs(resource, options)
+        if changed:
+            raise ValidationError(
+                {
+                    "options": _(
+                        "%s sets limits, so a change to it has to be ordered "
+                        "(update_options)."
+                    )
+                    % ", ".join(sorted(changed))
+                }
+            )
+        setattr(resource, "options", options)
+        resource.save()
+    logger.info(
+        "%s has written the options of resource %s", actor.full_name, resource.uuid
+    )
+
+
 def _check_rights_to_order_limit_change(
     resource: resources_models.Resource,
     actor: orders_services.OrderActor,
@@ -797,18 +860,7 @@ def update_resource_options(
         resource, actor, catalog_releases.without_release(options)
     )
     with transaction.atomic():
-        # A pending update order reserves its unique values, so they are
-        # checked under the offering's lock in the transaction that creates
-        # it, as in the direct write; the offering's lock comes first.
-        resources_utils.lock_offering_for_option_changes(resource.offering)
-        resource = _lock_resource(resource, _OK)
-        if resources_releases.unfinished_option_changes(resource).exists():
-            raise IncorrectStateException(
-                _("There's a pending order for changing resource options.")
-            )
-        resources_utils.validate_unique_option_changes(
-            resource, {name: options[name] for name in submitted if name in options}
-        )
+        resource = _lock_for_options_change(resource, options, submitted, _OK)
 
         # The validated options repeat the release the resource runs, which
         # only switch_release changes: an order for other options leaves it

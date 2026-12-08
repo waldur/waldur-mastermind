@@ -32,6 +32,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
 from waldur_mastermind.marketplace.tests.test_resource_api_key_management import (
@@ -709,7 +710,12 @@ class SelectionChangeTest(SelectionTestBase):
                 mock.patch(PREPARE, return_value=MESSAGES) as prepare,
                 mock.patch(PUBLISH),
             ):
-                serializer.save()
+                resources_services.write_resource_options(
+                    resource=resource,
+                    actor=self.fixture.staff,
+                    options=serializer.validated_data["options"],
+                    submitted=serializer.submitted_options,
+                )
             sent.append(self.payloads(prepare))
         self.assertEqual(sent[0][0]["allowed_models"], ALL_MODELS)
         # The key is busy with the first update, so the second is owed.

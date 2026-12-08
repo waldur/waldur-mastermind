@@ -14,6 +14,7 @@ from rest_framework import exceptions, test
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory, force_authenticate
 
+from waldur_core.core import events as domain_events
 from waldur_core.core.enums import ReviewStates
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.structure.tests import factories as structure_factories
@@ -730,6 +731,57 @@ class OptionsAndReallocationCommandsTest(test.APITestCase):
             ["marketplace_offering", "marketplace_resource"],
         )
 
+    def write_options(self, options, resource=None):
+        services.write_resource_options(
+            resource=resource or self.stale(),
+            actor=self.fixture.staff,
+            options=options,
+            submitted=list(options or {}),
+        )
+
+    def test_provider_writes_options_in_any_state(self):
+        self.write_state(ResourceStates.ERRED)
+
+        self.write_options({"ram": 8})
+
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.options["ram"], 8)
+
+    def test_provider_write_without_options_changes_nothing(self):
+        self.resource.options = {"ram": 4}
+        self.resource.save()
+
+        self.write_options(None)
+
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.options, {"ram": 4})
+
+    def test_provider_write_waits_for_an_ordered_option_change(self):
+        stale = self.stale()
+        factories.OrderFactory(
+            resource=self.resource,
+            project=self.resource.project,
+            offering=self.offering,
+            type=OrderTypes.UPDATE,
+            state=OrderStates.PENDING_PROVIDER,
+            attributes={"old_options": {}, "new_options": {"ram": 2}},
+        )
+
+        with self.assertRaises(IncorrectStateException):
+            self.write_options({"ram": 8}, resource=stale)
+
+    def test_provider_write_takes_the_unique_options_lock_first(self):
+        with CaptureQueriesContext(connection) as queries:
+            self.write_options({"key": "provider"})
+
+        self.assertEqual(
+            row_lock_tables(queries)[:2],
+            ["marketplace_offering", "marketplace_resource"],
+        )
+
+    def write_state(self, state):
+        models.Resource.objects.filter(pk=self.resource.pk).update(state=state)
+
     def reallocate(self, target, amount=30, source=None):
         return services.reallocate_limits(
             source=source or self.stale(),
@@ -1139,18 +1191,12 @@ class BackendSyncTest(test.APITestCase):
 
     def test_a_reported_termination_reaches_billing(self):
         seen = []
-
-        def record(sender, event, **kwargs):
-            seen.append(event)
-
-        resource_events.resource_lifecycle_event.connect(
-            record, sender=models.Resource, dispatch_uid="test-backend-sync"
-        )
-        self.addCleanup(
-            resource_events.resource_lifecycle_event.disconnect,
-            sender=models.Resource,
+        domain_events.subscribe_in_transaction(
+            resource_events.ResourceLifecycleEvent,
+            seen.append,
             dispatch_uid="test-backend-sync",
         )
+        self.addCleanup(domain_events.unsubscribe, "test-backend-sync")
 
         services.sync_resource_from_backend(
             resource=self.stale(), state=ResourceStates.TERMINATED
