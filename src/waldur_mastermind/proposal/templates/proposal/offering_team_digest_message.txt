@@ -2,7 +2,7 @@ Hello {{ recipient_name }},
 
 Open work of your offering teams on calls for proposals:
 {% for slot in slots %}
-- {{ slot.offering_name }} / {{ slot.call_name }}: {{ slot.step_name }} of "{{ slot.proposal_name }}" -- {{ slot.holder }}{% if slot.due_at %}, due {{ slot.due_at }}{% endif %}{% if slot.overdue %} (overdue){% endif %}
+- {{ slot.offering_name }} / {{ slot.call_name }}: {{ slot.step_name }} of "{{ slot.proposal_name }}" -- {{ slot.holder }}{% if slot.due_at %}, due {{ slot.due_at|datetime_tz }}{% endif %}{% if slot.overdue %} (overdue){% endif %}
   {{ slot.proposal_url }}
 {% endfor %}
 Your calls: {{ calls_url }}

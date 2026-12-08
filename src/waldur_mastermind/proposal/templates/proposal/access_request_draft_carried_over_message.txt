@@ -2,8 +2,8 @@ Dear {{ proposal_creator_name }},
 
 Your access request "{{ proposal_name }}" was still a draft when its submission period ended. It has not been canceled: it moved on, unchanged, to the next review period.
 
-- Submissions open: {{ round_start_date }}
-- Submit by: {{ deadline_date }}
+- Submissions open: {{ round_start_date|datetime_tz }}
+- Submit by: {{ deadline_date|datetime_tz }}
 
 Submit it to have it reviewed: {{ proposal_url }}
 

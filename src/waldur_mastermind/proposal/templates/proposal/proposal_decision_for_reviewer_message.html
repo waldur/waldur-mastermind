@@ -12,7 +12,7 @@
     <ul>
         <li><strong>Proposal:</strong> {{ proposal_name }}</li>
         <li><strong>Decision:</strong> {{ proposal_state }}</li>
-        <li><strong>Decision date:</strong> {{ decision_date }}</li>
+        <li><strong>Decision date:</strong> {{ decision_date|datetime_tz }}</li>
     </ul>
 
     {% if proposal_state == "rejected" and rejection_reason %}

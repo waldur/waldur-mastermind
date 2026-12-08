@@ -286,6 +286,8 @@ TEMPLATES = [
         "DIRS": (os.path.join(BASE_DIR, "src", "waldur_core", "templates"),),
         "OPTIONS": {
             "context_processors": CONTEXT_PROCESSORS,
+            # Filters a mail template uses without {% load %}: see the module.
+            "builtins": ["waldur_core.core.templatetags.waldur_dates"],
             "loaders": (
                 "waldur_core.core.template_loaders.DatabaseTemplateLoader",
                 "django.template.loaders.filesystem.Loader",

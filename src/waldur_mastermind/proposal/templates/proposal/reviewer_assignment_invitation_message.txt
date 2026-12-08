@@ -8,7 +8,7 @@ You have been asked to review {{ items_count }} proposal{{ items_count|pluralize
 Note from the call manager:
 {{ manager_notes }}
 {% endif %}
-Please accept or decline each proposal by {{ expires_at }}:
+Please accept or decline each proposal by {{ expires_at|datetime_tz }}:
 
 {{ link }}
 

@@ -9,7 +9,7 @@ Review summary:
 - Average score: {% if average_score is not None %}{{ average_score }}/{{ max_score }}{% else %}not rated{% endif %}
 
 Review details:
-{% for r in reviews %}{{ forloop.counter }}. {{ r.reviewer_name }} - {% if r.score is not None %}{{ r.score }}/{{ max_score }}{% else %}not rated{% endif %} - {{ r.submitted_at|date:"Y-m-d H:i" }}
+{% for r in reviews %}{{ forloop.counter }}. {{ r.reviewer_name }} - {% if r.score is not None %}{{ r.score }}/{{ max_score }}{% else %}not rated{% endif %} - {{ r.submitted_at|datetime_tz }}
 {% for c in r.criteria %}   - {{ c.name }}: {% if c.score is not None %}{{ c.score }}/{{ max_score }}{% else %}not rated{% endif %}
 {% endfor %}{% empty %}No individual reviews available.
 {% endfor %}

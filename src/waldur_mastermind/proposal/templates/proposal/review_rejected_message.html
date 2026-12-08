@@ -11,8 +11,8 @@
     <p>
         <strong>Assignment details:</strong><br>
         - Reviewer: {{ reviewer_name }}<br>
-        - Assigned date: {{ assign_date }}<br>
-        - Rejected date: {{ rejection_date }}{% if decline_reason %}<br>
+        - Assigned date: {{ assign_date|datetime_tz }}<br>
+        - Rejected date: {{ rejection_date|datetime_tz }}{% if decline_reason %}<br>
         - Reason: {{ decline_reason|linebreaksbr }}{% endif %}
     </p>
 

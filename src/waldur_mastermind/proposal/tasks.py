@@ -1,6 +1,6 @@
 import dataclasses
 import logging
-from datetime import timedelta
+from datetime import UTC, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -8,6 +8,7 @@ from celery import shared_task
 from django.db import transaction
 from django.db.models import Avg, Count, Exists, OuterRef, Q
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
@@ -176,7 +177,7 @@ def proposals_for_ended_rounds_should_be_cancelled():
             )
             failed_round_ids.add(call_round.pk)
 
-    cancellation_date = date.strftime("%Y-%m-%d %H:%M:%S")
+    cancellation_date = date.isoformat()
     for proposal in (
         proposal_models.Proposal.objects.filter(
             state=ProposalStates.DRAFT, round__cutoff_time__lt=date
@@ -773,6 +774,20 @@ def notify_call_managers_about_rejected_review(review_uuid):
     )
 
 
+def _cancellation_moment(cancellation_date):
+    """The moment a sweep canceled drafts, from the text it queued.
+
+    The sweep queues an ISO 8601 time. A task queued before it did carries
+    "%Y-%m-%d %H:%M:%S" without a zone, written from a time in UTC.
+    """
+    moment = parse_datetime(cancellation_date)
+    if moment is None:
+        return cancellation_date
+    if timezone.is_naive(moment):
+        moment = moment.replace(tzinfo=UTC)
+    return moment
+
+
 @shared_task(
     name="waldur_mastermind.proposal.notify_proposal_creator_about_cancelled_proposal"
 )
@@ -794,7 +809,7 @@ def notify_proposal_creator_about_cancelled_proposal(proposal_uuid, cancellation
         "site_name": config.SITE_NAME,
         "proposal_name": proposal.name,
         "call_name": proposal.round.call.name,
-        "cancellation_date": cancellation_date,
+        "cancellation_date": _cancellation_moment(cancellation_date),
         "proposal_url": proposal_link,
         "proposal_creator_name": proposal.created_by.full_name
         if proposal.created_by
@@ -948,7 +963,7 @@ def reviewer_decision_mails(proposal):
         "proposal_url": proposal_link,
         "proposal_name": proposal.name,
         "call_name": proposal.round.call.name,
-        "decision_date": proposal.modified.strftime("%B %d, %Y"),
+        "decision_date": proposal.modified,
         "rejection_reason": getattr(proposal, "allocation_comment", None)
         if proposal.state == ProposalStates.REJECTED
         else None,
@@ -1205,7 +1220,7 @@ def notify_offering_request_decision(requested_offering_uuid):
             if requested_offering.state == RequestedOfferingStates.CANCELED
             else requested_offering.state
         ),
-        "decision_date": requested_offering.modified.strftime("%B %d, %Y"),
+        "decision_date": requested_offering.modified,
         "call_url": call_url,
         "reason": requested_offering.rejection_reason,
     }
@@ -2549,9 +2564,7 @@ def contribution_delegated_mails(contribution, event, recipient, actor):
         ),
         "proposal_name": proposal.name,
         "call_name": proposal.round.call.name,
-        "due_at": (
-            contribution.due_at.strftime("%Y-%m-%d") if contribution.due_at else ""
-        ),
+        "due_at": contribution.due_at,
         # A slot of an offering is that offering's team's work: its view.
         "proposal_url": (
             offering_team_proposal_url(
@@ -3111,7 +3124,7 @@ def send_offering_team_digests():
             row = {
                 **slot,
                 "holder": _slot_holder(slot),
-                "due_at": slot["due_at"].strftime("%Y-%m-%d") if slot["due_at"] else "",
+                "due_at": slot["due_at"],
                 "is_new": created.get(slot["uuid"]) and created[slot["uuid"]] >= since,
                 "proposal_url": offering_team_proposal_url(
                     slot["proposal_uuid"], offering.customer.uuid
