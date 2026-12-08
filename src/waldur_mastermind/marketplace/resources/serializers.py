@@ -2007,27 +2007,7 @@ class ResourceRenewSerializer(serializers.Serializer):
         return attrs
 
 
-class ResourceEndDateUpdateMixin:
-    """Write the end date and who set it, and nothing else.
-
-    A full save would write back every field of the resource as the view loaded
-    it, undoing whatever a concurrent request, such as the agent reporting the
-    resource OK, changed in between.
-    """
-
-    def update(self, instance, validated_data):
-        update_fields = ["end_date_requested_by"]
-        if "end_date" in validated_data:
-            instance.end_date = validated_data["end_date"]
-            update_fields.append("end_date")
-        instance.end_date_requested_by = self.context["request"].user
-        instance.save(update_fields=update_fields)
-        return instance
-
-
-class ResourceEndDateByProviderSerializer(
-    ResourceEndDateUpdateMixin, serializers.ModelSerializer
-):
+class ResourceEndDateByProviderSerializer(serializers.ModelSerializer):
     """Deprecated: Use ResourceEndDateSerializer instead."""
 
     class Meta:
@@ -2053,9 +2033,7 @@ class ResourceEndDateByProviderSerializer(
         return end_date
 
 
-class ResourceEndDateSerializer(
-    ResourceEndDateUpdateMixin, serializers.ModelSerializer
-):
+class ResourceEndDateSerializer(serializers.ModelSerializer):
     """Direct end-date write for holders of SET_RESOURCE_END_DATE.
 
     A set date uses the same bounds as resource PATCH and end-date change

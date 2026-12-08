@@ -16,6 +16,7 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 
 from waldur_core.core.enums import ReviewStates
 from waldur_core.core.exceptions import IncorrectStateException
+from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.user_actions.models import UserAction
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
@@ -30,6 +31,7 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders.services import OrderActor
 from waldur_mastermind.marketplace.resources import option_secrets, services
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories, fixtures
 
 
@@ -771,3 +773,235 @@ class OptionsAndReallocationCommandsTest(test.APITestCase):
         first_lock = next(q["sql"] for q in queries if "FOR UPDATE" in q["sql"])
         self.assertIn('FROM "marketplace_resource"', first_lock)
         self.assertIn('ORDER BY "marketplace_resource"."id"', first_lock)
+
+
+class DirectCommandsTest(test.APITestCase):
+    """Direct commands compare and write the copy read under the lock.
+
+    ``stale`` is the copy a view loaded before the database moved on.
+    """
+
+    def setUp(self):
+        self.fixture = fixtures.MarketplaceFixture()
+        self.resource = self.fixture.resource
+        self.resource.state = ResourceStates.OK
+        self.resource.backend_id = ""
+        self.resource.save()
+        self.staff = self.fixture.staff
+
+    def stale(self):
+        return models.Resource.objects.get(pk=self.resource.pk)
+
+    def write(self, **fields):
+        models.Resource.objects.filter(pk=self.resource.pk).update(**fields)
+
+    def test_move_takes_the_resource_and_its_orders_along(self):
+        project = structure_factories.ProjectFactory(
+            customer=self.resource.project.customer
+        )
+
+        services.move_resource(resource=self.stale(), project=project, actor=self.staff)
+
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.project, project)
+        self.assertFalse(
+            models.Order.objects.filter(resource=self.resource)
+            .exclude(project=project)
+            .exists()
+        )
+
+    def test_refused_move_moves_nothing(self):
+        old_project = self.resource.project
+        project = structure_factories.ProjectFactory(customer=old_project.customer)
+
+        with mock.patch(
+            "waldur_mastermind.marketplace.hooks.move_resource_invoice_items",
+            side_effect=resources_utils.MoveResourceException("No invoice"),
+        ):
+            with self.assertRaises(resources_utils.MoveResourceException):
+                services.move_resource(resource=self.stale(), project=project)
+
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.project, old_project)
+
+    def test_refused_move_through_the_api_moves_nothing(self):
+        old_project = self.resource.project
+        project = structure_factories.ProjectFactory(customer=old_project.customer)
+        self.client.force_authenticate(self.staff)
+
+        with mock.patch(
+            "waldur_mastermind.marketplace.hooks.move_resource_invoice_items",
+            side_effect=resources_utils.MoveResourceException("No invoice"),
+        ):
+            response = self.client.post(
+                factories.ResourceFactory.get_url(self.resource, "move_resource"),
+                {
+                    "project": {
+                        "url": structure_factories.ProjectFactory.get_url(project)
+                    }
+                },
+                format="json",
+            )
+
+        self.assertEqual(response.status_code, 409, response.content)
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.project, old_project)
+
+    def test_flag_is_compared_with_the_locked_copy(self):
+        stale = self.stale()
+        self.write(downscaled=True)
+
+        changed = services.set_downscaled(
+            resource=stale, downscaled=False, actor=self.staff
+        )
+
+        self.assertTrue(changed)
+        self.resource.refresh_from_db()
+        self.assertFalse(self.resource.downscaled)
+
+    def test_unchanged_flag_writes_nothing(self):
+        self.assertFalse(
+            services.set_restrict_member_access(
+                resource=self.stale(), restrict=False, actor=self.staff
+            )
+        )
+
+    def test_pause_is_taken_over_from_the_grace_period(self):
+        self.write(paused=True, paused_by_grace_period=True)
+
+        changed = services.set_paused(
+            resource=self.stale(), paused=True, actor=self.staff
+        )
+
+        self.assertFalse(changed)
+        self.resource.refresh_from_db()
+        self.assertTrue(self.resource.paused)
+        self.assertFalse(self.resource.paused_by_grace_period)
+
+    def test_slug_of_a_provisioned_resource_is_changed_by_staff_only(self):
+        stale = self.stale()
+        # Provisioned after the view loaded it.
+        self.write(backend_id="account-1")
+
+        with self.assertRaises(exceptions.ValidationError):
+            services.set_slug(resource=stale, slug="new-slug", actor=self.staff)
+
+        self.assertTrue(
+            services.set_slug(
+                resource=stale, slug="new-slug", actor=self.staff, by_staff=True
+            )
+        )
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.slug, "new-slug")
+
+    def test_unchanged_slug_is_not_written(self):
+        self.assertFalse(
+            services.set_slug(
+                resource=self.stale(), slug=self.resource.slug, actor=self.staff
+            )
+        )
+
+    def test_prepaid_dates_move_the_start_and_the_end_together(self):
+        factories.OfferingComponentFactory(
+            offering=self.resource.offering, type="prepaid", is_prepaid=True
+        )
+        # The first order that created the resource is the one moved.
+        creation_order = (
+            models.Order.objects.filter(resource=self.resource, type=OrderTypes.CREATE)
+            .order_by("created")
+            .first()
+        ) or factories.OrderFactory(
+            resource=self.resource,
+            project=self.resource.project,
+            offering=self.resource.offering,
+            type=OrderTypes.CREATE,
+            state=OrderStates.DONE,
+        )
+        start_date = timezone.now().date() + timedelta(days=5)
+        end_date = start_date + timedelta(days=365)
+
+        services.adjust_prepaid_dates(
+            resource=self.stale(),
+            start_date=start_date,
+            end_date=end_date,
+            actor=self.staff,
+        )
+
+        creation_order.refresh_from_db()
+        self.assertEqual(creation_order.start_date, start_date)
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.end_date, end_date)
+        self.assertEqual(self.resource.end_date_requested_by, self.staff)
+
+    def test_dates_of_a_resource_terminated_meanwhile_are_not_adjusted(self):
+        factories.OfferingComponentFactory(
+            offering=self.resource.offering, type="prepaid", is_prepaid=True
+        )
+        stale = self.stale()
+        self.write(state=ResourceStates.TERMINATED)
+        end_date = timezone.now().date() + timedelta(days=60)
+
+        with self.assertRaises(exceptions.ValidationError):
+            services.adjust_prepaid_dates(
+                resource=stale,
+                start_date=timezone.now().date(),
+                end_date=end_date,
+                actor=self.staff,
+            )
+
+        self.resource.refresh_from_db()
+        self.assertNotEqual(self.resource.end_date, end_date)
+
+    @mock.patch(
+        "waldur_mastermind.marketplace.resources.tasks.notify_about_resource_termination"
+    )
+    def test_end_date_is_written_and_owners_told(self, notify):
+        end_date = timezone.now().date() + timedelta(days=30)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            services.set_end_date(
+                resource=self.stale(),
+                actor=self.staff,
+                message="End date set. User: %(user)s.",
+                end_date=end_date,
+                by_staff=True,
+            )
+
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.end_date, end_date)
+        self.assertEqual(self.resource.end_date_requested_by, self.staff)
+        notify.delay.assert_called_once_with(
+            self.resource.uuid.hex, self.staff.uuid.hex, True
+        )
+
+    def test_end_date_bounds_are_checked_when_it_is_written(self):
+        stale = self.stale()
+        # The project's end moved in after the view loaded the resource.
+        project = self.resource.project
+        project.end_date = timezone.now().date() + timedelta(days=10)
+        project.save()
+
+        with self.assertRaises(exceptions.ValidationError) as caught:
+            services.set_end_date(
+                resource=stale,
+                actor=self.staff,
+                message="End date set. User: %(user)s.",
+                end_date=timezone.now().date() + timedelta(days=30),
+            )
+
+        self.assertIn("end_date", caught.exception.detail)
+        self.resource.refresh_from_db()
+        self.assertIsNone(self.resource.end_date)
+
+    def test_no_end_date_records_only_who_set_it(self):
+        end_date = timezone.now().date() + timedelta(days=30)
+        stale = self.stale()
+        self.write(end_date=end_date)
+
+        services.set_end_date(
+            resource=stale, actor=self.staff, message="End date set. User: %(user)s."
+        )
+
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.end_date, end_date)
+        self.assertEqual(self.resource.end_date_requested_by, self.staff)
