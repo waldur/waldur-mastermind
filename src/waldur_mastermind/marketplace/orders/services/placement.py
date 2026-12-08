@@ -10,9 +10,11 @@ import enum
 from decimal import Decimal
 from typing import Any, TypedDict, cast
 
+from django.core import exceptions as django_exceptions
 from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+from rest_framework import exceptions as rf_exceptions
 from rest_framework import serializers
 from rest_framework.request import Request
 
@@ -111,6 +113,59 @@ class PendingOrderEdit(TypedDict, total=False):
     start_date: datetime.date | None
 
 
+class OrderStage(enum.Enum):
+    """The stages an order is placed through, in the order they run."""
+
+    # check_new_order: the offering, plan and order form values of a new
+    # resource; then, when placing it, its unique values under their lock.
+    ORDER_FORM = "order_form"
+    # build_new_resource: pricing the new resource, which asks the cost
+    # policies whether it may be created.
+    RESOURCE = "resource"
+    # check_order: organization and project state, offering availability and
+    # access, terms of service and the offering type's own validation.
+    ORDER = "order"
+    # check_quotas: the plugins' quotas on a new resource.
+    QUOTAS = "quotas"
+
+
+# What a stage refuses an order with: what REST answers 400, 403 or 409 with.
+ORDER_REFUSALS = (
+    rf_exceptions.APIException,
+    django_exceptions.ValidationError,
+    django_exceptions.PermissionDenied,
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class OrderDraft:
+    """The order the stages built, unsaved unless placed, the stages that
+    passed and the one that refused it, if any.
+
+    ``order`` is None when a stage refused it before it was built.
+    """
+
+    order: orders_models.Order | None
+    passed: tuple[OrderStage, ...]
+    refused: OrderStage | None = None
+    error: Exception | None = None
+
+    @property
+    def accepted(self) -> bool:
+        return self.refused is None
+
+
+class _Run(enum.Enum):
+    """How far ``_run_stages`` goes, and what it does with a refusal."""
+
+    # Lock, save the new resource, and raise the refusal.
+    PLACE = "place"
+    # Neither lock nor save, and raise the refusal.
+    DRAFT = "draft"
+    # Neither lock nor save, and report the refusal in the OrderDraft.
+    PREVIEW = "preview"
+
+
 def place_order(
     *,
     project: structure_models.Project,
@@ -140,53 +195,10 @@ def place_order(
     skip: OrderCheckSkip = OrderCheckSkip.NONE,
 ) -> orders_models.Order:
     """Check, price and save an order, with the resource it creates."""
-    attributes = dict(attributes or {})
+    builds_resource = resource is None
     with transaction.atomic():
-        if resource is None:
-            if type != OrderTypes.CREATE:
-                raise ValueError("Only a create order builds its resource.")
-            if checked is None:
-                checked = check_new_order(
-                    project=project,
-                    offering=offering,
-                    actor=actor,
-                    plan=plan,
-                    attributes=attributes,
-                    spending_limits=spending_limits,
-                    start_date=start_date,
-                    accepting_terms_of_service=accepting_terms_of_service,
-                    skip=skip,
-                )
-            attributes = dict(checked.attributes)
-            spending_limits = checked.spending_limits
-            orders_unique_options.lock_offering_for_unique_options(
-                offering,
-                (offering.options or {}).get("options"),
-                (offering.resource_options or {}).get("options"),
-            )
-            orders_utils.validate_unique_order_values(offering, attributes)
-            catalog_releases.lock_release(
-                offering, catalog_releases.release_of(attributes)
-            )
-            resource = build_new_resource(
-                project=project,
-                offering=offering,
-                actor=actor,
-                plan=plan,
-                attributes=attributes,
-                limits=limits,
-                spending_limits=spending_limits,
-                start_date=start_date,
-                name=resource_name,
-                slug=resource_slug,
-                end_date=end_date,
-            )
-            resource.save()
-            builds_resource = True
-        else:
-            builds_resource = False
-
-        order = build_order(
+        draft = _run_stages(
+            _Run.PLACE,
             project=project,
             offering=offering,
             actor=actor,
@@ -196,28 +208,27 @@ def place_order(
             resource=resource,
             attributes=attributes,
             limits=limits,
+            spending_limits=spending_limits,
             start_date=start_date,
             request_comment=request_comment,
             attachment=attachment,
+            accepting_terms_of_service=accepting_terms_of_service,
             created_by=created_by,
             placed_automatically=placed_automatically,
             consumer_reviewed_by=consumer_reviewed_by,
             state=state,
-        )
-        check_order(
-            order,
-            actor,
-            accepting_terms_of_service=accepting_terms_of_service,
-            checks_limits=limits is not None,
+            cost=cost,
+            resource_name=resource_name,
+            resource_slug=resource_slug,
+            end_date=end_date,
+            checked=checked,
             skip=skip,
         )
-        if builds_resource and not skip & OrderCheckSkip.QUOTAS:
-            check_quotas(order, actor)
-        _price(order, cost)
+        order = cast(orders_models.Order, draft.order)
         order.save()
         if builds_resource:
             resource_secrets.store_submitted_secrets(
-                resource, option_secrets, actor.user
+                order.resource, option_secrets, actor.user
             )
     return order
 
@@ -242,8 +253,15 @@ def draft_order(
     preview_skipped_checks: list[str] | None = None,
     skip: OrderCheckSkip = OrderCheckSkip.NONE,
 ) -> orders_models.Order:
-    """The order ``place_order`` would place on ``resource``, unsaved."""
-    order = build_order(
+    """The order ``place_order`` would place on ``resource``, unsaved. Raises
+    what placing it would.
+
+    ``preview_skipped_checks`` marks the order as only previewed: checks that
+    would call the backend are left out and named in that list (see
+    ``BaseOrderProcessor.skip_in_preview``).
+    """
+    draft = _run_stages(
+        _Run.DRAFT,
         project=resource.project,
         offering=resource.offering,
         actor=actor,
@@ -251,27 +269,201 @@ def draft_order(
         plan=plan,
         old_plan=old_plan,
         resource=resource,
-        attributes=dict(attributes or {}),
+        attributes=attributes,
         limits=limits,
         start_date=start_date,
         request_comment=request_comment,
         attachment=attachment,
+        accepting_terms_of_service=accepting_terms_of_service,
         created_by=created_by,
         placed_automatically=placed_automatically,
         consumer_reviewed_by=consumer_reviewed_by,
-        state=None,
-    )
-    if preview_skipped_checks is not None:
-        setattr(order, "preview_skipped_checks", preview_skipped_checks)
-    check_order(
-        order,
-        actor,
-        accepting_terms_of_service=accepting_terms_of_service,
-        checks_limits=limits is not None,
+        cost=cost,
+        preview_skipped_checks=preview_skipped_checks,
         skip=skip,
     )
-    _price(order, cost)
-    return order
+    return cast(orders_models.Order, draft.order)
+
+
+def preview_new_order(
+    *,
+    project: structure_models.Project,
+    offering: catalog_models.Offering,
+    actor: OrderActor,
+    plan: catalog_models.Plan | None = None,
+    attributes: dict[str, Any] | None = None,
+    limits: dict[str, Any] | None = None,
+    spending_limits: dict[str, Any] | None = None,
+    start_date: datetime.date | None = None,
+    accepting_terms_of_service: bool = False,
+    resource_name: str | None = None,
+    resource_slug: str = "",
+    end_date: datetime.date | None | EndDate = EndDate.FROM_ATTRIBUTES,
+    checked: CheckedNewOrder | None = None,
+    preview_skipped_checks: list[str] | None = None,
+    skip: OrderCheckSkip = OrderCheckSkip.NONE,
+) -> OrderDraft:
+    """The order ``place_order`` would place for a new resource, through the
+    same stages, locking and saving nothing, with the stage that refuses it
+    reported rather than raised.
+
+    The order is priced once built, refused or not. Given ``checked``, the
+    order form is not checked again. ``preview_skipped_checks`` marks the
+    order as only previewed, as on ``draft_order``.
+    """
+    return _run_stages(
+        _Run.PREVIEW,
+        project=project,
+        offering=offering,
+        actor=actor,
+        plan=plan,
+        attributes=attributes,
+        limits=limits,
+        spending_limits=spending_limits,
+        start_date=start_date,
+        accepting_terms_of_service=accepting_terms_of_service,
+        resource_name=resource_name,
+        resource_slug=resource_slug,
+        end_date=end_date,
+        checked=checked,
+        preview_skipped_checks=preview_skipped_checks,
+        skip=skip,
+    )
+
+
+def _run_stages(
+    run: _Run,
+    *,
+    project: structure_models.Project,
+    offering: catalog_models.Offering,
+    actor: OrderActor,
+    type: int = OrderTypes.CREATE,
+    plan: catalog_models.Plan | None = None,
+    old_plan: catalog_models.Plan | None = None,
+    resource: resources_models.Resource | None = None,
+    attributes: dict[str, Any] | None = None,
+    limits: dict[str, Any] | None = None,
+    spending_limits: dict[str, Any] | None = None,
+    start_date: datetime.date | None = None,
+    request_comment: str | None = None,
+    attachment: Any = None,
+    accepting_terms_of_service: bool = False,
+    created_by: User | None = None,
+    placed_automatically: bool = False,
+    consumer_reviewed_by: User | None = None,
+    state: int | None = None,
+    cost: Decimal | None = None,
+    resource_name: str | None = None,
+    resource_slug: str = "",
+    end_date: datetime.date | None | EndDate = EndDate.FROM_ATTRIBUTES,
+    checked: CheckedNewOrder | None = None,
+    preview_skipped_checks: list[str] | None = None,
+    skip: OrderCheckSkip = OrderCheckSkip.NONE,
+) -> OrderDraft:
+    """The one sequence of stages ``place_order``, ``draft_order`` and
+    ``preview_new_order`` run, building a new resource when given none.
+
+    Only ``_Run.PLACE`` takes the locks and saves the new resource, which the
+    checks after it then see saved; the order itself is left to the caller to
+    save. A refusal stops the stages; it is raised, or reported under
+    ``_Run.PREVIEW``. The order is priced once built.
+    """
+    attributes = dict(attributes or {})
+    builds_resource = resource is None
+    if builds_resource and type != OrderTypes.CREATE:
+        raise ValueError("Only a create order builds its resource.")
+    passed: list[OrderStage] = []
+    order = None
+    stage = OrderStage.ORDER_FORM
+    try:
+        if resource is None:
+            if checked is None:
+                checked = check_new_order(
+                    project=project,
+                    offering=offering,
+                    actor=actor,
+                    plan=plan,
+                    attributes=attributes,
+                    spending_limits=spending_limits,
+                    start_date=start_date,
+                    accepting_terms_of_service=accepting_terms_of_service,
+                    skip=skip,
+                )
+                passed.append(stage)
+            attributes = dict(checked.attributes)
+            if run is _Run.PLACE:
+                orders_unique_options.lock_offering_for_unique_options(
+                    offering,
+                    (offering.options or {}).get("options"),
+                    (offering.resource_options or {}).get("options"),
+                )
+                orders_utils.validate_unique_order_values(offering, attributes)
+                catalog_releases.lock_release(
+                    offering, catalog_releases.release_of(attributes)
+                )
+
+            stage = OrderStage.RESOURCE
+            resource = build_new_resource(
+                project=project,
+                offering=offering,
+                actor=actor,
+                plan=plan,
+                attributes=attributes,
+                limits=limits,
+                spending_limits=checked.spending_limits,
+                start_date=start_date,
+                name=resource_name,
+                slug=resource_slug,
+                end_date=end_date,
+            )
+            if run is _Run.PLACE:
+                resource.save()
+            passed.append(stage)
+
+        stage = OrderStage.ORDER
+        order = build_order(
+            project=project,
+            offering=offering,
+            actor=actor,
+            type=type,
+            plan=plan,
+            old_plan=old_plan,
+            resource=resource,
+            attributes=attributes,
+            limits=limits,
+            start_date=start_date,
+            request_comment=request_comment,
+            attachment=attachment,
+            created_by=created_by,
+            placed_automatically=placed_automatically,
+            consumer_reviewed_by=consumer_reviewed_by,
+            state=state,
+        )
+        if preview_skipped_checks is not None:
+            setattr(order, "preview_skipped_checks", preview_skipped_checks)
+        check_order(
+            order,
+            actor,
+            accepting_terms_of_service=accepting_terms_of_service,
+            checks_limits=limits is not None,
+            skip=skip,
+        )
+        passed.append(stage)
+
+        if builds_resource and not skip & OrderCheckSkip.QUOTAS:
+            stage = OrderStage.QUOTAS
+            check_quotas(order, actor)
+            passed.append(stage)
+    except ORDER_REFUSALS as error:
+        if run is not _Run.PREVIEW:
+            raise
+        refused: OrderStage | None = stage
+        refusal: Exception | None = error
+    else:
+        refused = refusal = None
+    if order is not None:
+        _price(order, cost)
+    return OrderDraft(order, tuple(passed), refused, refusal)
 
 
 def build_order(
