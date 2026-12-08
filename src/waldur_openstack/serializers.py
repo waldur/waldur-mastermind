@@ -853,6 +853,24 @@ class OpenStackFloatingIPAttachSerializer(serializers.Serializer):
         many=False,
         required=True,
     )
+    fixed_ip_address = serializers.IPAddressField(
+        protocol="IPv4",
+        required=False,
+        help_text=_(
+            "IPv4 address among the port's fixed IPs to map the floating IP to. "
+            "Required when the port has more than one IPv4 fixed IP; "
+            "defaults to the port's only IPv4 fixed IP otherwise."
+        ),
+    )
+    replace_existing = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=_(
+            "If the target fixed IP already has a floating IP, detach that one "
+            "first. The detached floating IP stays allocated in the tenant. "
+            "If the attachment then fails, it is re-attached."
+        ),
+    )
 
 
 class OpenStackFloatingIPDescriptionUpdateSerializer(serializers.Serializer):
