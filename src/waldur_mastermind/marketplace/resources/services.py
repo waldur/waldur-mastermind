@@ -8,8 +8,9 @@ places an order takes an ``OrderActor``, which carries the caller's request
 for the checks that read it; the others take the acting user.
 
 Order-backed commands
-    Terminating, changing the limits or plan of, renewing and restoring a
-    resource each place an order through ``orders.services``, which the
+    Terminating, changing the limits, plan or options of, renewing,
+    restoring a resource, and reallocating limits between resources, each
+    place orders through ``orders.services``, which the
     provider then carries out. The command locks the resource, re-checks the
     state the view's validators accepted on an unlocked copy, and places the
     order under that lock, so two calls racing on one resource cannot both
@@ -27,7 +28,10 @@ Change requests
 Locks
     Everything here locks the ``Resource`` before any row it then writes, the
     order ``orders.services`` keeps. Restore alone first takes the offering's
-    unique-options lock, the order the options update keeps. A decision locks
+    unique-options lock, the order the options update keeps; an options update
+    takes it first too. A reallocation locks all its resources in one query,
+    by primary key, so two reallocations in opposite directions wait for each
+    other instead of deadlocking. A decision locks
     the ``Resource`` first and the request second, the
     Resource-first order the order commands keep (``orders.services``). The
     view's ``StateValidator`` ran on an unlocked copy, so the request's state
@@ -40,7 +44,7 @@ Locks
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Sequence
 from decimal import Decimal
 from typing import Any
 
@@ -58,6 +62,7 @@ from waldur_core.structure import utils as structure_utils
 from waldur_core.user_actions.models import UserAction
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderTypes,
@@ -70,7 +75,9 @@ from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import limits as resources_limits
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import option_secrets
 from waldur_mastermind.marketplace.resources import permissions as resources_permissions
+from waldur_mastermind.marketplace.resources import releases as resources_releases
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 
 type ChangeRequest = (
@@ -615,3 +622,203 @@ def request_restore(
             plan=resource.plan,
             limits=resource.limits,
         )
+
+
+def _lock_resources(
+    resources: Sequence[resources_models.Resource],
+) -> dict[int, resources_models.Resource]:
+    """Re-read ``resources`` under row locks, taken in primary-key order.
+
+    The caller holds a transaction.
+    """
+    locked = resources_models.Resource.objects.select_for_update(of=("self",)).filter(
+        pk__in=[resource.pk for resource in resources]
+    )
+    return {resource.pk: resource for resource in locked.order_by("pk")}
+
+
+def reallocate_limits(
+    *,
+    source: resources_models.Resource,
+    targets: Sequence[dict],
+    target_resources: dict,
+    limits: dict,
+    actor: orders_services.OrderActor,
+    accepting_terms_of_service: bool = False,
+) -> tuple[orders_models.Order, list[orders_models.Order]]:
+    """Move ``limits`` from ``source`` to other resources of its offering.
+
+    ``targets`` are the caller's ``{"resource_uuid", "allocated_limits"}``
+    entries; ``target_resources`` maps the UUIDs of the ones the caller may
+    see, and is allowed to change, to those resources. Any other UUID is
+    reported as missing. One update order lowers the source and one raises
+    each target: all are placed, or none.
+    """
+    with transaction.atomic():
+        locked = _lock_resources([source, *target_resources.values()])
+        source = locked[source.pk]
+        target_resources = {
+            uuid: locked[resource.pk] for uuid, resource in target_resources.items()
+        }
+        resources_utils.validate_reallocation(
+            source,
+            limits,
+            targets,
+            target_resources,
+            may_lower_increase_only=orders_permissions.may_lower_increase_only_limits(
+                actor.request, source
+            ),
+        )
+        # The offering type re-derives the source's limits, so moving a
+        # component a sum adds up lowers the sum too: the increase-only check
+        # runs on what is ordered, beyond the components named above.
+        source_order = place_resource_order(
+            resource=source,
+            actor=actor,
+            accepting_terms_of_service=accepting_terms_of_service,
+            plan=source.plan,
+            type=OrderTypes.UPDATE,
+            limits=resources_utils.calculate_new_limits(
+                source.limits, limits, subtract=True
+            ),
+            attributes={"old_limits": source.limits},
+        )
+        target_orders = []
+        for target in targets:
+            target_resource = target_resources[target["resource_uuid"]]
+            target_orders.append(
+                place_resource_order(
+                    resource=target_resource,
+                    actor=actor,
+                    accepting_terms_of_service=accepting_terms_of_service,
+                    plan=target_resource.plan,
+                    type=OrderTypes.UPDATE,
+                    limits=resources_utils.calculate_new_limits(
+                        target_resource.limits,
+                        target["allocated_limits"],
+                        subtract=False,
+                    ),
+                    attributes={"old_limits": target_resource.limits},
+                    # A target only gains what the source gives up.
+                    skip=orders_services.OrderCheckSkip.LIMIT_INCREASE_ONLY,
+                )
+            )
+    return source_order, target_orders
+
+
+def _check_rights_to_order_limit_change(
+    resource: resources_models.Resource,
+    actor: orders_services.OrderActor,
+    new_options: dict,
+) -> set[str]:
+    """The changed options of ``resource`` that set limits, once ``actor``
+    is found allowed to order the change they make.
+
+    Such a change is always ordered, which needs order creation rights
+    whatever the offering says.
+    """
+    changed = catalog_limits.changed_derived_inputs(resource, new_options)
+    if changed:
+        orders_permissions.check_order_creation_permission_as_consumer(
+            actor.request, None, resource
+        )
+    return changed
+
+
+def update_resource_options(
+    *,
+    resource: resources_models.Resource,
+    actor: orders_services.OrderActor,
+    options: dict | None,
+    submitted: Collection[str],
+    secrets: dict | None = None,
+    accepting_terms_of_service: bool = False,
+) -> orders_models.Order | None:
+    """Change ``resource``'s options to ``options``, validated in full.
+
+    ``submitted`` names the options the caller sent; only those are checked
+    for uniqueness. The change is ordered when a changed option sets limits
+    -- the limits, and so the price, follow it -- or when the offering orders
+    option changes; otherwise it is written at once and no order is returned.
+    ``secrets`` sent with the values are stored either way: they take effect
+    now, also when the change waits for an order.
+
+    No ``options`` -- none sent, or null -- changes nothing: the options are
+    replaced as a whole, so writing an empty set would wipe them.
+    """
+    if options is None:
+        return None
+    # The rights are checked before anything about the values, as the view
+    # checks them before the request body: a caller who may not order the
+    # change learns that, not what else is wrong with it.
+    _check_rights_to_order_limit_change(
+        resource, actor, catalog_releases.without_release(options)
+    )
+    with transaction.atomic():
+        # A pending update order reserves its unique values, so they are
+        # checked under the offering's lock in the transaction that creates
+        # it, as in the direct write; the offering's lock comes first.
+        resources_utils.lock_offering_for_option_changes(resource.offering)
+        resource = _lock_resource(resource, _OK)
+        if resources_releases.unfinished_option_changes(resource).exists():
+            raise IncorrectStateException(
+                _("There's a pending order for changing resource options.")
+            )
+        resources_utils.validate_unique_option_changes(
+            resource, {name: options[name] for name in submitted if name in options}
+        )
+
+        # The validated options repeat the release the resource runs, which
+        # only switch_release changes: an order for other options leaves it
+        # out, or it would read as a release change.
+        new_options = catalog_releases.without_release(options)
+        # Again on the locked copy: what the options set may have changed.
+        changed = _check_rights_to_order_limit_change(resource, actor, new_options)
+        order = None
+        if changed:
+            derived_inputs = catalog_limits.derived_limit_inputs(resource)
+            order = place_resource_order(
+                resource=resource,
+                actor=actor,
+                accepting_terms_of_service=accepting_terms_of_service,
+                plan=resource.plan,
+                type=OrderTypes.UPDATE,
+                limits=resources_limits.validate_limits(
+                    resource.limits or {},
+                    resource.offering,
+                    resource,
+                    attributes=catalog_limits.derived_limit_inputs(
+                        resource, new_options
+                    ),
+                    fallback=resource.limits,
+                ),
+                attributes={
+                    # A resource ordered before its resource option existed
+                    # has the old value only in its attributes.
+                    "old_options": {
+                        **(resource.options or {}),
+                        **{name: derived_inputs.get(name) for name in changed},
+                    },
+                    "new_options": new_options,
+                    "old_limits": resource.limits,
+                },
+            )
+        elif resource.offering.plugin_options.get(
+            "create_orders_on_resource_option_change"
+        ):
+            order = place_resource_order(
+                resource=resource,
+                actor=actor,
+                accepting_terms_of_service=accepting_terms_of_service,
+                plan=resource.plan,
+                type=OrderTypes.UPDATE,
+                attributes={
+                    "old_options": resource.options or {},
+                    "new_options": new_options,
+                },
+            )
+        else:
+            setattr(resource, "options", options)
+            resource.save()
+        option_secrets.store_submitted_secrets(resource, secrets, actor.user)
+    return order

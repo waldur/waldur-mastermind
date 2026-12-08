@@ -4,7 +4,7 @@ from fractions import Fraction
 
 from ddt import data, ddt, unpack
 from django.test import SimpleTestCase
-from rest_framework import status, test
+from rest_framework import exceptions, status, test
 from rest_framework.exceptions import ValidationError
 
 from waldur_core.permissions.enums import PermissionEnum
@@ -22,10 +22,12 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace.tests import utils as test_utils
 from waldur_mastermind.marketplace.tests.test_order_crud import BaseOrderCreateTest
+from waldur_mastermind.marketplace.tests.test_resource_services import actor_for
 
 STORAGE_COMPONENTS = ("data_primary", "wal_primary", "data_replica", "wal_replica")
 
@@ -1152,6 +1154,32 @@ class ResourceOptionChangeDerivedLimitsTest(test.APITestCase):
         order.refresh_from_db()
         self.assertEqual(order.limits["data_primary"], 100)
         self.assertEqual(order.limits["backup"], 250)
+
+    def test_rights_are_checked_before_the_values_are_checked_again(self):
+        """An option change ordered after the view loaded the resource is a
+        conflict, but a caller who may not order the change hears that first."""
+        ProjectRole.MANAGER.add_permission(PermissionEnum.UPDATE_RESOURCE_OPTIONS)
+        ProjectRole.MANAGER.delete_permission(PermissionEnum.CREATE_ORDER)
+        factories.OrderFactory(
+            resource=self.resource,
+            offering=self.offering,
+            project=self.resource.project,
+            plan=self.resource.plan,
+            type=OrderTypes.UPDATE,
+            state=OrderStates.PENDING_PROVIDER,
+            attributes={"old_options": {}, "new_options": {"storage": 300}},
+        )
+        models.Resource.objects.filter(pk=self.resource.pk).update(
+            state=ResourceStates.OK
+        )
+
+        with self.assertRaises(exceptions.PermissionDenied):
+            resources_services.update_resource_options(
+                resource=self.resource,
+                actor=actor_for(self.fixture.manager),
+                options={"storage": 100},
+                submitted=["storage"],
+            )
 
     def test_change_needs_order_creation_rights(self):
         ProjectRole.MANAGER.add_permission(PermissionEnum.UPDATE_RESOURCE_OPTIONS)

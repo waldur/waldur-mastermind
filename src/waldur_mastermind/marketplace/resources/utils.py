@@ -174,6 +174,33 @@ def lock_and_validate_unique_options_of_resource(resource):
     )
 
 
+def validate_unique_option_changes(resource, values):
+    """Refuse ``values`` among the resource's options that another resource
+    of the offering already holds.
+
+    Only values that change are checked, as at provider approval: a client may
+    send the whole option set, and a value the resource already holds, even
+    one it shares with another resource from before the option was made
+    unique, must not block the change.
+    """
+    current = resource.options or {}
+    orders_unique_options.validate_unique_options(
+        resource.offering,
+        (resource.offering.resource_options or {}).get("options"),
+        {key: value for key, value in values.items() if current.get(key) != value},
+        "options",
+        exclude_resource=resource,
+    )
+
+
+def lock_offering_for_option_changes(offering):
+    """Take the offering's unique-options lock for a change of resource
+    options. Must run inside the transaction that writes them."""
+    orders_unique_options.lock_offering_for_unique_options(
+        offering, (offering.resource_options or {}).get("options")
+    )
+
+
 def get_resource_state(state):
     mapping = {
         CoreStates.CREATION_SCHEDULED: ResourceStates.CREATING,

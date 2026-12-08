@@ -91,9 +91,6 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.managers import OfferingQuerySet
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
-
-# The smallest price step, used to render prices with a fixed number of places.
-from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
 from waldur_mastermind.marketplace.orders.serializers import OrderDetailsSerializer
 from waldur_mastermind.marketplace.orders.utils import check_pending_order_exists
 from waldur_mastermind.marketplace.resource_projects import (
@@ -2716,40 +2713,26 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
         )
 
     def _validate_unique_options(self, values):
-        # Only values that change are checked, as at provider approval: a
-        # client may send the whole option set, and a value the resource
-        # already holds, even one it shares with another resource from before
-        # the option was made unique, must not block the change.
-        resource: resources_models.Resource = self.instance
-        current = resource.options or {}
-        orders_unique_options.validate_unique_options(
-            resource.offering,
-            resource.offering.resource_options.get("options"),
-            {key: value for key, value in values.items() if current.get(key) != value},
-            "options",
-            exclude_resource=resource,
-        )
+        resources_utils.validate_unique_option_changes(self.instance, values)
+
+    @property
+    def submitted_options(self) -> list[str]:
+        """The names of the options the caller sent, of the full set the
+        validated data holds."""
+        submitted = self.initial_data.get("options")
+        return list(submitted) if isinstance(submitted, dict) else []
 
     def lock_and_validate_unique_options(self):
         """Re-check the submitted values under the offering lock.
 
-        Must run inside the transaction that writes them: the resource update
-        below, or the update order that carries them when the offering changes
-        options through orders.
+        Must run inside the transaction that writes them.
         """
         resource: resources_models.Resource = self.instance
-        orders_unique_options.lock_offering_for_unique_options(
-            resource.offering, resource.offering.resource_options.get("options")
+        resources_utils.lock_offering_for_option_changes(resource.offering)
+        options = self.validated_data.get("options", {})
+        self._validate_unique_options(
+            {key: options[key] for key in self.submitted_options if key in options}
         )
-        submitted = self.initial_data.get("options")
-        if isinstance(submitted, dict):
-            self._validate_unique_options(
-                {
-                    key: value
-                    for key, value in self.validated_data.get("options", {}).items()
-                    if key in submitted
-                }
-            )
 
     def update(self, instance, validated_data):
         with transaction.atomic():

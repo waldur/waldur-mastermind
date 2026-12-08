@@ -29,7 +29,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders.services import OrderActor
-from waldur_mastermind.marketplace.resources import services
+from waldur_mastermind.marketplace.resources import option_secrets, services
 from waldur_mastermind.marketplace.tests import factories, fixtures
 
 
@@ -567,3 +567,207 @@ class RenewalCommandTest(test.APITestCase):
         self.assertGreater(order.cost, 0)
         reminder.refresh_from_db()
         self.assertTrue(reminder.is_silenced)
+
+
+class OptionsAndReallocationCommandsTest(test.APITestCase):
+    def setUp(self):
+        self.fixture = fixtures.MarketplaceFixture()
+        self.resource = self.fixture.resource
+        self.resource.state = ResourceStates.OK
+        self.resource.limits = {"storage": 100}
+        self.resource.save()
+        self.offering = self.resource.offering
+        self.offering.shared = True
+        self.offering.resource_options = {
+            "options": {
+                "ram": {"type": "integer", "label": "RAM"},
+                "key": {"type": "string", "label": "Key", "unique": True},
+            }
+        }
+        self.offering.save()
+        factories.OfferingComponentFactory(
+            offering=self.offering,
+            type="storage",
+            billing_type=BillingTypes.LIMIT,
+        )
+        self.actor = actor_for(self.fixture.staff)
+
+    def stale(self, resource=None):
+        return models.Resource.objects.get(pk=(resource or self.resource).pk)
+
+    def update_options(self, options, resource=None):
+        return services.update_resource_options(
+            resource=resource or self.stale(),
+            actor=self.actor,
+            options=options,
+            submitted=list(options),
+        )
+
+    def other_resource(self, **kwargs):
+        resource = factories.ResourceFactory(
+            offering=self.offering,
+            plan=self.resource.plan,
+            project=self.resource.project,
+            **kwargs,
+        )
+        resource.set_state_ok()
+        resource.save()
+        return resource
+
+    def test_options_are_written_at_once_when_the_offering_does_not_order_them(self):
+        order = self.update_options({"ram": 4})
+
+        self.assertIsNone(order)
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.options["ram"], 4)
+
+    def test_no_options_change_nothing(self):
+        self.resource.options = {"ram": 4}
+        self.resource.save()
+
+        order = services.update_resource_options(
+            resource=self.stale(), actor=self.actor, options=None, submitted=[]
+        )
+
+        self.assertIsNone(order)
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.options, {"ram": 4})
+
+    def test_request_without_options_keeps_them(self):
+        self.resource.options = {"ram": 4}
+        self.resource.save()
+        self.client.force_authenticate(self.fixture.staff)
+
+        response = self.client.post(
+            factories.ResourceFactory.get_url(self.resource, "update_options"),
+            {},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.options, {"ram": 4})
+
+    def test_secrets_are_stored_with_the_change(self):
+        services.update_resource_options(
+            resource=self.stale(),
+            actor=self.actor,
+            options={"ram": 4},
+            submitted=["ram"],
+            secrets={"psk": "s3cret"},
+        )
+
+        self.assertIsNotNone(option_secrets.get_secret(self.resource, "psk"))
+
+    def test_a_refused_change_stores_no_secret(self):
+        stale = self.stale()
+        self.other_resource(options={"key": "shared"})
+
+        with self.assertRaises(exceptions.ValidationError):
+            services.update_resource_options(
+                resource=stale,
+                actor=self.actor,
+                options={"key": "shared"},
+                submitted=["key"],
+                secrets={"psk": "s3cret"},
+            )
+
+        self.assertIsNone(option_secrets.get_secret(self.resource, "psk"))
+
+    def test_options_are_ordered_when_the_offering_orders_them(self):
+        self.offering.plugin_options = {
+            **self.offering.plugin_options,
+            "create_orders_on_resource_option_change": True,
+        }
+        self.offering.save()
+
+        order = self.update_options({"ram": 4})
+
+        self.assertEqual(order.type, OrderTypes.UPDATE)
+        self.assertEqual(order.attributes["new_options"], {"ram": 4})
+        self.resource.refresh_from_db()
+        self.assertNotIn("ram", self.resource.options or {})
+
+    def test_option_change_ordered_meanwhile_blocks_another(self):
+        stale = self.stale()
+        factories.OrderFactory(
+            resource=self.resource,
+            project=self.resource.project,
+            offering=self.offering,
+            type=OrderTypes.UPDATE,
+            state=OrderStates.PENDING_PROVIDER,
+            attributes={"old_options": {}, "new_options": {"ram": 2}},
+        )
+        # The resource itself stays OK, so it is the order that refuses.
+        models.Resource.objects.filter(pk=self.resource.pk).update(
+            state=ResourceStates.OK
+        )
+
+        with self.assertRaisesMessage(
+            IncorrectStateException, "pending order for changing resource options"
+        ):
+            self.update_options({"ram": 4}, resource=stale)
+
+    def test_unique_value_taken_meanwhile_is_refused(self):
+        stale = self.stale()
+        self.other_resource(options={"key": "shared"})
+
+        with self.assertRaises(exceptions.ValidationError):
+            self.update_options({"key": "shared"}, resource=stale)
+
+        self.resource.refresh_from_db()
+        self.assertNotEqual((self.resource.options or {}).get("key"), "shared")
+
+    def test_options_take_the_unique_options_lock_before_the_resource(self):
+        with CaptureQueriesContext(connection) as queries:
+            self.update_options({"key": "mine"})
+
+        self.assertEqual(
+            row_lock_tables(queries)[:2],
+            ["marketplace_offering", "marketplace_resource"],
+        )
+
+    def reallocate(self, target, amount=30, source=None):
+        return services.reallocate_limits(
+            source=source or self.stale(),
+            targets=[
+                {"resource_uuid": target.uuid, "allocated_limits": {"storage": amount}}
+            ],
+            target_resources={target.uuid: target},
+            limits={"storage": amount},
+            actor=self.actor,
+        )
+
+    def test_reallocation_lowers_the_source_and_raises_the_target(self):
+        target = self.other_resource(limits={"storage": 10})
+
+        source_order, target_orders = self.reallocate(self.stale(target))
+
+        self.assertEqual(source_order.limits["storage"], 70)
+        self.assertEqual([order.limits["storage"] for order in target_orders], [40])
+
+    def test_reallocation_to_a_target_that_moved_on_places_nothing(self):
+        target = self.other_resource(limits={"storage": 10})
+        stale_target = self.stale(target)
+        models.Resource.objects.filter(pk=target.pk).update(
+            state=ResourceStates.UPDATING
+        )
+
+        with self.assertRaises(exceptions.ValidationError):
+            self.reallocate(stale_target)
+
+        self.assertFalse(
+            models.Order.objects.filter(
+                resource__in=[self.resource, target], type=OrderTypes.UPDATE
+            ).exists()
+        )
+
+    def test_reallocation_locks_every_resource_at_once_by_primary_key(self):
+        target = self.other_resource(limits={"storage": 10})
+
+        with CaptureQueriesContext(connection) as queries:
+            self.reallocate(self.stale(target))
+
+        first_lock = next(q["sql"] for q in queries if "FOR UPDATE" in q["sql"])
+        self.assertIn('FROM "marketplace_resource"', first_lock)
+        self.assertIn('ORDER BY "marketplace_resource"."id"', first_lock)
