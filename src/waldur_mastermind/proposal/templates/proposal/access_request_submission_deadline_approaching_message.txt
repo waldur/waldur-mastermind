@@ -1,6 +1,6 @@
 Dear {{ proposal_creator_name }},
 
-Your access request "{{ proposal_name }}" is still a draft. Submit it by {{ deadline_date }} ({{ time_remaining_days }} days {{ time_remaining_hours }} hours from now) to have it reviewed.
+Your access request "{{ proposal_name }}" is still a draft. Submit it by {{ deadline_date|datetime_tz }} ({{ time_remaining_days }} days {{ time_remaining_hours }} hours from now) to have it reviewed.
 
 Complete and submit the request: {{ proposal_url }}
 

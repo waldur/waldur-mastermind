@@ -41,13 +41,13 @@
         <ul>
             <li><strong>Previous state:</strong> {{ previous_state }}</li>
             <li><strong>New state:</strong> {{ new_state }}</li>
-            <li><strong>Updated on:</strong> {{ update_date }}</li>
+            <li><strong>Updated on:</strong> {{ update_date|datetime_tz }}</li>
         </ul>
 
         {% if new_state == 'accepted' %}
         <ul>
             <li><strong>Project created:</strong> {{ project_name }}</li>
-            <li><strong>Allocation start date:</strong> {{ allocation_date }}</li>
+            <li><strong>Allocation start date:</strong> {{ allocation_date|datetime_tz }}</li>
             {% if duration %}<li><strong>Duration:</strong> {{ duration }}</li>{% endif %}
         </ul>
         <div>

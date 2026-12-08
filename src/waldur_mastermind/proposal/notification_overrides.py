@@ -51,6 +51,7 @@ from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import NotificationTemplate
 from waldur_core.core.service_access import names_calls
+from waldur_core.core.templatetags import waldur_dates
 from waldur_mastermind.proposal.models import CallNotificationOverride
 
 logger = logging.getLogger(__name__)
@@ -113,6 +114,9 @@ ALLOWED_FILTERS = (
     "wordcount",
     "yesno",
 )
+# The portal's own filters its templates use, so that a wording started from
+# the portal's renders here too.
+ALLOWED_WALDUR_FILTERS = ("datetime_tz",)
 
 
 def _library():
@@ -121,6 +125,8 @@ def _library():
         library.tags[name] = defaulttags.register.tags[name]
     for name in ALLOWED_FILTERS:
         library.filters[name] = defaultfilters.register.filters[name]
+    for name in ALLOWED_WALDUR_FILTERS:
+        library.filters[name] = waldur_dates.register.filters[name]
     return library
 
 
@@ -406,7 +412,7 @@ MAIL_TYPES = (
             _PROPOSAL_URL,
             _PROPOSAL,
             _CALL,
-            ("decision_date", "When it was decided.", "January 01, 2026"),
+            ("decision_date", "When it was decided.", _now),
             ("rejection_reason", "The reason of a rejection.", None),
             ("reviewer_name", "The reviewer's name.", "Example reviewer"),
         ),
@@ -451,7 +457,7 @@ MAIL_TYPES = (
             ("offering_name", "The offering of the contribution.", ""),
             _PROPOSAL,
             _CALL,
-            ("due_at", "When the contribution is due.", "2026-01-01"),
+            ("due_at", "When the contribution is due.", _now),
             _PROPOSAL_URL,
         ),
     ),

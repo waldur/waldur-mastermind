@@ -5,8 +5,8 @@ The round "{{ round_name }}" for call "{{ call_name }}" has now closed.
 Round summary:
 - Total proposals submitted: {{ total_proposals }}
 - Reviews on record: {{ total_reviews }}
-- Start date: {{ start_date }}
-- Closed date: {{ close_date }}
+- Start date: {{ start_date|datetime_tz }}
+- Closed date: {{ close_date|datetime_tz }}
 
 No further proposals can be submitted to this round. Proposals that had not been
 accepted or rejected by the cutoff are cancelled automatically, drafts included,

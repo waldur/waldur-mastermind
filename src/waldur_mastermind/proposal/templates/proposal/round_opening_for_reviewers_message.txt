@@ -4,7 +4,7 @@ A new review round is opening for call "{{ call_name }}" where you are registere
 
 Round details:
 - Round: {{ round_name }}
-- Submission period: {{ start_date }} to {{ end_date }}
+- Submission period: {{ start_date|datetime_tz }} to {{ end_date|datetime_tz }}
 
 You may be assigned proposals to review once they are submitted. Please ensure your availability during the review period.
 

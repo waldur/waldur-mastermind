@@ -4,7 +4,7 @@ A review has been submitted for proposal "{{ proposal_name }}" in call "{{ call_
 
 Review summary:
 - Reviewer: {{ reviewer_name }}
-- Submission date: {{ submission_date }}
+- Submission date: {{ submission_date|datetime_tz }}
 - Score: {% if score is not None %}{{ score }}/{{ max_score }}{% else %}not rated{% endif %}
 {% if criteria %}
 Scores per criterion:

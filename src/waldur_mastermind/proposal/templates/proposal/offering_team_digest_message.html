@@ -4,7 +4,7 @@
     <p>Open work of your offering teams on calls for proposals:</p>
     <ul>
     {% for slot in slots %}
-        <li>{{ slot.offering_name }} / {{ slot.call_name }}: {{ slot.step_name }} of "<a href="{{ slot.proposal_url }}">{{ slot.proposal_name }}</a>" &mdash; {{ slot.holder }}{% if slot.due_at %}, due {{ slot.due_at }}{% endif %}{% if slot.overdue %} <strong>(overdue)</strong>{% endif %}</li>
+        <li>{{ slot.offering_name }} / {{ slot.call_name }}: {{ slot.step_name }} of "<a href="{{ slot.proposal_url }}">{{ slot.proposal_name }}</a>" &mdash; {{ slot.holder }}{% if slot.due_at %}, due {{ slot.due_at|datetime_tz }}{% endif %}{% if slot.overdue %} <strong>(overdue)</strong>{% endif %}</li>
     {% endfor %}
     </ul>
     <p><a href="{{ calls_url }}">Your calls</a></p>

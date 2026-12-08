@@ -2,7 +2,7 @@ Dear {{ reviewer_name }},
 
 You have been asked to review {{ items_count }} proposal{{ items_count|pluralize }} in the call "{{ call_name }}" on {{ site_name }}, and the invitation expires soon.
 
-Please accept or decline each proposal before {{ expires_at }}:
+Please accept or decline each proposal before {{ expires_at|datetime_tz }}:
 
 {{ link }}
 

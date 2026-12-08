@@ -26,7 +26,7 @@
       <li>
         <strong>{{ r.reviewer_name }}</strong>
         &nbsp;-&nbsp;{% if r.score is not None %}{{ r.score }}/{{ max_score }}{% else %}not rated{% endif %}
-        &nbsp;-&nbsp;{{ r.submitted_at|date:"Y-m-d H:i" }}
+        &nbsp;-&nbsp;{{ r.submitted_at|datetime_tz }}
         {% if r.criteria %}
         <ul>
           {% for c in r.criteria %}

@@ -2,8 +2,8 @@ Dear call manager,
 
 The invitation you sent to {{ invitee_name }} to join the reviewer pool for the call "{{ call_name }}" has expired without an answer.
 
-Invited: {{ invited_at }}
-Expired: {{ expired_at }}
+Invited: {{ invited_at|datetime_tz }}
+Expired: {{ expired_at|datetime_tz }}
 
 The invitation can no longer be accepted or declined. You can send it again from the call's reviewer pool, which gives it a new expiry date:
 
