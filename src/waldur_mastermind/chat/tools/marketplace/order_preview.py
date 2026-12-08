@@ -46,9 +46,9 @@ from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_approval, order_rules
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.marketplace.resources import services as resources_services
 
 CHECK = obj({"check": STRING, "passed": BOOLEAN, "message": STRING})
 
@@ -202,7 +202,7 @@ def exception_text(exc: Exception) -> str:
 
 
 # What a check refuses an order with: what REST answers 400, 403 or 409 with.
-CHECK_ERRORS = resources_services.ORDER_REFUSALS
+CHECK_ERRORS = orders_services.ORDER_REFUSALS
 
 
 def run_check(checks: list, name: str, check, passed_message: str = ""):

@@ -895,7 +895,7 @@ Run type checkings:
     # offerings they write consistent.
     - |
       uv run pyright \
-        src/waldur_mastermind/marketplace/orders/services.py \
+        src/waldur_mastermind/marketplace/orders/services/ \
         src/waldur_mastermind/marketplace/orders/order_checks.py \
         src/waldur_mastermind/marketplace/orders/order_approval.py \
         src/waldur_mastermind/marketplace/resources/services.py \

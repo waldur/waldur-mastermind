@@ -31,7 +31,6 @@ from waldur_mastermind.marketplace.enums import OfferingStates
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders.views import OrderViewSet
 from waldur_mastermind.marketplace.permissions import has_project_permission
-from waldur_mastermind.marketplace.resources import services as resources_services
 
 OUTPUT_SCHEMA = obj(
     {
@@ -211,7 +210,7 @@ class PrepareOrderTool(BaseTool):
         plan = validated.get("plan")
         # The order the endpoint would place, through place_order's stages.
         skipped: list[str] = []
-        draft = resources_services.draft_new_resource_order(
+        draft = orders_services.preview_new_order(
             project=validated["project"],
             offering=validated["offering"],
             actor=orders_services.OrderActor.from_request(view.request),
@@ -271,14 +270,14 @@ class PrepareOrderTool(BaseTool):
 
 # The checks the preview reports for the stages of orders.services.place_order.
 _STAGE_CHECKS = {
-    resources_services.NewOrderStage.ORDER_FORM: "order",
-    resources_services.NewOrderStage.RESOURCE: "cost_policies",
-    resources_services.NewOrderStage.ORDER: "offering_and_project",
-    resources_services.NewOrderStage.QUOTAS: "quotas",
+    orders_services.OrderStage.ORDER_FORM: "order",
+    orders_services.OrderStage.RESOURCE: "cost_policies",
+    orders_services.OrderStage.ORDER: "offering_and_project",
+    orders_services.OrderStage.QUOTAS: "quotas",
 }
 
 
-def _stage_checks(draft: resources_services.NewOrderDraft) -> list[dict]:
+def _stage_checks(draft: orders_services.OrderDraft) -> list[dict]:
     checks = [
         {"check": _STAGE_CHECKS[stage], "passed": True, "message": ""}
         for stage in draft.passed
