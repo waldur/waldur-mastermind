@@ -18,6 +18,7 @@ from waldur_mastermind.chat.tools.output_schemas import (
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.marketplace.enums import OrderTypes
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources.views import ConsumerResourceViewSet
 
@@ -125,7 +126,7 @@ class PrepareTerminationTool(BaseTool):
         pending_order = None
         if passed:
             pending_order = orders_utils.get_pending_consumer_terminate_order(resource)
-        skipped = []
+        preview = orders_services.Preview()
         if passed and pending_order:
             # The action approves a termination already waiting for the
             # consumer, after the checks it makes before approving it.
@@ -147,7 +148,7 @@ class PrepareTerminationTool(BaseTool):
                     resource,
                     type=OrderTypes.TERMINATE,
                     attributes={},
-                    preview_skipped_checks=skipped,
+                    preview=preview,
                 ),
             )
 
@@ -163,7 +164,7 @@ class PrepareTerminationTool(BaseTool):
             "checks": checks,
             "approval": order_preview.approval(access, order) if order else None,
             **order_preview.dependents(access, resource),
-            "not_checked": skipped,
+            "not_checked": preview.skipped_checks,
         }
         head = "Dry run: the termination " + (
             "would be accepted." if data["can_submit"] else "would be refused."

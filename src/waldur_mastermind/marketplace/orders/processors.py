@@ -11,7 +11,7 @@ from waldur_mastermind.marketplace.catalog.limits import derived_limit_inputs
 from waldur_mastermind.marketplace.catalog.utils import validate_endpoint_domain
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import services as orders_services
-from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.orders.previews import Preview
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources.limits import validate_limits
 
@@ -46,8 +46,10 @@ def copy_attributes(fields, order):
 
 
 class BaseOrderProcessor:
-    def __init__(self, order: orders_models.Order):
+    def __init__(self, order: orders_models.Order, preview: Preview | None = None):
         self.order = order
+        # Set when the order is only previewed (see orders.previews).
+        self.preview = preview
 
     def process_order(self, user):
         """
@@ -65,17 +67,14 @@ class BaseOrderProcessor:
 
     def skip_in_preview(self, check: str) -> bool:
         """Whether to leave out ``check`` because the order is only being
-        previewed, naming it among the order's skipped checks if so.
+        previewed, naming it among the preview's skipped checks if so.
 
         For checks that call the backend: a preview is free to repeat, so it
         must not cost the provider's cloud a live call each time. The order
-        placed for real runs them. An order is previewed when its
-        ``preview_skipped_checks`` is set to a list.
+        placed for real runs them. The processor is given the ``Preview``
+        when the order is only previewed.
         """
-        if not orders_utils.order_is_previewed(self.order):
-            return False
-        self.order.preview_skipped_checks.append(check)
-        return True
+        return self.preview is not None and self.preview.skip(check)
 
 
 class AbstractCreateResourceProcessor(BaseOrderProcessor):

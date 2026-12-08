@@ -93,11 +93,13 @@ def process_order(order: orders_models.Order, user):
             )
 
 
-def validate_order(order, request):
+def validate_order(order, request, preview=None):
+    """Run the offering type's own validation of ``order``; ``preview`` is
+    the ``orders.previews.Preview`` when the order is only previewed."""
     processor = get_order_processor(order)
     if processor:
         try:
-            processor(order).validate_order(request)
+            processor(order, preview=preview).validate_order(request)
         except NotImplementedError:
             # It is okay if validation is not implemented yet
             pass
@@ -568,16 +570,6 @@ def get_new_order_notification_recipients(order) -> list[str]:
         )
 
     return sorted(emails)
-
-
-def order_is_previewed(order) -> bool:
-    """Whether ``order`` is only being previewed, not placed.
-
-    A preview marks its unsaved order with ``preview_skipped_checks``, the
-    list in which checks it leaves out are named. Nothing a preview does may
-    be recorded, nor reach the backend.
-    """
-    return getattr(order, "preview_skipped_checks", None) is not None
 
 
 def check_pending_order_exists(resource):

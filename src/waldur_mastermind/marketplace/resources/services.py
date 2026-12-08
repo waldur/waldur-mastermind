@@ -392,20 +392,18 @@ def draft_resource_order(
     accepting_terms_of_service: bool = False,
     order_author: User | None = None,
     cost: Decimal | None = None,
-    preview_skipped_checks: list[str] | None = None,
+    preview: orders_services.Preview | None = None,
     **order: Any,
 ) -> orders_models.Order:
     """The order ``place_resource_order`` would place, checked and priced but
     not saved. Raises what placing it would.
 
-    ``preview_skipped_checks`` marks the order as only previewed: checks that
-    would call the backend are left out and named in that list (see
-    ``BaseOrderProcessor.skip_in_preview``).
+    Given a ``preview``, the order is only previewed (see ``orders.previews``).
     """
     ensure_operations_allowed(resource)
     return orders_services.draft_order(
         resource=resource,
-        preview_skipped_checks=preview_skipped_checks,
+        preview=preview,
         **_order_fields(
             actor,
             accepting_terms_of_service=accepting_terms_of_service,

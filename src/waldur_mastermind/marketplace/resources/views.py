@@ -433,15 +433,14 @@ class BaseResourceViewSet(
         resource: resources_models.Resource,
         switch_price=None,
         order_author=None,
-        preview_skipped_checks: "list[str] | None" = None,
+        preview: "orders_services.Preview | None" = None,
         **kwargs,
     ) -> orders_models.Order:
         """The order ``create_resource_order`` places, checked and priced but
         not saved. Raises what the action would answer with an error.
 
-        ``preview_skipped_checks`` marks the order as only previewed: checks
-        that would call the backend are left out and named in that list
-        (see ``BaseOrderProcessor.skip_in_preview``).
+        Given a ``preview``, the order is only previewed (see
+        ``orders.previews``).
         """
         return resources_services.draft_resource_order(
             resource=resource,
@@ -449,7 +448,7 @@ class BaseResourceViewSet(
             accepting_terms_of_service=self._accepting_terms_of_service(request),
             order_author=order_author,
             cost=switch_price,
-            preview_skipped_checks=preview_skipped_checks,
+            preview=preview,
             **kwargs,
         )
 

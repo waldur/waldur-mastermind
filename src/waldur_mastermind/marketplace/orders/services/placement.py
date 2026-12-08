@@ -33,6 +33,7 @@ from waldur_mastermind.marketplace.orders import permissions as orders_permissio
 from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders.option_changes import clean_option_change
+from waldur_mastermind.marketplace.orders.previews import Preview
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import option_secrets as resource_secrets
 from waldur_mastermind.marketplace.resources import utils as resources_utils
@@ -140,7 +141,8 @@ ORDER_REFUSALS = (
 @dataclasses.dataclass(frozen=True)
 class OrderDraft:
     """The order the stages built, unsaved unless placed, the stages that
-    passed and the one that refused it, if any.
+    passed and the one that refused it, if any, and, for a preview, the checks
+    it left out (``Preview.skipped_checks``).
 
     ``order`` is None when a stage refused it before it was built.
     """
@@ -149,6 +151,7 @@ class OrderDraft:
     passed: tuple[OrderStage, ...]
     refused: OrderStage | None = None
     error: Exception | None = None
+    skipped_checks: tuple[str, ...] = ()
 
     @property
     def accepted(self) -> bool:
@@ -250,15 +253,15 @@ def draft_order(
     placed_automatically: bool = False,
     consumer_reviewed_by: User | None = None,
     cost: Decimal | None = None,
-    preview_skipped_checks: list[str] | None = None,
+    preview: Preview | None = None,
     skip: OrderCheckSkip = OrderCheckSkip.NONE,
 ) -> orders_models.Order:
     """The order ``place_order`` would place on ``resource``, unsaved. Raises
     what placing it would.
 
-    ``preview_skipped_checks`` marks the order as only previewed: checks that
-    would call the backend are left out and named in that list (see
-    ``BaseOrderProcessor.skip_in_preview``).
+    Given a ``preview``, the order is only previewed: checks that would call
+    the backend are left out and named in it, and checks record nothing (see
+    ``orders.previews``).
     """
     draft = _run_stages(
         _Run.DRAFT,
@@ -279,7 +282,7 @@ def draft_order(
         placed_automatically=placed_automatically,
         consumer_reviewed_by=consumer_reviewed_by,
         cost=cost,
-        preview_skipped_checks=preview_skipped_checks,
+        preview=preview,
         skip=skip,
     )
     return cast(orders_models.Order, draft.order)
@@ -300,16 +303,15 @@ def preview_new_order(
     resource_slug: str = "",
     end_date: datetime.date | None | EndDate = EndDate.FROM_ATTRIBUTES,
     checked: CheckedNewOrder | None = None,
-    preview_skipped_checks: list[str] | None = None,
     skip: OrderCheckSkip = OrderCheckSkip.NONE,
 ) -> OrderDraft:
     """The order ``place_order`` would place for a new resource, through the
     same stages, locking and saving nothing, with the stage that refuses it
-    reported rather than raised.
+    reported rather than raised, and the checks it left out (see
+    ``orders.previews``).
 
     The order is priced once built, refused or not. Given ``checked``, the
-    order form is not checked again. ``preview_skipped_checks`` marks the
-    order as only previewed, as on ``draft_order``.
+    order form is not checked again.
     """
     return _run_stages(
         _Run.PREVIEW,
@@ -326,7 +328,7 @@ def preview_new_order(
         resource_slug=resource_slug,
         end_date=end_date,
         checked=checked,
-        preview_skipped_checks=preview_skipped_checks,
+        preview=Preview(),
         skip=skip,
     )
 
@@ -357,7 +359,7 @@ def _run_stages(
     resource_slug: str = "",
     end_date: datetime.date | None | EndDate = EndDate.FROM_ATTRIBUTES,
     checked: CheckedNewOrder | None = None,
-    preview_skipped_checks: list[str] | None = None,
+    preview: Preview | None = None,
     skip: OrderCheckSkip = OrderCheckSkip.NONE,
 ) -> OrderDraft:
     """The one sequence of stages ``place_order``, ``draft_order`` and
@@ -439,20 +441,19 @@ def _run_stages(
             consumer_reviewed_by=consumer_reviewed_by,
             state=state,
         )
-        if preview_skipped_checks is not None:
-            setattr(order, "preview_skipped_checks", preview_skipped_checks)
         check_order(
             order,
             actor,
             accepting_terms_of_service=accepting_terms_of_service,
             checks_limits=limits is not None,
             skip=skip,
+            preview=preview,
         )
         passed.append(stage)
 
         if builds_resource and not skip & OrderCheckSkip.QUOTAS:
             stage = OrderStage.QUOTAS
-            check_quotas(order, actor)
+            check_quotas(order, actor, preview=preview)
             passed.append(stage)
     except ORDER_REFUSALS as error:
         if run is not _Run.PREVIEW:
@@ -463,7 +464,8 @@ def _run_stages(
         refused = refusal = None
     if order is not None:
         _price(order, cost)
-    return OrderDraft(order, tuple(passed), refused, refusal)
+    skipped = tuple(preview.skipped_checks) if preview is not None else ()
+    return OrderDraft(order, tuple(passed), refused, refusal, skipped)
 
 
 def build_order(
@@ -617,6 +619,7 @@ def check_order(
     accepting_terms_of_service: bool,
     checks_limits: bool,
     skip: OrderCheckSkip,
+    preview: Preview | None = None,
 ) -> None:
     order_checks.check_placed_order(
         order,
@@ -625,6 +628,7 @@ def check_order(
         checks_limits=checks_limits,
         skip=skip,
         skip_cls=OrderCheckSkip,
+        preview=preview,
     )
 
 
@@ -636,12 +640,17 @@ def confirm_offering_consent(
     order: orders_models.Order,
     actor: OrderActor,
     accepting_terms_of_service: bool,
+    preview: Preview | None = None,
 ) -> None:
-    order_checks.confirm_offering_consent(order, actor, accepting_terms_of_service)
+    order_checks.confirm_offering_consent(
+        order, actor, accepting_terms_of_service, preview=preview
+    )
 
 
-def check_quotas(order: orders_models.Order, actor: OrderActor) -> None:
-    order_checks.check_quotas(order, actor, plugins.manager)
+def check_quotas(
+    order: orders_models.Order, actor: OrderActor, preview: Preview | None = None
+) -> None:
+    order_checks.check_quotas(order, actor, plugins.manager, preview=preview)
 
 
 def update_pending_order(
