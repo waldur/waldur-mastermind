@@ -1005,3 +1005,85 @@ class DirectCommandsTest(test.APITestCase):
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.end_date, end_date)
         self.assertEqual(self.resource.end_date_requested_by, self.staff)
+
+
+class ProviderCommandsTest(test.APITestCase):
+    def setUp(self):
+        self.fixture = fixtures.MarketplaceFixture()
+        self.resource = self.fixture.resource
+        self.resource.state = ResourceStates.OK
+        self.resource.save()
+        self.actor = self.fixture.staff
+
+    def stale(self):
+        return models.Resource.objects.get(pk=self.resource.pk)
+
+    def write(self, **fields):
+        models.Resource.objects.filter(pk=self.resource.pk).update(**fields)
+
+    def test_resource_erred_meanwhile_is_set_ok_and_its_error_cleared(self):
+        stale = self.stale()
+        self.write(state=ResourceStates.ERRED, error_message="Boom")
+
+        self.assertTrue(services.mark_resource_ok(resource=stale, actor=self.actor))
+
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.state, ResourceStates.OK)
+        self.assertEqual(self.resource.error_message, "")
+
+    def test_resource_already_ok_is_left_alone(self):
+        self.assertFalse(
+            services.mark_resource_ok(resource=self.stale(), actor=self.actor)
+        )
+
+    def test_terminated_resource_cannot_be_set_ok(self):
+        self.write(state=ResourceStates.TERMINATED)
+
+        with self.assertRaises(exceptions.ValidationError):
+            services.mark_resource_ok(resource=self.stale(), actor=self.actor)
+
+    def test_erred_keeps_the_error_it_is_not_given(self):
+        self.write(error_message="Earlier")
+
+        services.mark_resource_erred(
+            resource=self.stale(), actor=self.actor, error_traceback="Trace"
+        )
+
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.state, ResourceStates.ERRED)
+        self.assertEqual(self.resource.error_message, "Earlier")
+        self.assertEqual(self.resource.error_traceback, "Trace")
+
+    def test_report_is_replaced(self):
+        report = [{"header": "Usage", "body": "All good"}]
+
+        services.submit_report(resource=self.stale(), report=report, actor=self.actor)
+
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.report, report)
+
+    def test_endpoints_are_replaced_under_the_resource_lock(self):
+        models.ResourceAccessEndpoint.objects.create(
+            resource=self.resource, name="Old", url="https://old.example.com"
+        )
+
+        with CaptureQueriesContext(connection) as queries:
+            services.set_endpoints(
+                resource=self.stale(),
+                endpoints=[{"name": "API", "url": "https://api.example.com"}],
+                actor=self.actor,
+            )
+
+        self.assertEqual(row_lock_tables(queries)[0], "marketplace_resource")
+        self.assertEqual(
+            list(self.resource.endpoints.values_list("name", "url")),
+            [("API", "https://api.example.com")],
+        )
+
+    @mock.patch("waldur_mastermind.marketplace.resources.tasks.unlink_resource.delay")
+    def test_unlink_is_handed_to_the_task(self, delay):
+        with self.captureOnCommitCallbacks(execute=True):
+            services.unlink_resource(resource=self.stale(), actor=self.actor)
+
+        delay.assert_called_once_with(self.resource.uuid.hex)
+        self.assertTrue(models.Resource.objects.filter(pk=self.resource.pk).exists())

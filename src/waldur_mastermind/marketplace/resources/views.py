@@ -12,7 +12,6 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django_filters.rest_framework import DjangoFilterBackend
-from django_fsm import TransitionNotAllowed
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
     OpenApiExample,
@@ -82,7 +81,6 @@ from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.permissions import OFFERING_SEEN_ACCESS
-from waldur_mastermind.marketplace.catalog.utils import validate_endpoint_domain
 from waldur_mastermind.marketplace.catalog.views import (
     OFFERING_PROVIDER_SOURCES,
     readable_by_support,
@@ -118,7 +116,6 @@ from waldur_mastermind.marketplace.resources import (
 from waldur_mastermind.marketplace.resources import releases as resources_releases
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.resources import services as resources_services
-from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.shared.permissions import any_permission
 from waldur_mastermind.marketplace.usage import log as usage_log
@@ -397,13 +394,7 @@ class BaseResourceViewSet(
         for removing resource stuck in transitioning state.
         """
         resource: resources_models.Resource = self.get_object()
-        logger.info("Starting unlink for resource %s", resource.uuid)
-        # Deletion cascades through quota ledgers and can outlast the request timeout.
-        # The task records the audit event, and holds the row lock while it deletes.
-        resource_uuid = resource.uuid.hex
-        transaction.on_commit(
-            lambda: resources_tasks.unlink_resource.delay(resource_uuid)
-        )
+        resources_services.unlink_resource(resource=resource, actor=request.user)
         return Response(status=status.HTTP_202_ACCEPTED)
 
     unlink_permissions = [structure_permissions.is_staff]
@@ -2270,8 +2261,11 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         resource = cast(resources_models.Resource, self.get_object())
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        resource.report = serializer.validated_data["report"]
-        resource.save(update_fields=["report"])
+        resources_services.submit_report(
+            resource=resource,
+            report=serializer.validated_data["report"],
+            actor=request.user,
+        )
 
         return Response({"status": _("Report is submitted")}, status=status.HTTP_200_OK)
 
@@ -2522,17 +2516,11 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         resource = cast(resources_models.Resource, self.get_object())
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        for endpoint in serializer.validated_data["endpoints"]:
-            validate_endpoint_domain(resource.offering, endpoint["url"])
-
-        with transaction.atomic():
-            resource.endpoints.all().delete()
-            for endpoint in serializer.validated_data["endpoints"]:
-                resources_models.ResourceAccessEndpoint.objects.create(
-                    resource=resource,
-                    name=endpoint["name"],
-                    url=endpoint["url"],
-                )
+        resources_services.set_endpoints(
+            resource=resource,
+            endpoints=serializer.validated_data["endpoints"],
+            actor=request.user,
+        )
 
         return Response(
             {"status": _("The access endpoints are updated")},
@@ -2560,29 +2548,12 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         resource: resources_models.Resource = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-
-        with transaction.atomic():
-            # Re-read under a lock: the copy get_object() loaded may already be
-            # stale, and saving all of its fields would undo concurrent changes.
-            resource = resources_models.Resource.objects.select_for_update().get(
-                pk=resource.pk
-            )
-            update_fields = ["state"]
-
-            if serializer.validated_data.get("error_message"):
-                resource.error_message = serializer.validated_data["error_message"]
-                update_fields.append("error_message")
-
-            if serializer.validated_data.get("error_traceback"):
-                resource.error_traceback = serializer.validated_data["error_traceback"]
-                update_fields.append("error_traceback")
-
-            resource.set_state_erred()
-            resource.save(update_fields=update_fields)
-
-            if resource.scope and hasattr(resource.scope, "set_erred"):
-                resource.scope.set_erred()
-                resource.scope.save()
+        resources_services.mark_resource_erred(
+            resource=resource,
+            actor=request.user,
+            error_message=serializer.validated_data.get("error_message") or "",
+            error_traceback=serializer.validated_data.get("error_traceback") or "",
+        )
 
         return Response(status=status.HTTP_200_OK)
 
@@ -2607,32 +2578,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     @action(detail=True, methods=["post"])
     def set_as_ok(self, request, uuid=None):
         resource: resources_models.Resource = self.get_object()
-
-        with transaction.atomic():
-            # Re-read under a lock and decide on the current state, not on the
-            # copy get_object() loaded.
-            resource = resources_models.Resource.objects.select_for_update().get(
-                pk=resource.pk
-            )
-
-            if resource.state == ResourceStates.OK:
-                logger.warning("Resource %s is already in OK state", resource)
-                return Response(status=status.HTTP_200_OK)
-
-            try:
-                resource.set_state_ok()
-            except TransitionNotAllowed:
-                raise ValidationError(
-                    _("Resource in state %s cannot be set to OK.")
-                    % resource.get_state_display()
-                )
-            resource.error_message = ""
-            resource.error_traceback = ""
-            resource.save(update_fields=["state", "error_message", "error_traceback"])
-
-            if resource.scope and hasattr(resource.scope, "set_ok"):
-                resource.scope.set_ok()
-                resource.scope.save()
+        resources_services.mark_resource_ok(resource=resource, actor=request.user)
 
         return Response(status=status.HTTP_200_OK)
 

@@ -628,9 +628,9 @@ class ResourceSwitchPlanTest(test.APITestCase):
             "marketplace.order:%s" % order.id, "core.user:%s" % self.fixture.owner.id
         )
 
-    @mock.patch("waldur_mastermind.marketplace.resources.views.resources_tasks")
+    @mock.patch("waldur_mastermind.marketplace.orders.tasks.process_order")
     def test_order_has_not_been_approved_if_user_has_not_got_permissions(
-        self, mock_tasks
+        self, mock_task
     ):
         # Arrange
         self.plan2.max_amount = 10
@@ -641,7 +641,7 @@ class ResourceSwitchPlanTest(test.APITestCase):
 
         # Assert
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        mock_tasks.process_order.delay.assert_not_called()
+        mock_task.delay.assert_not_called()
 
 
 class ResourceRenewTest(test.APITestCase):
@@ -1831,16 +1831,16 @@ class ResourceUpdateLimitsTest(test.APITestCase):
             "marketplace.order:%s" % order.id, "core.user:%s" % self.fixture.staff.id
         )
 
-    @mock.patch("waldur_mastermind.marketplace.resources.views.resources_tasks")
+    @mock.patch("waldur_mastermind.marketplace.orders.tasks.process_order")
     def test_order_has_not_been_approved_if_user_has_not_got_permissions(
-        self, mock_tasks
+        self, mock_task
     ):
         # Act
         response = self.update_limits(self.fixture.owner, self.resource)
 
         # Assert
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        mock_tasks.process_order.delay.assert_not_called()
+        mock_task.delay.assert_not_called()
 
     def test_update_limit_process(self):
         response = self.update_limits(self.fixture.staff, self.resource)

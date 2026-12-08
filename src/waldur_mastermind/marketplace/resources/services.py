@@ -24,6 +24,13 @@ Direct commands
     at once, under its lock, without an order. The flags and the slug record a
     ``reversion`` revision naming the actor.
 
+Provider commands
+    What the provider, or its site agent, reports about a resource: that it is
+    OK or erred, a report and its access endpoints; and the request to unlink
+    it. Each replaces what it reports
+    under the resource's lock, so two reports for one resource do not
+    interleave.
+
 Change requests
     A project member who may not change a resource's limits or end date files
     a ``ResourceLimitChangeRequest`` or ``ResourceEndDateChangeRequest``, and
@@ -61,6 +68,7 @@ from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+from django_fsm import TransitionNotAllowed
 from rest_framework.exceptions import ValidationError
 
 from waldur_core.core import validators as core_validators
@@ -73,6 +81,7 @@ from waldur_core.user_actions.models import UserAction
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderTypes,
@@ -1118,3 +1127,111 @@ def set_end_date(
         )
         resources_log.log_resource_end_date_has_been_updated(resource, actor, message)
     return resource
+
+
+# --------------------------------------------------------------------------
+# Provider commands
+
+
+def mark_resource_ok(*, resource: resources_models.Resource, actor: User) -> bool:
+    """Set ``resource`` OK and clear its error; whether its state changed.
+
+    Its backend scope, when it has a state of its own, is set OK too.
+    """
+    with transaction.atomic():
+        resource = _lock_resource(resource, _any_state)
+        if resource.state == ResourceStates.OK:
+            logger.warning("Resource %s is already in OK state", resource)
+            return False
+        try:
+            resource.set_state_ok()
+        except TransitionNotAllowed:
+            raise ValidationError(
+                _("Resource in state %s cannot be set to OK.")
+                % getattr(resource, "get_state_display")()
+            )
+        resource.error_message = ""
+        resource.error_traceback = ""
+        resource.save(update_fields=["state", "error_message", "error_traceback"])
+        if resource.scope and hasattr(resource.scope, "set_ok"):
+            resource.scope.set_ok()
+            resource.scope.save()
+    logger.info("%s has set resource %s OK", actor.full_name, resource.uuid)
+    return True
+
+
+def mark_resource_erred(
+    *,
+    resource: resources_models.Resource,
+    actor: User,
+    error_message: str = "",
+    error_traceback: str = "",
+) -> None:
+    """Set ``resource`` erred, recording the error given; an empty message or
+    traceback keeps the one it has. Its backend scope, when it has a state of
+    its own, is set erred too."""
+    with transaction.atomic():
+        resource = _lock_resource(resource, _any_state)
+        update_fields = ["state"]
+        if error_message:
+            resource.error_message = error_message
+            update_fields.append("error_message")
+        if error_traceback:
+            resource.error_traceback = error_traceback
+            update_fields.append("error_traceback")
+        resource.set_state_erred()
+        resource.save(update_fields=update_fields)
+        if resource.scope and hasattr(resource.scope, "set_erred"):
+            resource.scope.set_erred()
+            resource.scope.save()
+    logger.info("%s has set resource %s erred", actor.full_name, resource.uuid)
+
+
+def submit_report(
+    *, resource: resources_models.Resource, report: list, actor: User
+) -> None:
+    """Replace ``resource``'s report, the sections its provider shows the
+    consumer."""
+    with transaction.atomic():
+        resource = _lock_resource(resource, _any_state)
+        setattr(resource, "report", report)
+        resource.save(update_fields=["report"])
+    logger.info(
+        "%s has submitted a report for resource %s", actor.full_name, resource.uuid
+    )
+
+
+def set_endpoints(
+    *, resource: resources_models.Resource, endpoints: Sequence[dict], actor: User
+) -> None:
+    """Replace ``resource``'s access endpoints with ``endpoints``, each a
+    ``name`` and a ``url`` in a domain the offering allows."""
+    for endpoint in endpoints:
+        catalog_utils.validate_endpoint_domain(resource.offering, endpoint["url"])
+    with transaction.atomic():
+        # Two replacements interleaving their deletes and creates would leave
+        # the endpoints of both.
+        resource = _lock_resource(resource, _any_state)
+        resource.endpoints.all().delete()
+        resources_models.ResourceAccessEndpoint.objects.bulk_create(
+            resources_models.ResourceAccessEndpoint(
+                resource=resource, name=endpoint["name"], url=endpoint["url"]
+            )
+            for endpoint in endpoints
+        )
+    logger.info(
+        "%s has set the endpoints of resource %s", actor.full_name, resource.uuid
+    )
+
+
+def unlink_resource(*, resource: resources_models.Resource, actor: User) -> None:
+    """Delete ``resource`` and its backend scope from the database, leaving
+    the backend untouched; for resources stuck in a transitioning state.
+
+    The deletion cascades through quota ledgers and can outlast a request, so
+    it runs after the commit, in a task that records the audit event and, if
+    it fails, leaves the resource erred with the error.
+    """
+    resource_uuid = resource.uuid.hex
+    logger.info("%s has asked to unlink resource %s", actor.full_name, resource_uuid)
+    transaction.on_commit(lambda: resources_tasks.unlink_resource.delay(resource_uuid))
