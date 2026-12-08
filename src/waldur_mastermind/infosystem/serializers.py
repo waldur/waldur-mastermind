@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
@@ -2314,6 +2316,33 @@ class InfosystemTemplateSerializer(
         return template
 
 
+def environment_scale_field():
+    return serializers.DecimalField(
+        max_digits=4,
+        decimal_places=2,
+        min_value=Decimal("0.05"),
+        max_value=Decimal(4),
+        required=False,
+        allow_null=True,
+        help_text=_(
+            "The environment's sizing as a share of production's, 1 being the "
+            "same; the environment kind's own if empty."
+        ),
+    )
+
+
+def environment_one_of_each_field():
+    return serializers.BooleanField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=_(
+            "Whether the environment runs one of each function instead of as "
+            "many as production; the environment kind's own if empty."
+        ),
+    )
+
+
 class TemplateQuoteRequestSerializer(serializers.Serializer):
     customer = serializers.SlugRelatedField(
         slug_field="uuid",
@@ -2347,6 +2376,8 @@ class TemplateQuoteRequestSerializer(serializers.Serializer):
         required=False,
         help_text=_("The offering uuid to use, by template component uuid."),
     )
+    scale = environment_scale_field()
+    one_of_each = environment_one_of_each_field()
 
     def validate(self, attrs):
         customer = attrs.get("customer")
@@ -2394,6 +2425,8 @@ class CapacityQuoteRequestSerializer(TemplateQuoteRequestSerializer):
     tier = None
     kind = None
     choices = None
+    scale = None
+    one_of_each = None
     customer = serializers.SlugRelatedField(
         slug_field="uuid", queryset=structure_models.Customer.objects.all()
     )
@@ -2535,6 +2568,14 @@ class QuoteComponentSerializer(serializers.Serializer):
 class QuoteSerializer(serializers.Serializer):
     tier = serializers.CharField()
     kind = serializers.CharField()
+    scale = serializers.DecimalField(
+        max_digits=4,
+        decimal_places=2,
+        help_text=_("The sizing priced as a share of production's."),
+    )
+    one_of_each = serializers.BooleanField(
+        help_text=_("Whether one of each function is priced, not production's count.")
+    )
     components = QuoteComponentSerializer(many=True)
     monthly = serializers.DecimalField(max_digits=22, decimal_places=2)
     yearly = serializers.DecimalField(max_digits=22, decimal_places=2)
@@ -2653,6 +2694,8 @@ def serialize_quote(result) -> dict:
     return {
         "tier": result["tier"],
         "kind": result["profile"],
+        "scale": result["scale"],
+        "one_of_each": result["one_of_each"],
         "monthly": result["monthly"],
         "yearly": result["yearly"],
         "complete": result["complete"],
@@ -2694,11 +2737,65 @@ class CloneEnvironmentRequestSerializer(serializers.Serializer):
     )
 
 
+class CostPlanEnvironmentSerializer(serializers.Serializer):
+    key = serializers.RegexField(
+        r"^[a-z0-9-]{1,40}$",
+        help_text=_("The caller's id for the environment: exclusions name it."),
+    )
+    name = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    kind = serializers.ChoiceField(choices=enums.EnvironmentKinds.CHOICES)
+    scale = environment_scale_field()
+    one_of_each = environment_one_of_each_field()
+
+
 class CostPlanRequestSerializer(TemplateQuoteRequestSerializer):
-    """The calculator's inputs: a template priced a month in test, staging
-    and production."""
+    """The calculator's inputs: a template priced a month in each of its
+    environments, test, staging and production unless named."""
 
     kind = None
+    scale = None
+    one_of_each = None
+    environments = CostPlanEnvironmentSerializer(
+        many=True,
+        required=False,
+        help_text=_(
+            "The environments to price, in order; at least one of kind "
+            "production, whose offerings the others use."
+        ),
+    )
+
+    def validate_environments(self, value):
+        if len(value) > template_quotes.MAX_PLAN_ENVIRONMENTS:
+            raise serializers.ValidationError(
+                _("At most %(count)s environments can be priced at once.")
+                % {"count": template_quotes.MAX_PLAN_ENVIRONMENTS}
+            )
+        keys = [item["key"] for item in value]
+        if len(set(keys)) != len(keys):
+            raise serializers.ValidationError(
+                _("Each environment needs a key of its own.")
+            )
+        if value and not any(
+            item["kind"] == enums.EnvironmentKinds.PRODUCTION for item in value
+        ):
+            raise serializers.ValidationError(
+                _("A cost plan needs a production environment.")
+            )
+        return value
+
+    @staticmethod
+    def plan_environments(validated_data):
+        return [
+            template_quotes.PlanEnvironment(
+                key=item["key"],
+                kind=item["kind"],
+                name=item.get("name", ""),
+                scale=item.get("scale"),
+                one_of_each=item.get("one_of_each"),
+            )
+            for item in validated_data.get("environments") or []
+        ] or None
+
     excluded = serializers.DictField(
         child=serializers.ListField(child=serializers.CharField()),
         required=False,

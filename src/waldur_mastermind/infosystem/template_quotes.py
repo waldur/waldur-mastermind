@@ -84,14 +84,33 @@ def _dependencies(template) -> list:
     return list(template.dependencies.all())
 
 
-def scaled(component: models.TemplateComponent, tier: str, profile: str):
+def environment_profile(profile: str, scale=None, one_of_each=None) -> dict:
+    """How big an environment of kind ``profile`` runs the functions, as a
+    share of production's sizing, and whether it runs one of each: the
+    kind's own unless the caller sets them."""
+    return {
+        "scale": PROFILES[profile]["size"] if scale is None else Decimal(scale),
+        "one_of_each": PROFILES[profile]["count"] == 1
+        if one_of_each is None
+        else bool(one_of_each),
+    }
+
+
+def scaled(
+    component: models.TemplateComponent,
+    tier: str,
+    profile: str,
+    scale=None,
+    one_of_each=None,
+):
     """The sizing and count of ``component`` in a tier and an environment."""
-    factor = TIERS[tier] * PROFILES[profile]["size"]
+    environment = environment_profile(profile, scale, one_of_each)
+    factor = TIERS[tier] * environment["scale"]
     sizing = {
         key: max(1, math.ceil(Decimal(str(amount)) * factor))
         for key, amount in (component.sizing or {}).items()
     }
-    count = PROFILES[profile]["count"] or component.count
+    count = 1 if environment["one_of_each"] else component.count
     return sizing, count
 
 
@@ -303,12 +322,15 @@ def quote(
     tier=DEFAULT_TIER,
     profile=enums.EnvironmentKinds.PRODUCTION,
     choices=None,
+    scale=None,
+    one_of_each=None,
 ) -> dict:
     """Every function of ``template`` with the offerings that can provide
     it, priced, and the one chosen: the offering named in ``choices`` (by
     template component uuid) if it fits, else the cheapest. By the plans' own
     estimates, for a ``customer`` only the plans it may order; without one,
-    at the list prices of what every organization may order."""
+    at the list prices of what every organization may order. ``scale`` and
+    ``one_of_each`` replace the environment kind's own sizing and count."""
     if tier not in TIERS:
         raise TemplateError(_("Unknown size."))
     if profile not in PROFILES:
@@ -319,7 +341,7 @@ def quote(
     total = Decimal(0)
     complete = True
     for component in _components(template):
-        sizing, count = scaled(component, tier, profile)
+        sizing, count = scaled(component, tier, profile, scale, one_of_each)
         candidates = [
             candidate(offering, component, sizing, pricer)
             for offering in _offerings(component, customer)
@@ -354,6 +376,7 @@ def quote(
         "template": template,
         "tier": tier,
         "profile": profile,
+        **environment_profile(profile, scale, one_of_each),
         "components": rows,
         "monthly": quantize_price(total),
         "yearly": quantize_price(total * 12),
@@ -468,11 +491,22 @@ def apply(
     tier=DEFAULT_TIER,
     choices=None,
     name="",
+    scale=None,
+    one_of_each=None,
 ) -> models.InfosystemEnvironment:
     """A new environment of ``infosystem`` made of the template's functions
     as planned components, on the offerings chosen (or the cheapest), with
     the template's dependencies between them."""
-    result = quote(template, infosystem.customer, project, tier, kind, choices)
+    result = quote(
+        template,
+        infosystem.customer,
+        project,
+        tier,
+        kind,
+        choices,
+        scale=scale,
+        one_of_each=one_of_each,
+    )
     environment = models.InfosystemEnvironment.objects.create(
         infosystem=infosystem,
         customer=infosystem.customer,
@@ -664,6 +698,25 @@ PLAN_PHASES = (
     enums.EnvironmentKinds.PRODUCTION,
 )
 
+# At most this many environments in one cost plan.
+MAX_PLAN_ENVIRONMENTS = 10
+
+
+@dataclasses.dataclass
+class PlanEnvironment:
+    """An environment of a cost plan: its kind, and the sizing and count it
+    runs the functions at when they are not the kind's own."""
+
+    key: str
+    kind: str
+    name: str = ""
+    scale: Decimal | None = None
+    one_of_each: bool | None = None
+
+
+def default_environments() -> list[PlanEnvironment]:
+    return [PlanEnvironment(key=kind, kind=kind) for kind in PLAN_PHASES]
+
 
 def cost_plan(
     template: models.InfosystemTemplate | Draft,
@@ -672,32 +725,51 @@ def cost_plan(
     tier=DEFAULT_TIER,
     choices=None,
     excluded=None,
+    environments: list[PlanEnvironment] | None = None,
 ) -> dict:
-    """The template priced through its phases, as the calculator shows it:
-    what test, staging and production each cost a month. Each function keeps
-    production's offering in every phase; ``excluded`` maps a phase to the
-    template component uuids it leaves out."""
+    """The template priced through its environments, as the calculator shows
+    it: what each costs a month. Each function keeps the offering of the
+    first production environment in every other; ``excluded`` maps an
+    environment's key to the template component uuids it leaves out.
+    Without ``environments``, test, staging and production as their kinds
+    run them."""
     excluded = excluded or {}
+    environments = environments or default_environments()
+    reference = next(
+        (e for e in environments if e.kind == enums.EnvironmentKinds.PRODUCTION),
+        None,
+    )
+    if reference is None:
+        raise TemplateError(_("A cost plan needs a production environment."))
     quotes = {
-        phase: quote(template, customer, project, tier, phase, choices)
-        for phase in PLAN_PHASES
+        e.key: quote(
+            template,
+            customer,
+            project,
+            tier,
+            e.kind,
+            choices,
+            scale=e.scale,
+            one_of_each=e.one_of_each,
+        )
+        for e in environments
     }
-    production = quotes[enums.EnvironmentKinds.PRODUCTION]
+    production = quotes[reference.key]
     chosen = {
         row["component"].uuid.hex: row["chosen"].offering.uuid.hex
         for row in production["components"]
         if row["chosen"] is not None
     }
     rows = []
-    totals = dict.fromkeys(PLAN_PHASES, Decimal(0))
+    totals = {e.key: Decimal(0) for e in environments}
     for row in production["components"]:
         component = row["component"]
         uuid = component.uuid.hex
         cells = {}
-        for phase in PLAN_PHASES:
+        for e in environments:
             phase_row = next(
                 r
-                for r in quotes[phase]["components"]
+                for r in quotes[e.key]["components"]
                 if r["component"].uuid.hex == uuid
             )
             item = next(
@@ -708,23 +780,32 @@ def cost_plan(
                 ),
                 None,
             )
-            included = uuid not in set(excluded.get(phase) or [])
+            included = uuid not in set(excluded.get(e.key) or [])
             monthly = item.monthly if item is not None and item.fits else None
-            cells[phase] = {
+            cells[e.key] = {
                 "included": included,
                 "monthly": monthly,
                 "problem": item.problem if item is not None else "",
+                "sizing": phase_row["sizing"],
+                "count": phase_row["count"],
             }
             if included and monthly is not None:
-                totals[phase] += monthly
+                totals[e.key] += monthly
         rows.append({"row": row, "chosen": row["chosen"], "phases": cells})
+    running = sum(
+        (
+            totals[e.key]
+            for e in environments
+            if e.kind == enums.EnvironmentKinds.PRODUCTION
+        ),
+        Decimal(0),
+    )
     return {
         "template": template,
         "tier": tier,
+        "environments": environments,
         "rows": rows,
-        "totals": {phase: quantize_price(total) for phase, total in totals.items()},
-        "production_monthly": quantize_price(totals[enums.EnvironmentKinds.PRODUCTION]),
-        "production_yearly": quantize_price(
-            totals[enums.EnvironmentKinds.PRODUCTION] * 12
-        ),
+        "totals": {key: quantize_price(total) for key, total in totals.items()},
+        "production_monthly": quantize_price(running),
+        "production_yearly": quantize_price(running * 12),
     }

@@ -15,7 +15,7 @@ from django.utils.translation import gettext as _
 from waldur_core.configuration import config
 from waldur_core.core import pdf
 
-from . import enums, template_quotes
+from . import enums
 
 PDF_DIR = Path(__file__).parent / "pdf"
 
@@ -53,8 +53,10 @@ def _cell(cell, currency) -> str:
 def get_cost_plan_pdf_data(plan: dict, customer) -> dict:
     currency = config.CURRENCY_NAME
     template = plan["template"]
-    phases = template_quotes.PLAN_PHASES
-    label = {kind: str(name) for kind, name in enums.EnvironmentKinds.CHOICES}
+    kinds = {kind: str(name) for kind, name in enums.EnvironmentKinds.CHOICES}
+    environments = plan["environments"]
+    phases = [e.key for e in environments]
+    label = {e.key: e.name or kinds.get(e.kind, e.kind) for e in environments}
     rows = []
     for item in plan["rows"]:
         row = item["row"]

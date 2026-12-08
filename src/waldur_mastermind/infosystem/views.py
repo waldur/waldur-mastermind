@@ -730,6 +730,8 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
                 data["tier"],
                 data["kind"],
                 data.get("choices"),
+                scale=data.get("scale"),
+                one_of_each=data.get("one_of_each"),
             )
         except template_quotes.TemplateError as e:
             raise exceptions.ValidationError(str(e))
@@ -788,6 +790,8 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
                 data["tier"],
                 data["kind"],
                 data.get("choices"),
+                scale=data.get("scale"),
+                one_of_each=data.get("one_of_each"),
             )
         except template_quotes.TemplateError as e:
             raise exceptions.ValidationError(str(e))
@@ -809,14 +813,18 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         _check_may_price(request, data["customer"])
-        plan = template_quotes.cost_plan(
-            serializer.draft(data),
-            data["customer"],
-            data["project"],
-            data["tier"],
-            data.get("choices"),
-            excluded=data.get("excluded"),
-        )
+        try:
+            plan = template_quotes.cost_plan(
+                serializer.draft(data),
+                data["customer"],
+                data["project"],
+                data["tier"],
+                data.get("choices"),
+                excluded=data.get("excluded"),
+                environments=serializer.plan_environments(data),
+            )
+        except template_quotes.TemplateError as e:
+            raise exceptions.ValidationError(str(e))
         content = cost_plan_document.create_cost_plan_pdf(plan, data["customer"])
         response = HttpResponse(content, content_type="application/pdf")
         response["Content-Disposition"] = 'attachment; filename="cost-plan.pdf"'
@@ -860,14 +868,18 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         _check_may_price(request, data["customer"])
-        plan = template_quotes.cost_plan(
-            template,
-            data["customer"],
-            data["project"],
-            data["tier"],
-            data.get("choices"),
-            excluded=data.get("excluded"),
-        )
+        try:
+            plan = template_quotes.cost_plan(
+                template,
+                data["customer"],
+                data["project"],
+                data["tier"],
+                data.get("choices"),
+                excluded=data.get("excluded"),
+                environments=serializer.plan_environments(data),
+            )
+        except template_quotes.TemplateError as e:
+            raise exceptions.ValidationError(str(e))
         content = cost_plan_document.create_cost_plan_pdf(plan, data["customer"])
         response = HttpResponse(content, content_type="application/pdf")
         response["Content-Disposition"] = (
@@ -911,6 +923,8 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
                     tier=data["tier"],
                     choices=data.get("choices"),
                     name=data.get("environment_name", ""),
+                    scale=data.get("scale"),
+                    one_of_each=data.get("one_of_each"),
                 )
             except template_quotes.TemplateError as e:
                 raise exceptions.ValidationError(str(e))

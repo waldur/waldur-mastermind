@@ -183,6 +183,63 @@ class TemplateQuoteTest(QuoteFixture):
         self.assertEqual(app["sizing"], {"vcpu": 1, "ram": 2})
         self.assertEqual(app["count"], 1)
 
+    def test_an_environment_may_run_at_a_size_and_count_of_its_own(self):
+        response = self.quote(
+            kind=enums.EnvironmentKinds.TEST, scale="1", one_of_each=False
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        app, _ = self.candidates(response, "app")
+        self.assertEqual(app["sizing"], {"vcpu": 4, "ram": 8})
+        self.assertEqual(app["count"], 2)
+        self.assertEqual(Decimal(response.data["scale"]), Decimal(1))
+        self.assertFalse(response.data["one_of_each"])
+        # Unset, the kind's own: half the size, one of each.
+        response = self.quote(kind=enums.EnvironmentKinds.TEST)
+        self.assertEqual(Decimal(response.data["scale"]), Decimal("0.5"))
+        self.assertTrue(response.data["one_of_each"])
+
+    def test_cost_plan_prices_the_environments_named(self):
+        environments = [
+            template_quotes.PlanEnvironment(
+                key="test-a",
+                kind=enums.EnvironmentKinds.TEST,
+                name="Load test",
+                scale=Decimal(1),
+            ),
+            template_quotes.PlanEnvironment(
+                key="test-b",
+                kind=enums.EnvironmentKinds.TEST,
+                name="Smoke test",
+                scale=Decimal("0.25"),
+            ),
+            template_quotes.PlanEnvironment(
+                key="prod", kind=enums.EnvironmentKinds.PRODUCTION
+            ),
+        ]
+        plan = template_quotes.cost_plan(
+            self.template, self.customer, self.project, environments=environments
+        )
+        totals = plan["totals"]
+        self.assertEqual(list(totals), ["test-a", "test-b", "prod"])
+        self.assertGreater(totals["test-a"], totals["test-b"])
+        self.assertEqual(plan["production_monthly"], totals["prod"])
+        app = next(r for r in plan["rows"] if r["row"]["component"] == self.app)
+        self.assertEqual(app["phases"]["test-a"]["sizing"], {"vcpu": 4, "ram": 8})
+        data = cost_plan_pdf.get_cost_plan_pdf_data(plan, self.customer)
+        self.assertEqual(data["phases"][:2], ["Load test", "Smoke test"])
+
+    def test_cost_plan_needs_a_production_environment(self):
+        response = self.client.post(
+            template_url(self.template, "cost_plan_pdf"),
+            {
+                "customer": self.customer.uuid.hex,
+                "environments": [{"key": "test", "kind": "test"}],
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("environments", response.data)
+
     def test_cost_plan_pdf_prices_the_phases_on_the_server(self):
         response = self.client.post(
             template_url(self.template, "cost_plan_pdf"),
