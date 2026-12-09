@@ -282,7 +282,16 @@ class AnswerSerializer(serializers.ModelSerializer):
 
 
 class QuestionConditionSerializer(serializers.Serializer):
-    question_description = serializers.CharField()
+    question_uuid = serializers.UUIDField(
+        format="hex",
+        help_text=(
+            "UUID (hex) of the question this condition depends on. Match the "
+            "parent by it: descriptions need not be unique."
+        ),
+    )
+    question_description = serializers.CharField(
+        help_text="Description of the question this condition depends on, for display."
+    )
     operator = serializers.CharField()
     required_value = serializers.JSONField()
 
@@ -481,6 +490,7 @@ class QuestionWithAnswerSerializer(serializers.ModelSerializer):
             "logic": obj.dependency_logic_operator,
             "conditions": [
                 {
+                    "question_uuid": dep.depends_on_question.uuid.hex,
                     "question_description": dep.depends_on_question.description,
                     "operator": dep.operator,
                     "required_value": dep.required_answer_value,
