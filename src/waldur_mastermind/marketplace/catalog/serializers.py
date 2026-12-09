@@ -109,7 +109,6 @@ from waldur_mastermind.common.serializers import (
     validate_ipsec_policy,
     validate_secret_policy,
 )
-from waldur_mastermind.common.utils import prices_are_equal
 from waldur_mastermind.marketplace import (
     attribute_types,
     billing_mode,
@@ -2634,91 +2633,17 @@ PriceSerializer = serializers.DecimalField(
 )
 
 
-def validate_components(
-    new_keys: set[str], valid_keys: set[str], plan: catalog_models.Plan
-) -> dict[str, catalog_models.PlanComponent]:
-    invalid_components = ", ".join(sorted(new_keys - valid_keys))
-    if invalid_components:
-        raise serializers.ValidationError(
-            _("Invalid components %s.") % invalid_components
-        )
-
-    old_keys = set(plan.components.values_list("component__type", flat=True))
-    for key in new_keys - old_keys:
-        component = plan.offering.components.get(type=key)
-        catalog_models.PlanComponent.objects.create(plan=plan, component=component)
-
-    return {component.component.type: component for component in plan.components.all()}
-
-
-class PricesUpdateSerializer(serializers.Serializer):
+class PricesUpdateSerializer(ValidateOnlySerializerMixin, serializers.Serializer):
+    written_by = "catalog.services.update_plan_prices"
     prices = serializers.DictField(child=PriceSerializer)
 
-    def save(self):
-        plan: catalog_models.Plan = self.instance
-        future_prices = self.validated_data["prices"]
-        new_keys = set(future_prices.keys())
-        valid_types = {component.type for component in plan.offering.components.all()}
-        component_map = validate_components(new_keys, valid_types, plan)
-        if offering_resources.get().plan_has_resources(plan):
-            price_field = "future_price"
-        else:
-            price_field = "price"
-        for key, old_component in component_map.items():
-            new_price = future_prices.get(key, 0)
-            old_price = getattr(old_component, price_field)
-            if old_price is None:
-                # A missing future price means the current price carries over,
-                # so that is the value the new one has to be compared against.
-                old_price = old_component.price
-            if not prices_are_equal(old_price, new_price):
-                setattr(old_component, price_field, new_price)
-                old_component.save(update_fields=[price_field])
 
-
-class QuotasUpdateSerializer(serializers.Serializer):
+class QuotasUpdateSerializer(ValidateOnlySerializerMixin, serializers.Serializer):
+    written_by = "catalog.services.update_plan_quotas"
     quotas = serializers.DictField(
         child=serializers.IntegerField(min_value=0),
         help_text="Dictionary of quotas to update",
     )
-
-    def save(self):
-        new_quotas = self.validated_data["quotas"]
-        new_keys = set(new_quotas.keys())
-        plan: catalog_models.Plan = self.instance
-
-        # Every billing type whose charge is the plan's amount times its price:
-        # a fixed component billed per period, a setup fee, a plan-switch fee.
-        # A prepaid one-time component is excluded because its quantity comes
-        # from the limit the customer requests and the length of the
-        # subscription, so an amount here would be settable and then ignored.
-        #
-        # Restricted to FIXED alone, this endpoint rejected the whole request
-        # whenever the form offered a one-time component beside a fixed one —
-        # which is every offering that charges a setup fee — so no amount could
-        # be saved at all and every one of them sat at the field's default.
-        resolved = billing_mode.resolve_plan(plan)
-        valid_types = {
-            effective.type
-            for effective in resolved.components.values()
-            if effective.billing_type
-            in (
-                BillingTypes.FIXED,
-                BillingTypes.ONE_TIME,
-                BillingTypes.ON_PLAN_SWITCH,
-            )
-            and not effective.is_prepaid
-        }
-        component_map = validate_components(new_keys, valid_types, plan)
-        for key, old_component in component_map.items():
-            if key not in new_quotas:
-                # Only what the caller named. Defaulting the rest to zero would
-                # wipe the amount of any component the form did not show.
-                continue
-            new_amount = new_quotas[key]
-            if old_component.amount != new_amount:
-                old_component.amount = new_amount
-                old_component.save(update_fields=["amount"])
 
 
 class DiscountConfigSerializer(serializers.Serializer):
@@ -2753,8 +2678,10 @@ class DiscountConfigSerializer(serializers.Serializer):
         return value
 
 
-class DiscountsUpdateSerializer(serializers.Serializer):
+class DiscountsUpdateSerializer(ValidateOnlySerializerMixin, serializers.Serializer):
     """Serializer for updating discounts for multiple plan components."""
+
+    written_by = "catalog.services.update_plan_discounts"
 
     discounts = serializers.DictField(
         child=DiscountConfigSerializer(),
@@ -2776,54 +2703,6 @@ class DiscountsUpdateSerializer(serializers.Serializer):
             )
 
         return value
-
-    def save(self):
-        """Apply discount configuration to plan components."""
-        plan: catalog_models.Plan = self.instance
-        discounts_config = self.validated_data["discounts"]
-
-        updated_components = []
-
-        for component_type, discount_data in discounts_config.items():
-            try:
-                plan_component = plan.components.get(component__type=component_type)
-            except catalog_models.PlanComponent.DoesNotExist:
-                logger.warning(
-                    f"PlanComponent with type '{component_type}' not found in plan '{plan.uuid}'. "
-                    "Skipping discount update for this component."
-                )
-                continue
-
-            # Empty formula clears the discount.
-            new_formula = (discount_data.get("discount_formula") or "").strip()
-            new_aggregation = discount_data.get(
-                "discount_aggregation", plan_component.discount_aggregation
-            )
-
-            changed_fields = []
-            if plan_component.discount_formula != new_formula:
-                plan_component.discount_formula = new_formula
-                changed_fields.append("discount_formula")
-            if plan_component.discount_aggregation != new_aggregation:
-                plan_component.discount_aggregation = new_aggregation
-                changed_fields.append("discount_aggregation")
-
-            if changed_fields:
-                plan_component.save(update_fields=changed_fields)
-                updated_components.append(
-                    {
-                        "component_type": component_type,
-                        "discount_formula": new_formula,
-                        "discount_aggregation": new_aggregation,
-                    }
-                )
-
-                logger.info(
-                    f"Updated discount for plan component '{component_type}' in plan '{plan.uuid}'. "
-                    f"Formula: {new_formula!r}, scope: {new_aggregation!r}"
-                )
-
-        return updated_components
 
 
 class NestedPlanComponentSerializer(serializers.ModelSerializer):
