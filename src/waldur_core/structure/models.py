@@ -768,6 +768,17 @@ class Customer(
             "Number of extra days after project end date before resources are terminated"
         ),
     )
+    allow_project_invitations_before_start = models.BooleanField(
+        default=False,
+        help_text=_(
+            "When enabled, project invitations are sent and can be accepted before "
+            "the project's start date. Turning this on sends invitations that are "
+            "already waiting. Turning it off does not withdraw invitations already "
+            "sent. Resource orders still wait for the start date. An invitation "
+            "sent early stays valid until the invitation lifetime has passed after "
+            "the start date."
+        ),
+    )
     project_slug_template = models.CharField(
         max_length=255,
         blank=True,
@@ -789,7 +800,13 @@ class Customer(
     )
     tracker = cast(
         FieldInstanceTracker,
-        FieldTracker(fields=["project_metadata_checklist", "invoice_emails"]),
+        FieldTracker(
+            fields=[
+                "project_metadata_checklist",
+                "invoice_emails",
+                "allow_project_invitations_before_start",
+            ]
+        ),
     )
     objects = NetManager()
 

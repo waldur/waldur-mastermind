@@ -524,19 +524,42 @@ def send_mail_notification_about_permission_request_has_been_rejected(
 
 @shared_task(name="waldur_core.users.process_pending_project_invitations")
 def process_pending_project_invitations():
-    """Process project invitations for projects that have become active."""
+    """Send project invitations whose hold has ended.
+
+    A future start date holds an invitation. It is sent once that date has
+    arrived, or sooner when the organisation allows invitations before the
+    project starts. ``project_invitation_is_held_for_start`` is the same rule
+    for a single project.
+    """
     project_content_type = ContentType.objects.get_for_model(structure_models.Project)
+    # The same calendar day project_invitation_is_held_for_start uses.
     active_project_ids = structure_models.Project.objects.filter(
-        start_date__lte=timezone.localdate()
+        Q(start_date__lte=timezone.localdate())
+        | Q(customer__allow_project_invitations_before_start=True)
     ).values_list("id", flat=True)
     invitations = models.Invitation.objects.filter(
         state=InvitationState.PENDING_PROJECT,
         object_id__in=active_project_ids,
         content_type=project_content_type,
-    )
+    ).select_related("created_by")
+    queue_pending_project_invitations(invitations)
+
+
+def queue_pending_project_invitations(invitations):
+    """Move held invitations to pending and send them after commit.
+
+    The state change is conditional. A second release of the same row, from
+    a double-clicked resend or the daily task racing the organisation
+    setting, finds it is no longer held and does not send again.
+    """
     for invitation in invitations:
+        updated = models.Invitation.objects.filter(
+            pk=invitation.pk,
+            state=InvitationState.PENDING_PROJECT,
+        ).update(state=InvitationState.PENDING, modified=timezone.now())
+        if not updated:
+            continue
         invitation.state = InvitationState.PENDING
-        invitation.save()
         sender = invitation.created_by and (
             invitation.created_by.full_name or invitation.created_by.username
         )

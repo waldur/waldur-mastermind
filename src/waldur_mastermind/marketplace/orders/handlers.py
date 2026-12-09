@@ -10,7 +10,7 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure.models import Project
 from waldur_core.users import models as users_models
 from waldur_core.users.enums import InvitationState
-from waldur_core.users.tasks import process_invitation
+from waldur_core.users.tasks import queue_pending_project_invitations
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
@@ -199,21 +199,8 @@ def process_invitations_and_orders_when_project_start_date_is_unset(
         state=InvitationState.PENDING_PROJECT,
         object_id=project.id,
         content_type=project_content_type,
-    )
-    for invitation in invitations:
-        invitation.state = InvitationState.PENDING
-        invitation.save()
-        sender = invitation.created_by and (
-            invitation.created_by.full_name or invitation.created_by.username
-        )
-        # Bind the values now. The lambda runs after the loop when the
-        # project save is inside a transaction, and would otherwise mail
-        # the last invitation once per row.
-        transaction.on_commit(
-            lambda invitation_uuid=invitation.uuid.hex, sender=sender: (
-                process_invitation.delay(invitation_uuid, sender)
-            )
-        )
+    ).select_related("created_by")
+    queue_pending_project_invitations(invitations)
 
     orders = orders_models.Order.objects.filter(
         state=OrderStates.PENDING_PROJECT, project=project

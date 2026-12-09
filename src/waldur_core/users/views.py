@@ -1,5 +1,5 @@
 from dataclasses import asdict
-from typing import NamedTuple, cast
+from typing import NamedTuple
 from uuid import UUID
 
 from django.conf import settings
@@ -45,6 +45,7 @@ from waldur_core.users.utils import (
     get_invitation_duplicates,
     get_invitation_existing_roles,
     parse_invitation_token,
+    project_invitation_is_held_for_start,
 )
 
 
@@ -214,13 +215,12 @@ class InvitationViewSet(viewsets.ModelViewSet):
             raise NotFound()
 
         invitation: models.Invitation = serializer.save()
-        if isinstance(invitation.scope, Project):
-            project = cast(Project, invitation.scope)
-            if project.start_date and project.start_date > timezone.localdate():
-                invitation.state = InvitationState.PENDING_PROJECT
-                invitation.save()
-                log.log_invitation_created(invitation, self.request.user)
-                return
+        project = invitation.scope if isinstance(invitation.scope, Project) else None
+        if project is not None and project_invitation_is_held_for_start(project):
+            invitation.state = InvitationState.PENDING_PROJECT
+            invitation.save()
+            log.log_invitation_created(invitation, self.request.user)
+            return
 
         sender = self.request.user.full_name or self.request.user.username
         if settings.WALDUR_CORE["ONLY_STAFF_CAN_INVITE_USERS"] and not has_staff_access(
@@ -335,13 +335,27 @@ class InvitationViewSet(viewsets.ModelViewSet):
 
     @extend_schema(
         summary="Resend an invitation",
-        description="Resends an email for a pending, expired, or canceled invitation. If the invitation was expired or canceled, its state is reset to 'pending' and its creation time is updated.",
+        description="Resends an email for a pending, expired, or canceled invitation. A pending invitation is emailed again and stays pending. An expired or canceled invitation is revived: its creation time is refreshed, and if the project is still waiting for its start date the invitation is held and no email is sent. An invitation already held for a future project start is sent when the organization allows acceptance before the start date, or once that date has arrived.",
         request=None,
         responses={200: None},
     )
     @action(detail=True, methods=["post"])
     def send(self, request, uuid=None):
         invitation: models.Invitation = self.get_object()
+        project = invitation.scope if isinstance(invitation.scope, Project) else None
+        # A held invitation was never sent. Releasing it goes through the
+        # same queue as the scheduled task, which creates a missing user
+        # when that setting is on. The event log already has the creation.
+        if invitation.state == InvitationState.PENDING_PROJECT and project is not None:
+            if project_invitation_is_held_for_start(project):
+                raise ValidationError(
+                    _("This invitation is held until the project start date.")
+                )
+            tasks.queue_pending_project_invitations([invitation])
+            return Response(
+                {"detail": _("Invitation sending has been successfully scheduled.")},
+                status=status.HTTP_200_OK,
+            )
 
         if invitation.state not in (
             InvitationState.PENDING,
@@ -361,21 +375,24 @@ class InvitationViewSet(viewsets.ModelViewSet):
             invitation.created = timezone.now()
             reset_created = True
 
-        if isinstance(invitation.scope, Project):
-            project = cast(Project, invitation.scope)
-            if project.start_date and project.start_date > timezone.localdate():
-                invitation.state = InvitationState.PENDING_PROJECT
-                invitation.created = timezone.now()
-                invitation.save(update_fields=["state", "created"])
-                log.log_invitation_resent(invitation, request.user, rescheduled=True)
-                return Response(
-                    {
-                        "detail": _(
-                            "Invitation sending has been successfully scheduled."
-                        )
-                    },
-                    status=status.HTTP_200_OK,
-                )
+        # A pending invitation was already sent, so resend repeats the mail
+        # and leaves it acceptable. Holding it here would take the link back
+        # after early acceptance is turned off, or after the start date moves
+        # later. Reviving an expired or canceled invitation is a new send, so
+        # a project that is still waiting holds that one.
+        if (
+            reset_created
+            and project is not None
+            and project_invitation_is_held_for_start(project)
+        ):
+            invitation.state = InvitationState.PENDING_PROJECT
+            invitation.created = timezone.now()
+            invitation.save(update_fields=["state", "created"])
+            log.log_invitation_resent(invitation, request.user, rescheduled=True)
+            return Response(
+                {"detail": _("Invitation sending has been successfully scheduled.")},
+                status=status.HTTP_200_OK,
+            )
 
         if reset_created:
             invitation.save(update_fields=["state", "created"])

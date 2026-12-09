@@ -32,7 +32,10 @@ from waldur_core.users import log as user_log
 from waldur_core.users import models as user_models
 from waldur_core.users import tasks as user_tasks
 from waldur_core.users.enums import InvitationState
-from waldur_core.users.utils import get_invitation_duplicates
+from waldur_core.users.utils import (
+    get_invitation_duplicates,
+    project_invitation_is_held_for_start,
+)
 from waldur_mastermind.invoices import ledger as invoice_ledger
 from waldur_mastermind.invoices import models as invoice_models
 
@@ -1063,7 +1066,8 @@ def invite_user_to_project(project, email, role, send_email: bool = True):
     If send_email is True, send an invitation email when the invitation is
     pending. An invitation held for a future project start date stays
     PENDING_PROJECT; process_pending_project_invitations sends it once the
-    project is active and the invitation can be accepted.
+    project is active and the invitation can be accepted. An organisation
+    that allows invitations before the start date is not held.
     """
     if not isinstance(project, structure_models.Project):
         raise TypeError("project must be an instance of Project")
@@ -1092,7 +1096,7 @@ def invite_user_to_project(project, email, role, send_email: bool = True):
         customer=project.customer,
     )
 
-    if project.start_date and project.start_date > timezone.now().date():
+    if project_invitation_is_held_for_start(project):
         invitation.state = InvitationState.PENDING_PROJECT
 
     invitation.save()

@@ -32,12 +32,12 @@ Individual invitations are sent to specific email addresses and provide a direct
 stateDiagram-v2
     [*] --> PENDING: Create invitation
     [*] --> REQUESTED: Staff approval required
-    [*] --> PENDING_PROJECT: Project not active yet
+    [*] --> PENDING_PROJECT: Future start date and organization holds invitations
 
     REQUESTED --> PENDING: Staff approves
     REQUESTED --> REJECTED: Staff rejects
 
-    PENDING_PROJECT --> PENDING: Project becomes active
+    PENDING_PROJECT --> PENDING: Project starts or organization allows early acceptance
 
     PENDING --> ACCEPTED: User accepts
     PENDING --> CANCELED: Creator cancels
@@ -49,6 +49,10 @@ stateDiagram-v2
     ACCEPTED --> [*]
     REJECTED --> [*]
 ```
+
+An invitation to a project whose start date is still in the future is created as `PENDING_PROJECT`: it is not sent and cannot be accepted. It moves to `PENDING` when the start date arrives. An organization can set `allow_project_invitations_before_start`. New invitations are then sent immediately, and invitations already waiting are sent when the setting is turned on. Turning the setting off does not withdraw an invitation that has already been sent. Resource orders still wait for the project start date.
+
+An invitation sent before the start date stays valid until `INVITATION_LIFETIME` has passed after that date, so it can be accepted for longer than one sent after the project starts. Deployments that need the accepting user's email to match the invitation can turn on `ENABLE_STRICT_CHECK_ACCEPTING_INVITATION`.
 
 ### Group Invitations
 

@@ -2539,6 +2539,9 @@ class Command(BaseCommand):
                         "display_billing_info_in_projects", True
                     ),
                     "grace_period_days": customer_data.get("grace_period_days"),
+                    "allow_project_invitations_before_start": customer_data.get(
+                        "allow_project_invitations_before_start", False
+                    ),
                     "bank_name": customer_data.get("bank_name", ""),
                     "bank_account": customer_data.get("bank_account", ""),
                     "is_private_person": customer_data.get("is_private_person", False),
