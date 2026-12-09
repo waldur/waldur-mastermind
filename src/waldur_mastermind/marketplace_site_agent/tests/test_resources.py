@@ -3,11 +3,15 @@ from unittest import mock
 from django.test import TestCase, override_settings
 from rest_framework import status, test
 
+from waldur_core.core import events as domain_events
+from waldur_core.logging.enums import EventType
 from waldur_core.structure import utils as structure_utils
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import ResourceStates
+from waldur_mastermind.marketplace.resources import events as resource_events
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace_site_agent import utils
 from waldur_mastermind.marketplace_site_agent.tests import (
@@ -147,6 +151,44 @@ class PushResourceUpdateMessageTest(TestCase):
         payload = mock_prepare.call_args.args[1]
         self.assertIs(payload["is_in_grace_period"], False)
         self.assertIsNone(payload["grace_period_end_date"])
+
+
+class GracePeriodChangedTest(TestCase):
+    def setUp(self):
+        self.fixture = site_agent_fixtures.MarketplaceSiteAgentFixture()
+        self.resource = self.fixture.resource
+        self.resource.state = ResourceStates.OK
+        self.resource.backend_id = "test-backend-id"
+        self.resource.save()
+        self.event = resource_events.ResourceGracePeriodChanged(
+            resource=self.resource,
+            event_type=EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_STARTED,
+        )
+
+    @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
+    @mock.patch(
+        "waldur_mastermind.marketplace.site_agent.utils.prepare_messages",
+        return_value=[{"vhost": "v", "topic": "t", "payload": "p"}],
+    )
+    def test_the_agent_is_told_once_however_often_it_is_delivered(
+        self, mock_prepare, mock_publish
+    ):
+        domain_events.publish(self.event)
+        self.assertEqual(mock_publish.call_count, 1)
+
+        # A second delivery carries the same content, which is not sent again.
+        domain_events.publish(self.event)
+        self.assertEqual(mock_publish.call_count, 1)
+
+    def test_opening_the_window_publishes_the_event(self):
+        with (
+            mock.patch.object(
+                type(self.resource), "is_in_grace_period_on", return_value=True
+            ),
+            domain_events.captured() as seen,
+        ):
+            self.assertTrue(resources_utils.sync_grace_period_signal(self.resource))
+        self.assertIn(self.event, seen)
 
 
 class ProjectMoveResourceMessageTest(test.APITestCase):

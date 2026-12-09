@@ -40,7 +40,8 @@ Provisioning owns the lifecycle of orders and the resources they create, update,
   - `resources.offering_dependents.provider` (`dependents.register_provider`).
 - **Lifecycle events**: `resources.events.ResourceActivated`, `resources.events.ResourceTerminated`, `resources.events.ResourcePlanChanged` and `resources.events.ResourceLimitsChanged` (together `resources.events.ResourceLifecycleEvent`), published by `Resource.save` inside its transaction (`resources.lifecycle.publish_after_save`, none under `skip_side_effects()`); `invoices` bills from them and `resources.handlers.maintain_resource_plan_periods` keeps plan periods by them, both subscribed in the transaction.
 - **Order events**: `orders.events.ResourceProvisioned` (a create or restore order succeeded), `orders.events.ResourceLimitsApplied` (a limit update or renewal order applied its limits) and `orders.events.OrderInfoSet` (one side left the other information), published by `orders.services` inside the command's transaction; their subscribers (`accounts`, `policy`, `site_agent`) run on commit.
-- **Emitted signals**: `signals.resource_creation_validation`, `signals.resource_moved`, `signals.integration_polled`.
+- **Resource events**: `resources.events.ResourceMoved` (published by `resources.utils.move_resource`) and `resources.events.ResourceGracePeriodChanged` (a grace period window opened, ended or was cancelled); their subscribers (`posix`, `marketplace_site_agent`) run on commit.
+- **Emitted signals**: `signals.resource_creation_validation`, `signals.integration_polled`.
 - **Composed viewsets & mixins**: `orders.views.ProviderOfferingOrdersMixin`, `resources.views.ProviderOfferingResourcesMixin`, `resources.views.ProviderResourceViewSet` (composed in `provider_resources`).
 
 ## Subscribed events

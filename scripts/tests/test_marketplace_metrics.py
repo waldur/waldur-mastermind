@@ -254,10 +254,10 @@ def test_custom_signals_are_not_model_signals():
         """
         from waldur_mastermind.marketplace import models, signals
 
-        signals.resource_moved.connect(handler, sender=models.Resource)
+        signals.offering_moved.connect(handler, sender=models.Offering)
         """,
     )
-    assert metrics.model_signal_registrations([apps]).by_model["Resource"] == []
+    assert metrics.model_signal_registrations([apps]).by_model["Offering"] == []
 
 
 def test_tracker_calls_count_in_the_marketplace_only():

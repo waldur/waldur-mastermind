@@ -1,15 +1,21 @@
-"""What happened to a resource, decided once when it is saved.
+"""What happened to a resource.
 
+The lifecycle events are decided once when the resource is saved:
 ``resources.lifecycle.classify`` tells, for one save of a ``Resource``, which
-of these moments it was; ``Resource.save`` publishes each
-(``waldur_core.core.events``) inside the transaction of the save. Subscribers
-that must hold or fall with the change (billing, plan periods) subscribe in
-the transaction: if one raises, the save rolls back. Subscribers with external
-effects (Celery, messages to agents) subscribe on commit.
+of these moments it was, and ``Resource.save`` publishes each
+(``waldur_core.core.events``) inside the transaction of the save. The others
+are published by the resource command that did it: ``ResourceMoved`` by
+``move_resource``, ``ResourceGracePeriodChanged`` when the grace period signal
+is logged (``resources.utils``).
 
-The events carry the saved instance: in-transaction subscribers run in the
-same process and transaction, and need the resource as saved. Saves under
-``skip_side_effects()`` publish none.
+Subscribers that must hold or fall with the change (billing, plan periods)
+subscribe in the transaction: if one raises, the change rolls back.
+Subscribers with external effects (Celery, messages to agents) subscribe on
+commit.
+
+The events carry the instance: in-transaction subscribers run in the same
+process and transaction, and need the resource as saved. Nothing is published
+under ``skip_side_effects()``.
 """
 
 import dataclasses
@@ -17,6 +23,7 @@ import datetime
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from waldur_core.structure.models import Project
     from waldur_mastermind.marketplace.resources.models import Resource
 
 
@@ -54,3 +61,25 @@ class ResourceLimitsChanged:
 ResourceLifecycleEvent = (
     ResourceActivated | ResourceTerminated | ResourcePlanChanged | ResourceLimitsChanged
 )
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class ResourceMoved:
+    """The resource, its backend scope, its orders and its invoice items moved
+    from ``old_project`` to the resource's project."""
+
+    resource: "Resource"
+    old_project: "Project"
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class ResourceGracePeriodChanged:
+    """The resource's grace period window opened, ended or was cancelled.
+
+    ``event_type`` is the ``MARKETPLACE_RESOURCE_GRACE_PERIOD_*`` audit event
+    just logged. The grace flag is computed, not stored, so no save of the
+    resource tells it.
+    """
+
+    resource: "Resource"
+    event_type: str

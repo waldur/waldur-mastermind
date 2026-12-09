@@ -433,7 +433,6 @@ depends_on = [
     "waldur_mastermind.marketplace.plugins",
     "waldur_mastermind.marketplace.processors",
     "waldur_mastermind.marketplace.resources",
-    "waldur_mastermind.marketplace.signals",
     "waldur_mastermind.marketplace.site_agent",
     "waldur_mastermind.marketplace.utils",
     "waldur_mastermind.policy",
