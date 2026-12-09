@@ -203,7 +203,7 @@ def may_update_components(request, view, offering) -> bool:
 
 def apply_component_differences(request, offering, rows) -> None:
     """Set the chosen fields on the offering's components, as
-    update_offering_component does; refuses as it does."""
+    catalog.services.update_offering_component does; refuses as it does."""
     by_component: dict[str, list] = {}
     for row in rows:
         by_component.setdefault(row["component"], []).append(row)
@@ -226,7 +226,11 @@ def apply_component_differences(request, offering, rows) -> None:
             context={"request": request},
         )
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        catalog_services.update_offering_component(
+            component=component,
+            changes=serializer.validated_data,
+            user=request.user,
+        )
 
 
 def _uses_slurm(configuration: dict[str, Any]) -> bool:

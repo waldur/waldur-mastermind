@@ -24,6 +24,16 @@ Configuration
     caller's request, so it takes an ``OfferingActor``), keeps the backing
     service settings in step, and backs the offering's accounts with the
     provider's when it joins them.
+Components and plans
+    ``create_offering_component``, ``update_offering_component`` and
+    ``remove_offering_component`` change the offering's custom components;
+    a change passes ``COMPONENT_CHANGED`` or ``COMPONENT_REMOVED`` and carries
+    a rename or removal into what names the type in the same transaction.
+    ``switch_offering_billing_mode`` (``BILLING_MODE_SWITCHED``) rebills the
+    components a plan governs and sets their plans' mode with them.
+    ``update_plan`` (``PLAN_UNIT_CHANGED``) and ``archive_plan``
+    (``PLAN_ARCHIVED``) change a plan; ``apply_article_codes`` rewrites
+    article codes across offerings, all or none.
 Options
     ``update_offering_options`` and ``update_offering_resource_options``
     write the order and resource report forms, pairing the resource options
@@ -31,7 +41,8 @@ Options
     ``catalog.events.OfferingResourceOptionsChanged``. Dropping a paired
     resource option passes ``dependents.Changes.OPTION_UNPAIRED``.
 Locks
-    Each command locks the ``Offering`` row first, the lock resource commands
+    Each command locks the ``Offering`` row first (a plan command its
+    ``Plan``), the lock resource commands
     take before a ``Resource`` when they change option values
     (``orders.unique_options.lock_offering_for_unique_options``).
 
@@ -40,6 +51,7 @@ The others are helpers for apps that write offerings themselves.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import datetime
 import logging
@@ -78,10 +90,19 @@ from waldur_mastermind.marketplace.catalog import (
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.options import (
     derived_limits,
+    display_limits,
     k8s_egress,
     option_order,
 )
-from waldur_mastermind.marketplace.enums import OfferingStates
+from waldur_mastermind.marketplace.enums import (
+    OPENSTACK_TENANT_OFFERING,
+    PLAN_MODE_BY_SWITCH_MODE,
+    BillingModes,
+    BillingTypes,
+    LimitPeriods,
+    OfferingStates,
+    SwitchBillingModes,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -229,12 +250,85 @@ def create_plan(
 ) -> catalog_models.Plan:
     """Add a plan to ``offering``, with a price row for each component."""
     validate_plan_billing_mode(offering, plan_data.get("billing_mode"))
-    components = {component.type: component for component in offering.components.all()}
+    with transaction.atomic():
+        plan = catalog_models.Plan.objects.create(offering=offering, **plan_data)
+        for component in offering.components.all():
+            catalog_models.PlanComponent.objects.create(plan=plan, component=component)
+    return plan
 
-    plan = catalog_models.Plan.objects.create(offering=offering, **plan_data)
 
-    for component in components.values():
-        catalog_models.PlanComponent.objects.create(plan=plan, component=component)
+# The plan fields update_plan writes, less those the offering type fixes.
+PLAN_FIELDS = frozenset(
+    {"name", "description", "unit", "max_amount", "article_code", "billing_mode"}
+)
+
+
+def _lock_plan(plan: catalog_models.Plan) -> catalog_models.Plan:
+    return catalog_models.Plan.objects.select_for_update(of=("self",)).get(pk=plan.pk)
+
+
+def validate_plan_unit_in_use(plan, changes, user=None) -> None:
+    """Refuse a new unit for a plan that resources use.
+
+    Resources on the plan are billed by its unit, so it stays as it is while
+    they exist; validate_plan_billing_mode holds the billing mode the same way.
+    Name, description, article code and max amount do not touch billing. A unit
+    sent with its current value, as the edit dialog does, is no change, and a
+    unit the offering type does not let anyone edit is ignored anyway.
+    """
+    if "unit" in plugins.manager.get_plan_fields_that_cannot_be_edited(
+        plan.offering.type
+    ):
+        return
+    if "unit" not in changes or changes["unit"] == plan.unit:
+        return
+    refusing = dependents.refusals(dependents.Changes.PLAN_UNIT_CHANGED, plan, user)
+    if refusing:
+        raise rf_exceptions.ValidationError({"unit": [dependents.summary(refusing)]})
+
+
+def update_plan(
+    *, plan: catalog_models.Plan, changes: dict[str, Any], user: User | None = None
+) -> catalog_models.Plan:
+    """Set ``changes`` on ``plan``; returns the plan as saved.
+
+    Fields the offering type does not let anyone edit are left alone. A new
+    unit passes ``dependents.Changes.PLAN_UNIT_CHANGED``, and a billing mode is
+    held while resources use the plan.
+    """
+    with transaction.atomic():
+        plan = _lock_plan(plan)
+        validate_plan_unit_in_use(plan, changes, user)
+        if "billing_mode" in changes:
+            validate_plan_billing_mode(
+                plan.offering, changes["billing_mode"], plan=plan
+            )
+        editable = PLAN_FIELDS.difference(
+            plugins.manager.get_plan_fields_that_cannot_be_edited(plan.offering.type)
+        )
+        for key in editable:
+            if key in changes:
+                setattr(plan, key, changes[key])
+        plan.save()
+    return plan
+
+
+def archive_plan(*, plan: catalog_models.Plan, user: User) -> catalog_models.Plan:
+    """Stop ``plan`` from being ordered; resources on it keep being billed by it.
+
+    Passes ``dependents.Changes.PLAN_ARCHIVED``; a plan already archived is
+    refused.
+    """
+    with transaction.atomic():
+        plan = _lock_plan(plan)
+        if plan.archived:
+            raise rf_exceptions.ValidationError(_("Plan is already archived."))
+        dependents.guard(dependents.Changes.PLAN_ARCHIVED, plan, user)
+        with reversion.create_revision():
+            plan.archived = True
+            plan.save(update_fields=["archived"])
+            reversion.set_user(user)
+            reversion.set_comment("Plan has been archived.")
     return plan
 
 
@@ -613,6 +707,269 @@ def _paired(resource_options, order_options):
         derived_limits.pair_resource_options(resource_options, order_options),
         order_options,
     )
+
+
+def _lock_component(
+    component: catalog_models.OfferingComponent,
+) -> catalog_models.OfferingComponent:
+    return catalog_models.OfferingComponent.objects.select_for_update(of=("self",)).get(
+        pk=component.pk
+    )
+
+
+def create_offering_component(
+    *, offering: catalog_models.Offering, data: dict[str, Any]
+) -> catalog_models.OfferingComponent:
+    """Add a custom component to ``offering`` from ``data``, as
+    ``OfferingComponentSerializer`` validated it.
+
+    A type the offering's plugin provides, or one the offering has already,
+    is refused, as is a precision the offering type cannot bill.
+    """
+    catalog_limits.validate_component_precision_is_supported(
+        offering.type, data.get("limit_decimal_places")
+    )
+    component_type = data["type"]
+    if component_type in plugins.manager.get_component_types(offering.type):
+        raise serializers.ValidationError(
+            _("Cannot create a component of built-in type: %s") % component_type
+        )
+    with transaction.atomic():
+        offering = _lock_offering(offering)
+        if offering.components.filter(type=component_type).exists():
+            raise serializers.ValidationError(
+                _("Component %s already exists.") % component_type
+            )
+        return catalog_models.OfferingComponent.objects.create(
+            offering=offering, **data
+        )
+
+
+def update_offering_component(
+    *,
+    component: catalog_models.OfferingComponent,
+    changes: dict[str, Any],
+    user: User | None = None,
+) -> catalog_models.OfferingComponent:
+    """Set ``changes`` on ``component``, as ``UpdateOfferingComponent``
+    validated them; returns the component as saved.
+
+    What other apps built on the component passes
+    ``dependents.Changes.COMPONENT_CHANGED``, asked of the component as it
+    would be after the change. A new type is carried into what names the old
+    one (resource limits, spending limits, invoice items) in the same
+    transaction, so a failing rename leaves the component as it was.
+    """
+    with transaction.atomic():
+        _lock_offering(component.offering)
+        component = _lock_component(component)
+        candidate = copy.copy(component)
+        for field, value in changes.items():
+            setattr(candidate, field, value)
+        dependents.guard(dependents.Changes.COMPONENT_CHANGED, candidate, user)
+
+        old_type = component.type
+        for field, value in changes.items():
+            setattr(component, field, value)
+        component.save()
+        if component.type != old_type:
+            logger.info(
+                "Component type change detected: %s -> %s", old_type, component.type
+            )
+            dependents.component_renamed(component.offering, old_type, component.type)
+            logger.info(
+                "Successfully migrated component %s -> %s", old_type, component.type
+            )
+    return component
+
+
+def remove_offering_component(
+    *, component: catalog_models.OfferingComponent, user: User | None = None
+) -> None:
+    """Delete a custom ``component``, with the agent configuration entries
+    and the rest of what names its type.
+
+    Passes ``dependents.Changes.COMPONENT_REMOVED``. A component the plugin
+    provides, or one an order or resource option refers to, is refused.
+    """
+    with transaction.atomic():
+        offering = _lock_offering(component.offering)
+        component = _lock_component(component)
+        dependents.guard(dependents.Changes.COMPONENT_REMOVED, component, user)
+
+        # The stored flag also covers components a plugin creates rather than
+        # declares, such as the OpenStack per-volume-type quotas.
+        if (
+            component.is_builtin
+            or component.type in plugins.manager.get_component_types(offering.type)
+        ):
+            raise rf_exceptions.ValidationError(
+                {
+                    "details": _(
+                        "The component %s cannot be removed because it is builtin"
+                    )
+                    % component.type
+                }
+            )
+
+        option = derived_limits.referenced_components(
+            (offering.options or {}).get("options")
+        ).get(component.type)
+        if option:
+            raise rf_exceptions.ValidationError(
+                {
+                    "details": _(
+                        "The component %(component)s is used by order option "
+                        "%(option)s; change or remove that option first."
+                    )
+                    % {"component": component.type, "option": option}
+                }
+            )
+
+        option = display_limits.display_limit_options(offering.resource_options).get(
+            component.type
+        )
+        if option:
+            raise rf_exceptions.ValidationError(
+                {
+                    "details": _(
+                        "The component %(component)s is used by resource option "
+                        "%(option)s; change or remove that option first."
+                    )
+                    % {"component": component.type, "option": option}
+                }
+            )
+
+        dependents.components_removed(offering, [component.type])
+        component.delete()
+
+
+def switch_offering_billing_mode(
+    *, offering: catalog_models.Offering, mode: str, user: User | None = None
+) -> catalog_models.Offering:
+    """Switch the components a plan governs to monthly (limit), prepaid
+    (one-time and prepaid) or usage-based billing, and their plans with them.
+
+    ``mode`` is one of ``SwitchBillingModes``. Passes
+    ``dependents.Changes.BILLING_MODE_SWITCHED``; an offering with no
+    components is refused.
+    """
+    with transaction.atomic():
+        offering = _lock_offering(offering)
+        if not offering.components.exists():
+            raise rf_exceptions.ValidationError(
+                {"detail": _("Billing mode switching requires at least one component.")}
+            )
+        refusing = dependents.refusals(
+            dependents.Changes.BILLING_MODE_SWITCHED, offering, user
+        )
+        if refusing:
+            raise rf_exceptions.ValidationError(
+                {"detail": dependents.summary(refusing)}
+            )
+
+        plans_follow = billing_mode.offering_has_builtin_components(offering)
+
+        # Switch the components that defer to the plan -- for OpenStack that is
+        # cores, ram, storage and the per-volume-type quotas. An offering whose
+        # components all carry their own accounting type, such as a site agent
+        # offering, has none, and there every component is switched.
+        target_components = offering.components.filter(billed_per_plan=True)
+        if not target_components.exists() and not plugins.manager.get_component_types(
+            offering.type
+        ):
+            # A generic offering, such as a site agent one, provides no
+            # components of its own, so the switch acts on all of them. An
+            # offering type that does provide them but has none marked is not
+            # such a case, and sweeping in the provider's own components there
+            # would rewrite accounting the plan was never meant to govern.
+            target_components = offering.components.all()
+
+        if mode == SwitchBillingModes.PREPAID:
+            billing_type = BillingTypes.ONE_TIME
+            target_components.update(billing_type=billing_type, is_prepaid=True)
+            offering.plugin_options["is_resource_termination_date_required"] = True
+            offering.save(update_fields=["plugin_options"])
+        elif mode == SwitchBillingModes.USAGE:
+            billing_type = BillingTypes.USAGE
+            target_components.update(billing_type=billing_type, is_prepaid=False)
+        else:
+            billing_type = BillingTypes.LIMIT
+            target_components.update(
+                billing_type=billing_type,
+                is_prepaid=False,
+                limit_period=LimitPeriods.MONTH,
+            )
+
+        if offering.type == OPENSTACK_TENANT_OFFERING:
+            if mode != SwitchBillingModes.PREPAID:
+                # Clear the termination date requirement prepaid mode set. For
+                # generic offerings the provider may have set it independently,
+                # so it is left alone there.
+                offering.plugin_options.pop(
+                    "is_resource_termination_date_required", None
+                )
+                offering.save(update_fields=["plugin_options"])
+            # Usage mode tracks component-hours; limit and prepaid raw units.
+            for component in target_components:
+                component.measured_unit = billing_mode.measured_unit_for(
+                    offering.type, component.type, billing_type, component.measured_unit
+                )
+                component.save(update_fields=["measured_unit"])
+
+        # A plan carrying an explicit mode overrides the components, so changing
+        # only the components would leave the switch doing nothing to what is
+        # billed. The mode goes to the plans as well, decided against the
+        # components as they now are: a switch to prepaid leaves them on inherit,
+        # because prepaid lives on the component and inherit is what defers to it.
+        if plans_follow:
+            plan_mode = PLAN_MODE_BY_SWITCH_MODE[mode]
+            if billing_mode.check_plan_billing_mode(offering, plan_mode):
+                plan_mode = BillingModes.INHERIT
+            offering.plans.update(billing_mode=plan_mode)
+    return offering
+
+
+ARTICLE_CODE_MAX_LENGTH = 30
+
+
+def apply_article_codes(
+    *, search: str, replace: str, component_uuids: Collection[Any]
+) -> int:
+    """Replace ``search`` with ``replace`` in the article codes of the named
+    components; returns how many were changed.
+
+    All of them change, or none: a component whose code no longer contains
+    ``search``, or whose new code would be too long, refuses the lot.
+    """
+    with transaction.atomic():
+        components = list(
+            catalog_models.OfferingComponent.objects.select_for_update().filter(
+                uuid__in=component_uuids, article_code__contains=search
+            )
+        )
+        if len(components) != len(component_uuids):
+            raise rf_exceptions.ValidationError(
+                _(
+                    "Some components no longer match the search string. "
+                    "Please refresh the preview."
+                )
+            )
+        for component in components:
+            new_code = component.article_code.replace(search, replace)
+            if len(new_code) > ARTICLE_CODE_MAX_LENGTH:
+                raise rf_exceptions.ValidationError(
+                    _(
+                        "Replacement would exceed maximum article code length "
+                        "for component '%(name)s' (%(type)s)."
+                    )
+                    % {"name": component.name, "type": component.type}
+                )
+            component.article_code = new_code
+        catalog_models.OfferingComponent.objects.bulk_update(
+            components, ["article_code"]
+        )
+    return len(components)
 
 
 def normalize_offering_options(data: dict[str, Any]) -> dict[str, Any]:

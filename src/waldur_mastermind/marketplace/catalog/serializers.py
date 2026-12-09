@@ -144,10 +144,6 @@ from waldur_mastermind.marketplace.catalog.options import (
     option_order,
     resource_references,
 )
-from waldur_mastermind.marketplace.catalog.services import (
-    create_plan,
-    validate_plan_billing_mode,
-)
 from waldur_mastermind.marketplace.catalog.utils import (
     MAX_EXPIRATION_REMINDER_DAYS,
     MAX_EXPIRATION_REMINDERS,
@@ -196,6 +192,20 @@ MAX_ORDER_NOTIFICATION_EMAILS = 10
 
 
 MAX_ORDER_NOTIFICATION_ROLES = 10
+
+
+# For a serializer whose changes a catalog.services command writes. It
+# validates the request; saving through it would skip the command's lock,
+# guards and events, so save() refuses. A comment, not a docstring: the
+# OpenAPI schema would take a docstring as the serializers' description.
+class ValidateOnlySerializerMixin:
+    #: The command that writes what this serializer validates.
+    written_by: str = ""
+
+    def save(self, **kwargs):
+        raise NotImplementedError(
+            f"{type(self).__name__} only validates; {self.written_by} writes."
+        )
 
 
 def validate_auto_approve_for_roles_is_staff_only(request, instance, plugin_options):
@@ -3065,8 +3075,12 @@ PLAN_CREATE_ACCESS = access.custom(
 )
 
 
-class ProviderPlanDetailsSerializer(BaseProviderPlanSerializer):
+class ProviderPlanDetailsSerializer(
+    ValidateOnlySerializerMixin, BaseProviderPlanSerializer
+):
     """Serializer to display the provider's plan in the REST API."""
+
+    written_by = "catalog.services.create_plan and update_plan"
 
     class Meta(BaseProviderPlanSerializer.Meta):
         fields = BaseProviderPlanSerializer.Meta.fields + ("offering",)
@@ -3101,22 +3115,7 @@ class ProviderPlanDetailsSerializer(BaseProviderPlanSerializer):
                         )
                     }
                 )
-        else:
-            validate_plan_unit_in_use(
-                self.instance, attrs, getattr(self.context.get("request"), "user", None)
-            )
         return attrs
-
-    def create(self, validated_data):
-        if self.instance:
-            offering = self.instance.offering
-        else:
-            offering = validated_data.pop("offering")
-        return create_plan(offering, validated_data)
-
-    def update(self, instance, validated_data):
-        update_plan_details(instance, validated_data)
-        return instance
 
 
 class NestedScreenshotSerializer(serializers.ModelSerializer):
@@ -4789,29 +4788,6 @@ class OfferingComponentSerializer(serializers.ModelSerializer):
                     }
                 )
 
-    def create(self, validated_data):
-        offering = validated_data.get("offering")
-
-        if offering is not None:
-            offering_type = validated_data["offering"].type
-            component_type = validated_data["type"]
-
-            is_builtin = component_type in [
-                c.type for c in plugins.manager.get_components(offering_type)
-            ]
-
-            if is_builtin:
-                raise serializers.ValidationError(
-                    _("Cannot create a component of built-in type: %s" % component_type)
-                )
-
-            if offering.components.filter(type=component_type).exists():
-                raise serializers.ValidationError(
-                    _("Component %s already exists." % component_type)
-                )
-
-        return super().create(validated_data)
-
     def get_factor(
         self, offering_component: catalog_models.OfferingComponent
     ) -> int | None:
@@ -4823,8 +4799,8 @@ class OfferingComponentSerializer(serializers.ModelSerializer):
                 return c.factor
 
 
-# Used only for OpenAPI schema generation
-class UpdateOfferingComponent(OfferingComponentSerializer):
+class UpdateOfferingComponent(ValidateOnlySerializerMixin, OfferingComponentSerializer):
+    written_by = "catalog.services.update_offering_component"
     uuid = serializers.UUIDField()
 
     def validate(self, attrs):
@@ -6069,20 +6045,6 @@ class OfferingComponentLimitSerializer(serializers.Serializer):
     )
 
 
-# For a serializer whose changes a catalog.services command writes. It
-# validates the request; saving through it would skip the command's lock,
-# guards and events, so save() refuses. A comment, not a docstring: the
-# OpenAPI schema would take a docstring as the serializers' description.
-class ValidateOnlySerializerMixin:
-    #: The command that writes what this serializer validates.
-    written_by: str = ""
-
-    def save(self, **kwargs):
-        raise NotImplementedError(
-            f"{type(self).__name__} only validates; {self.written_by} writes."
-        )
-
-
 # Who OfferingCreateSerializer.validate lets create an offering. Change the two
 # together.
 OFFERING_CREATE_ACCESS = access.custom(
@@ -6332,48 +6294,6 @@ class OfferingPauseSerializer(serializers.ModelSerializer):
     class Meta:
         model = catalog_models.Offering
         fields = ["paused_reason"]
-
-
-def validate_plan_unit_in_use(plan, attrs, user=None):
-    """Refuse a new unit for a plan that resources use.
-
-    Resources on the plan are billed by its unit, so it stays as it is while
-    they exist; validate_plan_billing_mode holds the billing mode the same way.
-    Name, description, article code and max amount do not touch billing. A unit
-    sent with its current value, as the edit dialog does, is no change, and a
-    unit the offering type does not let anyone edit is ignored on update anyway.
-    """
-    if "unit" in plugins.manager.get_plan_fields_that_cannot_be_edited(
-        plan.offering.type
-    ):
-        return
-    if "unit" not in attrs or attrs["unit"] == plan.unit:
-        return
-    refusing = dependents.refusals(dependents.Changes.PLAN_UNIT_CHANGED, plan, user)
-    if refusing:
-        raise rf_exceptions.ValidationError({"unit": dependents.summary(refusing)})
-
-
-def update_plan_details(plan, data):
-    plan_fields_that_cannot_be_edited = (
-        plugins.manager.get_plan_fields_that_cannot_be_edited(plan.offering.type)
-    )
-    PLAN_FIELDS = {
-        "name",
-        "description",
-        "unit",
-        "max_amount",
-        "article_code",
-        "billing_mode",
-    }.difference(set(plan_fields_that_cannot_be_edited))
-
-    if "billing_mode" in data:
-        validate_plan_billing_mode(plan.offering, data["billing_mode"], plan=plan)
-
-    for key in PLAN_FIELDS:
-        if key in data:
-            setattr(plan, key, data.get(key))
-    plan.save()
 
 
 class OfferingLocationUpdateSerializer(serializers.ModelSerializer):
