@@ -447,6 +447,9 @@ Sent to a new user after their invitation is approved and a new account is creat
     Hello!
 
     {{ sender }} has invited you to join {{ name }} {{ type }} in {{ role }} role.
+    {% if project_start_date %}
+    The project starts on {{ project_start_date|date:'j F Y' }}. You can accept this invitation before then. Resources become available on the start date.
+    {% endif %}
     Please visit the link below to sign up and accept your invitation:
     {{ link }}
 
@@ -473,6 +476,9 @@ Sent to a new user after their invitation is approved and a new account is creat
     </p>
     <p>
         {{ sender }} has invited you to join {{ name }} {{ type }} in {{ role }} role.<br>
+        {% if project_start_date %}
+        The project starts on {{ project_start_date|date:'j F Y' }}. You can accept this invitation before then. Resources become available on the start date.<br>
+        {% endif %}
         Please visit <a href="{{ link }}">this page</a> to sign up and accept your invitation.
     </p>
     <p>

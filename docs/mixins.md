@@ -127,6 +127,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ServiceProviderAccountsMixin`](#serviceprovideraccountsmixin) | `waldur_mastermind.marketplace.accounts.views` | Account options, offering usernames and robot accounts of a service provider |
 | [`ConnectedResourceMixin`](#connectedresourcemixin) | `waldur_mastermind.marketplace.admin` | Protects object from modification if there are connected resources |
 | [`ParentInlineMixin`](#parentinlinemixin) | `waldur_mastermind.marketplace.admin` | Mixin to get parent object from request in Django admin inline views |
+| [`ValidateOnlySerializerMixin`](#validateonlyserializermixin) | `waldur_mastermind.marketplace.catalog.serializers` | No description available |
 | [`OfferingFilterMixin`](#offeringfiltermixin) | `waldur_mastermind.marketplace.filter_mixins` | Mixin to provide common offering-related filters |
 | [`ProviderOfferingMaintenanceMixin`](#providerofferingmaintenancemixin) | `waldur_mastermind.marketplace.maintenance.views` | Maintenance reservations of a provider offering |
 | [`ProviderOfferingTemplatesMixin`](#providerofferingtemplatesmixin) | `waldur_mastermind.marketplace.offering_templates.views` | Offering templates saved from, and compared with, a provider offering |
@@ -215,6 +216,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ReviewRolesMixin`](#reviewrolesmixin) | `waldur_mastermind.proposal.tests.test_reviewer_pool_visibility` | No description available |
 | [`CallSetupMixin`](#callsetupmixin) | `waldur_mastermind.proposal.tests.test_reviewer_registry` | No description available |
 | [`StepInputsTestMixin`](#stepinputstestmixin) | `waldur_mastermind.proposal.tests.test_step_inputs` | No description available |
+| [`StepWordingApiMixin`](#stepwordingapimixin) | `waldur_mastermind.proposal.tests.test_step_mail_wording` | No description available |
 | [`DryRunMixin`](#dryrunmixin) | `waldur_mastermind.proposal.tests.test_workflow_dry_run` | No description available |
 | [`InvitationAcceptanceMixin`](#invitationacceptancemixin) | `waldur_mastermind.proposal.views` | Mixin providing common logic for accepting/declining reviewer pool invitations |
 | [`BackendNameMixin`](#backendnamemixin) | `waldur_mastermind.support.models` | Make subclasses preserve the alters_data attribute on overridden methods |
@@ -1762,6 +1764,12 @@ Protects object from modification if there are connected resources.
 
 Mixin to get parent object from request in Django admin inline views.
 
+### ValidateOnlySerializerMixin
+
+**Module:** `waldur_mastermind.marketplace.catalog.serializers`
+
+**Description:** No description available.
+
 ### OfferingFilterMixin
 
 **Module:** `waldur_mastermind.marketplace.filter_mixins`
@@ -2667,6 +2675,12 @@ assignment step right after the administrative check.
 **Description:** No description available.
 
 **Base classes:** `CallStepsTestMixin`
+
+### StepWordingApiMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_step_mail_wording`
+
+**Description:** No description available.
 
 ### DryRunMixin
 

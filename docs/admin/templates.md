@@ -998,6 +998,9 @@ Invitation request
 </p>
 <p>
     {{ sender }} has invited you to join {{ name }} {{ type }} in {{ role }} role.<br>
+    {% if project_start_date %}
+    The project starts on {{ project_start_date|date:'j F Y' }}. You can accept this invitation before then. Resources become available on the start date.<br>
+    {% endif %}
     Please visit <a href="{{ link }}">this page</a> to sign up and accept your invitation.
 </p>
 <p>
@@ -1118,6 +1121,9 @@ This invitation expires at {{ invitation.get_expiration_time|date:'d.m.Y H:i' }}
 Hello!
 
 {{ sender }} has invited you to join {{ name }} {{ type }} in {{ role }} role.
+{% if project_start_date %}
+The project starts on {{ project_start_date|date:'j F Y' }}. You can accept this invitation before then. Resources become available on the start date.
+{% endif %}
 Please visit the link below to sign up and accept your invitation:
 {{ link }}
 
