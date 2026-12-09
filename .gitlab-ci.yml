@@ -904,6 +904,7 @@ Run type checkings:
         src/waldur_mastermind/marketplace/orders/events.py \
         src/waldur_mastermind/marketplace/resources/lifecycle.py \
         src/waldur_mastermind/marketplace/catalog/services/ \
+        src/waldur_mastermind/marketplace/offering_templates/services.py \
         src/waldur_mastermind/marketplace/catalog/events.py
     - |
       uv run pyright \

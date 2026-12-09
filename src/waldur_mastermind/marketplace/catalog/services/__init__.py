@@ -46,6 +46,11 @@ so callers write ``catalog_services.<command>``:
     plan; ``update_plan_prices``, ``update_plan_quotas`` and
     ``update_plan_discounts`` write its price rows, and
     ``set_plan_organization_groups`` who may order it.
+``importing`` -- offering import
+    ``import_offering_document`` writes an exported offering document, or a
+    filled-in offering template, as a draft offering with the sections the
+    import parameters name, in one transaction; ``check_import_size`` bounds
+    the document first.
 ``_common``
     ``OfferingActor`` and the offering row lock the others share.
 
@@ -75,6 +80,12 @@ from waldur_mastermind.marketplace.catalog.services.configuration import (  # no
     update_offering_resource_options,
     update_or_create_service_settings_for_offering,
     without_unpublished_release,
+)
+from waldur_mastermind.marketplace.catalog.services.importing import (  # noqa: F401
+    OFFERING_IMPORT_MAX_BYTES,
+    OfferingImport,
+    check_import_size,
+    import_offering_document,
 )
 from waldur_mastermind.marketplace.catalog.services.offerings import (  # noqa: F401
     OFFERING_STATE_ACTIONS,
