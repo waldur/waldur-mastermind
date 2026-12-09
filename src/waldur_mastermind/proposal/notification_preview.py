@@ -18,6 +18,7 @@ from datetime import timedelta
 
 from django.utils import timezone
 
+from waldur_core.core import email_diagnostics
 from waldur_core.core import utils as core_utils
 from waldur_mastermind.proposal import (
     dry_run,
@@ -154,6 +155,7 @@ def _step_event_mail(run, call_step, trigger, recipient, days_before):
         [],
         audience="applicant" if is_applicant else recipient,
         call=run.call,
+        call_step=copy_step,
     )
 
 
@@ -176,7 +178,10 @@ def _mail_of_type(run, definition):
             # An internal step is never told to the applicant: the
             # changes requested of them are.
             trigger = NotificationRuleTriggers.CHANGES_REQUESTED
-        return _step_event_mail(run, instance.call_step, trigger, recipient, None)
+        mail = _step_event_mail(run, instance.call_step, trigger, recipient, None)
+        # The mail type, not one step's mail: in the call's wording.
+        mail.call_step = None
+        return mail
     if definition.mail_type == "proposal_state_changed":
         return tasks.proposal_state_update_mails(
             run.proposal, ProposalStates.IN_REVIEW, ProposalStates.ACCEPTED
@@ -207,12 +212,17 @@ def preview(call, params, draft=None):
     wording instead."""
     definition, call_step, trigger, recipient = resolve(call, params)
     if draft is not None:
+        # A draft of the stored wording is checked where it differs from it.
+        stored = notification_overrides.stored_override(
+            call, definition, call_step if params.get("for_step") else None
+        )
         try:
             notification_overrides.validate(
                 definition,
                 draft.get("subject"),
                 draft.get("body_text"),
                 draft.get("body_html"),
+                stored=stored,
             )
         except notification_overrides.OverrideError as error:
             raise PreviewError(error.errors)
@@ -233,7 +243,11 @@ def preview(call, params, draft=None):
                     draft.get("body_html"),
                     mail.context,
                 )
-                source = notification_overrides.SOURCE_CALL
+                source = (
+                    notification_overrides.SOURCE_STEP
+                    if params.get("for_step")
+                    else notification_overrides.SOURCE_CALL
+                )
             else:
                 subject, text, html, source = notification_overrides.render(mail)
             enabled = core_utils.notification_enabled(mail.app, mail.event_type)
@@ -258,3 +272,22 @@ def preview(call, params, draft=None):
         return dry_run.with_sample_proposal(call, build)
     except dry_run.DryRunError as error:
         raise PreviewError({"detail": [error.message]})
+
+
+PREVIEW_SUBJECT_PREFIX = "[Preview] "
+
+
+def send_to_requester(user, result):
+    """Mail a rendered preview to ``user`` alone, its subject marked as a
+    preview: the synthetic proposal it shows names no real person, and
+    nobody else receives it. Raises what the mail relay raises."""
+    core_utils.send_mail(
+        subject=f"{PREVIEW_SUBJECT_PREFIX}{result['subject']}",
+        body=result["text"],
+        to=[user.email],
+        html_message=result["html"],
+        fail_silently=False,
+        # Sent inline in the request: a relay that accepts a connection and
+        # never answers must not hold it.
+        connection=email_diagnostics.open_connection(),
+    )

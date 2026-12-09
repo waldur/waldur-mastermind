@@ -15199,7 +15199,11 @@ class WorkflowDescriptionRuleSerializer(serializers.Serializer):
         help_text="The audience the mail is worded for: applicant or call_team."
     )
     customised = serializers.BooleanField(
-        help_text="Whether the call words this mail itself."
+        help_text="Whether the call words this mail itself, for every step or for this one."
+    )
+    step_customised = serializers.BooleanField(
+        default=False,
+        help_text="Whether this step words the mail for itself, in place of the call's wording.",
     )
 
 
@@ -15313,7 +15317,10 @@ class WorkflowDescriptionNotificationsSerializer(serializers.Serializer):
     always_sent = WorkflowDescriptionAlwaysSentSerializer(many=True)
     customised = serializers.ListField(
         child=serializers.CharField(),
-        help_text="Keys of the mail types the call words itself.",
+        help_text=(
+            "Keys of the mail types the call words itself; a step's own "
+            "wording as <mail type key>@<step key>."
+        ),
     )
 
 
@@ -16346,6 +16353,23 @@ class CallNotificationOverrideSerializer(serializers.ModelSerializer):
 
     updated_by_name = serializers.SerializerMethodField()
     key = serializers.SerializerMethodField()
+    # By key, not uuid: a key names a step within its call (the queryset is
+    # narrowed to the call's steps in get_fields), and the previews, the
+    # notification matrix and export/import all address a step by its key.
+    step = serializers.SlugRelatedField(
+        source="workflow_step",
+        slug_field="key",
+        queryset=models.CallWorkflowStep.objects.none(),
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Key of the step whose mail this words, for the step mail only; "
+            "empty for the call's wording of every step."
+        ),
+    )
+    step_name = serializers.CharField(
+        source="workflow_step.name", read_only=True, allow_null=True, default=None
+    )
 
     class Meta:
         model = models.CallNotificationOverride
@@ -16354,6 +16378,8 @@ class CallNotificationOverrideSerializer(serializers.ModelSerializer):
             "key",
             "mail_type",
             "variant",
+            "step",
+            "step_name",
             "subject",
             "body_text",
             "body_html",
@@ -16361,7 +16387,13 @@ class CallNotificationOverrideSerializer(serializers.ModelSerializer):
             "updated_by_name",
             "modified",
         )
-        read_only_fields = ("uuid", "key", "updated_by_name", "modified")
+        read_only_fields = (
+            "uuid",
+            "key",
+            "step_name",
+            "updated_by_name",
+            "modified",
+        )
         extra_kwargs = {
             "subject": {"max_length": notification_overrides.MAX_SUBJECT},
             "body_text": {"max_length": notification_overrides.MAX_BODY_TEXT},
@@ -16376,6 +16408,15 @@ class CallNotificationOverrideSerializer(serializers.ModelSerializer):
     def get_updated_by_name(self, obj) -> str | None:
         user = obj.updated_by
         return (user.full_name or user.username) if user else None
+
+    def get_fields(self):
+        fields = super().get_fields()
+        # A step of the wording's own call: the call the view acts on, or the
+        # one the wording belongs to.
+        call = self.context.get("call") or getattr(self.instance, "call", None)
+        if isinstance(call, models.Call):
+            fields["step"].queryset = call.workflow_steps.all()
+        return fields
 
     def get_key(self, obj) -> str:
         return notification_overrides.mail_key(obj.mail_type, obj.variant)
@@ -16393,12 +16434,28 @@ class CallNotificationOverrideSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"mail_type": "The mail type of a wording cannot be changed."}
             )
+        if instance is not None and "workflow_step" in attrs:
+            if attrs["workflow_step"] != instance.workflow_step:
+                raise serializers.ValidationError(
+                    {"step": "The step of a wording cannot be changed."}
+                )
+        step = attrs.get("workflow_step", instance.workflow_step if instance else None)
+        if step is not None and not notification_overrides.steps_may_word(definition):
+            raise serializers.ValidationError(
+                {"step": "Only the step mail can be worded for one step."}
+            )
+        # Saved through the call's list, a wording replaces the one stored
+        # for its mail and scope: names are checked where it differs.
+        stored = instance or notification_overrides.stored_override(
+            self.context.get("call"), definition, step
+        )
         try:
             notification_overrides.validate(
                 definition,
                 attrs.get("subject", instance.subject if instance else ""),
                 attrs.get("body_text", instance.body_text if instance else ""),
                 attrs.get("body_html", instance.body_html if instance else ""),
+                stored=stored,
             )
         except notification_overrides.OverrideError as error:
             raise serializers.ValidationError(error.errors)
@@ -16430,7 +16487,16 @@ class CallNotificationMailTypeSerializer(serializers.Serializer):
     portal_overridden = serializers.BooleanField(
         help_text="Whether staff reworded this mail for the whole portal."
     )
-    override = CallNotificationOverrideSerializer(allow_null=True)
+    override = CallNotificationOverrideSerializer(
+        allow_null=True, help_text="The call's wording, for every step."
+    )
+    step_overrides = CallNotificationOverrideSerializer(
+        many=True,
+        help_text=(
+            "The steps' own wording of the step mail, each sent in place of "
+            "the call's for its step; empty for every other mail."
+        ),
+    )
 
 
 class NotificationPreviewParametersSerializer(serializers.Serializer):
@@ -16454,6 +16520,11 @@ class NotificationPreviewParametersSerializer(serializers.Serializer):
 
 
 class NotificationPreviewDraftSerializer(NotificationPreviewParametersSerializer):
+    for_step = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Whether the draft is the step's own wording, not the call's.",
+    )
     subject = serializers.CharField(
         allow_blank=True, max_length=notification_overrides.MAX_SUBJECT
     )
@@ -16468,6 +16539,42 @@ class NotificationPreviewDraftSerializer(NotificationPreviewParametersSerializer
     )
 
 
+class NotificationPreviewSendSerializer(NotificationPreviewParametersSerializer):
+    """What to mail to oneself: a mail as the call words it, or, with a
+    subject and a text body, a draft of its wording."""
+
+    for_step = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Whether the draft is the step's own wording, not the call's.",
+    )
+
+    subject = serializers.CharField(
+        allow_blank=True,
+        required=False,
+        max_length=notification_overrides.MAX_SUBJECT,
+    )
+    body_text = serializers.CharField(
+        allow_blank=True,
+        required=False,
+        max_length=notification_overrides.MAX_BODY_TEXT,
+    )
+    body_html = serializers.CharField(
+        allow_blank=True,
+        required=False,
+        default="",
+        max_length=notification_overrides.MAX_BODY_HTML,
+    )
+
+
+class NotificationPreviewSendResultSerializer(serializers.Serializer):
+    sent = serializers.BooleanField()
+    email = serializers.CharField(
+        allow_blank=True, help_text="The address the preview went to."
+    )
+    detail = serializers.CharField(allow_blank=True)
+
+
 class NotificationPreviewSerializer(serializers.Serializer):
     key = serializers.CharField()
     mail_type = serializers.CharField()
@@ -16479,8 +16586,10 @@ class NotificationPreviewSerializer(serializers.Serializer):
         help_text="Whether the portal sends this notification at all."
     )
     source = serializers.ChoiceField(
-        choices=["call", "portal", "default"],
-        help_text="Whose wording: the call's own, the portal's, or Waldur's.",
+        choices=["step", "call", "portal", "default"],
+        help_text=(
+            "Whose wording: the step's own, the call's, the portal's, or Waldur's."
+        ),
     )
     step = serializers.CharField(allow_null=True)
     trigger = serializers.CharField(allow_null=True)

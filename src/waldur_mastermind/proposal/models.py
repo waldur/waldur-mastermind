@@ -1236,6 +1236,10 @@ class CallNotificationOverride(TimeStampedModel, core_models.UuidMixin):
     for where one notification reaches several (the applicant, the call
     team); see ``notification_overrides.MAIL_TYPES``. The bodies are
     rendered in a sandbox with the same context the recipient's mail has.
+
+    ``workflow_step`` words a step mail for that step only: the step's
+    wording is sent in place of the call's, which still words the mail of
+    every other step.
     """
 
     class Permissions:
@@ -1248,6 +1252,14 @@ class CallNotificationOverride(TimeStampedModel, core_models.UuidMixin):
     )
     mail_type = models.CharField(max_length=64)
     variant = models.CharField(max_length=32, blank=True, default="")
+    workflow_step = models.ForeignKey(
+        "CallWorkflowStep",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="notification_overrides",
+        help_text="The step whose mail this words; empty for every step of the call.",
+    )
     subject = models.TextField()
     body_text = models.TextField()
     body_html = models.TextField(blank=True, default="")
@@ -1265,12 +1277,19 @@ class CallNotificationOverride(TimeStampedModel, core_models.UuidMixin):
         constraints = [
             models.UniqueConstraint(
                 fields=["call", "mail_type", "variant"],
+                condition=models.Q(workflow_step__isnull=True),
                 name="proposal_unique_call_notification_override",
+            ),
+            models.UniqueConstraint(
+                fields=["call", "mail_type", "variant", "workflow_step"],
+                condition=models.Q(workflow_step__isnull=False),
+                name="proposal_unique_step_notification_override",
             ),
         ]
 
     def __str__(self):
-        return f"{self.call.name} — {self.mail_type}:{self.variant}"
+        step = f" @{self.workflow_step.key}" if self.workflow_step_id else ""
+        return f"{self.call.name} — {self.mail_type}:{self.variant}{step}"
 
 
 class CallPanel(

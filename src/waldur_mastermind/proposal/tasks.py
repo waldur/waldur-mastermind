@@ -95,6 +95,9 @@ class Mail:
     # The call the mail is about: its own wording of the mail, if any, is
     # sent instead of the portal's (``notification_overrides``).
     call: Any = dataclasses.field(default=None, compare=False)
+    # The step of the call a step mail is about: its own wording of the
+    # mail, if any, is sent in place of the call's.
+    call_step: Any = dataclasses.field(default=None, compare=False)
 
 
 def deliver(mail: Mail) -> int:
@@ -2235,6 +2238,7 @@ def _step_event_context(
         "site_name": config.SITE_NAME,
         "trigger": trigger,
         "step_name": instance.call_step.name or instance.step,
+        "step_key": instance.call_step.key,
         "proposal_name": proposal.name,
         "proposal_url": proposal_url,
         # A marketplace-only deployment never shows its applicants a call: their
@@ -2378,6 +2382,7 @@ def step_event_mails(instance, trigger, rules, days_before=None):
                     cc=cc,
                     log=log,
                     call=instance.proposal.round.call,
+                    call_step=instance.call_step,
                 )
             )
     return mails
@@ -2860,11 +2865,15 @@ def changes_submitted_mails(closed):
             evaluators=evaluators,
             provider_uuid=provider,
         )
+        steps = {request.step_instance.call_step for request in requests}
         names = [
             request.step_instance.call_step.name or request.step_instance.step
             for request in requests
         ]
         context["step_name"] = ", ".join(names)
+        # No one step's key for a mail about several: a wording branching
+        # on it would word them all as the first.
+        context["step_key"] = next(iter(steps)).key if len(steps) == 1 else ""
         context["submitted_requests"] = [
             {
                 "step_name": name,
@@ -2893,6 +2902,9 @@ def changes_submitted_mails(closed):
                 audience=audience,
                 log=log,
                 call=requests[0].proposal.round.call,
+                # Changes answering one step are worded as that step words
+                # them; answering several, as the call does.
+                call_step=steps.pop() if len(steps) == 1 else None,
             )
         )
     return mails
@@ -2996,6 +3008,7 @@ def change_request_mails(change_request, event):
                     audience=audience,
                     single_message=is_applicant,
                     call=change_request.proposal.round.call,
+                    call_step=change_request.step_instance.call_step,
                     cc=notification_rules.applicant_cc_emails(
                         change_request.proposal, group
                     )

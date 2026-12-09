@@ -1626,7 +1626,39 @@ def duplicate_call(
         src_config.call = new_call
         src_config.save()
 
+    _copy_notification_overrides(
+        source, new_call, created_by, with_steps=opts["copy_workflow_steps"]
+    )
+
     return new_call
+
+
+def _copy_notification_overrides(source, new_call, created_by, with_steps) -> None:
+    """The source call's own wording of its mail, as export and import carry
+    it: the call's always, a step's only with the steps -- a copy without
+    them has the default steps, which the wording was not written for."""
+    steps = (
+        {step.key: step for step in new_call.workflow_steps.all()}  # type: ignore
+        if with_steps
+        else {}
+    )
+    for src in source.notification_overrides.select_related("workflow_step"):  # type: ignore
+        step = None
+        if src.workflow_step_id:
+            step = steps.get(src.workflow_step.key)
+            if step is None:
+                continue
+        proposal_models.CallNotificationOverride.objects.create(
+            call=new_call,
+            mail_type=src.mail_type,
+            variant=src.variant,
+            workflow_step=step,
+            subject=src.subject,
+            body_text=src.body_text,
+            body_html=src.body_html,
+            enabled=src.enabled,
+            updated_by=created_by,
+        )
 
 
 def _bulk_round_interval_months(validated_data: dict) -> int:

@@ -759,15 +759,17 @@ class _Importer:
             self.warn("tracks: application tracks are not supported, ignored.")
         if "panels" in self.data:
             self._import_panels(call)
-        if "notification_overrides" in self.data:
-            self._import_notification_overrides(call)
         if self._section("rounds", "rounds"):
             self._import_rounds(call)
         if self._section("offerings", "requested_offerings"):
             self._import_offerings(call)
-        if self._section("workflow_steps", "workflow_steps", "proposal_roles"):
+        with_steps = self._section("workflow_steps", "workflow_steps", "proposal_roles")
+        if with_steps:
             self._import_proposal_roles(call)
             self._import_workflow_steps(call)
+        # After the steps: a step's wording names its step.
+        if "notification_overrides" in self.data:
+            self._import_notification_overrides(call, with_steps)
         for section, configs in _ONE_TO_ONE_CONFIGS.items():
             if self._section(section, *(name for name, _ in configs)):
                 self._import_one_to_one(call, section, configs)
@@ -828,10 +830,15 @@ class _Importer:
         call.save()
         return call
 
-    def _import_notification_overrides(self, call):
+    def _import_notification_overrides(self, call, with_steps=True):
         """The call's own wording of its mail. One the portal cannot word --
-        an unknown mail type, a template the sandbox refuses -- is left out
-        with a warning, and the portal's wording is sent instead."""
+        an unknown mail type, a template the sandbox refuses, a step the call
+        does not have -- is left out with a warning, and the portal's wording
+        is sent instead. Its names are not checked: wording a call sends
+        today, unknown names and all, is carried as it is."""
+        steps = (
+            {step.key: step for step in call.workflow_steps.all()} if with_steps else {}
+        )
         seen = set()
         entries = self._list(
             self.data["notification_overrides"], "notification_overrides"
@@ -850,13 +857,31 @@ class _Importer:
             body_html = (
                 self._text(values.get("body_html"), f"{context}.body_html") or ""
             )
+            step_key = self._text(values.get("step"), f"{context}.step") or ""
             definition = notification_overrides.get_type(mail_type, variant)
             key = notification_overrides.mail_key(mail_type, variant)
+            if step_key:
+                key = f"{key}@{step_key}"
             if definition is None:
                 self.warn(
                     f"The wording of mail '{key}' is not a mail of a call; left out."
                 )
                 continue
+            step = None
+            if step_key:
+                if not notification_overrides.steps_may_word(definition):
+                    self.warn(
+                        f"The wording of mail '{key}' names a step, but only "
+                        "the step mail is worded per step; left out."
+                    )
+                    continue
+                step = steps.get(step_key)
+                if step is None:
+                    self.warn(
+                        f"The wording of mail '{key}' is for a step the call "
+                        "does not have; left out."
+                    )
+                    continue
             if key in seen:
                 self.warn(
                     f"The wording of mail '{key}' is given twice; the first is kept."
@@ -864,7 +889,7 @@ class _Importer:
                 continue
             try:
                 notification_overrides.validate(
-                    definition, subject, body_text, body_html
+                    definition, subject, body_text, body_html, check_names=False
                 )
             except notification_overrides.OverrideError as error:
                 self.warn(
@@ -877,6 +902,7 @@ class _Importer:
                 call=call,
                 mail_type=mail_type,
                 variant=variant,
+                workflow_step=step,
                 subject=subject,
                 body_text=body_text,
                 body_html=body_html,
