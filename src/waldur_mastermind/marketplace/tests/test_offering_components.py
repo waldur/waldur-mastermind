@@ -1335,7 +1335,7 @@ class OfferingComponentMigrationTest(BaseOfferingUpdateTest):
 
     @patch("waldur_mastermind.invoices.marketplace_hooks.logger")
     @patch("waldur_mastermind.marketplace.resources.offering_resources.logger")
-    @patch("waldur_mastermind.marketplace.catalog.services.logger")
+    @patch("waldur_mastermind.marketplace.catalog.services.components.logger")
     def test_migration_logging(
         self, mock_logger, mock_resources_logger, mock_invoices_logger
     ):
