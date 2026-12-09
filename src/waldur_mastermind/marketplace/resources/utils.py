@@ -16,6 +16,7 @@ from rest_framework import serializers, status
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 
+from waldur_core.core import events as domain_events
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.middleware import get_skip_side_effects
@@ -37,7 +38,6 @@ from waldur_core.structure.managers import (
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.common.utils import acting_as
 from waldur_mastermind.marketplace import hooks, managers
-from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.limits import (
     add_limit_values,
@@ -61,6 +61,7 @@ from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
 )
+from waldur_mastermind.marketplace.resources import events as resource_events
 from waldur_mastermind.marketplace.resources import filters as resources_filters
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources.limits import validate_limits
@@ -371,11 +372,11 @@ def move_resource(resource: resources_models.Resource, project):
         order.project = project
         order.save(update_fields=["project"])
 
-    marketplace_signals.resource_moved.send(
-        sender=resources_models.Resource, resource=resource, old_project=old_project
-    )
-
     hooks.move_resource_invoice_items(resource, old_project, project)
+
+    domain_events.publish(
+        resource_events.ResourceMoved(resource=resource, old_project=old_project)
+    )
 
 
 def _force_approve_pending_terminate_order(pending_order):
@@ -1028,8 +1029,10 @@ def _emit_grace_signal(resource, event_type) -> None:
         event_context={"resource": resource},
         scopes=_grace_signal_scopes(resource),
     )
-    marketplace_signals.resource_grace_period_changed.send(
-        sender=resources_models.Resource, resource=resource, event_type=event_type
+    domain_events.publish(
+        resource_events.ResourceGracePeriodChanged(
+            resource=resource, event_type=event_type
+        )
     )
 
 
@@ -1042,8 +1045,8 @@ def sync_grace_period_signal(resource, today=None) -> bool:
     effective end date has passed, and cancelled when an end date was moved
     past today or cleared. A repeated daily run does not emit again.
 
-    Each emit sends ``resource_grace_period_changed``, which pushes the
-    resource to the offering's site agent.
+    Each emit publishes ``ResourceGracePeriodChanged``, on which the site
+    agent module pushes the resource to the offering's agent.
     """
     if get_skip_side_effects() or resource.pk is None:
         return False

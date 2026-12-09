@@ -172,13 +172,15 @@ flowchart TD
   depends on (a renewal billed, a discount priced). A fact the lower layer
   only announces, with no return value and nothing it waits for, is a domain
   event (`marketplace.orders.events.ResourceLimitsApplied`) or, until it is
-  converted, a signal (`invoices.signals.component_usage_billed`,
-  `resource_grace_period_changed`). The receiver decides whether the fact
+  converted, a signal (`invoices.signals.component_usage_billed`). The
+  receiver decides whether the fact
   concerns it (policy, not marketplace, knows that only a downscaled or paused
   resource needs re-evaluation).
 - A signal an installed app must hear is listed in its sender's
-  `REQUIRED_LISTENERS`, and `waldur.marketplace.E002` / `waldur.invoices.E002`
-  fail when that app is installed but has not connected to it.
+  `REQUIRED_LISTENERS`, and `waldur.invoices.E002` fails when that app is
+  installed but has not connected to it. A domain event has no such check: a
+  test asserts each subscription the domain cannot do without, in its tier
+  (`events.subscriptions(EventType)`).
 - Type a provider's callbacks with the lower layer's own models (imported
   under `TYPE_CHECKING`), and give callbacks whose arguments are easy to swap
   (two dates, a year and a month) a `Protocol` with named parameters, called by
@@ -383,6 +385,12 @@ without is in place, in its tier (`waldur_core.core.events.subscriptions()`).
   `resources.lifecycle` decided the save was. `invoices` bills from it and
   `resources` keeps plan periods by it, both in the transaction. Subscribe to
   these instead of reading `Resource.tracker` for those moments.
+- `resources.events.ResourceMoved`, published by `resources.utils.move_resource`
+  once the resource, its scope, its orders and its invoice items are in the new
+  project, and `resources.events.ResourceGracePeriodChanged`, published when a
+  grace period window opens, ends or is cancelled. `posix` ensures the target
+  project's group and `marketplace_site_agent` pushes the resource to the
+  offering's agent, both on commit.
 - `orders.events.ResourceProvisioned`, `ResourceLimitsApplied` and
   `OrderInfoSet`, published by `orders.services` when a create or restore
   order succeeds, a limit update or renewal order applies its limits, and one
@@ -395,9 +403,8 @@ without is in place, in its tier (`waldur_core.core.events.subscriptions()`).
 the downstream one connects in `ready()`. The custom signals become domain
 events as the command that owns each one lands (#1493):
 
-- `signals.offering_moved` and `signals.resource_moved`, sent inside the
-  transaction that moves the offering or resource (`posix` ensures project
-  groups);
+- `signals.offering_moved`, sent inside the transaction that moves the
+  offering (`posix` ensures project groups);
 - `signals.offering_resource_options_changed`, sent after an offering's
   options are saved (`resources` gives its resources the option values they
   lack, as `catalog.options.k8s_egress` says);
@@ -405,9 +412,6 @@ events as the command that owns each one lands (#1493):
   retrieve views and the GLAuth directory views. `site_agent` records an
   agent's request against the offering's integration status; the sender names
   what it served and never whether the client is an agent;
-- `signals.resource_grace_period_changed`, sent when a grace period window
-  opens, ends or is cancelled (`marketplace_site_agent` pushes the resource to
-  the offering's agent);
 - `dependents.register_provider`, asked before a change of an offering, plan,
   component or resource option, to refuse it or name what it affects:
   `resources` refuses deleting an offering that promised its live resources

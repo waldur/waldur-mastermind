@@ -14,6 +14,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.reverse import reverse
 
+from waldur_core.core import events as domain_events
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.permissions.fixtures import (
@@ -47,6 +48,7 @@ from waldur_mastermind.marketplace.posix import (
     project_groups,
 )
 from waldur_mastermind.marketplace.posix.glauth import render_glauth_toml
+from waldur_mastermind.marketplace.resources import events as resource_events
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.test_provider_project_groups import (
@@ -579,6 +581,27 @@ class MovesTest(ScenarioTestCase):
         self.assertEqual(self.group_of(target).gid, 20002)
         self.assertFalse(self.item()["in_use"])
         self.assertTrue(self.item(project=target)["in_use"])
+
+    def test_a_second_delivery_of_the_move_changes_nothing(self):
+        resource = self.make_resource()
+        old_project = resource.project
+        target = structure_factories.ProjectFactory()
+        with self.captureOnCommitCallbacks(execute=True):
+            resources_utils.move_resource(resource, target)
+        once = self.group_of(target).gid
+
+        with self.captureOnCommitCallbacks(execute=True):
+            domain_events.publish(
+                resource_events.ResourceMoved(
+                    resource=resource, old_project=old_project
+                )
+            )
+
+        self.assertEqual(self.group_of(target).gid, once)
+        self.assertEqual(
+            models.ServiceProviderProjectGroup.objects.filter(project=target).count(),
+            1,
+        )
 
     def test_move_offering_to_another_provider(self):
         self.make_resource()

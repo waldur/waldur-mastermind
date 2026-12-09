@@ -18,12 +18,6 @@ offering_moved = Signal()
 offering_resource_options_changed = Signal()
 
 
-# providing_args=['resource', 'old_project']
-# Sent inside the transaction that moves a resource to another project, once
-# the resource, its scope and its orders are in the new project.
-resource_moved = Signal()
-
-
 # providing_args=['request', 'endpoint', 'action', 'offering']
 # Sent when a client lists or fetches what an integration polls for: endpoint
 # "orders" or "resources" with action "list" or "retrieve", or endpoint
@@ -32,11 +26,3 @@ resource_moved = Signal()
 # module records the request against the offering's integration status when the
 # client is an agent; the sender need not know.
 integration_polled = Signal()
-
-
-# providing_args=['resource', 'event_type']
-# Sent when a resource's grace period window opens, ends or is cancelled;
-# event_type is the MARKETPLACE_RESOURCE_GRACE_PERIOD_* event just logged. The
-# site agent module pushes the resource to the offering's agent; the sender
-# need not know.
-resource_grace_period_changed = Signal()

@@ -903,9 +903,9 @@ class MarketplaceConfig(AppConfig):
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.ensure_groups_on_offering_moved",
         )
-        marketplace_signals.resource_moved.connect(
+        domain_events.subscribe_on_commit(
+            resource_events.ResourceMoved,
             posix_handlers.ensure_group_on_resource_moved,
-            sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.ensure_group_on_resource_moved",
         )
         marketplace_signals.integration_polled.connect(

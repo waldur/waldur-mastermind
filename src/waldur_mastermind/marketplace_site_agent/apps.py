@@ -58,12 +58,13 @@ class MarketplaceSlurmConfig(AppConfig):
     service_name = "SLURM remote"
 
     def ready(self):
+        from waldur_core.core import events as domain_events
         from waldur_core.permissions import signals as permission_signals
         from waldur_core.structure import signals as structure_signals
         from waldur_mastermind.marketplace import hooks as marketplace_hooks
-        from waldur_mastermind.marketplace import signals as marketplace_signals
         from waldur_mastermind.marketplace.accounts import models as accounts_models
         from waldur_mastermind.marketplace.plugins import PluginSpec, manager
+        from waldur_mastermind.marketplace.resources import events as resource_events
         from waldur_mastermind.marketplace.resources import models as resources_models
         from waldur_mastermind.marketplace_site_agent import (
             capabilities,
@@ -154,9 +155,9 @@ class MarketplaceSlurmConfig(AppConfig):
             dispatch_uid="waldur_mastermind.marketplace_site_agent.send_resource_messages_on_project_move",
         )
 
-        marketplace_signals.resource_grace_period_changed.connect(
+        domain_events.subscribe_on_commit(
+            resource_events.ResourceGracePeriodChanged,
             handlers.push_resource_when_grace_period_changes,
-            sender=resources_models.Resource,
             dispatch_uid="waldur_mastermind.marketplace_site_agent.push_resource_when_grace_period_changes",
         )
 

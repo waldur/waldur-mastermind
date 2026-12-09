@@ -43,13 +43,12 @@ from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import provider_offerings
-from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.accounts import handlers as accounts_handlers
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.orders import events as orders_events
+from waldur_mastermind.marketplace.posix import handlers as posix_handlers
 from waldur_mastermind.marketplace.resources import events as resource_events
-from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import (
     provider_consumer_serializers as resources_provider_consumer_serializers,
 )
@@ -497,10 +496,11 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
         with mock.patch.object(
             site_agent_utils, "push_resource_update_message"
         ) as push_mock:
-            marketplace_signals.resource_grace_period_changed.send(
-                sender=resources_models.Resource,
-                resource=sentinel_resource,
-                event_type="marketplace_resource_grace_period_started",
+            domain_events.publish(
+                resource_events.ResourceGracePeriodChanged(
+                    resource=sentinel_resource,
+                    event_type="marketplace_resource_grace_period_started",
+                )
             )
             push_mock.assert_called_once_with(sentinel_resource)
 
@@ -601,9 +601,15 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                 )
         schedule_mock.assert_called_once_with(7, "abc")
 
-    def test_order_event_subscribers_run_on_commit(self):
+    def test_event_subscribers_run_on_commit(self):
         # Nothing at startup notices a missing subscription, so this does.
         expected = {
+            resource_events.ResourceMoved: (
+                posix_handlers.ensure_group_on_resource_moved
+            ),
+            resource_events.ResourceGracePeriodChanged: (
+                site_agent_module_handlers.push_resource_when_grace_period_changes
+            ),
             orders_events.ResourceProvisioned: (
                 accounts_handlers.create_offering_user_for_new_resource
             ),
@@ -623,46 +629,7 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                 )
 
     def test_required_signal_listeners_connected(self):
-        self.assertEqual(
-            marketplace_checks.marketplace_signal_listeners_connected(None), []
-        )
         self.assertEqual(invoices_checks.invoices_signal_listeners_connected(None), [])
-
-        def unrelated_listener(**kwargs):
-            pass
-
-        unrelated_listener.__module__ = "waldur_mastermind.support.handlers"
-        signal = marketplace_signals.resource_grace_period_changed
-        dispatch_uid = (
-            "waldur_mastermind.marketplace_site_agent."
-            "push_resource_when_grace_period_changes"
-        )
-        signal.connect(
-            unrelated_listener,
-            sender=resources_models.Resource,
-            weak=False,
-            dispatch_uid="test_unrelated_listener",
-        )
-        signal.disconnect(
-            sender=resources_models.Resource,
-            dispatch_uid=dispatch_uid,
-        )
-        try:
-            # Another app's listener is connected, yet the site agent's is missing.
-            self.assertTrue(signal.has_listeners(resources_models.Resource))
-            errors = marketplace_checks.marketplace_signal_listeners_connected(None)
-        finally:
-            signal.disconnect(
-                sender=resources_models.Resource,
-                dispatch_uid="test_unrelated_listener",
-            )
-            signal.connect(
-                site_agent_module_handlers.push_resource_when_grace_period_changes,
-                sender=resources_models.Resource,
-                dispatch_uid=dispatch_uid,
-            )
-        self.assertEqual([error.id for error in errors], ["waldur.marketplace.E002"])
-        self.assertIn("resource_grace_period_changed", errors[0].msg)
 
     def test_proposal_provider_and_customer_extensions(self):
         self.assertIsNotNone(marketplace_hooks.proposal.get())

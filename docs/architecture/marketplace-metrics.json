@@ -60,7 +60,7 @@
         }
       },
       "info": {
-        "custom_signals": 6,
+        "custom_signals": 4,
         "dependents": 8,
         "detail_loaders": 1,
         "hook_slots": 24,
@@ -75,13 +75,13 @@
       "target": "0 unignored",
       "ratchet": {
         "bypass_imports": {
-          "value": 244,
+          "value": 243,
           "better": "lower"
         }
       },
       "info": {
         "read_model_imports": 416,
-        "public_imports": 396
+        "public_imports": 397
       }
     },
     "M6": {
