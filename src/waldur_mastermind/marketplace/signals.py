@@ -6,18 +6,6 @@ from django.dispatch import Signal
 resource_creation_validation = Signal()
 
 
-# providing_args=['offering']
-# Sent inside the transaction that moves an offering to another service
-# provider, once its customer is the target's.
-offering_moved = Signal()
-
-
-# providing_args=['offering']
-# Sent after an offering's order or resource options are saved, so that its
-# resources can take values of resource options they lack.
-offering_resource_options_changed = Signal()
-
-
 # providing_args=['request', 'endpoint', 'action', 'offering']
 # Sent when a client lists or fetches what an integration polls for: endpoint
 # "orders" or "resources" with action "list" or "retrieve", or endpoint

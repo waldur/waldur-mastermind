@@ -118,7 +118,6 @@ from waldur_mastermind.marketplace import (
     dependents,
     hooks,
     plugins,
-    signals,
 )
 from waldur_mastermind.marketplace.catalog import (
     agent_configuration as agent_configuration_policy,
@@ -6532,8 +6531,9 @@ class OfferingOptionsUpdateSerializer(serializers.ModelSerializer):
         )
         # A resource option changing a formula input takes its formulas from
         # the order option, which therefore has to stay, and its bounds, which
-        # follow the order option's.
-        self._resource_options = k8s_egress.pair_resource_options(
+        # follow the order option's. catalog.services pairs them when it
+        # writes; pairing here refuses what cannot be paired.
+        k8s_egress.pair_resource_options(
             derived_limits.pair_resource_options(
                 self.instance.resource_options, options.get("options")
             ),
@@ -6545,15 +6545,6 @@ class OfferingOptionsUpdateSerializer(serializers.ModelSerializer):
             options.get("options"),
         )
         return options
-
-    def update(self, instance, validated_data):
-        if getattr(self, "_resource_options", None) is not None:
-            instance.resource_options = self._resource_options
-        instance = super().update(instance, validated_data)
-        signals.offering_resource_options_changed.send(
-            sender=catalog_models.Offering, offering=instance
-        )
-        return instance
 
 
 class OfferingTypeUpdateSerializer(serializers.ModelSerializer):
@@ -6606,7 +6597,6 @@ class OfferingResourceOptionsUpdateSerializer(serializers.ModelSerializer):
         network_options.validate_option_references(
             resource_options.get("options"), order_options
         )
-        self._check_changed_values_are_kept(resource_options, order_options)
         usage_components = self.instance.components.filter(
             billing_type=BillingTypes.USAGE
         )
@@ -6620,30 +6610,6 @@ class OfferingResourceOptionsUpdateSerializer(serializers.ModelSerializer):
             },
         )
         return resource_options
-
-    def _check_changed_values_are_kept(self, resource_options, order_options):
-        """Refuse to drop a paired option while what depends on it forbids it:
-        resources holding a value changed since ordering, say."""
-        removed = derived_limits.paired_resource_options(
-            self.instance.resource_options, order_options
-        ) - derived_limits.paired_resource_options(resource_options, order_options)
-        for name in sorted(removed):
-            refusing = dependents.refusals(
-                dependents.Changes.OPTION_UNPAIRED,
-                dependents.OfferingOption(self.instance, name),
-                getattr(self.context.get("request"), "user", None),
-            )
-            if refusing:
-                raise serializers.ValidationError(dependents.summary(refusing))
-
-    def update(self, instance, validated_data):
-        instance = super().update(instance, validated_data)
-        # Resources created before a k8s_egress_rules option was added get
-        # the rules they were ordered with.
-        signals.offering_resource_options_changed.send(
-            sender=catalog_models.Offering, offering=instance
-        )
-        return instance
 
 
 class OfferingComplianceChecklistUpdateSerializer(serializers.ModelSerializer):

@@ -31,7 +31,8 @@ from waldur_mastermind.marketplace import (
     models,
     tasks,
 )
-from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog import events as catalog_events
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     OPENSTACK_INSTANCE_OFFERING,
@@ -603,6 +604,37 @@ class MovesTest(ScenarioTestCase):
             1,
         )
 
+    def test_a_second_delivery_of_the_offering_move_changes_nothing(self):
+        self.make_resource()
+        old_customer = self.offering.customer
+        target = factories.ServiceProviderFactory(
+            account_options={"project_groups_enabled": True}
+        )
+        factories.PosixIdPoolFactory(
+            service_provider=target,
+            min_group_gid=50001,
+            max_group_gid=50100,
+            next_group_gid=50001,
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            offering = catalog_services.move_offering(
+                offering=self.offering, customer=target.customer
+            )
+        groups = models.ServiceProviderProjectGroup.objects.filter(
+            service_provider=target
+        )
+        once = list(groups.values_list("project_id", "gid"))
+
+        with self.captureOnCommitCallbacks(execute=True):
+            domain_events.publish(
+                catalog_events.OfferingMoved(
+                    offering=offering, old_customer=old_customer
+                )
+            )
+
+        self.assertEqual(once, [(self.project.pk, 50001)])
+        self.assertEqual(list(groups.values_list("project_id", "gid")), once)
+
     def test_move_offering_to_another_provider(self):
         self.make_resource()
         target = factories.ServiceProviderFactory(
@@ -615,7 +647,9 @@ class MovesTest(ScenarioTestCase):
             next_group_gid=50001,
         )
         with self.captureOnCommitCallbacks(execute=True):
-            catalog_utils.move_offering(self.offering, target.customer)
+            catalog_services.move_offering(
+                offering=self.offering, customer=target.customer
+            )
         moved = models.ServiceProviderProjectGroup.objects.get(
             service_provider=target, project=self.project
         )
@@ -948,8 +982,8 @@ class UnrelatedOfferingTest(ScenarioTestCase):
             resource = models.Resource.objects.get(offering=offering)
             with self.captureOnCommitCallbacks(execute=True):
                 resources_utils.move_resource(resource, target)
-                catalog_utils.move_offering(
-                    offering, structure_factories.CustomerFactory()
+                catalog_services.move_offering(
+                    offering=offering, customer=structure_factories.CustomerFactory()
                 )
         provider_pool.assert_not_called()
         self.assertFalse(models.ServiceProviderProjectGroup.objects.exists())

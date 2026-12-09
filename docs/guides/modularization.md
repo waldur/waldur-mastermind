@@ -391,6 +391,12 @@ without is in place, in its tier (`waldur_core.core.events.subscriptions()`).
   grace period window opens, ends or is cancelled. `posix` ensures the target
   project's group and `marketplace_site_agent` pushes the resource to the
   offering's agent, both on commit.
+- `catalog.events.OfferingMoved` and `catalog.events.OfferingResourceOptionsChanged`,
+  published by `catalog.services` when an offering moves to another
+  organization and when its order or resource options are saved. `posix`
+  ensures the projects' groups at the new provider on commit; `resources`
+  gives the offering's resources the option values they lack in the
+  transaction, so the options and those values are written together.
 - `orders.events.ResourceProvisioned`, `ResourceLimitsApplied` and
   `OrderInfoSet`, published by `orders.services` when a create or restore
   order succeeds, a limit update or renewal order applies its limits, and one
@@ -403,11 +409,6 @@ without is in place, in its tier (`waldur_core.core.events.subscriptions()`).
 the downstream one connects in `ready()`. The custom signals become domain
 events as the command that owns each one lands (#1493):
 
-- `signals.offering_moved`, sent inside the transaction that moves the
-  offering (`posix` ensures project groups);
-- `signals.offering_resource_options_changed`, sent after an offering's
-  options are saved (`resources` gives its resources the option values they
-  lack, as `catalog.options.k8s_egress` says);
 - `signals.integration_polled`, sent by the order and resource list and
   retrieve views and the GLAuth directory views. `site_agent` records an
   agent's request against the offering's integration status; the sender names

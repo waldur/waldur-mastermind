@@ -1076,7 +1076,6 @@ depends_on = [
     "waldur_mastermind.marketplace.pricing",
     "waldur_mastermind.marketplace.secret_options",
     "waldur_mastermind.marketplace.shared",
-    "waldur_mastermind.marketplace.signals",
     "waldur_mastermind.marketplace.task_names",
     "waldur_mastermind.marketplace.utils",
 ]
@@ -1534,6 +1533,7 @@ expose = [
     "agent_configuration(\\..*)?",
     "detail_loaders(\\..*)?",
     "services(\\..*)?",
+    "events(\\..*)?",
 ]
 
 # Catalog's HTTP layer, for the contexts that compose or subclass its views

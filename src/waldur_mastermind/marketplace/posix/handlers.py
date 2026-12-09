@@ -4,6 +4,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.db.models import ProtectedError, QuerySet
 
+from waldur_mastermind.marketplace.catalog import events as catalog_events
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import OrderTypes, ResourceStates
 from waldur_mastermind.marketplace.orders.models import Order
@@ -235,13 +236,14 @@ def create_provider_project_group_on_order_approval(
     )
 
 
-def ensure_groups_on_offering_moved(sender, offering, **kwargs):
-    # The projects using the offering now use the target provider.
-    transaction.on_commit(
-        lambda: project_groups.run_safely(
-            project_groups.ensure_groups_for_offering, offering
-        )
-    )
+def ensure_groups_on_offering_moved(event: catalog_events.OfferingMoved):
+    """Subscribed on commit to ``catalog.events.OfferingMoved``.
+
+    The projects using the offering now use the target provider. Creating
+    their groups tells the provider's agents, so it waits for the move to
+    commit; a second delivery finds the groups and their GIDs in place.
+    """
+    project_groups.ensure_groups_for_offering(event.offering)
 
 
 def ensure_group_on_resource_moved(event: resource_events.ResourceMoved):
