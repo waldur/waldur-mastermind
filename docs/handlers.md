@@ -493,7 +493,6 @@ td:nth-child(4) {
 | `attach_review_contribution` | `Django Signal (post_save)` | `proposal.Review` | Give every review a contribution on the step that collects reviews. |
 | `backfill_project_groups_when_enabled` | `Django Signal (post_save)` | `marketplace.ServiceProvider` | Create the groups of projects already using the provider when switched on. |
 | `backfill_project_groups_when_pool_saved` | `Django Signal (post_save)` | `marketplace.PosixIdPool` | Number the provider's groups whenever the pool may be able to. |
-| `bill_resource_lifecycle_event` | `Unknown Signal` | `marketplace.Resource` | Bill what happened to a resource, as ``resources.lifecycle`` decided it. |
 | `change_order_state` | `Django Signal (post_save)` | `waldur_openportal.Allocation` | Change the state of an order based on resource state changes. |
 | `change_order_state` | `Django Signal (post_save)` | `waldur_openportal.RemoteAllocation` | Change the state of an order based on resource state changes. |
 | `change_order_state` | `Django Signal (post_save)` | `openstack.Instance` | Change the state of an order based on resource state changes. |
@@ -527,7 +526,6 @@ td:nth-child(4) {
 | `create_offering_component_for_volume_type` | `Django Signal (post_save)` | `openstack.VolumeType` | Create marketplace offering component when OpenStack volume type is created. |
 | `create_offering_from_tenant` | `Django Signal (post_save)` | `openstack.Tenant` | No description |
 | `create_offering_user_checklist_completions` | `Django Signal (post_save)` | `marketplace.OfferingUser` | Create checklist completions for OfferingUser when created. |
-| `create_offering_user_for_new_resource` | `Custom Signal (resource_creation_succeeded)` | `marketplace.Resource` | Defer offering user creation to Celery after resource creation succeeds. |
 | `create_offering_user_for_openportal_remote_user` | `Custom Signal (openportal_remote_association_created)` | `waldur_openportal.RemoteAllocation` | No description |
 | `create_offering_user_for_openportal_user` | `Custom Signal (openportal_association_created)` | `waldur_openportal.Allocation` | No description |
 | `create_offering_user_for_rancher_user` | `Django Signal (post_save)` | `waldur_rancher.RancherUser` | No description |
@@ -605,8 +603,6 @@ td:nth-child(4) {
 | `join_pool_on_role_grant` | `Custom Signal (role_granted)` | `—` | Whoever is given the call's reviewer role is in its pool, accepted. |
 | `leave_pool_on_role_revoke` | `Custom Signal (role_revoked)` | `—` | Whoever loses the call's reviewer role is no longer an accepted member |
 | `lift_slurm_actions_upon_policy_deletion` | `Django Signal (post_delete)` | `policy.SlurmPeriodicUsagePolicy` | Lift the pause and downscale a deleted SLURM policy held. |
-| `limit_update_failed` | `Custom Signal (resource_limit_update_failed)` | `marketplace.Resource` | Handle failed limit updates via orders.services.fail_order. |
-| `limit_update_succeeded` | `Custom Signal (resource_limit_update_succeeded)` | `marketplace.Resource` | Handle successful limit updates via the unified completion coordinator. |
 | `log_access_subnet_offering_scope_deletion` | `Django Signal (post_delete)` | `marketplace.AccessSubnetOfferingScope` | Log an access subnet losing an offering scope. |
 | `log_access_subnet_offering_scope_save` | `Django Signal (post_save)` | `marketplace.AccessSubnetOfferingScope` | Log an access subnet gaining an offering scope. |
 | `log_affiliate` | `Django Signal (post_save)` | `invoices.CustomerAffiliate` | Audit staff changes of affiliate terms. Scoped to the affiliate |
@@ -637,7 +633,6 @@ td:nth-child(4) {
 | `log_service_account_deleted` | `Django Signal (post_delete)` | `ScopedServiceAccount` | Log service account deletion. |
 | `log_terms_of_service_consent_granted` | `Django Signal (post_save)` | `marketplace.UserOfferingConsent` | Log when a user grants consent to Terms of Service. |
 | `log_terms_of_service_consent_revoked` | `Django Signal (post_save)` | `marketplace.UserOfferingConsent` | Log when a user revokes consent to Terms of Service. |
-| `maintain_resource_plan_periods` | `Unknown Signal` | `marketplace.Resource` | Keep a resource's plan periods in step with its lifecycle, from the |
 | `manage_maintenance_admin_announcements` | `Django Signal (post_save)` | `marketplace.MaintenanceAnnouncement` | Manage AdminAnnouncement lifecycle based on MaintenanceAnnouncement state changes. |
 | `mark_synced_fields_as_read_only` | `Custom Signal (pre_serializer_fields)` | `OfferingOptionsUpdateSerializer` | No description |
 | `mark_synced_fields_as_read_only` | `Custom Signal (pre_serializer_fields)` | `OfferingOverviewUpdateSerializer` | No description |
@@ -681,8 +676,7 @@ td:nth-child(4) {
 | `propagate_attachment_to_parent` | `Django Signal (post_save)` | `support.Attachment` | Propagate new attachments from child issues back to parent issues. |
 | `propagate_comment_to_parent` | `Django Signal (post_save)` | `support.Comment` | Propagate new public comments from child issues back to parent issues. |
 | `protect_pool_holding_project_group_gids` | `Django Signal (pre_delete)` | `marketplace.PosixIdPool` | Refuse to delete a pool on its own while project groups hold GIDs from it. |
-| `publish_after_save` | `Django Signal (post_save)` | `marketplace.Resource` | ``post_save`` receiver: send what this save of ``instance`` was. |
-| `publish_order_info` | `Custom Signal (order_info_set)` | `—` | Tell the offering's agents that order information was set. |
+| `publish_after_save` | `Django Signal (post_save)` | `marketplace.Resource` | ``post_save`` receiver: publish what this save of ``instance`` was. |
 | `purge_offering_role_groups_on_scope_delete` | `Django Signal (post_delete)` | `marketplace.Resource` | Drop OfferingRoleGroup rows that pointed at a now-deleted scope. |
 | `purge_offering_role_groups_on_scope_delete` | `Django Signal (post_delete)` | `marketplace.ResourceProject` | Drop OfferingRoleGroup rows that pointed at a now-deleted scope. |
 | `push_resource_when_grace_period_changes` | `Custom Signal (resource_grace_period_changed)` | `marketplace.Resource` | Tell the offering's agent that the resource's grace period window moved. |
@@ -693,7 +687,6 @@ td:nth-child(4) {
 | `record_credit_transaction` | `Django Signal (post_save)` | `invoices.CustomerCredit` | Write ledger rows for every credit value change, organization or project. |
 | `record_credit_transaction` | `Django Signal (post_save)` | `invoices.ProjectCredit` | Write ledger rows for every credit value change, organization or project. |
 | `record_integration_poll` | `Custom Signal (integration_polled)` | `—` | Record a polled endpoint against the offering's integration status. |
-| `reevaluate_slurm_policies_when_limits_updated` | `Custom Signal (resource_limits_updated)` | `marketplace.Resource` | Listens to ``marketplace.signals.resource_limits_updated``. |
 | `refresh_vat_rates_when_enabled` | `Custom Signal (setting_updated)` | `—` | Without rates, pending invoices cannot get VAT until the next month. |
 | `refund_project_credit_on_project_removal` | `Django Signal (pre_delete)` | `structure.Project` | No description |
 | `release_end_date_pause_when_resource_end_date_changes` | `Django Signal (post_save)` | `marketplace.Resource` | Lift the end-date pause once a resource's own end date is moved past today. |
@@ -940,7 +933,7 @@ td:nth-child(4) {
 
 ## Summary
 
-Total unique handlers found: 856
+Total unique handlers found: 849
 
 - **waldur_auth_saml2**: 1 handlers
 - **waldur_auth_social**: 2 handlers
@@ -948,7 +941,7 @@ Total unique handlers found: 856
 - **waldur_core**: 354 handlers
 - **waldur_freeipa**: 13 handlers
 - **waldur_lexis**: 1 handlers
-- **waldur_mastermind**: 430 handlers
+- **waldur_mastermind**: 423 handlers
 - **waldur_openportal**: 10 handlers
 - **waldur_openstack**: 22 handlers
 - **waldur_openstack_replication**: 1 handlers

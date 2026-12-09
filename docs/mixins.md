@@ -139,7 +139,6 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`SafeAttributesMixin`](#safeattributesmixin) | `waldur_mastermind.marketplace.resources.models` | Mixin for safe attribute handling |
 | [`ServiceProviderConsumersMixin`](#serviceproviderconsumersmixin) | `waldur_mastermind.marketplace.resources.provider_consumers` | A list of a service provider's consumers, nested under the provider |
 | [`MemberSyncFieldsMixin`](#membersyncfieldsmixin) | `waldur_mastermind.marketplace.resources.serializers` | Adds agent-reported sync fields to a UserRole-shaped serializer |
-| [`ResourceEndDateUpdateMixin`](#resourceenddateupdatemixin) | `waldur_mastermind.marketplace.resources.serializers` | Write the end date and who set it, and nothing else |
 | [`ConnectedOfferingDetailsMixin`](#connectedofferingdetailsmixin) | `waldur_mastermind.marketplace.resources.views` | Mixin to provide offering details action for connected resources |
 | [`ConnectedResourceDetailsMixin`](#connectedresourcedetailsmixin) | `waldur_mastermind.marketplace.resources.views` | Mixin to provide resource details action for connected resources |
 | [`ProviderOfferingResourcesMixin`](#providerofferingresourcesmixin) | `waldur_mastermind.marketplace.resources.views` | Resources of a provider offering: import from the backend and user access |
@@ -1924,18 +1923,6 @@ serializes as null — "the agent has not reported on this grant",
 which is distinct from any real state.
 
 **Base classes:** `Serializer`
-
-### ResourceEndDateUpdateMixin
-
-**Module:** `waldur_mastermind.marketplace.resources.serializers`
-
-**Description:**
-
-Write the end date and who set it, and nothing else.
-
-A full save would write back every field of the resource as the view loaded
-it, undoing whatever a concurrent request, such as the agent reporting the
-resource OK, changed in between.
 
 ### ConnectedOfferingDetailsMixin
 

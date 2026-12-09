@@ -3794,7 +3794,7 @@ Notifies call managers that a reviewer's assignment batch expired before they re
 
     Hello,
 
-    The review assignments sent to {{ reviewer_name }} for the call "{{ call_name }}" on {{ sent_at }} expired on {{ expired_at }} before every proposal was accepted or declined ({{ items_count }} proposal{{ items_count|pluralize }} in the batch).
+    The review assignments sent to {{ reviewer_name }} for the call "{{ call_name }}" on {{ sent_at|datetime_tz }} expired on {{ expired_at|datetime_tz }} before every proposal was accepted or declined ({{ items_count }} proposal{{ items_count|pluralize }} in the batch).
 
     You can extend the deadline or reassign the proposals here:
 
@@ -3815,7 +3815,7 @@ Notifies call managers that a reviewer's assignment batch expired before they re
     <body>
     <p>Hello,</p>
 
-    <p>The review assignments sent to <strong>{{ reviewer_name }}</strong> for the call "<strong>{{ call_name }}</strong>" on {{ sent_at }} expired on {{ expired_at }} before every proposal was accepted or declined ({{ items_count }} proposal{{ items_count|pluralize }} in the batch).</p>
+    <p>The review assignments sent to <strong>{{ reviewer_name }}</strong> for the call "<strong>{{ call_name }}</strong>" on {{ sent_at|datetime_tz }} expired on {{ expired_at|datetime_tz }} before every proposal was accepted or declined ({{ items_count }} proposal{{ items_count|pluralize }} in the batch).</p>
 
     <p>You can extend the deadline or reassign the proposals here:</p>
 
@@ -3849,7 +3849,7 @@ Reminds a reviewer that their assignment batch expires soon; the lead time is se
 
     You have been asked to review {{ items_count }} proposal{{ items_count|pluralize }} in the call "{{ call_name }}" on {{ site_name }}, and the invitation expires soon.
 
-    Please accept or decline each proposal before {{ expires_at }}:
+    Please accept or decline each proposal before {{ expires_at|datetime_tz }}:
 
     {{ link }}
 
@@ -3870,7 +3870,7 @@ Reminds a reviewer that their assignment batch expires soon; the lead time is se
 
     <p>You have been asked to review {{ items_count }} proposal{{ items_count|pluralize }} in the call "<strong>{{ call_name }}</strong>" on {{ site_name }}, and the invitation expires soon.</p>
 
-    <p>Please accept or decline each proposal before <strong>{{ expires_at }}</strong>:</p>
+    <p>Please accept or decline each proposal before <strong>{{ expires_at|datetime_tz }}</strong>:</p>
 
     <p><a href="{{ link }}">{{ link }}</a></p>
 
@@ -4001,7 +4001,7 @@ Tells an evaluator or provider that a contribution slot of a workflow step -- a 
 
     Dear {{ recipient_name }},
     {% if event == "delegated" %}
-    {{ actor_name }} handed you "{{ step_name }}"{% if offering_name %} for {{ offering_name }}{% endif %} on the proposal "{{ proposal_name }}" in call "{{ call_name }}".{% if due_at %} It is due on {{ due_at }}.{% endif %}
+    {{ actor_name }} handed you "{{ step_name }}"{% if offering_name %} for {{ offering_name }}{% endif %} on the proposal "{{ proposal_name }}" in call "{{ call_name }}".{% if due_at %} It is due on {{ due_at|datetime_tz }}.{% endif %}
 
     Open the proposal to accept or decline it:
     {% elif event == "accepted" %}
@@ -4034,7 +4034,7 @@ Tells an evaluator or provider that a contribution slot of a workflow step -- a 
     <body>
     <p>Dear {{ recipient_name }},</p>
     {% if event == "delegated" %}
-    <p>{{ actor_name }} handed you "<strong>{{ step_name }}</strong>"{% if offering_name %} for <strong>{{ offering_name }}</strong>{% endif %} on the proposal "<strong>{{ proposal_name }}</strong>" in call "<strong>{{ call_name }}</strong>".{% if due_at %} It is due on {{ due_at }}.{% endif %}</p>
+    <p>{{ actor_name }} handed you "<strong>{{ step_name }}</strong>"{% if offering_name %} for <strong>{{ offering_name }}</strong>{% endif %} on the proposal "<strong>{{ proposal_name }}</strong>" in call "<strong>{{ call_name }}</strong>".{% if due_at %} It is due on {{ due_at|datetime_tz }}.{% endif %}</p>
     <p>Open the proposal to accept or decline it:</p>
     {% elif event == "accepted" %}
     <p>{{ actor_name }} accepted "<strong>{{ step_name }}</strong>"{% if offering_name %} for <strong>{{ offering_name }}</strong>{% endif %} on the proposal "<strong>{{ proposal_name }}</strong>" in call "<strong>{{ call_name }}</strong>" that you handed to them.</p>
@@ -4079,7 +4079,7 @@ Notifies call managers about a new proposal submission.
     Proposal details:
     - Name: {{ proposal_name }}
     - Submitted by: {{ proposal_creator_name }}
-    - Submission date: {{ submission_date }}
+    - Submission date: {{ submission_date|datetime_tz }}
     - Round: {{ round_name }}
 
     You can review this proposal by visiting the following URL:
@@ -4106,7 +4106,7 @@ Notifies call managers about a new proposal submission.
             <strong>Proposal details:</strong><br>
             - Name: {{ proposal_name }}<br>
             - Submitted by: {{ proposal_creator_name }}<br>
-            - Submission date: {{ submission_date }}<br>
+            - Submission date: {{ submission_date|datetime_tz }}<br>
             - Round: {{ round_name }}
         </p>
 
@@ -4147,7 +4147,7 @@ A notification to the call manager about a new review submission.
 
     Review summary:
     - Reviewer: {{ reviewer_name }}
-    - Submission date: {{ submission_date }}
+    - Submission date: {{ submission_date|datetime_tz }}
     - Score: {% if score is not None %}{{ score }}/{{ max_score }}{% else %}not rated{% endif %}
     {% if criteria %}
     Scores per criterion:
@@ -4182,7 +4182,7 @@ A notification to the call manager about a new review submission.
         <p>
             <strong>Review summary:</strong><br>
             - Reviewer: {{ reviewer_name }}<br>
-            - Submission date: {{ submission_date }}<br>
+            - Submission date: {{ submission_date|datetime_tz }}<br>
             - Score: {% if score is not None %}{{ score }}/{{ max_score }}{% else %}not rated{% endif %}
         </p>
         {% if criteria %}
@@ -4233,7 +4233,7 @@ Tells the managers of an offering a call takes in that one of the call's rounds 
 
     Hello,
 
-    Round "{{ round_name }}" of call "{{ call_name }}" has opened. The call takes in your offering "{{ offering_name }}", and closes for submissions on {{ cutoff }}.
+    Round "{{ round_name }}" of call "{{ call_name }}" has opened. The call takes in your offering "{{ offering_name }}", and closes for submissions on {{ cutoff|datetime_tz }}.
     {% if team_steps %}
     Your offering's team acts in these steps of the call: {{ team_steps }}. You will be asked once proposals reach them.
     {% endif %}
@@ -4250,7 +4250,7 @@ Tells the managers of an offering a call takes in that one of the call's rounds 
     <html>
     <body>
         <p>Hello,</p>
-        <p>Round "<strong>{{ round_name }}</strong>" of call "<strong>{{ call_name }}</strong>" has opened. The call takes in your offering "<strong>{{ offering_name }}</strong>", and closes for submissions on {{ cutoff }}.</p>
+        <p>Round "<strong>{{ round_name }}</strong>" of call "<strong>{{ call_name }}</strong>" has opened. The call takes in your offering "<strong>{{ offering_name }}</strong>", and closes for submissions on {{ cutoff|datetime_tz }}.</p>
         {% if team_steps %}<p>Your offering's team acts in these steps of the call: {{ team_steps }}. You will be asked once proposals reach them.</p>{% endif %}
         <p><a href="{{ calls_url }}">Your calls</a></p>
         <p><em>This is an automated message from {{ site_name }}.</em></p>
@@ -4281,7 +4281,7 @@ A daily digest to offering managers and those slots are handed to: their teams' 
 
     Open work of your offering teams on calls for proposals:
     {% for slot in slots %}
-    - {{ slot.offering_name }} / {{ slot.call_name }}: {{ slot.step_name }} of "{{ slot.proposal_name }}" -- {{ slot.holder }}{% if slot.due_at %}, due {{ slot.due_at }}{% endif %}{% if slot.overdue %} (overdue){% endif %}
+    - {{ slot.offering_name }} / {{ slot.call_name }}: {{ slot.step_name }} of "{{ slot.proposal_name }}" -- {{ slot.holder }}{% if slot.due_at %}, due {{ slot.due_at|datetime_tz }}{% endif %}{% if slot.overdue %} (overdue){% endif %}
       {{ slot.proposal_url }}
     {% endfor %}
     Your calls: {{ calls_url }}
@@ -4300,7 +4300,7 @@ A daily digest to offering managers and those slots are handed to: their teams' 
         <p>Open work of your offering teams on calls for proposals:</p>
         <ul>
         {% for slot in slots %}
-            <li>{{ slot.offering_name }} / {{ slot.call_name }}: {{ slot.step_name }} of "<a href="{{ slot.proposal_url }}">{{ slot.proposal_name }}</a>" &mdash; {{ slot.holder }}{% if slot.due_at %}, due {{ slot.due_at }}{% endif %}{% if slot.overdue %} <strong>(overdue)</strong>{% endif %}</li>
+            <li>{{ slot.offering_name }} / {{ slot.call_name }}: {{ slot.step_name }} of "<a href="{{ slot.proposal_url }}">{{ slot.proposal_name }}</a>" &mdash; {{ slot.holder }}{% if slot.due_at %}, due {{ slot.due_at|datetime_tz }}{% endif %}{% if slot.overdue %} <strong>(overdue)</strong>{% endif %}</li>
         {% endfor %}
         </ul>
         <p><a href="{{ calls_url }}">Your calls</a></p>
@@ -4334,7 +4334,7 @@ A notification to proposal creator about the proposal cancellation.
 
     Cancellation details:
     - Proposal: {{ proposal_name }}
-    - Cancellation date: {{ cancellation_date }}
+    - Cancellation date: {{ cancellation_date|datetime_tz }}
     - Reason for cancellation: Round closure/The submission deadline has passed and the proposal was not finalized
 
     All draft proposals are automatically canceled when a round closes. This ensures that only fully submitted proposals proceed to the review stage.
@@ -4365,7 +4365,7 @@ A notification to proposal creator about the proposal cancellation.
         <p>
             <strong>Cancellation details:</strong><br>
             - Proposal: {{ proposal_name }}<br>
-            - Cancelation date: {{ cancellation_date }}<br>
+            - Cancelation date: {{ cancellation_date|datetime_tz }}<br>
             - Reason for cancellation: Round closure/The submission deadline has passed and the proposal was not finalized
         </p>
 
@@ -4400,7 +4400,7 @@ A notification to proposal creator about the proposal cancellation.
 
     Dear {{ proposal_creator_name }},
 
-    Your access request "{{ proposal_name }}" has been canceled: it was still a draft when its submission period ended ({{ cancellation_date }}).
+    Your access request "{{ proposal_name }}" has been canceled: it was still a draft when its submission period ended ({{ cancellation_date|datetime_tz }}).
 
     A request is reviewed only once it has been submitted. You can still view it here:
     {{ proposal_url }}
@@ -4421,7 +4421,7 @@ A notification to proposal creator about the proposal cancellation.
     </head>
     <body>
         <p>Dear {{ proposal_creator_name }},</p>
-        <p>Your access request "{{ proposal_name }}" has been canceled: it was still a draft when its submission period ended ({{ cancellation_date }}).</p>
+        <p>Your access request "{{ proposal_name }}" has been canceled: it was still a draft when its submission period ended ({{ cancellation_date|datetime_tz }}).</p>
         <p>A request is reviewed only once it has been submitted. You can still view it here:<br>
             <a href="{{ proposal_url }}">{{ proposal_url }}</a></p>
         <p>To ask for the service again, request it from its offering page.</p>
@@ -4456,7 +4456,7 @@ A notification to the reviewer about the proposal decision (approved/rejected) w
     Decision details:
     - Proposal: {{ proposal_name }}
     - Decision: {{ proposal_state }}
-    - Decision date: {{ decision_date }}
+    - Decision date: {{ decision_date|datetime_tz }}
 
     {% if proposal_state == "rejected" and rejection_reason %}Reason: {{ rejection_reason }}{% endif %}
 
@@ -4486,7 +4486,7 @@ A notification to the reviewer about the proposal decision (approved/rejected) w
         <ul>
             <li><strong>Proposal:</strong> {{ proposal_name }}</li>
             <li><strong>Decision:</strong> {{ proposal_state }}</li>
-            <li><strong>Decision date:</strong> {{ decision_date }}</li>
+            <li><strong>Decision date:</strong> {{ decision_date|datetime_tz }}</li>
         </ul>
 
         {% if proposal_state == "rejected" and rejection_reason %}
@@ -4527,8 +4527,8 @@ Tells a proposal creator that their draft, still open when its round's cut-off p
 
     It has not been cancelled. It has moved on to the call's next round, with its content, team, documents and requested resources unchanged:
     - Round: {{ round_name }}
-    - Opens for submissions: {{ round_start_date }}
-    - Submission deadline: {{ deadline_date }}
+    - Opens for submissions: {{ round_start_date|datetime_tz }}
+    - Submission deadline: {{ deadline_date|datetime_tz }}
 
     Your proposal is still in DRAFT state. Submit it before the new deadline to have it considered: {{ proposal_url }}
 
@@ -4552,8 +4552,8 @@ Tells a proposal creator that their draft, still open when its round's cut-off p
 
         <p>It has not been cancelled. It has moved on to the call's next round, with its content, team, documents and requested resources unchanged:<br>
             - Round: {{ round_name }}<br>
-            - Opens for submissions: {{ round_start_date }}<br>
-            - Submission deadline: {{ deadline_date }}
+            - Opens for submissions: {{ round_start_date|datetime_tz }}<br>
+            - Submission deadline: {{ deadline_date|datetime_tz }}
         </p>
 
         <p>Your proposal is still in <strong>DRAFT</strong> state. Submit it before the new deadline to have it considered: <a href="{{ proposal_url }}">{{ proposal_url }}</a></p>
@@ -4580,8 +4580,8 @@ Tells a proposal creator that their draft, still open when its round's cut-off p
 
     Your access request "{{ proposal_name }}" was still a draft when its submission period ended. It has not been canceled: it moved on, unchanged, to the next review period.
 
-    - Submissions open: {{ round_start_date }}
-    - Submit by: {{ deadline_date }}
+    - Submissions open: {{ round_start_date|datetime_tz }}
+    - Submit by: {{ deadline_date|datetime_tz }}
 
     Submit it to have it reviewed: {{ proposal_url }}
 
@@ -4601,8 +4601,8 @@ Tells a proposal creator that their draft, still open when its round's cut-off p
         <p>Dear {{ proposal_creator_name }},</p>
         <p>Your access request "{{ proposal_name }}" was still a draft when its submission period ended. It has not been canceled: it moved on, unchanged, to the next review period.</p>
         <ul>
-            <li>Submissions open: {{ round_start_date }}</li>
-            <li>Submit by: {{ deadline_date }}</li>
+            <li>Submissions open: {{ round_start_date|datetime_tz }}</li>
+            <li>Submit by: {{ deadline_date|datetime_tz }}</li>
         </ul>
         <p>Submit it to have it reviewed: <a href="{{ proposal_url }}">{{ proposal_url }}</a></p>
         <p>This is an automated message from the {{ site_name }}. Please do not reply to this email.</p>
@@ -4803,11 +4803,11 @@ A notification about the proposal state changes (submitted → in review → acc
     State change:
     - Previous state: {{ previous_state }}
     - New state: {{ new_state }}
-    - Updated on: {{ update_date }}
+    - Updated on: {{ update_date|datetime_tz }}
 
     {% if new_state == 'accepted' %}
     Project created: {{ project_name }}
-    Allocation start date: {{ allocation_date }}
+    Allocation start date: {{ allocation_date|datetime_tz }}
     {% if duration %}Duration: {{ duration }}{% endif %}
 
     Allocated resources:
@@ -4894,13 +4894,13 @@ A notification about the proposal state changes (submitted → in review → acc
             <ul>
                 <li><strong>Previous state:</strong> {{ previous_state }}</li>
                 <li><strong>New state:</strong> {{ new_state }}</li>
-                <li><strong>Updated on:</strong> {{ update_date }}</li>
+                <li><strong>Updated on:</strong> {{ update_date|datetime_tz }}</li>
             </ul>
 
             {% if new_state == 'accepted' %}
             <ul>
                 <li><strong>Project created:</strong> {{ project_name }}</li>
-                <li><strong>Allocation start date:</strong> {{ allocation_date }}</li>
+                <li><strong>Allocation start date:</strong> {{ allocation_date|datetime_tz }}</li>
                 {% if duration %}<li><strong>Duration:</strong> {{ duration }}</li>{% endif %}
             </ul>
             <div>
@@ -4971,11 +4971,11 @@ A notification about the proposal state changes (submitted → in review → acc
     State change:
     - Previous state: {{ previous_state }}
     - New state: {{ new_state }}
-    - Updated on: {{ update_date }}
+    - Updated on: {{ update_date|datetime_tz }}
 
     {% if new_state == 'accepted' %}
     Project created: {{ project_name }}
-    {% if allocation_date %}Allocation start date: {{ allocation_date }}
+    {% if allocation_date %}Allocation start date: {{ allocation_date|datetime_tz }}
     {% endif %}{% if duration %}Duration: {{ duration }} days
     {% endif %}
     Allocated resources:
@@ -5062,13 +5062,13 @@ A notification about the proposal state changes (submitted → in review → acc
             <ul>
                 <li><strong>Previous state:</strong> {{ previous_state }}</li>
                 <li><strong>New state:</strong> {{ new_state }}</li>
-                <li><strong>Updated on:</strong> {{ update_date }}</li>
+                <li><strong>Updated on:</strong> {{ update_date|datetime_tz }}</li>
             </ul>
 
             {% if new_state == 'accepted' %}
             <ul>
                 <li><strong>Project created:</strong> {{ project_name }}</li>
-                {% if allocation_date %}<li><strong>Allocation start date:</strong> {{ allocation_date }}</li>{% endif %}
+                {% if allocation_date %}<li><strong>Allocation start date:</strong> {{ allocation_date|datetime_tz }}</li>{% endif %}
                 {% if duration %}<li><strong>Duration:</strong> {{ duration }} days</li>{% endif %}
             </ul>
             <div>
@@ -5144,7 +5144,7 @@ Reminds proposal creators to submit draft proposals during the last 3 days befor
 
     Deadline information:
     - Round: {{ round_name }}
-    - Submission deadline: {{ deadline_date }}
+    - Submission deadline: {{ deadline_date|datetime_tz }}
     - Time remaining: {{ time_remaining_days }} days {{ time_remaining_hours }} hours
 
     Your proposal is currently in DRAFT state. To be considered for review, you must submit your proposal before the deadline.
@@ -5175,7 +5175,7 @@ Reminds proposal creators to submit draft proposals during the last 3 days befor
 
         <p><strong>Deadline information:</strong><br>
             - Round: {{ round_name }}<br>
-            - Submission deadline: {{ deadline_date }}<br>
+            - Submission deadline: {{ deadline_date|datetime_tz }}<br>
             - Time remaining: {{ time_remaining_days }} days {{ time_remaining_hours }} hours
         </p>
 
@@ -5207,7 +5207,7 @@ Reminds proposal creators to submit draft proposals during the last 3 days befor
 
     Dear {{ proposal_creator_name }},
 
-    Your access request "{{ proposal_name }}" is still a draft. Submit it by {{ deadline_date }} ({{ time_remaining_days }} days {{ time_remaining_hours }} hours from now) to have it reviewed.
+    Your access request "{{ proposal_name }}" is still a draft. Submit it by {{ deadline_date|datetime_tz }} ({{ time_remaining_days }} days {{ time_remaining_hours }} hours from now) to have it reviewed.
 
     Complete and submit the request: {{ proposal_url }}
 
@@ -5227,7 +5227,7 @@ Reminds proposal creators to submit draft proposals during the last 3 days befor
     </head>
     <body>
         <p>Dear {{ proposal_creator_name }},</p>
-        <p>Your access request "{{ proposal_name }}" is still a draft. Submit it by {{ deadline_date }} ({{ time_remaining_days }} days {{ time_remaining_hours }} hours from now) to have it reviewed.</p>
+        <p>Your access request "{{ proposal_name }}" is still a draft. Submit it by {{ deadline_date|datetime_tz }} ({{ time_remaining_days }} days {{ time_remaining_hours }} hours from now) to have it reviewed.</p>
         <p>Complete and submit the request: <a href="{{ proposal_url }}">{{ proposal_url }}</a></p>
         <p>{% if draft_carries_over %}A request still in draft after that date stays a draft and can be submitted for the next review period.{% else %}A request still in draft after that date is canceled.{% endif %}</p>
         <p>This is an automated message from the {{ site_name }}. Please do not reply to this email.</p>
@@ -5395,7 +5395,7 @@ A notification to call manager about the decision on requested offering (accepte
     Offering details:
     - Offering: {{ offering_name }}
     - Provider: {{ provider_name }}
-    - Decision Date: {{ decision_date }}
+    - Decision Date: {{ decision_date|datetime_tz }}
     - State: {{ decision }}
 
     {% if decision == "accepted" %}This offering is now available for selection in proposals submitted to this call.{% endif %}
@@ -5430,7 +5430,7 @@ A notification to call manager about the decision on requested offering (accepte
         <ul>
             <li><strong>Offering:</strong> {{ offering_name }}</li>
             <li><strong>Provider:</strong> {{ provider_name }}</li>
-            <li><strong>Decision Date:</strong> {{ decision_date }}</li>
+            <li><strong>Decision Date:</strong> {{ decision_date|datetime_tz }}</li>
             <li><strong>State:</strong> {{ decision }}</li>
         </ul>
 
@@ -5477,8 +5477,8 @@ A notification to a reviewer about a new review assignment.
     Proposal details:
     - Proposal name: {{ proposal_name }}
     {% if proposal_creator_name %}- Submitted by: {{ proposal_creator_name }}
-    {% endif %}- Date submitted: {{ submission_date }}
-    - Review deadline: {{ review_deadline }}
+    {% endif %}- Date submitted: {{ submission_date|datetime_tz }}
+    - Review deadline: {{ review_deadline|datetime_tz }}
 
     Please log in to the platform to review the proposal. You can accept or reject this review assignment by visiting:
 
@@ -5507,8 +5507,8 @@ A notification to a reviewer about a new review assignment.
     <ul>
         <li><strong>Proposal name:</strong> {{ proposal_name }}</li>
         {% if proposal_creator_name %}<li><strong>Submitted by:</strong> {{ proposal_creator_name }}</li>{% endif %}
-        <li><strong>Date submitted:</strong> {{ submission_date }}</li>
-        <li><strong>Review deadline:</strong> {{ review_deadline }}</li>
+        <li><strong>Date submitted:</strong> {{ submission_date|datetime_tz }}</li>
+        <li><strong>Review deadline:</strong> {{ review_deadline|datetime_tz }}</li>
     </ul>
 
     <p>Please log in to the platform to review the proposal. You can accept or reject this review assignment by visiting:</p>
@@ -5546,7 +5546,7 @@ Reminds reviewers to submit in-review assignments 3 days before deadline.
     This is a friendly reminder that your review for the proposal "{{ proposal_name }}" in call "{{ call_name }}" is due soon.
 
     Review deadline:
-    - Due date: {{ review_deadline }}
+    - Due date: {{ review_deadline|datetime_tz }}
     - Time remaining: {{ time_remaining_days }} days
 
     Please log in to the platform to complete and submit your review as soon as possible. If you have any questions or need assistance, please contact the call manager.
@@ -5572,7 +5572,7 @@ Reminds reviewers to submit in-review assignments 3 days before deadline.
         <p>This is a friendly reminder that your review for the proposal "{{ proposal_name }}" in call "{{ call_name }}" is due soon.</p>
 
         <p><strong>Review deadline:</strong><br>
-            - Due date: {{ review_deadline }}<br>
+            - Due date: {{ review_deadline|datetime_tz }}<br>
             - Time remaining: {{ time_remaining_days }} days
         </p>
 
@@ -5610,8 +5610,8 @@ A notification to the call managers about a rejected review.
 
     Assignment details:
     - Reviewer: {{ reviewer_name }}
-    - Assigned date: {{ assign_date }}
-    - Rejected date: {{ rejection_date }}
+    - Assigned date: {{ assign_date|datetime_tz }}
+    - Rejected date: {{ rejection_date|datetime_tz }}
     {% if decline_reason %}- Reason: {{ decline_reason }}
     {% endif %}
     ACTION REQUIRED: Please assign a new reviewer to maintain the minimum required number of reviews for this proposal.
@@ -5645,8 +5645,8 @@ A notification to the call managers about a rejected review.
         <p>
             <strong>Assignment details:</strong><br>
             - Reviewer: {{ reviewer_name }}<br>
-            - Assigned date: {{ assign_date }}<br>
-            - Rejected date: {{ rejection_date }}{% if decline_reason %}<br>
+            - Assigned date: {{ assign_date|datetime_tz }}<br>
+            - Rejected date: {{ rejection_date|datetime_tz }}{% if decline_reason %}<br>
             - Reason: {{ decline_reason|linebreaksbr }}{% endif %}
         </p>
 
@@ -5702,7 +5702,7 @@ Sent to a reviewer when a call manager sends them a batch of proposals to accept
     Note from the call manager:
     {{ manager_notes }}
     {% endif %}
-    Please accept or decline each proposal by {{ expires_at }}:
+    Please accept or decline each proposal by {{ expires_at|datetime_tz }}:
 
     {{ link }}
 
@@ -5733,7 +5733,7 @@ Sent to a reviewer when a call manager sends them a batch of proposals to accept
     <p><strong>Note from the call manager:</strong><br>{{ manager_notes|linebreaksbr }}</p>
     {% endif %}
 
-    <p>Please accept or decline each proposal by <strong>{{ expires_at }}</strong>:</p>
+    <p>Please accept or decline each proposal by <strong>{{ expires_at|datetime_tz }}</strong>:</p>
 
     <p><a href="{{ link }}">{{ link }}</a></p>
 
@@ -5827,8 +5827,8 @@ Sent once to the call manager who invited a reviewer to the pool when the invita
 
     The invitation you sent to {{ invitee_name }} to join the reviewer pool for the call "{{ call_name }}" has expired without an answer.
 
-    Invited: {{ invited_at }}
-    Expired: {{ expired_at }}
+    Invited: {{ invited_at|datetime_tz }}
+    Expired: {{ expired_at|datetime_tz }}
 
     The invitation can no longer be accepted or declined. You can send it again from the call's reviewer pool, which gives it a new expiry date:
 
@@ -5853,8 +5853,8 @@ Sent once to the call manager who invited a reviewer to the pool when the invita
         <p>The invitation you sent to <strong>{{ invitee_name }}</strong> to join the reviewer pool for the call "<strong>{{ call_name }}</strong>" has expired without an answer.</p>
 
         <ul>
-            <li><strong>Invited:</strong> {{ invited_at }}</li>
-            <li><strong>Expired:</strong> {{ expired_at }}</li>
+            <li><strong>Invited:</strong> {{ invited_at|datetime_tz }}</li>
+            <li><strong>Expired:</strong> {{ expired_at|datetime_tz }}</li>
         </ul>
 
         <p>The invitation can no longer be accepted or declined. You can send it again from the call's reviewer pool, which gives it a new expiry date: <a href="{{ reviewer_pool_url }}">{{ reviewer_pool_url }}</a></p>
@@ -5894,7 +5894,7 @@ Notifies call managers when all required reviews for a proposal have been submit
     - Average score: {% if average_score is not None %}{{ average_score }}/{{ max_score }}{% else %}not rated{% endif %}
 
     Review details:
-    {% for r in reviews %}{{ forloop.counter }}. {{ r.reviewer_name }} - {% if r.score is not None %}{{ r.score }}/{{ max_score }}{% else %}not rated{% endif %} - {{ r.submitted_at|date:"Y-m-d H:i" }}
+    {% for r in reviews %}{{ forloop.counter }}. {{ r.reviewer_name }} - {% if r.score is not None %}{{ r.score }}/{{ max_score }}{% else %}not rated{% endif %} - {{ r.submitted_at|datetime_tz }}
     {% for c in r.criteria %}   - {{ c.name }}: {% if c.score is not None %}{{ c.score }}/{{ max_score }}{% else %}not rated{% endif %}
     {% endfor %}{% empty %}No individual reviews available.
     {% endfor %}
@@ -5938,7 +5938,7 @@ Notifies call managers when all required reviews for a proposal have been submit
           <li>
             <strong>{{ r.reviewer_name }}</strong>
             &nbsp;-&nbsp;{% if r.score is not None %}{{ r.score }}/{{ max_score }}{% else %}not rated{% endif %}
-            &nbsp;-&nbsp;{{ r.submitted_at|date:"Y-m-d H:i" }}
+            &nbsp;-&nbsp;{{ r.submitted_at|datetime_tz }}
             {% if r.criteria %}
             <ul>
               {% for c in r.criteria %}
@@ -5995,8 +5995,8 @@ Notifies call managers that a round has ended, with a summary of proposals and r
     Round summary:
     - Total proposals submitted: {{ total_proposals }}
     - Reviews on record: {{ total_reviews }}
-    - Start date: {{ start_date }}
-    - Closed date: {{ close_date }}
+    - Start date: {{ start_date|datetime_tz }}
+    - Closed date: {{ close_date|datetime_tz }}
 
     No further proposals can be submitted to this round. Proposals that had not been
     accepted or rejected by the cutoff are cancelled automatically, drafts included,
@@ -6027,8 +6027,8 @@ Notifies call managers that a round has ended, with a summary of proposals and r
         <ul>
             <li><strong>Total proposals submitted:</strong> {{ total_proposals }}</li>
             <li><strong>Reviews on record:</strong> {{ total_reviews }}</li>
-            <li><strong>Start date:</strong> {{ start_date }}</li>
-            <li><strong>Closed date:</strong> {{ close_date }}</li>
+            <li><strong>Start date:</strong> {{ start_date|datetime_tz }}</li>
+            <li><strong>Closed date:</strong> {{ close_date|datetime_tz }}</li>
         </ul>
 
         <p>No further proposals can be submitted to this round. Proposals that had not been accepted or rejected by the cutoff are cancelled automatically, drafts included, so only proposals with a final decision remain.</p>
@@ -6067,7 +6067,7 @@ A notification to reviewers about a new call round opening.
 
     Round details:
     - Round: {{ round_name }}
-    - Submission period: {{ start_date }} to {{ end_date }}
+    - Submission period: {{ start_date|datetime_tz }} to {{ end_date|datetime_tz }}
 
     You may be assigned proposals to review once they are submitted. Please ensure your availability during the review period.
 
@@ -6096,7 +6096,7 @@ A notification to reviewers about a new call round opening.
         <h4>Round details:</h4>
         <ul>
           <li><strong>Round:</strong> {{ round_name }}</li>
-          <li><strong>Submission period:</strong> {{ start_date }} to {{ end_date }}</li>
+          <li><strong>Submission period:</strong> {{ start_date|datetime_tz }} to {{ end_date|datetime_tz }}</li>
         </ul>
 
         <p>You may be assigned proposals to review once they are submitted. Please ensure your availability during the review period.</p>
@@ -6133,7 +6133,7 @@ Asks an evaluator for their round report when a step run once per round is opene
 
     {% if days_left %}Your round report for the step "{{ step_name }}" of the round "{{ round_name }}" of the call "{{ call_name }}" is due in {{ days_left }} day{{ days_left|pluralize }} and has not been submitted yet.{% else %}The step "{{ step_name }}" of the round "{{ round_name }}" of the call "{{ call_name }}" has been opened for the round. You are asked for one round report covering the {{ proposals_count }} proposal{{ proposals_count|pluralize }} you hold this step for.{% endif %}
     {% if due_at %}
-    The report is due on {{ due_at }}.
+    The report is due on {{ due_at|datetime_tz }}.
     {% endif %}
     You can write and submit the report here:
     {{ report_url }}
@@ -6160,7 +6160,7 @@ Asks an evaluator for their round report when a step run once per round is opene
         <p>The step "{{ step_name }}" of the round "{{ round_name }}" of the call "{{ call_name }}" has been opened for the round. You are asked for one round report covering the {{ proposals_count }} proposal{{ proposals_count|pluralize }} you hold this step for.</p>
         {% endif %}
 
-        {% if due_at %}<p>The report is due on {{ due_at }}.</p>{% endif %}
+        {% if due_at %}<p>The report is due on {{ due_at|datetime_tz }}.</p>{% endif %}
 
         <p>You can write and submit the report here: <a href="{{ report_url }}">{{ report_url }}</a></p>
 
@@ -6192,7 +6192,7 @@ Tells call managers that a round's results were adopted, so they can be publishe
 
     Dear call manager,
 
-    The results of the round "{{ round_name }}" of the call "{{ call_name }}" were adopted on {{ adopted_at }}. {{ recorded_by }} recorded the adoption.
+    The results of the round "{{ round_name }}" of the call "{{ call_name }}" were adopted on {{ adopted_at|datetime_tz }}. {{ recorded_by }} recorded the adoption.
 
     The round's results can now be published to the applicants.
 
@@ -6215,7 +6215,7 @@ Tells call managers that a round's results were adopted, so they can be publishe
     <body>
         <p>Dear call manager,</p>
 
-        <p>The results of the round "{{ round_name }}" of the call "{{ call_name }}" were adopted on {{ adopted_at }}. {{ recorded_by }} recorded the adoption.</p>
+        <p>The results of the round "{{ round_name }}" of the call "{{ call_name }}" were adopted on {{ adopted_at|datetime_tz }}. {{ recorded_by }} recorded the adoption.</p>
 
         <p>The round's results can now be published to the applicants.</p>
 
@@ -6251,7 +6251,7 @@ Tells call managers that a step run once per round was opened for a round, with 
 
     {{ opened_by }} opened the step "{{ step_name }}" of the round "{{ round_name }}" of the call "{{ call_name }}" for the round. {{ proposals_count }} proposal{{ proposals_count|pluralize }} stand{{ proposals_count|pluralize:"s," }} at the step, and {{ reports_count }} round report{{ reports_count|pluralize }} {{ reports_count|pluralize:"was,were" }} asked for.
     {% if due_at %}
-    The step is due on {{ due_at }}.
+    The step is due on {{ due_at|datetime_tz }}.
     {% endif %}
     You can follow the round here:
     {{ round_url }}
@@ -6274,7 +6274,7 @@ Tells call managers that a step run once per round was opened for a round, with 
 
         <p>{{ opened_by }} opened the step "{{ step_name }}" of the round "{{ round_name }}" of the call "{{ call_name }}" for the round. {{ proposals_count }} proposal{{ proposals_count|pluralize }} stand{{ proposals_count|pluralize:"s," }} at the step, and {{ reports_count }} round report{{ reports_count|pluralize }} {{ reports_count|pluralize:"was,were" }} asked for.</p>
 
-        {% if due_at %}<p>The step is due on {{ due_at }}.</p>{% endif %}
+        {% if due_at %}<p>The step is due on {{ due_at|datetime_tz }}.</p>{% endif %}
 
         <p>You can follow the round here: <a href="{{ round_url }}">{{ round_url }}</a></p>
 
@@ -6306,8 +6306,8 @@ Sent when a call's workflow notification rule fires: a workflow step started, co
 
     Dear {% if is_applicant %}applicant{% else %}colleague{% endif %},
 
-    {% if trigger == "deadline_approaching" %}The "{{ step_name }}" step for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %} is due on {{ deadline|date:"Y-m-d" }} — in {{ days_before }} day{{ days_before|pluralize }}.{% if is_applicant %} Please respond before the deadline.{% else %} Please complete the step or follow up before it expires.{% endif %}
-    {% elif trigger == "step_started" %}The "{{ step_name }}" step has started for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %}.{% if deadline %} It is due on {{ deadline|date:"Y-m-d" }}.{% endif %}
+    {% if trigger == "deadline_approaching" %}The "{{ step_name }}" step for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %} is due on {{ deadline|datetime_tz }} — in {{ days_before }} day{{ days_before|pluralize }}.{% if is_applicant %} Please respond before the deadline.{% else %} Please complete the step or follow up before it expires.{% endif %}
+    {% elif trigger == "step_started" %}The "{{ step_name }}" step has started for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %}.{% if deadline %} It is due on {{ deadline|datetime_tz }}.{% endif %}
     {% elif trigger == "step_completed" %}The "{{ step_name }}" step has been completed for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %}.{% if outcome %} Outcome: {{ outcome }}.{% endif %}{% if outcome_reason %}
     Reason: {{ outcome_reason }}{% endif %}
     {% elif trigger == "step_rejected" %}{% if names_calls %}Proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}Access request "{{ proposal_name }}"{% endif %} was rejected at the "{{ step_name }}" step.{% if outcome_reason %}
@@ -6317,7 +6317,7 @@ Sent when a call's workflow notification rule fires: a workflow step started, co
 
     {{ message }}{% endif %}{% if unlocked_parts %}
 
-    You may now edit: {{ unlocked_parts|join:", " }}.{% endif %}{% if due_at %} Please submit the changes by {{ due_at|date:"Y-m-d" }}.{% else %} Please submit the changes once they are made.{% endif %}
+    You may now edit: {{ unlocked_parts|join:", " }}.{% endif %}{% if due_at %} Please submit the changes by {{ due_at|datetime_tz }}.{% else %} Please submit the changes once they are made.{% endif %}
     {% elif trigger == "changes_submitted" %}{% if submitted_requests|length > 1 %}The changes requested at the steps {% for request in submitted_requests %}"{{ request.step_name }}"{% if not forloop.last %}, {% endif %}{% endfor %} have been submitted for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %}:
     {% for request in submitted_requests %}- {{ request.step_name }}: {{ request.unlocked_parts|join:", " }}
     {% endfor %}The steps are back with you.{% else %}The changes requested at the "{{ step_name }}" step have been submitted for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %}.{% for request in submitted_requests %} Changed: {{ request.unlocked_parts|join:", " }}.{% endfor %} The step is back with you.{% endif %}
@@ -6350,11 +6350,11 @@ Sent when a call's workflow notification rule fires: a workflow step started, co
 
         <p>
         {% if trigger == "deadline_approaching" %}
-            The "{{ step_name }}" step for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %} is due on {{ deadline|date:"Y-m-d" }} — in {{ days_before }} day{{ days_before|pluralize }}.
+            The "{{ step_name }}" step for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %} is due on {{ deadline|datetime_tz }} — in {{ days_before }} day{{ days_before|pluralize }}.
             {% if is_applicant %}Please respond before the deadline.{% else %}Please complete the step or follow up before it expires.{% endif %}
         {% elif trigger == "step_started" %}
             The "{{ step_name }}" step has started for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %}.
-            {% if deadline %}It is due on {{ deadline|date:"Y-m-d" }}.{% endif %}
+            {% if deadline %}It is due on {{ deadline|datetime_tz }}.{% endif %}
         {% elif trigger == "step_completed" %}
             The "{{ step_name }}" step has been completed for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %}.
             {% if outcome %}Outcome: {{ outcome }}.{% endif %}
@@ -6369,7 +6369,7 @@ Sent when a call's workflow notification rule fires: a workflow step started, co
             Changes have been requested at the "{{ step_name }}" step to {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %}.
             {% if message %}<br><br>{{ message|linebreaksbr }}{% endif %}
             {% if unlocked_parts %}<br><br>You may now edit: {{ unlocked_parts|join:", " }}.{% endif %}
-            {% if due_at %}Please submit the changes by {{ due_at|date:"Y-m-d" }}.{% else %}Please submit the changes once they are made.{% endif %}
+            {% if due_at %}Please submit the changes by {{ due_at|datetime_tz }}.{% else %}Please submit the changes once they are made.{% endif %}
         {% elif trigger == "changes_submitted" %}
             {% if submitted_requests|length > 1 %}The changes requested at the steps {% for request in submitted_requests %}"{{ request.step_name }}"{% if not forloop.last %}, {% endif %}{% endfor %} have been submitted for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %}.
             <ul>{% for request in submitted_requests %}<li>{{ request.step_name }}: {{ request.unlocked_parts|join:", " }}</li>{% endfor %}</ul>
