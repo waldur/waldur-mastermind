@@ -25,9 +25,11 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 from rest_framework import serializers
 
+from waldur_core.core.permissions import has_staff_access
 from waldur_mastermind.marketplace import plugins
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
-from waldur_mastermind.marketplace.enums import OfferingStates
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.enums import OfferingStates, OrderTypes
 
 # The offering states an order may still be placed in, as the marketplace's
 # own order validation has them.
@@ -81,7 +83,37 @@ def _offering_problem(offering) -> str:
     return ""
 
 
-def _archived_plan_problem(offering, plan) -> str:
+def new_plan(order):
+    """The plan ``order`` moves its resource to: a create order's plan, or the
+    new plan of a plan switch. Other orders keep the resource's plan, which
+    may have been archived or closed to the organization since."""
+    if order.type == OrderTypes.CREATE:
+        return order.plan
+    if order.type == OrderTypes.UPDATE and order.old_plan not in (None, order.plan):
+        return order.plan
+    return None
+
+
+def plans_open_to(plans, project, request):
+    """Those of ``plans`` the project's organization may order on: those with
+    no organization groups, or one of its own (the catalogue's
+    ``PlanQuerySet.filter_for_customer``). Staff may order on any."""
+    if has_staff_access(request):
+        return plans
+    return plans.filter_for_customer(project.customer.uuid)
+
+
+def orderable_plans(offering, project, request):
+    """The plans of ``offering`` an order in ``project`` may move to: not
+    archived, and open to the project's organization, as the order's checks
+    hold it (``order_checks.check_placed_order``)."""
+    plans = catalog_models.Plan.objects.filter(offering=offering, archived=False)
+    return plans_open_to(plans, project, request).distinct()
+
+
+def archived_plan_problem(offering, plan) -> str:
+    """Why ``plan`` of ``offering`` takes no new orders, or '': it is archived.
+    A resource keeps an archived plan it already has."""
     if plan is not None and plan.archived:
         return _("The plan %(plan)s of %(offering)s is archived.") % {
             "plan": plan.name,
@@ -123,7 +155,7 @@ def order_problem(offering, plan=None, limits=None) -> str:
             "offering": offering.name,
             "provider": customer.name,
         }
-    problem = _archived_plan_problem(offering, plan)
+    problem = archived_plan_problem(offering, plan)
     if problem:
         return problem
     if limits is not None:
@@ -154,7 +186,7 @@ def change_problem(resource, plan=None, limits=None) -> str:
                 "plan": plan.name,
                 "offering": offering.name,
             }
-        problem = _archived_plan_problem(offering, plan)
+        problem = archived_plan_problem(offering, plan)
         if problem:
             return problem
     if limits is None:

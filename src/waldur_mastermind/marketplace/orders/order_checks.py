@@ -464,6 +464,9 @@ def check_placed_order(
     if not skip & skip_cls.AVAILABILITY:
         check_availability(order)
     if not skip & skip_cls.OFFERING_ACCESS:
+        plan = order_queries.new_plan(order)
+        if plan is not None:
+            orders_permissions.validate_plan_access(plan, order.project, actor.request)
         if order.offering.shared:
             orders_permissions.validate_public_offering(
                 order.offering, order.project, actor.request
@@ -498,6 +501,11 @@ def check_availability(order: orders_models.Order) -> None:
     structure_utils.check_customer_blocked_or_archived(order.project.customer)
     if order.offering.state == OfferingStates.UNAVAILABLE:
         raise serializers.ValidationError(_("Offering is not available."))
+    problem = order_queries.archived_plan_problem(
+        order.offering, order_queries.new_plan(order)
+    )
+    if problem:
+        raise serializers.ValidationError({"plan": problem})
     if order.type != OrderTypes.TERMINATE:
         structure_utils.check_project_end_date(order.project)
         if order.offering.state not in order_queries.ORDERABLE_OFFERING_STATES:
