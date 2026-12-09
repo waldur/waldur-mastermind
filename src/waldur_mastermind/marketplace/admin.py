@@ -8,6 +8,7 @@ from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
 from modeltranslation import admin as modeltranslation_admin
+from rest_framework import exceptions as rf_exceptions
 from reversion.admin import VersionAdmin
 
 from waldur_core.core import admin as core_admin
@@ -23,6 +24,7 @@ from waldur_core.structure.models import (
     SharedServiceSettings,
 )
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 
@@ -465,12 +467,19 @@ class OfferingAdmin(VersionAdmin, admin.ModelAdmin):
             OfferingStates.ARCHIVED,
             OfferingStates.UNAVAILABLE,
         ]
-        valid_offerings = queryset.filter(state__in=valid_states)
-        count = valid_offerings.count()
-
-        for offering in valid_offerings:
-            offering.activate()
-            offering.save()
+        count = 0
+        refused = []
+        for offering in queryset.filter(state__in=valid_states):
+            try:
+                catalog_services.change_offering_state(
+                    offering=offering, action="activate", actor=request.user
+                )
+            except rf_exceptions.ValidationError:
+                # An archived offering, or one without plans, cannot be
+                # activated; the others still are.
+                refused.append(offering.name)
+            else:
+                count += 1
 
         message = ngettext(
             "One offering has been activated.",
@@ -480,6 +489,13 @@ class OfferingAdmin(VersionAdmin, admin.ModelAdmin):
         message = message % {"count": count}
 
         self.message_user(request, message)
+        if refused:
+            self.message_user(
+                request,
+                _("These offerings could not be activated: %(names)s.")
+                % {"names": ", ".join(refused)},
+                messages.WARNING,
+            )
 
     activate.short_description = _("Activate offerings")
 

@@ -19,6 +19,7 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import dependents
 from waldur_mastermind.marketplace.catalog import events as catalog_events
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
 from waldur_mastermind.marketplace.tests import factories
@@ -282,3 +283,87 @@ class UpdateOfferingOptionsTest(test.APITestCase):
         self.assertIn("resource_options", caught.exception.detail)
         self.offering.refresh_from_db()
         self.assertEqual(self.offering.resource_options["order"], ["cores"])
+
+
+class UpdateOfferingOverviewTest(test.APITestCase):
+    def test_only_the_changed_columns_are_written(self):
+        offering = factories.OfferingFactory(description="Old")
+        # Another request changed the options since this copy was read.
+        stale = catalog_models.Offering.objects.get(pk=offering.pk)
+        catalog_models.Offering.objects.filter(pk=offering.pk).update(
+            options={"order": ["x"], "options": {"x": {"type": "string"}}}
+        )
+
+        catalog_services.update_offering_overview(
+            offering=stale, changes={"name": "New name", "description": "New"}
+        )
+
+        offering.refresh_from_db()
+        self.assertEqual(offering.name, "New name")
+        self.assertEqual(offering.description, "New")
+        self.assertEqual(offering.options["order"], ["x"])
+
+    def test_the_serializer_validates_but_does_not_save(self):
+        serializer = catalog_serializers.OfferingOverviewUpdateSerializer(
+            factories.OfferingFactory(), data={"name": "New name"}, partial=True
+        )
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        with self.assertRaises(NotImplementedError):
+            serializer.save()
+
+
+class UpdateOfferingIntegrationTest(test.APITestCase):
+    def setUp(self):
+        self.offering = factories.OfferingFactory(
+            plugin_options={"auto_approve_in_service_provider_projects": True}
+        )
+        self.actor = catalog_services.OfferingActor.system(
+            structure_factories.UserFactory(is_staff=True)
+        )
+
+    def test_plugin_options_merge_into_what_is_stored_now(self):
+        stale = catalog_models.Offering.objects.get(pk=self.offering.pk)
+        catalog_models.Offering.objects.filter(pk=self.offering.pk).update(
+            plugin_options={
+                "auto_approve_in_service_provider_projects": True,
+                "supports_pausing": True,
+            }
+        )
+
+        catalog_services.update_offering_integration(
+            offering=stale,
+            changes={"plugin_options": {"supports_downscaling": True}},
+            actor=self.actor,
+        )
+
+        self.offering.refresh_from_db()
+        self.assertEqual(
+            self.offering.plugin_options,
+            {
+                "auto_approve_in_service_provider_projects": True,
+                "supports_pausing": True,
+                "supports_downscaling": True,
+            },
+        )
+
+    def test_a_blank_account_setting_returns_to_the_inherited_value(self):
+        name = next(iter(catalog_models.Offering.ACCOUNT_SETTING_DEFAULTS))
+        self.offering.plugin_options[name] = "override"
+        self.offering.save()
+
+        catalog_services.update_offering_integration(
+            offering=self.offering,
+            changes={"plugin_options": {name: ""}},
+            actor=self.actor,
+        )
+
+        self.offering.refresh_from_db()
+        self.assertNotIn(name, self.offering.plugin_options)
+
+    def test_the_agent_configuration_is_authorized_against_the_request(self):
+        with self.assertRaises(RuntimeError):
+            catalog_services.update_offering_integration(
+                offering=self.offering,
+                changes={"agent_configuration": {}},
+                actor=self.actor,
+            )

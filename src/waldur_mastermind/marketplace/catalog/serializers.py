@@ -57,11 +57,9 @@ from waldur_core.quotas.serializers import QuotaSerializer
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure import serializers as structure_serializers
-from waldur_core.structure.executors import ServiceSettingsCreateExecutor
 from waldur_core.structure.managers import (
     get_connected_customers,
 )
-from waldur_core.structure.serializers import get_options_serializer_class
 from waldur_mastermind.common import formula as common_formula
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.common.serializers import (
@@ -6481,11 +6479,27 @@ class OfferingDescriptionUpdateSerializer(
         }
 
 
+# For a serializer whose changes a catalog.services command writes. It
+# validates the request; saving through it would skip the command's lock,
+# guards and events, so save() refuses. A comment, not a docstring: the
+# OpenAPI schema would take a docstring as the serializers' description.
+class ValidateOnlySerializerMixin:
+    #: The command that writes what this serializer validates.
+    written_by: str = ""
+
+    def save(self, **kwargs):
+        raise NotImplementedError(
+            f"{type(self).__name__} only validates; {self.written_by} writes."
+        )
+
+
 class OfferingOverviewUpdateSerializer(
+    ValidateOnlySerializerMixin,
     core_serializers.SlugSerializerMixin,
     core_serializers.AugmentedSerializerMixin,
     serializers.HyperlinkedModelSerializer,
 ):
+    written_by = "catalog.services.update_offering_overview"
     # full_description is TextField-backed, hence unbounded.
     description = core_serializers.HTMLCleanField(
         required=False, allow_blank=True, max_length=DESCRIPTION_LENGTH
@@ -6509,7 +6523,11 @@ class OfferingOverviewUpdateSerializer(
         )
 
 
-class OfferingOptionsUpdateSerializer(serializers.ModelSerializer):
+class OfferingOptionsUpdateSerializer(
+    ValidateOnlySerializerMixin, serializers.ModelSerializer
+):
+    written_by = "catalog.services.update_offering_options"
+
     options = OfferingOptionsSerializer()
 
     class Meta:
@@ -6575,7 +6593,10 @@ class OfferingTypeUpdateSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class OfferingResourceOptionsUpdateSerializer(serializers.ModelSerializer):
+class OfferingResourceOptionsUpdateSerializer(
+    ValidateOnlySerializerMixin, serializers.ModelSerializer
+):
+    written_by = "catalog.services.update_offering_resource_options"
     resource_options = OfferingOptionsSerializer(for_resource=True)
 
     class Meta:
@@ -6627,72 +6648,10 @@ class OfferingComplianceChecklistUpdateSerializer(serializers.ModelSerializer):
         fields = ("compliance_checklist",)
 
 
-def update_or_create_service_settings_for_offering(
-    offering: catalog_models.Offering,
-    service_attributes: dict,
-    certificate: str | None = None,
+class OfferingIntegrationUpdateSerializer(
+    ValidateOnlySerializerMixin, serializers.ModelSerializer
 ):
-    service_type = plugins.manager.get_service_type(offering.type)
-
-    if not service_type:
-        return
-
-    if not offering.scope:
-        offering.scope = structure_models.ServiceSettings.objects.create(
-            name=offering.name,
-            customer=offering.customer,
-            type=service_type,
-            shared=offering.shared,
-        )
-        # The scope only: a whole-row save would put back the caller's copy of
-        # every other column.
-        offering.save(update_fields=["content_type", "object_id", "modified"])
-
-    # None leaves the certificate alone: the integration form edits one field
-    # at a time, and an edit of any other field used to clear it.
-    if certificate:
-        offering.scope.options["certificate"] = certificate
-    elif certificate is not None:
-        offering.scope.options.pop("certificate", None)
-
-    offering.scope.save()
-
-    if not service_attributes:
-        return
-
-    options_serializer_class = get_options_serializer_class(service_type)
-    options_serializer = options_serializer_class(
-        instance=offering.scope, data=service_attributes
-    )
-    for field in options_serializer.fields.values():
-        field.required = False
-        field.default = serializers.empty
-    options_serializer.is_valid(raise_exception=True)
-    update_fields = set()
-    for key in (
-        "backend_url",
-        "username",
-        "password",
-        "domain",
-        "token",
-        "options",
-    ):
-        if key not in service_attributes and key != "options":
-            continue
-        value = options_serializer.validated_data.get(key)
-        if value == serializers.empty:
-            continue
-        if key == "options":
-            if isinstance(value, dict):
-                offering.scope.options.update(value)
-        else:
-            setattr(offering.scope, key, value)
-        update_fields.add(key)
-    if update_fields:
-        offering.scope.save(update_fields=update_fields)
-
-
-class OfferingIntegrationUpdateSerializer(serializers.ModelSerializer):
+    written_by = "catalog.services.update_offering_integration"
     service_attributes = serializers.JSONField(required=False)
     secret_options = MergedSecretOptionsSerializer(required=False)
     plugin_options = MergedPluginOptionsSerializer(required=False)
@@ -6737,7 +6696,9 @@ class OfferingIntegrationUpdateSerializer(serializers.ModelSerializer):
                 attrs["agent_configuration"],
                 self.instance.components.values_list("type", flat=True),
             )
-        self._joining_offerings = self._validate_account_scope_switch(
+        # The offerings sharing accounts once this one joins them, for
+        # catalog.services.update_offering_integration to back its accounts.
+        self.joining_offerings = self._validate_account_scope_switch(
             attrs.get("plugin_options", {})
         )
         self._move_certificate_to_secret_options(attrs)
@@ -6829,119 +6790,6 @@ class OfferingIntegrationUpdateSerializer(serializers.ModelSerializer):
                 for subfield in field.fields.values():
                     subfield.default = serializers.empty
         return fields
-
-    def _update_service_attributes(self, instance, validated_data):
-        service_attributes = validated_data.pop("service_attributes", {})
-        # Only a request that names the certificate changes it; see validate().
-        certificate = validated_data.get("secret_options", {}).get(
-            "openstack_api_tls_certificate"
-        )
-
-        update_or_create_service_settings_for_offering(
-            instance, service_attributes, certificate
-        )
-
-        if instance.scope and instance.scope.state == CoreStates.CREATION_SCHEDULED:
-            transaction.on_commit(
-                lambda: ServiceSettingsCreateExecutor.execute(instance.scope)
-            )
-
-    def _update_secret_options(self, instance, validated_data) -> set[str]:
-        """Merge the sent secret options; returns the columns to save."""
-        secret_options = validated_data.pop("secret_options", {})
-        for key, value in secret_options.items():
-            instance.secret_options[key] = value
-        return {"secret_options"} if secret_options else set()
-
-    def _update_plugin_options(self, instance, validated_data) -> set[str]:
-        """Merge the sent plugin options; returns the columns to save."""
-        plugin_options = validated_data.pop("plugin_options", {})
-        for key, value in plugin_options.items():
-            if value == "" and key in catalog_models.Offering.ACCOUNT_SETTING_DEFAULTS:
-                # Options are merged key by key, so leaving a key out keeps it;
-                # a blank account setting is how its override is removed and
-                # the provider value inherited again.
-                instance.plugin_options.pop(key, None)
-                continue
-            if key == "grace_period_days" and value is None:
-                # Null clears the offering length so the project clock is
-                # inherited again. Storing JSON null would look set.
-                instance.plugin_options.pop(key, None)
-                continue
-            if isinstance(value, datetime.date | datetime.datetime):
-                value = value.isoformat()
-            instance.plugin_options[key] = value
-        if "grace_period_days" in plugin_options:
-            # The new key replaces the legacy flag. Left behind, a true flag
-            # would keep the offering at 0 once the length is cleared, while
-            # the length reads as inherited.
-            instance.plugin_options.pop("disable_grace_period", None)
-        return {"plugin_options"} if plugin_options else set()
-
-    @transaction.atomic
-    def update(self, instance, validated_data):
-        # The row is locked and its options columns re-read, so that what is
-        # merged into and checked against is what is stored now, not the copy
-        # get_object() read before validation; a component renamed or removed
-        # meanwhile rewrites backend_components under the same lock. Only the
-        # columns this request changes are written: a whole-row save would put
-        # back the copy of the rest, undoing a concurrent change to it.
-        catalog_models.Offering.objects.select_for_update().only("pk").get(
-            pk=instance.pk
-        )
-        # Refreshed rather than assigned, so the field tracker takes the stored
-        # values as its baseline too: a plugin_options change committed meanwhile
-        # is not this save's change, and its handlers must not run again.
-        instance.refresh_from_db(
-            fields=["plugin_options", "secret_options", "agent_configuration"]
-        )
-        update_fields = {"modified"}
-        agent_configuration_changed = False
-        if "agent_configuration" in validated_data:
-            agent_configuration = validated_data.pop("agent_configuration")
-            stored = instance.agent_configuration
-            policy = agent_configuration_policy.get()
-            policy.authorize(
-                self.context["request"],
-                instance,
-                None,
-                stored,
-                agent_configuration,
-            )
-            agent_configuration_changed = agent_configuration != stored
-            policy.validate(
-                instance.type,
-                agent_configuration,
-                instance.components.values_list("type", flat=True),
-            )
-            instance.agent_configuration = agent_configuration
-            update_fields.add("agent_configuration")
-        self._update_service_attributes(instance, validated_data)
-        update_fields |= self._update_secret_options(instance, validated_data)
-        update_fields |= self._update_plugin_options(instance, validated_data)
-        for attr, value in validated_data.items():
-            setattr(instance, attr, value)
-            update_fields.add(attr)
-        instance.save(update_fields=sorted(update_fields))
-        offering = instance
-        if agent_configuration_changed:
-            agent_configuration_policy.get().record_change(
-                offering, self.context["request"].user
-            )
-        joining = getattr(self, "_joining_offerings", None)
-        if joining:
-            # Validation refused an ambiguous switch; a clean one still has to
-            # back the offering's existing accounts, or they would stay
-            # per-offering while only new ones share the provider account.
-            adopted = provider_accounts_policy.get().adopt(
-                offering.service_provider, offerings=joining
-            )
-            logger.info(
-                "Offering %s joined its provider's accounts; adopted %s",
-                offering,
-                adopted,
-            )
-        return offering
 
 
 class _OfferingProfileRoleSerializer(serializers.Serializer):

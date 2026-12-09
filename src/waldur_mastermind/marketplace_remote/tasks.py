@@ -35,6 +35,7 @@ from waldur_core.core.utils import (
     broadcast_mail,
     deserialize_instance,
     format_homeport_link,
+    get_system_robot,
     month_start,
     serialize_instance,
 )
@@ -160,8 +161,11 @@ class OfferingPullTask(BackgroundPullTask):
         except UnexpectedStatus as exc:
             if exc.status_code == status.HTTP_404_NOT_FOUND:
                 if local_offering.state == OfferingStates.ACTIVE:
-                    local_offering.archive()
-                    local_offering.save(update_fields=["state"])
+                    local_offering = catalog_services.change_offering_state(
+                        offering=local_offering,
+                        action="archive",
+                        actor=get_system_robot(),
+                    )
                     logger.warning(exc)
                 if local_offering.state == OfferingStates.ARCHIVED:
                     logger.debug("Offering %s is archived: ", local_offering)
