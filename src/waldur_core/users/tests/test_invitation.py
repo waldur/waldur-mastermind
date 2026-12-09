@@ -1261,7 +1261,11 @@ class InvitationReminderTimingTest(BaseInvitationTest):
         structure_factories.NotificationFactory(key="users.invitation_created")
 
     def _create_invitation_expiring_in(self, delta):
+        # An address of its own: the project and customer invitation factories
+        # number their emails apart, so a sequence address can be one that an
+        # invitation from setUp already has, depending on the tests run before.
         return factories.ProjectInvitationFactory(
+            email=f"reminder-{uuid4().hex}@invitation.com",
             scope=self.project,
             created=timezone.now() - self.waldur_section["INVITATION_LIFETIME"] + delta,
             created_by=self.project_admin,
