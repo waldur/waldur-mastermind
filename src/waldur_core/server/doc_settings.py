@@ -30,16 +30,18 @@ ALLOWED_HOSTS = ["localhost"]
 CELERY_BROKER_URL = "sqla+sqlite:///:memory:"
 CELERY_RESULT_BACKEND = "db+sqlite:///:memory:"
 
+# Keep the base engine's options (builtins such as datetime_tz included) and
+# drop only the database loader: the docs commands run without a database.
 TEMPLATES = [
     {
-        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        **TEMPLATES[0],  # noqa: F405
         "DIRS": [Path(__file__).resolve().parent.parent / "templates"],
         "OPTIONS": {
-            "context_processors": CONTEXT_PROCESSORS,  # noqa: F405
+            **TEMPLATES[0]["OPTIONS"],  # noqa: F405
             "loaders": (
                 "django.template.loaders.filesystem.Loader",
                 "django.template.loaders.app_directories.Loader",
-            ),  # noqa: F405
+            ),
         },
     },
 ]
