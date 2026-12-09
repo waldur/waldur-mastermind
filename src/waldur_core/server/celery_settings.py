@@ -198,7 +198,7 @@ CELERY_BEAT_SCHEDULE = {
     },
     "send-reminder-for-pending-invitations": {
         "task": "waldur_core.users.send_reminder_for_pending_invitations",
-        "schedule": timedelta(hours=24),
+        "schedule": timedelta(hours=1),
         "args": (),
     },
     "process-pending-project-invitations": {
