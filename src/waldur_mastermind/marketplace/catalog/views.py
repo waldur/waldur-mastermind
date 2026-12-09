@@ -62,8 +62,6 @@ from waldur_core.core.permissions import has_staff_access
 from waldur_core.core.utils import (
     month_start,
 )
-from waldur_core.logging import event_logger
-from waldur_core.logging.enums import EventType
 from waldur_core.media import utils as media_utils
 from waldur_core.permissions import models as permission_models
 from waldur_core.permissions.enums import PermissionEnum
@@ -108,7 +106,6 @@ from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
-from waldur_mastermind.marketplace.catalog.handlers import get_plan_scopes
 from waldur_mastermind.marketplace.catalog.options import (
     display_limits,
     k8s_sites,
@@ -4225,22 +4222,7 @@ class BaseProviderPlanViewSet(
             reversion.set_comment("Updated via REST API")
 
     def perform_destroy(self, instance):
-        user = self.request.user
-        dependents.guard(dependents.Changes.PLAN_DELETED, instance, user)
-        logger.info(
-            f"Plan {instance.name} from {instance.offering.name} deleted by user {user}."
-        )
-        event_logger.emit(
-            f"Plan {event_logger.literal(instance.name)} from "
-            f"{event_logger.literal(instance.offering.name)} deleted by user "
-            f"{event_logger.literal(user)}.",
-            event_type=EventType.MARKETPLACE_PLAN_DELETED,
-            event_context={
-                "plan": instance,
-            },
-            scopes=get_plan_scopes(instance),
-        )
-        super().perform_destroy(instance)
+        catalog_services.delete_plan(plan=instance, user=self.request.user)
 
     @extend_schema(
         summary="Update plan component prices",
@@ -4255,7 +4237,9 @@ class BaseProviderPlanViewSet(
             data=request.data, instance=plan
         )
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        catalog_services.update_plan_prices(
+            plan=plan, prices=serializer.validated_data["prices"]
+        )
         return Response(status=status.HTTP_200_OK)
 
     update_prices_permissions = update_permissions
@@ -4274,7 +4258,9 @@ class BaseProviderPlanViewSet(
             data=request.data, instance=plan
         )
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        catalog_services.update_plan_quotas(
+            plan=plan, quotas=serializer.validated_data["quotas"]
+        )
         return Response(status=status.HTTP_200_OK)
 
     update_quotas_permissions = update_permissions
@@ -4303,7 +4289,9 @@ class BaseProviderPlanViewSet(
             data=request.data, instance=plan
         )
         serializer.is_valid(raise_exception=True)
-        updated_components = serializer.save()
+        updated_components = catalog_services.update_plan_discounts(
+            plan=plan, discounts=serializer.validated_data["discounts"]
+        )
 
         # Log the discount update
         logger.info(
@@ -4351,7 +4339,10 @@ class BaseProviderPlanViewSet(
             instance=plan, context={"request": request}, data=request.data
         )
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        catalog_services.set_plan_organization_groups(
+            plan=plan,
+            organization_groups=serializer.validated_data["organization_groups"],
+        )
         return Response(status=status.HTTP_200_OK)
 
     update_organization_groups_permissions = update_permissions
@@ -4365,7 +4356,7 @@ class BaseProviderPlanViewSet(
     @action(detail=True, methods=["post"])
     def delete_organization_groups(self, request, uuid=None):
         plan: catalog_models.Plan = self.get_object()
-        plan.organization_groups.clear()
+        catalog_services.set_plan_organization_groups(plan=plan, organization_groups=[])
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     delete_organization_groups_permissions = update_organization_groups_permissions

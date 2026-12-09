@@ -41,8 +41,11 @@ so callers write ``catalog_services.<command>``:
     none.
 ``plans``
     ``create_plan`` adds a plan with a price row for each component.
-    ``update_plan`` (``PLAN_UNIT_CHANGED``) and ``archive_plan``
-    (``PLAN_ARCHIVED``) change a plan.
+    ``update_plan`` (``PLAN_UNIT_CHANGED``), ``archive_plan``
+    (``PLAN_ARCHIVED``) and ``delete_plan`` (``PLAN_DELETED``) change a
+    plan; ``update_plan_prices``, ``update_plan_quotas`` and
+    ``update_plan_discounts`` write its price rows, and
+    ``set_plan_organization_groups`` who may order it.
 ``_common``
     ``OfferingActor`` and the offering row lock the others share.
 
@@ -86,7 +89,12 @@ from waldur_mastermind.marketplace.catalog.services.plans import (  # noqa: F401
     PLAN_FIELDS,
     archive_plan,
     create_plan,
+    delete_plan,
+    set_plan_organization_groups,
     update_plan,
+    update_plan_discounts,
+    update_plan_prices,
+    update_plan_quotas,
     validate_plan_billing_mode,
     validate_plan_unit_in_use,
 )

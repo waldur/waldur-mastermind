@@ -696,3 +696,129 @@ class ApplyArticleCodesTest(test.APITestCase):
             )
         self.short.refresh_from_db()
         self.assertEqual(self.short.article_code, "OLD-1")
+
+
+class UpdatePlanPricesTest(test.APITestCase):
+    def setUp(self):
+        self.offering = factories.OfferingFactory(type=BASIC_OFFERING)
+        self.component = factories.OfferingComponentFactory(
+            offering=self.offering, type="cpu"
+        )
+        self.plan = factories.PlanFactory(offering=self.offering)
+
+    def price_row(self):
+        return self.plan.components.get(component=self.component)
+
+    def test_a_plan_nobody_uses_gets_the_price_itself(self):
+        catalog_services.update_plan_prices(plan=self.plan, prices={"cpu": 7})
+        row = self.price_row()
+        self.assertEqual((row.price, row.future_price), (7, None))
+
+    def test_a_plan_in_use_gets_a_future_price(self):
+        factories.PlanComponentFactory(
+            plan=self.plan, component=self.component, price=5
+        )
+        factories.ResourceFactory(offering=self.offering, plan=self.plan)
+
+        catalog_services.update_plan_prices(plan=self.plan, prices={"cpu": 7})
+
+        row = self.price_row()
+        self.assertEqual((row.price, row.future_price), (5, 7))
+
+    def test_a_type_the_offering_lacks_is_refused(self):
+        with self.assertRaises(rf_exceptions.ValidationError):
+            catalog_services.update_plan_prices(plan=self.plan, prices={"gpu": 1})
+        self.assertFalse(self.plan.components.exists())
+
+    def test_the_serializer_refuses_to_save(self):
+        serializer = catalog_serializers.PricesUpdateSerializer(
+            instance=self.plan, data={"prices": {"cpu": 7}}
+        )
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        with self.assertRaises(NotImplementedError):
+            serializer.save()
+
+
+class UpdatePlanQuotasTest(test.APITestCase):
+    def setUp(self):
+        self.offering = factories.OfferingFactory(type=BASIC_OFFERING)
+        self.fixed = factories.OfferingComponentFactory(
+            offering=self.offering, type="seats", billing_type=BillingTypes.FIXED
+        )
+        self.usage = factories.OfferingComponentFactory(
+            offering=self.offering, type="gpu", billing_type=BillingTypes.USAGE
+        )
+        self.plan = factories.PlanFactory(offering=self.offering)
+
+    def test_only_the_named_amounts_change(self):
+        factories.PlanComponentFactory(plan=self.plan, component=self.fixed, amount=2)
+        catalog_services.update_plan_quotas(plan=self.plan, quotas={"seats": 5})
+        self.assertEqual(self.plan.components.get(component=self.fixed).amount, 5)
+
+    def test_a_usage_component_is_refused(self):
+        with self.assertRaises(rf_exceptions.ValidationError):
+            catalog_services.update_plan_quotas(plan=self.plan, quotas={"gpu": 5})
+
+
+class UpdatePlanDiscountsTest(test.APITestCase):
+    def setUp(self):
+        self.plan_component = factories.PlanComponentFactory(
+            discount_formula="10 if usage >= 100 else 0"
+        )
+        self.plan = self.plan_component.plan
+
+    def test_an_empty_formula_clears_the_discount_and_is_reported(self):
+        updated = catalog_services.update_plan_discounts(
+            plan=self.plan,
+            discounts={self.plan_component.component.type: {"discount_formula": ""}},
+        )
+        self.plan_component.refresh_from_db()
+        self.assertEqual(self.plan_component.discount_formula, "")
+        self.assertEqual(len(updated), 1)
+
+    def test_a_component_without_a_price_row_is_skipped(self):
+        updated = catalog_services.update_plan_discounts(
+            plan=self.plan, discounts={"missing": {"discount_formula": "5"}}
+        )
+        self.assertEqual(updated, [])
+
+
+class DeletePlanTest(test.APITestCase):
+    def setUp(self):
+        self.plan = factories.PlanFactory()
+        self.user = structure_factories.UserFactory()
+
+    def test_the_plan_is_deleted_and_logged(self):
+        catalog_services.delete_plan(plan=self.plan, user=self.user)
+        self.assertFalse(catalog_models.Plan.objects.filter(pk=self.plan.pk).exists())
+        self.assertTrue(
+            logging_models.Event.objects.filter(
+                event_type=EventType.MARKETPLACE_PLAN_DELETED
+            ).exists()
+        )
+
+    def test_deletion_is_refused_while_a_dependent_forbids_it(self):
+        with (
+            dependent_refusing(dependents.Changes.PLAN_DELETED),
+            self.assertRaises(dependents.DependentsConflict),
+        ):
+            catalog_services.delete_plan(plan=self.plan, user=self.user)
+        self.assertTrue(catalog_models.Plan.objects.filter(pk=self.plan.pk).exists())
+
+
+class SetPlanOrganizationGroupsTest(test.APITestCase):
+    def test_the_groups_are_replaced_and_cleared(self):
+        plan = factories.PlanFactory()
+        first, second = (
+            structure_factories.OrganizationGroupFactory(),
+            structure_factories.OrganizationGroupFactory(),
+        )
+        plan.organization_groups.add(first)
+
+        catalog_services.set_plan_organization_groups(
+            plan=plan, organization_groups=[second]
+        )
+        self.assertEqual(list(plan.organization_groups.all()), [second])
+
+        catalog_services.set_plan_organization_groups(plan=plan, organization_groups=[])
+        self.assertFalse(plan.organization_groups.exists())
