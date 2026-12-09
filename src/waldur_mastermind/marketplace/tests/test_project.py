@@ -232,9 +232,7 @@ class ClearingProjectStartDateSendsEachInvitationTest(test.APITestCase):
             created_by=alan,
         )
 
-        with mock.patch(
-            "waldur_mastermind.marketplace.orders.handlers.process_invitation"
-        ) as process:
+        with mock.patch("waldur_core.users.tasks.process_invitation") as process:
             with self.captureOnCommitCallbacks(execute=True):
                 project.start_date = None
                 project.save()

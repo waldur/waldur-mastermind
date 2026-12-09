@@ -5,6 +5,7 @@ from unittest import mock
 import httpx
 import respx
 from django.db import transaction
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from waldur_core.core.tests.helpers import override_waldur_core_settings
@@ -15,6 +16,8 @@ from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.models import Customer, Project
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import models as structure_tests_models
+from waldur_core.users.enums import InvitationState
+from waldur_core.users.tests import factories as user_factories
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import utils
 from waldur_mastermind.marketplace.accounts import handlers as accounts_handlers
@@ -30,6 +33,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import events as orders_events
 from waldur_mastermind.marketplace.orders import services as orders_services
+from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.resources import handlers as resources_handlers
 from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace.tests.utils import real_on_commit
@@ -2046,6 +2050,88 @@ class CreateOrRestoreOfferingUsersTaskOrderStateFilterTest(APITestCase):
         self._make_resource_with_order(ResourceStates.ERRED, OrderStates.ERRED)
         self._run_task()
         self.assertFalse(self._offering_user_exists())
+
+
+class EarlyAcceptanceOfferingUserTest(APITestCase):
+    """Accepting a project invitation before the start date must not create an
+    offering user while the create order is still waiting for that date.
+    Releasing the order does, for the member who accepted early.
+    """
+
+    def setUp(self):
+        self.fixture = fixtures.MarketplaceFixture()
+        self.project = self.fixture.project
+        self.project.customer.allow_project_invitations_before_start = True
+        self.project.customer.save(
+            update_fields=["allow_project_invitations_before_start"]
+        )
+        self.project.start_date = timezone.now().date() + datetime.timedelta(days=14)
+        self.project.save(update_fields=["start_date"])
+        self.fixture.offering.plugin_options = {
+            "service_provider_can_create_offering_user": True,
+        }
+        self.fixture.offering.save()
+        self.order = factories.OrderFactory(
+            project=self.project,
+            offering=self.fixture.offering,
+            plan=self.fixture.plan,
+            state=OrderStates.PENDING_PROJECT,
+            type=OrderTypes.CREATE,
+        )
+        self.member = structure_factories.UserFactory()
+        self.invitation = user_factories.ProjectInvitationFactory(
+            scope=self.project,
+            email=self.member.email,
+            state=InvitationState.PENDING,
+            role=ProjectRole.MANAGER,
+        )
+
+    def _offering_user(self):
+        return marketplace_models.OfferingUser.objects.filter(
+            user=self.member,
+            offering=self.fixture.offering,
+        )
+
+    def _run_scheduled(self, task):
+        return mock.patch.object(
+            task,
+            "delay",
+            side_effect=lambda *args, **kwargs: task(*args, **kwargs),
+        )
+
+    def test_early_member_gets_an_offering_user_only_once_the_order_is_released(self):
+        self.client.force_authenticate(user=self.member)
+        with (
+            self._run_scheduled(
+                accounts_tasks.create_or_restore_offering_users_for_user
+            ),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.client.post(
+                user_factories.InvitationBaseFactory.get_url(
+                    self.invitation, action="accept"
+                )
+            )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.invitation.refresh_from_db()
+        self.assertEqual(self.invitation.state, InvitationState.ACCEPTED)
+        self.assertTrue(self.project.has_user(self.member, ProjectRole.MANAGER))
+        self.assertFalse(self._offering_user().exists())
+
+        self.project.start_date = timezone.now().date() - datetime.timedelta(days=1)
+        self.project.save(update_fields=["start_date"])
+        with (
+            self._run_scheduled(
+                accounts_tasks.create_or_restore_offering_users_for_project
+            ),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            orders_tasks.process_pending_project_orders()
+
+        self.order.refresh_from_db()
+        self.assertNotEqual(self.order.state, OrderStates.PENDING_PROJECT)
+        self.assertTrue(self._offering_user().exists())
 
 
 class CreatePlanPeriodOnOkTransitionTest(APITestCase):

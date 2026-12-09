@@ -128,6 +128,20 @@ class OrderApproveByConsumerTest(test.APITestCase):
         self.order.refresh_from_db()
         self.assertNotEqual(self.order.state, OrderStates.PENDING_PROJECT)
 
+    def test_early_invitations_do_not_release_orders_before_project_start(self):
+        self.project.customer.allow_project_invitations_before_start = True
+        self.project.customer.save(
+            update_fields=["allow_project_invitations_before_start"]
+        )
+        self.project.start_date = datetime.datetime(year=2030, month=1, day=1).date()
+        self.project.save(update_fields=["start_date"])
+
+        response = self.approve_order(self.fixture.owner)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.state, OrderStates.PENDING_PROJECT)
+
     def test_project_start_date_has_priority_over_order_start_date(self):
         """
         Ensure if both project and order have future start dates,

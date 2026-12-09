@@ -11,6 +11,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.signing import BadSignature, TimestampSigner
 from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 from rest_framework import serializers
 
 from waldur_core.core import access
@@ -72,6 +73,7 @@ def get_profile_provider_errors() -> tuple[type[BaseException], ...]:
 # waldur_mastermind.
 CALL_LABEL = "proposal.call"
 PROPOSAL_LABEL = "proposal.proposal"
+PROJECT_LABEL = "structure.project"
 
 DEFAULT_INVITATION_EVENT_TYPE = "invitation_created"
 
@@ -91,7 +93,7 @@ def get_invitation_event_type(invitation: models.Invitation) -> str:
 
 
 def get_scope_specific_context(scope) -> dict[str, Any]:
-    """Return extra template variables for the call-for-proposals scopes."""
+    """Return extra template variables for the invitation scope."""
     label = scope._meta.label_lower
     if label == CALL_LABEL:
         return {"organizer_name": scope.manager.customer.name}
@@ -100,6 +102,14 @@ def get_scope_specific_context(scope) -> dict[str, Any]:
             "call_name": scope.round.call.name,
             "round_cutoff_time": scope.round.cutoff_time,
         }
+    # A start date that has arrived needs no warning: the project is open,
+    # and "accept before then" would describe a day that is already here.
+    if (
+        label == PROJECT_LABEL
+        and scope.start_date
+        and scope.start_date > timezone.localdate()
+    ):
+        return {"project_start_date": scope.start_date}
     return {}
 
 
@@ -492,6 +502,19 @@ def _build_permission_request_role_index(user, permission_requests):
             for candidate_scope in scopes:
                 pairs.append((permission, candidate_scope))
     return build_role_index(user, pairs)
+
+
+def project_invitation_is_held_for_start(project) -> bool:
+    """Whether a project invitation must wait until the project starts.
+
+    A start date in the future holds the invitation: it is not sent and
+    cannot be accepted. An organisation can allow invitations to be sent
+    and accepted immediately. Resource orders still wait for the start date.
+    """
+    start = project.start_date
+    if not start or start <= timezone.localdate():
+        return False
+    return not project.customer.allow_project_invitations_before_start
 
 
 def get_invitation_duplicates(scope, invitations):

@@ -229,6 +229,7 @@ class CustomerAdmin(
         "blocked",
         "archived",
         "grace_period_days",
+        "allow_project_invitations_before_start",
     )
     list_display = (
         "name",
@@ -252,6 +253,7 @@ class CustomerAdmin(
 
         if not request.user.is_staff:
             readonly_fields.append("grace_period_days")
+            readonly_fields.append("allow_project_invitations_before_start")
 
         return readonly_fields
 

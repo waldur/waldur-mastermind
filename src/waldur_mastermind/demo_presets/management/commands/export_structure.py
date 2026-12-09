@@ -685,6 +685,7 @@ class Command(BaseCommand):
                     "invoice_emails": customer.invoice_emails,
                     "display_billing_info_in_projects": customer.display_billing_info_in_projects,
                     "grace_period_days": customer.grace_period_days,
+                    "allow_project_invitations_before_start": customer.allow_project_invitations_before_start,
                     "bank_name": customer.bank_name,
                     "bank_account": customer.bank_account,
                     "latitude": str(customer.latitude) if customer.latitude else None,

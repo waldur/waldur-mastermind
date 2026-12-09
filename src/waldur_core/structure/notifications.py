@@ -211,6 +211,14 @@ class InvitationCreatedContext(BaseInvitationContext):
     invitation: Any = Field(
         description="The GroupInvitation instance. Used to access `invitation.get_expiration_time`."
     )
+    project_start_date: Any = Field(
+        default=None,
+        description=(
+            "Start date of the project, when the invitation is for a project "
+            "that has not started yet. Empty once that date has arrived, and "
+            "for other scopes."
+        ),
+    )
 
 
 class CallInvitationCreatedContext(InvitationCreatedContext):
@@ -247,6 +255,14 @@ class InvitationApprovedContext(BaseInvitationContext):
     )
     link: str = Field(
         description="The unique URL for the new user to access their account."
+    )
+    project_start_date: Any = Field(
+        default=None,
+        description=(
+            "Start date of the project, when the invitation is for a project "
+            "that has not started yet. Empty once that date has arrived, and "
+            "for other scopes."
+        ),
     )
 
 

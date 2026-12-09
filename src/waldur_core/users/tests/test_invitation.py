@@ -12,9 +12,11 @@ from django.contrib.contenttypes.models import ContentType
 from django.core import mail
 from django.core.cache import cache
 from django.db import connection
+from django.template.loader import render_to_string
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from django.utils.formats import date_format
 from freezegun import freeze_time
 from rest_framework import status, test
 
@@ -42,7 +44,11 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.users import models, tasks
 from waldur_core.users.enums import InvitationState
 from waldur_core.users.tests import factories
-from waldur_core.users.utils import get_invitation_link, get_invitation_token
+from waldur_core.users.utils import (
+    get_invitation_context,
+    get_invitation_link,
+    get_invitation_token,
+)
 from waldur_core.users.views import InvitationViewSet
 from waldur_mastermind.proposal.tests.factories import CallFactory, ProposalFactory
 
@@ -1049,6 +1055,26 @@ class InvitationCreateTest(BaseInvitationTest):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(response.data["state"], InvitationState.PENDING_PROJECT)
 
+    def test_organisation_can_send_invitation_before_project_start(self):
+        self.client.force_authenticate(user=self.staff)
+        project = self.project_invitation.scope
+        project.customer.allow_project_invitations_before_start = True
+        project.customer.save(update_fields=["allow_project_invitations_before_start"])
+        project.start_date = datetime.date.today() + datetime.timedelta(weeks=1)
+        project.save(update_fields=["start_date"])
+        payload = self._get_valid_project_invitation_payload(
+            self.project_invitation,
+            role=ProjectRole.ADMIN,
+        )
+        with mock.patch("waldur_core.users.tasks.process_invitation.delay") as send:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(
+                    factories.InvitationBaseFactory.get_list_url(), data=payload
+                )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["state"], InvitationState.PENDING)
+        send.assert_called_once()
+
     def test_proposal_creator_can_create_invitation(self):
         ProposalRole.MANAGER.add_permission(PermissionEnum.MANAGE_PROPOSAL)
         proposal = ProposalFactory()
@@ -1795,6 +1821,151 @@ class InvitationSendTest(BaseInvitationTest):
         self.assertEqual(invitation.created, timezone.now())
         send_invitation.assert_not_called()
 
+    @freeze_time("2018-05-15")
+    def test_resend_before_start_sends_when_organisation_allows_it(self):
+        self.project.customer.allow_project_invitations_before_start = True
+        self.project.customer.save(
+            update_fields=["allow_project_invitations_before_start"]
+        )
+        self.project.start_date = datetime.date(2018, 6, 1)
+        self.project.save(update_fields=["start_date"])
+        invitation = factories.ProjectInvitationFactory(
+            scope=self.project,
+            state=InvitationState.EXPIRED,
+            created=timezone.now() - timedelta(days=10),
+        )
+
+        self.client.force_authenticate(user=self.staff)
+        with mock.patch(
+            "waldur_core.users.tasks.send_invitation_created.delay"
+        ) as send_invitation:
+            response = self.client.post(
+                factories.ProjectInvitationFactory.get_url(invitation, action="send")
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.state, InvitationState.PENDING)
+        sender = self.staff.full_name or self.staff.username
+        send_invitation.assert_called_once_with(invitation.uuid.hex, sender)
+
+    def test_resend_releases_a_held_invitation_when_organisation_allows_it(self):
+        self.project.customer.allow_project_invitations_before_start = True
+        self.project.customer.save(
+            update_fields=["allow_project_invitations_before_start"]
+        )
+        self.project.start_date = timezone.now().date() + timedelta(days=14)
+        self.project.save(update_fields=["start_date"])
+        creator = structure_factories.UserFactory(
+            first_name="Ada", last_name="Lovelace"
+        )
+        invitation = factories.ProjectInvitationFactory(
+            scope=self.project,
+            state=InvitationState.PENDING_PROJECT,
+            created_by=creator,
+        )
+        self.client.force_authenticate(user=self.staff)
+        with mock.patch("waldur_core.users.tasks.process_invitation") as process:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(
+                    factories.ProjectInvitationFactory.get_url(
+                        invitation, action="send"
+                    )
+                )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.state, InvitationState.PENDING)
+        process.delay.assert_called_once_with(invitation.uuid.hex, creator.full_name)
+
+    def test_resend_releases_a_held_invitation_once_the_start_date_has_arrived(self):
+        self.project.start_date = timezone.now().date()
+        self.project.save(update_fields=["start_date"])
+        creator = structure_factories.UserFactory(
+            first_name="Ada", last_name="Lovelace"
+        )
+        invitation = factories.ProjectInvitationFactory(
+            scope=self.project,
+            state=InvitationState.PENDING_PROJECT,
+            created_by=creator,
+        )
+        self.client.force_authenticate(user=self.staff)
+        with mock.patch("waldur_core.users.tasks.process_invitation") as process:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(
+                    factories.ProjectInvitationFactory.get_url(
+                        invitation, action="send"
+                    )
+                )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.state, InvitationState.PENDING)
+        process.delay.assert_called_once_with(invitation.uuid.hex, creator.full_name)
+
+    def test_resend_of_a_held_invitation_is_refused_while_the_project_waits(self):
+        self.project.start_date = timezone.now().date() + timedelta(days=14)
+        self.project.save(update_fields=["start_date"])
+        invitation = factories.ProjectInvitationFactory(
+            scope=self.project,
+            state=InvitationState.PENDING_PROJECT,
+        )
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.post(
+            factories.ProjectInvitationFactory.get_url(invitation, action="send")
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(
+            "held until the project start date",
+            str(response.data),
+        )
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.state, InvitationState.PENDING_PROJECT)
+
+    def test_resend_after_early_acceptance_is_turned_off_keeps_a_sent_invitation(self):
+        self.project.customer.allow_project_invitations_before_start = True
+        self.project.customer.save(
+            update_fields=["allow_project_invitations_before_start"]
+        )
+        self.project.start_date = timezone.now().date() + timedelta(days=30)
+        self.project.save(update_fields=["start_date"])
+        invitation = factories.ProjectInvitationFactory(
+            scope=self.project, state=InvitationState.PENDING
+        )
+        self.project.customer.allow_project_invitations_before_start = False
+        self.project.customer.save()
+
+        self.client.force_authenticate(user=self.staff)
+        with mock.patch(
+            "waldur_core.users.tasks.send_invitation_created.delay"
+        ) as send_invitation:
+            response = self.client.post(
+                factories.ProjectInvitationFactory.get_url(invitation, action="send")
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.state, InvitationState.PENDING)
+        send_invitation.assert_called_once()
+
+    def test_resend_after_the_start_date_moves_later_keeps_a_sent_invitation(self):
+        invitation = factories.ProjectInvitationFactory(
+            scope=self.project, state=InvitationState.PENDING
+        )
+        self.project.start_date = timezone.now().date() + timedelta(days=30)
+        self.project.save(update_fields=["start_date"])
+
+        self.client.force_authenticate(user=self.staff)
+        with mock.patch(
+            "waldur_core.users.tasks.send_invitation_created.delay"
+        ) as send_invitation:
+            response = self.client.post(
+                factories.ProjectInvitationFactory.get_url(invitation, action="send")
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.state, InvitationState.PENDING)
+        send_invitation.assert_called_once()
+
     @override_settings(task_always_eager=True)
     def test_creating_of_email_log(self):
         structure_factories.NotificationFactory(key="users.invitation_created")
@@ -1829,6 +2000,63 @@ class InvitationAcceptTest(BaseInvitationTest):
         self.project_invitation.refresh_from_db()
         self.assertEqual(self.project_invitation.state, InvitationState.ACCEPTED)
         self.assertTrue(self.project.has_user(self.user, self.project_invitation.role))
+
+    def test_user_can_accept_before_project_start_when_organisation_allows_it(self):
+        self.project.customer.allow_project_invitations_before_start = True
+        self.project.customer.save(
+            update_fields=["allow_project_invitations_before_start"]
+        )
+        self.project.start_date = timezone.now().date() + timedelta(days=14)
+        self.project.save(update_fields=["start_date"])
+        self.client.force_authenticate(user=self.staff)
+        payload = {
+            "email": self.user.email,
+            "scope": structure_factories.ProjectFactory.get_url(self.project),
+            "role": ProjectRole.ADMIN.uuid.hex,
+        }
+        with mock.patch("waldur_core.users.tasks.process_invitation.delay"):
+            with self.captureOnCommitCallbacks(execute=True):
+                created = self.client.post(
+                    factories.InvitationBaseFactory.get_list_url(), data=payload
+                )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        invitation = models.Invitation.objects.get(uuid=created.data["uuid"])
+
+        self.client.force_authenticate(user=self.user)
+        response = self.client.post(
+            factories.InvitationBaseFactory.get_url(invitation, action="accept")
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.state, InvitationState.ACCEPTED)
+        self.assertTrue(self.project.has_user(self.user, ProjectRole.ADMIN))
+
+    def test_user_cannot_accept_before_project_start_by_default(self):
+        self.project.start_date = timezone.now().date() + timedelta(days=14)
+        self.project.save(update_fields=["start_date"])
+        self.client.force_authenticate(user=self.staff)
+        payload = {
+            "email": self.user.email,
+            "scope": structure_factories.ProjectFactory.get_url(self.project),
+            "role": ProjectRole.ADMIN.uuid.hex,
+        }
+        created = self.client.post(
+            factories.InvitationBaseFactory.get_list_url(), data=payload
+        )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(created.data["state"], InvitationState.PENDING_PROJECT)
+        invitation = models.Invitation.objects.get(uuid=created.data["uuid"])
+
+        self.client.force_authenticate(user=self.user)
+        response = self.client.post(
+            factories.InvitationBaseFactory.get_url(invitation, action="accept")
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.state, InvitationState.PENDING_PROJECT)
+        self.assertFalse(self.project.has_user(self.user, ProjectRole.ADMIN))
 
     def test_authenticated_user_can_accept_customer_invitation(self):
         self.client.force_authenticate(user=self.user)
@@ -3874,6 +4102,40 @@ class ProcessInvitationTaskTest(test.APITestCase):
         invitation.refresh_from_db()
         self.assertEqual(invitation.state, InvitationState.PENDING_PROJECT)
 
+    def test_organisation_setting_sends_a_future_invitation(self):
+        allowed = structure_factories.ProjectFactory(
+            start_date=timezone.now().date() + timedelta(days=7)
+        )
+        allowed.customer.allow_project_invitations_before_start = True
+        allowed.customer.save(update_fields=["allow_project_invitations_before_start"])
+        held = structure_factories.ProjectFactory(
+            start_date=timezone.now().date() + timedelta(days=7)
+        )
+        released = factories.ProjectInvitationFactory(
+            scope=allowed,
+            state=InvitationState.PENDING_PROJECT,
+            created_by=self.sender,
+        )
+        waiting = factories.ProjectInvitationFactory(
+            scope=held,
+            email="still-waiting@example.com",
+            state=InvitationState.PENDING_PROJECT,
+            created_by=self.sender,
+        )
+
+        with mock.patch("waldur_core.users.tasks.process_invitation") as process:
+            with self.captureOnCommitCallbacks(execute=True):
+                tasks.process_pending_project_invitations()
+
+        released.refresh_from_db()
+        waiting.refresh_from_db()
+        self.assertEqual(released.state, InvitationState.PENDING)
+        self.assertEqual(waiting.state, InvitationState.PENDING_PROJECT)
+        process.delay.assert_called_once_with(
+            released.uuid.hex,
+            self.sender.full_name or self.sender.username,
+        )
+
     def test_each_due_invitation_is_sent(self):
         project = structure_factories.ProjectFactory(
             start_date=timezone.now().date() - timedelta(days=1)
@@ -3905,6 +4167,135 @@ class ProcessInvitationTaskTest(test.APITestCase):
             any_order=True,
         )
         self.assertEqual(process.delay.call_count, 2)
+
+    def test_two_releases_of_the_same_invitation_send_once(self):
+        project = structure_factories.ProjectFactory(
+            start_date=timezone.now().date() - timedelta(days=1)
+        )
+        invitation = factories.ProjectInvitationFactory(
+            scope=project,
+            state=InvitationState.PENDING_PROJECT,
+            created_by=self.sender,
+        )
+        first = models.Invitation.objects.get(pk=invitation.pk)
+        second = models.Invitation.objects.get(pk=invitation.pk)
+
+        with mock.patch("waldur_core.users.tasks.process_invitation") as process:
+            with self.captureOnCommitCallbacks(execute=True):
+                tasks.queue_pending_project_invitations([first])
+                tasks.queue_pending_project_invitations([second])
+
+        self.assertEqual(process.delay.call_count, 1)
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.state, InvitationState.PENDING)
+
+    def test_enabling_early_acceptance_sends_held_invitations_immediately(self):
+        allowed_project = structure_factories.ProjectFactory(
+            start_date=timezone.now().date() + timedelta(days=7)
+        )
+        other_project = structure_factories.ProjectFactory(
+            start_date=timezone.now().date() + timedelta(days=7)
+        )
+        released = factories.ProjectInvitationFactory(
+            scope=allowed_project,
+            state=InvitationState.PENDING_PROJECT,
+            created_by=self.sender,
+        )
+        waiting = factories.ProjectInvitationFactory(
+            scope=other_project,
+            email="still-waiting@example.com",
+            state=InvitationState.PENDING_PROJECT,
+            created_by=self.sender,
+        )
+
+        with mock.patch("waldur_core.users.tasks.process_invitation") as process:
+            with self.captureOnCommitCallbacks(execute=True):
+                customer = allowed_project.customer
+                customer.allow_project_invitations_before_start = True
+                customer.save()
+
+        released.refresh_from_db()
+        waiting.refresh_from_db()
+        self.assertEqual(released.state, InvitationState.PENDING)
+        self.assertEqual(waiting.state, InvitationState.PENDING_PROJECT)
+        process.delay.assert_called_once_with(
+            released.uuid.hex,
+            self.sender.full_name or self.sender.username,
+        )
+
+    def test_disabling_early_acceptance_leaves_a_sent_invitation_acceptable(self):
+        project = structure_factories.ProjectFactory(
+            start_date=timezone.now().date() + timedelta(days=7)
+        )
+        project.customer.allow_project_invitations_before_start = True
+        project.customer.save(update_fields=["allow_project_invitations_before_start"])
+        invitation = factories.ProjectInvitationFactory(
+            scope=project,
+            state=InvitationState.PENDING,
+            created_by=self.sender,
+        )
+
+        with mock.patch("waldur_core.users.tasks.process_invitation") as process:
+            with self.captureOnCommitCallbacks(execute=True):
+                project.customer.allow_project_invitations_before_start = False
+                project.customer.save()
+
+        process.delay.assert_not_called()
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.state, InvitationState.PENDING)
+
+    def test_project_invitation_mail_names_a_future_start_date(self):
+        start = timezone.now().date() + timedelta(days=40)
+        project = structure_factories.ProjectFactory(start_date=start)
+        invitation = factories.ProjectInvitationFactory(scope=project)
+        context = get_invitation_context(invitation, "Ada Lovelace")
+        context["link"] = "https://example.test/invite"
+        text = render_to_string("users/invitation_created_message.txt", context)
+        html = render_to_string("users/invitation_created_message.html", context)
+        approved_text = render_to_string(
+            "users/invitation_approved_message.txt", context
+        )
+        approved_html = render_to_string(
+            "users/invitation_approved_message.html", context
+        )
+        formatted = date_format(start, "j F Y")
+        self.assertIn(formatted, text)
+        self.assertIn(formatted, html)
+        self.assertIn(formatted, approved_text)
+        self.assertIn(formatted, approved_html)
+
+    def test_project_invitation_mail_omits_a_start_date_that_has_arrived(self):
+        for start in (
+            timezone.now().date() - timedelta(days=1),
+            timezone.now().date(),
+        ):
+            project = structure_factories.ProjectFactory(start_date=start)
+            invitation = factories.ProjectInvitationFactory(scope=project)
+            context = get_invitation_context(invitation, "Ada Lovelace")
+            context["link"] = "https://example.test/invite"
+            text = render_to_string("users/invitation_created_message.txt", context)
+            html = render_to_string("users/invitation_created_message.html", context)
+            approved_text = render_to_string(
+                "users/invitation_approved_message.txt", context
+            )
+            approved_html = render_to_string(
+                "users/invitation_approved_message.html", context
+            )
+            self.assertNotIn("starts on", text)
+            self.assertNotIn("starts on", html)
+            self.assertNotIn("starts on", approved_text)
+            self.assertNotIn("starts on", approved_html)
+
+    def test_customer_invitation_mail_has_no_project_start_line(self):
+        invitation = factories.CustomerInvitationFactory()
+        context = get_invitation_context(invitation, "Ada Lovelace")
+        context["link"] = "https://example.test/invite"
+        text = render_to_string("users/invitation_created_message.txt", context)
+        approved_text = render_to_string(
+            "users/invitation_approved_message.txt", context
+        )
+        self.assertNotIn("starts on", text)
+        self.assertNotIn("starts on", approved_text)
 
 
 class InvitationWebhookScopeTest(test.APITestCase):

@@ -2071,10 +2071,11 @@ class UserViewSet(core_views.HistoryViewSetMixin, core_views.ActionsViewSet):
         # authorities. Counting by a single customer permission badged requests
         # the user cannot act on and missed ones they can.
         pending_permission_requests = len(get_manageable_permission_requests(request))
-        # Only PENDING invitations can be accepted: PENDING_PROJECT means the
-        # invitation has not been sent yet (the project start date is still in
-        # the future) and Invitation.accept rejects it with a 404, so counting
-        # it produced a badge the user had no way to clear. Recipient matching
+        # Only PENDING invitations can be accepted. PENDING_PROJECT is an
+        # invitation held for a future project start date, when the organisation
+        # has not allowed acceptance before that date. It has not been sent, and
+        # accept does not list it, so counting it produced a badge the user had
+        # no way to clear. Recipient matching
         # mirrors the "addressed to me" branch of InvitationFilterBackend —
         # note that filter_pending_invitations is an accept-time authorisation
         # gate, not a listing predicate: its Q(civil_number="") arm matches

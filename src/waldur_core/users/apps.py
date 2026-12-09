@@ -18,7 +18,7 @@ class UserConfig(AppConfig):
             lambda value: scim_matching.validate_waldur_attribute(value)
         )
 
-        from waldur_core.structure.models import Project
+        from waldur_core.structure.models import Customer, Project
         from waldur_core.users import handlers
         from waldur_core.users.models import PermissionRequest
         from waldur_core.users.scim import handlers as scim_handlers
@@ -27,6 +27,11 @@ class UserConfig(AppConfig):
             handlers.cancel_invitations_on_project_deletion,
             sender=Project,
             dispatch_uid="waldur_core.users.handlers.cancel_invitations_on_project_deletion",
+        )
+        signals.post_save.connect(
+            handlers.release_held_invitations_when_early_acceptance_is_enabled,
+            sender=Customer,
+            dispatch_uid="waldur_core.users.handlers.release_held_invitations_when_early_acceptance_is_enabled",
         )
 
         signals.post_save.connect(
