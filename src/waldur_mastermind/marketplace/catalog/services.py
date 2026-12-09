@@ -13,6 +13,10 @@ Lifecycle
     staff, refuses an offering that has live resources or has left draft.
     ``move_offering`` hands the offering to another organization and
     publishes ``catalog.events.OfferingMoved``.
+Creation
+    ``create_offering`` creates an offering with its components, their
+    limits and its plans, refusing a blocked or archived organization;
+    ``create_plan`` adds a plan with a price row for each component.
 Configuration
     ``update_offering_overview`` writes the fields the provider describes
     the offering with. ``update_offering_integration`` merges plugin and
@@ -57,18 +61,21 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.utils import get_permissions
 from waldur_core.structure import models as structure_models
+from waldur_core.structure import utils as structure_utils
 from waldur_core.structure.executors import ServiceSettingsCreateExecutor
 from waldur_core.structure.serializers import get_options_serializer_class
-from waldur_mastermind.marketplace import dependents, plugins
+from waldur_mastermind.marketplace import billing_mode, dependents, plugins
 from waldur_mastermind.marketplace.catalog import (
     agent_configuration as agent_configuration_policy,
 )
 from waldur_mastermind.marketplace.catalog import events as catalog_events
+from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import offering_resources, releases
 from waldur_mastermind.marketplace.catalog import (
     provider_accounts as provider_accounts_policy,
 )
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.options import (
     derived_limits,
     k8s_egress,
@@ -131,6 +138,104 @@ def _lock_offering(offering: catalog_models.Offering) -> catalog_models.Offering
     return catalog_models.Offering.objects.select_for_update(of=("self",)).get(
         pk=offering.pk
     )
+
+
+def create_offering(
+    *, data: dict[str, Any], actor: OfferingActor
+) -> catalog_models.Offering:
+    """Create an offering from ``data``, as ``OfferingCreateSerializer``
+    validated it, with its components, their limits and its plans.
+
+    ``components`` in ``data`` that the offering type provides are its
+    plugin components, the rest custom ones; ``limits`` set the bounds of the
+    plugin components. An agent configuration is recorded as set by
+    ``actor``. All of it is created, or none.
+    """
+    data = dict(data)
+    structure_utils.check_customer_blocked_or_archived(data["customer"])
+    plans = data.pop("plans", [])
+    limits = data.pop("limits", {})
+    if not limits:
+        custom_components = []
+        limits = {}
+        plugin_types = {
+            component.type for component in plugins.manager.get_components(data["type"])
+        }
+        for component in data.pop("components", []):
+            if component["type"] in plugin_types:
+                limits[component["type"]] = component
+            else:
+                custom_components.append(component)
+    else:
+        custom_components = data.pop("components", [])
+
+    agent_configuration = data.pop("agent_configuration", None)
+    plugin_options = data.get("plugin_options")
+    if plugin_options and "grace_period_days" in plugin_options:
+        # The new key replaces the legacy flag; null means inherit.
+        plugin_options.pop("disable_grace_period", None)
+        if plugin_options["grace_period_days"] is None:
+            plugin_options.pop("grace_period_days")
+    with transaction.atomic():
+        offering = catalog_models.Offering.objects.create(**data)
+        if agent_configuration is not None:
+            offering.agent_configuration = agent_configuration
+            offering.save(update_fields=["agent_configuration"])
+            if agent_configuration:
+                agent_configuration_policy.get().record_change(offering, actor.user)
+        catalog_utils.create_offering_components(offering, custom_components)
+        if limits:
+            _set_plugin_component_limits(offering, limits)
+        for plan_data in plans:
+            create_plan(offering, plan_data)
+    return offering
+
+
+def _set_plugin_component_limits(offering, limits) -> None:
+    for key, values in limits.items():
+        min_value = values.get("min_value") or values.get("min")
+        max_value = values.get("max_value") or values.get("max")
+        max_available_limit = values.get("max_available_limit")
+
+        limit_decimal_places = values.get("limit_decimal_places", 0)
+        # A component whose type matches a plugin fixed component is routed
+        # here rather than through create_offering_component, so without
+        # this the precision a provider asked for was dropped in silence.
+        catalog_limits.validate_component_precision_is_supported(
+            offering.type, limit_decimal_places
+        )
+
+        catalog_models.OfferingComponent.objects.filter(
+            offering=offering, type=key
+        ).update(
+            min_value=min_value,
+            max_value=max_value,
+            max_available_limit=max_available_limit,
+            limit_decimal_places=limit_decimal_places,
+            article_code=values.get("article_code", ""),
+        )
+
+
+def validate_plan_billing_mode(offering, mode, plan=None) -> None:
+    """A plan mode other than inherit needs builtin components to act on,
+    and it is frozen while resources use the plan."""
+    error = billing_mode.check_plan_billing_mode(offering, mode, plan)
+    if error:
+        raise rf_exceptions.ValidationError({"billing_mode": _(error)})
+
+
+def create_plan(
+    offering: catalog_models.Offering, plan_data: dict[str, Any]
+) -> catalog_models.Plan:
+    """Add a plan to ``offering``, with a price row for each component."""
+    validate_plan_billing_mode(offering, plan_data.get("billing_mode"))
+    components = {component.type: component for component in offering.components.all()}
+
+    plan = catalog_models.Plan.objects.create(offering=offering, **plan_data)
+
+    for component in components.values():
+        catalog_models.PlanComponent.objects.create(plan=plan, component=component)
+    return plan
 
 
 def change_offering_state(

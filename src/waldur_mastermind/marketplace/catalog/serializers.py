@@ -144,6 +144,10 @@ from waldur_mastermind.marketplace.catalog.options import (
     option_order,
     resource_references,
 )
+from waldur_mastermind.marketplace.catalog.services import (
+    create_plan,
+    validate_plan_billing_mode,
+)
 from waldur_mastermind.marketplace.catalog.utils import (
     MAX_EXPIRATION_REMINDER_DAYS,
     MAX_EXPIRATION_REMINDERS,
@@ -6065,26 +6069,18 @@ class OfferingComponentLimitSerializer(serializers.Serializer):
     )
 
 
-def validate_plan_billing_mode(offering, mode, plan=None):
-    """A plan mode other than inherit needs builtin components to act on,
-    and it is frozen while resources use the plan."""
-    error = billing_mode.check_plan_billing_mode(offering, mode, plan)
-    if error:
-        raise serializers.ValidationError({"billing_mode": _(error)})
+# For a serializer whose changes a catalog.services command writes. It
+# validates the request; saving through it would skip the command's lock,
+# guards and events, so save() refuses. A comment, not a docstring: the
+# OpenAPI schema would take a docstring as the serializers' description.
+class ValidateOnlySerializerMixin:
+    #: The command that writes what this serializer validates.
+    written_by: str = ""
 
-
-def create_plan(offering, plan_data):
-    validate_plan_billing_mode(offering, plan_data.get("billing_mode"))
-    components = {component.type: component for component in offering.components.all()}
-
-    plan = catalog_models.Plan.objects.create(offering=offering, **plan_data)
-
-    for name, component in components.items():
-        catalog_models.PlanComponent.objects.create(
-            plan=plan,
-            component=component,
+    def save(self, **kwargs):
+        raise NotImplementedError(
+            f"{type(self).__name__} only validates; {self.written_by} writes."
         )
-    return plan
 
 
 # Who OfferingCreateSerializer.validate lets create an offering. Change the two
@@ -6095,7 +6091,11 @@ OFFERING_CREATE_ACCESS = access.custom(
 )
 
 
-class OfferingCreateSerializer(ProviderOfferingDetailsSerializer):
+class OfferingCreateSerializer(
+    ValidateOnlySerializerMixin, ProviderOfferingDetailsSerializer
+):
+    written_by = "catalog.services.create_offering"
+
     class Meta(ProviderOfferingDetailsSerializer.Meta):
         model = catalog_models.Offering
         fields = ProviderOfferingDetailsSerializer.Meta.fields + ("limits",)
@@ -6320,83 +6320,12 @@ class OfferingCreateSerializer(ProviderOfferingDetailsSerializer):
                     {"components": _("Extra components are not allowed.")}
                 )
 
-    def _create_plans(self, offering, plans):
-        for plan_data in plans:
-            create_plan(offering, plan_data)
-
-    def _update_limits(self, offering, limits):
-        for key, values in limits.items():
-            min_value = values.get("min_value") or values.get("min")
-            max_value = values.get("max_value") or values.get("max")
-            max_available_limit = values.get("max_available_limit")
-
-            limit_decimal_places = values.get("limit_decimal_places", 0)
-            # A component whose type matches a plugin fixed component is routed
-            # here rather than through create_offering_component, so without
-            # this the precision a provider asked for was dropped in silence.
-            catalog_limits.validate_component_precision_is_supported(
-                offering.type, limit_decimal_places
-            )
-
-            catalog_models.OfferingComponent.objects.filter(
-                offering=offering, type=key
-            ).update(
-                min_value=min_value,
-                max_value=max_value,
-                max_available_limit=max_available_limit,
-                limit_decimal_places=limit_decimal_places,
-                article_code=values.get("article_code", ""),
-            )
-
     def validate_plans(self, plans):
         if len(plans) < 1:
             raise serializers.ValidationError(
                 {"plans": _("At least one plan should be specified.")}
             )
         return plans
-
-    @transaction.atomic
-    def create(self, validated_data):
-        plans = validated_data.pop("plans", [])
-
-        limits = validated_data.pop("limits", {})
-
-        if not limits:
-            custom_components = []
-            limits = {}
-
-            for component in validated_data.pop("components", []):
-                if component["type"] in [
-                    c.type
-                    for c in plugins.manager.get_components(validated_data["type"])
-                ]:
-                    limits[component["type"]] = component
-                else:
-                    custom_components.append(component)
-        else:
-            custom_components = validated_data.pop("components", [])
-
-        agent_configuration = validated_data.pop("agent_configuration", None)
-        plugin_options = validated_data.get("plugin_options")
-        if plugin_options and "grace_period_days" in plugin_options:
-            # The new key replaces the legacy flag; null means inherit.
-            plugin_options.pop("disable_grace_period", None)
-            if plugin_options["grace_period_days"] is None:
-                plugin_options.pop("grace_period_days")
-        offering = super().create(validated_data)
-        if agent_configuration is not None:
-            offering.agent_configuration = agent_configuration
-            offering.save(update_fields=["agent_configuration"])
-            if agent_configuration:
-                agent_configuration_policy.get().record_change(
-                    offering, self.context["request"].user
-                )
-        catalog_utils.create_offering_components(offering, custom_components)
-        if limits:
-            self._update_limits(offering, limits)
-        self._create_plans(offering, plans)
-
-        return offering
 
 
 class OfferingPauseSerializer(serializers.ModelSerializer):
@@ -6477,20 +6406,6 @@ class OfferingDescriptionUpdateSerializer(
                 "view_name": "marketplace-category-detail",
             },
         }
-
-
-# For a serializer whose changes a catalog.services command writes. It
-# validates the request; saving through it would skip the command's lock,
-# guards and events, so save() refuses. A comment, not a docstring: the
-# OpenAPI schema would take a docstring as the serializers' description.
-class ValidateOnlySerializerMixin:
-    #: The command that writes what this serializer validates.
-    written_by: str = ""
-
-    def save(self, **kwargs):
-        raise NotImplementedError(
-            f"{type(self).__name__} only validates; {self.written_by} writes."
-        )
 
 
 class OfferingOverviewUpdateSerializer(
