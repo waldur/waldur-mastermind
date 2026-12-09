@@ -1879,6 +1879,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             "export_call",
             "workflow_dry_run",
             "notification_preview_draft",
+            "notification_preview_send",
             # Dry runs too: only their results are kept, on the latest version.
             "run_workflow_scenarios",
         }
@@ -2840,10 +2841,15 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
     @decorators.action(detail=True, methods=["get"])
     def notification_mail_types(self, request, uuid=None):
         call = self._workflow_reader_call()
-        overrides = {
-            (o.mail_type, o.variant): o
-            for o in call.notification_overrides.select_related("updated_by")
-        }
+        overrides = {}
+        step_overrides = {}
+        for o in call.notification_overrides.select_related(
+            "updated_by", "workflow_step"
+        ).order_by("workflow_step__order", "id"):
+            if o.workflow_step_id:
+                step_overrides.setdefault((o.mail_type, o.variant), []).append(o)
+            else:
+                overrides[(o.mail_type, o.variant)] = o
         rows = []
         for definition in notification_overrides.MAIL_TYPES:
             variant = notification_overrides.portal_template_variant(definition)
@@ -2864,6 +2870,9 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                     ),
                     "override": overrides.get(
                         (definition.mail_type, definition.variant)
+                    ),
+                    "step_overrides": step_overrides.get(
+                        (definition.mail_type, definition.variant), []
                     ),
                 }
             )
@@ -2890,7 +2899,9 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         description=(
             "Word a mail of the call itself: subject, text body and HTML "
             "body, replacing the portal's wording for that mail on this "
-            "call. Replaces the call's earlier wording of the same mail. "
+            "call. With `step`, the step mail is worded for that step only, "
+            "in place of the call's wording. Replaces the earlier wording of "
+            "the same mail (and step). "
             "Validated by rendering it in the sandbox against an example "
             "context; errors are given by field."
         ),
@@ -2901,14 +2912,18 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             call = self._workflow_reader_call()
             return response.Response(
                 serializers.CallNotificationOverrideSerializer(
-                    call.notification_overrides.select_related("updated_by"),
+                    call.notification_overrides.select_related(
+                        "updated_by", "workflow_step"
+                    ),
                     many=True,
                 ).data
             )
         call = self.get_object()
         if call.state == CallStates.ARCHIVED:
             raise IncorrectStateException()
-        serializer = serializers.CallNotificationOverrideSerializer(data=request.data)
+        serializer = serializers.CallNotificationOverrideSerializer(
+            data=request.data, context={"call": call}
+        )
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         with transaction.atomic():
@@ -2918,6 +2933,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                     call=call,
                     mail_type=data["mail_type"],
                     variant=data["variant"],
+                    workflow_step=data.get("workflow_step"),
                     defaults={
                         "subject": data["subject"],
                         "body_text": data["body_text"],
@@ -2966,27 +2982,35 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         serializers.CallNotificationOverrideSerializer
     )
 
-    def _notification_preview_response(self, call, params, draft=None):
+    def _render_notification_preview(self, call, params, draft=None):
+        """``(preview, None)``, or ``(None, the error response)``."""
         try:
-            result = notification_preview.preview(call, params, draft=draft)
+            return notification_preview.preview(call, params, draft=draft), None
         except notification_preview.PreviewError as error:
-            return response.Response(error.errors, status=status.HTTP_400_BAD_REQUEST)
+            return None, response.Response(
+                error.errors, status=status.HTTP_400_BAD_REQUEST
+            )
         except dry_run.DryRunBusy:
-            return response.Response(
+            return None, response.Response(
                 {"detail": "A dry run of this call is in progress; try again."},
                 status=status.HTTP_429_TOO_MANY_REQUESTS,
             )
         except dry_run.DryRunTimeout:
-            return response.Response(
+            return None, response.Response(
                 {"detail": "The preview took too long."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         except Exception:
             logger.exception("Preview of a mail of call %s failed", call.uuid)
-            return response.Response(
+            return None, response.Response(
                 {"detail": "The preview failed. Nothing was sent or saved."},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+
+    def _notification_preview_response(self, call, params, draft=None):
+        result, error = self._render_notification_preview(call, params, draft)
+        if error is not None:
+            return error
         return response.Response(serializers.NotificationPreviewSerializer(result).data)
 
     @extend_schema(
@@ -3041,6 +3065,65 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
 
     notification_preview_draft_serializer_class = (
         serializers.NotificationPreviewDraftSerializer
+    )
+
+    @extend_schema(
+        summary="Mail a preview of a mail of the call to oneself",
+        description=(
+            "Render the mail as notification_preview does -- or, given a "
+            "subject and a text body, a draft of the call's wording as "
+            "notification_preview_draft does -- and mail it to the "
+            "requesting user's own address only, its subject starting with "
+            "'[Preview] '. The mail is about the synthetic proposal and names "
+            "no real person. For those who may update the call. `sent` is "
+            "false, with the reason in `detail`, when the mail relay refuses "
+            "it."
+        ),
+        request=serializers.NotificationPreviewSendSerializer,
+        responses={200: serializers.NotificationPreviewSendResultSerializer},
+    )
+    @decorators.action(
+        detail=True, methods=["post"], throttle_classes=[WorkflowDryRunThrottle]
+    )
+    def notification_preview_send(self, request, uuid=None):
+        call = self.get_object()
+        params = serializers.NotificationPreviewSendSerializer(data=request.data)
+        params.is_valid(raise_exception=True)
+        data = params.validated_data
+        if not request.user.email:
+            raise exceptions.ValidationError(
+                {"detail": "Your account has no email address to send the preview to."}
+            )
+        draft = None
+        if "subject" in data or "body_text" in data:
+            draft = {
+                "subject": data.get("subject", ""),
+                "body_text": data.get("body_text", ""),
+                "body_html": data.get("body_html", ""),
+            }
+        result, error = self._render_notification_preview(call, data, draft=draft)
+        if error is not None:
+            return error
+        try:
+            notification_preview.send_to_requester(request.user, result)
+        except Exception as error:  # noqa: BLE001 -- told to the sender
+            logger.warning(
+                "Preview of a mail of call %s to %s failed: %s",
+                call.uuid,
+                request.user.uuid,
+                error,
+            )
+            sent, detail = False, f"The mail relay refused it: {type(error).__name__}."
+        else:
+            sent, detail = True, "The preview was sent to your address."
+        return response.Response(
+            serializers.NotificationPreviewSendResultSerializer(
+                {"sent": sent, "email": request.user.email, "detail": detail}
+            ).data
+        )
+
+    notification_preview_send_serializer_class = (
+        serializers.NotificationPreviewSendSerializer
     )
 
     @extend_schema(

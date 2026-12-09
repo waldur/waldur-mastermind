@@ -43,8 +43,15 @@ from django.template import (
     defaultfilters,
     defaulttags,
 )
-from django.template.defaulttags import ForNode
+from django.template.base import FilterExpression, Variable
+from django.template.defaulttags import (
+    FilterNode,
+    ForNode,
+    TemplateLiteral,
+    WithNode,
+)
 from django.template.loader import get_template
+from django.template.smartif import TokenBase
 from django.utils import timezone
 
 from waldur_core.configuration import config
@@ -211,6 +218,13 @@ _STEP_EVENT_COMMON = (
         "step_started",
     ),
     _STEP,
+    (
+        "step_key",
+        "The workflow step's key: unlike its name, it stays the same when "
+        "the step is renamed. Empty when changes answering several steps are "
+        "submitted at once.",
+        "example_step",
+    ),
     _PROPOSAL,
     _PROPOSAL_URL,
     (
@@ -232,6 +246,8 @@ _STEP_EVENT_COMMON = (
     ),
     ("due_at", "When requested changes are due.", _now),
 )
+
+STEP_EVENT_MAIL = "workflow_step_event"
 
 STEP_EVENT_APPLICANT = MailType(
     "workflow_step_event",
@@ -262,9 +278,18 @@ STEP_EVENT_CALL_TEAM = MailType(
         ),
         (
             "counts",
-            "How far the step's contributions are: counts.submitted and "
+            "How far the step's contributions are: counts.invited, "
+            "counts.accepted, counts.declined, counts.submitted and "
             "counts.expected.",
-            {"submitted": 1, "expected": 2},
+            {
+                "invited": 3,
+                "accepted": 2,
+                "declined": 1,
+                "submitted": 1,
+                "expected": 2,
+                "reports_submitted": 1,
+                "reports_expected": 2,
+            },
         ),
         (
             "submitted_requests",
@@ -635,6 +660,176 @@ def compile_source(source, field):
     return template
 
 
+# Names a template may use besides the variables: Django's literals, and
+# the loop's own counter.
+_BUILTIN_NAMES = frozenset({"True", "False", "None", "forloop"})
+
+
+def _expressions(value):
+    """The filter expressions held by a node attribute or an ``if``
+    condition: in a list, a mapping, or an operator's operands."""
+    if isinstance(value, FilterExpression):
+        yield value
+    elif isinstance(value, TemplateLiteral):
+        yield value.value
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _expressions(item)
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _expressions(item)
+    elif isinstance(value, TokenBase):
+        yield from _expressions(getattr(value, "first", None))
+        yield from _expressions(getattr(value, "second", None))
+
+
+def _lookups(expression, skip_subject=False):
+    """The variable lookups of a filter expression -- its subject and the
+    arguments of its filters -- each as its dotted parts."""
+    subjects = [] if skip_subject else [expression.var]
+    for _func, args in expression.filters:
+        subjects.extend(arg for is_lookup, arg in args if is_lookup)
+    for subject in subjects:
+        if isinstance(subject, Variable) and subject.lookups:
+            yield subject.lookups
+
+
+# What a template may call on a mapping variable besides its keys.
+_MAPPING_METHODS = frozenset({"items", "keys", "values"})
+
+# A name the template binds itself, with no example to check it against.
+_UNCHECKED = object()
+
+
+def _loop_item(node, scope):
+    """The example of one item of the sequence ``{% for %}`` walks: a
+    mapping, when the sequence is a plain list variable of mappings and the
+    loop binds one name; else unchecked."""
+    sequence = node.sequence
+    lookups = getattr(sequence.var, "lookups", None)
+    if len(node.loopvars) != 1 or sequence.filters or not lookups:
+        return _UNCHECKED
+    example = scope.get(lookups[0], _UNCHECKED) if len(lookups) == 1 else None
+    if isinstance(example, list) and example and isinstance(example[0], dict):
+        return example[0]
+    return _UNCHECKED
+
+
+def _walk(nodelist, used, scope):
+    """Collect into ``used``, as ``(lookups, scope)``, the lookups of every
+    tag and variable of ``nodelist``, branches never taken included, each
+    with the names it can see: the variables, and what the template binds
+    itself -- loop and ``with`` names within their block, ``as`` names
+    after their tag."""
+    for node in nodelist:
+        for attr, value in vars(node).items():
+            if attr in ("nodelist", "token", "origin") or attr.startswith("nodelist"):
+                continue
+            if attr == "conditions_nodelists":
+                for condition, _child in value:
+                    for expression in _expressions(condition):
+                        used.extend((parts, scope) for parts in _lookups(expression))
+                continue
+            for expression in _expressions(value):
+                # ``{% filter %}`` filters its own output, held as ``var``.
+                used.extend(
+                    (parts, scope)
+                    for parts in _lookups(
+                        expression, skip_subject=isinstance(node, FilterNode)
+                    )
+                )
+        inner = scope
+        if isinstance(node, ForNode):
+            item = _loop_item(node, scope)
+            inner = {**scope, **{name: item for name in node.loopvars}}
+        elif isinstance(node, WithNode):
+            inner = {**scope, **{name: _UNCHECKED for name in node.extra_context}}
+        for attr in getattr(node, "child_nodelists", ()):
+            child = getattr(node, attr, None)
+            if child:
+                # An empty loop binds nothing.
+                bound = scope if attr == "nodelist_empty" else inner
+                _walk(child, used, bound)
+        for _condition, child in getattr(node, "conditions_nodelists", ()):
+            _walk(child, used, scope)
+        for name in ("asvar", "variable_name"):
+            if getattr(node, name, None):
+                # A new scope: lookups recorded before the tag keep theirs.
+                scope = {**scope, getattr(node, name): _UNCHECKED}
+
+
+def known_variables(mail_type_def):
+    """The variables a wording of ``mail_type_def`` may name, by name, with
+    their example: its own, and those of the other audiences of the same
+    mail, which reach it empty (the applicant's step mail names no
+    outcome), so that the portal's one template for all of them is a valid
+    start."""
+    known = {}
+    for definition in MAIL_TYPES:
+        if definition.mail_type != mail_type_def.mail_type:
+            continue
+        for name, _description, example in definition.variables:
+            known.setdefault(name, example)
+    for name, _description, example in mail_type_def.variables:
+        known[name] = example
+    return known
+
+
+def unknown_variables(template, mail_type_def):
+    """Names ``template`` uses that are no variable of its mail type, in
+    the order they appear: also in branches an example never takes, names
+    bound by a loop or ``with`` used outside it, and keys a mapping
+    variable or a loop's item does not have (``counts.submited``)."""
+    known = {
+        name: _example(example)
+        for name, example in known_variables(mail_type_def).items()
+    }
+    used = []
+    _walk(template.nodelist, used, known)
+    unknown = []
+    for parts, scope in used:
+        name = parts[0]
+        if name in _BUILTIN_NAMES:
+            continue
+        if name not in scope:
+            label = name
+        else:
+            example = scope[name]
+            if not (isinstance(example, dict) and example and len(parts) > 1):
+                continue
+            key = parts[1]
+            if key in example or key in _MAPPING_METHODS or key.isdigit():
+                continue
+            label = f"{name}.{key}"
+        if label not in unknown:
+            unknown.append(label)
+    return unknown
+
+
+WORDING_FIELDS = ("subject", "body_text", "body_html")
+
+
+def check_variables(mail_type_def, subject, body_text, body_html, fields=None):
+    """Raise ``OverrideError`` naming, by field, what a wording uses that
+    is no variable of its mail type: such a name would be sent empty. Only
+    ``fields``, when given."""
+    errors = {}
+    for field, source in zip(WORDING_FIELDS, (subject, body_text, body_html)):
+        if fields is not None and field not in fields:
+            continue
+        if not (source or "").strip():
+            continue
+        names = unknown_variables(compile_source(source, field), mail_type_def)
+        if names:
+            listed = ", ".join(names)
+            errors[field] = [
+                f"Not a variable of this mail: {listed}. See the variables "
+                "this mail provides."
+            ]
+    if errors:
+        raise OverrideError(errors)
+
+
 def _check_sizes(subject, body_text, body_html):
     errors = {}
     for field, value, limit in (
@@ -689,9 +884,41 @@ def sandbox_render(mail_type_def, subject, body_text, body_html, context):
     return subject_line, text, html
 
 
-def validate(mail_type_def, subject, body_text, body_html):
+def changed_fields(stored, subject, body_text, body_html):
+    """The fields of a wording that differ from the ``stored`` one: all of
+    them, without one."""
+    values = dict(zip(WORDING_FIELDS, (subject, body_text, body_html)))
+    if stored is None:
+        return set(values)
+    return {
+        field
+        for field, value in values.items()
+        if (value or "") != (getattr(stored, field) or "")
+    }
+
+
+def stored_override(call, mail_type_def, call_step=None):
+    """The wording saved for ``mail_type_def`` on ``call`` -- the step's
+    own with ``call_step``, else the call's -- switched off or not."""
+    if call is None or mail_type_def is None:
+        return None
+    return CallNotificationOverride.objects.filter(
+        call=call,
+        mail_type=mail_type_def.mail_type,
+        variant=mail_type_def.variant,
+        workflow_step=call_step,
+    ).first()
+
+
+def validate(
+    mail_type_def, subject, body_text, body_html, check_names=True, stored=None
+):
     """Raise ``OverrideError`` unless the wording renders against an example
-    context of its mail type."""
+    context of its mail type and, with ``check_names``, names only its
+    variables: in the fields that differ from the ``stored`` wording, when
+    given, so that a wording saved before the check (or imported, which
+    leaves names unchecked to keep what a call sends today) can still be
+    switched off and previewed as it is."""
     errors = {}
     if not (subject or "").strip():
         errors["subject"] = ["This field may not be blank."]
@@ -702,6 +929,14 @@ def validate(mail_type_def, subject, body_text, body_html):
     sandbox_render(
         mail_type_def, subject, body_text, body_html, example_context(mail_type_def)
     )
+    if check_names:
+        check_variables(
+            mail_type_def,
+            subject,
+            body_text,
+            body_html,
+            fields=changed_fields(stored, subject, body_text, body_html),
+        )
 
 
 # =============================================================================
@@ -709,27 +944,51 @@ def validate(mail_type_def, subject, body_text, body_html):
 # =============================================================================
 
 
-def active_override(call_id, mail_type_def):
+def steps_may_word(mail_type_def):
+    """Whether a step may word ``mail_type_def`` for itself: the step mail
+    only, every other mail is about the call or a person, not a step."""
+    return mail_type_def is not None and mail_type_def.mail_type == STEP_EVENT_MAIL
+
+
+def active_override(call_id, mail_type_def, call_step_id=None):
+    """The wording ``mail_type_def`` is sent in on the call: the step's own,
+    when the mail is about a step that words it, else the call's. A wording
+    switched off is passed over."""
     if call_id is None or mail_type_def is None:
         return None
-    return CallNotificationOverride.objects.filter(
+    overrides = CallNotificationOverride.objects.filter(
         call_id=call_id,
         mail_type=mail_type_def.mail_type,
         variant=mail_type_def.variant,
         enabled=True,
-    ).first()
+    )
+    if call_step_id is not None and steps_may_word(mail_type_def):
+        own = overrides.filter(workflow_step_id=call_step_id).first()
+        if own is not None:
+            return own
+    return overrides.filter(workflow_step__isnull=True).first()
 
 
 def call_override_render(mail):
     """``(subject, text, html)`` of ``mail`` in its call's own wording, or
     None when the call has none for it, or it fails to render."""
+    rendered, _override = _render_call_override(mail)
+    return rendered
+
+
+def _render_call_override(mail):
+    """``((subject, text, html), override)`` of ``mail`` in its call's own
+    wording, or ``(None, None)``."""
     call = getattr(mail, "call", None)
     mail_type_def = type_of(mail)
-    override = active_override(getattr(call, "pk", None), mail_type_def)
+    call_step = getattr(mail, "call_step", None)
+    override = active_override(
+        getattr(call, "pk", None), mail_type_def, getattr(call_step, "pk", None)
+    )
     if override is None:
-        return None
+        return None, None
     try:
-        return sandbox_render(
+        rendered = sandbox_render(
             mail_type_def,
             override.subject,
             override.body_text,
@@ -744,10 +1003,12 @@ def call_override_render(mail):
             getattr(call, "uuid", None),
             error.errors,
         )
-        return None
+        return None, None
+    return rendered, override
 
 
 SOURCE_CALL = "call"
+SOURCE_STEP = "step"
 SOURCE_PORTAL = "portal"
 SOURCE_DEFAULT = "default"
 
@@ -772,9 +1033,10 @@ def portal_overridden(mail_type, template_variant=None):
 def render(mail):
     """``(subject, text, html, source)`` of ``mail`` as it is sent:
     ``source`` says whose wording it is."""
-    rendered = call_override_render(mail)
-    if rendered is not None:
-        return (*rendered, SOURCE_CALL)
+    rendered, override = _render_call_override(mail)
+    if rendered is not None and override is not None:
+        source = SOURCE_STEP if override.workflow_step_id else SOURCE_CALL
+        return (*rendered, source)
     subject, text, html = core_utils.render_mail(
         mail.app, mail.event_type, mail.context, mail.template_variant
     )
@@ -825,14 +1087,25 @@ EXPORTED_FIELDS = (
 )
 
 
+def _dump_one(override):
+    entry = {field: getattr(override, field) for field in EXPORTED_FIELDS}
+    # A step's wording names its step by key; the call's names none, so a
+    # call without step wording exports as before.
+    if override.workflow_step_id:
+        entry["step"] = override.workflow_step.key
+    return entry
+
+
 def dump(call):
     return [
-        {field: getattr(override, field) for field in EXPORTED_FIELDS}
-        for override in call.notification_overrides.order_by(
-            "mail_type", "variant", "id"
-        )
+        _dump_one(override)
+        for override in call.notification_overrides.select_related(
+            "workflow_step"
+        ).order_by("mail_type", "variant", "workflow_step__order", "id")
     ]
 
 
 def describe_override(entry):
-    return mail_key(entry.get("mail_type") or "", entry.get("variant") or "")
+    key = mail_key(entry.get("mail_type") or "", entry.get("variant") or "")
+    step = entry.get("step")
+    return f"{key}@{step}" if step else key

@@ -983,6 +983,35 @@ class ChangeRequestInParallelStageTest(ParallelStageBase):
         response = self._submit_changes()
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
 
+    def test_a_mail_about_several_steps_names_no_one_steps_key(self):
+        # A call's wording branching on step_key would otherwise word the
+        # mail about both steps as the first.
+        models.CallNotificationOverride.objects.create(
+            call=self.call,
+            mail_type="workflow_step_event",
+            variant="call_team",
+            subject="Key [{{ step_key }}] {{ step_name }}",
+            body_text="Body",
+        )
+        self._both_ask()
+        mail.outbox = []
+        with run_now(tasks.notify_changes_submitted):
+            response = self._submit_changes()
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        subjects = {
+            message.to[0]: message.subject
+            for message in mail.outbox
+            if message.subject.startswith("Key")
+        }
+        self.assertEqual(
+            subjects[self.call_manager.email],
+            "Key [] Panel review, Technical assessment",
+        )
+        self.assertEqual(
+            subjects[self.manager_a.email],
+            "Key [technical_assessment] Technical assessment",
+        )
+
     def test_only_a_step_with_its_own_request_waits_for_it(self):
         self._both_ask()
         response = self._complete(

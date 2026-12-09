@@ -228,7 +228,11 @@ class _Normalised:
         }
         self.panels = _keyed(document.get("panels"))
         self.overrides = {
-            "/".join([str(o.get("mail_type") or ""), str(o.get("variant") or "")]): o
+            "/".join(
+                [str(o.get("mail_type") or ""), str(o.get("variant") or "")]
+                # A step's wording, apart from the call's.
+                + ([str(o["step"])] if o.get("step") else [])
+            ): o
             for o in (document.get("notification_overrides") or [])
             if isinstance(o, dict)
         }

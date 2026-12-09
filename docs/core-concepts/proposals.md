@@ -337,6 +337,38 @@ holders are told, for example only `PROPOSAL.MANAGER`. Left empty, it reaches
 the proposal's whole team as it stands. The applicant side gets one message
 with every recipient in To; other audiences get a private copy each.
 
+A call may word the mail it sends itself (`CallNotificationOverride`,
+`proposal/notification_overrides.py`): a subject, a text body and an HTML body
+per mail type (`MAIL_TYPES`) and audience (`variant`: the step mail has one for
+the applicant and one for the call team). The step mail may also be worded for
+one step (`workflow_step`), for example a response step that tells the
+applicant how many days they have to rebut. A mail is sent in the first
+enabled wording of:
+
+1. the step's own wording, for the step mail of that step;
+2. the call's wording;
+3. the portal's (a staff override, `NotificationTemplate`);
+4. the template shipped with Waldur.
+
+The deployment's notification switch still decides whether the mail is sent at
+all. A wording is rendered in a sandbox with the very context the recipient's
+mail has (already masked for them) and only the variables documented for its
+mail type, which `notification_mail_types` lists. Saving a wording renders it
+against an example context and refuses any name that is not a variable of its
+mail type, including names inside a branch the example never takes, names a
+`for` or `with` binds used outside its block, and keys a mapping variable or a
+loop's item lacks. A variable another audience of the same mail has (the call
+team's `outcome`, in the applicant's wording) is accepted and renders empty.
+Import does not check names, so a call's wording travels as it is; saving and
+draft previews check only the fields that differ from the stored wording of the
+same scope, so such a wording can still be switched off and previewed.
+
+`notification_preview` renders a mail on the synthetic proposal of a dry run,
+`notification_preview_draft` a draft of the wording, and
+`notification_preview_send` mails either to the requesting user only, with a
+`[Preview] ` subject. Duplication, export and import carry the wording. A step's
+wording names its step by key, and is copied only together with the steps.
+
 `contribution_submitted` fires once per contribution handed in (an offering's
 assessment, a review, a report, again after it was reopened). Its mail never
 names who handed it in; recipients who read the step's dashboard labels are

@@ -673,11 +673,10 @@ class _Describer:
 
     @functools.cached_property
     def customised(self) -> set:
-        """The mails the call words itself, by their mail key."""
+        """The mails the call words itself, by their mail key, and those a
+        step words for itself, as ``<mail key>@<step key>``."""
         return {
-            notification_overrides.mail_key(
-                entry.get("mail_type") or "", entry.get("variant") or ""
-            )
+            notification_overrides.describe_override(entry)
             for entry in (self.document.get("notification_overrides") or [])
             if isinstance(entry, dict) and entry.get("enabled", True)
         }
@@ -835,11 +834,13 @@ class _Describer:
                 )
             )
             mail = notification_overrides.mail_key("workflow_step_event", variant)
+            step_worded = f"{mail}@{key}" in self.customised
             notifications.append(
                 {
                     "mail_type": "workflow_step_event",
                     "variant": variant,
-                    "customised": mail in self.customised,
+                    "customised": step_worded or mail in self.customised,
+                    "step_customised": step_worded,
                     "trigger": rule.get("trigger"),
                     "recipient": rule.get("recipient"),
                     "proposal_role": rule.get("proposal_role"),
