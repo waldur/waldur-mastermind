@@ -21,6 +21,7 @@ from waldur_mastermind.marketplace.catalog import events as catalog_events
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import services as catalog_services
+from waldur_mastermind.marketplace.catalog.options import derived_limits
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     BillingTypes,
@@ -274,7 +275,7 @@ class UpdateOfferingOptionsTest(test.APITestCase):
         self.offering.save()
         with (
             mock.patch.object(
-                catalog_services.derived_limits,
+                derived_limits,
                 "paired_resource_options",
                 side_effect=[{"cores"}, set()],
             ),
