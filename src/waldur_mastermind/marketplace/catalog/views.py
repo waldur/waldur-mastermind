@@ -1474,7 +1474,13 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_overview(self, request, uuid=None):
-        return self._update_action(request)
+        offering: catalog_models.Offering = self.get_object()
+        serializer = self.get_serializer(offering, data=request.data)
+        serializer.is_valid(raise_exception=True)
+        catalog_services.update_offering_overview(
+            offering=offering, changes=serializer.validated_data
+        )
+        return Response(status=status.HTTP_200_OK)
 
     update_overview_permissions = [can_update_offering]
     update_overview_validators = update_validators
@@ -1660,7 +1666,16 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_integration(self, request, uuid=None):
-        return self._update_action(request)
+        offering: catalog_models.Offering = self.get_object()
+        serializer = self.get_serializer(offering, data=request.data)
+        serializer.is_valid(raise_exception=True)
+        catalog_services.update_offering_integration(
+            offering=offering,
+            changes=serializer.validated_data,
+            actor=catalog_services.OfferingActor.from_request(request),
+            joining_offerings=serializer.joining_offerings,
+        )
+        return Response(status=status.HTTP_200_OK)
 
     update_integration_permissions = [
         permission_factory(

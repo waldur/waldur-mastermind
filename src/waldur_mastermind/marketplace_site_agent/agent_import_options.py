@@ -24,6 +24,7 @@ from waldur_core.structure import permissions as structure_permissions
 from waldur_mastermind.marketplace import dependents
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import BillingTypes
 from waldur_mastermind.marketplace.resources import models as resources_models
@@ -352,9 +353,10 @@ def run_import(request, view, offering, data: dict[str, Any]) -> dict[str, Any]:
     """Run an import for the offering endpoint, as validated by its request
     serializer; returns what its response serializer renders.
 
-    The agent configuration is saved as update_integration saves it, through
-    OfferingIntegrationUpdateSerializer; the opted-in component fields and
-    policy go with it, all or nothing.
+    The agent configuration is validated by OfferingIntegrationUpdateSerializer
+    and saved by catalog.services.update_offering_integration, as
+    update_integration saves it; the opted-in component fields and policy go
+    with it, all or nothing.
     """
     imported = agent_import.import_configuration(
         offering,
@@ -442,7 +444,15 @@ def run_import(request, view, offering, data: dict[str, Any]) -> dict[str, Any]:
             raise ValidationError(refusal)
         # All or nothing: a refusal of any part undoes the others.
         with transaction.atomic():
-            update.save()
+            catalog_services.update_offering_integration(
+                offering=offering,
+                changes=update.validated_data,
+                actor=catalog_services.OfferingActor.from_request(request),
+                joining_offerings=update.joining_offerings,
+            )
+            # The policy import and the components read the offering as
+            # saved, as they did when the serializer saved this copy.
+            offering.refresh_from_db()
             apply_component_differences(request, offering, components)
             if data["apply_policy"]:
                 policy.apply()

@@ -1,8 +1,10 @@
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
+from waldur_core.core.utils import get_system_robot
 from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
 from waldur_mastermind.marketplace.resources import models as resources_models
 
@@ -127,8 +129,9 @@ class Command(BaseCommand):
                     f"  [DRY RUN] Would archive: {offering.uuid} — {offering.name}"
                 )
             else:
-                offering.archive()
-                offering.save(update_fields=["state"])
+                catalog_services.change_offering_state(
+                    offering=offering, action="archive", actor=get_system_robot()
+                )
                 self.stdout.write(f"  Archived: {offering.uuid} — {offering.name}")
 
     def _handle_cleanup_invoices(self, all_offerings, dry_run):
