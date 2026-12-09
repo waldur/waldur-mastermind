@@ -287,7 +287,7 @@ def can_update_offering_in_any_scope(
     ``permission_factory(UPDATE_OFFERING, ["*", "customer",
     "customer.serviceprovider"])`` accepts on ProviderOfferingViewSet.
 
-    Use this where a bool is wanted; ``views.can_update_offering`` is the
+    Use this where a bool is wanted; ``permissions.can_update_offering`` is the
     permission_factory-style callable that raises and additionally applies the
     ALLOW_SERVICE_PROVIDER_OFFERING_MANAGEMENT config and a draft-state rule.
     """

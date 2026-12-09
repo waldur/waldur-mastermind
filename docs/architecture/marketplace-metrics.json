@@ -17,12 +17,12 @@
       "target": "<= 6",
       "ratchet": {
         "http_transactions": {
-          "value": 23,
+          "value": 21,
           "better": "lower"
         }
       },
       "info": {
-        "views": 19,
+        "views": 17,
         "serializers": 4
       }
     },
@@ -149,12 +149,12 @@
       "target": "<= 5",
       "ratchet": {
         "complex_functions": {
-          "value": 1,
+          "value": 0,
           "better": "lower"
         }
       },
       "info": {
-        "complexity_15_or_more": 31
+        "complexity_15_or_more": 30
       }
     },
     "M11": {
@@ -162,7 +162,7 @@
       "target": "all services, events, pricing",
       "ratchet": {
         "pyright_files": {
-          "value": 22,
+          "value": 24,
           "better": "higher"
         }
       },

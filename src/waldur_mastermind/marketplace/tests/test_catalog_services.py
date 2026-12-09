@@ -9,6 +9,8 @@ from unittest import mock
 
 from rest_framework import exceptions as rf_exceptions
 from rest_framework import test
+from rest_framework.request import ForcedAuthentication, Request
+from rest_framework.test import APIRequestFactory
 from reversion.models import Version
 
 from waldur_core.core import events as domain_events
@@ -29,7 +31,13 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
     SwitchBillingModes,
 )
+from waldur_mastermind.marketplace.offering_templates import (
+    services as template_services,
+)
 from waldur_mastermind.marketplace.tests import factories
+from waldur_mastermind.marketplace.tests.test_offering_template_create_offering import (
+    make_template,
+)
 
 
 @contextmanager
@@ -822,3 +830,114 @@ class SetPlanOrganizationGroupsTest(test.APITestCase):
 
         catalog_services.set_plan_organization_groups(plan=plan, organization_groups=[])
         self.assertFalse(plan.organization_groups.exists())
+
+
+def actor_for(user):
+    """An actor whose request is ``user``'s, as a view would pass it."""
+    request = Request(
+        APIRequestFactory().post("/"),
+        authenticators=[ForcedAuthentication(user, None)],
+    )
+    return catalog_services.OfferingActor.from_request(request)
+
+
+def import_document(name="Imported"):
+    return {
+        "offering": {"name": name, "type": BASIC_OFFERING},
+        "components": [
+            {"type": "cpu", "name": "CPU", "billing_type": BillingTypes.LIMIT}
+        ],
+        "plans": [{"name": "Basic", "unit": "month", "components": []}],
+    }
+
+
+class ImportOfferingDocumentTest(test.APITestCase):
+    def setUp(self):
+        self.customer = structure_factories.CustomerFactory()
+        factories.ServiceProviderFactory(customer=self.customer)
+        self.category = factories.CategoryFactory()
+        self.actor = actor_for(structure_factories.UserFactory(is_staff=True))
+        self.params = {"customer": self.customer, "category": self.category}
+
+    def test_a_document_becomes_a_draft_offering_with_its_sections(self):
+        imported = catalog_services.import_offering_document(
+            import_data=import_document(), params=self.params, actor=self.actor
+        )
+
+        offering = imported.offering
+        self.assertTrue(imported.created)
+        self.assertEqual(offering.state, OfferingStates.DRAFT)
+        self.assertEqual(imported.sections, ["cpu", "plans"])
+        self.assertEqual(
+            list(offering.components.values_list("type", flat=True)), ["cpu"]
+        )
+        self.assertEqual(list(offering.plans.values_list("name", flat=True)), ["Basic"])
+
+    def test_a_section_switched_off_is_not_imported(self):
+        imported = catalog_services.import_offering_document(
+            import_data=import_document(),
+            params={**self.params, "import_plans": False},
+            actor=self.actor,
+        )
+        self.assertEqual(imported.sections, ["cpu"])
+        self.assertFalse(imported.offering.plans.exists())
+
+    def test_a_refused_section_rolls_back_the_offering(self):
+        document = import_document()
+        document["plans"] = [{"name": "Broken", "unit": "fortnight"}]
+        with self.assertRaises(rf_exceptions.ValidationError):
+            catalog_services.import_offering_document(
+                import_data=document, params=self.params, actor=self.actor
+            )
+        self.assertFalse(
+            catalog_models.Offering.objects.filter(name="Imported").exists()
+        )
+
+    def test_an_existing_offering_is_overwritten_only_when_asked(self):
+        factories.OfferingFactory(customer=self.customer, name="Imported")
+        with self.assertRaises(rf_exceptions.ValidationError):
+            catalog_services.import_offering_document(
+                import_data=import_document(), params=self.params, actor=self.actor
+            )
+        imported = catalog_services.import_offering_document(
+            import_data=import_document(),
+            params={**self.params, "overwrite_existing": True},
+            actor=self.actor,
+        )
+        self.assertFalse(imported.created)
+
+
+class CreateOfferingFromTemplateTest(test.APITestCase):
+    def setUp(self):
+        self.customer = structure_factories.CustomerFactory()
+        factories.ServiceProviderFactory(customer=self.customer)
+        self.category = factories.CategoryFactory()
+        self.actor = actor_for(structure_factories.UserFactory(is_staff=True))
+        self.template = make_template()
+
+    def create(self, dry_run):
+        return template_services.create_offering_from_template(
+            template=self.template,
+            document=import_document("From template"),
+            parameters={"size": 1},
+            customer=self.customer,
+            category=self.category,
+            actor=self.actor,
+            dry_run=dry_run,
+        )
+
+    def test_the_offering_records_the_template_version(self):
+        created = self.create(dry_run=False)
+
+        offering = catalog_models.Offering.objects.get(uuid=created.offering_uuid)
+        self.assertEqual(offering.template, self.template)
+        self.assertEqual(offering.template_version, self.template.version)
+        self.assertEqual(offering.template_parameters, {"size": 1})
+
+    def test_a_dry_run_keeps_nothing(self):
+        created = self.create(dry_run=True)
+
+        self.assertIsNone(created.offering_uuid)
+        self.assertFalse(
+            catalog_models.Offering.objects.filter(name="From template").exists()
+        )

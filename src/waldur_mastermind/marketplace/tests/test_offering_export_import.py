@@ -14,7 +14,7 @@ from waldur_core.permissions.tests import factories as permission_factories
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace import models
-from waldur_mastermind.marketplace.catalog import views as catalog_views
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.catalog.serializers import (
     ExportImportOfferingSerializer,
 )
@@ -1661,7 +1661,7 @@ class OfferingImportSafetyTest(test.APITestCase):
                 "offering": {
                     "name": "Large",
                     "attributes": {
-                        "blob": "x" * catalog_views.OFFERING_IMPORT_MAX_BYTES
+                        "blob": "x" * catalog_services.OFFERING_IMPORT_MAX_BYTES
                     },
                 }
             }
@@ -1672,7 +1672,7 @@ class OfferingImportSafetyTest(test.APITestCase):
 
     def test_file_content_does_not_count_towards_the_size_limit(self):
         content = base64.b64encode(
-            b"x" * catalog_views.OFFERING_IMPORT_MAX_BYTES
+            b"x" * catalog_services.OFFERING_IMPORT_MAX_BYTES
         ).decode()
         response = self._import(
             {
