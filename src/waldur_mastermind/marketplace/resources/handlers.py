@@ -15,6 +15,7 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.utils import RoleChange
 from waldur_core.structure import models as structure_models
+from waldur_mastermind.marketplace.catalog import events as catalog_events
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.models import (
     Offering,
@@ -823,9 +824,17 @@ def enable_service_settings_when_not_archived(
     enable_nonempty_service_settings(instance)
 
 
-def fill_missing_resource_options(sender, offering, **kwargs):
-    """Give each live resource of ``offering`` the values of its resource
-    options it lacks; values already set are kept."""
+def fill_missing_resource_options(
+    event: catalog_events.OfferingResourceOptionsChanged,
+):
+    """Subscribed in the transaction to
+    ``catalog.events.OfferingResourceOptionsChanged``.
+
+    Gives each live resource of the offering the values of its resource
+    options it lacks; values already set are kept, so the options and the
+    values they imply are written together or not at all.
+    """
+    offering = event.offering
     values_for = k8s_egress.existing_resource_values(offering)
     if values_for is None:
         return

@@ -46,7 +46,7 @@ Provisioning owns the lifecycle of orders and the resources they create, update,
 
 ## Subscribed events
 
-- `signals.offering_resource_options_changed` -> `resources.handlers.fill_missing_resource_options`: populates newly added default/paired resource options on existing resources.
+- `catalog.events.OfferingResourceOptionsChanged`, in the transaction, -> `resources.handlers.fill_missing_resource_options`: populates newly added default/paired resource options on existing resources.
 - `Offering` `post_save` -> `resources.handlers.follow_grace_windows_when_offering_grace_changes`, `resources.handlers.update_resource_scope_availability_on_offering_state_change`, and service-setting archival handlers in `resources.handlers`.
 - `waldur_core.structure.models.Project` `post_save` -> `orders.handlers.process_invitations_and_orders_when_project_start_date_is_unset` and `resources.handlers.release_grace_pauses_when_project_end_date_changes`.
 - `waldur_core.permissions.utils.register_role_change_guard` -> `resources.handlers.guard_terminated_resource_role_change`: blocks granting or modifying roles on terminated resources.

@@ -60,7 +60,7 @@
         }
       },
       "info": {
-        "custom_signals": 4,
+        "custom_signals": 2,
         "dependents": 8,
         "detail_loaders": 1,
         "hook_slots": 24,
@@ -81,7 +81,7 @@
       },
       "info": {
         "read_model_imports": 416,
-        "public_imports": 397
+        "public_imports": 399
       }
     },
     "M6": {
@@ -162,7 +162,7 @@
       "target": "all services, events, pricing",
       "ratchet": {
         "pyright_files": {
-          "value": 16,
+          "value": 17,
           "better": "higher"
         }
       },

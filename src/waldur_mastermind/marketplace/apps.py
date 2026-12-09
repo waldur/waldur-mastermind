@@ -40,6 +40,7 @@ class MarketplaceConfig(AppConfig):
         from waldur_mastermind.marketplace.catalog import (
             detail_loaders as catalog_detail_loaders,
         )
+        from waldur_mastermind.marketplace.catalog import events as catalog_events
         from waldur_mastermind.marketplace.catalog import handlers as catalog_handlers
         from waldur_mastermind.marketplace.catalog import (
             offering_resources as catalog_offering_resources,
@@ -473,7 +474,8 @@ class MarketplaceConfig(AppConfig):
             site_agent_policy.follow_components_removed
         )
 
-        marketplace_signals.offering_resource_options_changed.connect(
+        domain_events.subscribe_in_transaction(
+            catalog_events.OfferingResourceOptionsChanged,
             resources_handlers.fill_missing_resource_options,
             dispatch_uid="waldur_mastermind.marketplace.fill_missing_resource_options",
         )
@@ -898,9 +900,9 @@ class MarketplaceConfig(AppConfig):
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.update_resource_scope_availability_on_offering_state_change",
         )
-        marketplace_signals.offering_moved.connect(
+        domain_events.subscribe_on_commit(
+            catalog_events.OfferingMoved,
             posix_handlers.ensure_groups_on_offering_moved,
-            sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.ensure_groups_on_offering_moved",
         )
         domain_events.subscribe_on_commit(

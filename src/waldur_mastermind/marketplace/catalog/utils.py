@@ -8,7 +8,6 @@ from django import forms
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage as storage
-from django.db import transaction
 from django.db.models import (
     Case,
     Count,
@@ -36,18 +35,12 @@ from waldur_core.logging.enums import EventType
 from waldur_core.media import downscale
 from waldur_core.permissions import utils as permission_utils
 from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.utils import (
-    get_permissions,
-)
 from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import (
     get_organization_groups,
 )
 from waldur_mastermind.marketplace import attribute_types, managers, plugins
-from waldur_mastermind.marketplace import (
-    signals as marketplace_signals,
-)
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import offering_resources
 from waldur_mastermind.marketplace.catalog.limits import (
@@ -305,40 +298,6 @@ def can_update_offering_in_any_scope(
         OFFERING_ADMIN_SOURCES,
         binding_on_path=binding_on_path,
     )
-
-
-@transaction.atomic
-def move_offering(
-    offering: catalog_models.Offering,
-    target_customer: structure_models.Customer,
-    current_user=None,
-    preserve_permissions=False,
-):
-    if target_customer.blocked:
-        raise rf_exceptions.ValidationError(
-            _("Target provider's customer can not be blocked.")
-        )
-
-    if offering.customer == target_customer:
-        raise rf_exceptions.ValidationError(
-            _("Offering is already assigned to the target provider.")
-        )
-
-    offering.customer = target_customer
-    offering.save(update_fields=["customer"])
-    offering.__dict__.pop("service_provider", None)
-    marketplace_signals.offering_moved.send(
-        sender=catalog_models.Offering, offering=offering
-    )
-
-    if not preserve_permissions:
-        for permission in get_permissions(offering):
-            permission.revoke(
-                current_user, reason="Offering moved to different provider"
-            )
-            logger.info(f"Permission {permission} has been revoked")
-
-    logger.info("Offering %s has been moved to provider %s", offering, target_customer)
 
 
 VALID_UNIQUENESS_SCOPES = {

@@ -45,10 +45,12 @@ from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import provider_offerings
 from waldur_mastermind.marketplace.accounts import handlers as accounts_handlers
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.catalog import events as catalog_events
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.orders import events as orders_events
 from waldur_mastermind.marketplace.posix import handlers as posix_handlers
 from waldur_mastermind.marketplace.resources import events as resource_events
+from waldur_mastermind.marketplace.resources import handlers as resources_handlers
 from waldur_mastermind.marketplace.resources import (
     provider_consumer_serializers as resources_provider_consumer_serializers,
 )
@@ -604,6 +606,9 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
     def test_event_subscribers_run_on_commit(self):
         # Nothing at startup notices a missing subscription, so this does.
         expected = {
+            catalog_events.OfferingMoved: (
+                posix_handlers.ensure_groups_on_offering_moved
+            ),
             resource_events.ResourceMoved: (
                 posix_handlers.ensure_group_on_resource_moved
             ),
@@ -627,6 +632,22 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                         for s in domain_events.subscriptions(event_type)
                     ],
                 )
+
+    def test_resources_take_missing_option_values_in_the_transaction(self):
+        # The options and the values they imply on resources are written
+        # together: an on-commit subscription would let them part.
+        self.assertIn(
+            (
+                resources_handlers.fill_missing_resource_options,
+                domain_events.Tier.IN_TRANSACTION,
+            ),
+            [
+                (s.handler, s.tier)
+                for s in domain_events.subscriptions(
+                    catalog_events.OfferingResourceOptionsChanged
+                )
+            ],
+        )
 
     def test_required_signal_listeners_connected(self):
         self.assertEqual(invoices_checks.invoices_signal_listeners_connected(None), [])

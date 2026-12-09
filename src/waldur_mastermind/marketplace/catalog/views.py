@@ -23,7 +23,6 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django_filters.rest_framework import DjangoFilterBackend
-from django_fsm import TransitionNotAllowed
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
     OpenApiExample,
@@ -110,6 +109,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.handlers import get_plan_scopes
 from waldur_mastermind.marketplace.catalog.options import (
@@ -954,48 +954,12 @@ class BaseProviderOfferingViewSet(
     ]
 
     def destroy(self, request, *args, **kwargs):
-        offering: catalog_models.Offering = self.get_object()
-        dependents.guard(
-            dependents.Changes.OFFERING_DELETED, offering, self.request.user
+        catalog_services.delete_offering(
+            offering=self.get_object(),
+            actor=request.user,
+            as_staff=has_staff_access(request),
         )
-
-        serializer = catalog_serializers.ProviderOfferingSerializer(
-            offering, many=False, context=self.get_serializer_context()
-        )
-        if not has_staff_access(self.request):
-            if serializer.data["resources_count"] != 0:
-                return Response(
-                    {"detail": _("Offering was not deleted since it has resources.")},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-            elif offering.state != OfferingStates.DRAFT:
-                return Response(
-                    {
-                        "detail": _(
-                            "Offering was not deleted since offering is not in draft state."
-                        )
-                    },
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-            else:
-                self.perform_destroy(offering)
-                return Response(
-                    status=status.HTTP_204_NO_CONTENT,
-                )
-        return super().destroy(request, *args, **kwargs)
-
-    def perform_destroy(self, instance):
-        # Emitted here rather than from post_delete: a customer deletion
-        # cascades to its offerings after the customer row is gone, and
-        # cleanup commands delete offerings that nobody removed by hand.
-        customer = instance.customer
-        super().perform_destroy(instance)
-        event_logger.emit(
-            "Offering {offering_name} has been deleted.",
-            event_type=EventType.MARKETPLACE_OFFERING_DELETED,
-            event_context={"offering": instance},
-            scopes=[customer],
-        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @extend_schema(
         summary="Activate an offering",
@@ -1230,34 +1194,19 @@ class BaseProviderOfferingViewSet(
     def archive(self, request, uuid=None):
         return self._update_state("archive")
 
-    # The state changes that stop an offering from taking orders.
-    WITHDRAWING_ACTIONS = ("archive", "pause", "draft", "make_unavailable")
-
     def _update_state(self, action, request=None):
         offering: catalog_models.Offering = self.get_object()
-        if action in self.WITHDRAWING_ACTIONS:
-            dependents.guard(
-                dependents.Changes.OFFERING_WITHDRAWN, offering, self.request.user
-            )
-
-        try:
-            getattr(offering, action)()
-        except TransitionNotAllowed:
-            raise rf_exceptions.ValidationError(_("Offering state is invalid."))
-
-        with reversion.create_revision():
-            if request:
-                serializer = self.get_serializer(
-                    offering, data=request.data, partial=True
-                )
-                serializer.is_valid(raise_exception=True)
-                offering: catalog_models.Offering = serializer.save()
-
-            offering.save(update_fields=["state"])
-            reversion.set_user(self.request.user)
-            reversion.set_comment(
-                f"Offering state has been updated using method {action}"
-            )
+        paused_reason = None
+        if request:
+            serializer = self.get_serializer(offering, data=request.data, partial=True)
+            serializer.is_valid(raise_exception=True)
+            paused_reason = serializer.validated_data.get("paused_reason")
+        offering = catalog_services.change_offering_state(
+            offering=offering,
+            action=action,
+            actor=self.request.user,
+            paused_reason=paused_reason,
+        )
         return Response(
             {
                 "detail": _("Offering state updated."),
@@ -1562,7 +1511,16 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_options(self, request, uuid=None):
-        return self._update_action(request)
+        offering: catalog_models.Offering = self.get_object()
+        serializer = self.get_serializer(offering, data=request.data)
+        serializer.is_valid(raise_exception=True)
+        # A remote offering's options are synced from its source, so the
+        # field is read-only there and nothing is written.
+        if "options" in serializer.validated_data:
+            catalog_services.update_offering_options(
+                offering=offering, options=serializer.validated_data["options"]
+            )
+        return Response(status=status.HTTP_200_OK)
 
     update_options_permissions = [
         permission_factory(
@@ -1673,7 +1631,15 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_resource_options(self, request, uuid=None):
-        return self._update_action(request)
+        offering: catalog_models.Offering = self.get_object()
+        serializer = self.get_serializer(offering, data=request.data)
+        serializer.is_valid(raise_exception=True)
+        catalog_services.update_offering_resource_options(
+            offering=offering,
+            resource_options=serializer.validated_data["resource_options"],
+            actor=request.user,
+        )
+        return Response(status=status.HTTP_200_OK)
 
     update_resource_options_permissions = [
         permission_factory(
@@ -2638,15 +2604,11 @@ class BaseProviderOfferingViewSet(
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        target_customer = serializer.validated_data["customer"]
-        preserve_permissions = serializer.validated_data["preserve_permissions"]
-        if not preserve_permissions:
-            dependents.guard(
-                dependents.Changes.OFFERING_TEAM_DROPPED, offering, request.user
-            )
-
-        catalog_utils.move_offering(
-            offering, target_customer, request.user, preserve_permissions
+        offering = catalog_services.move_offering(
+            offering=offering,
+            customer=serializer.validated_data["customer"],
+            actor=request.user,
+            preserve_permissions=serializer.validated_data["preserve_permissions"],
         )
         serialized_offering = catalog_serializers.PublicOfferingDetailsSerializer(
             offering, context={"view": self, "request": request}

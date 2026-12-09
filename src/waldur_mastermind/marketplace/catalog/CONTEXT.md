@@ -27,8 +27,8 @@ Catalog is the root context of the marketplace. It owns what a service provider 
   - `catalog.spending_periods`: `period_bounds`, `resets_at`, `validate_order`, `validate_component_periods`
   - `catalog.releases`: `parse`, `ReleaseSettings`, `release_option`, `check_new_order_release`, `with_new_order_release`, `with_ordered_release`, `check_options_keep_release`, `release_of`, `is_release_change`, `release_change_attributes`, `find`, `find_same_precedence`, `refusal`, `targets`, `releases_between`, `delete_release`, `integration_refusal` (asks the plugin's `PluginSpec.release_refusal`; a site-agent offering takes releases only while every order-processing agent reports the `release_changes` capability)
   - `catalog.options.derived_limits`, `catalog.options.display_limits`, `catalog.options.k8s_egress`, `catalog.options.k8s_sites`, `catalog.options.network_options`, `catalog.options.option_order`, `catalog.options.resource_references`
-  - `catalog.services`: `normalize_offering_options`, `without_unpublished_release`
-  - `catalog.utils`: `move_offering`, `offering_owns_pricing`, `get_plans_available_for_user`, `validate_attributes`, `validate_backend_id_rules`
+  - `catalog.services`: offering commands, each locking the `Offering` and running its `dependents` guards itself: `change_offering_state` (one of `OFFERING_STATE_ACTIONS`; `WITHDRAWING_ACTIONS` pass `OFFERING_WITHDRAWN`), `delete_offering`, `move_offering`, `update_offering_options`, `update_offering_resource_options` (dropping a paired option passes `OPTION_UNPAIRED`); and helpers for apps that write offerings themselves: `normalize_offering_options`, `without_unpublished_release`
+  - `catalog.utils`: `offering_owns_pricing`, `get_plans_available_for_user`, `validate_attributes`, `validate_backend_id_rules`
   - `catalog.permissions`: `is_offering_provider`, `has_offering_admin_permission`, `can_see_secret_options`, `can_update_offering_options`, `offering_is_restricted`
 - **Upstream ports** (answered by downstream contexts in `apps.MarketplaceConfig.ready`):
   - `catalog.agent_configuration.AgentConfigurationPolicy` (answered by `site_agent.policy`)
@@ -36,7 +36,8 @@ Catalog is the root context of the marketplace. It owns what a service provider 
   - `catalog.offering_resources.OfferingResources` (answered by `resources.offering_resources`)
   - `catalog.role_scopes.RoleScope` (answered by `resources.role_scope` and `resource_projects.role_scope`)
   - `catalog.detail_loaders.register` / `catalog.detail_loaders.apply` (prefetch hooks for composed detail serializers)
-- **Emitted signals & guards**: `signals.offering_moved`, `signals.offering_resource_options_changed`, and pre-mutation checks via `dependents.guard`, `dependents.component_renamed`, `dependents.components_removed`.
+- **Events**: `catalog.events.OfferingMoved` and `catalog.events.OfferingResourceOptionsChanged`, published by `catalog.services` inside the command's transaction.
+- **Guards**: pre-mutation checks via `dependents.guard`, `dependents.component_renamed`, `dependents.components_removed`.
 - **Base viewsets for route composition**: `catalog.views.BaseProviderOfferingViewSet`, `catalog.views.BaseServiceProviderViewSet`, `catalog.views.BaseProviderPlanViewSet`.
 
 ## Subscribed events
@@ -48,7 +49,7 @@ Catalog is the root context of the marketplace. It owns what a service provider 
 ## Core invariants
 
 - **Catalog never imports downstream contexts**: cross-context queries and refusals go exclusively through the four ports above and `dependents.guard`.
-- **Dependent protection on destructive edits**: withdrawing or deleting an offering, archiving or deleting a plan, changing plan units, switching billing modes, or removing/changing components must pass `dependents.guard` (`catalog.views`, `catalog.serializers`).
+- **Dependent protection on destructive edits**: withdrawing or deleting an offering, archiving or deleting a plan, changing plan units, switching billing modes, or removing/changing components must pass `dependents.guard`: inside `catalog.services` for the offering commands, so programmatic callers are refused as the API refuses them; still in `catalog.views` and `catalog.serializers` for plans and components.
 - **Component renames and removals propagate atomically**: renaming `OfferingComponent.type` calls `dependents.component_renamed`; deleting components calls `dependents.components_removed` in the same transaction (`catalog.views.BaseProviderOfferingViewSet`).
 - **Secret options are encrypted at rest and hidden without permission**: `catalog.handlers.encrypt_secret_options_on_raw_save` encrypts raw saves, and `catalog.permissions.can_see_secret_options` gates secret read access.
 - **Staff-only plugin options cannot be altered by providers**: `catalog.serializers.validate_staff_only_plugin_options` rejects non-staff edits to privileged lifecycle, auto-approval, and grace-period keys.
