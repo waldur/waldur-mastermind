@@ -16,12 +16,16 @@ from waldur_core.logging import models as logging_models
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.fixtures import OfferingRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.marketplace import dependents
+from waldur_mastermind.marketplace import dependents, plugins
 from waldur_mastermind.marketplace.catalog import events as catalog_events
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import services as catalog_services
-from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
+from waldur_mastermind.marketplace.enums import (
+    BASIC_OFFERING,
+    OfferingStates,
+    ResourceStates,
+)
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -367,3 +371,78 @@ class UpdateOfferingIntegrationTest(test.APITestCase):
                 changes={"agent_configuration": {}},
                 actor=self.actor,
             )
+
+
+class CreateOfferingTest(test.APITestCase):
+    def setUp(self):
+        self.customer = structure_factories.CustomerFactory()
+        self.category = factories.CategoryFactory()
+        self.actor = catalog_services.OfferingActor.system(
+            structure_factories.UserFactory(is_staff=True)
+        )
+
+    def data(self, **extra):
+        return {
+            "name": "Compute",
+            "type": BASIC_OFFERING,
+            "customer": self.customer,
+            "category": self.category,
+            "options": {"options": {}, "order": []},
+            "resource_options": {"options": {}, "order": []},
+            **extra,
+        }
+
+    def test_components_plans_and_limits_are_created_with_the_offering(self):
+        cores = plugins.Component(
+            type="cores", name="Cores", measured_unit="", billing_type="limit"
+        )
+        with mock.patch.object(plugins.manager, "get_components", return_value=[cores]):
+            offering = catalog_services.create_offering(
+                data=self.data(
+                    components=[
+                        {"type": "cores", "max_value": 64},
+                        {
+                            "type": "gpu",
+                            "name": "GPU",
+                            "measured_unit": "",
+                            "billing_type": "usage",
+                        },
+                    ],
+                    plans=[{"name": "Standard", "unit": "month"}],
+                ),
+                actor=self.actor,
+            )
+
+        components = {c.type: c for c in offering.components.all()}
+        self.assertEqual(set(components), {"cores", "gpu"})
+        self.assertEqual(components["cores"].max_value, 64)
+        plan = offering.plans.get()
+        self.assertEqual(
+            set(plan.components.values_list("component__type", flat=True)),
+            {"cores", "gpu"},
+        )
+
+    def test_a_blocked_organization_is_refused(self):
+        self.customer.blocked = True
+        self.customer.save()
+        with self.assertRaises(rf_exceptions.ValidationError):
+            catalog_services.create_offering(data=self.data(), actor=self.actor)
+        self.assertFalse(
+            catalog_models.Offering.objects.filter(customer=self.customer).exists()
+        )
+
+    def test_nothing_is_created_when_a_plan_is_refused(self):
+        # A plan mode other than inherit needs builtin components.
+        with self.assertRaises(rf_exceptions.ValidationError):
+            catalog_services.create_offering(
+                data=self.data(
+                    plans=[
+                        {"name": "Standard", "unit": "month"},
+                        {"name": "Usage", "unit": "month", "billing_mode": "usage"},
+                    ]
+                ),
+                actor=self.actor,
+            )
+        self.assertFalse(
+            catalog_models.Offering.objects.filter(customer=self.customer).exists()
+        )

@@ -1368,10 +1368,10 @@ class BaseProviderOfferingViewSet(
     ]
 
     def perform_create(self, serializer):
-        customer = serializer.validated_data["customer"]
-        structure_utils.check_customer_blocked_or_archived(customer)
-
-        super().perform_create(serializer)
+        serializer.instance = catalog_services.create_offering(
+            data=serializer.validated_data,
+            actor=catalog_services.OfferingActor.from_request(self.request),
+        )
 
     @extend_schema(
         summary="Update offering attributes",
