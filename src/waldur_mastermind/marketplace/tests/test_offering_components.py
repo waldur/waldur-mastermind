@@ -1335,7 +1335,7 @@ class OfferingComponentMigrationTest(BaseOfferingUpdateTest):
 
     @patch("waldur_mastermind.invoices.marketplace_hooks.logger")
     @patch("waldur_mastermind.marketplace.resources.offering_resources.logger")
-    @patch("waldur_mastermind.marketplace.catalog.views.logger")
+    @patch("waldur_mastermind.marketplace.catalog.services.logger")
     def test_migration_logging(
         self, mock_logger, mock_resources_logger, mock_invoices_logger
     ):
@@ -1354,10 +1354,10 @@ class OfferingComponentMigrationTest(BaseOfferingUpdateTest):
 
         # Check logging calls
         mock_logger.info.assert_any_call(
-            "Component type change detected: GPU-hour -> gres/gpu"
+            "Component type change detected: %s -> %s", "GPU-hour", "gres/gpu"
         )
         mock_logger.info.assert_any_call(
-            "Successfully migrated component GPU-hour -> gres/gpu"
+            "Successfully migrated component %s -> %s", "GPU-hour", "gres/gpu"
         )
 
         # Check resource update logging: resources renames its limits, as a
@@ -1388,13 +1388,21 @@ class OfferingComponentMigrationTest(BaseOfferingUpdateTest):
     def test_transaction_rollback_on_error(self):
         """Test that migration is rolled back on error."""
 
-        def failing_renamer(offering, old_type, new_type):
-            raise Exception("Database error")
+        class RenamerError(Exception):
+            pass
 
+        def failing_renamer(offering, old_type, new_type):
+            raise RenamerError("Database error")
+
+        # Answer as a deployment does instead of raising into the test.
+        self.client.raise_request_exception = False
         # The registered renamers run first and rename the resource limits;
         # the failing one after them must roll their work back.
-        with patch.object(
-            dependents, "_renamers", [*dependents._renamers, failing_renamer]
+        with (
+            patch.object(
+                dependents, "_renamers", [*dependents._renamers, failing_renamer]
+            ),
+            self.assertLogs("django.request", level="ERROR") as logs,
         ):
             # Act
             response = self.update_offering_component(
@@ -1409,6 +1417,8 @@ class OfferingComponentMigrationTest(BaseOfferingUpdateTest):
             self.assertEqual(
                 response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+            [record] = logs.records
+            self.assertIs(record.exc_info[0], RenamerError)
 
             # Check rollback occurred - component type should be unchanged
             self.component.refresh_from_db()

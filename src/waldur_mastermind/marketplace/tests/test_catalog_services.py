@@ -23,8 +23,10 @@ from waldur_mastermind.marketplace.catalog import serializers as catalog_seriali
 from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
+    BillingTypes,
     OfferingStates,
     ResourceStates,
+    SwitchBillingModes,
 )
 from waldur_mastermind.marketplace.tests import factories
 
@@ -446,3 +448,250 @@ class CreateOfferingTest(test.APITestCase):
         self.assertFalse(
             catalog_models.Offering.objects.filter(customer=self.customer).exists()
         )
+
+
+class CreateOfferingComponentTest(test.APITestCase):
+    def setUp(self):
+        self.offering = factories.OfferingFactory(type=BASIC_OFFERING)
+
+    def test_a_custom_component_is_added(self):
+        component = catalog_services.create_offering_component(
+            offering=self.offering,
+            data={"type": "gpu", "name": "GPU", "billing_type": BillingTypes.USAGE},
+        )
+
+        self.assertEqual(component.offering, self.offering)
+        self.assertEqual(self.offering.components.get().type, "gpu")
+
+    def test_a_type_the_offering_has_or_its_plugin_provides_is_refused(self):
+        factories.OfferingComponentFactory(offering=self.offering, type="gpu")
+        with mock.patch.object(
+            plugins.manager, "get_component_types", return_value={"cores"}
+        ):
+            for component_type in ("gpu", "cores"):
+                with (
+                    self.subTest(component_type),
+                    self.assertRaises(rf_exceptions.ValidationError),
+                ):
+                    catalog_services.create_offering_component(
+                        offering=self.offering,
+                        data={
+                            "type": component_type,
+                            "name": component_type,
+                            "billing_type": BillingTypes.USAGE,
+                        },
+                    )
+        self.assertEqual(self.offering.components.count(), 1)
+
+
+class UpdateOfferingComponentTest(test.APITestCase):
+    def setUp(self):
+        self.offering = factories.OfferingFactory(type=BASIC_OFFERING)
+        self.component = factories.OfferingComponentFactory(
+            offering=self.offering, type="gpu", billing_type=BillingTypes.LIMIT
+        )
+        self.resource = factories.ResourceFactory(
+            offering=self.offering, limits={"gpu": 4}
+        )
+
+    def test_a_rename_is_carried_into_the_resource_limits(self):
+        catalog_services.update_offering_component(
+            component=self.component, changes={"type": "gres/gpu"}
+        )
+
+        self.component.refresh_from_db()
+        self.resource.refresh_from_db()
+        self.assertEqual(self.component.type, "gres/gpu")
+        self.assertEqual(self.resource.limits, {"gres/gpu": 4})
+
+    def test_a_failing_rename_leaves_the_component_as_it_was(self):
+        def failing_renamer(offering, old_type, new_type):
+            raise RuntimeError("rename failed")
+
+        with (
+            mock.patch.object(
+                dependents, "_renamers", [*dependents._renamers, failing_renamer]
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            catalog_services.update_offering_component(
+                component=self.component, changes={"type": "gres/gpu"}
+            )
+
+        self.component.refresh_from_db()
+        self.resource.refresh_from_db()
+        self.assertEqual(self.component.type, "gpu")
+        self.assertEqual(self.resource.limits, {"gpu": 4})
+
+    def test_a_change_is_refused_while_a_dependent_forbids_it(self):
+        with (
+            dependent_refusing(dependents.Changes.COMPONENT_CHANGED),
+            self.assertRaises(dependents.DependentsConflict),
+        ):
+            catalog_services.update_offering_component(
+                component=self.component, changes={"name": "Accelerator"}
+            )
+        self.component.refresh_from_db()
+        self.assertEqual(self.component.name, "CPU")
+
+    def test_the_serializer_validates_but_does_not_save(self):
+        serializer = catalog_serializers.UpdateOfferingComponent(
+            instance=self.component,
+            data={"uuid": self.component.uuid.hex, "name": "Accelerator"},
+            partial=True,
+        )
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        with self.assertRaises(NotImplementedError):
+            serializer.save()
+
+
+class RemoveOfferingComponentTest(test.APITestCase):
+    def setUp(self):
+        self.offering = factories.OfferingFactory(type=BASIC_OFFERING)
+        self.component = factories.OfferingComponentFactory(
+            offering=self.offering, type="gpu"
+        )
+
+    def test_a_custom_component_is_removed(self):
+        catalog_services.remove_offering_component(component=self.component)
+        self.assertFalse(self.offering.components.exists())
+
+    def test_a_component_the_plugin_provides_is_refused(self):
+        with (
+            mock.patch.object(
+                plugins.manager, "get_component_types", return_value={"gpu"}
+            ),
+            self.assertRaises(rf_exceptions.ValidationError) as caught,
+        ):
+            catalog_services.remove_offering_component(component=self.component)
+        self.assertIn("builtin", str(caught.exception.detail["details"]))
+        self.assertTrue(self.offering.components.exists())
+
+    def test_removal_is_refused_while_a_dependent_forbids_it(self):
+        with (
+            dependent_refusing(dependents.Changes.COMPONENT_REMOVED),
+            self.assertRaises(dependents.DependentsConflict),
+        ):
+            catalog_services.remove_offering_component(component=self.component)
+        self.assertTrue(self.offering.components.exists())
+
+
+class SwitchOfferingBillingModeTest(test.APITestCase):
+    def setUp(self):
+        self.offering = factories.OfferingFactory(type=BASIC_OFFERING)
+
+    def test_the_components_of_a_generic_offering_are_all_switched(self):
+        component = factories.OfferingComponentFactory(
+            offering=self.offering, billing_type=BillingTypes.LIMIT
+        )
+
+        catalog_services.switch_offering_billing_mode(
+            offering=self.offering, mode=SwitchBillingModes.USAGE
+        )
+
+        component.refresh_from_db()
+        self.assertEqual(component.billing_type, BillingTypes.USAGE)
+        self.assertFalse(component.is_prepaid)
+
+    def test_an_offering_without_components_is_refused(self):
+        with self.assertRaises(rf_exceptions.ValidationError):
+            catalog_services.switch_offering_billing_mode(
+                offering=self.offering, mode=SwitchBillingModes.USAGE
+            )
+
+    def test_the_switch_is_refused_while_a_dependent_forbids_it(self):
+        component = factories.OfferingComponentFactory(
+            offering=self.offering, billing_type=BillingTypes.LIMIT
+        )
+        with (
+            dependent_refusing(dependents.Changes.BILLING_MODE_SWITCHED),
+            self.assertRaises(rf_exceptions.ValidationError),
+        ):
+            catalog_services.switch_offering_billing_mode(
+                offering=self.offering, mode=SwitchBillingModes.USAGE
+            )
+        component.refresh_from_db()
+        self.assertEqual(component.billing_type, BillingTypes.LIMIT)
+
+
+class UpdatePlanTest(test.APITestCase):
+    def setUp(self):
+        self.plan = factories.PlanFactory(offering__type=BASIC_OFFERING)
+
+    def test_the_given_fields_are_saved(self):
+        catalog_services.update_plan(
+            plan=self.plan, changes={"name": "Gold", "max_amount": 5}
+        )
+        self.plan.refresh_from_db()
+        self.assertEqual((self.plan.name, self.plan.max_amount), ("Gold", 5))
+
+    def test_a_new_unit_is_refused_while_a_dependent_forbids_it(self):
+        old_unit = self.plan.unit
+        with (
+            dependent_refusing(dependents.Changes.PLAN_UNIT_CHANGED),
+            self.assertRaises(rf_exceptions.ValidationError) as caught,
+        ):
+            catalog_services.update_plan(plan=self.plan, changes={"unit": "month"})
+        self.assertIn("unit", caught.exception.detail)
+        self.plan.refresh_from_db()
+        self.assertEqual(self.plan.unit, old_unit)
+
+    def test_the_serializer_refuses_to_save(self):
+        serializer = catalog_serializers.ProviderPlanDetailsSerializer(
+            instance=self.plan, data={"name": "Gold"}, partial=True
+        )
+        with self.assertRaises(NotImplementedError):
+            serializer.save()
+
+
+class ArchivePlanTest(test.APITestCase):
+    def setUp(self):
+        self.plan = factories.PlanFactory()
+        self.user = structure_factories.UserFactory()
+
+    def test_the_plan_is_archived_with_a_revision_naming_the_user(self):
+        catalog_services.archive_plan(plan=self.plan, user=self.user)
+
+        self.plan.refresh_from_db()
+        self.assertTrue(self.plan.archived)
+        version = Version.objects.get_for_object(self.plan).first()
+        self.assertEqual(version.revision.user, self.user)
+
+    def test_an_archived_plan_is_refused(self):
+        self.plan.archived = True
+        self.plan.save(update_fields=["archived"])
+        with self.assertRaises(rf_exceptions.ValidationError):
+            catalog_services.archive_plan(plan=self.plan, user=self.user)
+
+    def test_archiving_is_refused_while_a_dependent_forbids_it(self):
+        with (
+            dependent_refusing(dependents.Changes.PLAN_ARCHIVED),
+            self.assertRaises(dependents.DependentsConflict),
+        ):
+            catalog_services.archive_plan(plan=self.plan, user=self.user)
+        self.plan.refresh_from_db()
+        self.assertFalse(self.plan.archived)
+
+
+class ApplyArticleCodesTest(test.APITestCase):
+    def setUp(self):
+        self.short = factories.OfferingComponentFactory(article_code="OLD-1")
+        self.long = factories.OfferingComponentFactory(article_code="OLD-" + "x" * 20)
+
+    def test_every_named_component_is_rewritten(self):
+        count = catalog_services.apply_article_codes(
+            search="OLD", replace="NEW", component_uuids=[self.short.uuid]
+        )
+        self.assertEqual(count, 1)
+        self.short.refresh_from_db()
+        self.assertEqual(self.short.article_code, "NEW-1")
+
+    def test_one_code_growing_too_long_refuses_them_all(self):
+        with self.assertRaises(rf_exceptions.ValidationError):
+            catalog_services.apply_article_codes(
+                search="OLD",
+                replace="A-MUCH-LONGER-CODE",
+                component_uuids=[self.short.uuid, self.long.uuid],
+            )
+        self.short.refresh_from_db()
+        self.assertEqual(self.short.article_code, "OLD-1")

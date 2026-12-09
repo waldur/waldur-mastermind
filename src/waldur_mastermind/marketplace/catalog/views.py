@@ -1,5 +1,4 @@
 import base64
-import copy
 import datetime
 import logging
 
@@ -90,7 +89,6 @@ from waldur_core.structure.managers import (
 from waldur_core.structure.registry import SupportedServices
 from waldur_mastermind.common.serializers import K8S_CLUSTER_CONFIG_FIELD_TYPE
 from waldur_mastermind.marketplace import (
-    billing_mode,
     dependents,
     hooks,
     plugins,
@@ -104,7 +102,6 @@ from waldur_mastermind.marketplace.catalog import (
     spending_periods,
 )
 from waldur_mastermind.marketplace.catalog import filters as catalog_filters
-from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
@@ -113,7 +110,6 @@ from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.handlers import get_plan_scopes
 from waldur_mastermind.marketplace.catalog.options import (
-    derived_limits,
     display_limits,
     k8s_sites,
     option_order,
@@ -124,11 +120,7 @@ from waldur_mastermind.marketplace.catalog.utils import (
     validate_endpoint_domain,
 )
 from waldur_mastermind.marketplace.enums import (
-    OPENSTACK_TENANT_OFFERING,
-    PLAN_MODE_BY_SWITCH_MODE,
-    BillingModes,
     BillingTypes,
-    LimitPeriods,
     OfferingStates,
     normalize_offering_type,
 )
@@ -2177,73 +2169,27 @@ class BaseProviderOfferingViewSet(
         offering: catalog_models.Offering = self.get_object()
 
         component_to_update_uuid = request.data.get("uuid")
-
-        if component_to_update_uuid:
-            offering_component = offering.components.filter(
-                uuid=component_to_update_uuid
-            ).first()
-
-            if offering_component:
-                # Store original component type to detect changes
-                original_type = offering_component.type
-                new_type = request.data.get("type")
-
-                serializer = self.get_serializer(
-                    instance=offering_component, data=request.data, partial=True
-                )
-                serializer.is_valid(raise_exception=True)
-                # Ask what is built on the component, as it would be after
-                # the change.
-                candidate = copy.copy(offering_component)
-                for field, value in serializer.validated_data.items():
-                    setattr(candidate, field, value)
-                dependents.guard(
-                    dependents.Changes.COMPONENT_CHANGED, candidate, request.user
-                )
-
-                # If component type is being changed, migrate connected objects
-                if new_type and new_type != original_type:
-                    logger.info(
-                        f"Component type change detected: {original_type} -> {new_type}"
-                    )
-
-                    try:
-                        with transaction.atomic():
-                            # Save the component with new type first
-                            serializer.save()
-
-                            # Carry the rename into what names the type:
-                            # resource limits, spending limits, invoice items.
-                            dependents.component_renamed(
-                                offering, original_type, new_type
-                            )
-
-                            logger.info(
-                                f"Successfully migrated component {original_type} -> {new_type}"
-                            )
-                    except Exception as e:
-                        logger.error(f"Error during component migration: {e}")
-                        return Response(
-                            {
-                                "details": _(
-                                    "An error occurred during component migration."
-                                )
-                            },
-                            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                        )
-
-                else:
-                    # Normal update without type change
-                    serializer.save()
-
-                return Response(status=status.HTTP_200_OK)
-            else:
-                return Response(status=status.HTTP_404_NOT_FOUND)
-        else:
+        if not component_to_update_uuid:
             return Response(
                 {"details": _("UUID for offering component was not provided.")},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        offering_component = offering.components.filter(
+            uuid=component_to_update_uuid
+        ).first()
+        if not offering_component:
+            return Response(status=status.HTTP_404_NOT_FOUND)
+
+        serializer = self.get_serializer(
+            instance=offering_component, data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        changes = dict(serializer.validated_data)
+        changes.pop("uuid", None)
+        catalog_services.update_offering_component(
+            component=offering_component, changes=changes, user=request.user
+        )
+        return Response(status=status.HTTP_200_OK)
 
     update_offering_component_serializer_class = (
         catalog_serializers.UpdateOfferingComponent
@@ -2284,63 +2230,11 @@ class BaseProviderOfferingViewSet(
         offering_component = offering.components.filter(
             uuid=component_to_remove_uuid
         ).first()
-
         if not offering_component:
             return Response(status=status.HTTP_404_NOT_FOUND)
-        dependents.guard(
-            dependents.Changes.COMPONENT_REMOVED, offering_component, request.user
+        catalog_services.remove_offering_component(
+            component=offering_component, user=request.user
         )
-
-        # The stored flag also covers components a plugin creates rather than
-        # declares, such as the OpenStack per-volume-type quotas.
-        if (
-            offering_component.is_builtin
-            or offering_component.type
-            in plugins.manager.get_component_types(offering.type)
-        ):
-            return Response(
-                {
-                    "details": _(
-                        "The component %s cannot be removed because it is builtin"
-                    )
-                    % offering_component.type
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        option = derived_limits.referenced_components(
-            (offering.options or {}).get("options")
-        ).get(offering_component.type)
-        if option:
-            return Response(
-                {
-                    "details": _(
-                        "The component %(component)s is used by order option "
-                        "%(option)s; change or remove that option first."
-                    )
-                    % {"component": offering_component.type, "option": option}
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        option = display_limits.display_limit_options(offering.resource_options).get(
-            offering_component.type
-        )
-        if option:
-            return Response(
-                {
-                    "details": _(
-                        "The component %(component)s is used by resource option "
-                        "%(option)s; change or remove that option first."
-                    )
-                    % {"component": offering_component.type, "option": option}
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        with transaction.atomic():
-            dependents.components_removed(offering, [offering_component.type])
-            offering_component.delete()
         return Response(status=status.HTTP_200_OK)
 
     remove_offering_component_permissions = [
@@ -2365,119 +2259,14 @@ class BaseProviderOfferingViewSet(
     @action(detail=True, methods=["post"])
     def switch_billing_mode(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
-
-        if not offering.components.exists():
-            return Response(
-                {
-                    "detail": _(
-                        "Billing mode switching requires at least one component."
-                    )
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        refusing = dependents.refusals(
-            dependents.Changes.BILLING_MODE_SWITCHED, offering, request.user
-        )
-        if refusing:
-            return Response(
-                {"detail": dependents.summary(refusing)},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         serializer = catalog_serializers.SwitchBillingModeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-
-        mode = serializer.validated_data["billing_mode"]
-        plans_follow = billing_mode.offering_has_builtin_components(offering)
-
-        # Switch the components that defer to the plan -- for OpenStack that is
-        # cores, ram, storage and the per-volume-type quotas. An offering whose
-        # components all carry their own accounting type, such as a site agent
-        # offering, has none, and there every component is switched.
-        target_components = offering.components.filter(billed_per_plan=True)
-        if not target_components.exists() and not plugins.manager.get_component_types(
-            offering.type
-        ):
-            # A generic offering, such as a site agent one, provides no
-            # components of its own, so the switch acts on all of them. An
-            # offering type that does provide them but has none marked is not
-            # such a case, and sweeping in the provider's own components there
-            # would rewrite accounting the plan was never meant to govern.
-            target_components = offering.components.all()
-
-        if mode == "prepaid":
-            target_components.update(
-                billing_type=BillingTypes.ONE_TIME,
-                is_prepaid=True,
-            )
-            offering.plugin_options["is_resource_termination_date_required"] = True
-            offering.save(update_fields=["plugin_options"])
-            if offering.type == OPENSTACK_TENANT_OFFERING:
-                self._restore_openstack_measured_units(target_components)
-        elif mode == "usage":
-            target_components.update(
-                billing_type=BillingTypes.USAGE,
-                is_prepaid=False,
-            )
-            # For OpenStack, clear the termination date requirement
-            # that was set by prepaid mode. For generic offerings,
-            # the provider may have set it independently — don't touch it.
-            if offering.type == OPENSTACK_TENANT_OFFERING:
-                offering.plugin_options.pop(
-                    "is_resource_termination_date_required", None
-                )
-                offering.save(update_fields=["plugin_options"])
-                self._set_openstack_usage_measured_units(target_components)
-        else:
-            target_components.update(
-                billing_type=BillingTypes.LIMIT,
-                is_prepaid=False,
-                limit_period=LimitPeriods.MONTH,
-            )
-            if offering.type == OPENSTACK_TENANT_OFFERING:
-                offering.plugin_options.pop(
-                    "is_resource_termination_date_required", None
-                )
-                offering.save(update_fields=["plugin_options"])
-                self._restore_openstack_measured_units(target_components)
-
-        # A plan carrying an explicit mode overrides the components, so changing
-        # only the components would leave the switch doing nothing to what is
-        # billed. The mode goes to the plans as well, decided against the
-        # components as they now are: a switch to prepaid leaves them on inherit,
-        # because prepaid lives on the component and inherit is what defers to it.
-        if plans_follow:
-            plan_mode = PLAN_MODE_BY_SWITCH_MODE[mode]
-            if billing_mode.check_plan_billing_mode(offering, plan_mode):
-                plan_mode = BillingModes.INHERIT
-            offering.plans.update(billing_mode=plan_mode)
-
+        catalog_services.switch_offering_billing_mode(
+            offering=offering,
+            mode=serializer.validated_data["billing_mode"],
+            user=request.user,
+        )
         return Response(status=status.HTTP_200_OK)
-
-    # Deterministic measured_unit mappings for OpenStack billing modes.
-    # Usage mode tracks component-hours; limit/prepaid uses raw units.
-    OPENSTACK_USAGE_UNITS = {"cores": "core-hours"}
-    OPENSTACK_LIMIT_UNITS = {"cores": "cores"}
-    # RAM, storage, and volume types all use GB / GB-hours.
-    OPENSTACK_USAGE_DEFAULT_UNIT = "GB-hours"
-    OPENSTACK_LIMIT_DEFAULT_UNIT = "GB"
-
-    @classmethod
-    def _set_openstack_usage_measured_units(cls, target_components):
-        for comp in target_components:
-            comp.measured_unit = cls.OPENSTACK_USAGE_UNITS.get(
-                comp.type, cls.OPENSTACK_USAGE_DEFAULT_UNIT
-            )
-            comp.save(update_fields=["measured_unit"])
-
-    @classmethod
-    def _restore_openstack_measured_units(cls, target_components):
-        for comp in target_components:
-            comp.measured_unit = cls.OPENSTACK_LIMIT_UNITS.get(
-                comp.type, cls.OPENSTACK_LIMIT_DEFAULT_UNIT
-            )
-            comp.save(update_fields=["measured_unit"])
 
     switch_billing_mode_permissions = [
         permission_factory(
@@ -2504,10 +2293,9 @@ class BaseProviderOfferingViewSet(
             self.get_serializer(data=component_data)
         )
         serializer.is_valid(raise_exception=True)
-        catalog_limits.validate_component_precision_is_supported(
-            offering.type, serializer.validated_data.get("limit_decimal_places")
+        catalog_services.create_offering_component(
+            offering=offering, data=serializer.validated_data
         )
-        serializer.save(offering=offering)
         return Response(status=status.HTTP_201_CREATED)
 
     create_offering_component_serializer_class = (
@@ -4370,11 +4158,6 @@ def validate_plan_pricing_is_owned(plan):
         )
 
 
-def validate_plan_archive(plan):
-    if plan.archived:
-        raise rf_exceptions.ValidationError(_("Plan is already archived."))
-
-
 @extend_schema_view(
     list=extend_schema(
         summary="List provider plans",
@@ -4424,6 +4207,22 @@ class BaseProviderPlanViewSet(
             ["offering.customer"],
         )
     ]
+
+    def perform_create(self, serializer):
+        data = dict(serializer.validated_data)
+        offering = data.pop("offering")
+        serializer.instance = catalog_services.create_plan(offering, data)
+
+    def perform_update(self, serializer):
+        # UpdateReversionMixin's revision, around the command instead of save().
+        with reversion.create_revision():
+            serializer.instance = catalog_services.update_plan(
+                plan=serializer.instance,
+                changes=serializer.validated_data,
+                user=self.request.user,
+            )
+            reversion.set_user(self.request.user)
+            reversion.set_comment("Updated via REST API")
 
     def perform_destroy(self, instance):
         user = self.request.user
@@ -4525,8 +4324,6 @@ class BaseProviderPlanViewSet(
         )
     ]
 
-    archive_validators = [validate_plan_archive]
-
     @extend_schema(
         summary="Archive a plan",
         description="Marks a plan as archived. Archived plans cannot be used for provisioning new resources, but existing resources will continue to be billed according to this plan.",
@@ -4536,12 +4333,7 @@ class BaseProviderPlanViewSet(
     @action(detail=True, methods=["post"])
     def archive(self, request, uuid=None):
         plan: catalog_models.Plan = self.get_object()
-        dependents.guard(dependents.Changes.PLAN_ARCHIVED, plan, request.user)
-        with reversion.create_revision():
-            plan.archived = True
-            plan.save(update_fields=["archived"])
-            reversion.set_user(self.request.user)
-            reversion.set_comment("Plan has been archived.")
+        catalog_services.archive_plan(plan=plan, user=request.user)
         return Response(
             {"detail": _("Plan has been archived.")}, status=status.HTTP_200_OK
         )
@@ -5446,33 +5238,7 @@ class ArticleCodeUpdateViewSet(rf_viewsets.GenericViewSet):
         search = serializer.validated_data["search"]
         replace = serializer.validated_data.get("replace", "")
         component_uuids = serializer.validated_data["component_uuids"]
-
-        with transaction.atomic():
-            components = list(
-                catalog_models.OfferingComponent.objects.select_for_update().filter(
-                    uuid__in=component_uuids, article_code__contains=search
-                )
-            )
-            if len(components) != len(component_uuids):
-                raise ValidationError(
-                    _(
-                        "Some components no longer match the search string. "
-                        "Please refresh the preview."
-                    )
-                )
-            for comp in components:
-                new_code = comp.article_code.replace(search, replace)
-                if len(new_code) > 30:
-                    raise ValidationError(
-                        _(
-                            "Replacement would exceed maximum article code length "
-                            "for component '%(name)s' (%(type)s)."
-                        )
-                        % {"name": comp.name, "type": comp.type}
-                    )
-                comp.article_code = new_code
-            catalog_models.OfferingComponent.objects.bulk_update(
-                components, ["article_code"]
-            )
-
-        return Response({"updated_count": len(components)})
+        updated_count = catalog_services.apply_article_codes(
+            search=search, replace=replace, component_uuids=component_uuids
+        )
+        return Response({"updated_count": updated_count})
