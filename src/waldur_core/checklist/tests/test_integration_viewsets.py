@@ -873,6 +873,63 @@ class ChecklistQueryCountTest(test.APITestCase):
         self.assertEqual(self._count_queries(include_all), baseline)
 
 
+class DependencyInfoParentTest(test.APITestCase):
+    """A condition names its parent by UUID: descriptions need not be unique."""
+
+    def setUp(self):
+        self.fixture = structure_fixtures.ProjectFixture()
+        self.checklist = factories.ChecklistFactory()
+        self.completion = models.ChecklistCompletion.objects.create(
+            checklist=self.checklist, scope=self.fixture.project
+        )
+        # Two questions labelled alike, each with a dependent of its own.
+        self.pairs = [self._add_pair(order) for order in (1, 3)]
+
+        self.project_uuid = self.fixture.project.uuid.hex
+        self.viewset = MockUserChecklistViewSet()
+        self.viewset._test_objects[self.project_uuid] = self.fixture.project
+        self.viewset._checklist_completions[self.fixture.project.uuid] = self.completion
+        self.viewset.kwargs = {"uuid": self.project_uuid}
+
+    def _add_pair(self, order):
+        parent = factories.QuestionFactory(
+            checklist=self.checklist,
+            description="Type",
+            question_type=enums.QuestionTypes.SINGLE_SELECT,
+            order=order,
+        )
+        factories.QuestionOptionFactory(question=parent, label="A")
+        other = factories.QuestionOptionFactory(question=parent, label="Other")
+        child = factories.QuestionFactory(
+            checklist=self.checklist,
+            description="Please specify",
+            order=order + 1,
+        )
+        factories.QuestionDependencyFactory(
+            question=child,
+            depends_on_question=parent,
+            operator="in",
+            required_answer_value=[str(other.uuid)],
+        )
+        return parent, child
+
+    def test_condition_names_its_own_parent_by_uuid(self):
+        request = test.APIRequestFactory().get("/", {"include_all": "true"})
+        request.user = self.fixture.staff
+        response = self.viewset.checklist(request, uuid=self.project_uuid)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        questions = {q["uuid"]: q for q in response.data["questions"]}
+        for parent, child in self.pairs:
+            served_parent = questions[parent.uuid.hex]
+            conditions = questions[child.uuid.hex]["dependencies_info"]["conditions"]
+            self.assertEqual(len(conditions), 1)
+            # The same form as the question's own uuid in the response, so a
+            # client can match them directly.
+            self.assertEqual(conditions[0]["question_uuid"], served_parent["uuid"])
+            self.assertEqual(conditions[0]["question_description"], "Type")
+
+
 @ddt
 class MixinQuestionVisibilityIntegrationTest(test.APITestCase):
     """Test question visibility logic integration with ViewSet mixins."""
