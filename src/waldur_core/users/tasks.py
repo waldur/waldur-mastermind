@@ -9,8 +9,10 @@ from celery import shared_task
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
+from django.db.models import F, Q
 from django.utils import timezone
 
+from waldur_core.configuration import config
 from waldur_core.core import models as core_models
 from waldur_core.core.utils import (
     broadcast_mail,
@@ -257,15 +259,33 @@ def send_invitation_rejected(invitation_uuid, sender):
 
 @shared_task(name="waldur_core.users.send_reminder_for_pending_invitations")
 def send_reminder_for_pending_invitations():
-    """Send reminder emails for pending invitations that are about to expire."""
+    """Send one reminder email per pending invitation shortly before it expires.
+
+    The reminder is due INVITATION_REMINDER_HOURS_BEFORE_EXPIRATION hours before
+    expiration. The task runs hourly, so it goes out within an hour of that.
+    """
+    lead_time = timedelta(hours=config.INVITATION_REMINDER_HOURS_BEFORE_EXPIRATION)
+    lifetime = settings.WALDUR_CORE["INVITATION_LIFETIME"]
+    # When the lead time is not shorter than the lifetime, the invitation
+    # email itself goes out within the reminder window.
+    if lead_time <= timedelta(0) or lead_time >= lifetime:
+        return
+
     now = timezone.now()
+    # Resending an expired invitation resets its creation time, which makes
+    # a reminder sent for the earlier round no longer count.
+    # The expiration base is never earlier than the creation time, so an
+    # invitation created later than this cannot be due yet.
     pending_invitations = models.Invitation.objects.filter(
-        state=InvitationState.PENDING
+        Q(reminder_sent_at__isnull=True) | Q(reminder_sent_at__lt=F("created")),
+        state=InvitationState.PENDING,
+        created__lte=now - lifetime + lead_time,
     )
 
     for invitation in pending_invitations:
-        reminder_date = invitation.get_expiration_time() - timedelta(days=1)
-        if reminder_date > now:
+        expiration_time = invitation.get_expiration_time()
+        reminder_date = expiration_time - lead_time
+        if reminder_date > now or expiration_time <= now:
             continue
         # Skip invitations where scope was deleted or soft-deleted
         if is_invitation_scope_unavailable(invitation):
@@ -276,11 +296,16 @@ def send_reminder_for_pending_invitations():
             )
             continue
 
+        # Without an inviter, name the deployment so the template does not
+        # render "None has invited you".
         sender = (
-            invitation.created_by.full_name
-            or invitation.created_by.email
-            or invitation.created_by.username
-        )
+            invitation.created_by
+            and (
+                invitation.created_by.full_name
+                or invitation.created_by.email
+                or invitation.created_by.username
+            )
+        ) or config.SITE_NAME
         context = utils.get_invitation_context(invitation, sender)
         context["link"] = utils.get_invitation_link(invitation.uuid)
         context["scope_link"] = utils.get_scope_link(
@@ -304,6 +329,8 @@ def send_reminder_for_pending_invitations():
                 invitation.email,
             ],
         )
+        invitation.reminder_sent_at = now
+        invitation.save(update_fields=["reminder_sent_at"])
 
 
 def is_permanent_webhook_error(error_message: str) -> bool:

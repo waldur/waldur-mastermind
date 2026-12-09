@@ -11,7 +11,9 @@ from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core import mail
 from django.core.cache import cache
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import status, test
@@ -1219,6 +1221,137 @@ class InvitationReminderTest(BaseInvitationTest):
             self.assertTrue(self.project.is_removed)
 
             tasks.send_reminder_for_pending_invitations()
+
+        self.assertEqual(len(mail.outbox), 0)
+
+
+@override_config(HOMEPORT_URL="TEST")
+class InvitationReminderTimingTest(BaseInvitationTest):
+    def setUp(self):
+        super().setUp()
+        self.waldur_section = settings.WALDUR_CORE.copy()
+        self.waldur_section["INVITATION_LIFETIME"] = timedelta(weeks=1)
+        self.waldur_section["TRANSLATION_DOMAIN"] = "TEST"
+        structure_factories.NotificationFactory(key="users.invitation_created")
+
+    def _create_invitation_expiring_in(self, delta):
+        return factories.ProjectInvitationFactory(
+            scope=self.project,
+            created=timezone.now() - self.waldur_section["INVITATION_LIFETIME"] + delta,
+            created_by=self.project_admin,
+        )
+
+    def _send_reminders(self):
+        with self.settings(WALDUR_CORE=self.waldur_section):
+            tasks.send_reminder_for_pending_invitations()
+
+    def test_reminder_is_sent_72_hours_before_expiration_by_default(self):
+        invitation = self._create_invitation_expiring_in(timedelta(hours=71))
+
+        self._send_reminders()
+
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [invitation.email])
+        invitation.refresh_from_db()
+        self.assertIsNotNone(invitation.reminder_sent_at)
+
+    def test_reminder_is_not_sent_before_lead_time(self):
+        invitation = self._create_invitation_expiring_in(timedelta(hours=73))
+
+        self._send_reminders()
+
+        self.assertEqual(len(mail.outbox), 0)
+        invitation.refresh_from_db()
+        self.assertIsNone(invitation.reminder_sent_at)
+
+    @override_config(INVITATION_REMINDER_HOURS_BEFORE_EXPIRATION=24)
+    def test_lead_time_is_configurable(self):
+        self._create_invitation_expiring_in(timedelta(hours=30))
+        self._send_reminders()
+        self.assertEqual(len(mail.outbox), 0)
+
+        self._create_invitation_expiring_in(timedelta(hours=20))
+        self._send_reminders()
+        self.assertEqual(len(mail.outbox), 1)
+
+    @override_config(INVITATION_REMINDER_HOURS_BEFORE_EXPIRATION=0)
+    def test_zero_lead_time_disables_reminders(self):
+        self._create_invitation_expiring_in(timedelta(hours=1))
+
+        self._send_reminders()
+
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_reminder_is_not_sent_for_expired_invitation(self):
+        # Expired but not yet cancelled by cancel_expired_invitations.
+        invitation = self._create_invitation_expiring_in(-timedelta(hours=1))
+        self.assertEqual(invitation.state, InvitationState.PENDING)
+
+        self._send_reminders()
+
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_reminder_is_sent_only_once(self):
+        self._create_invitation_expiring_in(timedelta(hours=48))
+
+        self._send_reminders()
+        self._send_reminders()
+
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_reminder_is_sent_again_after_invitation_is_renewed(self):
+        invitation = self._create_invitation_expiring_in(timedelta(hours=48))
+        self._send_reminders()
+        self.assertEqual(len(mail.outbox), 1)
+
+        # Resending an expired invitation resets its creation time.
+        invitation.refresh_from_db()
+        invitation.created = timezone.now()
+        invitation.save(update_fields=["created"])
+
+        with freeze_time(
+            timezone.now()
+            + self.waldur_section["INVITATION_LIFETIME"]
+            - timedelta(hours=48)
+        ):
+            self._send_reminders()
+
+        # The invitations from setUp are due by now too; count only this one.
+        reminders = [m for m in mail.outbox if m.to == [invitation.email]]
+        self.assertEqual(len(reminders), 2)
+
+    @override_config(SITE_NAME="Test Site")
+    def test_reminder_is_sent_for_invitation_without_inviter(self):
+        invitation = self._create_invitation_expiring_in(timedelta(hours=48))
+        invitation.created_by = None
+        invitation.save(update_fields=["created_by"])
+
+        self._send_reminders()
+
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [invitation.email])
+        self.assertIn("Test Site has invited you", mail.outbox[0].body)
+        self.assertNotIn("None has invited you", mail.outbox[0].body)
+
+    def test_invitations_not_due_yet_are_not_loaded(self):
+        self._create_invitation_expiring_in(timedelta(days=5))
+        with CaptureQueriesContext(connection) as one_pending:
+            self._send_reminders()
+
+        for _ in range(5):
+            self._create_invitation_expiring_in(timedelta(days=5))
+        with CaptureQueriesContext(connection) as many_pending:
+            self._send_reminders()
+
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertEqual(len(one_pending), len(many_pending))
+
+    @override_config(INVITATION_REMINDER_HOURS_BEFORE_EXPIRATION=72)
+    def test_reminder_is_skipped_when_lead_time_exceeds_lifetime(self):
+        self.waldur_section["INVITATION_LIFETIME"] = timedelta(days=2)
+        self._create_invitation_expiring_in(timedelta(hours=47))
+
+        self._send_reminders()
 
         self.assertEqual(len(mail.outbox), 0)
 
