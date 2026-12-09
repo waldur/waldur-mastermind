@@ -1727,10 +1727,14 @@ class ScriptEnvVarSerializer(serializers.Serializer):
 
 class ScriptSecretOptionsSerializer(serializers.Serializer):
     language = serializers.CharField(
-        required=False, help_text="Script language: Python or Bash"
+        required=False,
+        help_text="Key of the DOCKER_IMAGES setting that selects the image and "
+        "command for the scripts, for example python, shell or ansible",
     )
     environ = ScriptEnvVarSerializer(
-        many=True, required=False, help_text="Script environment variables"
+        many=True,
+        required=False,
+        help_text="Environment variables for the scripts, a list of name/value pairs",
     )
     create = serializers.CharField(
         required=False, help_text="Script for resource creation"

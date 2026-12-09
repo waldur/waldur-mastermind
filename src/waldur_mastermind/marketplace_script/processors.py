@@ -9,29 +9,35 @@ from waldur_mastermind.marketplace import processors
 from .utils import ContainerExecutorMixin
 
 """
-It is expected that offering plugin_options field is dict with following structure:
+An offering of type Marketplace.Script keeps its scripts in secret_options:
 
-language: python
+language: python  # key of the DOCKER_IMAGES setting, not a language name
 
-environ:
-    USERNAME: admin
-    PASSWORD: secret
+environ:  # list of name/value pairs, passed to every script
+  - name: USERNAME
+    value: admin
+  - name: PASSWORD
+    value: secret
 
-create:
+create: |
     import os
     print("Creating resource ", os.environ.get('RESOURCE_NAME'))
 
-update:
+update: |
     import os
     print("Updating resource ", os.environ.get('RESOURCE_NAME'))
 
-delete:
+terminate: |
     import os
     print("Deleting resource ", os.environ.get('RESOURCE_NAME'))
 
-pull:
+pull: |
     import os
     print("Pulling resource ", os.environ.get('RESOURCE_NAME'))
+
+secret_options cannot be set when the offering is created; use the
+update_integration action. Only the last line of the output is interpreted,
+see "Custom scripts" in the admin guide.
 """
 
 logger = logging.getLogger(__name__)
