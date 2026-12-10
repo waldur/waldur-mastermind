@@ -143,7 +143,9 @@ class GroupInvitationFilter(BaseInvitationFilter):
 
 
 class InvitationFilter(BaseInvitationFilter):
-    state = django_filters.MultipleChoiceFilter(choices=InvitationState.choices)
+    state = django_filters.MultipleChoiceFilter(
+        choices=InvitationState.choices, distinct=False
+    )
     email = django_filters.CharFilter(lookup_expr="icontains")
     email_exact = django_filters.CharFilter(lookup_expr="iexact", field_name="email")
     scope_name = django_filters.CharFilter(method="filter_by_scope_name")
@@ -258,7 +260,7 @@ class PermissionRequestScopeFilterBackend(InvitationScopeFilterBackend):
 
 
 class PermissionRequestFilter(django_filters.FilterSet):
-    state = core_filters.ReviewStateFilter()
+    state = core_filters.ReviewStateFilter(distinct=False)
     customer_uuid = core_filters.RelatedUUIDFilter(
         view_name="customer-detail", field_name="invitation__customer__uuid"
     )

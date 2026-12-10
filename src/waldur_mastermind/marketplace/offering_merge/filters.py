@@ -8,7 +8,7 @@ from . import models
 
 class OfferingMergeFilter(core_filters.CreatedModifiedFilter):
     state = django_filters.MultipleChoiceFilter(
-        choices=models.OfferingMerge.States.CHOICES
+        choices=models.OfferingMerge.States.CHOICES, distinct=False
     )
     source_offering_uuid = core_filters.RelatedUUIDFilter(
         view_name="marketplace-provider-offering-detail",

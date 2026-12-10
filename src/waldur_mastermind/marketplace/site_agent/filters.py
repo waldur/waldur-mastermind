@@ -10,7 +10,9 @@ class IntegrationStatusFilter(OfferingFilterMixin, django_filters.FilterSet):
     o = django_filters.OrderingFilter(fields=["last_request_timestamp"])
     agent_type = django_filters.CharFilter(field_name="agent_type", label="Agent type")
     status = core_filters.MappedMultipleChoiceFilter(
-        site_agent_models.IntegrationStatus.States.CHOICES, label="Integration status"
+        site_agent_models.IntegrationStatus.States.CHOICES,
+        label="Integration status",
+        distinct=False,
     )
     customer_uuid = django_filters.CharFilter(
         field_name="offering__customer__uuid", label="Customer UUID"
@@ -59,6 +61,7 @@ class BackendResourceRequestFilter(
     state = core_filters.MappedMultipleChoiceFilter(
         site_agent_models.BackendResourceRequest.States.CHOICES,
         label="Backend resource request state",
+        distinct=False,
     )
 
     class Meta:

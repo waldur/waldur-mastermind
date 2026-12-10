@@ -156,7 +156,7 @@ class OfferingFilter(
         method="filter_attributes", label="Offering attributes (JSON)"
     )
     state = core_filters.MappedMultipleChoiceFilter(
-        OfferingStates.CHOICES, label="Offering state"
+        OfferingStates.CHOICES, label="Offering state", distinct=False
     )
     organization_group_uuid = core_filters.RelatedUUIDFilter(
         view_name="organization-group-detail",
@@ -296,7 +296,7 @@ class OfferingFilter(
             "state",
         )
     )
-    type = OfferingTypeMultipleChoiceFilter(label="Offering type")
+    type = OfferingTypeMultipleChoiceFilter(label="Offering type", distinct=False)
 
     def filter_allowed_customer(self, queryset, name, value):
         return queryset.filter_for_customer(value)
@@ -839,6 +839,7 @@ class CategoryFilter(django_filters.FilterSet):
         field_name="offerings__name",
         lookup_expr="icontains",
         label="Offering name contains",
+        distinct=True,
     )
 
     resource_customer_uuid = core_filters.RelatedUUIDFilter(

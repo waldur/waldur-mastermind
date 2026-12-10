@@ -27,7 +27,7 @@ class CampaignFilter(django_filters.FilterSet):
     end_date = django_filters.DateFilter(field_name="end_date", lookup_expr="lt")
     discount_type = django_filters.CharFilter(field_name="discount_type")
     state = core_filters.MappedMultipleChoiceFilter(
-        choices=models.Campaign.States.CHOICES
+        choices=models.Campaign.States.CHOICES, distinct=False
     )
     o = django_filters.OrderingFilter(
         fields=(
