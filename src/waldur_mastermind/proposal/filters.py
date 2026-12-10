@@ -623,7 +623,7 @@ class ProposalFilter(django_filters.FilterSet):
                 | Q(pk__in=get_contributed_proposals(user))
             )
         else:
-            by_role = call_team.proposals_q(user, call_role) & ~Q(
+            by_role = call_team.panel_proposals_q(user) & ~Q(
                 state=models.Proposal.States.DRAFT
             )
         return queryset.filter(by_role).exclude(id__in=team)

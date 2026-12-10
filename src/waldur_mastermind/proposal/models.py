@@ -82,6 +82,7 @@ from waldur_mastermind.proposal.enums import (
     MatchingAffinityMethods,
     MatchingAlgorithms,
     OrderAuthors,
+    PanelReads,
     ProposalDisclosureLevels,
     ProposalFieldStates,
     ProposalStates,
@@ -633,6 +634,17 @@ class Call(
             "Where the call's panel members and reviewers are named: on the "
             "call, for every round, or on each round, its own. Changed only "
             "before any round has begun evaluation."
+        ),
+    )
+    panel_reads = models.CharField(
+        max_length=10,
+        choices=PanelReads.CHOICES,
+        default=PanelReads.ALL,
+        help_text=(
+            "Which proposals a panel member reads as the panel: every "
+            "submitted proposal of the rounds they sit for, or only those "
+            "routed to a panel they sit on. The panel chair and vice-chair "
+            "seats read every proposal of their round either way."
         ),
     )
 
@@ -4329,7 +4341,9 @@ def reads_whole_proposal_q(user):
         # the proposals they hold work on (the branches below).
         | Q(round__call__in=managers.get_connected_calls(user, RoleEnum.CALL_MANAGER))
         | (
-            call_team.proposals_q(user, RoleEnum.CALL_PANEL_MEMBER)
+            # Of the rounds they sit for; only their own panel's on a call
+            # keeping its panels to their own proposals (``panel_reads``).
+            call_team.panel_proposals_q(user)
             & ~Q(state=ProposalStates.DRAFT)
             # A conflict of interest standing with the proposal keeps a
             # panel member off it, as it does an evaluator role's holder.

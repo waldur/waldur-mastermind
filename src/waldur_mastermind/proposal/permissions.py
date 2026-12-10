@@ -676,13 +676,19 @@ def holds_call_role_on_proposal(user, proposal, role_name) -> bool:
     A call reviewer holds it only on the proposals they hold work on: the
     reviewer role is the call's pool, not a grant on all its proposals. The
     other call roles hold it on every proposal of the rounds they hold it
-    for (``team``): every round, for a role on the call. A conflict of
+    for (``team``): every round, for a role on the call. A panel member,
+    on a call keeping its panels to their own proposals, holds it only on
+    their panel's proposals (``call_team.reads_as_panel``). A conflict of
     interest standing between the user and the proposal stops every role but
     the call manager's, as it stops the holder of an evaluator role (see
     ``proposal_roles.recorded_conflicts``).
     """
     call = proposal.round.call
     if not call_team.holds_role(user, call, role_name, proposal.round):
+        return False
+    if role_name == RoleEnum.CALL_PANEL_MEMBER and not call_team.reads_as_panel(
+        user, proposal
+    ):
         return False
     if (
         role_name != RoleEnum.CALL_MANAGER

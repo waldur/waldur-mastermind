@@ -73,6 +73,7 @@ from waldur_mastermind.proposal.enums import (
     COIStatuses,
     COITypes,
     ContributorSources,
+    PanelReads,
     ProposalDisclosureLevels,
     ReviewerBidChoices,
     ReviewerPoolInvitationStatuses,
@@ -5402,19 +5403,25 @@ class CallConfigurationRoundTripTest(TestCase):
         )
 
     def test_export_then_import_keeps_where_the_team_is_named(self):
-        Call.objects.filter(pk=self.call.pk).update(team_scope=TeamScopes.ROUND)
+        Call.objects.filter(pk=self.call.pk).update(
+            team_scope=TeamScopes.ROUND, panel_reads=PanelReads.OWN_PANEL
+        )
         call_command("export_structure", "-o", self.export_path, stdout=StringIO())
         with open(self.export_path, encoding="utf-8") as f:
             exported = json.load(f)
         [row] = [c for c in exported["calls"] if c["uuid"] == self.call.uuid.hex]
         self.assertEqual(row["team_scope"], TeamScopes.ROUND)
+        self.assertEqual(row["panel_reads"], PanelReads.OWN_PANEL)
 
-        Call.objects.filter(pk=self.call.pk).update(team_scope=TeamScopes.CALL)
+        Call.objects.filter(pk=self.call.pk).update(
+            team_scope=TeamScopes.CALL, panel_reads=PanelReads.ALL
+        )
         call_command(
             "import_structure", "-i", self.export_path, "--update", stdout=StringIO()
         )
         self.call.refresh_from_db()
         self.assertEqual(self.call.team_scope, TeamScopes.ROUND)
+        self.assertEqual(self.call.panel_reads, PanelReads.OWN_PANEL)
 
 
 class AwardedResourcesRoundTripTest(TestCase):

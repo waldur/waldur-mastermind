@@ -2109,6 +2109,7 @@ class Command(BaseCommand):
                     "reviewer_identity_visible_to_submitters": call.reviewer_identity_visible_to_submitters,
                     "reviews_visible_to_submitters": call.reviews_visible_to_submitters,
                     "team_scope": call.team_scope,
+                    "panel_reads": call.panel_reads,
                     "fixed_duration_in_days": call.fixed_duration_in_days,
                     "allowed_duration_months": call.allowed_duration_months,
                     "review_score_min": str(call.review_score_min),
