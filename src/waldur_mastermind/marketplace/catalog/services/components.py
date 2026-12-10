@@ -250,7 +250,7 @@ def switch_offering_billing_mode(
         # because prepaid lives on the component and inherit is what defers to it.
         if plans_follow:
             plan_mode = PLAN_MODE_BY_SWITCH_MODE[mode]
-            if billing_mode.check_plan_billing_mode(offering, plan_mode):
+            if billing_mode.plan_billing_mode_problem(offering, plan_mode):
                 plan_mode = BillingModes.INHERIT
             offering.plans.update(billing_mode=plan_mode)
     return offering

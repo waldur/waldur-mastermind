@@ -14,6 +14,7 @@ class ChecklistFilter(django_filters.FilterSet):
         field_name="checklist_type",
         choices=enums.ChecklistTypes.CHOICES,
         help_text="Filter by multiple checklist types",
+        distinct=False,
     )
     customer_uuid = core_filters.RelatedUUIDFilter(
         view_name="customer-detail",

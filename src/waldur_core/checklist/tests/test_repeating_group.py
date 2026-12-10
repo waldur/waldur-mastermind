@@ -1,9 +1,14 @@
 from ddt import data, ddt
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from rest_framework import status, test
 
 from waldur_core.checklist import enums, models, serializers
 from waldur_core.checklist.tests import factories
+from waldur_core.checklist.tests.test_integration_viewsets import (
+    MockUserChecklistViewSet,
+)
 from waldur_core.structure.tests import fixtures as structure_fixtures
 
 GROUP = enums.QuestionTypes.REPEATING_GROUP
@@ -319,3 +324,400 @@ class RepeatingGroupAdminTest(RepeatingGroupMixin, test.APITestCase):
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class TopLevelRuleMixin(RepeatingGroupMixin):
+    """A group whose required "Cores" column is shown only while the
+    top-level question "Runs in parallel" is answered yes."""
+
+    def make_rule(self):
+        self.make_group()
+        self.parallel = factories.QuestionFactory(
+            checklist=self.checklist,
+            description="Runs in parallel",
+            question_type=enums.QuestionTypes.BOOLEAN,
+            operator="",
+            order=0,
+        )
+        self.cores.required = True
+        self.cores.save()
+        factories.QuestionDependencyFactory(
+            question=self.cores,
+            depends_on_question=self.parallel,
+            required_answer_value=True,
+            operator="equals",
+        )
+        self.completion = models.ChecklistCompletion.objects.create(
+            checklist=self.checklist,
+            scope=structure_fixtures.ProjectFixture().project,
+        )
+
+    def answer(self, question, answer_data):
+        return factories.AnswerFactory(
+            completion=self.completion, question=question, answer_data=answer_data
+        )
+
+
+@ddt
+class TopLevelRuleAdminTest(RepeatingGroupMixin, test.APITestCase):
+    def setUp(self):
+        self.make_group()
+        self.duration = factories.QuestionFactory(
+            checklist=self.checklist,
+            description="Project duration",
+            question_type=enums.QuestionTypes.NUMBER,
+            operator="",
+            order=0,
+        )
+        self.client.force_authenticate(structure_fixtures.UserFixture().staff)
+
+    def create_rule(self, question, depends_on):
+        return self.client.post(
+            factories.QuestionDependencyFactory.get_admin_list_url(),
+            {
+                "question": factories.QuestionFactory.get_admin_url(question),
+                "depends_on_question": factories.QuestionFactory.get_admin_url(
+                    depends_on
+                ),
+                "required_answer_value": 12,
+                "operator": "equals",
+            },
+            format="json",
+        )
+
+    def other_group_question(self, checklist):
+        group = factories.QuestionFactory(
+            checklist=checklist, question_type=GROUP, operator=""
+        )
+        return factories.QuestionFactory(
+            checklist=checklist,
+            parent=group,
+            question_type=enums.QuestionTypes.NUMBER,
+            operator="",
+        )
+
+    def test_question_of_a_group_may_depend_on_a_top_level_question(self):
+        response = self.create_rule(self.cores, self.duration)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(
+            self.cores.dependencies.get().depends_on_question, self.duration
+        )
+
+    def test_question_of_a_group_cannot_depend_on_one_of_the_same_group(self):
+        response = self.create_rule(self.code, self.cores)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_question_of_a_group_cannot_depend_on_one_of_another_group(self):
+        response = self.create_rule(
+            self.code, self.other_group_question(self.checklist)
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_top_level_question_cannot_depend_on_a_question_of_a_group(self):
+        response = self.create_rule(self.duration, self.cores)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_question_of_a_group_cannot_depend_on_another_checklist(self):
+        other = factories.QuestionFactory(
+            question_type=enums.QuestionTypes.NUMBER, operator=""
+        )
+        response = self.create_rule(self.cores, other)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("own checklist", str(response.data))
+
+    def test_question_of_a_group_cannot_depend_on_its_group(self):
+        response = self.client.post(
+            factories.QuestionDependencyFactory.get_admin_list_url(),
+            {
+                "question": factories.QuestionFactory.get_admin_url(self.cores),
+                "depends_on_question": factories.QuestionFactory.get_admin_url(
+                    self.group
+                ),
+                "operator": "not_empty",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def move(self, question, **changes):
+        return self.client.patch(
+            factories.QuestionFactory.get_admin_url(question), changes, format="json"
+        )
+
+    def top_level_question(self, depends_on=None, **kwargs):
+        question = factories.QuestionFactory(
+            checklist=self.checklist,
+            question_type=enums.QuestionTypes.NUMBER,
+            operator="",
+            **kwargs,
+        )
+        if depends_on is not None:
+            factories.QuestionDependencyFactory(
+                question=question,
+                depends_on_question=depends_on,
+                required_answer_value=12,
+                operator="equals",
+            )
+        return question
+
+    def test_question_depending_on_a_top_level_question_moves_into_a_group(self):
+        question = self.top_level_question(depends_on=self.duration)
+        response = self.move(question, parent=self.group.uuid.hex)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        question.refresh_from_db()
+        self.assertEqual(question.parent, self.group)
+        self.assertEqual(question.dependencies.count(), 1)
+
+    def test_question_others_depend_on_stays_out_of_a_group(self):
+        question = self.top_level_question()
+        self.top_level_question(depends_on=question)
+        response = self.move(question, parent=self.group.uuid.hex)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_question_depending_on_another_checklist_stays_out_of_a_group(self):
+        other = factories.QuestionFactory(
+            question_type=enums.QuestionTypes.NUMBER, operator=""
+        )
+        question = self.top_level_question(depends_on=other)
+        response = self.move(question, parent=self.group.uuid.hex)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_question_depending_on_the_group_stays_out_of_it(self):
+        question = self.top_level_question(depends_on=self.group)
+        response = self.move(question, parent=self.group.uuid.hex)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_question_a_group_depends_on_stays_in_its_checklist(self):
+        factories.QuestionDependencyFactory(
+            question=self.cores,
+            depends_on_question=self.duration,
+            required_answer_value=12,
+            operator="equals",
+        )
+        response = self.move(
+            self.duration,
+            checklist=factories.ChecklistFactory.get_admin_url(
+                factories.ChecklistFactory()
+            ),
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+@ddt
+class TopLevelRuleVisibilityTest(TopLevelRuleMixin, TestCase):
+    """Two rows with no cores: complete while the column is hidden, not while
+    it is shown."""
+
+    def setUp(self):
+        self.make_rule()
+        self.rows = [self.row(), self.row(code="gromacs")]
+        self.group.required = True
+        self.group.save()
+
+    def hidden(self):
+        group = models.Question.objects.get(pk=self.group.pk)
+        return group.hidden_children_ids(self.completion.get_latest_answers())
+
+    @data((False, True), (True, False))
+    def test_required_question_is_required_only_while_shown(self, case):
+        parallel, complete = case
+        self.answer(self.parallel, parallel)
+        group_answer = self.answer(self.group, self.rows)
+
+        self.assertEqual(self.hidden(), set() if parallel else {self.cores.id})
+        self.completion.refresh_from_db()
+        self.assertEqual(self.completion.is_completed, complete)
+        progress = self.completion.get_progress()
+        self.assertEqual(bool(progress.unanswered_required_question_ids), not complete)
+        self.assertEqual(progress.percentage, 100.0 if complete else 50.0)
+        group_answer.refresh_from_db()
+        self.assertEqual(group_answer.answer_data, self.rows)
+
+    def test_unanswered_top_level_question_hides_the_question(self):
+        self.answer(self.group, self.rows)
+        self.assertEqual(self.hidden(), {self.cores.id})
+        self.completion.refresh_from_db()
+        self.assertTrue(self.completion.is_completed)
+
+    def test_question_hidden_by_a_hidden_question_is_hidden(self):
+        # "Runs in parallel" is itself shown only for an HPC project.
+        hpc = factories.QuestionFactory(
+            checklist=self.checklist,
+            question_type=enums.QuestionTypes.BOOLEAN,
+            operator="",
+        )
+        factories.QuestionDependencyFactory(
+            question=self.parallel,
+            depends_on_question=hpc,
+            required_answer_value=True,
+            operator="equals",
+        )
+        self.answer(hpc, False)
+        self.answer(self.parallel, True)
+        self.assertEqual(self.hidden(), {self.cores.id})
+
+    def test_stored_cells_of_a_hidden_question_are_kept_and_counted_again(self):
+        self.answer(self.parallel, False)
+        rows = [self.row(cores=0), self.row(code="gromacs", cores=8)]
+        self.answer(self.group, rows)
+        self.completion.refresh_from_db()
+        self.assertTrue(self.completion.is_completed)
+
+        # Shown again, the kept cells count: 0 is below the minimum.
+        models.Answer.objects.filter(question=self.parallel).update(answer_data=True)
+        self.assertFalse(self.completion.get_completion_status()[0])
+        self.assertEqual(
+            models.Answer.objects.get(question=self.group).answer_data, rows
+        )
+
+
+@ddt
+class TopLevelRuleSubmitTest(TopLevelRuleMixin, TestCase):
+    def setUp(self):
+        self.make_rule()
+
+    def submit(self, items, user=None):
+        context = {"completion": self.completion}
+        if user is not None:
+            request = test.APIRequestFactory().post("/")
+            request.user = user
+            context["request"] = request
+        serializer = serializers.AnswerSubmitSerializer(
+            data=[
+                {"question_uuid": question.uuid.hex, "answer_data": answer_data}
+                for question, answer_data in items
+            ],
+            many=True,
+            context=context,
+        )
+        return serializer, serializer.is_valid()
+
+    def test_cell_of_a_hidden_question_still_has_its_type(self):
+        # Hidden, a cell escapes the column's range, not its type: a number
+        # column takes no structure.
+        self.answer(self.parallel, False)
+        serializer, is_valid = self.submit(
+            [(self.group, [self.row(cores={"stored_file_id": "x"})])]
+        )
+        self.assertFalse(is_valid)
+        self.assertIn("Cores", str(serializer.errors))
+
+    def test_no_answer_sent_leaves_another_users_answer_deciding(self):
+        # Saving no answer deletes only the sender's own; the other user's
+        # yes then shows the column, so its cells are checked.
+        self.answer(self.parallel, True)
+        sender = self.answer(self.parallel, True).user
+        serializer, is_valid = self.submit(
+            [(self.parallel, None), (self.group, [self.row(cores=0)])],
+            user=sender,
+        )
+        self.assertFalse(is_valid)
+        self.assertIn("Cores", str(serializer.errors))
+
+    def test_no_answer_sent_hides_when_no_one_else_answered(self):
+        sender = self.answer(self.parallel, True).user
+        _, is_valid = self.submit(
+            [(self.parallel, None), (self.group, [self.row(cores=0)])],
+            user=sender,
+        )
+        self.assertTrue(is_valid)
+
+    @data((False, True), (True, False))
+    def test_cell_of_a_hidden_question_is_kept_unchecked(self, case):
+        parallel, valid = case
+        self.answer(self.parallel, parallel)
+        rows = [self.row(cores=0), self.row(code="gromacs")]
+        serializer, is_valid = self.submit([(self.group, rows)])
+        self.assertEqual(is_valid, valid, serializer.errors)
+        if valid:
+            self.assertEqual(serializer.validated_data[0]["answer_data"], rows)
+        else:
+            self.assertIn("Cores", str(serializer.errors))
+
+    @data((False, True), (True, False))
+    def test_answer_sent_with_the_rows_decides(self, case):
+        # The stored answer says the opposite of the one sent.
+        parallel, valid = case
+        self.answer(self.parallel, not parallel)
+        _, is_valid = self.submit(
+            [(self.parallel, parallel), (self.group, [self.row(cores=0)])]
+        )
+        self.assertEqual(is_valid, valid)
+
+    def test_single_answer_is_judged_by_the_stored_answers(self):
+        self.answer(self.parallel, False)
+        serializer = serializers.AnswerSubmitSerializer(
+            data={
+                "question_uuid": self.group.uuid.hex,
+                "answer_data": [self.row(cores=0)],
+            },
+            context={"completion": self.completion},
+        )
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+
+
+class TopLevelRuleServingTest(TopLevelRuleMixin, test.APITestCase):
+    def setUp(self):
+        self.make_rule()
+        self.fixture = structure_fixtures.ProjectFixture()
+        self.viewset = MockUserChecklistViewSet()
+        self.project_uuid = self.fixture.project.uuid.hex
+        self.viewset._test_objects[self.project_uuid] = self.fixture.project
+        self.viewset._checklist_completions[self.fixture.project.uuid] = self.completion
+        self.viewset.kwargs = {"uuid": self.project_uuid}
+
+    def get_checklist(self):
+        request = test.APIRequestFactory().get("/", {"include_all": "true"})
+        request.user = self.fixture.staff
+        with CaptureQueriesContext(connection) as queries:
+            response = self.viewset.checklist(request, uuid=self.project_uuid)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return response.data, len(queries)
+
+    def test_question_of_a_group_is_served_with_its_dependencies(self):
+        data, _ = self.get_checklist()
+        group = next(q for q in data["questions"] if q["question_type"] == GROUP)
+        children = {child["description"]: child for child in group["children"]}
+        self.assertEqual(
+            children["Cores"]["dependencies_info"],
+            {
+                "logic": enums.DependencyLogicOperators.AND,
+                "conditions": [
+                    {
+                        "question_uuid": self.parallel.uuid.hex,
+                        "question_description": "Runs in parallel",
+                        "operator": "equals",
+                        "required_value": True,
+                    }
+                ],
+            },
+        )
+        self.assertIsNone(children[self.code.description]["dependencies_info"])
+
+    def add_group(self):
+        group = factories.QuestionFactory(
+            checklist=self.checklist, question_type=GROUP, operator=""
+        )
+        for _ in range(2):
+            child = factories.QuestionFactory(
+                checklist=self.checklist,
+                parent=group,
+                question_type=enums.QuestionTypes.NUMBER,
+                required=True,
+                operator="",
+            )
+            factories.QuestionDependencyFactory(
+                question=child,
+                depends_on_question=self.parallel,
+                required_answer_value=True,
+                operator="equals",
+            )
+        self.answer(group, [{child.uuid.hex: 1}])
+
+    def test_query_count_does_not_grow_with_groups(self):
+        self.answer(self.parallel, True)
+        self.add_group()
+        _, baseline = self.get_checklist()
+        for _ in range(3):
+            self.add_group()
+        self.assertEqual(self.get_checklist()[1], baseline)

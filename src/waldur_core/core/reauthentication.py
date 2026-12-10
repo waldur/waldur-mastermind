@@ -11,6 +11,9 @@ re-authenticate with.
 
 A grant is bound to the user who obtained it and to one action, is
 single-use, and expires after ``REAUTHENTICATION_GRANT_LIFETIME_SECONDS``.
+A grant for one of ``REUSABLE_ACTIONS`` (the reveals) is the exception: once
+used, it keeps working for the same action until
+``REAUTHENTICATION_REVEAL_REUSE_SECONDS`` after that first use.
 Staff acting on another user's account re-authenticate as themselves: the
 grant always belongs to the user making the request.
 
@@ -33,7 +36,12 @@ from rest_framework import exceptions, status
 from rest_framework.throttling import ScopedRateThrottle
 
 from waldur_core.configuration import config
-from waldur_core.core.auth_utils import is_delegated
+from waldur_core.core.auth_utils import (
+    AUTH_METHOD_OIDC,
+    AUTH_METHOD_PAT,
+    get_auth_method,
+    is_delegated,
+)
 from waldur_core.core.enums import ReauthenticationAction, ReauthenticationMethod
 from waldur_core.core.exceptions import ThrottledWithRetryAfter
 from waldur_core.core.models import ReauthenticationGrant, User
@@ -152,6 +160,31 @@ def grant_lifetime() -> timedelta:
     return timedelta(seconds=config.REAUTHENTICATION_GRANT_LIFETIME_SECONDS)
 
 
+# The actions whose grant is not used up by its first use. Each hands the user
+# a copy of one of their own secrets, so a second reveal soon after the first
+# exposes nothing the first did not, while asking again on every reload of the
+# inference playground, or for each of a user's keys, would teach people to
+# confirm without reading. Changes to the account stay single-use.
+REUSABLE_ACTIONS = (
+    ReauthenticationAction.REVEAL_API_KEY,
+    ReauthenticationAction.REVEAL_INITIAL_PASSWORD,
+)
+
+
+def reuse_window() -> timedelta:
+    # A negative setting means no reuse, not a window that ended in the past.
+    return timedelta(seconds=max(0, config.REAUTHENTICATION_REVEAL_REUSE_SECONDS))
+
+
+def reuse_seconds(action) -> int:
+    """How long a grant for ``action`` keeps working after its first use; 0
+    when its first use uses it up. The challenge tells the client, so that it
+    keeps a grant only while the server would still take it."""
+    if action not in REUSABLE_ACTIONS:
+        return 0
+    return int(reuse_window().total_seconds())
+
+
 def is_impersonated(user) -> bool:
     # ImpersonationAuthentication sets the impersonator on the user it returns.
     return getattr(user, "impersonator", None) is not None
@@ -184,6 +217,9 @@ class ReauthenticationRequired(exceptions.APIException):
                 "methods": list(methods),
             }
         )
+        # Set after APIException has turned every value into an error string:
+        # a client reads it as the number it is.
+        self.detail["reuse_seconds"] = reuse_seconds(action)
 
 
 class ReauthenticationThrottled(ThrottledWithRetryAfter):
@@ -296,22 +332,32 @@ def issue_grant(user, action, method):
 def _take_grant(user, action, secret):
     if not secret:
         return None
+    now = timezone.now()
+    reusable = action in REUSABLE_ACTIONS
     # The conditions are part of the locking query, so of two requests with
-    # the same grant the second one, once the first commits, finds no row.
-    grant = (
-        ReauthenticationGrant.objects.select_for_update()
-        .filter(
-            user_id=user.pk,
-            action=action,
-            secret_hash=ReauthenticationGrant.hash_secret(secret),
-            used_at__isnull=True,
-            expires_at__gt=timezone.now(),
-        )
-        .first()
+    # the same single-use grant the second one, once the first commits, finds
+    # no row.
+    grants = ReauthenticationGrant.objects.select_for_update().filter(
+        user_id=user.pk,
+        action=action,
+        secret_hash=ReauthenticationGrant.hash_secret(secret),
+        expires_at__gt=now,
     )
-    if grant is not None:
-        grant.used_at = timezone.now()
-        grant.save(update_fields=["used_at"])
+    if not reusable:
+        grants = grants.filter(used_at__isnull=True)
+    grant = grants.first()
+    if grant is None or grant.used_at is not None:
+        # A reused grant keeps the window its first use set: reusing it does
+        # not extend it.
+        return grant
+    grant.used_at = now
+    update_fields = ["used_at"]
+    if reusable:
+        # From its first use, a reusable grant works until the window ends,
+        # whatever was left of its lifetime. A window of 0 ends it now.
+        grant.expires_at = now + reuse_window()
+        update_fields.append("expires_at")
+    grant.save(update_fields=update_fields)
     return grant
 
 
@@ -320,10 +366,14 @@ def _take_grant(user, action, secret):
 # identity provider can re-authenticate. Changing the email still needs the
 # code sent to the new address. Without the token action, a deployment where
 # everyone signs in through an identity provider could not create or rotate a
-# personal access token at all; each one is recorded as waived.
+# personal access token at all; each one is recorded as waived. The reveals
+# hand the user their own secrets: refusing them would leave every user of such
+# a deployment without them.
 WAIVABLE_ACTIONS = (
     ReauthenticationAction.CHANGE_EMAIL,
     ReauthenticationAction.CREATE_PERSONAL_ACCESS_TOKEN,
+    ReauthenticationAction.REVEAL_API_KEY,
+    ReauthenticationAction.REVEAL_INITIAL_PASSWORD,
 )
 
 
@@ -361,7 +411,8 @@ def guarded(
     The grant is locked and marked used in the transaction the body runs in,
     so an action that fails leaves it unused. Without a valid grant the body
     does not run: the request gets the challenge, and the refusal is recorded
-    outside that transaction so that it stays recorded.
+    outside that transaction so that it stays recorded. A reveal sent without
+    any grant gets the challenge unrecorded (see ``REUSABLE_ACTIONS``).
 
     ``waive_without_methods``: a caller who has no method at all, making one
     of ``WAIVABLE_ACTIONS``, goes through without a grant, and that is
@@ -390,10 +441,50 @@ def guarded(
             emit_waived(user, action)
         return
     if not methods:
-        reason = "the user has no method to confirm their identity with"
+        emit_refused(
+            user, action, "the user has no method to confirm their identity with"
+        )
     elif secret:
-        reason = "the re-authentication grant is not valid for it"
-    else:
-        reason = "no re-authentication grant was given"
-    emit_refused(user, action, reason)
+        emit_refused(user, action, "the re-authentication grant is not valid for it")
+    elif action not in REUSABLE_ACTIONS:
+        emit_refused(user, action, "no re-authentication grant was given")
+    # A reveal sent without a grant is only asking for the challenge: a client
+    # keeping a reusable grant sends it after the first request is challenged,
+    # so recording each of those would fill the user's log with refusals that
+    # were never real. The grant it then sends is recorded as used, or refused.
     raise ReauthenticationRequired(action, methods)
+
+
+# The credentials each reveal admits without a grant. An OIDC access token is
+# what HomePort signs in with under OIDC_ACCESS_TOKEN_ENABLED, and cannot
+# obtain a grant until sign-in through an identity provider can
+# re-authenticate. A personal access token reveals an API key when the view
+# finds it carries the reveal scope, which a CI/CD pipeline relies on;
+# creating it needed a grant already. It never reveals an initial password,
+# and is not let past the grant for one even if the view's check changes.
+REVEAL_CREDENTIALS_WITHOUT_GRANT = {
+    ReauthenticationAction.REVEAL_API_KEY: (AUTH_METHOD_PAT, AUTH_METHOD_OIDC),
+    ReauthenticationAction.REVEAL_INITIAL_PASSWORD: (AUTH_METHOD_OIDC,),
+}
+
+
+@contextmanager
+def guarded_reveal(request, action: ReauthenticationAction):
+    """Run the body of a reveal of a secret that works outside Waldur.
+
+    On the user's own sign-in -- the API token every sign-in returns, or a
+    session -- the reveal is guarded as an account change is, and waived for a
+    user who signs in only through an identity provider. A credential that
+    ``REVEAL_CREDENTIALS_WITHOUT_GRANT`` lists for the action goes through
+    without a grant; any other is held to ``guarded``, which refuses a
+    delegated one. Staff impersonating the user are refused, whatever their
+    credential.
+    """
+    if not is_impersonated(request.user) and (
+        get_auth_method(getattr(request, "auth", None))
+        in REVEAL_CREDENTIALS_WITHOUT_GRANT[action]
+    ):
+        yield None
+        return
+    with guarded(request, action, waive_without_methods=True) as grant:
+        yield grant

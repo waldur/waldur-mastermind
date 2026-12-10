@@ -2110,7 +2110,7 @@ def get_proposal_field_metadata(call) -> list[dict]:
     shown, and nothing tells them. Loosening stays open in both directions.
     """
     states = models.CallProposalFieldConfig.get_states_for_call(call)
-    has_proposals = models.Proposal.objects.filter(round__call=call).exists()
+    has_proposals = call.has_proposals()
     every_state = [state for state, _label in ProposalFieldStates.CHOICES]
     metadata = []
     for field_name, usage in PROPOSAL_CONFIGURABLE_FIELDS.items():
@@ -3849,9 +3849,11 @@ class ProtectedCallSerializer(PublicCallSerializer):
         allow_null=True,
         help_text="Compliance checklist that proposals must complete before submission",
     )
+    # Every account, so that a request resending the seat of a chair who was
+    # deactivated since is accepted; a new chair is checked for the role.
     panel_chair = serializers.SlugRelatedField(
         slug_field="uuid",
-        queryset=core_models.User.objects.all(),
+        queryset=core_models.User.all_objects.all(),
         required=False,
         allow_null=True,
     )
@@ -3861,7 +3863,7 @@ class ProtectedCallSerializer(PublicCallSerializer):
     panel_chair_name = serializers.ReadOnlyField(source="panel_chair.full_name")
     panel_vice_chair = serializers.SlugRelatedField(
         slug_field="uuid",
-        queryset=core_models.User.objects.all(),
+        queryset=core_models.User.all_objects.all(),
         required=False,
         allow_null=True,
     )
@@ -4073,7 +4075,7 @@ class ProtectedCallSerializer(PublicCallSerializer):
 
     @extend_schema_field(serializers.BooleanField())
     def get_has_proposals(self, obj) -> bool:
-        return models.Proposal.objects.filter(round__call=obj).exists()
+        return obj.has_proposals()
 
     @extend_schema_field(serializers.BooleanField())
     def get_has_scored_reviews(self, obj) -> bool:
@@ -4180,6 +4182,10 @@ class ProtectedCallSerializer(PublicCallSerializer):
         return attrs
 
     def validate_applicant_cc_roles(self, value):
+        # The list the call holds may name a role since renamed or removed.
+        call = self.instance
+        if isinstance(call, models.Call) and value == call.applicant_cc_roles:
+            return value
         return models.normalize_applicant_cc_roles(value)
 
     def validate_image(self, image):
@@ -4327,7 +4333,7 @@ class ProtectedCallSerializer(PublicCallSerializer):
                 }
             )
 
-    def _validate_panel_seat(self, user, label):
+    def _validate_panel_seat(self, user, field, label):
         if self.instance is None:
             if user is None:
                 return None
@@ -4342,24 +4348,16 @@ class ProtectedCallSerializer(PublicCallSerializer):
         # managing organisation, so no field-level check is needed here.
         if user is None:
             return None
-        if (
-            not permissions_utils.get_users(
-                self.instance, permissions_enums.RoleEnum.CALL_PANEL_MEMBER
-            )
-            .filter(pk=user.pk)
-            .exists()
-        ):
-            raise serializers.ValidationError(
-                _("Panel %(seat)s must hold the panel member role on this call.")
-                % {"seat": label}
-            )
+        conflict = self.instance.panel_seat_conflict(field, user.pk)
+        if conflict:
+            raise serializers.ValidationError(conflict)
         return user
 
     def validate_panel_chair(self, user):
-        return self._validate_panel_seat(user, "chair")
+        return self._validate_panel_seat(user, "panel_chair", "chair")
 
     def validate_panel_vice_chair(self, user):
-        return self._validate_panel_seat(user, "vice-chair")
+        return self._validate_panel_seat(user, "panel_vice_chair", "vice-chair")
 
     def _validate_chairs(self, attrs):
         """The chair and the vice-chair are two people."""
@@ -4413,7 +4411,7 @@ class ProtectedCallSerializer(PublicCallSerializer):
         call: models.Call = self.instance
         if call is None or not value:
             return value
-        if not models.Proposal.objects.filter(round__call=call).exists():
+        if not call.has_proposals():
             return value
 
         current = models.CallProposalFieldConfig.get_states_for_call(call)
@@ -4469,11 +4467,11 @@ class ProtectedCallSerializer(PublicCallSerializer):
     def validate_compliance_checklist(self, value):
         """Prevent changing compliance checklist if proposals exist."""
         call: models.Call = self.instance
-        if call and models.Proposal.objects.filter(round__call=call).exists():
-            if value != call.compliance_checklist:
-                raise serializers.ValidationError(
-                    "Cannot change compliance checklist when proposals exist"
-                )
+        conflict = call and call.proposals_lock_conflict(
+            "compliance_checklist_id", value.pk if value else None
+        )
+        if conflict:
+            raise serializers.ValidationError(conflict)
         return value
 
     def validate_project_name_template(self, value):
@@ -4510,17 +4508,12 @@ class ProtectedCallSerializer(PublicCallSerializer):
 
     def validate_proposal_slug_template(self, value):
         """Validate that the template only uses allowed placeholders."""
-        # Prevent changing template if proposals exist. An empty template
-        # and no template both mean the default one.
         call: models.Call = self.instance
-        if (
-            call
-            and (value or None) != (call.proposal_slug_template or None)
-            and call.has_proposals()
-        ):
-            raise serializers.ValidationError(
-                "Cannot change proposal slug template when proposals exist"
-            )
+        conflict = call and call.proposals_lock_conflict(
+            "proposal_slug_template", value
+        )
+        if conflict:
+            raise serializers.ValidationError(conflict)
 
         if not value:
             return value
@@ -4638,7 +4631,10 @@ class ProtectedCallSerializer(PublicCallSerializer):
             # Same lock RequestedResourceSerializer.create takes: a request
             # added concurrently either shows up here or sees single mode.
             models.Call.objects.select_for_update(no_key=True).get(pk=instance.pk)
-            instance.check_can_allow_one_request_only()
+            try:
+                instance.check_can_allow_one_request_only()
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError(serializers.as_serializer_error(exc))
         has_visibility = "applicant_visibility_config" in validated_data
         visibility_data = validated_data.pop("applicant_visibility_config", None)
         field_config_data = validated_data.pop("proposal_field_config", None)

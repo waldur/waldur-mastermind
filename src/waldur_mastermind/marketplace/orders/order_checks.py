@@ -522,30 +522,34 @@ def confirm_offering_consent(
     accepting_terms_of_service: bool,
     preview: Preview | None = None,
 ) -> None:
+    """Record the consent of a user who accepts the terms with the order (a
+    remote offering pushes only consenting users). Only where the provider
+    creates offering users is every order refused without it."""
     offering = order.offering
     if has_support_access(actor.request):
-        return
-    if not offering.plugin_options.get(
-        "service_provider_can_create_offering_user", False
-    ):
         return
     if not offering.has_terms_of_service():
         return
     if offering.check_user_consent(actor.user):
         return
     if not accepting_terms_of_service:
-        raise serializers.ValidationError(
-            _("You must accept Terms of Service before creating orders.")
-        )
+        if offering.plugin_options.get(
+            "service_provider_can_create_offering_user", False
+        ):
+            raise serializers.ValidationError(
+                _("You must accept Terms of Service before creating orders.")
+            )
+        return
     if preview is not None:
         # A preview records no consent; the order placed for real does.
         return
     active_tos = offering.terms_of_service_configs.filter(is_active=True).first()
     version = active_tos.version if active_tos else ""
-    catalog_models.UserOfferingConsent.objects.get_or_create(
+    # A revoked consent is given again, as in UserOfferingConsentCreateSerializer.
+    catalog_models.UserOfferingConsent.objects.update_or_create(
         user=actor.user,
         offering=offering,
-        defaults={"version": version},
+        defaults={"version": version, "revocation_date": None},
     )
 
 

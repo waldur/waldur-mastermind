@@ -51,7 +51,7 @@ the account it was created for:
 
 ## Revealing it
 
-`GET /api/marketplace-offering-users/<uuid>/reveal_initial_password/` returns
+`POST /api/marketplace-offering-users/<uuid>/reveal_initial_password/` returns
 `{"password": "..."}` with `Cache-Control: no-store`, and logs
 `marketplace_offering_user_initial_password_revealed`. It answers `409` when
 nothing is stored or the value cannot be decrypted with the configured keys.
@@ -60,8 +60,9 @@ Only the offering user's own user reveals it, signed in as themselves:
 
 | Caller | Result |
 | --- | --- |
-| The member, with their API token or session | `200` |
-| The member, with an OIDC access token | `200` |
+| The member, with their API token or session, and a re-authentication grant | `200` |
+| The member, with their API token or session, and no grant | `401` challenge |
+| The member, with an OIDC access token | `200`, no grant needed |
 | The member, with a personal access token | `403`, whatever its scopes |
 | Staff impersonating the member | `403` |
 | Anyone else who can see the offering user: service provider, staff, support | `403` |
@@ -80,6 +81,24 @@ Only the offering user's own user reveals it, signed in as themselves:
   with the member's OIDC token can reveal the password. This is a deliberate
   choice, kept consistent with API keys.
 
-The reveal does not yet ask for step-up re-authentication, so a stolen session
-or API token is enough to read it. The API key reveal has the same gap; both are
-tracked in waldur/waldur-mastermind#1296.
+- **Step-up re-authentication.** The API token is what every sign-in returns,
+  so holding it or a session is not enough. The request needs a grant for the
+  `reveal_initial_password` action in the `X-Reauthentication-Grant` header
+  (see [Re-authentication](personal-access-tokens.md#re-authentication)), or
+  gets the `401` `reauthentication_required` challenge. Once used, the grant
+  keeps revealing initial passwords, and nothing else, until
+  `REAUTHENTICATION_REVEAL_REUSE_SECONDS` (default 600) after that first use;
+  every reveal is still logged, and `0` makes it single-use.
+  A member who signs in only through an identity provider, with no password or
+  passkey to confirm with, reveals without one, and the reveal is recorded as
+  `reauthentication_waived`. A password counts only while local sign-in
+  (`LOCAL_SIGNIN`) is enabled, so with it disabled such a member is waived even
+  if a password is set. A member who had a local credential and lost it is not
+  waived, nor is a service account. An OIDC access token cannot obtain a grant,
+  so it reveals without one, as for an API key. A reveal sent with no grant
+  gets the challenge without a `reauthentication_refused` event; a grant that
+  is not valid for it is recorded as refused (see
+  [Resource API keys](resource-api-keys.md#revealing-a-key-needs-re-authentication)).
+- **`POST`, not `GET`**, because a reveal is not a safe read: it writes an audit
+  event and hands out a live secret, which prefetchers, link scanners and
+  cross-site requests must not be able to trigger.

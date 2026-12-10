@@ -233,7 +233,6 @@ depends_on = [
     "waldur_auth_social",
     "waldur_core.configuration",
     "waldur_mastermind.chat",
-    "waldur_mastermind.invoices",
     "waldur_mastermind.marketplace.accounts",
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.maintenance",
@@ -369,6 +368,7 @@ path = "waldur_mastermind.marketplace_remote"
 layer = "integrations"
 depends_on = [
     "waldur_auth_social",
+    "waldur_core.configuration",
     "waldur_core.logging",
     "waldur_core.media",
     "waldur_core.permissions",
@@ -801,7 +801,6 @@ depends_on = [
     "waldur_core.user_actions",
     "waldur_core.users",
     "waldur_mastermind.common",
-    "waldur_mastermind.invoices",
     "waldur_mastermind.marketplace.billing_mode",
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.dependents",
@@ -1551,6 +1550,7 @@ expose = [
     "role_scopes(\\..*)?",
     "offering_resources(\\..*)?",
     "provider_accounts(\\..*)?",
+    "offering_checks(\\..*)?",
     "agent_configuration(\\..*)?",
     "detail_loaders(\\..*)?",
     "services(\\..*)?",
@@ -1629,7 +1629,7 @@ visibility = [
 [[interfaces]]
 from = ["waldur_mastermind.marketplace.catalog"]
 expose = ["views(\\..*)?"]
-visibility = ["waldur_mastermind.chat", "waldur_mastermind.proposal"]
+visibility = ["waldur_mastermind.proposal"]
 
 [[interfaces]]
 from = ["waldur_mastermind.marketplace.catalog"]

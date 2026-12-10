@@ -2,7 +2,7 @@
 evaluator role, and an evaluator role for the proposal's own reviewers."""
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from rest_framework import serializers, status, test
+from rest_framework import status, test
 
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.fixtures import CallRole, ProposalRole
@@ -238,6 +238,30 @@ class VicePanelChairTest(EvaluatorRoleTestMixin, test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("panel_vice_chair", response.data)
 
+    def test_a_deactivated_vice_chair_can_be_resent(self):
+        self.call.panel_vice_chair = self.panel_2
+        self.call.save(update_fields=["panel_vice_chair"])
+        self.panel_2.is_active = False
+        self.panel_2.save(update_fields=["is_active"])
+
+        response = self.patch(
+            panel_vice_chair=self.panel_2.uuid.hex, description="Changed"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_a_deactivated_user_cannot_become_vice_chair(self):
+        self.panel_2.is_active = False
+        self.panel_2.save(update_fields=["is_active"])
+
+        response = self.patch(panel_vice_chair=self.panel_2.uuid.hex)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            response.data["panel_vice_chair"],
+            ["Panel vice-chair's account is deactivated."],
+        )
+
     def test_the_chair_cannot_be_vice_chair(self):
         response = self.patch(panel_chair=self.panel_2.uuid.hex)
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
@@ -246,7 +270,7 @@ class VicePanelChairTest(EvaluatorRoleTestMixin, test.APITestCase):
         self.assertIn("panel_vice_chair", response.data)
         self.call.refresh_from_db()
         self.call.panel_vice_chair = self.panel_2
-        with self.assertRaises(serializers.ValidationError):
+        with self.assertRaises(DjangoValidationError):
             self.call.clean()
 
     def test_a_panel_member_cannot_set_it(self):

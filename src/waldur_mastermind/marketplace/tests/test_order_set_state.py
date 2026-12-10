@@ -1,6 +1,8 @@
+import datetime
 import traceback
 
 from ddt import data, ddt, unpack
+from freezegun import freeze_time
 from rest_framework import status, test
 
 from waldur_core.logging.enums import EventType
@@ -59,6 +61,52 @@ class OrderSetStateExecutingTest(BaseOrderSetStateTest):
     def test_user_cannot_set_executing_state(self, user):
         response = self.item_set_state_executing(user)
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    @data(OrderStates.PENDING_PROVIDER, OrderStates.PENDING_CONSUMER)
+    @freeze_time("2020-01-02")
+    def test_creation_in_expired_project_cannot_start_executing(self, state):
+        # The site agent's route out of pending review must refuse what
+        # approve_by_provider refuses, or the resource is provisioned anyway.
+        self.project.end_date = datetime.date(2020, 1, 1)
+        self.project.save()
+        self.order.type = OrderTypes.CREATE
+        self.order.state = state
+        self.order.save()
+
+        response = self.item_set_state_executing("offering_manager")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.state, state)
+
+    @freeze_time("2020-01-02")
+    def test_creation_of_expired_resource_cannot_start_executing(self):
+        self.order.type = OrderTypes.CREATE
+        self.order.state = OrderStates.PENDING_PROVIDER
+        self.order.save()
+        self.order.resource.end_date = datetime.date(2020, 1, 1)
+        self.order.resource.save()
+
+        response = self.item_set_state_executing("offering_manager")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.state, OrderStates.PENDING_PROVIDER)
+
+    @freeze_time("2020-01-02")
+    def test_termination_in_expired_project_can_start_executing(self):
+        # The end-date sweeps place these in expired projects.
+        self.project.end_date = datetime.date(2020, 1, 1)
+        self.project.save()
+        self.order.type = OrderTypes.TERMINATE
+        self.order.state = OrderStates.PENDING_PROVIDER
+        self.order.save()
+
+        response = self.item_set_state_executing("offering_manager")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.state, OrderStates.EXECUTING)
 
     def item_set_state_executing(self, user):
         user = getattr(self.fixture, user)

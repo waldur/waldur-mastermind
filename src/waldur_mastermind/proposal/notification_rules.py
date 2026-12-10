@@ -22,6 +22,8 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.proposal import dry_run_context, managers, models, proposal_roles
 from waldur_mastermind.proposal.enums import (
     COMMON_NOTIFICATION_RULES,
+    CONTRIBUTION_DECLINED_NOTIFICATION_RULES,
+    PANEL_CHAIR_CONTRIBUTION_DECLINED_NOTIFICATION_RULES,
     PANEL_CHAIR_NOTIFICATION_RULES,
     ContributorSources,
     NotificationRuleRecipients,
@@ -53,19 +55,32 @@ def default_rules(call_step):
 
     Every step warns its completer and the call managers before it lapses
     and when it does; its kind adds its own (the applicant is reminded of a
-    step that is theirs), and a panel step involves the panel chair. By
-    default the applicant is not told that evaluation is progressing; a
-    manager can opt in with a step_started → applicant rule on the allocation
-    decision.
+    step that is theirs), and a panel step involves the panel chair. A step
+    whose contributors are named people, other than assigned reviewers,
+    tells the call managers, and a panel step's chair, of each contribution
+    declined. By default the applicant is
+    not told that evaluation is progressing; a manager can opt in with a
+    step_started → applicant rule on the allocation decision.
     """
     rules = list(COMMON_NOTIFICATION_RULES)
     kind = call_step.kind_definition
     if kind:
         rules += kind.default_notification_rules
+    declinable = (
+        call_step.collects_contributions
+        and not call_step.per_requested_offering
+        # A reviewer sends back the review itself, which review_rejected
+        # announces: their slot is never declined on its own.
+        and call_step.contributor_source_kind != ContributorSources.ASSIGNED_REVIEWERS
+    )
+    if declinable:
+        rules += CONTRIBUTION_DECLINED_NOTIFICATION_RULES
     if call_step.completer == ResponsibleRoles.PANEL_MEMBER:
         # The chair is the completer of a panel_chair step: its own
         # responsible_role rules address them already.
         rules += PANEL_CHAIR_NOTIFICATION_RULES
+        if declinable:
+            rules += PANEL_CHAIR_CONTRIBUTION_DECLINED_NOTIFICATION_RULES
     return rules
 
 
@@ -512,6 +527,22 @@ def dispatch_contribution_submitted(contribution):
     dispatch_step_event(
         contribution.proposal_step,
         NotificationRuleTriggers.CONTRIBUTION_SUBMITTED,
+        occurrence,
+    )
+
+
+def dispatch_contribution_declined(contribution):
+    """Queue the step's ``contribution_declined`` mail for one contribution its
+    contributor declined, once per decline: the step now needs someone else
+    for it. A contribution the call's managers withdrew is not announced."""
+    if contribution.status != StepContributionStatuses.DECLINED:
+        return
+    occurrence = (
+        f"{contribution.uuid.hex}:{int(contribution.modified.timestamp() * 1000)}"
+    )
+    dispatch_step_event(
+        contribution.proposal_step,
+        NotificationRuleTriggers.CONTRIBUTION_DECLINED,
         occurrence,
     )
 

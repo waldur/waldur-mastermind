@@ -8,6 +8,7 @@ from django.test import override_settings
 from rest_framework import test
 
 from waldur_auth_social.const import ProviderChoices
+from waldur_core.configuration.testing import override_config
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.permissions.models import Role, UserRole
@@ -36,7 +37,12 @@ REMOTE_CUSTOMER_UUID = uuid.uuid4().hex
     task_always_eager=True,
     task_eager_propagates=True,
 )
-class RemoteProjectPermissionsTestCase(test.APITransactionTestCase):
+class RemoteProjectPermissionsBaseTestCase(test.APITransactionTestCase):
+    """
+    APITransactionTestCase required: a role change is pushed to the remote
+    Waldur from transaction.on_commit in sync_permission_with_remote.
+    """
+
     def setUp(self) -> None:
         self.dns_patcher = create_selective_dns_mock()
         self.dns_patcher.start()
@@ -105,6 +111,18 @@ class RemoteProjectPermissionsTestCase(test.APITransactionTestCase):
         self.dns_patcher.stop()
         super().tearDown()
 
+    def sync_team(self):
+        """Ask for the team sync; run the task it queues at once."""
+        self.client.force_login(self.fixture.staff)
+        with mock.patch.object(
+            tasks.sync_resource_team, "delay", side_effect=tasks.sync_resource_team
+        ):
+            return self.client.post(
+                f"http://testserver/api/remote-waldur-api/sync_resource_project_permissions/{self.resource.uuid.hex}/"
+            )
+
+
+class RemoteProjectPermissionsTestCase(RemoteProjectPermissionsBaseTestCase):
     def test_create_remote_permission(self):
         mock_eduteams = self.mock_remote_eduteams()
         mock_list_projects = self.mock_list_projects()
@@ -238,16 +256,6 @@ class RemoteProjectPermissionsTestCase(test.APITransactionTestCase):
         self.assertFalse(mock_eduteams.called)
         self.assertFalse(mock_list_projects.called)
         self.assertFalse(add_user_mock.called)
-
-    def sync_team(self):
-        """Ask for the team sync; run the task it queues at once."""
-        self.client.force_login(self.fixture.staff)
-        with mock.patch.object(
-            tasks.sync_resource_team, "delay", side_effect=tasks.sync_resource_team
-        ):
-            return self.client.post(
-                f"http://testserver/api/remote-waldur-api/sync_resource_project_permissions/{self.resource.uuid.hex}/"
-            )
 
     def test_sync_of_a_large_team_is_not_cut_short(self):
         # Three requests a member: far past the 20 a web request is allowed.
@@ -423,6 +431,150 @@ class RemoteProjectPermissionsTestCase(test.APITransactionTestCase):
         for call in list_users_mock.calls:
             self.assertNotEqual(call.request.url.params.get("user"), remote_user_uuid)
         self.assertEqual(add_user_mock.call_count, 1)
+        self.assertEqual(
+            get_request_data(add_user_mock)["role"], RoleEnum.PROJECT_MANAGER.value
+        )
+
+
+@override_settings(
+    WALDUR_AUTH_SOCIAL={"ENABLE_EDUTEAMS_SYNC": True},
+    task_always_eager=True,
+    task_eager_propagates=True,
+)
+class RemoteProjectPermissionsConsentTestCase(RemoteProjectPermissionsBaseTestCase):
+    """While the Terms of Service gate is on, only users who accepted the
+    terms are pushed to the remote Waldur: it trusts this one to vet them."""
+
+    def setUp(self):
+        super().setUp()
+        marketplace_models.OfferingTermsOfService.objects.create(
+            offering=self.offering,
+            terms_of_service="Terms",
+            version="1.0",
+            is_active=True,
+        )
+
+    def accept_terms(self, user):
+        return marketplace_models.UserOfferingConsent.objects.create(
+            user=user, offering=self.offering, version="1.0"
+        )
+
+    @override_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=True)
+    def test_role_grant_is_not_pushed_without_consent(self):
+        eduteams_mock = self.mock_remote_eduteams()
+        self.mock_list_projects()
+        self.mock_list_users([])
+        add_user_mock = self.mock_add_user()
+
+        self.project.add_user(user=self.new_user, role=ProjectRole.ADMIN)
+
+        self.assertFalse(eduteams_mock.called)
+        self.assertFalse(add_user_mock.called)
+
+    @override_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=True)
+    def test_role_grant_is_pushed_with_consent(self):
+        self.mock_remote_eduteams()
+        self.mock_list_projects()
+        self.mock_list_users([])
+        add_user_mock = self.mock_add_user()
+        self.accept_terms(self.new_user)
+
+        self.project.add_user(user=self.new_user, role=ProjectRole.ADMIN)
+
+        self.assertEqual(
+            get_request_data(add_user_mock),
+            {
+                "user": REMOTE_USER_UUID,
+                "role": RoleEnum.PROJECT_ADMIN.value,
+                "expiration_time": None,
+            },
+        )
+
+    @override_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=False)
+    def test_role_grant_is_pushed_without_consent_while_consent_is_not_enforced(
+        self,
+    ):
+        self.mock_remote_eduteams()
+        self.mock_list_projects()
+        self.mock_list_users([])
+        add_user_mock = self.mock_add_user()
+
+        self.project.add_user(user=self.new_user, role=ProjectRole.ADMIN)
+
+        self.assertTrue(add_user_mock.called)
+
+    @override_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=True)
+    def test_role_revocation_is_pushed_without_consent(self):
+        # A user pushed before the gate was turned on is still withdrawn.
+        self.mock_remote_eduteams()
+        self.mock_list_projects()
+        self.mock_list_users([{"expiration_time": None}])
+        delete_user_mock = self.mock_delete_user()
+        self.project.add_user(user=self.new_user, role=ProjectRole.ADMIN)
+
+        self.project.remove_user(user=self.new_user, role=ProjectRole.ADMIN)
+
+        self.assertEqual(
+            get_request_data(delete_user_mock),
+            {"user": REMOTE_USER_UUID, "role": RoleEnum.PROJECT_ADMIN.value},
+        )
+
+    @override_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=True)
+    def test_sync_resource_team_withdraws_user_without_consent(self):
+        manager = self.fixture.manager
+        self.resource.backend_id = uuid.uuid4().hex
+        self.resource.save()
+        remote_manager_uuid = uuid.uuid4().hex
+        self.mock_list_projects()
+        eduteams_mock = self.mock_remote_eduteams()
+        respx.get(
+            f"{self.api_url}/api/marketplace-resources/{self.resource.backend_id}/team/"
+        ).respond(
+            200,
+            json=[
+                {
+                    "url": f"{self.api_url}/api/users/{remote_manager_uuid}/",
+                    "uuid": remote_manager_uuid,
+                    "username": manager.username,
+                    "full_name": manager.full_name,
+                    "role": RoleEnum.PROJECT_MANAGER.value,
+                    "expiration_time": None,
+                    "offering_user_username": None,
+                    "offering_user_state": None,
+                }
+            ],
+        )
+        self.mock_list_users([{"expiration_time": None}])
+        delete_user_mock = self.mock_delete_user()
+        add_user_mock = self.mock_add_user()
+
+        response = self.sync_team()
+
+        self.assertEqual(202, response.status_code)
+        self.assertFalse(eduteams_mock.called)
+        self.assertFalse(add_user_mock.called)
+        self.assertEqual(
+            get_request_data(delete_user_mock),
+            {"user": remote_manager_uuid, "role": RoleEnum.PROJECT_MANAGER.value},
+        )
+
+    @override_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=True)
+    def test_sync_resource_team_pushes_user_with_consent(self):
+        manager = self.fixture.manager
+        self.accept_terms(manager)
+        self.resource.backend_id = uuid.uuid4().hex
+        self.resource.save()
+        self.mock_list_projects()
+        self.mock_remote_eduteams()
+        respx.get(
+            f"{self.api_url}/api/marketplace-resources/{self.resource.backend_id}/team/"
+        ).respond(200, json=[])
+        self.mock_list_users([])
+        add_user_mock = self.mock_add_user()
+
+        response = self.sync_team()
+
+        self.assertEqual(202, response.status_code)
         self.assertEqual(
             get_request_data(add_user_mock)["role"], RoleEnum.PROJECT_MANAGER.value
         )

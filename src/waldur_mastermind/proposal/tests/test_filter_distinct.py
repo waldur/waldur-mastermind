@@ -1,89 +1,18 @@
-import inspect
+"""The proposal lists without the DISTINCT their state filters used to add.
 
-import django_filters
+Which filters de-duplicate, codebase-wide, is checked by
+waldur_core/core/tests/test_filter_distinct.py.
+"""
+
 from django.db import connection
-from django.test import SimpleTestCase
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status, test
 
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
-from waldur_mastermind.proposal import filters, models
+from waldur_mastermind.proposal import models
 from waldur_mastermind.proposal.enums import CallStates, ProposalStates
 from waldur_mastermind.proposal.tests import factories, fixtures
-
-
-def crosses_to_many(model, field_name):
-    """Whether the lookup path ``field_name`` follows a reverse FK or a
-    many-to-many relation, the only joins that can repeat a row; None when
-    the path cannot be read from the models (an annotation, a generic FK)."""
-    for part in field_name.split("__"):
-        field = next(
-            (f for f in model._meta.get_fields() if f.name == part),
-            None,
-        )
-        if field is None:
-            return None
-        if not field.is_relation:
-            return False
-        if field.one_to_many or field.many_to_many:
-            return True
-        model = field.related_model
-        if model is None:
-            return None
-    return False
-
-
-def field_filters():
-    """(name, filter, crosses to-many) for every filter of a model field in
-    proposal/filters.py. A method filter builds its own queryset, and
-    django-filter applies no distinct to it."""
-    for _, filterset in inspect.getmembers(filters, inspect.isclass):
-        if not issubclass(filterset, django_filters.FilterSet):
-            continue
-        model = filterset._meta.model
-        if model is None:
-            continue
-        for name, flt in filterset.base_filters.items():
-            if flt.method is not None or isinstance(flt, django_filters.OrderingFilter):
-                continue
-            yield (
-                f"{filterset.__name__}.{name}",
-                flt,
-                crosses_to_many(model, flt.field_name),
-            )
-
-
-class FilterDistinctTest(SimpleTestCase):
-    """A filter de-duplicates exactly when its lookup can repeat a row.
-
-    A MultipleChoiceFilter wraps the whole list query in SELECT DISTINCT
-    unless told otherwise; on a lookup that joins no to-many relation that
-    removes nothing, and on the proposal list it cost seconds per request
-    (waldur/waldur-mastermind#1570). The other way round, a lookup through a
-    to-many relation without it lists a row once per match."""
-
-    def test_filters_on_single_valued_lookups_skip_distinct(self):
-        self.assertEqual(
-            [
-                name
-                for name, flt, to_many in field_filters()
-                if isinstance(flt, django_filters.MultipleChoiceFilter)
-                and flt.distinct
-                and to_many is False
-            ],
-            [],
-        )
-
-    def test_filters_through_to_many_lookups_deduplicate(self):
-        self.assertEqual(
-            [
-                name
-                for name, flt, to_many in field_filters()
-                if to_many and not flt.distinct
-            ],
-            [],
-        )
 
 
 class CallProviderFilterTest(test.APITestCase):

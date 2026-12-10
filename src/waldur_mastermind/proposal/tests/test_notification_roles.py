@@ -14,6 +14,7 @@ from waldur_core.permissions.fixtures import CallRole, ProjectRole, ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import (
     call_transfer,
+    models,
     notification_rules,
     tasks,
     workflow_service,
@@ -338,6 +339,14 @@ class ApplicantCcTest(ApplicantRolesMixin, NotificationRuleDeliveryTestBase):
         )
         self.assertEqual(imported.applicant_cc_roles, self.call.applicant_cc_roles)
 
+    def test_import_takes_no_roles_for_null(self):
+        document, _ = call_transfer.export_call(self.call)
+        document["call"]["applicant_cc_roles"] = None
+        imported, _, _ = call_transfer.import_call(
+            document, self.fixture.manager, self.fixture.staff, name="Imported"
+        )
+        self.assertEqual(imported.applicant_cc_roles, [])
+
     def test_import_refuses_a_role_that_is_not_a_proposal_role(self):
         document, _ = call_transfer.export_call(self.call)
         document["call"]["applicant_cc_roles"] = [RoleEnum.PROJECT_MANAGER]
@@ -373,6 +382,13 @@ class ApplicantCcApiTest(NotificationRuleDeliveryTestBase):
                 response = self._patch(self.manager, value)
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
                 self.assertIn("applicant_cc_roles", response.data)
+
+    def test_a_held_list_naming_a_removed_role_can_be_resent(self):
+        models.Call.objects.filter(pk=self.call.pk).update(
+            applicant_cc_roles=["NO.SUCH_ROLE"]
+        )
+        response = self._patch(self.manager, ["NO.SUCH_ROLE"])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
     def test_an_applicant_cannot_choose_them(self):
         response = self._patch(self.proposal.created_by, [RoleEnum.PROPOSAL_MEMBER])

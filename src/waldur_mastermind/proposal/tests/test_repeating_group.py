@@ -44,7 +44,7 @@ def make_group(checklist, **kwargs):
     return group, name, kind, gpu
 
 
-class ApplicantFormRepeatingGroupTest(test.APITestCase):
+class ApplicantFormMixin:
     def setUp(self):
         ProposalRole.MANAGER.add_permission(PermissionEnum.MANAGE_PROPOSAL)
         ProposalRole.MANAGER.add_permission(PermissionEnum.UPDATE_PROPOSAL)
@@ -72,6 +72,8 @@ class ApplicantFormRepeatingGroupTest(test.APITestCase):
     def url(self, action):
         return factories.ProposalFactory.get_url(self.proposal) + f"{action}/"
 
+
+class ApplicantFormRepeatingGroupTest(ApplicantFormMixin, test.APITestCase):
     def submit(self, rows):
         return self.client.post(
             self.url("submit_answers"),
@@ -131,6 +133,71 @@ class ApplicantFormRepeatingGroupTest(test.APITestCase):
     def test_more_rows_than_allowed_are_refused(self):
         response = self.submit([{self.name.uuid.hex: "x"}] * 3)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class TopLevelRuleApplicantFormTest(ApplicantFormMixin, test.APITestCase):
+    """A required question of the group asked only of GPU users: two rows
+    without it block submission only while it is shown."""
+
+    def setUp(self):
+        super().setUp()
+        self.gpus = checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            description="Uses GPUs",
+            question_type=QuestionTypes.BOOLEAN,
+            operator="",
+            order=0,
+        )
+        self.kind.required = True
+        self.kind.save()
+        checklist_factories.QuestionDependencyFactory(
+            question=self.kind,
+            depends_on_question=self.gpus,
+            required_answer_value=True,
+            operator="equals",
+        )
+        self.rows = [{self.name.uuid.hex: "LAMMPS"}, {self.name.uuid.hex: "GROMACS"}]
+
+    def submit_with(self, gpus):
+        return self.client.post(
+            self.url("submit_answers"),
+            [
+                {"question_uuid": self.gpus.uuid.hex, "answer_data": gpus},
+                {"question_uuid": self.group.uuid.hex, "answer_data": self.rows},
+            ],
+            format="json",
+        )
+
+    def test_hidden_question_does_not_block_submission(self):
+        response = self.submit_with(False)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(response.data["completion"]["is_completed"])
+        self.proposal.refresh_from_db()
+        can_submit, error = self.proposal.can_submit()
+        self.assertTrue(can_submit, error)
+
+    def test_shown_question_blocks_submission(self):
+        response = self.submit_with(True)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertFalse(response.data["completion"]["is_completed"])
+        self.proposal.refresh_from_db()
+        can_submit, _ = self.proposal.can_submit()
+        self.assertFalse(can_submit)
+
+    def test_form_serves_the_rule_with_the_question(self):
+        response = self.client.get(self.url("checklist"), {"include_all": "true"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        group = next(
+            q
+            for q in response.data["questions"]
+            if q["question_type"] == QuestionTypes.REPEATING_GROUP
+        )
+        code, kind = group["children"]
+        self.assertIsNone(code["dependencies_info"])
+        self.assertEqual(
+            kind["dependencies_info"]["conditions"][0]["question_uuid"],
+            self.gpus.uuid.hex,
+        )
 
 
 class RepeatingGroupDisplayTest(test.APITestCase):

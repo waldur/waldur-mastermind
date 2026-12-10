@@ -95,6 +95,23 @@ uv pip install PyYAML
 # Execute the selection script and capture its space-separated output.
 SELECTED_PATHS=$(uv run tests/select_tests.py)
 
+# On a merge request this job selects from the branch merged with its target,
+# but the test jobs check out the branch alone. A test file the target gained
+# after the branch was cut (a new codebase-wide check, say) is selected yet
+# missing there, and pytest stops on it. Keep only what the branch has; such
+# a test runs once the branch takes in its target.
+if [ "$CI_PIPELINE_SOURCE" = "merge_request_event" ] && [ -n "$CI_COMMIT_SHA" ]; then
+  KEPT_PATHS=""
+  for p in $SELECTED_PATHS; do
+    if git cat-file -e "${CI_COMMIT_SHA}:${p%%::*}" 2>/dev/null; then
+      KEPT_PATHS="${KEPT_PATHS:+$KEPT_PATHS }$p"
+    else
+      echo "[+] Skipping '$p': the branch does not have it yet."
+    fi
+  done
+  SELECTED_PATHS="$KEPT_PATHS"
+fi
+
 # Create the dotenv artifact file. The `trigger` job in the parent pipeline
 # will read this file and forward its variables to the child pipeline.
 echo "TEST_PATHS=${SELECTED_PATHS}" > "${VARS_OUTPUT_FILE}"

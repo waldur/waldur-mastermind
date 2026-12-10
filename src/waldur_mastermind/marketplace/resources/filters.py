@@ -342,8 +342,10 @@ class ResourceFilter(
         label="Provider UUID",
     )
     backend_id = django_filters.CharFilter(label="Backend ID")
+    # A column: no row can repeat, and a DISTINCT over the resource list
+    # only costs.
     state = core_filters.MappedMultipleChoiceFilter(
-        ResourceStates.CHOICES, label="Resource state"
+        ResourceStates.CHOICES, label="Resource state", distinct=False
     )
     runtime_state = django_filters.CharFilter(
         field_name="backend_metadata__runtime_state", label="Runtime state"
@@ -769,7 +771,7 @@ class ResourceLimitChangeRequestFilter(django_filters.FilterSet):
         field_name="created_by__uuid",
         label="Created by UUID",
     )
-    state = ReviewStateFilter()
+    state = ReviewStateFilter(distinct=False)
 
     class Meta:
         model = resources_models.ResourceLimitChangeRequest
@@ -805,7 +807,7 @@ class ResourceEndDateChangeRequestFilter(django_filters.FilterSet):
         field_name="created_by__uuid",
         label="Created by UUID",
     )
-    state = ReviewStateFilter()
+    state = ReviewStateFilter(distinct=False)
 
     class Meta:
         model = resources_models.ResourceEndDateChangeRequest

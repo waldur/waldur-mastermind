@@ -380,6 +380,16 @@ assessment, a review, a report, again after it was reopened). Its mail never
 names who handed it in; recipients who read the step's dashboard labels are
 told how many contributions are in, the applicant is not.
 
+`contribution_declined` fires once per contribution its contributor declines;
+a contribution the call's managers withdraw, or a slot its delegate hands back,
+is not announced. Its mail never names who declined. A new step whose
+contributors are named people tells the call managers by default, and on a
+panel step the panel chair too. A step of assigned reviewers does not: a
+reviewer sends back the review itself, which `review_rejected` announces. The
+bundled call templates carry the same rule on each such step; the EuroHPC
+templates also tell whoever assigns that step's contributors, so the one who
+has to find a replacement hears of it.
+
 A call copies the holders of the proposal roles in `Call.applicant_cc_roles`
 (for example `PROPOSAL.MANAGER`, the principal investigator, and
 `PROPOSAL.ADMIN`) on every mail to the applicant: state changes, step mails to

@@ -10,6 +10,7 @@ it.
 import datetime
 
 from dateutil.relativedelta import relativedelta
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import status, test
 
 from waldur_core.permissions.fixtures import ProposalRole
@@ -110,10 +111,10 @@ class CallDurationPolicyTest(test.APITestCase):
         self.call.allowed_duration_months = [3]
         self.call.fixed_duration_in_days = 30
 
-        with self.assertRaises(Exception) as cm:
+        with self.assertRaises(DjangoValidationError) as cm:
             self.call.clean()
 
-        self.assertIn("allowed_duration_months", str(cm.exception.detail))
+        self.assertIn("allowed_duration_months", cm.exception.message_dict)
 
 
 class ApplicantChoiceTest(test.APITestCase):

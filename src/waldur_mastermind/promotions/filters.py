@@ -11,13 +11,17 @@ class CampaignFilter(django_filters.FilterSet):
         model = models.Campaign
         fields = []
 
+    # A campaign applies to several offerings: these match any of them.
     offering = core_filters.URLFilter(
         view_name="marketplace-provider-offering-detail",
-        field_name="offering__uuid",
+        field_name="offerings__uuid",
         label="Offering",
+        distinct=True,
     )
     offering_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-provider-offering-detail", field_name="offering__uuid"
+        view_name="marketplace-provider-offering-detail",
+        field_name="offerings__uuid",
+        distinct=True,
     )
     service_provider_uuid = core_filters.RelatedUUIDFilter(
         view_name="marketplace-service-provider-detail",
@@ -27,7 +31,7 @@ class CampaignFilter(django_filters.FilterSet):
     end_date = django_filters.DateFilter(field_name="end_date", lookup_expr="lt")
     discount_type = django_filters.CharFilter(field_name="discount_type")
     state = core_filters.MappedMultipleChoiceFilter(
-        choices=models.Campaign.States.CHOICES
+        choices=models.Campaign.States.CHOICES, distinct=False
     )
     o = django_filters.OrderingFilter(
         fields=(

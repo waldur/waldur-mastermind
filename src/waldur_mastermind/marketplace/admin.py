@@ -286,7 +286,7 @@ class PlanAdminForm(ModelForm):
         offering = self.instance.offering if self.instance.pk else None
         if offering is None:
             return mode
-        error = billing_mode.check_plan_billing_mode(offering, mode, self.instance)
+        error = billing_mode.plan_billing_mode_problem(offering, mode, self.instance)
         if error:
             raise ValidationError(error)
         return mode

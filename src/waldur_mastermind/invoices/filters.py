@@ -22,7 +22,9 @@ class InvoiceFilter(django_filters.FilterSet):
     customer_uuid = core_filters.RelatedUUIDFilter(
         view_name="customer-detail", field_name="customer__uuid"
     )
-    state = django_filters.MultipleChoiceFilter(choices=models.Invoice.States.CHOICES)
+    state = django_filters.MultipleChoiceFilter(
+        choices=models.Invoice.States.CHOICES, distinct=False
+    )
     start_date = django_filters.DateFilter(field_name="created", lookup_expr="gt")
     end_date = django_filters.DateFilter(field_name="created", lookup_expr="lt")
     o = django_filters.OrderingFilter(fields=("created", "year", "month"))
@@ -81,7 +83,7 @@ class PaymentProfileFilter(django_filters.FilterSet):
         view_name="customer-detail", field_name="organization__uuid"
     )
     payment_type = django_filters.MultipleChoiceFilter(
-        choices=models.PaymentType.CHOICES
+        choices=models.PaymentType.CHOICES, distinct=False
     )
     o = django_filters.OrderingFilter(fields=("name", "payment_type", "is_active"))
     is_active = django_filters.BooleanFilter(widget=BooleanWidget)
@@ -230,7 +232,7 @@ class CreditTransactionFilter(django_filters.FilterSet):
     project_uuid = django_filters.CharFilter(field_name="project_uuid")
     transaction_type = django_filters.CharFilter()
     channel = django_filters.MultipleChoiceFilter(
-        choices=models.CreditTransaction.Channels.CHOICES
+        choices=models.CreditTransaction.Channels.CHOICES, distinct=False
     )
     external_reference = django_filters.CharFilter()
     billing_period = django_filters.DateFilter()

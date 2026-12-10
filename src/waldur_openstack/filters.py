@@ -1,7 +1,9 @@
 from typing import cast
 
 import django_filters
-from django.db.models import Q
+from django.db.models import JSONField, OuterRef, Q, Subquery, Value
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
+from django.db.models.functions import Cast, NullIf
 from django_filters.widgets import BooleanWidget
 from rest_framework.filters import BaseFilterBackend
 
@@ -355,7 +357,9 @@ class HypervisorInventoryFilter(django_filters.FilterSet):
 
 
 class RouterFilter(TenantFilterSet, structure_filters.NameFilterSet):
-    state = core_filters.MappedMultipleChoiceFilter(CoreStates.choices, label="State")
+    state = core_filters.MappedMultipleChoiceFilter(
+        CoreStates.choices, label="State", distinct=False
+    )
 
     class Meta:
         model = models.Router
@@ -363,7 +367,9 @@ class RouterFilter(TenantFilterSet, structure_filters.NameFilterSet):
 
 
 class LoadBalancerFilter(TenantFilterSet, structure_filters.NameFilterSet):
-    state = core_filters.MappedMultipleChoiceFilter(CoreStates.choices, label="State")
+    state = core_filters.MappedMultipleChoiceFilter(
+        CoreStates.choices, label="State", distinct=False
+    )
 
     class Meta:
         model = models.LoadBalancer
@@ -386,7 +392,9 @@ class PoolFilter(structure_filters.NameFilterSet):
         field_name="load_balancer__tenant__uuid",
         label="Tenant UUID",
     )
-    state = core_filters.MappedMultipleChoiceFilter(CoreStates.choices, label="State")
+    state = core_filters.MappedMultipleChoiceFilter(
+        CoreStates.choices, label="State", distinct=False
+    )
 
     class Meta:
         model = models.Pool
@@ -409,7 +417,9 @@ class ListenerFilter(structure_filters.NameFilterSet):
         field_name="load_balancer__tenant__uuid",
         label="Tenant UUID",
     )
-    state = core_filters.MappedMultipleChoiceFilter(CoreStates.choices, label="State")
+    state = core_filters.MappedMultipleChoiceFilter(
+        CoreStates.choices, label="State", distinct=False
+    )
 
     class Meta:
         model = models.Listener
@@ -437,7 +447,9 @@ class PoolMemberFilter(structure_filters.NameFilterSet):
         field_name="pool__load_balancer__tenant__uuid",
         label="Tenant UUID",
     )
-    state = core_filters.MappedMultipleChoiceFilter(CoreStates.choices, label="State")
+    state = core_filters.MappedMultipleChoiceFilter(
+        CoreStates.choices, label="State", distinct=False
+    )
 
     class Meta:
         model = models.PoolMember
@@ -465,7 +477,9 @@ class HealthMonitorFilter(structure_filters.NameFilterSet):
         field_name="pool__load_balancer__tenant__uuid",
         label="Tenant UUID",
     )
-    state = core_filters.MappedMultipleChoiceFilter(CoreStates.choices, label="State")
+    state = core_filters.MappedMultipleChoiceFilter(
+        CoreStates.choices, label="State", distinct=False
+    )
 
     class Meta:
         model = models.HealthMonitor
@@ -570,7 +584,13 @@ def filter_tenant_fabric(model):
             return queryset.none()
 
         direct_networks = queryset.filter(**{tenant_path: tenant})
-        rbac_networks = queryset.filter(**{target_tenant_path: tenant})
+        # A subquery, not a join through the RBAC policies: a network shared
+        # with the tenant under two policy types would be listed twice.
+        rbac_networks = queryset.filter(
+            pk__in=queryset.model.objects.filter(**{target_tenant_path: tenant}).values(
+                "pk"
+            )
+        )
 
         if self.request.query_params.get("direct_only") == "true":
             return direct_networks
@@ -763,9 +783,45 @@ class InstanceAvailabilityZoneFilter(
         model = models.InstanceAvailabilityZone
 
 
+class InstanceOrderingFilter(django_filters.OrderingFilter):
+    """Orders by ip_address: the first fixed IP of the instance's first port.
+
+    fixed_ips is JSON stored as text (waldur_core's JSONField is a TextField),
+    which has no key lookups: cast to jsonb, its first IP is read through a
+    subquery, which also keeps an instance with several ports to one row. The
+    IP is annotated only when the ordering asks for it.
+    """
+
+    def filter(self, qs, value):
+        if value and any(v.lstrip("-") == "ip_address" for v in value):
+            first_ip = (
+                models.Port.objects.filter(instance=OuterRef("pk"))
+                .order_by("id")
+                .annotate(
+                    ip=KeyTextTransform(
+                        "ip_address",
+                        KeyTransform(
+                            0, Cast(NullIf("fixed_ips", Value("")), JSONField())
+                        ),
+                    )
+                )
+                .values("ip")[:1]
+            )
+            qs = qs.annotate(first_fixed_ip=Subquery(first_ip))
+        return super().filter(qs, value)
+
+
 class InstanceFilter(TenantFilterSet, structure_filters.BaseResourceFilter):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.filters["o"] = InstanceOrderingFilter(
+            fields=self.ORDERING_FIELDS, label="Ordering"
+        )
+
+    # Through the ports and their floating IPs, which can match twice: an
+    # address is unique only within a tenant.
     external_ip = django_filters.CharFilter(
-        field_name="ports__floating_ips__address", label="External IP"
+        field_name="ports__floating_ips__address", label="External IP", distinct=True
     )
     availability_zone_name = django_filters.CharFilter(
         field_name="availability_zone__name", label="Availability zone name"
@@ -855,7 +911,7 @@ class InstanceFilter(TenantFilterSet, structure_filters.BaseResourceFilter):
         )
 
     ORDERING_FIELDS = structure_filters.BaseResourceFilter.ORDERING_FIELDS + (
-        ("ports__fixed_ips__0__ip_address", "ip_address"),
+        ("first_fixed_ip", "ip_address"),
         ("ports__floating_ips__address", "external_ips"),
     )
 

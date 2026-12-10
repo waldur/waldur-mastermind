@@ -27,6 +27,7 @@ from waldur_core.checklist.models import (
     QuestionDependency,
     QuestionOption,
 )
+from waldur_core.checklist.serializers import dependency_error
 from waldur_core.configuration.models import Source
 from waldur_core.core import encryption
 from waldur_core.core.features import all_feature_keys
@@ -7096,11 +7097,27 @@ class Command(BaseCommand):
                     self.stats["question_dependencies"]["errors"] += 1
                     continue
 
+                operator = dep_data.get("operator", "equals")
+                required_answer_value = dep_data.get("required_answer_value")
+                # The checks the API runs: a dependency it would refuse breaks
+                # every replay of the call (its mail, dry run and scenarios).
+                error = dependency_error(
+                    question, depends_on, operator, required_answer_value
+                )
+                if error:
+                    self.stdout.write(
+                        self.style.WARNING(f"Skipping dependency {uuid}: {error}")
+                    )
+                    self.stats["question_dependencies"]["errors"] += 1
+                    continue
+
                 defaults = {
                     "question": question,
                     "depends_on_question": depends_on,
-                    "required_answer_value": dep_data.get("required_answer_value"),
-                    "operator": dep_data.get("operator", "equals"),
+                    "required_answer_value": []
+                    if operator == "not_empty"
+                    else required_answer_value,
+                    "operator": operator,
                 }
 
                 if not self.dry_run:

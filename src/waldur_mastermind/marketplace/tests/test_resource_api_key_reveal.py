@@ -8,7 +8,8 @@ from rest_framework.reverse import reverse
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core import encryption
-from waldur_core.core.tests.helpers import create_pat
+from waldur_core.core.enums import ReauthenticationAction
+from waldur_core.core.tests.helpers import create_pat, reauthenticated
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, GlobalRole, ProjectRole
 from waldur_core.permissions.models import Role
@@ -72,8 +73,13 @@ class RevealTestBase(test.APITestCase):
         )
 
     def reveal(self, user, key=None):
+        # With the grant the API token or a session needs; how a reveal is
+        # guarded is tested in test_reveal_reauthentication.
         self.client.force_authenticate(user)
-        return self.client.post(reveal_url(key or self.key))
+        return self.client.post(
+            reveal_url(key or self.key),
+            **reauthenticated(user, ReauthenticationAction.REVEAL_API_KEY),
+        )
 
     def project_user(self, role):
         user = structure_factories.UserFactory()
@@ -273,13 +279,21 @@ class RevealWithAccessTokenTest(RevealTestBase):
                 response = self.client.post(reveal_url(key))
                 self.assertEqual(response.status_code, expected)
 
-    def test_the_users_own_token_reveals_it(self):
-        token = Token.objects.get_or_create(user=self.fixture.owner)[0]
+    def test_the_users_own_api_token_reveals_it_only_with_a_grant(self):
+        # Unlike an access token issued for the reveal, the API token is what
+        # every sign-in returns: holding it proves nothing.
+        owner = self.fixture.owner
+        token = Token.objects.get_or_create(user=owner)[0]
         self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
         response = self.client.post(reveal_url(self.key))
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        response = self.client.post(
+            reveal_url(self.key),
+            **reauthenticated(owner, ReauthenticationAction.REVEAL_API_KEY),
+        )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
-    def test_staff_impersonating_a_holder_reveal_an_unassigned_key(self):
+    def test_staff_impersonating_a_holder_cannot_reveal_an_unassigned_key(self):
         token = Token.objects.get_or_create(user=self.fixture.staff)[0]
         self.client.credentials(
             **{
@@ -288,7 +302,7 @@ class RevealWithAccessTokenTest(RevealTestBase):
             }
         )
         response = self.client.post(reveal_url(self.key))
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
 
 class RevealMethodTest(RevealTestBase):
@@ -302,7 +316,12 @@ class RevealMethodTest(RevealTestBase):
 
     def test_get_still_reveals_while_it_is_deprecated(self):
         self.client.force_authenticate(self.fixture.owner)
-        response = self.client.get(reveal_url(self.key))
+        response = self.client.get(
+            reveal_url(self.key),
+            **reauthenticated(
+                self.fixture.owner, ReauthenticationAction.REVEAL_API_KEY
+            ),
+        )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["api_key"], "sk-cid-1")
 

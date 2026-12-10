@@ -307,13 +307,16 @@ class OfferingQuerySet(django_models.QuerySet):
         except structure_models.Customer.DoesNotExist:
             return self.none()
 
+        # Subqueries, not a join through the groups: an offering would be
+        # listed once per group it has, or per group it shares with the
+        # customer. A choice filter's DISTINCT used to hide that.
+        grouped = self.model.objects.filter(organization_groups__isnull=False)
+        shared_with_customer = self.model.objects.filter(
+            organization_groups__in=customer.organization_groups.all()
+        )
         return self.filter(
-            Q(shared=True, organization_groups__isnull=True)
-            | Q(
-                shared=True,
-                organization_groups__isnull=False,
-                organization_groups__in=customer.organization_groups.all(),
-            )
+            Q(shared=True) & ~Q(pk__in=grouped.values("pk"))
+            | Q(shared=True, pk__in=shared_with_customer.values("pk"))
             | Q(customer__uuid=value)
         )
 

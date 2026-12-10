@@ -2382,7 +2382,7 @@ class OfferingDeleteTest(test.APITestCase):
         )
 
     def test_draft_offering_without_a_plan_can_be_deleted(self):
-        # Regression: validate_offering_has_plans previously leaked into
+        # Regression: check_offering_has_plans previously leaked into
         # destroy_validators via list aliasing, so a plan-less offering could
         # not be deleted ("Offering does not have any billing plans").
         offering = factories.OfferingFactory(

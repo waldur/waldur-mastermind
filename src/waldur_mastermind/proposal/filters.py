@@ -6,6 +6,7 @@ from drf_spectacular.plumbing import build_parameter_type
 from drf_spectacular.utils import OpenApiParameter
 
 from waldur_core.core import filters as core_filters
+from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import ReviewStates as CoreReviewStates
 from waldur_core.core.facets import Facet
 from waldur_core.core.models import User
@@ -962,11 +963,12 @@ class ReviewerProfileFilter(django_filters.FilterSet):
         field_name="expertise_set__expertise_category__uuid",
         distinct=True,
     )
-    o = django_filters.OrderingFilter(
+    o = core_filters.ExtendedOrderingFilter(
         fields=(
-            ("user__full_name", "user_name"),
+            # full_name is a property: order by the fields it joins.
+            (("user__first_name", "user__last_name"), "user_name"),
             ("user__email", "user_email"),
-            "created",
+            ("created", "created"),
         )
     )
 
@@ -978,7 +980,7 @@ class ReviewerProfileFilter(django_filters.FilterSet):
         return queryset.filter(
             Q(user__first_name__icontains=value)
             | Q(user__last_name__icontains=value)
-            | Q(user__full_name__icontains=value)
+            | Q(user__query_field__icontains=core_utils.normalize_unicode(value))
             | Q(alternative_names__icontains=value)
         )
 

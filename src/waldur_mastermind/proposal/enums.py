@@ -182,6 +182,9 @@ class NotificationRuleTriggers:
     # One contribution to the step was submitted: a review, a rapporteur's
     # report, one offering's assessment. The mail never names who.
     CONTRIBUTION_SUBMITTED = "contribution_submitted"
+    # A contributor declined their contribution to the step, which now needs
+    # someone else. The mail never names who.
+    CONTRIBUTION_DECLINED = "contribution_declined"
 
     # Events that may happen on a step any number of times: each one is
     # announced, rather than the first alone.
@@ -191,6 +194,7 @@ class NotificationRuleTriggers:
             CHANGES_SUBMITTED,
             CONTRIBUTION_REOPENED,
             CONTRIBUTION_SUBMITTED,
+            CONTRIBUTION_DECLINED,
         }
     )
 
@@ -204,6 +208,7 @@ class NotificationRuleTriggers:
         (CHANGES_SUBMITTED, "Changes submitted by the applicant"),
         (CONTRIBUTION_REOPENED, "Contribution reopened"),
         (CONTRIBUTION_SUBMITTED, "Contribution submitted"),
+        (CONTRIBUTION_DECLINED, "Contribution declined"),
     )
 
 
@@ -741,6 +746,25 @@ PANEL_CHAIR_NOTIFICATION_RULES = (
     ),
     (
         NotificationRuleTriggers.STEP_EXPIRED,
+        NotificationRuleRecipients.PANEL_CHAIR,
+        None,
+    ),
+)
+
+# A step whose slots are named people's: one who declines leaves the step a
+# contributor short, so the call managers hear of it, and on a panel step the
+# panel chair too. A per-offering slot cannot be declined, and an assigned
+# reviewer sends back their review instead (review_rejected).
+CONTRIBUTION_DECLINED_NOTIFICATION_RULES = (
+    (
+        NotificationRuleTriggers.CONTRIBUTION_DECLINED,
+        NotificationRuleRecipients.CALL_MANAGERS,
+        None,
+    ),
+)
+PANEL_CHAIR_CONTRIBUTION_DECLINED_NOTIFICATION_RULES = (
+    (
+        NotificationRuleTriggers.CONTRIBUTION_DECLINED,
         NotificationRuleRecipients.PANEL_CHAIR,
         None,
     ),

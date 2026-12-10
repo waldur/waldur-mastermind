@@ -17,7 +17,7 @@ class LexisLinkFilter(django_filters.FilterSet):
     )
     customer_uuid = core_filters.RelatedUUIDFilter(
         view_name="customer-detail",
-        field_name="robot_account__resource__customer__uuid",
+        field_name="robot_account__resource__project__customer__uuid",
     )
     query = django_filters.CharFilter(
         method="filter_query", label="Filter by robot account username or type"

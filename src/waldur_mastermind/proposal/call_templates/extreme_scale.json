@@ -351,6 +351,22 @@
           "is_enabled": true,
           "notified_proposal_roles": [],
           "proposal_role": null
+        },
+        {
+          "trigger": "contribution_declined",
+          "recipient": "call_managers",
+          "days_before": null,
+          "is_enabled": true,
+          "notified_proposal_roles": [],
+          "proposal_role": null
+        },
+        {
+          "trigger": "contribution_declined",
+          "recipient": "panel_chair",
+          "days_before": null,
+          "is_enabled": true,
+          "notified_proposal_roles": [],
+          "proposal_role": null
         }
       ],
       "order": 3
@@ -687,6 +703,22 @@
           "is_enabled": true,
           "notified_proposal_roles": [],
           "proposal_role": "rapporteur"
+        },
+        {
+          "trigger": "contribution_declined",
+          "recipient": "call_managers",
+          "days_before": null,
+          "is_enabled": true,
+          "notified_proposal_roles": [],
+          "proposal_role": null
+        },
+        {
+          "trigger": "contribution_declined",
+          "recipient": "panel_chair",
+          "days_before": null,
+          "is_enabled": true,
+          "notified_proposal_roles": [],
+          "proposal_role": null
         }
       ],
       "order": 7
@@ -774,6 +806,22 @@
           "is_enabled": true,
           "notified_proposal_roles": [],
           "proposal_role": null
+        },
+        {
+          "trigger": "contribution_declined",
+          "recipient": "call_managers",
+          "days_before": null,
+          "is_enabled": true,
+          "notified_proposal_roles": [],
+          "proposal_role": null
+        },
+        {
+          "trigger": "contribution_declined",
+          "recipient": "panel_chair",
+          "days_before": null,
+          "is_enabled": true,
+          "notified_proposal_roles": [],
+          "proposal_role": null
         }
       ],
       "order": 8
@@ -838,6 +886,14 @@
         },
         {
           "trigger": "step_expired",
+          "recipient": "call_managers",
+          "days_before": null,
+          "is_enabled": true,
+          "notified_proposal_roles": [],
+          "proposal_role": null
+        },
+        {
+          "trigger": "contribution_declined",
           "recipient": "call_managers",
           "days_before": null,
           "is_enabled": true,
@@ -925,6 +981,22 @@
         {
           "trigger": "step_completed",
           "recipient": "call_managers",
+          "days_before": null,
+          "is_enabled": true,
+          "notified_proposal_roles": [],
+          "proposal_role": null
+        },
+        {
+          "trigger": "contribution_declined",
+          "recipient": "call_managers",
+          "days_before": null,
+          "is_enabled": true,
+          "notified_proposal_roles": [],
+          "proposal_role": null
+        },
+        {
+          "trigger": "contribution_declined",
+          "recipient": "panel_chair",
           "days_before": null,
           "is_enabled": true,
           "notified_proposal_roles": [],

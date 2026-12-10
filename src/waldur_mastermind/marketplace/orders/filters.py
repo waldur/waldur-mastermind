@@ -134,7 +134,10 @@ class OrderFilter(
         label="Offering UUID",
     )
     offering_type = OfferingTypeMultipleChoiceFilter(
-        field_name="offering__type", lookup_expr="exact", label="Offering type"
+        field_name="offering__type",
+        lookup_expr="exact",
+        label="Offering type",
+        distinct=False,
     )
     category_uuid = core_filters.RelatedUUIDFilter(
         view_name="marketplace-category-detail",
@@ -156,11 +159,13 @@ class OrderFilter(
         method="filter_service_manager",
         label="Service manager UUID",
     )
+    # A column: no row can repeat, and a DISTINCT over the order list only
+    # costs.
     state = core_filters.MappedMultipleChoiceFilter(
-        OrderStates.CHOICES, label="Order state"
+        OrderStates.CHOICES, label="Order state", distinct=False
     )
     type = core_filters.MappedMultipleChoiceFilter(
-        OrderTypes.CHOICES, label="Order type"
+        OrderTypes.CHOICES, label="Order type", distinct=False
     )
     resource = core_filters.URLFilter(
         view_name="marketplace-resource-detail",

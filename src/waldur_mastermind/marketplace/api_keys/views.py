@@ -14,9 +14,10 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.fields import empty
 from rest_framework.response import Response
 
-from waldur_core.core import access, encryption
+from waldur_core.core import access, encryption, reauthentication
 from waldur_core.core import views as core_views
 from waldur_core.core.auth_utils import is_pat_auth
+from waldur_core.core.enums import ReauthenticationAction
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.serializers import StatusSerializer
 from waldur_core.permissions.enums import PermissionEnum
@@ -291,11 +292,16 @@ class ResourceApiKeyViewSet(core_views.ActionsViewSet):
         "Returns the decrypted key value. A key with an assignee is "
         "revealed only to the assignee. Any other key is revealed to whoever "
         "holds RESOURCE.REVEAL_API_KEY on the resource's project or organization. "
-        "Staff and support are no exception: staff reveal a key by impersonating "
-        "a user who may. A personal access token reveals a key only when it "
-        "carries RESOURCE.REVEAL_API_KEY and is unbound or bound to the key's "
-        "resource, project or organization; otherwise it is refused with 403. Audit-logged; under "
-        "impersonation the event names the impersonator."
+        "Staff and support are no exception, and a reveal while impersonating "
+        "a user is refused with 403. Signed in with the API token or a session, "
+        "the request needs a re-authentication grant for reveal_api_key in "
+        "X-Reauthentication-Grant, or gets a 401 challenge; a user who signs in "
+        "only through an identity provider, with no method to re-authenticate "
+        "with, reveals without one. A personal access token needs no grant: it "
+        "reveals a key only when it carries RESOURCE.REVEAL_API_KEY and is "
+        "unbound or bound to the key's resource, project or organization; "
+        "otherwise it is refused with 403. An OIDC access token needs no grant "
+        "either. Audit-logged."
     )
 
     # POST, because a reveal is not a safe read: it writes an audit event and
@@ -308,7 +314,11 @@ class ResourceApiKeyViewSet(core_views.ActionsViewSet):
         summary="Reveal an API key",
         description=_REVEAL_DESCRIPTION,
         request=None,
-        responses={status.HTTP_200_OK: serializers.ResourceApiKeySerializer},
+        responses={
+            status.HTTP_200_OK: serializers.ResourceApiKeySerializer,
+            **reauthentication.CHALLENGE_RESPONSES,
+        },
+        parameters=[reauthentication.GRANT_PARAMETER],
     )
     @extend_schema(
         methods=["GET"],
@@ -316,7 +326,11 @@ class ResourceApiKeyViewSet(core_views.ActionsViewSet):
         description=_REVEAL_DESCRIPTION
         + " Deprecated: reveal with POST; GET will be removed.",
         deprecated=True,
-        responses={status.HTTP_200_OK: serializers.ResourceApiKeySerializer},
+        responses={
+            status.HTTP_200_OK: serializers.ResourceApiKeySerializer,
+            **reauthentication.CHALLENGE_RESPONSES,
+        },
+        parameters=[reauthentication.GRANT_PARAMETER],
     )
     @action(detail=True, methods=["get", "post"])
     def reveal(self, request, uuid=None):
@@ -326,15 +340,20 @@ class ResourceApiKeyViewSet(core_views.ActionsViewSet):
             raise IncorrectStateException(
                 f"The API key is {api_key.state}; it can only be revealed when OK."
             )
-        try:
-            data = serializers.ResourceApiKeySerializer(api_key).data
-        except InvalidToken:
-            raise IncorrectStateException(
-                "The stored API key cannot be decrypted with the configured "
-                "encryption keys; check FIELD_ENCRYPTION_KEY and "
-                "FIELD_ENCRYPTION_KEY_FALLBACKS."
-            )
-        log.log_resource_api_key_revealed(api_key, user)
+        # The key works outside Waldur, so holding the API token is not enough
+        # to take it. A reveal that fails leaves the grant unused.
+        with reauthentication.guarded_reveal(
+            request, ReauthenticationAction.REVEAL_API_KEY
+        ):
+            try:
+                data = serializers.ResourceApiKeySerializer(api_key).data
+            except InvalidToken:
+                raise IncorrectStateException(
+                    "The stored API key cannot be decrypted with the configured "
+                    "encryption keys; check FIELD_ENCRYPTION_KEY and "
+                    "FIELD_ENCRYPTION_KEY_FALLBACKS."
+                )
+            log.log_resource_api_key_revealed(api_key, user)
         response = Response(data)
         # The body carries a live secret; no cache may retain it.
         response["Cache-Control"] = "no-store"

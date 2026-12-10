@@ -22,7 +22,9 @@ from . import service
         "support and site-wide grants are no exception. A personal access token "
         "reveals one only when it carries RESOURCE.REVEAL_API_KEY and is unbound "
         "or bound to the key's resource, project or organization; its user is "
-        "held to the same rules."
+        "held to the same rules. The reveal itself also refuses staff "
+        "impersonating a user, and needs a re-authentication grant on the API "
+        "token or a session."
     ),
     needs_object=True,
 )
@@ -39,9 +41,10 @@ def can_reveal_api_key(request, view, api_key=None):
     # else, instead of its user's full API token. An OIDC access token is
     # admitted: with OIDC_ACCESS_TOKEN_ENABLED it is what HomePort itself signs
     # in with, and Waldur cannot yet tell it from a token another client of the
-    # identity provider holds. Staff impersonating a user sign in with their own
-    # token, so they still reveal what that user may, and the audit event names
-    # them.
+    # identity provider holds. Whether the request also needs a
+    # re-authentication grant, and the refusal of staff impersonating a user,
+    # are the reveal's own (reauthentication.guarded_reveal): the S3 browser
+    # shares this check and asks for neither.
     resource = api_key.resource
     if not check_pat_permission_on_objects(
         request,

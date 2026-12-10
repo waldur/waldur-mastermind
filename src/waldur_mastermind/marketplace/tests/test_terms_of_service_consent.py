@@ -1123,6 +1123,52 @@ class TermsOfServiceConsentTest(APITestCase):
 
         response = self.client.post(OrderFactory.get_list_url(), order_data)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        consent.refresh_from_db()
+        self.assertIsNone(consent.revocation_date)
+        self.assertEqual(consent.version, self.tos_config.version)
+
+    def test_order_with_accepted_terms_records_consent_without_offering_users(self):
+        # Consent is recorded whether or not the provider creates offering
+        # users: a remote offering, for one, pushes only consenting users.
+        self.offering.plugin_options = {}
+        self.offering.save()
+        self.client.force_authenticate(user=self.user)
+        order_data = {
+            "offering": OfferingFactory.get_public_url(self.offering),
+            "project": ProjectFactory.get_url(self.project),
+            "plan": PlanFactory.get_public_url(self.plan),
+            "attributes": {"name": "Test Resource"},
+            "accepting_terms_of_service": True,
+        }
+
+        response = self.client.post(OrderFactory.get_list_url(), order_data)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        consent = models.UserOfferingConsent.objects.get(
+            user=self.user, offering=self.offering
+        )
+        self.assertIsNone(consent.revocation_date)
+        self.assertEqual(consent.version, self.tos_config.version)
+
+    def test_order_without_accepted_terms_is_refused_without_offering_users(self):
+        self.offering.plugin_options = {}
+        self.offering.save()
+        self.client.force_authenticate(user=self.user)
+        order_data = {
+            "offering": OfferingFactory.get_public_url(self.offering),
+            "project": ProjectFactory.get_url(self.project),
+            "plan": PlanFactory.get_public_url(self.plan),
+            "attributes": {"name": "Test Resource"},
+        }
+
+        response = self.client.post(OrderFactory.get_list_url(), order_data)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(
+            models.UserOfferingConsent.objects.filter(
+                user=self.user, offering=self.offering
+            ).exists()
+        )
 
     def test_order_creation_succeeds_when_admin_user(self):
         """Test that order creation succeeds when admin user."""

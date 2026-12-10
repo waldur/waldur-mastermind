@@ -1,4 +1,11 @@
+from django import forms
 from django.contrib import admin
+from django.core.exceptions import (
+    NON_FIELD_ERRORS,
+    FieldDoesNotExist,
+    ValidationError,
+)
+from django.utils.text import capfirst
 
 from . import models
 from .enums import ProposalStates
@@ -38,7 +45,32 @@ class RequestedResourceInline(admin.TabularInline):
         return not self._submitted(obj) and super().has_delete_permission(request, obj)
 
 
+class CallAdminForm(forms.ModelForm):
+    def _update_errors(self, errors):
+        # Call.clean() may refuse a field this form does not show, and
+        # add_error() fails on such a field; the form as a whole shows it.
+        if hasattr(errors, "error_dict"):
+            shown = {}
+            for field, messages in errors.error_dict.items():
+                if field in self.fields or field == NON_FIELD_ERRORS:
+                    shown.setdefault(field, []).extend(messages)
+                else:
+                    try:
+                        label = capfirst(
+                            self._meta.model._meta.get_field(field).verbose_name
+                        )
+                    except FieldDoesNotExist:
+                        label = field
+                    shown.setdefault(NON_FIELD_ERRORS, []).extend(
+                        f"{label}: {message}"
+                        for message in ValidationError(messages).messages
+                    )
+            errors = ValidationError(shown)
+        super()._update_errors(errors)
+
+
 class CallAdmin(admin.ModelAdmin):
+    form = CallAdminForm
     inlines = [RequestedOfferingInline, RoundInline, CallResourceTemplateInline]
     list_display = (
         "name",

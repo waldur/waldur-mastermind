@@ -230,6 +230,25 @@ PUBLISH_RESULTS_LOCKED_MESSAGE = _(
 REVIEW_SCALE_LOCKED_MESSAGE = _(
     "Cannot change the review score scale once a review of the call is scored."
 )
+PANEL_SEAT_MESSAGES = {
+    "panel_chair": _("Panel chair must hold the panel member role on this call."),
+    "panel_vice_chair": _(
+        "Panel vice-chair must hold the panel member role on this call."
+    ),
+}
+PANEL_SEAT_DEACTIVATED_MESSAGES = {
+    "panel_chair": _("Panel chair's account is deactivated."),
+    "panel_vice_chair": _("Panel vice-chair's account is deactivated."),
+}
+# What a call's proposals already took from it, by column.
+PROPOSALS_LOCKED_MESSAGES = {
+    "compliance_checklist_id": _(
+        "Cannot change compliance checklist when proposals exist"
+    ),
+    "proposal_slug_template": _(
+        "Cannot change proposal slug template when proposals exist"
+    ),
+}
 # Where a message shows a round's cut-off and the round has none. Plain text:
 # mail contexts are serialised.
 NO_CUTOFF_TEXT = "no cut-off (open until closed)"
@@ -731,6 +750,34 @@ class Call(
     def has_proposals(self):
         return Proposal.objects.filter(round__call=self).exists()
 
+    def panel_seat_conflict(self, field, user_id):
+        """Why the user ``user_id`` cannot take the panel seat ``field``, or None.
+
+        Only a new holder is checked: get_users() leaves out a deactivated
+        account, which still keeps the seat it holds.
+        """
+        if not user_id or user_id == self.tracker.previous(f"{field}_id"):
+            return None
+        if get_users(self, RoleEnum.CALL_PANEL_MEMBER).filter(pk=user_id).exists():
+            return None
+        # User.objects holds active accounts only.
+        if not core_models.User.objects.filter(pk=user_id).exists():
+            return PANEL_SEAT_DEACTIVATED_MESSAGES[field]
+        return PANEL_SEAT_MESSAGES[field]
+
+    def proposals_lock_conflict(self, column, value):
+        """Why ``column`` cannot become ``value``, or None.
+
+        Proposals take their checklist and their slugs from the call, so once
+        it has one these stay as they are. The value before is the saved one.
+        """
+        # An empty value and no value both mean the default.
+        if (self.tracker.previous(column) or None) == (value or None):
+            return None
+        if self.pk and self.has_proposals():
+            return PROPOSALS_LOCKED_MESSAGES[column]
+        return None
+
     def has_held_decisions(self):
         return Proposal.objects.filter(round__call=self, decision_held=True).exists()
 
@@ -877,46 +924,50 @@ class Call(
         tell its applicant; the call manager sorts it out first.
         """
         if self.has_drafts_with_several_requests():
-            raise ValidationError(
+            raise DjangoValidationError(
                 {
                     "resource_template_selection_mode": RESOURCE_TEMPLATE_SELECTION_LOCKED_MESSAGE
                 }
             )
 
     def clean(self):
-        """Validate rules that span several fields or depend on related records."""
+        """Validate rules that span several fields or depend on related records.
+
+        The admin form shows only some of the fields, and an error on one it
+        does not show cannot be rendered there. So a rule on a stored value is
+        checked only when that value changes, as the admin cannot change it.
+        """
         try:
             self.allowed_duration_months = normalize_allowed_duration_months(
                 self.allowed_duration_months
             )
         except ValidationError as e:
-            raise ValidationError({"allowed_duration_months": e.detail})
+            raise DjangoValidationError({"allowed_duration_months": e.detail})
         if self.allowed_duration_months and self.fixed_duration_in_days:
-            raise ValidationError(
+            raise DjangoValidationError(
                 {"allowed_duration_months": DURATION_POLICIES_EXCLUSIVE_MESSAGE}
             )
-        try:
-            self.applicant_cc_roles = normalize_applicant_cc_roles(
-                self.applicant_cc_roles
-            )
-        except ValidationError as e:
-            raise ValidationError({"applicant_cc_roles": e.detail})
-        for field, label in (
-            ("panel_chair", "Panel chair"),
-            ("panel_vice_chair", "Panel vice-chair"),
-        ):
-            user_id = getattr(self, f"{field}_id")
-            if (
-                user_id
-                and not get_users(self, RoleEnum.CALL_PANEL_MEMBER)
-                .filter(pk=user_id)
-                .exists()
-            ):
-                raise ValidationError(
-                    {field: f"{label} must hold the panel member role on this call."}
+        # A role named here may since have been renamed or removed.
+        if not self.pk or self.tracker.has_changed("applicant_cc_roles"):
+            try:
+                self.applicant_cc_roles = normalize_applicant_cc_roles(
+                    self.applicant_cc_roles
                 )
-        if self.panel_vice_chair_id and self.panel_vice_chair_id == self.panel_chair_id:
-            raise ValidationError(
+            except ValidationError as e:
+                raise DjangoValidationError({"applicant_cc_roles": e.detail})
+        for field in PANEL_SEAT_MESSAGES:
+            conflict = self.panel_seat_conflict(field, getattr(self, f"{field}_id"))
+            if conflict:
+                raise DjangoValidationError({field: conflict})
+        if (
+            self.panel_vice_chair_id
+            and self.panel_vice_chair_id == self.panel_chair_id
+            and (
+                self.tracker.has_changed("panel_chair_id")
+                or self.tracker.has_changed("panel_vice_chair_id")
+            )
+        ):
+            raise DjangoValidationError(
                 {
                     "panel_vice_chair": "The vice-chair cannot be the panel chair as well."
                 }
@@ -926,23 +977,30 @@ class Call(
             and self.tracker.has_changed("evaluation_start")
             and self.has_proposals_under_evaluation()
         ):
-            raise ValidationError({"evaluation_start": EVALUATION_START_LOCKED_MESSAGE})
+            raise DjangoValidationError(
+                {"evaluation_start": EVALUATION_START_LOCKED_MESSAGE}
+            )
         if (
             self.pk
             and self.tracker.has_changed("publish_results")
             and self.has_held_decisions()
         ):
-            raise ValidationError({"publish_results": PUBLISH_RESULTS_LOCKED_MESSAGE})
-        scale_errors = self.review_scale_errors()
-        if scale_errors:
-            raise ValidationError(scale_errors)
+            raise DjangoValidationError(
+                {"publish_results": PUBLISH_RESULTS_LOCKED_MESSAGE}
+            )
+        if any(self.tracker.has_changed(field) for field in review_scale.FIELDS):
+            scale_errors = self.review_scale_errors()
+            if scale_errors:
+                raise DjangoValidationError(scale_errors)
         if (
             self.pk
             and self.tracker.has_changed("evaluation_start")
             and self.evaluation_start != EvaluationStart.AT_CUTOFF
             and self.workflow_steps.filter(round_scoped=True).exists()
         ):
-            raise ValidationError({"evaluation_start": ROUND_STEPS_NEED_CUTOFF_MESSAGE})
+            raise DjangoValidationError(
+                {"evaluation_start": ROUND_STEPS_NEED_CUTOFF_MESSAGE}
+            )
         for field in ("evaluation_start", "publish_results"):
             if (
                 self.pk
@@ -950,7 +1008,7 @@ class Call(
                 and self.has_open_ended_round()
                 and (conflict := self.open_ended_round_conflict())
             ):
-                raise ValidationError({field: conflict})
+                raise DjangoValidationError({field: conflict})
 
         if (
             self.pk
@@ -960,24 +1018,10 @@ class Call(
         ):
             self.check_can_allow_one_request_only()
         # The tracker covers every field, so it knows a foreign key by its attname.
-        if (
-            self.pk
-            and self.tracker.has_changed("compliance_checklist_id")
-            and self.has_proposals()
-        ):
-            raise ValidationError(
-                "Cannot change compliance checklist when proposals exist"
-            )
-        # An empty template and no template both mean the default one.
-        if (
-            self.pk
-            and (self.tracker.previous("proposal_slug_template") or None)
-            != (self.proposal_slug_template or None)
-            and self.has_proposals()
-        ):
-            raise ValidationError(
-                "Cannot change proposal slug template when proposals exist"
-            )
+        for column in PROPOSALS_LOCKED_MESSAGES:
+            conflict = self.proposals_lock_conflict(column, getattr(self, column))
+            if conflict:
+                raise DjangoValidationError(conflict)
 
 
 class CallApplicantVisibilityConfig(UserAttributeConfigBase):

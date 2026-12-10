@@ -1551,8 +1551,8 @@ class WorkflowStepEventContext(BaseModel):
         description=(
             "Workflow event: step_started, step_completed, step_rejected, "
             "step_expired, deadline_approaching, changes_requested, "
-            "changes_submitted, contribution_reopened or "
-            "contribution_submitted."
+            "changes_submitted, changes_lapsed, contribution_reopened, "
+            "contribution_submitted or contribution_declined."
         )
     )
     step_name: str = Field(description="Human-readable workflow step name.")

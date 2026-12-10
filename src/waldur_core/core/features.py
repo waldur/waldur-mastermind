@@ -304,6 +304,11 @@ class MarketplaceSection(FeatureSection):
         "Render POSIX ID pool management UI for service providers.", scope=SCOPE_USER
     )
 
+    offering_data_quality = Feature(
+        "Check the data of an offering for its provider: prices, units, "
+        "billing types and site that make it bill other than intended."
+    )
+
     show_provider_accounts = Feature(
         "Render service provider account management UI: provider accounts, "
         "username conflicts, the shared GLAuth directory and provider account "

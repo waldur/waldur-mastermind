@@ -412,6 +412,44 @@ class TerminationRefused(Exception):
         super().__init__(self.rendered)
 
 
+def _ensure_may_order_termination(resource, user):
+    """Refuse ``user`` as the terminate endpoint refuses who may not call it.
+
+    Raises the endpoint's own exception: inactive, the resource not among those
+    its consumer resource list shows them, or no permission to terminate it.
+    """
+    # Refused as the endpoint's token authentication refuses them.
+    if not user.is_active:
+        raise rf_exceptions.AuthenticationFailed(_("User inactive or deleted."))
+    with acting_as(user) as request:
+        # The terminate endpoint looks the resource up among those its consumer
+        # resource list shows `user`; one it does not show them is not found,
+        # so their termination is refused. TERMINATE_RESOURCE held on the
+        # offering's organization alone does not show it.
+        if not resources_filters.filter_resources_for_consumer(
+            resources_models.Resource.objects.filter(pk=resource.pk), request
+        ).exists():
+            raise rf_exceptions.NotFound(_("No Resource matches the given query."))
+        # The terminate endpoint's own permission check.
+        if not permission_utils.has_permission_on_any_source(
+            request,
+            PermissionEnum.TERMINATE_RESOURCE,
+            resource,
+            TERMINATE_RESOURCE_SOURCES,
+        ):
+            raise rf_exceptions.PermissionDenied()
+
+
+def may_order_termination(resource, user) -> bool:
+    """Whether ``user`` passes the terminate endpoint's access checks for
+    ``resource``; the order's own checks are not run."""
+    try:
+        _ensure_may_order_termination(resource, user)
+    except rf_exceptions.APIException:
+        return False
+    return True
+
+
 def terminate_resource(
     resource, user, termination_comment=None, scheduled=False, order_author=None
 ):
@@ -433,6 +471,13 @@ def terminate_resource(
         if pending_order:
             _force_approve_pending_terminate_order(pending_order)
             return
+
+    # Who may not terminate the resource is refused before anything changes:
+    # cancelling the pending orders below commits on its own.
+    try:
+        _ensure_may_order_termination(resource, user)
+    except rf_exceptions.APIException as exc:
+        raise TerminationRefused(exc.detail, exc.status_code) from exc
 
     # Terminate pending orders if they exist
     for order in orders_models.Order.objects.filter(
@@ -476,25 +521,7 @@ def terminate_resource(
         return
 
     try:
-        # Refused as the endpoint's token authentication refuses them.
-        if not user.is_active:
-            raise rf_exceptions.AuthenticationFailed(_("User inactive or deleted."))
         with acting_as(user) as request:
-            # The terminate endpoint looks the resource up among those its
-            # consumer resource list shows `user`; one it does not show them
-            # is not found, so their termination is refused.
-            if not resources_filters.filter_resources_for_consumer(
-                resources_models.Resource.objects.filter(pk=resource.pk), request
-            ).exists():
-                raise rf_exceptions.NotFound(_("No Resource matches the given query."))
-            # The terminate endpoint's own permission check.
-            if not permission_utils.has_permission_on_any_source(
-                request,
-                PermissionEnum.TERMINATE_RESOURCE,
-                resource,
-                TERMINATE_RESOURCE_SOURCES,
-            ):
-                raise rf_exceptions.PermissionDenied()
             order = resources_services.request_termination(
                 resource=resource,
                 actor=orders_services.OrderActor.from_request(request),
@@ -555,82 +582,99 @@ def schedule_resources_termination(resources, termination_comment=None, user=Non
     system_robot = core_utils.get_system_robot()
 
     for resource in resources:
-        # A separate `actor` variable per iteration is required: rebinding
-        # `user` would short-circuit the fallback chain on the next iteration
-        # and attribute every later resource to the first resource's actor.
+        # A separate variable per iteration is required: rebinding `user`
+        # would short-circuit the fallback chain on the next iteration and
+        # attribute every later resource to the first resource's actor.
         #
-        # The termination is ordered as the actor, with the terminate
+        # The termination is ordered as the candidate, with the terminate
         # endpoint's checks, so a candidate it would refuse is skipped: an
-        # inactive user, or one who can no longer terminate the resource --
-        # removed from the project after requesting its end date, say. Either
-        # way the resource would never be terminated.
-        actor = next(
-            (
-                candidate
-                for candidate in (
+        # inactive user; one who can no longer terminate the resource --
+        # removed from the project after requesting its end date, say; or a
+        # provider owner who set or approved the end date, who holds
+        # TERMINATE_RESOURCE through the offering's organization but does not
+        # see the resource as a consumer. Ordered as any of them, the
+        # termination would be refused on every run and never placed.
+        candidates = [
+            candidate
+            for candidate in dict.fromkeys(
+                (
                     user,
                     resource.end_date_requested_by,
                     resource.project.end_date_requested_by,
                 )
-                if candidate is not None
-                and candidate.is_active
-                and permission_utils.has_permission_on_any_source(
-                    candidate,
-                    PermissionEnum.TERMINATE_RESOURCE,
-                    resource,
-                    TERMINATE_RESOURCE_SOURCES,
-                )
-            ),
-            None,
-        )
+            )
+            if candidate is not None and may_order_termination(resource, candidate)
+        ]
 
-        if actor is not None:
+        for actor in candidates:
             # Somebody asked for this termination, so the request is made as
             # them and the order is theirs, as it has always been -- including
             # being announced to the offering's notification recipients. One
-            # who cannot approve it themselves is still force-approved below.
-            author = actor
-            requester, order_author = actor, None
+            # who cannot approve it themselves is still force-approved by
+            # terminate_resource.
+            try:
+                terminate_resource(resource, actor, termination_comment, scheduled=True)
+                break
+            except TerminationRefused as exc:
+                # Refused by the order's own checks. Any refusal moves on to
+                # the next requester and then the robot, on purpose: one about
+                # the person, such as Terms of Service consent, would repeat
+                # on every run. One about the resource or its organization --
+                # a blocked customer, a state it cannot be terminated from --
+                # refuses the robot too, which then logs it as an error.
+                logger.warning(
+                    "Terminating resource %s as %s, who requested its end "
+                    "date, was refused with HTTP %s (%s); trying the next "
+                    "requester, or the automatic termination.",
+                    resource.uuid.hex,
+                    actor,
+                    exc.status_code,
+                    exc.rendered,
+                )
         else:
-            # Nobody asked. A creation order placed on somebody's behalf
-            # carries the name its orders are for -- for a granted resource,
-            # the contact the call named -- and naming them is what keeps the
-            # helpdesk ticket off whoever happens to hold the first project
-            # role. They hold no role on the project in the general case, so
-            # the request is made as the robot and the order is marked
-            # placed_automatically, which keeps provisioning with the robot
-            # from there on. An inactive one can no longer be reached, and a
-            # resource somebody ordered themselves names nobody: both leave an
-            # ordinary robot-placed order, as before.
-            author = get_creation_order_author(resource)
-            if author is None or not author.is_active:
-                author = system_robot
-            requester = system_robot
-            order_author = None if author == system_robot else author
+            _schedule_automatic_termination(resource, system_robot, termination_comment)
 
-        try:
-            terminate_resource(
-                resource,
-                requester,
-                termination_comment,
-                scheduled=True,
-                order_author=order_author,
-            )
-        except TerminationRefused as exc:
-            # Include the HTTP status and resource state so a repeating failure
-            # is diagnosable from the log alone: retrying the daily sweep will
-            # keep failing identically until whatever refused it changes.
-            logger.error(
-                "Terminating resource %s (state=%s, offering=%s, project=%s, "
-                "author=%s) has failed with HTTP %s. %s",
-                resource.uuid.hex,
-                resource.get_state_display(),
-                resource.offering,
-                resource.project,
-                author,
-                exc.status_code,
-                exc.rendered,
-            )
+
+def _schedule_automatic_termination(resource, system_robot, termination_comment):
+    """Order the termination nobody who asked for it could order, as the robot."""
+    # Nobody asked, or nobody who asked can order it. A creation order
+    # placed on somebody's behalf carries the name its orders are for --
+    # for a granted resource, the contact the call named -- and naming them
+    # is what keeps the helpdesk ticket off whoever happens to hold the
+    # first project role. They hold no role on the project in the general
+    # case, so the request is made as the robot and the order is marked
+    # placed_automatically, which keeps provisioning with the robot from
+    # there on. An inactive one can no longer be reached, and a resource
+    # somebody ordered themselves names nobody: both leave an ordinary
+    # robot-placed order, as before.
+    author = get_creation_order_author(resource)
+    if author is None or not author.is_active:
+        author = system_robot
+    order_author = None if author == system_robot else author
+
+    try:
+        terminate_resource(
+            resource,
+            system_robot,
+            termination_comment,
+            scheduled=True,
+            order_author=order_author,
+        )
+    except TerminationRefused as exc:
+        # Include the HTTP status and resource state so a repeating failure
+        # is diagnosable from the log alone: retrying the daily sweep will
+        # keep failing identically until whatever refused it changes.
+        logger.error(
+            "Terminating resource %s (state=%s, offering=%s, project=%s, "
+            "author=%s) has failed with HTTP %s. %s",
+            resource.uuid.hex,
+            resource.get_state_display(),
+            resource.offering,
+            resource.project,
+            author,
+            exc.status_code,
+            exc.rendered,
+        )
 
 
 def get_plan_period(resource, date):

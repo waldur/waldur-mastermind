@@ -12,6 +12,7 @@ from django.db.models import (
 )
 from django.db.models.aggregates import Sum
 from django.db.models.functions import Coalesce
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
@@ -44,7 +45,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.serializers import Serializer
 
-from waldur_core.core import access, yaml_utils
+from waldur_core.core import access, features, yaml_utils
 from waldur_core.core import permissions as core_permissions
 from waldur_core.core import utils as core_utils
 from waldur_core.core import views as core_views
@@ -86,6 +87,8 @@ from waldur_mastermind.marketplace import (
 )
 from waldur_mastermind.marketplace.catalog import (
     detail_loaders,
+    offering_checks,
+    offering_lint,
     offering_resources,
 )
 from waldur_mastermind.marketplace.catalog import exporting as catalog_exporting
@@ -98,10 +101,6 @@ from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.options import (
     k8s_sites,
-)
-from waldur_mastermind.marketplace.catalog.utils import (
-    validate_attributes,
-    validate_endpoint_domain,
 )
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
@@ -344,7 +343,7 @@ class ServiceProviderOfferingsViewSet(
     serializer_class = catalog_serializers.ProviderOfferingSerializer
     queryset = catalog_models.Offering.objects.all()
     filter_backends = (DjangoFilterBackend,)
-    filterset_class = catalog_filters.OfferingFilter
+    filterset_class = catalog_filters.PublicOfferingFilter
     facet_fields = catalog_filters.OFFERING_FACETS
     # types counts the rows that list shows.
     access_filtered_actions = ("types",)
@@ -594,32 +593,6 @@ class TagViewSet(PublicViewsetMixin, core_views.ActionsViewSet):
         "list": [PUBLIC_CATALOG_ACCESS],
         "retrieve": [PUBLIC_CATALOG_ACCESS],
     }
-
-
-def validate_offering_update(offering):
-    if offering.state == OfferingStates.ARCHIVED:
-        raise rf_exceptions.ValidationError(
-            _("It is not possible to update archived offering.")
-        )
-
-
-def validate_offering_owns_components(offering):
-    # The API and ordering resolve a child offering's components from its
-    # parent, so one written onto the child would never be shown or used.
-    if not catalog_utils.offering_owns_pricing(offering):
-        raise rf_exceptions.ValidationError(
-            _(
-                "This offering is a child offering, so its components belong "
-                "to the parent."
-            )
-        )
-
-
-def validate_offering_has_plans(offering):
-    if not catalog_models.offering_has_plans(offering):
-        raise rf_exceptions.ValidationError(
-            _("Offering does not have any billing plans.")
-        )
 
 
 @extend_schema_view(
@@ -1156,15 +1129,15 @@ class BaseProviderOfferingViewSet(
 
     # Each validator list is built independently on purpose. Previously these
     # were created via chained assignment and `activate_validators += [...]`,
-    # whose in-place mutation leaked validate_offering_has_plans into the
+    # whose in-place mutation leaked offering_checks.check_offering_has_plans into the
     # pause/archive/destroy/make_unavailable lists too — so e.g. deleting a
     # plan-less draft offering wrongly failed with "Offering does not have any
     # billing plans". Only activate and unpause require plans.
     activate_validators = [
         structure_utils.check_customer_blocked_or_archived,
-        validate_offering_has_plans,
+        offering_checks.check_offering_has_plans,
     ]
-    unpause_validators = [validate_offering_has_plans]
+    unpause_validators = [offering_checks.check_offering_has_plans]
     pause_validators = [structure_utils.check_customer_blocked_or_archived]
     archive_validators = [structure_utils.check_customer_blocked_or_archived]
     destroy_validators = [structure_utils.check_customer_blocked_or_archived]
@@ -1173,7 +1146,7 @@ class BaseProviderOfferingViewSet(
     update_permissions = [catalog_permissions.can_update_offering]
 
     update_validators = [
-        validate_offering_update,
+        offering_checks.check_offering_editable,
         structure_utils.check_customer_blocked_or_archived,
     ]
 
@@ -1194,7 +1167,7 @@ class BaseProviderOfferingViewSet(
         offering: catalog_models.Offering = self.get_object()
         if not isinstance(request.data, dict):
             raise rf_exceptions.ValidationError("Dictionary is expected.")
-        validate_attributes(request.data, offering.category)
+        offering_checks.clean_attributes(request.data, offering.category)
         catalog_services.update_offering_attributes(
             offering=offering, attributes=request.data, user=request.user
         )
@@ -1443,7 +1416,7 @@ class BaseProviderOfferingViewSet(
         )
 
     set_offering_group_permissions = [catalog_permissions.can_update_offering]
-    set_offering_group_validators = [validate_offering_update]
+    set_offering_group_validators = [offering_checks.check_offering_editable]
     set_offering_group_serializer_class = (
         catalog_serializers.OfferingGroupAssignSerializer
     )
@@ -1863,7 +1836,7 @@ class BaseProviderOfferingViewSet(
         serializer.is_valid(raise_exception=True)
 
         url = serializer.validated_data["url"]
-        validate_endpoint_domain(offering, url)
+        offering_checks.check_endpoint_domain(offering, url)
 
         endpoint = catalog_models.OfferingAccessEndpoint.objects.create(
             offering=offering,
@@ -1903,7 +1876,7 @@ class BaseProviderOfferingViewSet(
 
         if "url" in serializer.validated_data:
             url = serializer.validated_data["url"]
-            validate_endpoint_domain(offering, url)
+            offering_checks.check_endpoint_domain(offering, url)
             endpoint.url = url
         if "name" in serializer.validated_data:
             endpoint.name = serializer.validated_data["name"]
@@ -2047,7 +2020,7 @@ class BaseProviderOfferingViewSet(
     ]
     update_offering_component_validators = [
         *update_validators,
-        validate_offering_owns_components,
+        offering_checks.check_offering_owns_components,
     ]
 
     @extend_schema(
@@ -2089,7 +2062,7 @@ class BaseProviderOfferingViewSet(
     ]
     remove_offering_component_validators = [
         *update_validators,
-        validate_offering_owns_components,
+        offering_checks.check_offering_owns_components,
     ]
 
     @extend_schema(
@@ -2120,7 +2093,7 @@ class BaseProviderOfferingViewSet(
     ]
     switch_billing_mode_validators = [
         *update_validators,
-        validate_offering_owns_components,
+        offering_checks.check_offering_owns_components,
     ]
 
     @extend_schema(
@@ -2154,7 +2127,7 @@ class BaseProviderOfferingViewSet(
     ]
     create_offering_component_validators = [
         *update_validators,
-        validate_offering_owns_components,
+        offering_checks.check_offering_owns_components,
     ]
 
     @extend_schema(
@@ -2268,6 +2241,60 @@ class BaseProviderOfferingViewSet(
 
     move_offering_serializer_class = catalog_serializers.MoveOfferingSerializer
     move_offering_permissions = [structure_permissions.is_staff]
+
+    @extend_schema(
+        summary="Check the offering's data for what breaks cost estimates",
+        description=(
+            "Findings on the offering's prices, units, billing types and site "
+            "that make it bill something other than intended. Plans of the "
+            "provider's other offerings that the caller may list are compared "
+            "too."
+        ),
+        responses={200: catalog_serializers.OfferingLintSerializer},
+        filters=False,
+    )
+    @action(detail=True, methods=["get"])
+    def lint(self, request, uuid=None):
+        if not features.is_enabled("marketplace.offering_data_quality"):
+            raise Http404
+        offering = self.get_object()
+        # Findings name the sibling a plan is compared with, so only siblings
+        # the caller may already list are compared: an offering manager of
+        # one offering must not learn the provider's other drafts this way.
+        visible = catalog_models.Offering.objects.all().filter_for_user(request.user)
+        siblings = (
+            catalog_models.Offering.objects.filter(customer=offering.customer)
+            .filter(Q(id=offering.id) | Q(id__in=visible.values("id")))
+            .exclude(state=OfferingStates.ARCHIVED)
+            .select_related("customer", "parent")
+            .prefetch_related("plans__components__component")
+        )
+        findings = [
+            finding
+            for finding in offering_lint.lint(
+                [offering_lint.from_offering(o) for o in siblings]
+            )
+            if finding.offering_uuid == offering.uuid.hex
+        ]
+        return Response(
+            catalog_serializers.OfferingLintSerializer(
+                {
+                    "findings": [f.as_dict() for f in findings],
+                    "counts": offering_lint.summary(findings),
+                }
+            ).data
+        )
+
+    # Findings compare the provider's own plans and quote its descriptions, so
+    # they are for the provider: whoever may update the offering, and support.
+    lint_permissions = [
+        readable_by_support(
+            permission_factory(
+                PermissionEnum.UPDATE_OFFERING,
+                ["*", *OFFERING_PROVIDER_SOURCES],
+            )
+        )
+    ]
 
     @extend_schema(
         summary="Get Terms of Service consent statistics",
@@ -2467,7 +2494,7 @@ class BaseProviderOfferingViewSet(
         # Anchors and aliases are refused: they would expand on save.
         try:
             import_data = yaml_utils.load_document(params["offering_data"])
-            catalog_services.check_import_size(import_data)
+            offering_checks.check_import_size(import_data)
         except rf_exceptions.ValidationError as e:
             raise rf_exceptions.ValidationError({"offering_data": e.detail})
 
@@ -2600,7 +2627,7 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
     queryset = catalog_models.Offering.objects.filter()
     lookup_field = "uuid"
     serializer_class = catalog_serializers.PublicOfferingDetailsSerializer
-    filterset_class = catalog_filters.OfferingFilter
+    filterset_class = catalog_filters.PublicOfferingFilter
     facet_fields = catalog_filters.OFFERING_FACETS
     permission_classes = []
 
@@ -2997,15 +3024,6 @@ def can_manage_plan(plan):
         )
 
 
-def validate_plan_pricing_is_owned(plan):
-    if not catalog_utils.offering_owns_pricing(plan.offering):
-        raise rf_exceptions.ValidationError(
-            _(
-                "This offering is a child offering, so its pricing belongs to the parent."
-            )
-        )
-
-
 @extend_schema_view(
     list=extend_schema(
         summary="List provider plans",
@@ -3094,7 +3112,10 @@ class BaseProviderPlanViewSet(
         return Response(status=status.HTTP_200_OK)
 
     update_prices_permissions = update_permissions
-    update_prices_validators = [can_manage_plan, validate_plan_pricing_is_owned]
+    update_prices_validators = [
+        can_manage_plan,
+        offering_checks.check_plan_pricing_is_owned,
+    ]
 
     @extend_schema(
         summary="Update plan component quotas",
@@ -3115,7 +3136,10 @@ class BaseProviderPlanViewSet(
         return Response(status=status.HTTP_200_OK)
 
     update_quotas_permissions = update_permissions
-    update_quotas_validators = [can_manage_plan, validate_plan_pricing_is_owned]
+    update_quotas_validators = [
+        can_manage_plan,
+        offering_checks.check_plan_pricing_is_owned,
+    ]
 
     @extend_schema(
         summary="Update plan component discounts",
@@ -3154,7 +3178,10 @@ class BaseProviderPlanViewSet(
         return Response(status=status.HTTP_200_OK)
 
     update_discounts_permissions = update_permissions
-    update_discounts_validators = [can_manage_plan, validate_plan_pricing_is_owned]
+    update_discounts_validators = [
+        can_manage_plan,
+        offering_checks.check_plan_pricing_is_owned,
+    ]
 
     archive_permissions = [
         permission_factory(

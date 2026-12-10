@@ -226,7 +226,7 @@ class ManagedProjectFilter(django_filters.FilterSet):
         view_name="openportal-project-template-detail",
         field_name="project_template__uuid",
     )
-    state = core_filters.ReviewStateFilter()
+    state = core_filters.ReviewStateFilter(distinct=False)
 
     class Meta:
         model = models.ManagedProject
@@ -252,6 +252,7 @@ class RemoteProjectFilter(django_filters.FilterSet):
     state = django_filters.MultipleChoiceFilter(
         field_name="state",
         choices=models.RemoteProjectState.CHOICES,
+        distinct=False,
     )
     identifier = django_filters.CharFilter(lookup_expr="icontains")
     destination = django_filters.CharFilter(lookup_expr="icontains")

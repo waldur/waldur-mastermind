@@ -44,6 +44,7 @@ class OpenStackInstanceReportFilter(django_filters.FilterSet):
 
     state = core_filters.MappedMultipleChoiceFilter(
         choices=CoreStates.choices,
+        distinct=False,
     )
 
     o = django_filters.OrderingFilter(

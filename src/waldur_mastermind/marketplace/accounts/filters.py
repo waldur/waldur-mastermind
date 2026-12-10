@@ -26,7 +26,7 @@ class BaseScopedServiceAccountFilter(django_filters.FilterSet):
     username = django_filters.CharFilter(field_name="username", label="Username")
     email = django_filters.CharFilter(lookup_expr="icontains", label="Email contains")
     state = core_filters.MappedMultipleChoiceFilter(
-        ServiceAccountState.CHOICES, label="Service account state"
+        ServiceAccountState.CHOICES, label="Service account state", distinct=False
     )
 
     class Meta:
@@ -149,10 +149,12 @@ class OfferingUserFilter(OfferingFilterMixin, core_filters.CreatedModifiedFilter
         widget=BooleanWidget,
     )
     state = core_filters.MappedMultipleChoiceFilter(
-        OfferingUserStates.CHOICES, label="Offering user state"
+        OfferingUserStates.CHOICES, label="Offering user state", distinct=False
     )
     runtime_state = core_filters.MappedMultipleChoiceFilter(
-        OfferingUserRuntimeStates.CHOICES, label="Offering user runtime state"
+        OfferingUserRuntimeStates.CHOICES,
+        label="Offering user runtime state",
+        distinct=False,
     )
     has_consent = django_filters.BooleanFilter(
         method="filter_has_consent",
@@ -281,10 +283,10 @@ class ServiceProviderAccountFilter(core_filters.CreatedModifiedFilter):
         field_name="is_restricted", label="Is restricted"
     )
     state = core_filters.MappedMultipleChoiceFilter(
-        OfferingUserStates.CHOICES, label="Account state"
+        OfferingUserStates.CHOICES, label="Account state", distinct=False
     )
     runtime_state = core_filters.MappedMultipleChoiceFilter(
-        OfferingUserRuntimeStates.CHOICES, label="Account runtime state"
+        OfferingUserRuntimeStates.CHOICES, label="Account runtime state", distinct=False
     )
 
     o = django_filters.OrderingFilter(
@@ -376,7 +378,7 @@ class CourseAccountFilter(django_filters.FilterSet):
     username = django_filters.CharFilter(field_name="user__username", label="Username")
     email = django_filters.CharFilter(lookup_expr="icontains", label="Email contains")
     state = core_filters.MappedMultipleChoiceFilter(
-        CourseAccountState.choices, label="Course account state"
+        CourseAccountState.choices, label="Course account state", distinct=False
     )
     project_uuid = core_filters.RelatedUUIDFilter(
         view_name="project-detail", field_name="project__uuid", label="Project UUID"

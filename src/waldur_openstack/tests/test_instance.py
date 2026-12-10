@@ -50,6 +50,28 @@ class InstanceFilterTest(test.APITestCase):
         )
         self.assertEqual(len(response.data), 1)
 
+    def test_order_by_ip_address(self):
+        def instance_with_ip(ip):
+            instance = factories.InstanceFactory(
+                project=self.fixture.project, tenant=self.fixture.tenant
+            )
+            factories.PortFactory(
+                network=self.fixture.network,
+                tenant=self.fixture.tenant,
+                service_settings=self.fixture.settings,
+                project=self.fixture.project,
+                instance=instance,
+                fixed_ips=[{"ip_address": ip, "subnet_id": "subnet"}],
+            )
+            return instance.uuid.hex
+
+        high = instance_with_ip("192.168.0.20")
+        low = instance_with_ip("192.168.0.10")
+        for o, expected in (("ip_address", [low, high]), ("-ip_address", [high, low])):
+            response = self.client.get(self.url, {"o": o})
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual([row["uuid"] for row in response.data], expected)
+
     def test_filter_instance_by_invalid_volume_uuid(self):
         self.fixture.instance
         response = self.client.get(self.url, {"attach_volume_uuid": "invalid"})

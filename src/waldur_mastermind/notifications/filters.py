@@ -29,14 +29,13 @@ class MessageTemplateFilterSet(django_filters.FilterSet):
 class AdminAnnouncementFilterSet(django_filters.FilterSet):
     description = django_filters.CharFilter(lookup_expr="icontains")
     type = django_filters.MultipleChoiceFilter(
-        choices=models.AdminAnnouncement.Type.CHOICES
+        choices=models.AdminAnnouncement.Type.CHOICES, distinct=False
     )
     is_active = django_filters.BooleanFilter(method="filter_is_active")
 
     o = core_filters.ExtendedOrderingFilter(
         fields=(
             ("created", "created"),
-            ("name", "name"),
             ("type", "type"),
             ("active_from", "active_from"),
             ("active_to", "active_to"),

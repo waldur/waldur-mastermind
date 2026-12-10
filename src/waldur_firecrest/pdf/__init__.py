@@ -7,19 +7,14 @@ renders, so the PDF shows what the user saw.
 """
 
 import datetime
-import json
 import math
-import threading
 from pathlib import Path
 
-import typst
 from django.utils import timezone
 
-import waldur_mastermind.invoices
+from waldur_core.core import pdf as core_pdf
 
 PDF_DIR = Path(__file__).parent
-# The invoices' bundled Source Sans 3 (OFL); one copy in the image.
-FONT_DIR = Path(waldur_mastermind.invoices.__file__).parent / "pdf" / "fonts"
 
 GREY = "#c3c8cf"
 TEAL = "#0f7c8c"
@@ -31,9 +26,6 @@ TONE_COLORS = {
 }
 IDLE_FLAG_PERCENT = 20
 EMPTY = "—"
-
-_compiler = None
-_compiler_lock = threading.Lock()
 
 
 def _local(seconds) -> datetime.datetime:
@@ -381,14 +373,7 @@ def report_data(job: dict, performance: dict, workspace_name: str) -> dict:
 
 
 def job_report_pdf(job: dict, performance: dict, workspace_name: str) -> bytes:
-    """Compile the report; the compiler (font scan) is built once per process."""
-    global _compiler
-    data = json.dumps(report_data(job, performance, workspace_name))
-    with _compiler_lock:
-        if _compiler is None:
-            _compiler = typst.Compiler(
-                str(PDF_DIR / "job_report.typ"),
-                root=str(PDF_DIR),
-                font_paths=[str(FONT_DIR)],
-            )
-        return _compiler.compile(sys_inputs={"report": data})
+    """Compile the report with the shared renderer and bundled fonts."""
+    return core_pdf.render_pdf(
+        PDF_DIR / "job_report.typ", report_data(job, performance, workspace_name)
+    )

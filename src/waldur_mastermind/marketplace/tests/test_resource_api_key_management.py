@@ -16,7 +16,8 @@ from rest_framework.reverse import reverse
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core import encryption
-from waldur_core.core.tests.helpers import create_pat
+from waldur_core.core.enums import ReauthenticationAction
+from waldur_core.core.tests.helpers import create_pat, reauthenticated
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.permissions.enums import PermissionEnum
@@ -764,7 +765,10 @@ class AssigneeRevealTest(ApiKeyManagementTestBase):
 
     def reveal(self, user):
         self.client.force_authenticate(user)
-        return self.client.post(detail_url(self.key, "reveal"))
+        return self.client.post(
+            detail_url(self.key, "reveal"),
+            **reauthenticated(user, ReauthenticationAction.REVEAL_API_KEY),
+        )
 
     def test_assignee_can_reveal(self):
         response = self.reveal(self.fixture.admin)
@@ -803,9 +807,10 @@ class AssigneeRevealTest(ApiKeyManagementTestBase):
 
 
 class ImpersonatedRevealTest(ApiKeyManagementTestBase):
-    """Staff reveal a key only by impersonating someone who may. The request
-    goes through the real token authentication: force_authenticate would skip
-    impersonation and its audit fields."""
+    """Staff cannot reveal a key by impersonating someone who may: a reveal
+    needs the user's own re-authentication, which an impersonator cannot give.
+    The request goes through the real token authentication: force_authenticate
+    would skip impersonation."""
 
     def setUp(self):
         super().setUp()
@@ -822,25 +827,14 @@ class ImpersonatedRevealTest(ApiKeyManagementTestBase):
         )
         return self.client.post(detail_url(self.key, "reveal"))
 
-    def test_staff_impersonating_the_assignee_reveal_and_are_named(self):
+    def test_staff_impersonating_the_assignee_are_refused(self):
         response = self.reveal_as(self.fixture.admin)
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["api_key"], "sk-cid-1")
-
-        event = Event.objects.get(
-            event_type=EventType.MARKETPLACE_RESOURCE_API_KEY_REVEALED
-        )
-        self.assertEqual(
-            event.message,
-            f"API key cid-1 of resource {self.resource.name} has been revealed to "
-            f"{self.fixture.admin}, impersonated by {self.fixture.staff}.",
-        )
-        self.assertEqual(event.context["user_uuid"], self.fixture.admin.uuid.hex)
-        self.assertEqual(
-            event.context["user_impersonator_uuid"], self.fixture.staff.uuid.hex
-        )
-        self.assertEqual(
-            event.context["user_impersonator_username"], self.fixture.staff.username
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertIn("impersonating", str(response.data))
+        self.assertFalse(
+            Event.objects.filter(
+                event_type=EventType.MARKETPLACE_RESOURCE_API_KEY_REVEALED
+            ).exists()
         )
 
     def test_staff_impersonating_another_member_are_refused(self):
@@ -854,7 +848,12 @@ class ImpersonatedRevealTest(ApiKeyManagementTestBase):
 
     def test_a_reveal_without_impersonation_names_only_the_user(self):
         self.client.force_authenticate(self.fixture.admin)
-        response = self.client.post(detail_url(self.key, "reveal"))
+        response = self.client.post(
+            detail_url(self.key, "reveal"),
+            **reauthenticated(
+                self.fixture.admin, ReauthenticationAction.REVEAL_API_KEY
+            ),
+        )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         event = Event.objects.get(
             event_type=EventType.MARKETPLACE_RESOURCE_API_KEY_REVEALED

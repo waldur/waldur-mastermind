@@ -2,6 +2,8 @@ import logging
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
+from django.db.models import JSONField, Value
+from django.db.models.functions import Cast, NullIf
 
 from waldur_core.core import models as core_models
 from waldur_core.core import tasks as core_tasks
@@ -449,10 +451,17 @@ def find_instance_by_external_ip(ip_address: str) -> list[tuple[int, int]]:
 def find_instance_by_internal_ip(ip_address: str) -> list[tuple[int, int]]:
     """
     Resolves OpenStack instances by their Port (internal) fixed IP address.
+
+    fixed_ips is JSON stored as text: matched as text, 10.0.0.1 would also
+    find 10.0.0.10. Cast to jsonb, it is matched as one of the port's IPs.
     """
     instance_ids = set(
-        models.Port.objects.filter(
-            fixed_ips__contains=ip_address, instance_id__isnull=False
+        models.Port.objects.alias(
+            fixed_ips_json=Cast(NullIf("fixed_ips", Value("")), JSONField())
+        )
+        .filter(
+            fixed_ips_json__contains=[{"ip_address": ip_address}],
+            instance_id__isnull=False,
         )
         .values_list("instance_id", flat=True)
         .distinct()

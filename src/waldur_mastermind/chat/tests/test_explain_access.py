@@ -653,6 +653,16 @@ class EveryoneTest(World):
         )
         self.assertEqual(result["type"], "validation_error")
 
+    def freeze_site_scope_probe(self):
+        # scope_may_exist asks the database again once SCOPE_RECHECK_SECONDS
+        # have passed since this process last asked, so a slow run could cross
+        # that line between two counts and count one query more. Its clock
+        # stands still here: the warm-up call asks, if it must, and no count
+        # does.
+        self.enterContext(
+            mock.patch.object(global_scope, "_now", return_value=global_scope._now())
+        )
+
     def count_queries(self):
         with CaptureQueriesContext(connection) as queries:
             result = self.ask(
@@ -677,6 +687,7 @@ class EveryoneTest(World):
     def test_organization_queries_stay_flat_as_projects_grow(self):
         # A project manager lists the teams of the projects they see, the
         # others are not looked up one by one.
+        self.freeze_site_scope_probe()
         for caller in (self.owner, self.staff, self.manager, self.support):
             with self.subTest(caller=caller.username):
                 # Warm the process-wide caches first; see the team test below.
@@ -692,6 +703,7 @@ class EveryoneTest(World):
         # settings); run alone, that would count against `few`. Earlier tests
         # in the same process usually fill them, so whether the comparison
         # held depended on which tests shared the run.
+        self.freeze_site_scope_probe()
         self.count_queries()
         for _ in range(5):
             self.project.add_user(

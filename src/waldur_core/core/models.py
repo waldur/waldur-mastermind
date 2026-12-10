@@ -1924,7 +1924,9 @@ class ReauthenticationGrant(models.Model):
 
     The secret goes once to whoever re-authenticated and is stored only as its
     SHA-256 hash, so neither the API token nor the database gives it away. A
-    grant is single-use, bound to its user and action, and short-lived.
+    grant is single-use, bound to its user and action, and short-lived. A
+    grant for a reveal is reusable: its first use sets ``expires_at`` to the
+    end of the reuse window (``reauthentication.REUSABLE_ACTIONS``).
     """
 
     user = models.ForeignKey(

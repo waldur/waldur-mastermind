@@ -83,7 +83,7 @@ class MaintenanceAnnouncementFilter(django_filters.FilterSet):
         field_name="maintenance_type", label="Maintenance type"
     )
     state = core_filters.MappedMultipleChoiceFilter(
-        MaintenanceState.CHOICES, label="Maintenance state"
+        MaintenanceState.CHOICES, label="Maintenance state", distinct=False
     )
     scheduled_start_after = django_filters.DateTimeFilter(
         field_name="scheduled_start", lookup_expr="gte", label="Scheduled start after"

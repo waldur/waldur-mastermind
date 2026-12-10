@@ -156,7 +156,7 @@ class OfferingFilter(
         method="filter_attributes", label="Offering attributes (JSON)"
     )
     state = core_filters.MappedMultipleChoiceFilter(
-        OfferingStates.CHOICES, label="Offering state"
+        OfferingStates.CHOICES, label="Offering state", distinct=False
     )
     organization_group_uuid = core_filters.RelatedUUIDFilter(
         view_name="organization-group-detail",
@@ -296,7 +296,7 @@ class OfferingFilter(
             "state",
         )
     )
-    type = OfferingTypeMultipleChoiceFilter(label="Offering type")
+    type = OfferingTypeMultipleChoiceFilter(label="Offering type", distinct=False)
 
     def filter_allowed_customer(self, queryset, name, value):
         return queryset.filter_for_customer(value)
@@ -531,6 +531,19 @@ class OfferingFilter(
             queryset = queryset.filter(tags__name__iexact=tag_name)
 
         return queryset.distinct()
+
+
+class PublicOfferingFilter(OfferingFilter):
+    """OfferingFilter without the provider's totals as ordering keys.
+
+    total_customers, total_cost and total_cost_estimated are annotations only
+    the provider offering list adds, with a serializer that shows them. The
+    public catalog shows an offering to anyone who may order it, who may not
+    sort other providers' offerings by their revenue; a service provider's
+    offering list does not show the totals, so it does not sort by them either.
+    """
+
+    o = django_filters.OrderingFilter(fields=("name", "created", "type", "state"))
 
 
 # The values each catalogue filter can still take; see core.facets.
@@ -839,6 +852,7 @@ class CategoryFilter(django_filters.FilterSet):
         field_name="offerings__name",
         lookup_expr="icontains",
         label="Offering name contains",
+        distinct=True,
     )
 
     resource_customer_uuid = core_filters.RelatedUUIDFilter(

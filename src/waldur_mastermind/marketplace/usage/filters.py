@@ -189,6 +189,7 @@ class ComponentUsageFilter(django_filters.FilterSet):
     missing_usage_policy = django_filters.MultipleChoiceFilter(
         choices=MissingUsagePolicies.CHOICES,
         label="Missing usage policy",
+        distinct=False,
     )
 
     o = django_filters.OrderingFilter(

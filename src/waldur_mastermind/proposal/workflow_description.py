@@ -1167,10 +1167,10 @@ class _Describer:
             for n in enabled_rules(step):
                 recipient = n["recipient"]
                 role = n["proposal_role"]
-                if (
-                    n["trigger"] == NotificationRuleTriggers.CONTRIBUTION_SUBMITTED
-                    and not _collects_contributions(step)
-                ):
+                if n["trigger"] in (
+                    NotificationRuleTriggers.CONTRIBUTION_SUBMITTED,
+                    NotificationRuleTriggers.CONTRIBUTION_DECLINED,
+                ) and not _collects_contributions(step):
                     flag(
                         "contribution_rule_without_contributions",
                         "unreachable",

@@ -94,6 +94,17 @@ class KeycloakMembershipPermissionTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
         self.assertTrue(models.KeycloakUserGroupMembership.objects.exists())
 
+    def test_filter_by_role(self, client, keycloak, notify):
+        self.make_membership()
+        other_role = factories.RoleTemplateFactory(
+            settings=self.fixture.cluster_owner_role.settings
+        )
+        self.client.force_authenticate(self.fixture.staff)
+        for role, count in ((self.fixture.cluster_owner_role, 1), (other_role, 0)):
+            response = self.client.get(self.url, {"role_uuid": role.uuid.hex})
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(len(response.data), count)
+
     def test_memberships_cannot_be_updated(self, client, keycloak, notify):
         url = self.make_membership()
         self.client.force_authenticate(self.fixture.staff)

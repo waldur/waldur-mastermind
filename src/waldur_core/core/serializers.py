@@ -333,6 +333,16 @@ class ReauthenticationChallengeSerializer(serializers.Serializer):
         child=serializers.ChoiceField(choices=ReauthenticationMethod.choices),
         help_text="The methods this user can obtain a grant with.",
     )
+    reuse_seconds = serializers.IntegerField(
+        min_value=0,
+        help_text=(
+            "How long, in seconds from its first use, a grant for this action "
+            "keeps working for further requests of the same action. 0 means "
+            "the grant is used up by its first use. A client may keep a "
+            "reusable grant for that long and send it again instead of asking "
+            "the user to confirm once more."
+        ),
+    )
 
 
 class CoreAuthTokenSerializer(serializers.Serializer):

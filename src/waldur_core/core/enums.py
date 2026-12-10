@@ -44,7 +44,8 @@ class ReviewStates:
 
 
 class ReauthenticationAction(models.TextChoices):
-    """Account changes that need fresh proof of who is making them.
+    """Account changes, and reveals of secrets that work outside Waldur, that
+    need fresh proof of who is making them.
 
     Holding the API token is not that proof: every sign-in returns the same
     key, so a stolen copy is indistinguishable from the user's own.
@@ -62,6 +63,11 @@ class ReauthenticationAction(models.TextChoices):
     WIDEN_PERSONAL_ACCESS_TOKEN_NETWORKS = (
         "widen_personal_access_token_networks",
         "Widen the networks a personal access token works from",
+    )
+    REVEAL_API_KEY = "reveal_api_key", "Reveal a resource API key"
+    REVEAL_INITIAL_PASSWORD = (
+        "reveal_initial_password",
+        "Reveal an initial password",
     )
 
 

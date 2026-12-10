@@ -1,11 +1,11 @@
 // Job performance report, rendered by waldur_firecrest.pdf.job_report_pdf.
 //
-// Everything arrives in the `report` JSON input already formatted in
+// Everything arrives in the `data` JSON input already formatted in
 // Python: texts as strings (inserted as text, never evaluated) and chart
 // lines as points scaled to 0..1 on both axes, so this file only lays out.
 // It reads nothing outside its directory and imports no packages.
 
-#let data = json(bytes(sys.inputs.report))
+#let data = json(bytes(sys.inputs.data))
 #let muted = luma(100)
 #let hairline = 0.4pt + luma(200)
 #let gridline = 0.3pt + luma(228)

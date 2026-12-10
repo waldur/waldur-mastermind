@@ -12,11 +12,11 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_mastermind.common.utils import acting_as
 from waldur_mastermind.marketplace import models
-from waldur_mastermind.marketplace.enums import OrderTypes, ResourceStates
+from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes, ResourceStates
 from waldur_mastermind.marketplace.exceptions import ResourceTerminateException
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
-from waldur_mastermind.marketplace.tests import fixtures
+from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace_rancher import utils as rancher_utils
 
 
@@ -60,6 +60,29 @@ class TerminateResourceTest(test.APITestCase):
 
         self.assertEqual(caught.exception.status_code, 404)
         self.assertFalse(self.terminate_orders().exists())
+
+    def test_refused_requester_cancels_no_pending_order(self):
+        """Cancelling the pending orders commits on its own, so who is refused
+        is refused before it, and a consumer's pending change is left alone."""
+        CustomerRole.OWNER.add_permission(PermissionEnum.TERMINATE_RESOURCE)
+        self.addCleanup(
+            CustomerRole.OWNER.delete_permission, PermissionEnum.TERMINATE_RESOURCE
+        )
+        pending = factories.OrderFactory(
+            project=self.resource.project,
+            offering=self.resource.offering,
+            resource=self.resource,
+            type=OrderTypes.UPDATE,
+            state=OrderStates.PENDING_CONSUMER,
+        )
+
+        with self.assertRaises(resources_utils.TerminationRefused):
+            resources_utils.terminate_resource(
+                self.resource, self.fixture.offering_owner, scheduled=True
+            )
+
+        pending.refresh_from_db()
+        self.assertEqual(pending.state, OrderStates.PENDING_CONSUMER)
 
     def test_resource_of_a_blocked_organization_is_not_terminated(self):
         """As through the endpoint: a blocked organization takes no orders."""
