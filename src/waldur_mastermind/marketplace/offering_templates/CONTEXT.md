@@ -22,6 +22,7 @@ Operations contains administrative and analytical tools that act across all upst
 - **Template engine & views**:
   - `offering_templates.engine`: `check_parameters`, `find_secrets`, `check_document`, `resolve_parameters`, `fill_document`, `document_diff`, `public_document`
   - `offering_templates.views.OfferingTemplateViewSet`, `offering_templates.views.ProviderOfferingTemplatesMixin` (composed in `provider_offerings`)
+  - `offering_templates.services.create_offering_from_template`: imports the filled-in document through `catalog.services.importing.import_offering_document` and records the template version; a dry run rolls back
 - **Merge engine, tasks & views**:
   - `offering_merge.engine`: `preview`, `suggest_mapping`, `execute`, `undo_blockers`, `undo`, `OfferingMergeError`
   - `offering_merge.coverage`: `discover_relations`, `find_uncovered_relations`, `find_stale_entries`
@@ -41,5 +42,5 @@ Operations contains administrative and analytical tools that act across all upst
 - **Top of the marketplace context DAG**: no other marketplace context may import `offering_templates`, `offering_merge`, or `stats` (the legacy `Offering.template` FK in `catalog.models` is an accepted schema-only link tracked in `docs/guides/modularization.md`).
 - **Every `Offering` / `Plan` / `OfferingComponent` relation must be covered by merge**: `offering_merge.coverage.find_uncovered_relations` fails tests when a new FK or M2M to catalog entities is added without a merge policy in `offering_merge`.
 - **Merges are journalled, verified, and undo-guarded**: `offering_merge.engine.execute` records `OfferingMergeChange` entries, rewrites affected invoice snapshots (`offering_merge.engine.rewrite_invoice_snapshots`), verifies zero leftover rows on source offerings, and `offering_merge.engine.undo_blockers` refuses undo when post-merge mutations would be clobbered.
-- **Template secrets never appear in public template documents**: `offering_templates.engine.find_secrets` and `offering_templates.engine.public_document` reject or strip secret values from exported blueprints; dry-run previews roll back cleanly via `offering_templates.views._DryRunRollback`.
+- **Template secrets never appear in public template documents**: `offering_templates.engine.find_secrets` and `offering_templates.engine.public_document` reject or strip secret values from exported blueprints; dry-run previews roll back cleanly via `offering_templates.services._DryRunRollback`.
 - **`stats` is strictly read-only**: endpoints in `stats` never mutate domain models and read billing/support/campaign totals through `hooks` (`hooks.InvoicesReportingProvider`, `hooks.count_unresolved_tickets`, `hooks.count_active_campaigns`).

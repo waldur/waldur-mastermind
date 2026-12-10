@@ -59,6 +59,7 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace_remote import models
 from waldur_mastermind.marketplace_remote.constants import (
     LOCAL_PLUGIN_OPTIONS,
@@ -166,7 +167,20 @@ def as_column_decimal(local_object, field: str, remote_value) -> Decimal:
 
 
 def pull_fields(fields: Iterable[str], local_object, remote_dict):
-    changed_fields = set()
+    """Copy the ``fields`` that differ from ``remote_dict`` onto
+    ``local_object`` and save them; the fields changed."""
+    changed_values = pull_values(fields, local_object, remote_dict)
+    for field, value in changed_values.items():
+        setattr(local_object, field, value)
+    if changed_values:
+        local_object.save(update_fields=set(changed_values))
+    return set(changed_values)
+
+
+def pull_values(fields: Iterable[str], local_object, remote_dict) -> dict:
+    """The ``fields`` of ``remote_dict`` that differ from ``local_object``, by
+    name, converted to the local column's type. Nothing is written."""
+    changed_values = {}
     for field in fields:
         if field not in remote_dict:
             logger.warning(f'Remote offering does not expose field "{field}"')
@@ -190,8 +204,7 @@ def pull_fields(fields: Iterable[str], local_object, remote_dict):
                     f'Remote value for field "{field}" is null, which the local column does not accept'
                 )
                 continue
-            setattr(local_object, field, None)
-            changed_fields.add(field)
+            changed_values[field] = None
             continue
 
         if isinstance(local_value, Decimal):
@@ -217,11 +230,8 @@ def pull_fields(fields: Iterable[str], local_object, remote_dict):
         elif remote_value == local_value:
             continue
 
-        setattr(local_object, field, remote_value)
-        changed_fields.add(field)
-    if changed_fields:
-        local_object.save(update_fields=changed_fields)
-    return changed_fields
+        changed_values[field] = remote_value
+    return changed_values
 
 
 def keep_local_plugin_options(local_offering, remote_dict: dict) -> dict:
@@ -764,8 +774,9 @@ def pull_resource_state(local_resource: resources_models.Resource):
     )
     remote_state = parse_resource_state(remote_resource.state.value)
     if local_resource.state != remote_state:
-        local_resource.state = remote_state
-        local_resource.save(update_fields=["state"])
+        resources_services.sync_resource_from_backend(
+            resource=local_resource, state=remote_state
+        )
 
 
 def import_offering_components(
@@ -999,8 +1010,9 @@ def reconcile_resource_end_date(local_resource: resources_models.Resource):
         if remote_end_date and remote_end_date >= today:
             # Pull the valid remote date instead
             old_end_date = local_resource.end_date
-            local_resource.end_date = remote_end_date
-            local_resource.save(update_fields=["end_date"])
+            resources_services.sync_resource_from_backend(
+                resource=local_resource, end_date=remote_end_date
+            )
             logger.info(
                 "Pulled remote end date %s for resource %s (was %s)",
                 remote_end_date,

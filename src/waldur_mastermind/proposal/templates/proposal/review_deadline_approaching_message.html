@@ -9,7 +9,7 @@
     <p>This is a friendly reminder that your review for the proposal "{{ proposal_name }}" in call "{{ call_name }}" is due soon.</p>
 
     <p><strong>Review deadline:</strong><br>
-        - Due date: {{ review_deadline }}<br>
+        - Due date: {{ review_deadline|datetime_tz }}<br>
         - Time remaining: {{ time_remaining_days }} days
     </p>
 

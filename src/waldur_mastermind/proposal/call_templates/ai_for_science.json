@@ -34,6 +34,9 @@
       "PROPOSAL.ADMIN"
     ]
   },
+  "proposal_field_config": {
+    "field_science_fields": "required"
+  },
   "proposal_roles": [
     {
       "key": "consensus_expert",
@@ -158,6 +161,7 @@
       "per_requested_offering": true,
       "allows_conditional_acceptance": false,
       "delegable_to": "offering_team",
+      "applicant_visible": true,
       "notification_rules": [
         {
           "trigger": "deadline_approaching",
@@ -388,7 +392,7 @@
     {
       "key": "allocation_decision",
       "kind": "decision",
-      "name": "Resources allocation decision",
+      "name": "Resource allocation decision",
       "description": "Use Allocate in submission order on the round once every proposal has reached this step: proposals are awarded first come first served until the cut-off's budgets are depleted, and those below the quality threshold are declined. Proposals can also be decided one by one. Set the cut-off's budgets on the call; the results are communicated to all applicants together when the round's results are published.",
       "status_labels": {
         "applicant": {
@@ -423,6 +427,7 @@
       "is_allocation_decision": true,
       "include_award_response": true,
       "allocation_time": "on_decision",
+      "applicant_visible": true,
       "notification_rules": [
         {
           "trigger": "deadline_approaching",
@@ -1211,7 +1216,7 @@
           }
         },
         {
-          "hidden": {
+          "visible": {
             "role": "applicant",
             "step": "technical_assessment"
           }

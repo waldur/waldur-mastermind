@@ -46,6 +46,18 @@ class ApplyOperatorSingleValueTest(SimpleTestCase):
         self.assertTrue(utils.apply_operator(["LV"], ["EE", "FI"], "not_in"))
 
 
+class ApplyOperatorNotEmptyTest(SimpleTestCase):
+    def test_any_answer_meets_it(self):
+        for answer in ["text", ["a"], {"name": "a.pdf"}, False, 0, "na"]:
+            with self.subTest(answer=answer):
+                self.assertTrue(utils.apply_operator(answer, [], "not_empty"))
+
+    def test_blank_answer_does_not(self):
+        for answer in [None, "", "  \n", [], {}]:
+            with self.subTest(answer=answer):
+                self.assertFalse(utils.apply_operator(answer, [], "not_empty"))
+
+
 class CompletionVisibilityTest(test.APITestCase):
     """Required questions hidden by their dependencies do not count."""
 
@@ -124,6 +136,29 @@ class CompletionVisibilityTest(test.APITestCase):
         self.assertFalse(self.completion.is_completed)
         self.assertEqual(
             list(self.completion.get_unanswered_required_questions()), [nested]
+        )
+
+    def test_not_empty_shows_question_once_parent_has_an_answer(self):
+        summary = factories.QuestionFactory(
+            checklist=self.checklist, question_type=enums.QuestionTypes.TEXT_AREA
+        )
+        details = self.question()
+        factories.QuestionDependencyFactory(
+            question=details,
+            depends_on_question=summary,
+            operator="not_empty",
+            required_answer_value=[],
+        )
+        self.answer(self.gate, False)
+        self.assertTrue(self.completion.is_completed)
+
+        self.answer(summary, "   ")
+        self.assertTrue(self.completion.is_completed)
+
+        self.answer(summary, "Some text")
+        self.assertFalse(self.completion.is_completed)
+        self.assertEqual(
+            list(self.completion.get_unanswered_required_questions()), [details]
         )
 
     def test_multi_select_not_in_hides_question(self):

@@ -10,7 +10,7 @@
 
     <p><strong>Deadline information:</strong><br>
         - Round: {{ round_name }}<br>
-        - Submission deadline: {{ deadline_date }}<br>
+        - Submission deadline: {{ deadline_date|datetime_tz }}<br>
         - Time remaining: {{ time_remaining_days }} days {{ time_remaining_hours }} hours
     </p>
 

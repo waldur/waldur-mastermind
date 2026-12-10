@@ -166,6 +166,31 @@ class InviteUserToProjectTest(TestCase):
         self.assertEqual(invitation.state, InvitationState.PENDING_PROJECT)
         mock_send.assert_not_called()
 
+    def test_organisation_allowing_early_acceptance_sends_before_start(self):
+        self.project.start_date = timezone.now().date() + timedelta(days=7)
+        self.project.customer.allow_project_invitations_before_start = True
+        self.project.customer.save(
+            update_fields=["allow_project_invitations_before_start"]
+        )
+        self.project.save()
+
+        with mock.patch(
+            "waldur_openportal.utils.user_tasks.process_invitation.delay"
+        ) as mock_send:
+            utils.invite_user_to_project(
+                self.project, self.email, self.role, send_email=True
+            )
+
+        project_ct = ContentType.objects.get_for_model(self.project)
+        invitation = Invitation.objects.get(
+            email__iexact=self.email,
+            role=self.role,
+            content_type=project_ct,
+            object_id=self.project.id,
+        )
+        self.assertEqual(invitation.state, InvitationState.PENDING)
+        mock_send.assert_called_once_with(invitation.uuid.hex, "OpenPortal")
+
     def test_accepted_invitation_does_not_block_new_one(self):
         # The duplicate guard only matches pending states; an accepted
         # invitation must not block re-inviting (e.g. after offboarding).

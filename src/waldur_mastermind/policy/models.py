@@ -1191,8 +1191,9 @@ class SlurmPeriodicUsagePolicy(OfferingUsagePolicy):
         and the flag's recorded attribution, where there is one, names this
         policy. A pause or downscale that staff or another policy set on a
         resource outside this policy's coverage is not this policy's to lift.
-        The per-resource evaluation records no attribution, so a flag without
-        one is taken to be the policy's when it has the action.
+        Every SLURM path now records attribution, but flags set before it did
+        carry none: a flag without one is still taken to be the policy's when
+        it has the action, so those stay liftable until they clear.
         """
         if self.FLAG_ACTIONS[field_name] not in (self.actions or ""):
             return False

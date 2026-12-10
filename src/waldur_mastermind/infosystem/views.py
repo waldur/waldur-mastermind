@@ -1,7 +1,7 @@
 import uuid
 
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Prefetch, Q
+from django.db.models import Count, Prefetch
 from django.http import Http404, HttpResponse
 from django.utils.translation import gettext as _
 from django_filters.rest_framework import DjangoFilterBackend
@@ -79,7 +79,7 @@ def prices_shown(request, view, environment=None):
 def _component_shown(details, component) -> bool:
     return details.shown(
         component,
-        component.bindings.filter(unbound_at__isnull=True).values_list(
+        component.bindings.filter(models.live_bindings()).values_list(
             "resource__project_id", flat=True
         ),
     )
@@ -1175,7 +1175,7 @@ class ComponentViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
             # Distinct: the owner's bindings of a reference join in too.
             live_bindings_count=Count(
                 "bindings",
-                filter=Q(bindings__unbound_at__isnull=True),
+                filter=models.live_bindings("bindings__"),
                 distinct=True,
             ),
             # Whose resources the component (or the owner of a reference)

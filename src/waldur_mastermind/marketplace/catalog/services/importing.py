@@ -1,0 +1,897 @@
+"""Offering import: an exported offering document, or a filled-in offering
+template, written as an offering with its components, plans and the rest.
+
+``import_offering_document`` is the command; ``check_import_size`` bounds a
+document before it is imported. Each section has its importer, and the
+offering itself is imported in steps: its target organization, category and
+row, its options and their checks, then the save. Values are converted to
+the type of their model field and refused with the path of the value in the
+document, so a bad file is a 400 that names the field, not a database error.
+"""
+
+from __future__ import annotations
+
+import base64
+import dataclasses
+import datetime
+import logging
+from typing import Any
+
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.files.base import ContentFile
+from django.db import transaction
+from django.db.models import DecimalField
+from django.utils.translation import gettext_lazy as _
+from rest_framework import exceptions as rf_exceptions
+
+from waldur_core.core import validators as core_validators
+from waldur_core.core import yaml_utils
+from waldur_core.core.permissions import has_staff_access
+from waldur_core.structure import models as structure_models
+from waldur_mastermind.marketplace.catalog import (
+    agent_configuration as agent_configuration_policy,
+)
+from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.catalog import spending_periods
+from waldur_mastermind.marketplace.catalog.options import (
+    display_limits,
+    k8s_sites,
+    option_order,
+    resource_references,
+)
+from waldur_mastermind.marketplace.catalog.services._common import OfferingActor
+from waldur_mastermind.marketplace.enums import BillingTypes, normalize_offering_type
+from waldur_mastermind.marketplace.import_fields import (
+    COMPONENT_IMPORT_FIELDS,
+    ENDPOINT_IMPORT_FIELDS,
+    OFFERING_IMPORT_FIELDS,
+    PLAN_COMPONENT_IMPORT_FIELDS,
+    PLAN_IMPORT_FIELDS,
+    TERMS_OF_SERVICE_IMPORT_FIELDS,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _import_error(path, message):
+    return rf_exceptions.ValidationError({path: [message]})
+
+
+# What an import may hold besides the content of its screenshots and files,
+# which an export embeds and an import writes to media storage, not to JSON
+# columns. An export is tens of kilobytes without them.
+OFFERING_IMPORT_MAX_BYTES = 1024 * 1024
+
+
+# The base64 content of each item of these sections.
+IMPORT_ATTACHMENT_FIELDS = {"screenshots": "image_content", "files": "file_content"}
+
+
+def check_import_size(import_data):
+    measured = dict(import_data)
+    for section, field in IMPORT_ATTACHMENT_FIELDS.items():
+        items = measured.get(section)
+        if isinstance(items, list):
+            measured[section] = [
+                {key: value for key, value in item.items() if key != field}
+                if isinstance(item, dict)
+                else item
+                for item in items
+            ]
+    if yaml_utils.json_size(measured) > OFFERING_IMPORT_MAX_BYTES:
+        raise rf_exceptions.ValidationError(
+            yaml_utils.too_large_message(
+                "offering document, without the content of its screenshots and files,",
+                OFFERING_IMPORT_MAX_BYTES,
+            )
+        )
+
+
+def _import_mapping(value, path):
+    """Return an imported mapping; a missing or null one is empty."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise _import_error(path, "Expected a mapping.")
+    return value
+
+
+def _import_list(data, key, path=None):
+    """Return the list of mappings stored under key.
+
+    A null section is treated as an absent one: it imports nothing, the same
+    way a null value is treated as an absent value everywhere else here.
+    """
+    path = path or key
+    items = data.get(key)
+    if items is None:
+        return []
+    if not isinstance(items, list):
+        raise _import_error(path, "Expected a list.")
+    for index, item in enumerate(items):
+        _import_mapping(item, f"{path}[{index}]")
+    return [item or {} for item in items]
+
+
+def _is_decimal(field) -> bool:
+    return isinstance(field, DecimalField)
+
+
+def _import_value(field: Any, value, path):
+    """Convert one imported value to the Python type of a model field.
+
+    Raises a 400 naming the field instead of letting the database reject it.
+    """
+    if isinstance(value, dict | list):
+        raise _import_error(path, "Expected a single value.")
+    if _is_decimal(field) and isinstance(value, float):
+        # The export writes decimals as numbers, so 0.05 arrives as a float.
+        # Parsed as a float it would keep its binary digits (0.05000...0277)
+        # and fail the digit checks; its shortest repr is the value meant.
+        value = repr(value)
+    try:
+        value = field.to_python(value)
+        if value not in field.empty_values:
+            if field.choices and value not in {
+                choice for choice, _label in field.flatchoices
+            }:
+                raise DjangoValidationError(
+                    f"'{value}' is not a valid choice.", code="invalid_choice"
+                )
+            field.run_validators(value)
+    except DjangoValidationError as e:
+        raise rf_exceptions.ValidationError({path: e.messages})
+    return value
+
+
+def _import_fields(model, data, field_names, path):
+    """Return the imported values of field_names that should be written.
+
+    A missing key, or null for a column that cannot hold null, is left out, so
+    the object keeps its current value on update and its model default on
+    create. A nullable column takes null as a value.
+    """
+    values = {}
+    for name in field_names:
+        if name not in data:
+            continue
+        field = model._meta.get_field(name)
+        value = data[name]
+        if value is None:
+            if field.null:
+                values[name] = None
+            continue
+        values[name] = _import_value(field, value, f"{path}.{name}")
+    return values
+
+
+def _import_lookup(model, data, key, path):
+    """Return the required, non-empty value that identifies an imported object."""
+    value = data.get(key)
+    if value is None or value == "":
+        raise _import_error(f"{path}.{key}", "This field is required.")
+    return _import_value(model._meta.get_field(key), value, f"{path}.{key}")
+
+
+def _import_plugin_options(offering, import_data, params, actor, warnings):
+    plugin_options = import_data.get("plugin_options")
+    agent_configuration = import_data.get("agent_configuration")
+    # Checked before anything reads them: the legacy settings move below
+    # treats both as mappings.
+    for section, value in (
+        ("plugin_options", plugin_options),
+        ("agent_configuration", agent_configuration),
+    ):
+        if value is not None and not isinstance(value, dict):
+            raise rf_exceptions.ValidationError({section: _("Expected a mapping.")})
+    if offering.pk and (plugin_options is not None or agent_configuration is not None):
+        _check_integration_import(offering, plugin_options or {}, actor)
+    plugin_options, agent_configuration = (
+        agent_configuration_policy.get().import_prepare(
+            offering, agent_configuration, plugin_options, warnings
+        )
+    )
+
+    if plugin_options is not None:
+        plugin_options = _validated_import_options(
+            catalog_serializers.MergedPluginOptionsSerializer,
+            plugin_options,
+            "plugin_options",
+            warnings,
+        )
+        existing = offering if offering.pk else None
+        # As in update_integration: a staff user's token without the staff
+        # scope acts without staff (#980).
+        if existing and not has_staff_access(actor.request):
+            # An import replaces plugin_options as a whole, so leaving a
+            # staff-only option out would clear it; keep the current value.
+            for key in catalog_serializers.STAFF_ONLY_PLUGIN_OPTIONS:
+                if key in existing.plugin_options and key not in plugin_options:
+                    plugin_options[key] = existing.plugin_options[key]
+        catalog_serializers.validate_staff_only_plugin_options(
+            actor.request, existing, plugin_options, replace=True
+        )
+        catalog_serializers.validate_uses_robot_accounts(existing, plugin_options)
+        catalog_serializers.validate_api_key_options(existing, plugin_options)
+        offering.plugin_options = plugin_options
+
+    if agent_configuration is not None:
+        # The file's components count only when they are imported with it;
+        # otherwise the configuration could name a component never created.
+        imported_components = (
+            import_data.get("components") or []
+            if params.get("import_components", True)
+            else []
+        )
+        # A component without a type names nothing the configuration could.
+        component_types = {
+            component["type"]
+            for component in imported_components
+            if isinstance(component, dict) and isinstance(component.get("type"), str)
+        }
+        if offering.pk:
+            component_types.update(offering.components.values_list("type", flat=True))
+        offering.agent_configuration = agent_configuration_policy.get().import_validate(
+            offering, agent_configuration, component_types
+        )
+
+
+def _check_integration_import(offering, plugin_options, actor):
+    """Hold an overwriting import to what update_integration allows.
+
+    Creating an offering only needs CREATE_OFFERING, but replacing the
+    options of an existing one is an integration change.
+    """
+    if not catalog_permissions.can_see_secret_options(actor.request, offering):
+        raise rf_exceptions.PermissionDenied(
+            _(
+                "You do not have permission to change the integration "
+                "settings of this offering."
+            )
+        )
+    if "account_scope" in plugin_options and plugin_options[
+        "account_scope"
+    ] != offering.plugin_options.get("account_scope", ""):
+        # Switching account scope may have to back existing accounts with
+        # the provider's; update_integration does that, an import does not.
+        raise rf_exceptions.ValidationError(
+            {
+                "plugin_options": _(
+                    "Change account_scope with update_integration, not by "
+                    "importing over the offering."
+                )
+            }
+        )
+
+
+def _validated_import_options(serializer_class, options, section, warnings):
+    """Validate one imported options section, keeping only the keys it names.
+
+    A key no serializer declares is dropped, as an update through the API
+    would drop it, and reported as a warning.
+    """
+    if not isinstance(options, dict):
+        raise rf_exceptions.ValidationError({section: _("Expected a mapping.")})
+    serializer = serializer_class(data=options)
+    if not serializer.is_valid():
+        raise rf_exceptions.ValidationError({section: serializer.errors})
+    dropped = sorted(set(options) - set(serializer.fields))
+    if dropped:
+        warnings.append(
+            _("Unknown %(section)s were not imported: %(keys)s")
+            % {"section": section.replace("_", " "), "keys": ", ".join(dropped)}
+        )
+    validated = {}
+    for key, value in serializer.validated_data.items():
+        # Unnamed keys would arrive as the serializer's defaults.
+        if key not in options:
+            continue
+        if isinstance(value, datetime.date | datetime.datetime):
+            value = value.isoformat()
+        validated[key] = value
+    return validated
+
+
+def _import_offering_components(offering, components_data):
+    """Import offering components."""
+    warnings = []
+    shown = display_limits.display_limit_options(offering.resource_options)
+
+    for index, component_data in enumerate(components_data):
+        path = f"components[{index}]"
+        component_type = _import_lookup(
+            catalog_models.OfferingComponent, component_data, "type", path
+        )
+        values = _import_fields(
+            catalog_models.OfferingComponent,
+            component_data,
+            COMPONENT_IMPORT_FIELDS,
+            path,
+        )
+        component, created = catalog_models.OfferingComponent.objects.get_or_create(
+            offering=offering,
+            type=component_type,
+            defaults=values,
+        )
+
+        option = shown.get(component_type)
+        billing_type = values.get("billing_type", component.billing_type)
+        if "spending_limit_periods" in component_data:
+            # Checked as the component API checks it: periods suit only a
+            # usage-billed component, and not one a resource option
+            # already shows the limit of.
+            try:
+                periods = spending_periods.validate_component_periods(
+                    component_data["spending_limit_periods"], billing_type
+                )
+            except rf_exceptions.ValidationError as error:
+                raise rf_exceptions.ValidationError(
+                    {f"{path}.spending_limit_periods": error.detail}
+                )
+            if periods and option:
+                raise _import_error(
+                    f"{path}.spending_limit_periods",
+                    _(
+                        "Resource option %s is shown as the limit of this "
+                        "component, so it cannot take spending limits."
+                    )
+                    % option,
+                )
+            values["spending_limit_periods"] = periods
+            if created:
+                component.spending_limit_periods = periods
+                component.save(update_fields=["spending_limit_periods"])
+        if option and billing_type != BillingTypes.USAGE:
+            raise _import_error(
+                f"{path}.billing_type",
+                _(
+                    "Component %(component)s is used by resource option "
+                    "%(option)s; change or remove that option first."
+                )
+                % {"component": component_type, "option": option},
+            )
+        # The import does not carry is_prepaid, so the only way it makes a
+        # component prepaid without one-time billing is by moving a prepaid
+        # component to another type; see _validate_prepaid_billing_type.
+        if (
+            not created
+            and component.is_prepaid
+            and billing_type != component.billing_type
+            and billing_type != BillingTypes.ONE_TIME
+        ):
+            raise _import_error(
+                f"{path}.billing_type",
+                _("Only one-time components can be prepaid."),
+            )
+
+        if not created:
+            # Update existing component
+            for name, value in values.items():
+                setattr(component, name, value)
+            component.save()
+
+    return warnings
+
+
+def _import_offering_plans(offering, plans_data):
+    """Import offering plans."""
+    warnings = []
+
+    for index, plan_data in enumerate(plans_data):
+        path = f"plans[{index}]"
+        plan_name = _import_lookup(catalog_models.Plan, plan_data, "name", path)
+        values = _import_fields(
+            catalog_models.Plan, plan_data, PLAN_IMPORT_FIELDS, path
+        )
+        plan, created = catalog_models.Plan.objects.get_or_create(
+            offering=offering,
+            name=plan_name,
+            defaults=values,
+        )
+
+        if not created:
+            # Update existing plan
+            for name, value in values.items():
+                setattr(plan, name, value)
+            plan.save()
+
+        # Import plan components
+        components_path = f"{path}.components"
+        plan_components_data = _import_list(plan_data, "components", components_path)
+        for component_index, component_data in enumerate(plan_components_data):
+            component_path = f"{components_path}[{component_index}]"
+            component_type = component_data.get("component_type")
+            if component_type is None or component_type == "":
+                continue
+            component_type = _import_value(
+                catalog_models.OfferingComponent._meta.get_field("type"),
+                component_type,
+                f"{component_path}.component_type",
+            )
+            component_values = _import_fields(
+                catalog_models.PlanComponent,
+                component_data,
+                PLAN_COMPONENT_IMPORT_FIELDS,
+                component_path,
+            )
+            try:
+                component = offering.components.get(type=component_type)
+            except catalog_models.OfferingComponent.DoesNotExist:
+                warnings.append(
+                    f"Component type '{component_type}' not found for plan '{plan.name}'"
+                )
+                continue
+
+            plan_component, created = (
+                catalog_models.PlanComponent.objects.get_or_create(
+                    plan=plan,
+                    component=component,
+                    defaults=component_values,
+                )
+            )
+
+            if not created:
+                for name, value in component_values.items():
+                    setattr(plan_component, name, value)
+                plan_component.save()
+
+    return warnings
+
+
+def _import_offering_screenshots(offering, screenshots_data):
+    """Import offering screenshots."""
+    warnings = []
+
+    for index, screenshot_data in enumerate(screenshots_data):
+        path = f"screenshots[{index}]"
+        # The name identifies the screenshot within the offering.
+        screenshot_name = _import_lookup(
+            catalog_models.Screenshot, screenshot_data, "name", path
+        )
+        values = _import_fields(
+            catalog_models.Screenshot, screenshot_data, ("description",), path
+        )
+        description = values.get("description", "")
+
+        # Check if we have base64 content to import
+        if screenshot_data.get("image_content"):
+            try:
+                # Decode base64 content
+                image_content = base64.b64decode(screenshot_data["image_content"])
+                filename = (
+                    screenshot_data.get("image_filename") or f"{screenshot_name}.png"
+                )
+
+                # Create screenshot with content
+                screenshot, created = catalog_models.Screenshot.objects.get_or_create(
+                    offering=offering,
+                    name=screenshot_name,
+                    defaults={"description": description},
+                )
+
+                # Save the image content
+                screenshot.image.save(filename, ContentFile(image_content), save=True)
+
+                if not created and "description" in values:
+                    screenshot.description = description
+                    screenshot.save()
+
+            except Exception as e:
+                warnings.append(
+                    f"Failed to import screenshot '{screenshot_name}': {str(e)}"
+                )
+        else:
+            # No base64 content, just create metadata entry
+            screenshot, created = catalog_models.Screenshot.objects.get_or_create(
+                offering=offering,
+                name=screenshot_name,
+                defaults={"description": description},
+            )
+            if not created and "description" in values:
+                screenshot.description = description
+                screenshot.save()
+
+            if "image_url" in screenshot_data:
+                warnings.append(
+                    f"Screenshot '{screenshot_name}' imported without content (URL reference only)"
+                )
+
+    return warnings
+
+
+def _import_offering_files(offering, files_data):
+    """Import offering files."""
+    warnings = []
+
+    for index, file_data in enumerate(files_data):
+        # The name identifies the file within the offering.
+        file_name = _import_lookup(
+            catalog_models.OfferingFile, file_data, "name", f"files[{index}]"
+        )
+
+        # Check if we have base64 content to import
+        if file_data.get("file_content"):
+            try:
+                # Decode base64 content
+                content = base64.b64decode(file_data["file_content"])
+                filename = file_data.get("filename") or file_name
+
+                # Create or update file with content
+                offering_file, created = (
+                    catalog_models.OfferingFile.objects.get_or_create(
+                        offering=offering, name=file_name, defaults={}
+                    )
+                )
+
+                # Save the file content
+                offering_file.file.save(filename, ContentFile(content), save=True)
+
+            except Exception as e:
+                warnings.append(f"Failed to import file '{file_name}': {str(e)}")
+        else:
+            # No base64 content, just create metadata entry
+            offering_file, created = catalog_models.OfferingFile.objects.get_or_create(
+                offering=offering, name=file_name, defaults={}
+            )
+
+            if "file_url" in file_data:
+                warnings.append(
+                    f"File '{file_name}' imported without content (URL reference only)"
+                )
+
+    return warnings
+
+
+def _import_offering_endpoints(offering, endpoints_data):
+    """Import offering access endpoints."""
+    warnings = []
+
+    for index, endpoint_data in enumerate(endpoints_data):
+        path = f"endpoints[{index}]"
+        endpoint_name = _import_lookup(
+            catalog_models.OfferingAccessEndpoint, endpoint_data, "name", path
+        )
+        values = _import_fields(
+            catalog_models.OfferingAccessEndpoint,
+            endpoint_data,
+            ENDPOINT_IMPORT_FIELDS,
+            path,
+        )
+        endpoint, created = catalog_models.OfferingAccessEndpoint.objects.get_or_create(
+            offering=offering,
+            name=endpoint_name,
+            defaults=values,
+        )
+
+        if not created and "url" in values:
+            endpoint.url = values["url"]
+            endpoint.save()
+
+    return warnings
+
+
+def _import_organization_groups(offering, groups_data):
+    """Import organization groups associations."""
+    warnings = []
+
+    for index, group_data in enumerate(groups_data):
+        # A group is referenced by name, so an entry without one is unusable.
+        group_name = _import_lookup(
+            structure_models.OrganizationGroup,
+            group_data,
+            "name",
+            f"organization_groups[{index}]",
+        )
+        try:
+            group = structure_models.OrganizationGroup.objects.get(name=group_name)
+            offering.organization_groups.add(group)
+        except structure_models.OrganizationGroup.DoesNotExist:
+            warnings.append(f"Organization group with name '{group_name}' not found")
+
+    return warnings
+
+
+def _import_terms_of_service(offering, terms_data):
+    """Import terms of service configurations."""
+    warnings = []
+
+    for index, terms_config_data in enumerate(terms_data):
+        values = _import_fields(
+            catalog_models.OfferingTermsOfService,
+            terms_config_data,
+            TERMS_OF_SERVICE_IMPORT_FIELDS,
+            f"terms_of_service[{index}]",
+        )
+        # Deactivate existing active terms if we're importing a new active one
+        if values.get("is_active", False):
+            offering.terms_of_service_configs.filter(is_active=True).update(
+                is_active=False
+            )
+
+        catalog_models.OfferingTermsOfService.objects.create(
+            offering=offering, **values
+        )
+
+    return warnings
+
+
+def _import_offering_data(import_data, params, actor: OfferingActor):
+    """Import the offering itself; returns it as saved, whether it was
+    created, and the warnings."""
+    offering_data = _import_mapping(import_data.get("offering"), "offering")
+    offering_values = _import_fields(
+        catalog_models.Offering, offering_data, OFFERING_IMPORT_FIELDS, "offering"
+    )
+    # An export from an earlier release may carry a legacy type name.
+    if "type" in offering_values:
+        offering_values["type"] = normalize_offering_type(offering_values["type"])
+    # The name identifies the offering, both for the user and for the
+    # lookup of the offering an overwriting import updates.
+    offering_values["name"] = _import_lookup(
+        catalog_models.Offering, offering_data, "name", "offering"
+    )
+    warnings: list[str] = []
+    customer = _target_customer(params, actor.user)
+    category = _target_category(params, offering_data, warnings)
+    offering, created = _target_offering(
+        offering_values, customer, category, params, actor, warnings
+    )
+
+    # Update offering fields
+    for name, value in offering_values.items():
+        setattr(offering, name, value)
+
+    # Always set imported offerings to DRAFT state for security
+    # Users must use proper state transition actions (activate, pause, etc.) after import
+    offering.state = catalog_models.Offering.States.DRAFT
+
+    # Set optional project
+    project = params.get("project")
+    if project:
+        offering.project = project
+
+    # Update JSON fields based on import parameters
+    # Note: plugin_options, secret_options, and resource_options are exported
+    # at the import_data level (sibling to "offering"), not inside offering_data
+    # A null JSON section keeps the current value: the columns are not nullable.
+    # Imported options go through the same serializers as create and
+    # update_integration, so an import cannot store what the API refuses.
+    if params.get("import_plugin_options", True):
+        _import_plugin_options(offering, import_data, params, actor, warnings)
+    if (
+        params.get("import_secret_options", False)
+        and import_data.get("secret_options") is not None
+    ):
+        _import_secret_options(offering, import_data, actor, warnings)
+    _import_option_forms(offering, offering_data, import_data)
+    _save_imported_offering(offering, actor)
+    return offering, created, warnings
+
+
+def _target_customer(params, user):
+    """The organization named in ``params``, or else the user's first."""
+    customer = params.get("customer")
+    if not customer:
+        try:
+            customer = user.customer_permissions.first().customer
+        except (AttributeError, IndexError):
+            raise rf_exceptions.ValidationError("No target customer specified or found")
+    return customer
+
+
+def _target_category(params, offering_data, warnings):
+    """The category named in ``params``, else the export's, else the first."""
+    # Determine target category - prioritize explicit parameter over export data
+    category = params.get("category")  # This gets the explicitly provided category
+
+    if not category:
+        # If no explicit category provided, try to use category from export data
+        category_name = offering_data.get("category_name")
+        if category_name:
+            try:
+                category = catalog_models.Category.objects.get(title=category_name)
+            except catalog_models.Category.DoesNotExist:
+                warnings.append(
+                    f"Category with name '{category_name}' not found, using first available category"
+                )
+                category = catalog_models.Category.objects.first()
+            except catalog_models.Category.MultipleObjectsReturned:
+                raise rf_exceptions.ValidationError(
+                    f"Multiple categories match title '{category_name}'. Resolve "
+                    "the duplicate category titles, or specify the target category "
+                    "explicitly via the 'category' parameter."
+                )
+
+    # If we still don't have a category, try to get the first available one
+    if not category:
+        category = catalog_models.Category.objects.first()
+        if category:
+            warnings.append(
+                "No category specified or found in export data, using first available category"
+            )
+
+    if not category:
+        raise rf_exceptions.ValidationError("No target category specified or found")
+    return category
+
+
+def _target_offering(offering_values, customer, category, params, actor, warnings):
+    """The offering the import writes: the organization's offering of that
+    name, locked, when it may be overwritten, or a new one; and whether it is
+    new. An existing offering keeps its backend ID."""
+    # Check if offering exists
+    offering_name = offering_values["name"]
+    # Locked for the rest of the import, which runs in one transaction and
+    # saves the whole row: what it keeps of the offering must be what is
+    # stored now, or it would undo a change made meanwhile.
+    existing_offering = (
+        catalog_models.Offering.objects.select_for_update(of=("self",))
+        .filter(name=offering_name, customer=customer)
+        .first()
+    )
+
+    if existing_offering:
+        if not params.get("overwrite_existing", False):
+            raise rf_exceptions.ValidationError(
+                f"Offering '{offering_name}' already exists. Set overwrite_existing=True to update it."
+            )
+        # Overwriting changes the offering, so it takes what update_overview
+        # takes, not only CREATE_OFFERING.
+        catalog_permissions.can_update_offering(actor.request, None, existing_offering)
+        # The backend ID ties the offering to its backend, which may be
+        # using it already: change it with update_overview. Only a new
+        # offering takes it from an import, as one created from an
+        # offering template does.
+        backend_id = offering_values.pop("backend_id", None)
+        if backend_id is not None and backend_id != existing_offering.backend_id:
+            warnings.append(
+                _(
+                    "The backend ID was not imported: an import does not "
+                    "change the backend ID of an existing offering."
+                )
+            )
+        return existing_offering, False
+    # As the offering create API: only a service provider offers.
+    if not catalog_models.ServiceProvider.objects.filter(customer=customer).exists():
+        raise rf_exceptions.ValidationError(
+            {"customer": [_("Customer should be a service provider.")]}
+        )
+    return catalog_models.Offering(customer=customer, category=category), True
+
+
+def _import_secret_options(offering, import_data, actor, warnings):
+    if offering.pk:
+        _check_integration_import(offering, {}, actor)
+    secret_options = _validated_import_options(
+        catalog_serializers.MergedSecretOptionsSerializer,
+        import_data["secret_options"],
+        "secret_options",
+        warnings,
+    )
+    certificate = secret_options.get("openstack_api_tls_certificate")
+    if certificate:
+        try:
+            core_validators.validate_x509_certificate(certificate)
+        except DjangoValidationError as e:
+            raise rf_exceptions.ValidationError(
+                {"secret_options": {"openstack_api_tls_certificate": e.messages}}
+            )
+    offering.secret_options = secret_options
+
+
+def _import_option_forms(offering, offering_data, import_data):
+    """Set the attributes and the order and resource option forms, in order
+    and with the provider's own sites and references."""
+    if offering_data.get("attributes") is not None:
+        offering.attributes = offering_data["attributes"]
+
+    if offering_data.get("options") is not None:
+        offering.options = offering_data["options"]
+
+    if import_data.get("resource_options") is not None:
+        offering.resource_options = import_data["resource_options"]
+
+    # Imported options skip OfferingOptionsSerializer; their order still
+    # has to name every option once, or forms leave some out.
+    for key in ("options", "resource_options"):
+        setattr(
+            offering,
+            key,
+            option_order.normalize_options_order(getattr(offering, key)),
+        )
+
+    # Imported options are stored as given; at least a Kubernetes option's
+    # sites must be the provider's own, as when they are saved directly.
+    for key in ("options", "resource_options"):
+        try:
+            k8s_sites.check_offering_sites(
+                getattr(offering, key),
+                offering.customer,
+                resource_options=key == "resource_options",
+            )
+            resource_references.check_offering_references(
+                getattr(offering, key), offering.customer
+            )
+        except rf_exceptions.ValidationError as e:
+            raise rf_exceptions.ValidationError({key: e.detail})
+
+
+def _save_imported_offering(offering, actor: OfferingActor):
+    """Save the offering, its agent configuration authorized for the actor
+    and recorded when it changed."""
+    # The row is locked since it was read above, so this is what is stored
+    # now; the import's own changes are on the instance.
+    stored = (
+        catalog_models.Offering.objects.filter(pk=offering.pk)
+        .values_list("agent_configuration", flat=True)
+        .first()
+        if offering.pk
+        else None
+    )
+    policy = agent_configuration_policy.get()
+    policy.authorize(
+        actor.request,
+        offering if offering.pk else None,
+        offering.customer,
+        stored or {},
+        offering.agent_configuration,
+    )
+    offering.save()
+    if (offering.agent_configuration or {}) != (stored or {}):
+        policy.record_change(offering, actor.user)
+
+
+@dataclasses.dataclass(frozen=True)
+class OfferingImport:
+    """What ``import_offering_document`` wrote."""
+
+    offering: catalog_models.Offering
+    created: bool
+    #: The component types imported, then the other sections imported.
+    sections: list[str]
+    warnings: list[str]
+
+
+# The sections an import writes after the offering and its components, in
+# order: the parameter that turns each off, and its importer.
+_SECTIONS = (
+    ("plans", "import_plans", _import_offering_plans),
+    ("screenshots", "import_screenshots", _import_offering_screenshots),
+    ("files", "import_files", _import_offering_files),
+    ("endpoints", "import_endpoints", _import_offering_endpoints),
+    (
+        "organization_groups",
+        "import_organization_groups",
+        _import_organization_groups,
+    ),
+    ("terms_of_service", "import_terms_of_service", _import_terms_of_service),
+)
+
+
+def import_offering_document(
+    *, import_data: dict[str, Any], params: dict[str, Any], actor: OfferingActor
+) -> OfferingImport:
+    """Import a loaded offering document: an export, or a filled-in template.
+
+    ``params`` are ``OfferingImportParametersSerializer``'s: the target
+    ``customer``, ``category`` and ``project``, ``overwrite_existing``, and an
+    ``import_<section>`` switch per section. The offering is always left in
+    draft. Overwriting an existing offering, and changing its integration
+    settings or agent configuration, are checked against ``actor``'s request,
+    as the API checks them. All of it is imported in one transaction: a
+    validation error anywhere rolls back everything imported so far.
+    """
+    with transaction.atomic():
+        offering, created, warnings = _import_offering_data(import_data, params, actor)
+        sections: list[str] = []
+        if params.get("import_components", True) and "components" in import_data:
+            components_data = _import_list(import_data, "components")
+            warnings.extend(_import_offering_components(offering, components_data))
+            sections.extend(str(c["type"]) for c in components_data)
+        for section, switch, importer in _SECTIONS:
+            if params.get(switch, True) and section in import_data:
+                warnings.extend(importer(offering, _import_list(import_data, section)))
+                sections.append(section)
+    return OfferingImport(offering, created, sections, warnings)

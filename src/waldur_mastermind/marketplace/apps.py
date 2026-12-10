@@ -9,6 +9,7 @@ class MarketplaceConfig(AppConfig):
     verbose_name = "Marketplace"
 
     def ready(self):
+        from waldur_core.core import events as domain_events
         from waldur_core.core import models as core_models
         from waldur_core.core import signals as core_signals
         from waldur_core.logging import availability as event_availability
@@ -39,6 +40,7 @@ class MarketplaceConfig(AppConfig):
         from waldur_mastermind.marketplace.catalog import (
             detail_loaders as catalog_detail_loaders,
         )
+        from waldur_mastermind.marketplace.catalog import events as catalog_events
         from waldur_mastermind.marketplace.catalog import handlers as catalog_handlers
         from waldur_mastermind.marketplace.catalog import (
             offering_resources as catalog_offering_resources,
@@ -52,6 +54,7 @@ class MarketplaceConfig(AppConfig):
         from waldur_mastermind.marketplace.maintenance import (
             handlers as maintenance_handlers,
         )
+        from waldur_mastermind.marketplace.orders import events as orders_events
         from waldur_mastermind.marketplace.orders import handlers as orders_handlers
         from waldur_mastermind.marketplace.posix import handlers as posix_handlers
         from waldur_mastermind.marketplace.resource_projects import (
@@ -355,9 +358,9 @@ class MarketplaceConfig(AppConfig):
             "soft_delete_resource_projects_when_resource_is_terminated",
         )
 
-        resource_events.resource_lifecycle_event.connect(
+        domain_events.subscribe_in_transaction(
+            resource_events.ResourceLifecycleEvent,
             resources_handlers.maintain_resource_plan_periods,
-            sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.maintain_resource_plan_periods",
         )
 
@@ -365,18 +368,6 @@ class MarketplaceConfig(AppConfig):
             resources_handlers.sync_limits,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.sync_limits",
-        )
-
-        marketplace_signals.resource_limit_update_succeeded.connect(
-            resources_handlers.limit_update_succeeded,
-            sender=models.Resource,
-            dispatch_uid="waldur_mastermind.marketplace.resource_limit_update_succeeded",
-        )
-
-        marketplace_signals.resource_limit_update_failed.connect(
-            resources_handlers.limit_update_failed,
-            sender=models.Resource,
-            dispatch_uid="waldur_mastermind.marketplace.resource_limit_update_failed",
         )
 
         for resource_serializer in BaseResourceSerializer.get_subclasses():
@@ -483,7 +474,8 @@ class MarketplaceConfig(AppConfig):
             site_agent_policy.follow_components_removed
         )
 
-        marketplace_signals.offering_resource_options_changed.connect(
+        domain_events.subscribe_in_transaction(
+            catalog_events.OfferingResourceOptionsChanged,
             resources_handlers.fill_missing_resource_options,
             dispatch_uid="waldur_mastermind.marketplace.fill_missing_resource_options",
         )
@@ -559,6 +551,8 @@ class MarketplaceConfig(AppConfig):
                 can_update_limits=True,
                 can_terminate_order=True,
                 supports_order_retry=True,
+                # The provider carries a release change out and reports it done.
+                supports_releases=True,
             )
         )
 
@@ -779,9 +773,9 @@ class MarketplaceConfig(AppConfig):
             dispatch_uid="waldur_mastermind.marketplace.create_offering_users_when_order_becomes_pending_provider",
         )
 
-        marketplace_signals.resource_creation_succeeded.connect(
+        domain_events.subscribe_on_commit(
+            orders_events.ResourceProvisioned,
             accounts_handlers.create_offering_user_for_new_resource,
-            sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.create_offering_user_for_new_resource",
         )
 
@@ -906,21 +900,22 @@ class MarketplaceConfig(AppConfig):
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.update_resource_scope_availability_on_offering_state_change",
         )
-        marketplace_signals.offering_moved.connect(
+        domain_events.subscribe_on_commit(
+            catalog_events.OfferingMoved,
             posix_handlers.ensure_groups_on_offering_moved,
-            sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.ensure_groups_on_offering_moved",
         )
-        marketplace_signals.resource_moved.connect(
+        domain_events.subscribe_on_commit(
+            resource_events.ResourceMoved,
             posix_handlers.ensure_group_on_resource_moved,
-            sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.ensure_group_on_resource_moved",
         )
         marketplace_signals.integration_polled.connect(
             site_agent_handlers.record_integration_poll,
             dispatch_uid="waldur_mastermind.marketplace.record_integration_poll",
         )
-        marketplace_signals.order_info_set.connect(
+        domain_events.subscribe_on_commit(
+            orders_events.OrderInfoSet,
             site_agent_handlers.publish_order_info,
             dispatch_uid="waldur_mastermind.marketplace.publish_order_info",
         )

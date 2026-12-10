@@ -7,11 +7,11 @@
 
     <p>
     {% if trigger == "deadline_approaching" %}
-        The "{{ step_name }}" step for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %} is due on {{ deadline|date:"Y-m-d" }} — in {{ days_before }} day{{ days_before|pluralize }}.
+        The "{{ step_name }}" step for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %} is due on {{ deadline|datetime_tz }} — in {{ days_before }} day{{ days_before|pluralize }}.
         {% if is_applicant %}Please respond before the deadline.{% else %}Please complete the step or follow up before it expires.{% endif %}
     {% elif trigger == "step_started" %}
         The "{{ step_name }}" step has started for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %}.
-        {% if deadline %}It is due on {{ deadline|date:"Y-m-d" }}.{% endif %}
+        {% if deadline %}It is due on {{ deadline|datetime_tz }}.{% endif %}
     {% elif trigger == "step_completed" %}
         The "{{ step_name }}" step has been completed for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %}.
         {% if outcome %}Outcome: {{ outcome }}.{% endif %}
@@ -26,7 +26,7 @@
         Changes have been requested at the "{{ step_name }}" step to {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %}.
         {% if message %}<br><br>{{ message|linebreaksbr }}{% endif %}
         {% if unlocked_parts %}<br><br>You may now edit: {{ unlocked_parts|join:", " }}.{% endif %}
-        {% if due_at %}Please submit the changes by {{ due_at|date:"Y-m-d" }}.{% else %}Please submit the changes once they are made.{% endif %}
+        {% if due_at %}Please submit the changes by {{ due_at|datetime_tz }}.{% else %}Please submit the changes once they are made.{% endif %}
     {% elif trigger == "changes_submitted" %}
         {% if submitted_requests|length > 1 %}The changes requested at the steps {% for request in submitted_requests %}"{{ request.step_name }}"{% if not forloop.last %}, {% endif %}{% endfor %} have been submitted for {% if names_calls %}proposal "{{ proposal_name }}" (call "{{ call_name }}", round "{{ round_name }}"){% else %}access request "{{ proposal_name }}"{% endif %}.
         <ul>{% for request in submitted_requests %}<li>{{ request.step_name }}: {{ request.unlocked_parts|join:", " }}</li>{% endfor %}</ul>

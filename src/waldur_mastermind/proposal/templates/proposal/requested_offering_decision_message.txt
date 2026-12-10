@@ -5,7 +5,7 @@ The provider has {{ decision }} the request to include offering "{{ offering_nam
 Offering details:
 - Offering: {{ offering_name }}
 - Provider: {{ provider_name }}
-- Decision Date: {{ decision_date }}
+- Decision Date: {{ decision_date|datetime_tz }}
 - State: {{ decision }}
 
 {% if decision == "accepted" %}This offering is now available for selection in proposals submitted to this call.{% endif %}

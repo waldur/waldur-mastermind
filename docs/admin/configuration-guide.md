@@ -2691,6 +2691,14 @@ If true, the email of the user accepting an invitation must match the invitation
 
 Do not allow a user to hold multiple roles within the same scope (project or organization). Applies to invitations, permission requests and direct role assignment. When enabled, users can still get roles in different scopes but cannot have multiple roles in the same scope.
 
+#### INVITATION_REMINDER_HOURS_BEFORE_EXPIRATION
+
+**Type:** int
+
+**Default value:** 72
+
+How many hours before a pending invitation expires its reminder email is sent. Each invitation gets at most one reminder, and none once it has expired. No reminder is sent if this is not shorter than the invitation lifetime. Set to 0 to disable reminders.
+
 #### ONLY_ONE_PROJECT_MANAGER
 
 **Type:** bool

@@ -306,6 +306,7 @@ class K8sConfigField(serializers.DictField):
 
     def to_internal_value(self, data):
         value = super().to_internal_value(data)
+        self._validate_kubernetes_version(value)
         validate_k8s_ingress_rules(value, self.default_configs)
         egress_rules = value.get("egress_rules")
         if egress_rules is not None:
@@ -319,6 +320,16 @@ class K8sConfigField(serializers.DictField):
         self._validate_node_roles(value)
         self._validate_node_configuration(value)
         return value
+
+    def _validate_kubernetes_version(self, value):
+        """An offering that leaves the version to something else, such as the
+        release its order names, takes none from the customer. A version sent
+        anyway is dropped rather than refused: an order placed before the
+        provider turned the choice off still carries one, and editing or
+        approving that order resubmits it."""
+        if self.default_configs.get("kubernetes_version_enabled") is not False:
+            return
+        value.pop("kubernetes_version", None)
 
     # Node roles a cluster may include, by the key of the order value, the
     # offering's mode for it, and the mode when the offering sets none: a
@@ -1755,9 +1766,26 @@ POLICY_FIELD_CLASSES = (*CLEANED_FIELD_CLASSES, SecretField)
 # Option types the customer never fills in; any value sent for one is dropped.
 NON_INPUT_FIELD_TYPES = frozenset({"component_sum"})
 
+# The order form's pick of an offering release. Its value is a version, which
+# the offering's release rules check: whether the offering takes releases at
+# all, whether one is required, and whether that one may be ordered
+# (marketplace.catalog.releases). Here it is only a string, never required.
+RELEASE_FIELD_TYPE = "release"
+
 
 # Option types whose value can decide whether another option is shown.
 VISIBLE_IF_FIELD_TYPES = ("boolean", "select_string", "select_string_multi")
+
+# How a visible_if rule reads the option it refers to: "in" shows the option
+# when that one has one of the rule's values, "not_empty" when it has any.
+VISIBLE_IF_OPERATOR_IN = "in"
+VISIBLE_IF_OPERATOR_NOT_EMPTY = "not_empty"
+VISIBLE_IF_OPERATORS = (VISIBLE_IF_OPERATOR_IN, VISIBLE_IF_OPERATOR_NOT_EMPTY)
+
+# Option types that cannot decide whether another option has a value: a
+# secret is never stored with the other values, so a stored order or
+# resource would read as having none.
+VISIBLE_IF_NOT_EMPTY_EXCLUDED_TYPES = NON_INPUT_FIELD_TYPES | {SECRET_FIELD_TYPE}
 
 # Option types whose value is an object: a visible_if rule may name a key
 # inside it with a dotted path, such as "k8s_cluster.install_longhorn". The
@@ -2035,11 +2063,31 @@ def _option_value_matches(option, value, values):
     return False
 
 
+def _is_empty_option_value(value):
+    """A blank text, an empty list or object, or nothing; False and 0 are values."""
+    if isinstance(value, str):
+        return not value.strip()
+    if isinstance(value, list | tuple | dict):
+        return not value
+    return value is None
+
+
+def _visible_if_matches(option, value, rule):
+    """Whether a submitted option value satisfies a visible_if rule."""
+    operator = rule.get("operator") or VISIBLE_IF_OPERATOR_IN
+    if operator == VISIBLE_IF_OPERATOR_NOT_EMPTY:
+        return not _is_empty_option_value(value)
+    if operator == VISIBLE_IF_OPERATOR_IN:
+        return _option_value_matches(option, value, rule.get("values") or [])
+    return False
+
+
 def get_hidden_options(options, values):
     """Names of the options hidden by their visible_if rules.
 
     An option with a visible_if rule is shown only when the option it refers
-    to is itself shown and its value matches one of the rule's values. A hidden
+    to is itself shown and its value matches one of the rule's values, or,
+    for a rule with the not_empty operator, has any value at all. A hidden
     option counts as having no value, so hiding cascades down a chain. A rule
     that refers to an unknown option, or that is part of a cycle, hides the
     option; both are rejected when the offering is saved.
@@ -2065,6 +2113,13 @@ def get_hidden_options(options, values):
             rule_values = rule.get("values") or []
             if parent is None or parent in path:
                 result = False
+            elif (
+                keys
+                and (rule.get("operator") or VISIBLE_IF_OPERATOR_IN)
+                != VISIBLE_IF_OPERATOR_IN
+            ):
+                # Only a rule on given values may name a key inside an option.
+                result = False
             elif keys:
                 parent_option = as_dict(options[parent])
                 result = (
@@ -2075,10 +2130,8 @@ def get_hidden_options(options, values):
                     )
                 )
             else:
-                result = is_visible(parent, path | {name}) and _option_value_matches(
-                    as_dict(options[parent]),
-                    values.get(parent),
-                    rule_values,
+                result = is_visible(parent, path | {name}) and _visible_if_matches(
+                    as_dict(options[parent]), values.get(parent), rule
                 )
         visibility[name] = result
         return result
@@ -2165,6 +2218,12 @@ def validate_options(
         params = {}
         field_type = option.get("type", "")
         if field_type in NON_INPUT_FIELD_TYPES:
+            continue
+        if field_type == RELEASE_FIELD_TYPE:
+            # Null, like empty, names no release.
+            fields[name] = serializers.CharField(
+                required=False, allow_blank=True, allow_null=True
+            )
             continue
         field_class = FIELD_CLASSES.get(field_type, serializers.CharField)
 

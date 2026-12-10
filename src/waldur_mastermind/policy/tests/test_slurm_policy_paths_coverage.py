@@ -15,7 +15,11 @@ from django.core.cache import cache
 from django.db import transaction
 from django.test import TestCase
 from rest_framework import status, test
+from reversion.models import Version
 
+from waldur_core.core.utils import get_system_robot
+from waldur_core.logging import middleware as logging_middleware
+from waldur_core.logging.models import Event
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace.models import ResourceStates
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
@@ -156,6 +160,31 @@ class TestPerResourceEvaluation(CoverageTestMixin, TestCase):
         send.assert_not_called()
         log = SlurmPolicyEvaluationLog.objects.get(resource=self.uncovered)
         self.assertEqual(log.new_state, {"paused": False, "downscaled": False})
+
+    def test_release_is_attributed_to_the_policy_and_the_system_robot(self):
+        self._restrict(self.uncovered)
+        self.usage = {self.uncovered.pk: 150}
+        logging_middleware.set_event_context(
+            {"user_username": "requesting_user", "user_uuid": "0" * 32}
+        )
+        try:
+            self._evaluate(self.uncovered)
+        finally:
+            logging_middleware.reset_event_context()
+
+        self.uncovered.refresh_from_db()
+        attribution = self.uncovered.attributes["_policy_attribution"]
+        self.assertEqual(attribution["paused"]["policy_uuid"], self.policy.uuid.hex)
+        self.assertEqual(attribution["downscaled"]["policy_uuid"], self.policy.uuid.hex)
+        revision = Version.objects.get_for_object(self.uncovered).first().revision
+        self.assertEqual(revision.user, get_system_robot())
+        self.assertIn("does not cover", revision.comment)
+        event = Event.objects.filter(event_type="slurm_policy_evaluation").latest(
+            "created"
+        )
+        self.assertEqual(event.context["user_username"], "system_robot")
+        self.assertEqual(event.context["initiated_by_username"], "requesting_user")
+        self.assertEqual(event.context["trigger"], "coverage_changed")
 
     def test_covered_resource_is_still_restricted(self):
         self.usage = {self.covered.pk: 150}

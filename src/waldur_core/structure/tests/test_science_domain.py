@@ -1,9 +1,11 @@
 from ddt import data, ddt
 from rest_framework import status, test
 
+from waldur_core.core.models import NAME_LENGTH
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure import models
+from waldur_core.structure.presets import SCIENCE_DOMAIN_PRESETS
 from waldur_core.structure.tests import factories, fixtures
 
 PRESETS_URL = factories.ScienceDomainFactory.get_list_url() + "presets/"
@@ -269,6 +271,7 @@ class ScienceDomainPresetTest(test.APITestCase):
         names = [p["name"] for p in response.data]
         self.assertIn("cscs", names)
         self.assertIn("oecd_fos_2007", names)
+        self.assertIn("erc", names)
 
     def test_staff_can_load_cscs_preset(self):
         self.client.force_authenticate(user=self.fixture.staff)
@@ -295,6 +298,93 @@ class ScienceDomainPresetTest(test.APITestCase):
         self.assertEqual(response.data["created_subdomains"], 0)
         self.assertEqual(response.data["skipped_domains"], 7)
         self.assertEqual(response.data["skipped_subdomains"], 24)
+
+    def test_staff_can_load_erc_preset(self):
+        self.client.force_authenticate(user=self.fixture.staff)
+        response = self.client.post(LOAD_PRESET_URL, {"preset": "erc"})
+        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        self.assertEqual(response.data["created_domains"], 28)
+        self.assertEqual(response.data["created_subdomains"], 403)
+        # The ERC codes are kept: panels as domains, keywords as sub-domains.
+        domains = models.ScienceDomain.objects
+        self.assertEqual(
+            sorted(domains.values_list("code", flat=True)),
+            sorted(
+                [f"PE{i}" for i in range(1, 12)]
+                + [f"LS{i}" for i in range(1, 10)]
+                + [f"SH{i}" for i in range(1, 9)]
+            ),
+        )
+        self.assertEqual(domains.get(code="PE1").name, "Mathematics")
+        self.assertEqual(domains.get(code="SH8").name, "Arts, Cultures and Societies")
+        sub = models.ScienceSubDomain.objects.get(code="PE1_1")
+        self.assertEqual(sub.name, "Logic and foundations")
+        self.assertEqual(sub.domain.code, "PE1")
+        self.assertEqual(
+            models.ScienceSubDomain.objects.get(code="LS9_12").name,
+            "Ecotoxicology, biohazards and biosafety",
+        )
+        for sub in models.ScienceSubDomain.objects.select_related("domain"):
+            self.assertTrue(sub.code.startswith(f"{sub.domain.code}_"), sub.code)
+
+    def test_erc_preset_is_described_by_its_counts_and_year(self):
+        preset = SCIENCE_DOMAIN_PRESETS["erc"]
+        domains = preset["domains"]
+        subdomains = [sub for _, subs in domains.values() for sub in subs]
+        self.assertIn(
+            f"{len(domains)} domains, {len(subdomains)} sub-domains",
+            preset["description"],
+        )
+        self.assertIn("2027", preset["description"])
+        for code, name in subdomains:
+            self.assertLessEqual(len(name), NAME_LENGTH, code)
+        self.assertEqual(
+            len({code for code, _ in subdomains}), len(subdomains), "codes are unique"
+        )
+
+    def test_erc_preset_load_is_idempotent(self):
+        self.client.force_authenticate(user=self.fixture.staff)
+        self.client.post(LOAD_PRESET_URL, {"preset": "erc"})
+        response = self.client.post(LOAD_PRESET_URL, {"preset": "erc"})
+        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        self.assertEqual(response.data["created_domains"], 0)
+        self.assertEqual(response.data["created_subdomains"], 0)
+        self.assertEqual(response.data["skipped_domains"], 28)
+        self.assertEqual(response.data["skipped_subdomains"], 403)
+        self.assertEqual(models.ScienceDomain.objects.count(), 28)
+        self.assertEqual(models.ScienceSubDomain.objects.count(), 403)
+
+    def test_erc_preset_loads_next_to_existing_domains(self):
+        self.client.force_authenticate(user=self.fixture.staff)
+        self.client.post(LOAD_PRESET_URL, {"preset": "cscs"})
+        before = {d.code: (d.uuid, d.name) for d in models.ScienceDomain.objects.all()}
+        before_subs = {
+            s.code: (s.uuid, s.name, s.domain_id)
+            for s in models.ScienceSubDomain.objects.all()
+        }
+        response = self.client.post(LOAD_PRESET_URL, {"preset": "erc"})
+        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        self.assertEqual(response.data["created_domains"], 28)
+        self.assertEqual(response.data["created_subdomains"], 403)
+        self.assertEqual(models.ScienceDomain.objects.count(), 7 + 28)
+        self.assertEqual(models.ScienceSubDomain.objects.count(), 24 + 403)
+        for code, values in before.items():
+            domain = models.ScienceDomain.objects.get(code=code)
+            self.assertEqual((domain.uuid, domain.name), values)
+        for code, values in before_subs.items():
+            sub = models.ScienceSubDomain.objects.get(code=code)
+            self.assertEqual((sub.uuid, sub.name, sub.domain_id), values)
+
+    def test_erc_preset_keeps_a_domain_already_under_its_code(self):
+        own = factories.ScienceDomainFactory(code="PE1", name="Our mathematics")
+        self.client.force_authenticate(user=self.fixture.staff)
+        response = self.client.post(LOAD_PRESET_URL, {"preset": "erc"})
+        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        self.assertEqual(response.data["created_domains"], 27)
+        self.assertEqual(response.data["skipped_domains"], 1)
+        own.refresh_from_db()
+        self.assertEqual(own.name, "Our mathematics")
+        self.assertEqual(own.subdomains.count(), 18)
 
     def test_non_staff_cannot_load_preset(self):
         self.client.force_authenticate(user=self.fixture.owner)

@@ -346,3 +346,38 @@ def may_create_offerings(request) -> bool:
         check_pat_permission(request, permission, customer)
         for customer in structure_models.Customer.objects.filter(id__in=customer_ids)
     )
+
+
+@access.describes(
+    access.permission(
+        PermissionEnum.UPDATE_OFFERING, ["*", "customer", "customer.serviceprovider"]
+    ),
+    access.custom(
+        "While ALLOW_SERVICE_PROVIDER_OFFERING_MANAGEMENT is off, only staff may "
+        "change an offering that is not a draft."
+    ),
+    needs_object=True,
+)
+def can_update_offering(request, view, obj: catalog_models.Offering | None = None):
+    offering = obj
+
+    if not offering:
+        return
+
+    if has_staff_access(request):
+        return
+
+    # Every action behind this gate changes the offering alone, so a token bound
+    # to it or to its provider may use a role on its organization.
+    has_update_permission = catalog_utils.can_update_offering_in_any_scope(
+        request, offering, binding_on_path=True
+    )
+
+    if config.ALLOW_SERVICE_PROVIDER_OFFERING_MANAGEMENT:
+        if has_update_permission:
+            return
+        raise exceptions.PermissionDenied()
+    else:
+        if has_update_permission and offering.state == OfferingStates.DRAFT:
+            return
+        raise exceptions.PermissionDenied()

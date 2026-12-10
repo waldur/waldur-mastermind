@@ -35,9 +35,10 @@ from waldur_core.structure.managers import (
 from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.invoices import billing_simulation
 from waldur_mastermind.invoices.billing_simulation import Change
-from waldur_mastermind.marketplace import billing_mode, orderability
+from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes
+from waldur_mastermind.marketplace.orders import queries as orderability
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import enums, filters, models
@@ -135,7 +136,7 @@ def plan_visible(plan, customer, project=None, offering_checked=True) -> bool:
 
 def _order_problem(action, resource, plan, limits) -> str:
     """Why the order for this change could not be placed, by the rules of
-    ``marketplace.orderability``: an addition as a new resource, a resize
+    ``marketplace.orders.queries``: an addition as a new resource, a resize
     and a switch as an update order on the resource."""
     if action == billing_simulation.REMOVE:
         return ""

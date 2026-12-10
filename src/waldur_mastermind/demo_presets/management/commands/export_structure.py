@@ -7,7 +7,7 @@ from uuid import UUID
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.management.base import BaseCommand
-from django.db.models import Q
+from django.db.models import F, Q, Sum
 from rest_framework.authtoken.models import Token
 
 from waldur_core.checklist.models import (
@@ -25,17 +25,26 @@ from waldur_core.permissions.models import Role, RolePermission, UserRole
 from waldur_core.structure.models import (
     Customer,
     Project,
+    ScienceDomain,
     ServiceSettings,
     UserAgreement,
 )
 from waldur_core.users.models import GroupInvitation, Invitation, PermissionRequest
+from waldur_mastermind.demo_presets import media
 from waldur_mastermind.demo_presets.management.commands.import_structure import (
     CALL_WORKFLOW_STEP_FIELDS,
+)
+from waldur_mastermind.feedback.models import (
+    FeedbackAudienceRule,
+    FeedbackCollector,
+    FeedbackReport,
 )
 from waldur_mastermind.invoices.models import (
     CustomerCredit,
     Invoice,
     InvoiceItem,
+    Payment,
+    PaymentProfile,
     ProjectCredit,
 )
 from waldur_mastermind.marketplace.accounts.models import (
@@ -51,8 +60,11 @@ from waldur_mastermind.marketplace.catalog.models import (
     CategoryGroup,
     Offering,
     OfferingComponent,
+    OfferingFile,
+    OfferingGroup,
     Plan,
     PlanComponent,
+    Screenshot,
     ServiceProvider,
 )
 from waldur_mastermind.marketplace.maintenance.models import (
@@ -90,15 +102,22 @@ from waldur_mastermind.proposal.models import (
     Call,
     CallAssignmentConfiguration,
     CallCOIConfiguration,
+    CallDocument,
     CallManagingOrganisation,
     CallOfferingComponent,
     CallPanel,
     CallProposalRole,
     CallResourcePool,
     CallResourceTemplate,
+    CallReviewerPool,
     CallWorkflowStep,
+    COIDisclosureForm,
+    ConflictOfInterest,
+    ExpertiseCategory,
+    MatchingConfiguration,
     Proposal,
     ProposalChangeRequest,
+    ProposalDocumentation,
     ProposalProjectRoleMapping,
     ProposalRoleAssignment,
     ProposalRun,
@@ -106,6 +125,12 @@ from waldur_mastermind.proposal.models import (
     RequestedOffering,
     RequestedResource,
     Review,
+    ReviewerAffiliation,
+    ReviewerBid,
+    ReviewerExpertise,
+    ReviewerProfile,
+    ReviewerProposalAffinity,
+    ReviewerPublication,
     ReviewerSuggestion,
     Round,
     RoundStep,
@@ -149,16 +174,26 @@ class Command(BaseCommand):
 
     This command exports a complete Waldur system structure including:
     - Users, Customers, Service Providers, Projects
-    - Marketplace: Categories, Offerings, Plans, Components, Resources, Orders
+    - Marketplace: Categories, Offering Groups, Offerings with their Screenshots
+      and Files, Plans, Components, Resources, Orders
     - Permissions: Roles, User Roles, Role Permissions
     - Accounts: Project/Customer Service Accounts, Course Accounts
-    - Billing: Invoices, Invoice Items, Component Usages, Resource Plan Periods
+    - Billing: Invoices, Invoice Items, Component Usages, Resource Plan Periods,
+      Payment Profiles, Payments
+    - Feedback: Collectors and their audience rules, Reports
     - Checklists: Categories, Checklists, Questions, Completions, Answers
     - System: Authentication Tokens, Offering Users
     - User Management: Invitations, Group Invitations, Permission Requests
 
     The exported JSON file can be used for backup, migration, analysis, or import
     using the import_structure command. All UUIDs and relationships are preserved.
+
+    Uploaded files and images the exported rows reference (file fields,
+    checklist file answers, /api/media/ links in text) are carried too: the JSON
+    lists them, and their content is written beside it, in a folder named after
+    the output with .media for its extension (structure.json -> structure.media),
+    one file per distinct content named by its SHA-256. Keep the folder with the
+    JSON. --no-media leaves the content out; rows still name their files.
 
     Usage:
         waldur export_structure -o structure.json
@@ -183,6 +218,20 @@ class Command(BaseCommand):
             "--verbose",
             action="store_true",
             help="Enable verbose logging output",
+        )
+        parser.add_argument(
+            "--media-dir",
+            dest="media_dir",
+            help=(
+                "Where to write the content of the files the export references, "
+                "one file per distinct content named by its SHA-256. Defaults "
+                "to the output path with .media for its extension."
+            ),
+        )
+        parser.add_argument(
+            "--no-media",
+            action="store_true",
+            help="Leave uploaded files and images out of the export.",
         )
         parser.add_argument(
             "--include-events",
@@ -253,7 +302,14 @@ class Command(BaseCommand):
                 "category_groups", self.export_category_groups
             ),
             "categories": self.log_export_step("categories", self.export_categories),
+            "offering_groups": self.log_export_step(
+                "offering_groups", self.export_offering_groups
+            ),
             "offerings": self.log_export_step("offerings", self.export_offerings),
+            "screenshots": self.log_export_step("screenshots", self.export_screenshots),
+            "offering_files": self.log_export_step(
+                "offering_files", self.export_offering_files
+            ),
             "roles": self.log_export_step("roles", self.export_roles),
             "user_roles": self.log_export_step("user_roles", self.export_user_roles),
             "role_permissions": self.log_export_step(
@@ -287,6 +343,10 @@ class Command(BaseCommand):
             "invoice_items": self.log_export_step(
                 "invoice_items", self.export_invoice_items
             ),
+            "payment_profiles": self.log_export_step(
+                "payment_profiles", self.export_payment_profiles
+            ),
+            "payments": self.log_export_step("payments", self.export_payments),
             "offering_users": self.log_export_step(
                 "offering_users", self.export_offering_users
             ),
@@ -332,14 +392,45 @@ class Command(BaseCommand):
                 "project_credits", self.export_project_credits
             ),
             # User agreements
+            "feedback_collectors": self.log_export_step(
+                "feedback_collectors", self.export_feedback_collectors
+            ),
+            "feedback_audience_rules": self.log_export_step(
+                "feedback_audience_rules", self.export_feedback_audience_rules
+            ),
+            "feedback_reports": self.log_export_step(
+                "feedback_reports", self.export_feedback_reports
+            ),
             "user_agreements": self.log_export_step(
                 "user_agreements", self.export_user_agreements
+            ),
+            # Reviewer registry: the taxonomies and the people who review
+            "science_domains": self.log_export_step(
+                "science_domains", self.export_science_domains
+            ),
+            "expertise_categories": self.log_export_step(
+                "expertise_categories", self.export_expertise_categories
+            ),
+            "reviewer_profiles": self.log_export_step(
+                "reviewer_profiles", self.export_reviewer_profiles
+            ),
+            "reviewer_affiliations": self.log_export_step(
+                "reviewer_affiliations", self.export_reviewer_affiliations
+            ),
+            "reviewer_expertise": self.log_export_step(
+                "reviewer_expertise", self.export_reviewer_expertise
+            ),
+            "reviewer_publications": self.log_export_step(
+                "reviewer_publications", self.export_reviewer_publications
             ),
             # Proposal/Call management exports
             "call_managing_organisations": self.log_export_step(
                 "call_managing_organisations", self.export_call_managing_organisations
             ),
             "calls": self.log_export_step("calls", self.export_calls),
+            "call_documents": self.log_export_step(
+                "call_documents", self.export_call_documents
+            ),
             "call_proposal_roles": self.log_export_step(
                 "call_proposal_roles", self.export_call_proposal_roles
             ),
@@ -352,6 +443,12 @@ class Command(BaseCommand):
             "call_assignment_configurations": self.log_export_step(
                 "call_assignment_configurations",
                 self.export_call_assignment_configurations,
+            ),
+            "matching_configurations": self.log_export_step(
+                "matching_configurations", self.export_matching_configurations
+            ),
+            "call_reviewer_pools": self.log_export_step(
+                "call_reviewer_pools", self.export_call_reviewer_pools
             ),
             "requested_offerings": self.log_export_step(
                 "requested_offerings", self.export_requested_offerings
@@ -372,6 +469,9 @@ class Command(BaseCommand):
                 "call_panel_chairs", self.export_call_panel_chairs
             ),
             "proposals": self.log_export_step("proposals", self.export_proposals),
+            "proposal_documentation": self.log_export_step(
+                "proposal_documentation", self.export_proposal_documentation
+            ),
             "proposal_runs": self.log_export_step(
                 "proposal_runs", self.export_proposal_runs
             ),
@@ -400,6 +500,19 @@ class Command(BaseCommand):
             ),
             "proposal_change_requests": self.log_export_step(
                 "proposal_change_requests", self.export_proposal_change_requests
+            ),
+            "conflicts_of_interest": self.log_export_step(
+                "conflicts_of_interest", self.export_conflicts_of_interest
+            ),
+            "coi_disclosure_forms": self.log_export_step(
+                "coi_disclosure_forms", self.export_coi_disclosure_forms
+            ),
+            "reviewer_proposal_affinities": self.log_export_step(
+                "reviewer_proposal_affinities",
+                self.export_reviewer_proposal_affinities,
+            ),
+            "reviewer_bids": self.log_export_step(
+                "reviewer_bids", self.export_reviewer_bids
             ),
             "reviewer_suggestions": self.log_export_step(
                 "reviewer_suggestions", self.export_reviewer_suggestions
@@ -485,6 +598,15 @@ class Command(BaseCommand):
 
         if include_events:
             data["events"] = self.log_export_step("events", self.export_events)
+
+        # File fields are written as their storage names even without the
+        # content, so an import reports a missing file instead of making one up.
+        media.add_file_names(data)
+        if not options.get("no_media"):
+            media_dir = options.get("media_dir") or media.media_dir_for(output_path)
+            data["media_files"] = self.log_export_step(
+                "media_files", lambda: self.export_media_files(data, media_dir)
+            )
 
         export_elapsed = time.time() - export_start_time
         self.logger.info(f"Data export completed in {export_elapsed:.2f}s")
@@ -685,6 +807,7 @@ class Command(BaseCommand):
                     "invoice_emails": customer.invoice_emails,
                     "display_billing_info_in_projects": customer.display_billing_info_in_projects,
                     "grace_period_days": customer.grace_period_days,
+                    "allow_project_invitations_before_start": customer.allow_project_invitations_before_start,
                     "bank_name": customer.bank_name,
                     "bank_account": customer.bank_account,
                     "latitude": str(customer.latitude) if customer.latitude else None,
@@ -841,6 +964,8 @@ class Command(BaseCommand):
             # Add parent offering reference if it exists
             if offering.parent:
                 offering_data["parent_uuid"] = offering.parent.uuid.hex
+
+            offering_data["offering_group_uuid"] = _uuid(offering.offering_group)
 
             # Add project reference if it exists
             if offering.project:
@@ -1560,8 +1685,9 @@ class Command(BaseCommand):
     def export_questions(self):
         """Export question data."""
         questions = []
-        for question in Question.objects.select_related("checklist").order_by(
-            "checklist", "order"
+        # A repeating group comes before its questions, which name it.
+        for question in Question.objects.select_related("checklist", "parent").order_by(
+            "checklist", F("parent").asc(nulls_first=True), "order"
         ):
             questions.append(
                 {
@@ -1576,6 +1702,11 @@ class Command(BaseCommand):
                     "dependency_logic_operator": question.dependency_logic_operator,
                     "requires_review": question.always_requires_review,
                     "max_files": question.max_files_count,
+                    "parent_uuid": question.parent.uuid.hex
+                    if question.parent
+                    else None,
+                    "min_items": question.min_items,
+                    "max_items": question.max_items,
                 }
             )
         return questions
@@ -1851,6 +1982,16 @@ class Command(BaseCommand):
                     offering.uuid.hex for offering in credit.offerings.all()
                 ]
 
+            # Usage can draw the credit below what its projects were allocated,
+            # which the import cannot create directly: it grants the
+            # allocations first and draws the credit down after.
+            allocated = ProjectCredit.objects.filter(
+                project__customer=credit.customer
+            ).aggregate(sum=Sum("value"))["sum"]
+            if allocated is not None and allocated > credit.value:
+                customer_credit_data["value"] = str(allocated)
+                customer_credit_data["value_after_allocations"] = str(credit.value)
+
             customer_credits.append(customer_credit_data)
         return customer_credits
 
@@ -1982,6 +2123,7 @@ class Command(BaseCommand):
                 "auto_detect_institutional": config.auto_detect_institutional,
                 "auto_detect_named_personnel": config.auto_detect_named_personnel,
                 "invitation_proposal_disclosure": config.invitation_proposal_disclosure,
+                "created": _iso(config.created),
             }
             for config in CallCOIConfiguration.objects.select_related("call").order_by(
                 "call__name", "uuid"
@@ -1999,6 +2141,7 @@ class Command(BaseCommand):
                 "max_auto_reassign_attempts": config.max_auto_reassign_attempts,
                 "assignment_expiration_days": config.assignment_expiration_days,
                 "send_reminder_before_expiry_days": config.send_reminder_before_expiry_days,
+                "created": _iso(config.created),
             }
             for config in CallAssignmentConfiguration.objects.select_related(
                 "call"
@@ -2076,6 +2219,7 @@ class Command(BaseCommand):
                 "max_per_proposal": _number(rule.max_per_proposal),
                 "default_amount": _number(rule.default_amount),
                 "is_fixed": rule.is_fixed,
+                "created": _iso(rule.created),
             }
             for rule in CallOfferingComponent.objects.select_related(
                 "requested_offering"
@@ -2090,6 +2234,7 @@ class Command(BaseCommand):
                 "offering_component_uuid": pool.offering_component.uuid.hex,
                 "round_uuid": pool.round.uuid.hex if pool.round else None,
                 "offered_total": _number(pool.offered_total),
+                "created": _iso(pool.created),
             }
             for pool in CallResourcePool.objects.select_related(
                 "offering_component", "round"
@@ -2109,6 +2254,7 @@ class Command(BaseCommand):
                 "min_holders": role.min_holders,
                 "max_holders": role.max_holders,
                 "allows_lead": role.allows_lead,
+                "created": _iso(role.created),
             }
             for role in CallProposalRole.objects.select_related("call").order_by(
                 "call__name", "key"
@@ -2127,10 +2273,14 @@ class Command(BaseCommand):
             CallWorkflowStep.objects.select_related(
                 "call", "checklist", "completer_proposal_role"
             )
-            .prefetch_related("assigns_roles", "input_steps")
+            .prefetch_related("assigns_roles", "input_steps", "criteria")
             .order_by("call__name", "order", "id")
         ):
-            row = {"call_uuid": step.call.uuid.hex, "key": step.key}
+            row = {
+                "call_uuid": step.call.uuid.hex,
+                "key": step.key,
+                "created": _iso(step.created),
+            }
             for field in CALL_WORKFLOW_STEP_FIELDS:
                 row[field] = getattr(step, field)
             if step.min_score_threshold is not None:
@@ -2150,6 +2300,10 @@ class Command(BaseCommand):
             )
             row["assigns_roles"] = sorted(r.key for r in step.assigns_roles.all())
             row["input_steps"] = sorted(s.key for s in step.input_steps.all())
+            row["criteria"] = [
+                {"name": c.name, "order": c.order, "weight": c.weight}
+                for c in step.criteria.all()
+            ]
             rows.append(row)
         return rows
 
@@ -2183,6 +2337,7 @@ class Command(BaseCommand):
                     else None,
                     "internal_notes": instance.internal_notes,
                     "run_uuid": instance.run.uuid.hex if instance.run_id else None,
+                    "created": _iso(instance.created),
                 }
             )
         return rows
@@ -2213,6 +2368,7 @@ class Command(BaseCommand):
                         user.uuid.hex for user in proposal_panels.members_of(panel)
                     ),
                     "chair_uuid": _uuid(chair),
+                    "created": _iso(panel.created),
                 }
             )
         return rows
@@ -2254,6 +2410,7 @@ class Command(BaseCommand):
                 "opened_by_uuid": _uuid(row.opened_by),
                 "opened_reason": row.opened_reason,
                 "sent_notifications": row.sent_notifications,
+                "created": _iso(row.created),
             }
             for row in RoundStep.objects.select_related(
                 "round", "call_step", "opened_by"
@@ -2384,19 +2541,226 @@ class Command(BaseCommand):
             )
         return rounds
 
+    def export_offering_groups(self):
+        """Export offering groups. Their icons are carried with the rest of
+        the export's media."""
+        return [
+            {
+                "uuid": group.uuid.hex,
+                "customer_uuid": group.customer.uuid.hex,
+                "title": group.title,
+                "description": group.description,
+                "created": _iso(group.created),
+            }
+            for group in OfferingGroup.objects.select_related("customer").order_by(
+                "created", "id"
+            )
+        ]
+
+    def export_screenshots(self):
+        """Export offerings' screenshots, with their images and thumbnails."""
+        return [
+            {
+                "uuid": screenshot.uuid.hex,
+                "offering_uuid": screenshot.offering.uuid.hex,
+                "name": screenshot.name,
+                "description": screenshot.description,
+                "backend_id": screenshot.backend_id,
+                "created": _iso(screenshot.created),
+            }
+            for screenshot in Screenshot.objects.select_related("offering").order_by(
+                "created", "id"
+            )
+        ]
+
+    def export_offering_files(self):
+        """Export the files attached to offerings."""
+        return [
+            {
+                "uuid": offering_file.uuid.hex,
+                "offering_uuid": offering_file.offering.uuid.hex,
+                "name": offering_file.name,
+                "created": _iso(offering_file.created),
+            }
+            for offering_file in OfferingFile.objects.select_related(
+                "offering"
+            ).order_by("created", "id")
+        ]
+
+    def export_payment_profiles(self):
+        """Export organizations' payment profiles."""
+        return [
+            {
+                "uuid": profile.uuid.hex,
+                "organization_uuid": profile.organization.uuid.hex,
+                "name": profile.name,
+                "payment_type": profile.payment_type,
+                "attributes": profile.attributes,
+                "is_active": profile.is_active,
+            }
+            for profile in PaymentProfile.objects.select_related(
+                "organization"
+            ).order_by("id")
+        ]
+
+    def export_payments(self):
+        """Export payments, with their proof of payment."""
+        return [
+            {
+                "uuid": payment.uuid.hex,
+                "profile_uuid": payment.profile.uuid.hex,
+                "invoice_uuid": _uuid(payment.invoice),
+                "sum": str(payment.sum),
+                "date_of_payment": _iso(payment.date_of_payment),
+                "created": _iso(payment.created),
+            }
+            for payment in Payment.objects.select_related(
+                "profile", "invoice"
+            ).order_by("created", "id")
+        ]
+
+    def export_feedback_collectors(self):
+        """Export the feedback collectors."""
+        return [
+            {
+                "uuid": collector.uuid.hex,
+                "name": collector.name,
+                "description": collector.description,
+                "intro": collector.intro,
+                "is_active": collector.is_active,
+                "starts_at": _iso(collector.starts_at),
+                "ends_at": _iso(collector.ends_at),
+                "allow_screenshots": collector.allow_screenshots,
+                "show_launcher": collector.show_launcher,
+                "priority": collector.priority,
+                "created": _iso(collector.created),
+            }
+            for collector in FeedbackCollector.objects.order_by("created", "id")
+        ]
+
+    def export_feedback_audience_rules(self):
+        """Export the rules that pick who a feedback collector asks.
+
+        A rule of a survey is left out with the surveys: without its rules
+        an exported collector would ask everyone."""
+        return [
+            {
+                "uuid": rule.uuid.hex,
+                "collector_uuid": rule.collector.uuid.hex,
+                "user_affiliations": rule.user_affiliations,
+                "user_email_patterns": rule.user_email_patterns,
+                "user_identity_sources": rule.user_identity_sources,
+                "user_nationalities": rule.user_nationalities,
+                "user_organization_types": rule.user_organization_types,
+                "user_assurance_levels": rule.user_assurance_levels,
+                "user_kinds": rule.user_kinds,
+                "user_claims": rule.user_claims,
+                "role_uuids": sorted(role.uuid.hex for role in rule.roles.all()),
+                "customer_uuids": sorted(
+                    customer.uuid.hex for customer in rule.customers.all()
+                ),
+                "offering_uuids": sorted(
+                    offering.uuid.hex for offering in rule.offerings.all()
+                ),
+                "user_uuids": sorted(user.uuid.hex for user in rule.users.all()),
+            }
+            for rule in FeedbackAudienceRule.objects.filter(collector__isnull=False)
+            .select_related("collector")
+            .prefetch_related("roles", "customers", "offerings", "users")
+            .order_by("id")
+        ]
+
+    def export_feedback_reports(self):
+        """Export feedback reports, with their screenshots.
+
+        The support issue a report was escalated to is left out: support
+        issues are not exported."""
+        return [
+            {
+                "uuid": report.uuid.hex,
+                "user_uuid": report.user.uuid.hex,
+                "collector_uuid": _uuid(report.collector),
+                "organization_names": report.organization_names,
+                "organization_uuids": report.organization_uuids,
+                "sentiment": report.sentiment,
+                "comment": report.comment,
+                "context": report.context,
+                "backend_version": report.backend_version,
+                "state": report.state,
+                "assignee_uuid": _uuid(report.assignee),
+                "tags": report.tags,
+                "internal_note": report.internal_note,
+                "duplicate_of_uuid": _uuid(report.duplicate_of),
+                "resolution_message": report.resolution_message,
+                "closed_at": _iso(report.closed_at),
+                "created": _iso(report.created),
+            }
+            for report in FeedbackReport.objects.select_related(
+                "user", "collector", "assignee", "duplicate_of"
+            ).order_by("created", "id")
+        ]
+
+    def export_call_documents(self):
+        """Export the documents attached to calls. Their files are carried
+        with the rest of the export's media (see ``export_media_files``)."""
+        return [
+            {
+                "uuid": document.uuid.hex,
+                "call_uuid": document.call.uuid.hex,
+                "description": document.description,
+                "created": _iso(document.created),
+            }
+            for document in CallDocument.objects.select_related("call").order_by(
+                "created", "id"
+            )
+        ]
+
+    def export_proposal_documentation(self):
+        """Export the supporting documents attached to proposals."""
+        return [
+            {
+                "uuid": document.uuid.hex,
+                "proposal_uuid": document.proposal.uuid.hex,
+                "uploaded_by_uuid": _uuid(document.uploaded_by),
+                "created": _iso(document.created),
+            }
+            for document in ProposalDocumentation.objects.select_related(
+                "proposal", "uploaded_by"
+            ).order_by("created", "id")
+        ]
+
+    def export_media_files(self, data, media_dir):
+        """Carry the files the exported rows reference.
+
+        The files the rows reference (by file field, checklist answer or
+        markdown link) are listed, and their content is written into
+        ``media_dir``. A reference whose file this portal no longer has is
+        reported: on import it would read as empty."""
+        refs = media.references_in(data)
+        entries = media.export_media(refs, media_dir)
+        for missing in refs.missing():
+            self.stdout.write(
+                self.style.WARNING(f"  ! referenced file not stored: {missing}")
+            )
+        self.stdout.write(f"  File content written to {media_dir}")
+        return entries
+
     def export_proposals(self):
         """Export proposal data."""
         proposals = []
-        for proposal in Proposal.objects.select_related(
-            "round",
-            "round__call",
-            "project",
-            "created_by",
-            "approved_by",
-            "completed_by",
-            "science_sub_domain",
-            "panel",
-        ).order_by("round__call__name", "name"):
+        for proposal in (
+            Proposal.objects.select_related(
+                "round",
+                "round__call",
+                "project",
+                "created_by",
+                "approved_by",
+                "completed_by",
+                "panel",
+            )
+            .prefetch_related("science_fields__sub_domain")
+            .order_by("round__call__name", "name")
+        ):
             proposals.append(
                 {
                     "uuid": proposal.uuid.hex,
@@ -2435,9 +2799,10 @@ class Command(BaseCommand):
                     else None,
                     "decision_held": proposal.decision_held,
                     # Sub-domains are matched by code, as import_science_domains does.
-                    "science_sub_domain_code": proposal.science_sub_domain.code
-                    if proposal.science_sub_domain
-                    else None,
+                    "science_fields": [
+                        {"code": field.sub_domain.code, "share": field.share}
+                        for field in proposal.science_fields.all()
+                    ],
                     # The panel evaluating it, by its key in the call.
                     "panel_key": proposal.panel.key if proposal.panel_id else None,
                     "slug": proposal.slug,
@@ -2683,9 +3048,285 @@ class Command(BaseCommand):
                     "submitted_at": contribution.submitted_at.isoformat()
                     if contribution.submitted_at
                     else None,
+                    "created": _iso(contribution.created),
                 }
             )
         return rows
+
+    def export_science_domains(self):
+        """Export the science domain taxonomy, matched by code on import.
+
+        A call's panels name their domains by code, so the portal the file
+        is imported into needs the same codes."""
+        return [
+            {
+                "code": domain.code,
+                "name": domain.name,
+                "sub_domains": [
+                    {"code": sub.code, "name": sub.name}
+                    for sub in sorted(domain.subdomains.all(), key=lambda sub: sub.code)
+                ],
+            }
+            for domain in ScienceDomain.objects.prefetch_related("subdomains").order_by(
+                "code"
+            )
+        ]
+
+    def export_expertise_categories(self):
+        """Export expertise categories, parents before their children."""
+        return [
+            {
+                "uuid": category.uuid.hex,
+                "code": category.code,
+                "name": category.name,
+                "description": category.description,
+                "parent_uuid": _uuid(category.parent),
+                "level": category.level,
+                "created": _iso(category.created),
+            }
+            for category in ExpertiseCategory.objects.select_related("parent").order_by(
+                "level", "code", "id"
+            )
+        ]
+
+    def export_reviewer_profiles(self):
+        """Export reviewer profiles with the operator's standing on each.
+
+        The ORCID access and refresh tokens are credentials for the
+        reviewer's ORCID account and stay behind: the reviewer links ORCID
+        again on the portal the file is imported into."""
+        return [
+            {
+                "uuid": profile.uuid.hex,
+                "user_uuid": profile.user.uuid.hex,
+                "orcid_id": profile.orcid_id,
+                "biography": profile.biography,
+                "alternative_names": profile.alternative_names,
+                "description": profile.description,
+                "is_published": profile.is_published,
+                "published_at": _iso(profile.published_at),
+                "available_for_reviews": profile.available_for_reviews,
+                "standing": profile.standing,
+                "standing_reason": profile.standing_reason,
+                "standing_changed_by_uuid": _uuid(profile.standing_changed_by),
+                "standing_changed_at": _iso(profile.standing_changed_at),
+                "created": _iso(profile.created),
+            }
+            for profile in ReviewerProfile.objects.select_related(
+                "user", "standing_changed_by"
+            ).order_by("created", "id")
+        ]
+
+    def export_reviewer_affiliations(self):
+        """Export reviewers' affiliations."""
+        return [
+            {
+                "uuid": affiliation.uuid.hex,
+                "reviewer_profile_uuid": affiliation.reviewer_profile.uuid.hex,
+                "organization_uuid": _uuid(affiliation.organization),
+                "organization_name": affiliation.organization_name,
+                "organization_identifier": affiliation.organization_identifier,
+                "department": affiliation.department,
+                "position_title": affiliation.position_title,
+                "start_date": _iso(affiliation.start_date),
+                "end_date": _iso(affiliation.end_date),
+                "is_primary": affiliation.is_primary,
+                "affiliation_type": affiliation.affiliation_type,
+                "created": _iso(affiliation.created),
+            }
+            for affiliation in ReviewerAffiliation.objects.select_related(
+                "reviewer_profile", "organization"
+            ).order_by("created", "id")
+        ]
+
+    def export_reviewer_expertise(self):
+        """Export reviewers' declared expertise."""
+        return [
+            {
+                "uuid": expertise.uuid.hex,
+                "reviewer_profile_uuid": expertise.reviewer_profile.uuid.hex,
+                "expertise_keyword": expertise.expertise_keyword,
+                "expertise_category_uuid": _uuid(expertise.expertise_category),
+                "proficiency_level": expertise.proficiency_level,
+                "years_experience": expertise.years_experience,
+                "last_active_date": _iso(expertise.last_active_date),
+                "created": _iso(expertise.created),
+            }
+            for expertise in ReviewerExpertise.objects.select_related(
+                "reviewer_profile", "expertise_category"
+            ).order_by("created", "id")
+        ]
+
+    def export_reviewer_publications(self):
+        """Export reviewers' publications."""
+        return [
+            {
+                "uuid": publication.uuid.hex,
+                "reviewer_profile_uuid": publication.reviewer_profile.uuid.hex,
+                "title": publication.title,
+                "doi": publication.doi,
+                "publication_year": publication.publication_year,
+                "venue": publication.venue,
+                "venue_type": publication.venue_type,
+                "abstract": publication.abstract,
+                "coauthors": publication.coauthors,
+                "external_ids": publication.external_ids,
+                "is_excluded_from_matching": publication.is_excluded_from_matching,
+                "created": _iso(publication.created),
+            }
+            for publication in ReviewerPublication.objects.select_related(
+                "reviewer_profile"
+            ).order_by("created", "id")
+        ]
+
+    def export_matching_configurations(self):
+        """Export each call's reviewer matching settings."""
+        return [
+            {
+                "uuid": config.uuid.hex,
+                "call_uuid": config.call.uuid.hex,
+                "affinity_method": config.affinity_method,
+                "keyword_weight": config.keyword_weight,
+                "text_weight": config.text_weight,
+                "min_reviewers_per_proposal": config.min_reviewers_per_proposal,
+                "max_reviewers_per_proposal": config.max_reviewers_per_proposal,
+                "min_proposals_per_reviewer": config.min_proposals_per_reviewer,
+                "max_proposals_per_reviewer": config.max_proposals_per_reviewer,
+                "algorithm": config.algorithm,
+                "min_affinity_threshold": config.min_affinity_threshold,
+                "use_reviewer_bids": config.use_reviewer_bids,
+                "bid_weight": config.bid_weight,
+                "created": _iso(config.created),
+            }
+            for config in MatchingConfiguration.objects.select_related("call").order_by(
+                "created", "id"
+            )
+        ]
+
+    def export_call_reviewer_pools(self):
+        """Export each call's reviewer pool: who was invited, by whom, and
+        how they answered. A pending invitation keeps its token, so the link
+        already sent still opens it."""
+        return [
+            {
+                "uuid": entry.uuid.hex,
+                "call_uuid": entry.call.uuid.hex,
+                "reviewer_uuid": _uuid(entry.reviewer),
+                "invited_email": entry.invited_email,
+                "invited_user_uuid": _uuid(entry.invited_user),
+                "invited_by_uuid": _uuid(entry.invited_by),
+                "invited_at": _iso(entry.invited_at),
+                "invitation_status": entry.invitation_status,
+                "response_date": _iso(entry.response_date),
+                "decline_reason": entry.decline_reason,
+                "max_assignments": entry.max_assignments,
+                "current_assignments": entry.current_assignments,
+                "expertise_match_score": entry.expertise_match_score,
+                "invitation_token": entry.invitation_token,
+                "invitation_expires_at": _iso(entry.invitation_expires_at),
+                "override_reason": entry.override_reason,
+                "overridden_by_uuid": _uuid(entry.overridden_by),
+                "overridden_at": _iso(entry.overridden_at),
+                "created": _iso(entry.created),
+            }
+            for entry in CallReviewerPool.objects.select_related(
+                "call", "reviewer", "invited_user", "invited_by", "overridden_by"
+            ).order_by("created", "id")
+        ]
+
+    def export_conflicts_of_interest(self):
+        """Export conflicts of interest, with how each was settled."""
+        return [
+            {
+                "uuid": coi.uuid.hex,
+                "reviewer_uuid": coi.reviewer.uuid.hex,
+                "call_uuid": coi.call.uuid.hex,
+                "proposal_uuid": _uuid(coi.proposal),
+                "conflicting_user_uuid": _uuid(coi.conflicting_user),
+                "conflicting_organization_uuid": _uuid(coi.conflicting_organization),
+                "coi_type": coi.coi_type,
+                "severity": coi.severity,
+                "detection_method": coi.detection_method,
+                "detected_at": _iso(coi.detected_at),
+                "evidence_description": coi.evidence_description,
+                "evidence_data": coi.evidence_data,
+                "status": coi.status,
+                "reviewed_by_uuid": _uuid(coi.reviewed_by),
+                "reviewed_at": _iso(coi.reviewed_at),
+                "review_notes": coi.review_notes,
+                "management_plan": coi.management_plan,
+                "created": _iso(coi.created),
+            }
+            for coi in ConflictOfInterest.objects.select_related(
+                "reviewer",
+                "call",
+                "proposal",
+                "conflicting_user",
+                "conflicting_organization",
+                "reviewed_by",
+            ).order_by("created", "id")
+        ]
+
+    def export_coi_disclosure_forms(self):
+        """Export reviewers' conflict-of-interest disclosures."""
+        return [
+            {
+                "uuid": form.uuid.hex,
+                "reviewer_uuid": form.reviewer.uuid.hex,
+                "call_uuid": _uuid(form.call),
+                "certified": form.certified,
+                "certification_date": _iso(form.certification_date),
+                "certification_statement": form.certification_statement,
+                "has_financial_interests": form.has_financial_interests,
+                "has_personal_relationships": form.has_personal_relationships,
+                "personal_relationships": form.personal_relationships,
+                "has_other_conflicts": form.has_other_conflicts,
+                "other_conflicts_description": form.other_conflicts_description,
+                "valid_until": _iso(form.valid_until),
+                "is_current": form.is_current,
+                "created": _iso(form.created),
+            }
+            for form in COIDisclosureForm.objects.select_related(
+                "reviewer", "call"
+            ).order_by("created", "id")
+        ]
+
+    def export_reviewer_proposal_affinities(self):
+        """Export the computed reviewer–proposal affinity scores."""
+        return [
+            {
+                "uuid": affinity.uuid.hex,
+                "call_uuid": affinity.call.uuid.hex,
+                "reviewer_uuid": affinity.reviewer.uuid.hex,
+                "proposal_uuid": affinity.proposal.uuid.hex,
+                "affinity_score": affinity.affinity_score,
+                "keyword_score": affinity.keyword_score,
+                "text_score": affinity.text_score,
+                "created": _iso(affinity.created),
+            }
+            for affinity in ReviewerProposalAffinity.objects.select_related(
+                "call", "reviewer", "proposal"
+            ).order_by("created", "id")
+        ]
+
+    def export_reviewer_bids(self):
+        """Export reviewers' bids on proposals."""
+        return [
+            {
+                "uuid": bid.uuid.hex,
+                "call_uuid": bid.call.uuid.hex,
+                "reviewer_uuid": bid.reviewer.uuid.hex,
+                "proposal_uuid": bid.proposal.uuid.hex,
+                "bid": bid.bid,
+                "comment": bid.comment,
+                "submitted_at": _iso(bid.submitted_at),
+                "modified_at": _iso(bid.modified_at),
+                "created": _iso(bid.created),
+            }
+            for bid in ReviewerBid.objects.select_related(
+                "call", "reviewer", "proposal"
+            ).order_by("created", "id")
+        ]
 
     def export_reviewer_suggestions(self):
         """Export reviewer suggestion data (algorithm-generated matches)."""
@@ -2711,6 +3352,7 @@ class Command(BaseCommand):
                     "rejection_reason": s.rejection_reason,
                     "matched_keywords": s.matched_keywords,
                     "top_matching_proposals": s.top_matching_proposals,
+                    "created": _iso(s.created),
                 }
             )
         return suggestions

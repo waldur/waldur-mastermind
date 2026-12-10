@@ -143,9 +143,18 @@ nothing of it.
 
 Each call has a field configuration (`CallProposalFieldConfig`, exposed as
 `proposal_field_config` on the call) that marks the project summary,
-description, science sub-domain and supporting documentation as required,
+description, science fields and supporting documentation as required,
 optional or hidden. Submission, and resubmission of changes that unlock a
 field, refuse a proposal whose required fields are empty.
+
+- **Science fields.** A proposal names up to 20 research fields
+  (`science_fields`), each a science sub-domain with a share in whole percent,
+  in the applicant's order. A draft may be saved with shares totalling less
+  than 100, never more; submission refuses fields that do not total exactly
+  100, whether the field is required or optional. The field with the largest
+  share, the first listed on a tie, is the primary one (`is_primary`): its
+  sub-domain routes the proposal to a panel. Proposals are filtered by any of
+  their fields with `science_domain_uuid` and `science_sub_domain_uuid`.
 
 - **Minimum number of supporting documents.** While supporting documentation
   is required, `minimum_supporting_documents` (1 by default, never below 1)
@@ -153,12 +162,18 @@ field, refuse a proposal whose required fields are empty.
   with a message naming both numbers, and its `can_submit` reports the same
   message, so the form can show what is missing. The minimum is ignored while
   the field is optional or hidden.
+- **Accepted document formats.** `supporting_documentation_types` restricts
+  supporting documents to some of the formats accepted everywhere (`pdf`,
+  `png`, `jpeg`, `doc`, `docx`, `odt`); empty, the default, accepts them all.
+  An upload in another format is refused, and so is submitting a proposal that
+  holds one, with `can_submit` naming the files to remove.
 - **Tightening is locked once the call has proposals.** A field cannot be made
-  required, and the minimum cannot be raised, while the call has proposals:
+  required, the minimum cannot be raised, and the accepted formats cannot
+  narrow, while the call has proposals:
   drafts that were complete would stop being submittable without anyone
   telling their applicants. Loosening is always allowed. Duplicate the call to
   run a stricter round; duplication and call export and import both carry the
-  field configuration, minimum included.
+  field configuration, minimum and formats included.
 
 ### Review States
 
@@ -240,8 +255,10 @@ reviewers.
   and clears them as chair.
 - Within a call no science domain, and no sub-domain, is mapped to two panels.
 - When a proposal's evaluation starts (on submission or at the cut-off) it
-  goes to the panel mapping its sub-domain, else the panel mapping that
-  sub-domain's domain, else to none. The routing is logged as
+  goes to the panel mapping the sub-domain of its primary science field (the
+  largest share, the first listed on a tie), else the panel mapping that
+  sub-domain's domain, else to none. The fields read are those last saved, so
+  an applicant's edits before submission decide the panel. The routing is logged as
   `proposal_panel_changed`.
 - `POST /api/proposal-proposals/{uuid}/set_panel/` moves a submitted proposal.
   Allowed to those who manage the call and to the completer of the
@@ -325,6 +342,38 @@ completes) lists in `notified_proposal_roles` the proposal roles whose
 holders are told, for example only `PROPOSAL.MANAGER`. Left empty, it reaches
 the proposal's whole team as it stands. The applicant side gets one message
 with every recipient in To; other audiences get a private copy each.
+
+A call may word the mail it sends itself (`CallNotificationOverride`,
+`proposal/notification_overrides.py`): a subject, a text body and an HTML body
+per mail type (`MAIL_TYPES`) and audience (`variant`: the step mail has one for
+the applicant and one for the call team). The step mail may also be worded for
+one step (`workflow_step`), for example a response step that tells the
+applicant how many days they have to rebut. A mail is sent in the first
+enabled wording of:
+
+1. the step's own wording, for the step mail of that step;
+2. the call's wording;
+3. the portal's (a staff override, `NotificationTemplate`);
+4. the template shipped with Waldur.
+
+The deployment's notification switch still decides whether the mail is sent at
+all. A wording is rendered in a sandbox with the very context the recipient's
+mail has (already masked for them) and only the variables documented for its
+mail type, which `notification_mail_types` lists. Saving a wording renders it
+against an example context and refuses any name that is not a variable of its
+mail type, including names inside a branch the example never takes, names a
+`for` or `with` binds used outside its block, and keys a mapping variable or a
+loop's item lacks. A variable another audience of the same mail has (the call
+team's `outcome`, in the applicant's wording) is accepted and renders empty.
+Import does not check names, so a call's wording travels as it is; saving and
+draft previews check only the fields that differ from the stored wording of the
+same scope, so such a wording can still be switched off and previewed.
+
+`notification_preview` renders a mail on the synthetic proposal of a dry run,
+`notification_preview_draft` a draft of the wording, and
+`notification_preview_send` mails either to the requesting user only, with a
+`[Preview] ` subject. Duplication, export and import carry the wording. A step's
+wording names its step by key, and is copied only together with the steps.
 
 `contribution_submitted` fires once per contribution handed in (an offering's
 assessment, a review, a report, again after it was reopened). Its mail never
@@ -1015,7 +1064,8 @@ unfiltered file is worse than an error.
 
 The proposal export carries the proposal's identity, its created and submitted
 dates, its applicant and organisation, its state and current workflow step, the
-science sub-domain and the requested duration, **one column per requested
+primary science sub-domain, every science field with its share, and the
+requested duration, **one column per requested
 offering component** with the amount asked for, and the review counts, average
 score and individual scores. Rejected reviews — declined, expired or dropped
 for a conflict of interest — are left out of the counts, so "assigned" minus

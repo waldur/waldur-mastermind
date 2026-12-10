@@ -1,6 +1,9 @@
 Hello!
 
 {{ sender }} has invited you to join {{ name }} {{ type }} in {{ role }} role.
+{% if project_start_date %}
+The project starts on {{ project_start_date|date:'j F Y' }}. You can accept this invitation before then. Resources become available on the start date.
+{% endif %}
 Please visit the link below to sign up and accept your invitation:
 {{ link }}
 {{ extra_invitation_text }}

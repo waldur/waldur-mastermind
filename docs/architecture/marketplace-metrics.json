@@ -2,7 +2,7 @@
   "about": "Architecture metrics of waldur_mastermind.marketplace, epic #1486. Written by scripts/marketplace_metrics.py --write; CI runs --check.",
   "metrics": {
     "M1": {
-      "title": "Order built outside orders/services.py",
+      "title": "Order built outside orders/services/",
       "target": "0",
       "ratchet": {
         "order_constructions": {
@@ -17,13 +17,13 @@
       "target": "<= 6",
       "ratchet": {
         "http_transactions": {
-          "value": 42,
+          "value": 18,
           "better": "lower"
         }
       },
       "info": {
-        "views": 35,
-        "serializers": 7
+        "views": 17,
+        "serializers": 1
       }
     },
     "M3": {
@@ -60,8 +60,8 @@
         }
       },
       "info": {
-        "custom_signals": 13,
-        "dependents": 8,
+        "custom_signals": 2,
+        "dependents": 9,
         "detail_loaders": 1,
         "hook_slots": 24,
         "protocol_ports": 6,
@@ -75,13 +75,13 @@
       "target": "0 unignored",
       "ratchet": {
         "bypass_imports": {
-          "value": 250,
+          "value": 224,
           "better": "lower"
         }
       },
       "info": {
-        "read_model_imports": 416,
-        "public_imports": 362
+        "read_model_imports": 437,
+        "public_imports": 434
       }
     },
     "M6": {
@@ -89,11 +89,11 @@
       "target": "0",
       "ratchet": {
         "manager_mutations": {
-          "value": 10,
+          "value": 7,
           "better": "lower"
         },
         "instance_writes": {
-          "value": 80,
+          "value": 30,
           "better": "lower"
         }
       },
@@ -149,12 +149,12 @@
       "target": "<= 5",
       "ratchet": {
         "complex_functions": {
-          "value": 1,
+          "value": 0,
           "better": "lower"
         }
       },
       "info": {
-        "complexity_15_or_more": 31
+        "complexity_15_or_more": 30
       }
     },
     "M11": {
@@ -162,7 +162,7 @@
       "target": "all services, events, pricing",
       "ratchet": {
         "pyright_files": {
-          "value": 10,
+          "value": 26,
           "better": "higher"
         }
       },

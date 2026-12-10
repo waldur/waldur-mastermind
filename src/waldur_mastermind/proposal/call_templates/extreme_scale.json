@@ -34,6 +34,9 @@
       "PROPOSAL.ADMIN"
     ]
   },
+  "proposal_field_config": {
+    "field_science_fields": "required"
+  },
   "proposal_roles": [
     {
       "key": "rapporteur",
@@ -157,6 +160,7 @@
       "checklist": null,
       "per_requested_offering": true,
       "delegable_to": "offering_team",
+      "applicant_visible": true,
       "notification_rules": [
         {
           "trigger": "deadline_approaching",
@@ -876,6 +880,7 @@
       "min_contributions": 1,
       "max_contributions": 1,
       "release_to_applicant": true,
+      "applicant_visible": true,
       "notification_rules": [
         {
           "trigger": "deadline_approaching",
@@ -966,6 +971,7 @@
       "is_allocation_decision": true,
       "include_award_response": true,
       "allocation_time": "on_decision",
+      "applicant_visible": true,
       "notification_rules": [
         {
           "trigger": "deadline_approaching",
@@ -1926,7 +1932,7 @@
           }
         },
         {
-          "hidden": {
+          "visible": {
             "role": "applicant",
             "step": "technical_assessment"
           }

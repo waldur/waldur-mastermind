@@ -5008,20 +5008,43 @@ class OpenStackBackend(ServiceBackend):
 
     @log_backend_action()
     def attach_floating_ip_to_port(
-        self, floating_ip: models.FloatingIP, serialized_port
+        self,
+        floating_ip: models.FloatingIP,
+        serialized_port,
+        fixed_ip_address: str | None = None,
+        replace_existing: bool = False,
     ):
+        """Associate the floating IP with the port, at `fixed_ip_address` when
+        given. Neutron allows one floating IP per fixed IP, so with
+        `replace_existing` the floating IPs already on that fixed IP are
+        detached first; they stay allocated in the tenant. If the association
+        then fails, they are re-associated and the error is raised."""
         port: models.Port = core_utils.deserialize_instance(serialized_port)
         session = get_tenant_session(floating_ip.tenant)
         neutron = get_neutron_client(session)
         payload = {
             "port_id": port.backend_id,
         }
+        if fixed_ip_address:
+            payload["fixed_ip_address"] = fixed_ip_address
+
+        replaced = []
+        if replace_existing:
+            replaced = self._detach_floating_ips_from_fixed_ip(
+                neutron, floating_ip, port, fixed_ip_address
+            )
+
         try:
             response_floating_ip = neutron.update_floatingip(
                 floating_ip.backend_id, {"floatingip": payload}
             )["floatingip"]
-        except neutron_exceptions.NeutronClientException as e:
-            raise OpenStackBackendError(e)
+        except Exception as e:
+            # Not only Neutron's own errors: a connection failure or timeout
+            # must not leave the replaced floating IPs detached either.
+            self._reattach_replaced_floating_ips(neutron, port, replaced)
+            if isinstance(e, neutron_exceptions.NeutronClientException):
+                raise OpenStackBackendError(e)
+            raise
         else:
             floating_ip.runtime_state = response_floating_ip["status"]
             # `fixed_ip_address` is the port's internal address, which the port
@@ -5030,17 +5053,133 @@ class OpenStackBackend(ServiceBackend):
             floating_ip.address = response_floating_ip["floating_ip_address"]
             floating_ip.port = port
             floating_ip.save(update_fields=["address", "runtime_state", "port"])
+            self._log_floating_ip_attached(floating_ip, port)
 
-            event_logger.emit(
-                f"Floating IP [{event_logger.literal(floating_ip)}] has been attached to port "
-                f"[{event_logger.literal(port)}].",
-                event_type=EventType.OPENSTACK_FLOATING_IP_ATTACHED,
-                event_context={
-                    "floating_ip": floating_ip,
-                    "port": port,
-                },
-                scopes=[floating_ip, floating_ip.tenant, port],
+    def _detach_floating_ips_from_fixed_ip(
+        self,
+        neutron,
+        floating_ip: models.FloatingIP,
+        port: models.Port,
+        fixed_ip_address,
+    ):
+        """Detach every other floating IP Neutron maps to the port's fixed IP.
+
+        Without an explicit fixed IP the port's only IPv4 fixed IP is the one
+        Neutron would pick. Returns (backend floating IP as listed, local
+        record or None) pairs, in the order they were detached."""
+        if not fixed_ip_address:
+            ipv4_addresses = [
+                fixed_ip["ip_address"]
+                for fixed_ip in port.fixed_ips or []
+                if fixed_ip.get("ip_address")
+                and ipaddress.ip_address(fixed_ip["ip_address"]).version == 4
+            ]
+            if len(ipv4_addresses) == 1:
+                fixed_ip_address = ipv4_addresses[0]
+        filters = {"port_id": port.backend_id}
+        if fixed_ip_address:
+            filters["fixed_ip_address"] = fixed_ip_address
+
+        try:
+            backend_floating_ips = neutron.list_floatingips(**filters)["floatingips"]
+        except neutron_exceptions.NeutronClientException as e:
+            raise OpenStackBackendError(e)
+
+        backend_floating_ips = [
+            backend_floating_ip
+            for backend_floating_ip in backend_floating_ips
+            if backend_floating_ip["id"] != floating_ip.backend_id
+        ]
+        local_floating_ips = {
+            local.backend_id: local
+            for local in models.FloatingIP.objects.filter(
+                tenant=floating_ip.tenant,
+                backend_id__in=[ip["id"] for ip in backend_floating_ips],
             )
+        }
+        # The request was checked when it was made; this runs later. Refuse
+        # before detaching anything if a floating IP to replace has since
+        # started another operation, or is recorded elsewhere than this port
+        # (the caller's rights were checked for the floating IPs on it).
+        for backend_floating_ip in backend_floating_ips:
+            local = local_floating_ips.get(backend_floating_ip["id"])
+            if local and (local.state != CoreStates.OK or local.port_id != port.pk):
+                raise OpenStackBackendError(
+                    f"Floating IP {local.address} cannot be replaced: it is in "
+                    f"state {local.get_state_display()} or not recorded on port "
+                    f"{port.backend_id}. Pull the tenant's floating IPs and retry."
+                )
+
+        replaced = []
+        for backend_floating_ip in backend_floating_ips:
+            try:
+                response_floating_ip = neutron.update_floatingip(
+                    backend_floating_ip["id"], {"floatingip": {"port_id": None}}
+                )["floatingip"]
+            except Exception as e:
+                self._reattach_replaced_floating_ips(neutron, port, replaced)
+                if isinstance(e, neutron_exceptions.NeutronClientException):
+                    raise OpenStackBackendError(e)
+                raise
+
+            local_floating_ip = local_floating_ips.get(backend_floating_ip["id"])
+            if local_floating_ip:
+                local_floating_ip.runtime_state = response_floating_ip["status"]
+                local_floating_ip.port = None
+                local_floating_ip.save(update_fields=["runtime_state", "port"])
+                self._log_floating_ip_detached(local_floating_ip, port)
+            replaced.append((backend_floating_ip, local_floating_ip))
+        return replaced
+
+    def _reattach_replaced_floating_ips(self, neutron, port: models.Port, replaced):
+        """Best effort: put detached floating IPs back where they were."""
+        for backend_floating_ip, local_floating_ip in replaced:
+            payload = {"port_id": port.backend_id}
+            if backend_floating_ip.get("fixed_ip_address"):
+                payload["fixed_ip_address"] = backend_floating_ip["fixed_ip_address"]
+            try:
+                response_floating_ip = neutron.update_floatingip(
+                    backend_floating_ip["id"], {"floatingip": payload}
+                )["floatingip"]
+            except Exception as e:
+                logger.error(
+                    "Unable to re-attach floating IP %s to port %s after a failed "
+                    "replacement: %s",
+                    backend_floating_ip.get("floating_ip_address")
+                    or backend_floating_ip["id"],
+                    port.backend_id,
+                    e,
+                )
+                continue
+            if local_floating_ip:
+                local_floating_ip.runtime_state = response_floating_ip["status"]
+                local_floating_ip.port = port
+                local_floating_ip.save(update_fields=["runtime_state", "port"])
+                self._log_floating_ip_attached(local_floating_ip, port)
+
+    def _log_floating_ip_attached(self, floating_ip: models.FloatingIP, port):
+        event_logger.emit(
+            f"Floating IP [{event_logger.literal(floating_ip)}] has been attached to port "
+            f"[{event_logger.literal(port)}].",
+            event_type=EventType.OPENSTACK_FLOATING_IP_ATTACHED,
+            event_context={
+                "floating_ip": floating_ip,
+                "port": port,
+            },
+            scopes=[floating_ip, floating_ip.tenant, port],
+        )
+
+    def _log_floating_ip_detached(self, floating_ip: models.FloatingIP, port):
+        event_logger.emit(
+            f"Floating IP {event_logger.literal(floating_ip)} has been detached from port "
+            f"{event_logger.literal(port)}.",
+            event_type=EventType.OPENSTACK_FLOATING_IP_DETACHED,
+            event_context={
+                "floating_ip": floating_ip,
+                "port": port,
+            },
+            scopes=[floating_ip, floating_ip.tenant, port],
+        )
 
     @log_backend_action()
     def detach_floating_ip_from_port(self, floating_ip: models.FloatingIP):
@@ -5064,17 +5203,7 @@ class OpenStackBackend(ServiceBackend):
             floating_ip.address = response_floating_ip["floating_ip_address"]
             floating_ip.port = None
             floating_ip.save(update_fields=["address", "runtime_state", "port"])
-
-            event_logger.emit(
-                f"Floating IP {event_logger.literal(floating_ip)} has been detached from port "
-                f"{event_logger.literal(port)}.",
-                event_type=EventType.OPENSTACK_FLOATING_IP_DETACHED,
-                event_context={
-                    "floating_ip": floating_ip,
-                    "port": port,
-                },
-                scopes=[floating_ip, floating_ip.tenant, port],
-            )
+            self._log_floating_ip_detached(floating_ip, port)
 
     def _log_server_group_imported(self, server_group: models.ServerGroup):
         event_logger.emit(

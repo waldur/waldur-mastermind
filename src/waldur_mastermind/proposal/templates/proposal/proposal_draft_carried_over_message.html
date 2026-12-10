@@ -10,8 +10,8 @@
 
     <p>It has not been cancelled. It has moved on to the call's next round, with its content, team, documents and requested resources unchanged:<br>
         - Round: {{ round_name }}<br>
-        - Opens for submissions: {{ round_start_date }}<br>
-        - Submission deadline: {{ deadline_date }}
+        - Opens for submissions: {{ round_start_date|datetime_tz }}<br>
+        - Submission deadline: {{ deadline_date|datetime_tz }}
     </p>
 
     <p>Your proposal is still in <strong>DRAFT</strong> state. Submit it before the new deadline to have it considered: <a href="{{ proposal_url }}">{{ proposal_url }}</a></p>

@@ -3,13 +3,13 @@ from unittest import mock
 
 from rest_framework import serializers, test
 
-from waldur_mastermind.marketplace import orderability
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     BillingModes,
     BillingTypes,
     OfferingStates,
 )
+from waldur_mastermind.marketplace.orders import queries as order_queries
 from waldur_mastermind.marketplace.resources import limits as resource_limits
 from waldur_mastermind.marketplace.tests import factories
 
@@ -30,7 +30,7 @@ class OrderProblemTest(test.APITestCase):
         )
 
     def problem(self, limits=None):
-        return orderability.order_problem(self.offering, self.plan, limits)
+        return order_queries.order_problem(self.offering, self.plan, limits)
 
     def test_orderable(self):
         self.assertEqual(self.problem({"cores": 8}), "")
@@ -60,7 +60,7 @@ class OrderProblemTest(test.APITestCase):
 
     def test_error_text_flattens_nested_messages(self):
         self.assertEqual(
-            orderability.error_text({"limits": ["too big", {"cores": "no"}]}),
+            order_queries.error_text({"limits": ["too big", {"cores": "no"}]}),
             "too big no",
         )
 
@@ -82,7 +82,7 @@ class OrderProblemEdgeCasesTest(test.APITestCase):
         )
 
     def test_limits_on_a_component_the_plan_bills_as_usage_are_refused(self):
-        problem = orderability.order_problem(
+        problem = order_queries.order_problem(
             self.offering, self.usage_plan, {"cores": 4}
         )
         self.assertIn("Invalid types: cores", problem)
@@ -92,29 +92,29 @@ class OrderProblemEdgeCasesTest(test.APITestCase):
                 {"cores": 4}, self.offering, is_creation=True, plan=self.usage_plan
             )
         self.assertEqual(
-            orderability.order_problem(self.offering, self.usage_plan, {}), ""
+            order_queries.order_problem(self.offering, self.usage_plan, {}), ""
         )
         # Without the plan the component takes limits as stored.
         self.assertEqual(
-            orderability.order_problem(self.offering, None, {"cores": 4}), ""
+            order_queries.order_problem(self.offering, None, {"cores": 4}), ""
         )
 
     def test_archived_provider(self):
         self.offering.customer.archived = True
-        self.assertIn("is archived", orderability.order_problem(self.offering))
+        self.assertIn("is archived", order_queries.order_problem(self.offering))
 
     def test_none_skips_the_limits_and_an_empty_dict_checks_them(self):
         with mock.patch.object(
-            orderability,
+            order_queries,
             "validate_orderable_limits",
-            wraps=orderability.validate_orderable_limits,
+            wraps=order_queries.validate_orderable_limits,
         ) as validate:
             self.assertEqual(
-                orderability.order_problem(self.offering, self.usage_plan, None), ""
+                order_queries.order_problem(self.offering, self.usage_plan, None), ""
             )
             validate.assert_not_called()
             self.assertEqual(
-                orderability.order_problem(self.offering, self.usage_plan, {}), ""
+                order_queries.order_problem(self.offering, self.usage_plan, {}), ""
             )
             validate.assert_called_once_with({}, self.offering, self.usage_plan)
 
@@ -149,35 +149,35 @@ class ChangeProblemTest(test.APITestCase):
 
     def test_resize(self):
         self.assertEqual(
-            orderability.change_problem(self.resource, limits={"cores": 8}), ""
+            order_queries.change_problem(self.resource, limits={"cores": 8}), ""
         )
 
     def test_resize_on_an_archived_plan(self):
         self.plan.archived = True
         self.assertEqual(
-            orderability.change_problem(self.resource, limits={"cores": 8}), ""
+            order_queries.change_problem(self.resource, limits={"cores": 8}), ""
         )
 
     def test_resize_with_a_blocked_or_archived_provider(self):
         self.offering.customer.blocked = True
         self.assertEqual(
-            orderability.change_problem(self.resource, limits={"cores": 8}), ""
+            order_queries.change_problem(self.resource, limits={"cores": 8}), ""
         )
         self.offering.customer.archived = True
         self.assertEqual(
-            orderability.change_problem(self.resource, limits={"cores": 8}), ""
+            order_queries.change_problem(self.resource, limits={"cores": 8}), ""
         )
 
     def test_resize_on_an_offering_that_takes_no_orders(self):
         self.offering.state = OfferingStates.ARCHIVED
         self.assertEqual(
-            orderability.change_problem(self.resource, limits={"cores": 8}),
+            order_queries.change_problem(self.resource, limits={"cores": 8}),
             "The offering Cloud is archived and takes no orders.",
         )
 
     def test_resize_outside_the_bounds(self):
         self.assertEqual(
-            orderability.change_problem(self.resource, limits={"cores": 100}),
+            order_queries.change_problem(self.resource, limits={"cores": 100}),
             "Cloud does not accept the limits: "
             "The limit 100 value cannot be more than 64.00.",
         )
@@ -185,20 +185,27 @@ class ChangeProblemTest(test.APITestCase):
     def test_resize_where_the_offering_type_takes_no_limit_changes(self):
         self.offering.type = "Test.NoLimitUpdates"
         self.assertEqual(
-            orderability.change_problem(self.resource, limits={"cores": 8}),
+            order_queries.change_problem(self.resource, limits={"cores": 8}),
             "The limits of Cloud resources cannot be changed.",
         )
 
     def test_switch(self):
         self.assertEqual(
-            orderability.change_problem(self.resource, self.other_plan), ""
+            order_queries.change_problem(self.resource, self.other_plan), ""
         )
 
     def test_switch_to_an_archived_plan(self):
         self.other_plan.archived = True
         self.assertEqual(
-            orderability.change_problem(self.resource, self.other_plan),
+            order_queries.change_problem(self.resource, self.other_plan),
             "The plan Large of Cloud is archived.",
+        )
+
+    def test_switch_to_a_plan_of_another_offering(self):
+        foreign = factories.PlanFactory(name="Elsewhere")
+        self.assertEqual(
+            order_queries.change_problem(self.resource, foreign),
+            "The plan Elsewhere does not belong to Cloud.",
         )
 
     def test_switch_with_limits_holds_them_to_the_new_plan(self):
@@ -212,10 +219,10 @@ class ChangeProblemTest(test.APITestCase):
             plan=usage, component=self.cores, price=Decimal(1)
         )
         self.assertEqual(
-            orderability.change_problem(self.resource, usage, {"cores": 8}),
+            order_queries.change_problem(self.resource, usage, {"cores": 8}),
             "Cloud does not accept the limits: Invalid types: cores",
         )
 
     def test_none_skips_the_limits(self):
         self.offering.type = "Test.NoLimitUpdates"
-        self.assertEqual(orderability.change_problem(self.resource), "")
+        self.assertEqual(order_queries.change_problem(self.resource), "")

@@ -7,12 +7,11 @@ from rest_framework import serializers, status
 from rest_framework.reverse import reverse
 
 from waldur_mastermind.common import utils as common_utils
-from waldur_mastermind.marketplace import signals
 from waldur_mastermind.marketplace.catalog.limits import derived_limit_inputs
 from waldur_mastermind.marketplace.catalog.utils import validate_endpoint_domain
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import services as orders_services
-from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.orders.previews import Preview
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources.limits import validate_limits
 
@@ -47,8 +46,10 @@ def copy_attributes(fields, order):
 
 
 class BaseOrderProcessor:
-    def __init__(self, order: orders_models.Order):
+    def __init__(self, order: orders_models.Order, preview: Preview | None = None):
         self.order = order
+        # Set when the order is only previewed (see orders.previews).
+        self.preview = preview
 
     def process_order(self, user):
         """
@@ -66,17 +67,14 @@ class BaseOrderProcessor:
 
     def skip_in_preview(self, check: str) -> bool:
         """Whether to leave out ``check`` because the order is only being
-        previewed, naming it among the order's skipped checks if so.
+        previewed, naming it among the preview's skipped checks if so.
 
         For checks that call the backend: a preview is free to repeat, so it
         must not cost the provider's cloud a live call each time. The order
-        placed for real runs them. An order is previewed when its
-        ``preview_skipped_checks`` is set to a list.
+        placed for real runs them. The processor is given the ``Preview``
+        when the order is only previewed.
         """
-        if not orders_utils.order_is_previewed(self.order):
-            return False
-        self.order.preview_skipped_checks.append(check)
-        return True
+        return self.preview is not None and self.preview.skip(check)
 
 
 class AbstractCreateResourceProcessor(BaseOrderProcessor):
@@ -205,6 +203,19 @@ class CreateResourceProcessor(AbstractCreateResourceProcessor):
 
 
 class AbstractUpdateResourceProcessor(BaseOrderProcessor):
+    def fail_limit_update(self, error_message) -> None:
+        """Fail the limit update or renewal order with ``error_message``.
+
+        Plugin processors call it from ``update_limits_process`` when the
+        backend cannot take the new limits.
+        """
+        orders_services.fail_order(
+            order_or_resource=self.order,
+            error_message=str(error_message),
+            limit_update=True,
+            skip_if_finished=True,
+        )
+
     def is_update_limit_order(self):
         """Checks if the order is for updating resource limits."""
         return "old_limits" in self.order.attributes
@@ -216,6 +227,10 @@ class AbstractUpdateResourceProcessor(BaseOrderProcessor):
     def is_update_options_order(self):
         """Checks if the order is for updating resource options."""
         return "new_options" in self.order.attributes
+
+    def is_release_change_order(self):
+        """Checks if the order moves the resource to another release."""
+        return self.order.is_release_change
 
     def validate_order(self, request):
         if self.is_update_limit_order() or self.is_renewal_order():
@@ -240,6 +255,11 @@ class AbstractUpdateResourceProcessor(BaseOrderProcessor):
             )
             return
 
+        if self.is_release_change_order():
+            # Checked against the offering's release rules when placed; there
+            # is no backend request to validate.
+            return
+
         # Fallback for plan switch and other generic updates
         self.validate_request(request)
 
@@ -257,13 +277,20 @@ class AbstractUpdateResourceProcessor(BaseOrderProcessor):
         Handles:
         1. Prepaid resource renewals (end_date + optional limit changes).
         2. Standard resource limit updates.
-        3. Plan switches.
+        3. Release changes, left executing unless the processor carries them out.
+        4. Option changes.
+        5. Plan switches.
         """
         # Renewal is a specific type of limit update, so check for it first.
         if self.is_renewal_order():
             self._process_renewal_or_limit_update(user, is_renewal=True)
         elif self.is_update_limit_order():
             self._process_renewal_or_limit_update(user, is_renewal=False)
+        elif self.is_release_change_order():
+            # A release change is an option change too, so it is told apart
+            # first: completing it the way other option changes complete
+            # would record a release that nothing has moved the resource to.
+            self._process_release_change(user)
         elif self.is_update_options_order():
             self._process_options_update(user)
         else:
@@ -292,10 +319,8 @@ class AbstractUpdateResourceProcessor(BaseOrderProcessor):
                     step = component.renewal_duration_step or 1
 
                     if min_dur is not None and extension_months < min_dur:
-                        signals.resource_limit_update_failed.send(
-                            sender=resource.__class__,
-                            order=self.order,
-                            error_message=_(
+                        self.fail_limit_update(
+                            _(
                                 "Renewal of {d} months is less than the minimum "
                                 "of {min} months for component '{name}'."
                             ).format(
@@ -307,10 +332,8 @@ class AbstractUpdateResourceProcessor(BaseOrderProcessor):
                         return
 
                     if max_dur is not None and extension_months > max_dur:
-                        signals.resource_limit_update_failed.send(
-                            sender=resource.__class__,
-                            order=self.order,
-                            error_message=_(
+                        self.fail_limit_update(
+                            _(
                                 "Renewal of {d} months exceeds the maximum "
                                 "of {max} months for component '{name}'."
                             ).format(
@@ -324,10 +347,8 @@ class AbstractUpdateResourceProcessor(BaseOrderProcessor):
                     if step > 1:
                         base = min_dur or 0
                         if (extension_months - base) % step != 0:
-                            signals.resource_limit_update_failed.send(
-                                sender=resource.__class__,
-                                order=self.order,
-                                error_message=_(
+                            self.fail_limit_update(
+                                _(
                                     "Renewal of {d} months is not a valid step for "
                                     "component '{name}' (step={step}, base={base})."
                                 ).format(
@@ -345,22 +366,13 @@ class AbstractUpdateResourceProcessor(BaseOrderProcessor):
             # aware of the renewal context for specific plugins.
             done = self.update_limits_process(user)
         except Exception as e:
-            # Use the correct signal for limit update failures
-            signals.resource_limit_update_failed.send(
-                sender=self.order.resource.__class__,
-                order=self.order,
-                error_message=str(e) or str(type(e)),
-            )
+            self.fail_limit_update(str(e) or str(type(e)))
             return
 
         if done:
             # Synchronous renewals and limit updates settle through the same
-            # coordinator (orders.services.complete_order) via the signal handler.
-            signals.resource_limit_update_succeeded.send(
-                sender=self.order.resource.__class__,
-                order=self.order,
-                actor=user,
-            )
+            # coordinator as asynchronous ones.
+            orders_services.complete_order(order_or_resource=self.order, actor=user)
 
     def _process_plan_switch(self, user):
         """
@@ -404,6 +416,33 @@ class AbstractUpdateResourceProcessor(BaseOrderProcessor):
                 f"Error updating options for resource {self.order.resource.name}. "
                 f"Order ID: {self.order.pk}. "
                 f"Exception: {str(e)}."
+            )
+
+    def release_change_process(self, user) -> bool:
+        """Carry out a release change; True when it is done.
+
+        Nothing in Waldur upgrades what a resource runs, so by default the
+        order stays executing until the provider, or its agent, reports it
+        done or erred. A processor whose backend can change the release
+        itself overrides this.
+        """
+        return False
+
+    def _process_release_change(self, user):
+        if not self.release_change_process(user):
+            return
+        try:
+            orders_services.complete_order(order_or_resource=self.order, actor=user)
+        except Exception as e:
+            orders_services.fail_order(
+                order_or_resource=self.order,
+                error_message=str(e),
+                skip_if_finished=True,
+            )
+            logger.error(
+                f"Error changing the release of resource {self.order.resource.name}. "
+                f"Order ID: {self.order.pk}. "
+                f"Exception: {e}."
             )
 
     def send_request(self, user):

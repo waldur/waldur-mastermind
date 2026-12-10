@@ -32,7 +32,7 @@ from waldur_mastermind.invoices import billing_simulation
 from waldur_mastermind.invoices.billing_simulation import Change
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes
-from waldur_mastermind.marketplace.orderability import ORDERABLE_OFFERING_STATES
+from waldur_mastermind.marketplace.orders.queries import ORDERABLE_OFFERING_STATES
 
 from . import enums, estimate, models, template_library
 

@@ -920,6 +920,31 @@ class SettingSourceSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+# Former names of a multiple-choice setting's values. Deployment files are
+# re-applied on every deploy and API clients may lag behind a rename: an old
+# name is stored under the new one instead of failing the whole setting, which
+# override_settings would then drop.
+LEGACY_CHOICE_NAMES = {
+    # waldur/waldur-mastermind#1449: the single science sub-domain became a
+    # list of science fields.
+    "DEFAULT_PROPOSAL_REQUIRED_FIELDS": {"science_sub_domain": "science_fields"},
+    "DEFAULT_PROPOSAL_HIDDEN_FIELDS": {"science_sub_domain": "science_fields"},
+}
+
+
+class RenamingMultipleChoiceField(serializers.MultipleChoiceField):
+    """A multiple choice whose former value names are taken as the new ones."""
+
+    def __init__(self, *args, legacy_names, **kwargs):
+        self.legacy_names = legacy_names
+        super().__init__(*args, **kwargs)
+
+    def to_internal_value(self, data):
+        if isinstance(data, (list, tuple, set)):
+            data = [self.legacy_names.get(value, value) for value in data]
+        return super().to_internal_value(data)
+
+
 class ConstanceSettingsSerializer(serializers.Serializer):
     def get_fields(self):
         fields = OrderedDict()
@@ -1011,6 +1036,9 @@ class ConstanceSettingsSerializer(serializers.Serializer):
                     django_settings, "CONSTANCE_CONFIG_CHOICES", {}
                 ).get(name, [])
                 kwargs["allow_blank"] = True
+                if name in LEGACY_CHOICE_NAMES:
+                    field_class = RenamingMultipleChoiceField
+                    kwargs["legacy_names"] = LEGACY_CHOICE_NAMES[name]
             fields[name] = field_class(**kwargs)
         return fields
 

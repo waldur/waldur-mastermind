@@ -5,8 +5,8 @@ You have been assigned to review a proposal in call "{{ call_name }}".
 Proposal details:
 - Proposal name: {{ proposal_name }}
 {% if proposal_creator_name %}- Submitted by: {{ proposal_creator_name }}
-{% endif %}- Date submitted: {{ submission_date }}
-- Review deadline: {{ review_deadline }}
+{% endif %}- Date submitted: {{ submission_date|datetime_tz }}
+- Review deadline: {{ review_deadline|datetime_tz }}
 
 Please log in to the platform to review the proposal. You can accept or reject this review assignment by visiting:
 

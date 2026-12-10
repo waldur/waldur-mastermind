@@ -9,6 +9,7 @@ from waldur_core.logging.enums import ObservableObjectType
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.orders import events as orders_events
 from waldur_mastermind.marketplace.orders.models import Order
 from waldur_mastermind.marketplace.resources.models import (
     Resource,
@@ -60,11 +61,12 @@ def record_integration_poll(
         )
 
 
-def publish_order_info(sender, order, action, **kwargs):
+def publish_order_info(event: orders_events.OrderInfoSet):
     """Tell the offering's agents that order information was set.
 
-    Connected to ``signals.order_info_set``.
+    Subscribed on commit to ``orders.events.OrderInfoSet``.
     """
+    order, action = event.order, event.action
     messages = site_agent_utils.prepare_messages(
         order.offering,
         {"order_uuid": order.uuid.hex, "action": action},

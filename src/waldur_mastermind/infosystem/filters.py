@@ -109,7 +109,7 @@ def owner_binding_project_ids(reference) -> list:
             for binding in live
         ]
     return list(
-        owner.bindings.filter(unbound_at__isnull=True).values_list(
+        owner.bindings.filter(models.live_bindings()).values_list(
             "resource__project_id", flat=True
         )
     )
@@ -277,13 +277,15 @@ class BindingFilter(django_filters.FilterSet):
     resource_project_uuid = core_filters.RelatedUUIDFilter(
         view_name="project-detail", field_name="resource__project__uuid"
     )
-    is_live = django_filters.BooleanFilter(
-        field_name="unbound_at", lookup_expr="isnull"
-    )
+    is_live = django_filters.BooleanFilter(method="filter_is_live")
 
     class Meta:
         model = models.Binding
         fields = []
+
+    def filter_is_live(self, queryset, name, value):
+        live = models.live_bindings()
+        return queryset.filter(live) if value else queryset.exclude(live)
 
 
 class BindingFilterBackend(BaseFilterBackend):
@@ -312,15 +314,12 @@ def live_binding_project_annotations() -> dict:
     return {
         "live_binding_project_ids": ArrayAgg(
             "bindings__resource__project_id",
-            filter=Q(bindings__isnull=False, bindings__unbound_at__isnull=True),
+            filter=models.live_bindings("bindings__"),
             distinct=True,
         ),
         "referenced_live_binding_project_ids": ArrayAgg(
             "referenced__bindings__resource__project_id",
-            filter=Q(
-                referenced__bindings__isnull=False,
-                referenced__bindings__unbound_at__isnull=True,
-            ),
+            filter=models.live_bindings("referenced__bindings__"),
             distinct=True,
         ),
     }

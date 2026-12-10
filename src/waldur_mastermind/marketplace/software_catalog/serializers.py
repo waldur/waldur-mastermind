@@ -7,7 +7,7 @@ from waldur_mastermind.marketplace.slurm_qos.serializers import (
     PartitionSummarySerializer,
 )
 
-from . import models
+from . import models, software_modules
 
 
 class SoftwareCatalogUUIDSerializer(serializers.Serializer):
@@ -437,6 +437,94 @@ class SoftwareTargetSerializer(serializers.HyperlinkedModelSerializer):
                 "lookup_field": "uuid",
             }
         }
+
+
+class SoftwareModuleResolveSerializer(serializers.Serializer):
+    offering_uuid = LazyModelSlugRelatedField(
+        "marketplace",
+        "Offering",
+        slug_field="uuid",
+        help_text=_("Offering whose linked software catalogs are searched"),
+    )
+    modules = serializers.ListField(
+        # Blank and overlong names are accepted and come back unmatched, so one
+        # bad name reported by a site agent does not fail the lookup of the
+        # others; the request body size limit bounds them.
+        child=serializers.CharField(allow_blank=True),
+        min_length=1,
+        max_length=software_modules.MAX_MODULES,
+        help_text=_(
+            "Module names in Name/Version form, e.g. GROMACS/2024.1-foss-2023b"
+        ),
+    )
+    build = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=500,
+        help_text=_(
+            "Build the modules ran from: a target location or its trailing part, "
+            "such as the EESSI software subdirectory x86_64/amd/zen3"
+        ),
+    )
+
+
+class ResolvedSoftwareNewerVersionSerializer(serializers.Serializer):
+    uuid = serializers.UUIDField()
+    version = serializers.CharField()
+    module_version = serializers.CharField()
+
+
+class ResolvedSoftwareVersionSerializer(serializers.Serializer):
+    uuid = serializers.UUIDField(source="version.uuid")
+    version = serializers.CharField(source="version.version")
+    module_version = serializers.CharField(source="version.module_version")
+    release_date = serializers.DateField(source="version.release_date", allow_null=True)
+    package_uuid = serializers.UUIDField(source="version.package.uuid")
+    package_name = serializers.CharField(source="version.package.name")
+    catalog_uuid = serializers.UUIDField(source="version.package.catalog.uuid")
+    catalog_name = serializers.CharField(source="version.package.catalog.name")
+    catalog_version = serializers.CharField(source="version.package.catalog.version")
+    toolchain = serializers.SerializerMethodField()
+    required_modules = serializers.SerializerMethodField()
+    target = NestedSoftwareTargetSerializer(
+        allow_null=True,
+        help_text=_("Target of this version matching the requested build"),
+    )
+    has_gpu_build = serializers.BooleanField(
+        help_text=_("Whether any version of the package has a GPU build")
+    )
+    newer_versions = ResolvedSoftwareNewerVersionSerializer(
+        many=True,
+        help_text=_("Newer versions of the package in the same catalog, newest first"),
+    )
+
+    @extend_schema_field(SoftwareToolchainSerializer(allow_null=True))
+    def get_toolchain(self, obj):
+        return obj.version.metadata.get("toolchain") or None
+
+    @extend_schema_field(SoftwareModuleSerializer(many=True))
+    def get_required_modules(self, obj):
+        return [
+            {
+                "module_name": module.get("module_name", ""),
+                "module_version": module.get("module_version", ""),
+            }
+            for module in obj.version.metadata.get("required_modules") or []
+            if isinstance(module, dict)
+        ]
+
+
+class ResolvedSoftwareModuleSerializer(serializers.Serializer):
+    module = serializers.CharField(
+        help_text=_("Module name as requested, without surrounding whitespace")
+    )
+    version = serializers.SerializerMethodField()
+
+    @extend_schema_field(ResolvedSoftwareVersionSerializer(allow_null=True))
+    def get_version(self, obj):
+        if obj.version is None:
+            return None
+        return ResolvedSoftwareVersionSerializer(obj, context=self.context).data
 
 
 class OfferingSoftwareCatalogSerializer(serializers.ModelSerializer):

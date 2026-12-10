@@ -35,10 +35,12 @@ from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     OPENSTACK_VOLUME_OFFERING,
     OrderTypes,
+    ResourceStates,
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders.utils import format_limits_list, get_order_url
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.proposal import models as proposal_models
 from waldur_mastermind.support import backend as support_backend
 from waldur_mastermind.support import exceptions as support_exceptions
@@ -805,8 +807,9 @@ def create_issue(order, description, summary, confirmation_comment=None):
         # to be marked before raising, or create_issue_for_pending_order --
         # which has no exception handling of its own -- leaves it in CREATING
         # for good.
-        order.resource.set_state_erred()
-        order.resource.save(update_fields=["state"])
+        resources_services.sync_resource_from_backend(
+            resource=order.resource, state=ResourceStates.ERRED
+        )
         raise rf_exceptions.ValidationError(
             _(
                 "Issue is not created because no user with an email address "
@@ -844,8 +847,9 @@ def create_issue(order, description, summary, confirmation_comment=None):
         issue.refresh_from_db()
     except support_exceptions.SupportUserInactive:
         issue.delete()
-        order.resource.set_state_erred()
-        order.resource.save(update_fields=["state"])
+        resources_services.sync_resource_from_backend(
+            resource=order.resource, state=ResourceStates.ERRED
+        )
         raise rf_exceptions.ValidationError(
             _(
                 "Delete resource process is canceled and issue not created "
@@ -854,8 +858,9 @@ def create_issue(order, description, summary, confirmation_comment=None):
         )
     except ServiceBackendError as e:
         issue.delete()
-        order.resource.set_state_erred()
-        order.resource.save(update_fields=["state"])
+        resources_services.sync_resource_from_backend(
+            resource=order.resource, state=ResourceStates.ERRED
+        )
         raise rf_exceptions.ValidationError(e)
 
     ids = orders_models.Order.objects.filter(resource=order.resource).values_list(

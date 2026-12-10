@@ -161,19 +161,27 @@ class GuideProposalTool(BaseTool):
 
         checklist_questions = []
         if call.compliance_checklist_id:
-            questions = Question.objects.filter(
-                checklist_id=call.compliance_checklist_id
-            ).order_by("order")
-            for q in questions:
-                checklist_questions.append(
-                    {
-                        "question": q.description[:200] if q.description else "",
-                        "type": q.get_question_type_display()
-                        if hasattr(q, "get_question_type_display")
-                        else q.question_type,
-                        "required": q.required,
-                    }
+            # A repeating group's questions are asked once per row, inside it.
+            questions = (
+                Question.objects.filter(
+                    checklist_id=call.compliance_checklist_id, parent__isnull=True
                 )
+                .order_by("order")
+                .prefetch_related("children")
+            )
+            for q in questions:
+                entry = {
+                    "question": q.description[:200] if q.description else "",
+                    "type": q.get_question_type_display()
+                    if hasattr(q, "get_question_type_display")
+                    else q.question_type,
+                    "required": q.required,
+                }
+                if q.is_repeating_group:
+                    entry["row_questions"] = [
+                        child.description[:200] for child in q.get_children()
+                    ]
+                checklist_questions.append(entry)
 
         proposal_stats = {
             "total": Proposal.objects.filter(round__call=call)

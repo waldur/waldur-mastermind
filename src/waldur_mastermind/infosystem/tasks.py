@@ -7,7 +7,8 @@ from .drim import gates, protection, protocol, validation
 
 @shared_task(name="waldur_mastermind.infosystem.reevaluate_bindings")
 def reevaluate_bindings():
-    """Catch whatever the resource save handler missed: bulk updates,
+    """Catch whatever the resource events missed: resources that erred
+    before they were ever in service, deleted resources, bulk updates,
     imports and changes made while side effects were off."""
     if not gating.is_on_for_anyone(enums.FEATURE):
         return

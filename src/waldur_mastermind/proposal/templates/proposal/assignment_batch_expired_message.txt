@@ -1,6 +1,6 @@
 Hello,
 
-The review assignments sent to {{ reviewer_name }} for the call "{{ call_name }}" on {{ sent_at }} expired on {{ expired_at }} before every proposal was accepted or declined ({{ items_count }} proposal{{ items_count|pluralize }} in the batch).
+The review assignments sent to {{ reviewer_name }} for the call "{{ call_name }}" on {{ sent_at|datetime_tz }} expired on {{ expired_at|datetime_tz }} before every proposal was accepted or declined ({{ items_count }} proposal{{ items_count|pluralize }} in the batch).
 
 You can extend the deadline or reassign the proposals here:
 

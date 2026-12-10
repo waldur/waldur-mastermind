@@ -7,7 +7,7 @@
 
 <p>You have been asked to review {{ items_count }} proposal{{ items_count|pluralize }} in the call "<strong>{{ call_name }}</strong>" on {{ site_name }}, and the invitation expires soon.</p>
 
-<p>Please accept or decline each proposal before <strong>{{ expires_at }}</strong>:</p>
+<p>Please accept or decline each proposal before <strong>{{ expires_at|datetime_tz }}</strong>:</p>
 
 <p><a href="{{ link }}">{{ link }}</a></p>
 

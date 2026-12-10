@@ -2,11 +2,36 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 
 from waldur_core.core.enums import ReviewStates
-from waldur_core.structure.models import Project
+from waldur_core.structure.models import Customer, Project
 from waldur_core.users.enums import InvitationState
 from waldur_core.users.models import GroupInvitation, Invitation, PermissionRequest
 
 from . import tasks
+
+
+def release_held_invitations_when_early_acceptance_is_enabled(
+    sender, instance: Customer, created=False, **kwargs
+):
+    """Send invitations a future start date was holding, once the organisation allows it.
+
+    Turning the setting off leaves invitations that were already sent acceptable.
+    Orders keep waiting for the project start date.
+    """
+    if created:
+        return
+    if not instance.tracker.has_changed("allow_project_invitations_before_start"):
+        return
+    if not instance.allow_project_invitations_before_start:
+        return
+
+    project_ct = ContentType.objects.get_for_model(Project)
+    project_ids = Project.objects.filter(customer=instance).values_list("id", flat=True)
+    invitations = Invitation.objects.filter(
+        state=InvitationState.PENDING_PROJECT,
+        content_type=project_ct,
+        object_id__in=project_ids,
+    ).select_related("created_by")
+    tasks.queue_pending_project_invitations(invitations)
 
 
 def cancel_invitations_on_project_deletion(

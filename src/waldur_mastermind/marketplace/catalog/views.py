@@ -1,18 +1,12 @@
-import base64
-import copy
-import datetime
 import logging
 
 import reversion
 from dateutil.relativedelta import relativedelta
 from django import forms
 from django.contrib.contenttypes.models import ContentType
-from django.core.exceptions import ValidationError as DjangoValidationError
-from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models import (
     Count,
-    DecimalField,
     OuterRef,
     Q,
 )
@@ -23,7 +17,6 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django_filters.rest_framework import DjangoFilterBackend
-from django_fsm import TransitionNotAllowed
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
     OpenApiExample,
@@ -51,11 +44,9 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.serializers import Serializer
 
-from waldur_core.configuration import config
 from waldur_core.core import access, yaml_utils
 from waldur_core.core import permissions as core_permissions
 from waldur_core.core import utils as core_utils
-from waldur_core.core import validators as core_validators
 from waldur_core.core import views as core_views
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.facets import FacetsMixin
@@ -64,8 +55,6 @@ from waldur_core.core.permissions import has_staff_access
 from waldur_core.core.utils import (
     month_start,
 )
-from waldur_core.logging import event_logger
-from waldur_core.logging.enums import EventType
 from waldur_core.media import utils as media_utils
 from waldur_core.permissions import models as permission_models
 from waldur_core.permissions.enums import PermissionEnum
@@ -91,53 +80,31 @@ from waldur_core.structure.managers import (
 from waldur_core.structure.registry import SupportedServices
 from waldur_mastermind.common.serializers import K8S_CLUSTER_CONFIG_FIELD_TYPE
 from waldur_mastermind.marketplace import (
-    billing_mode,
     dependents,
     hooks,
     plugins,
 )
 from waldur_mastermind.marketplace.catalog import (
-    agent_configuration as agent_configuration_policy,
-)
-from waldur_mastermind.marketplace.catalog import (
     detail_loaders,
     offering_resources,
-    spending_periods,
 )
+from waldur_mastermind.marketplace.catalog import exporting as catalog_exporting
 from waldur_mastermind.marketplace.catalog import filters as catalog_filters
-from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
+from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
-from waldur_mastermind.marketplace.catalog.handlers import get_plan_scopes
 from waldur_mastermind.marketplace.catalog.options import (
-    derived_limits,
-    display_limits,
     k8s_sites,
-    option_order,
-    resource_references,
 )
 from waldur_mastermind.marketplace.catalog.utils import (
     validate_attributes,
     validate_endpoint_domain,
 )
 from waldur_mastermind.marketplace.enums import (
-    OPENSTACK_TENANT_OFFERING,
-    PLAN_MODE_BY_SWITCH_MODE,
-    BillingModes,
-    BillingTypes,
-    LimitPeriods,
     OfferingStates,
-    normalize_offering_type,
-)
-from waldur_mastermind.marketplace.import_fields import (
-    COMPONENT_IMPORT_FIELDS,
-    ENDPOINT_IMPORT_FIELDS,
-    OFFERING_IMPORT_FIELDS,
-    PLAN_COMPONENT_IMPORT_FIELDS,
-    PLAN_IMPORT_FIELDS,
-    TERMS_OF_SERVICE_IMPORT_FIELDS,
 )
 from waldur_mastermind.marketplace.managers import (
     OFFERING_PERMISSIONS_VISIBILITY,
@@ -629,41 +596,6 @@ class TagViewSet(PublicViewsetMixin, core_views.ActionsViewSet):
     }
 
 
-@access.describes(
-    access.permission(
-        PermissionEnum.UPDATE_OFFERING, ["*", "customer", "customer.serviceprovider"]
-    ),
-    access.custom(
-        "While ALLOW_SERVICE_PROVIDER_OFFERING_MANAGEMENT is off, only staff may "
-        "change an offering that is not a draft."
-    ),
-    needs_object=True,
-)
-def can_update_offering(request, view, obj: catalog_models.Offering | None = None):
-    offering = obj
-
-    if not offering:
-        return
-
-    if has_staff_access(request):
-        return
-
-    # Every action behind this gate changes the offering alone, so a token bound
-    # to it or to its provider may use a role on its organization.
-    has_update_permission = catalog_utils.can_update_offering_in_any_scope(
-        request, offering, binding_on_path=True
-    )
-
-    if config.ALLOW_SERVICE_PROVIDER_OFFERING_MANAGEMENT:
-        if has_update_permission:
-            return
-        raise rf_exceptions.PermissionDenied()
-    else:
-        if has_update_permission and offering.state == OfferingStates.DRAFT:
-            return
-        raise rf_exceptions.PermissionDenied()
-
-
 def validate_offering_update(offering):
     if offering.state == OfferingStates.ARCHIVED:
         raise rf_exceptions.ValidationError(
@@ -688,127 +620,6 @@ def validate_offering_has_plans(offering):
         raise rf_exceptions.ValidationError(
             _("Offering does not have any billing plans.")
         )
-
-
-def _import_error(path, message):
-    return rf_exceptions.ValidationError({path: [message]})
-
-
-# What an import may hold besides the content of its screenshots and files,
-# which an export embeds and an import writes to media storage, not to JSON
-# columns. An export is tens of kilobytes without them.
-OFFERING_IMPORT_MAX_BYTES = 1024 * 1024
-
-
-# The base64 content of each item of these sections.
-IMPORT_ATTACHMENT_FIELDS = {"screenshots": "image_content", "files": "file_content"}
-
-
-def _check_import_size(import_data):
-    measured = dict(import_data)
-    for section, field in IMPORT_ATTACHMENT_FIELDS.items():
-        items = measured.get(section)
-        if isinstance(items, list):
-            measured[section] = [
-                {key: value for key, value in item.items() if key != field}
-                if isinstance(item, dict)
-                else item
-                for item in items
-            ]
-    if yaml_utils.json_size(measured) > OFFERING_IMPORT_MAX_BYTES:
-        raise rf_exceptions.ValidationError(
-            yaml_utils.too_large_message(
-                "offering document, without the content of its screenshots and files,",
-                OFFERING_IMPORT_MAX_BYTES,
-            )
-        )
-
-
-def _import_mapping(value, path):
-    """Return an imported mapping; a missing or null one is empty."""
-    if value is None:
-        return {}
-    if not isinstance(value, dict):
-        raise _import_error(path, "Expected a mapping.")
-    return value
-
-
-def _import_list(data, key, path=None):
-    """Return the list of mappings stored under key.
-
-    A null section is treated as an absent one: it imports nothing, the same
-    way a null value is treated as an absent value everywhere else here.
-    """
-    path = path or key
-    items = data.get(key)
-    if items is None:
-        return []
-    if not isinstance(items, list):
-        raise _import_error(path, "Expected a list.")
-    for index, item in enumerate(items):
-        _import_mapping(item, f"{path}[{index}]")
-    return [item or {} for item in items]
-
-
-def _import_value(field, value, path):
-    """Convert one imported value to the Python type of a model field.
-
-    Raises a 400 naming the field instead of letting the database reject it.
-    """
-    if isinstance(value, dict | list):
-        raise _import_error(path, "Expected a single value.")
-    if isinstance(field, DecimalField) and isinstance(value, float):
-        # The export writes decimals as numbers, so 0.05 arrives as a float.
-        # Parsed as a float it would keep its binary digits (0.05000...0277)
-        # and fail the digit checks; its shortest repr is the value meant.
-        value = repr(value)
-    try:
-        value = field.to_python(value)
-        if value not in field.empty_values:
-            if field.choices and value not in {
-                choice for choice, _label in field.flatchoices
-            }:
-                raise DjangoValidationError(
-                    f"'{value}' is not a valid choice.", code="invalid_choice"
-                )
-            field.run_validators(value)
-    except DjangoValidationError as e:
-        raise rf_exceptions.ValidationError({path: e.messages})
-    return value
-
-
-def _export_decimal(value):
-    """A decimal component field as the export writes numbers: a float, or None."""
-    return float(value) if value is not None else None
-
-
-def _import_fields(model, data, field_names, path):
-    """Return the imported values of field_names that should be written.
-
-    A missing key, or null for a column that cannot hold null, is left out, so
-    the object keeps its current value on update and its model default on
-    create. A nullable column takes null as a value.
-    """
-    values = {}
-    for name in field_names:
-        if name not in data:
-            continue
-        field = model._meta.get_field(name)
-        value = data[name]
-        if value is None:
-            if field.null:
-                values[name] = None
-            continue
-        values[name] = _import_value(field, value, f"{path}.{name}")
-    return values
-
-
-def _import_lookup(model, data, key, path):
-    """Return the required, non-empty value that identifies an imported object."""
-    value = data.get(key)
-    if value is None or value == "":
-        raise _import_error(f"{path}.{key}", "This field is required.")
-    return _import_value(model._meta.get_field(key), value, f"{path}.{key}")
 
 
 @extend_schema_view(
@@ -953,48 +764,12 @@ class BaseProviderOfferingViewSet(
     ]
 
     def destroy(self, request, *args, **kwargs):
-        offering: catalog_models.Offering = self.get_object()
-        dependents.guard(
-            dependents.Changes.OFFERING_DELETED, offering, self.request.user
+        catalog_services.delete_offering(
+            offering=self.get_object(),
+            actor=request.user,
+            as_staff=has_staff_access(request),
         )
-
-        serializer = catalog_serializers.ProviderOfferingSerializer(
-            offering, many=False, context=self.get_serializer_context()
-        )
-        if not has_staff_access(self.request):
-            if serializer.data["resources_count"] != 0:
-                return Response(
-                    {"detail": _("Offering was not deleted since it has resources.")},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-            elif offering.state != OfferingStates.DRAFT:
-                return Response(
-                    {
-                        "detail": _(
-                            "Offering was not deleted since offering is not in draft state."
-                        )
-                    },
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-            else:
-                self.perform_destroy(offering)
-                return Response(
-                    status=status.HTTP_204_NO_CONTENT,
-                )
-        return super().destroy(request, *args, **kwargs)
-
-    def perform_destroy(self, instance):
-        # Emitted here rather than from post_delete: a customer deletion
-        # cascades to its offerings after the customer row is gone, and
-        # cleanup commands delete offerings that nobody removed by hand.
-        customer = instance.customer
-        super().perform_destroy(instance)
-        event_logger.emit(
-            "Offering {offering_name} has been deleted.",
-            event_type=EventType.MARKETPLACE_OFFERING_DELETED,
-            event_context={"offering": instance},
-            scopes=[customer],
-        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @extend_schema(
         summary="Activate an offering",
@@ -1229,34 +1004,19 @@ class BaseProviderOfferingViewSet(
     def archive(self, request, uuid=None):
         return self._update_state("archive")
 
-    # The state changes that stop an offering from taking orders.
-    WITHDRAWING_ACTIONS = ("archive", "pause", "draft", "make_unavailable")
-
     def _update_state(self, action, request=None):
         offering: catalog_models.Offering = self.get_object()
-        if action in self.WITHDRAWING_ACTIONS:
-            dependents.guard(
-                dependents.Changes.OFFERING_WITHDRAWN, offering, self.request.user
-            )
-
-        try:
-            getattr(offering, action)()
-        except TransitionNotAllowed:
-            raise rf_exceptions.ValidationError(_("Offering state is invalid."))
-
-        with reversion.create_revision():
-            if request:
-                serializer = self.get_serializer(
-                    offering, data=request.data, partial=True
-                )
-                serializer.is_valid(raise_exception=True)
-                offering: catalog_models.Offering = serializer.save()
-
-            offering.save(update_fields=["state"])
-            reversion.set_user(self.request.user)
-            reversion.set_comment(
-                f"Offering state has been updated using method {action}"
-            )
+        paused_reason = None
+        if request:
+            serializer = self.get_serializer(offering, data=request.data, partial=True)
+            serializer.is_valid(raise_exception=True)
+            paused_reason = serializer.validated_data.get("paused_reason")
+        offering = catalog_services.change_offering_state(
+            offering=offering,
+            action=action,
+            actor=self.request.user,
+            paused_reason=paused_reason,
+        )
         return Response(
             {
                 "detail": _("Offering state updated."),
@@ -1383,7 +1143,7 @@ class BaseProviderOfferingViewSet(
         )
 
     # The warning before a change, so for whoever may change the offering. Not
-    # can_update_offering: its draft-only rule while
+    # catalog_permissions.can_update_offering: its draft-only rule while
     # ALLOW_SERVICE_PROVIDER_OFFERING_MANAGEMENT is off gates writes, and plan
     # archiving, which this route warns about, is not under that rule.
     dependents_permissions = [
@@ -1410,7 +1170,7 @@ class BaseProviderOfferingViewSet(
     destroy_validators = [structure_utils.check_customer_blocked_or_archived]
     make_unavailable_validators = [structure_utils.check_customer_blocked_or_archived]
 
-    update_permissions = [can_update_offering]
+    update_permissions = [catalog_permissions.can_update_offering]
 
     update_validators = [
         validate_offering_update,
@@ -1418,10 +1178,10 @@ class BaseProviderOfferingViewSet(
     ]
 
     def perform_create(self, serializer):
-        customer = serializer.validated_data["customer"]
-        structure_utils.check_customer_blocked_or_archived(customer)
-
-        super().perform_create(serializer)
+        serializer.instance = catalog_services.create_offering(
+            data=serializer.validated_data,
+            actor=catalog_services.OfferingActor.from_request(self.request),
+        )
 
     @extend_schema(
         summary="Update offering attributes",
@@ -1435,11 +1195,9 @@ class BaseProviderOfferingViewSet(
         if not isinstance(request.data, dict):
             raise rf_exceptions.ValidationError("Dictionary is expected.")
         validate_attributes(request.data, offering.category)
-        offering.attributes = request.data
-        with reversion.create_revision():
-            offering.save(update_fields=["attributes"])
-            reversion.set_user(self.request.user)
-            reversion.set_comment("Offering attributes have been updated via REST API")
+        catalog_services.update_offering_attributes(
+            offering=offering, attributes=request.data, user=request.user
+        )
         return Response(status=status.HTTP_200_OK)
 
     update_attributes_permissions = [
@@ -1450,12 +1208,11 @@ class BaseProviderOfferingViewSet(
     ]
     update_attributes_validators = update_validators
 
-    def _update_action(self, request):
+    def _validated(self, request) -> tuple[catalog_models.Offering, dict]:
         offering: catalog_models.Offering = self.get_object()
         serializer = self.get_serializer(offering, data=request.data)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(status=status.HTTP_200_OK)
+        return offering, serializer.validated_data
 
     @staticmethod
     def _extract_validation_errors(exc):
@@ -1482,7 +1239,11 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_location(self, request, uuid=None):
-        return self._update_action(request)
+        offering, data = self._validated(request)
+        catalog_services.update_offering_location(
+            offering=offering, latitude=data["latitude"], longitude=data["longitude"]
+        )
+        return Response(status=status.HTTP_200_OK)
 
     update_location_permissions = [
         permission_factory(
@@ -1503,7 +1264,11 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_description(self, request, uuid=None):
-        return self._update_action(request)
+        offering, data = self._validated(request)
+        catalog_services.update_offering_category(
+            offering=offering, category=data["category"]
+        )
+        return Response(status=status.HTTP_200_OK)
 
     update_description_permissions = [
         permission_factory(
@@ -1524,9 +1289,15 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_overview(self, request, uuid=None):
-        return self._update_action(request)
+        offering: catalog_models.Offering = self.get_object()
+        serializer = self.get_serializer(offering, data=request.data)
+        serializer.is_valid(raise_exception=True)
+        catalog_services.update_offering_overview(
+            offering=offering, changes=serializer.validated_data
+        )
+        return Response(status=status.HTTP_200_OK)
 
-    update_overview_permissions = [can_update_offering]
+    update_overview_permissions = [catalog_permissions.can_update_offering]
     update_overview_validators = update_validators
     update_overview_serializer_class = (
         catalog_serializers.OfferingOverviewUpdateSerializer
@@ -1547,9 +1318,13 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_type(self, request, uuid=None):
-        return self._update_action(request)
+        offering, data = self._validated(request)
+        catalog_services.change_offering_type(
+            offering=offering, offering_type=data["type"]
+        )
+        return Response(status=status.HTTP_200_OK)
 
-    update_type_permissions = [can_update_offering]
+    update_type_permissions = [catalog_permissions.can_update_offering]
     update_type_validators = update_validators
     update_type_serializer_class = catalog_serializers.OfferingTypeUpdateSerializer
 
@@ -1561,7 +1336,16 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_options(self, request, uuid=None):
-        return self._update_action(request)
+        offering: catalog_models.Offering = self.get_object()
+        serializer = self.get_serializer(offering, data=request.data)
+        serializer.is_valid(raise_exception=True)
+        # A remote offering's options are synced from its source, so the
+        # field is read-only there and nothing is written.
+        if "options" in serializer.validated_data:
+            catalog_services.update_offering_options(
+                offering=offering, options=serializer.validated_data["options"]
+            )
+        return Response(status=status.HTTP_200_OK)
 
     update_options_permissions = [
         permission_factory(
@@ -1658,7 +1442,7 @@ class BaseProviderOfferingViewSet(
             }
         )
 
-    set_offering_group_permissions = [can_update_offering]
+    set_offering_group_permissions = [catalog_permissions.can_update_offering]
     set_offering_group_validators = [validate_offering_update]
     set_offering_group_serializer_class = (
         catalog_serializers.OfferingGroupAssignSerializer
@@ -1672,7 +1456,15 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_resource_options(self, request, uuid=None):
-        return self._update_action(request)
+        offering: catalog_models.Offering = self.get_object()
+        serializer = self.get_serializer(offering, data=request.data)
+        serializer.is_valid(raise_exception=True)
+        catalog_services.update_offering_resource_options(
+            offering=offering,
+            resource_options=serializer.validated_data["resource_options"],
+            actor=request.user,
+        )
+        return Response(status=status.HTTP_200_OK)
 
     update_resource_options_permissions = [
         permission_factory(
@@ -1693,7 +1485,16 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_integration(self, request, uuid=None):
-        return self._update_action(request)
+        offering: catalog_models.Offering = self.get_object()
+        serializer = self.get_serializer(offering, data=request.data)
+        serializer.is_valid(raise_exception=True)
+        catalog_services.update_offering_integration(
+            offering=offering,
+            changes=serializer.validated_data,
+            actor=catalog_services.OfferingActor.from_request(request),
+            joining_offerings=serializer.joining_offerings,
+        )
+        return Response(status=status.HTTP_200_OK)
 
     update_integration_permissions = [
         permission_factory(
@@ -1715,7 +1516,14 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_compliance_checklist(self, request, uuid=None):
-        return self._update_action(request)
+        offering, data = self._validated(request)
+        # The field is optional: a request without it leaves the checklist as
+        # it is, and only an explicit null detaches it.
+        if "compliance_checklist" in data:
+            catalog_services.set_offering_compliance_checklist(
+                offering=offering, checklist=data["compliance_checklist"]
+            )
+        return Response(status=status.HTTP_200_OK)
 
     update_compliance_checklist_permissions = [
         permission_factory(
@@ -1729,20 +1537,21 @@ class BaseProviderOfferingViewSet(
     )
 
     def _update_media(
-        self, request: Request, serializer_class: type[Serializer]
+        self, request: Request, serializer_class: type[Serializer], field: str
     ) -> Response:
         """Helper for updating offering media."""
         offering: catalog_models.Offering = self.get_object()
         serializer = serializer_class(instance=offering, data=request.data)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        catalog_services.set_offering_image(
+            offering=offering, field=field, image=serializer.validated_data[field]
+        )
         return Response(status=status.HTTP_200_OK)
 
     def _delete_media(self, media_field: str) -> Response:
         """Helper for deleting offering media."""
         offering: catalog_models.Offering = self.get_object()
-        getattr(offering, media_field).delete()
-        offering.save()
+        catalog_services.remove_offering_image(offering=offering, field=media_field)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @extend_schema(
@@ -1754,7 +1563,7 @@ class BaseProviderOfferingViewSet(
     @action(detail=True, methods=["post"])
     def update_thumbnail(self, request, uuid=None):
         return self._update_media(
-            request, catalog_serializers.OfferingThumbnailSerializer
+            request, catalog_serializers.OfferingThumbnailSerializer, "thumbnail"
         )
 
     @extend_schema(
@@ -1775,7 +1584,9 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_image(self, request, uuid=None):
-        return self._update_media(request, catalog_serializers.OfferingImageSerializer)
+        return self._update_media(
+            request, catalog_serializers.OfferingImageSerializer, "image"
+        )
 
     @extend_schema(
         summary="Delete offering image",
@@ -1977,7 +1788,10 @@ class BaseProviderOfferingViewSet(
             instance=offering, context={"request": request}, data=request.data
         )
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        catalog_services.set_offering_organization_groups(
+            offering=offering,
+            organization_groups=serializer.validated_data["organization_groups"],
+        )
         return Response(status=status.HTTP_200_OK)
 
     update_organization_groups_permissions = [structure_permissions.is_owner]
@@ -1992,7 +1806,9 @@ class BaseProviderOfferingViewSet(
     @action(detail=True, methods=["post"])
     def delete_organization_groups(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
-        offering.organization_groups.clear()
+        catalog_services.set_offering_organization_groups(
+            offering=offering, organization_groups=[]
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     delete_organization_groups_permissions = update_organization_groups_permissions
@@ -2011,7 +1827,9 @@ class BaseProviderOfferingViewSet(
             instance=offering, context={"request": request}, data=request.data
         )
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        catalog_services.set_offering_tags(
+            offering=offering, tags=serializer.validated_data["tags"]
+        )
         return Response(status=status.HTTP_200_OK)
 
     update_tags_permissions = [structure_permissions.is_owner]
@@ -2026,7 +1844,7 @@ class BaseProviderOfferingViewSet(
     @action(detail=True, methods=["post"])
     def delete_tags(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
-        offering.tags.clear()
+        catalog_services.set_offering_tags(offering=offering, tags=[])
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     delete_tags_permissions = update_tags_permissions
@@ -2195,73 +2013,27 @@ class BaseProviderOfferingViewSet(
         offering: catalog_models.Offering = self.get_object()
 
         component_to_update_uuid = request.data.get("uuid")
-
-        if component_to_update_uuid:
-            offering_component = offering.components.filter(
-                uuid=component_to_update_uuid
-            ).first()
-
-            if offering_component:
-                # Store original component type to detect changes
-                original_type = offering_component.type
-                new_type = request.data.get("type")
-
-                serializer = self.get_serializer(
-                    instance=offering_component, data=request.data, partial=True
-                )
-                serializer.is_valid(raise_exception=True)
-                # Ask what is built on the component, as it would be after
-                # the change.
-                candidate = copy.copy(offering_component)
-                for field, value in serializer.validated_data.items():
-                    setattr(candidate, field, value)
-                dependents.guard(
-                    dependents.Changes.COMPONENT_CHANGED, candidate, request.user
-                )
-
-                # If component type is being changed, migrate connected objects
-                if new_type and new_type != original_type:
-                    logger.info(
-                        f"Component type change detected: {original_type} -> {new_type}"
-                    )
-
-                    try:
-                        with transaction.atomic():
-                            # Save the component with new type first
-                            serializer.save()
-
-                            # Carry the rename into what names the type:
-                            # resource limits, spending limits, invoice items.
-                            dependents.component_renamed(
-                                offering, original_type, new_type
-                            )
-
-                            logger.info(
-                                f"Successfully migrated component {original_type} -> {new_type}"
-                            )
-                    except Exception as e:
-                        logger.error(f"Error during component migration: {e}")
-                        return Response(
-                            {
-                                "details": _(
-                                    "An error occurred during component migration."
-                                )
-                            },
-                            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                        )
-
-                else:
-                    # Normal update without type change
-                    serializer.save()
-
-                return Response(status=status.HTTP_200_OK)
-            else:
-                return Response(status=status.HTTP_404_NOT_FOUND)
-        else:
+        if not component_to_update_uuid:
             return Response(
                 {"details": _("UUID for offering component was not provided.")},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        offering_component = offering.components.filter(
+            uuid=component_to_update_uuid
+        ).first()
+        if not offering_component:
+            return Response(status=status.HTTP_404_NOT_FOUND)
+
+        serializer = self.get_serializer(
+            instance=offering_component, data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        changes = dict(serializer.validated_data)
+        changes.pop("uuid", None)
+        catalog_services.update_offering_component(
+            component=offering_component, changes=changes, user=request.user
+        )
+        return Response(status=status.HTTP_200_OK)
 
     update_offering_component_serializer_class = (
         catalog_serializers.UpdateOfferingComponent
@@ -2302,63 +2074,11 @@ class BaseProviderOfferingViewSet(
         offering_component = offering.components.filter(
             uuid=component_to_remove_uuid
         ).first()
-
         if not offering_component:
             return Response(status=status.HTTP_404_NOT_FOUND)
-        dependents.guard(
-            dependents.Changes.COMPONENT_REMOVED, offering_component, request.user
+        catalog_services.remove_offering_component(
+            component=offering_component, user=request.user
         )
-
-        # The stored flag also covers components a plugin creates rather than
-        # declares, such as the OpenStack per-volume-type quotas.
-        if (
-            offering_component.is_builtin
-            or offering_component.type
-            in plugins.manager.get_component_types(offering.type)
-        ):
-            return Response(
-                {
-                    "details": _(
-                        "The component %s cannot be removed because it is builtin"
-                    )
-                    % offering_component.type
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        option = derived_limits.referenced_components(
-            (offering.options or {}).get("options")
-        ).get(offering_component.type)
-        if option:
-            return Response(
-                {
-                    "details": _(
-                        "The component %(component)s is used by order option "
-                        "%(option)s; change or remove that option first."
-                    )
-                    % {"component": offering_component.type, "option": option}
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        option = display_limits.display_limit_options(offering.resource_options).get(
-            offering_component.type
-        )
-        if option:
-            return Response(
-                {
-                    "details": _(
-                        "The component %(component)s is used by resource option "
-                        "%(option)s; change or remove that option first."
-                    )
-                    % {"component": offering_component.type, "option": option}
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        with transaction.atomic():
-            dependents.components_removed(offering, [offering_component.type])
-            offering_component.delete()
         return Response(status=status.HTTP_200_OK)
 
     remove_offering_component_permissions = [
@@ -2383,119 +2103,14 @@ class BaseProviderOfferingViewSet(
     @action(detail=True, methods=["post"])
     def switch_billing_mode(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
-
-        if not offering.components.exists():
-            return Response(
-                {
-                    "detail": _(
-                        "Billing mode switching requires at least one component."
-                    )
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        refusing = dependents.refusals(
-            dependents.Changes.BILLING_MODE_SWITCHED, offering, request.user
-        )
-        if refusing:
-            return Response(
-                {"detail": dependents.summary(refusing)},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         serializer = catalog_serializers.SwitchBillingModeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-
-        mode = serializer.validated_data["billing_mode"]
-        plans_follow = billing_mode.offering_has_builtin_components(offering)
-
-        # Switch the components that defer to the plan -- for OpenStack that is
-        # cores, ram, storage and the per-volume-type quotas. An offering whose
-        # components all carry their own accounting type, such as a site agent
-        # offering, has none, and there every component is switched.
-        target_components = offering.components.filter(billed_per_plan=True)
-        if not target_components.exists() and not plugins.manager.get_component_types(
-            offering.type
-        ):
-            # A generic offering, such as a site agent one, provides no
-            # components of its own, so the switch acts on all of them. An
-            # offering type that does provide them but has none marked is not
-            # such a case, and sweeping in the provider's own components there
-            # would rewrite accounting the plan was never meant to govern.
-            target_components = offering.components.all()
-
-        if mode == "prepaid":
-            target_components.update(
-                billing_type=BillingTypes.ONE_TIME,
-                is_prepaid=True,
-            )
-            offering.plugin_options["is_resource_termination_date_required"] = True
-            offering.save(update_fields=["plugin_options"])
-            if offering.type == OPENSTACK_TENANT_OFFERING:
-                self._restore_openstack_measured_units(target_components)
-        elif mode == "usage":
-            target_components.update(
-                billing_type=BillingTypes.USAGE,
-                is_prepaid=False,
-            )
-            # For OpenStack, clear the termination date requirement
-            # that was set by prepaid mode. For generic offerings,
-            # the provider may have set it independently — don't touch it.
-            if offering.type == OPENSTACK_TENANT_OFFERING:
-                offering.plugin_options.pop(
-                    "is_resource_termination_date_required", None
-                )
-                offering.save(update_fields=["plugin_options"])
-                self._set_openstack_usage_measured_units(target_components)
-        else:
-            target_components.update(
-                billing_type=BillingTypes.LIMIT,
-                is_prepaid=False,
-                limit_period=LimitPeriods.MONTH,
-            )
-            if offering.type == OPENSTACK_TENANT_OFFERING:
-                offering.plugin_options.pop(
-                    "is_resource_termination_date_required", None
-                )
-                offering.save(update_fields=["plugin_options"])
-                self._restore_openstack_measured_units(target_components)
-
-        # A plan carrying an explicit mode overrides the components, so changing
-        # only the components would leave the switch doing nothing to what is
-        # billed. The mode goes to the plans as well, decided against the
-        # components as they now are: a switch to prepaid leaves them on inherit,
-        # because prepaid lives on the component and inherit is what defers to it.
-        if plans_follow:
-            plan_mode = PLAN_MODE_BY_SWITCH_MODE[mode]
-            if billing_mode.check_plan_billing_mode(offering, plan_mode):
-                plan_mode = BillingModes.INHERIT
-            offering.plans.update(billing_mode=plan_mode)
-
+        catalog_services.switch_offering_billing_mode(
+            offering=offering,
+            mode=serializer.validated_data["billing_mode"],
+            user=request.user,
+        )
         return Response(status=status.HTTP_200_OK)
-
-    # Deterministic measured_unit mappings for OpenStack billing modes.
-    # Usage mode tracks component-hours; limit/prepaid uses raw units.
-    OPENSTACK_USAGE_UNITS = {"cores": "core-hours"}
-    OPENSTACK_LIMIT_UNITS = {"cores": "cores"}
-    # RAM, storage, and volume types all use GB / GB-hours.
-    OPENSTACK_USAGE_DEFAULT_UNIT = "GB-hours"
-    OPENSTACK_LIMIT_DEFAULT_UNIT = "GB"
-
-    @classmethod
-    def _set_openstack_usage_measured_units(cls, target_components):
-        for comp in target_components:
-            comp.measured_unit = cls.OPENSTACK_USAGE_UNITS.get(
-                comp.type, cls.OPENSTACK_USAGE_DEFAULT_UNIT
-            )
-            comp.save(update_fields=["measured_unit"])
-
-    @classmethod
-    def _restore_openstack_measured_units(cls, target_components):
-        for comp in target_components:
-            comp.measured_unit = cls.OPENSTACK_LIMIT_UNITS.get(
-                comp.type, cls.OPENSTACK_LIMIT_DEFAULT_UNIT
-            )
-            comp.save(update_fields=["measured_unit"])
 
     switch_billing_mode_permissions = [
         permission_factory(
@@ -2522,10 +2137,9 @@ class BaseProviderOfferingViewSet(
             self.get_serializer(data=component_data)
         )
         serializer.is_valid(raise_exception=True)
-        catalog_limits.validate_component_precision_is_supported(
-            offering.type, serializer.validated_data.get("limit_decimal_places")
+        catalog_services.create_offering_component(
+            offering=offering, data=serializer.validated_data
         )
-        serializer.save(offering=offering)
         return Response(status=status.HTTP_201_CREATED)
 
     create_offering_component_serializer_class = (
@@ -2595,10 +2209,13 @@ class BaseProviderOfferingViewSet(
     @action(detail=True, methods=["POST"])
     def set_backend_metadata(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
-        offering_data = request.data
-        serializer = self.get_serializer(offering, data=offering_data, partial=True)
+        serializer = self.get_serializer(offering, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        if "backend_metadata" in serializer.validated_data:
+            catalog_services.set_offering_backend_metadata(
+                offering=offering,
+                backend_metadata=serializer.validated_data["backend_metadata"],
+            )
 
         return Response(
             status=status.HTTP_200_OK,
@@ -2637,15 +2254,11 @@ class BaseProviderOfferingViewSet(
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        target_customer = serializer.validated_data["customer"]
-        preserve_permissions = serializer.validated_data["preserve_permissions"]
-        if not preserve_permissions:
-            dependents.guard(
-                dependents.Changes.OFFERING_TEAM_DROPPED, offering, request.user
-            )
-
-        catalog_utils.move_offering(
-            offering, target_customer, request.user, preserve_permissions
+        offering = catalog_services.move_offering(
+            offering=offering,
+            customer=serializer.validated_data["customer"],
+            actor=request.user,
+            preserve_permissions=serializer.validated_data["preserve_permissions"],
         )
         serialized_offering = catalog_serializers.PublicOfferingDetailsSerializer(
             offering, context={"view": self, "request": request}
@@ -2737,7 +2350,13 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_backend_id_rules(self, request, uuid=None):
-        return self._update_action(request)
+        offering, data = self._validated(request)
+        # Optional, as the model gives it a default: without it nothing changes.
+        if "backend_id_rules" in data:
+            catalog_services.update_offering_backend_id_rules(
+                offering=offering, backend_id_rules=data["backend_id_rules"]
+            )
+        return Response(status=status.HTTP_200_OK)
 
     update_backend_id_rules_permissions = [
         permission_factory(
@@ -2768,8 +2387,10 @@ class BaseProviderOfferingViewSet(
         params = serializer.validated_data
 
         # Build export data based on parameters
-        export_data = self._build_offering_export_data(offering, params)
-        exported_components = self._get_exported_components_list(offering, params)
+        export_data = catalog_exporting.export_offering_document(
+            offering, params, request=request
+        )
+        exported_components = catalog_exporting.exported_parts(offering, params)
 
         response_data = {
             "offering_uuid": offering.uuid,
@@ -2783,291 +2404,6 @@ class BaseProviderOfferingViewSet(
             catalog_serializers.OfferingExportResponseSerializer(response_data).data,
             status=status.HTTP_200_OK,
         )
-
-    def _build_offering_export_data(self, offering, params):
-        """Build export data based on configuration parameters."""
-        # Start with core offering data
-        export_data = {
-            "offering": {
-                "name": offering.name,
-                "description": offering.description,
-                "full_description": offering.full_description,
-                "vendor_details": offering.vendor_details,
-                "getting_started": offering.getting_started,
-                "integration_guide": offering.integration_guide,
-                "type": offering.type,
-                "shared": offering.shared,
-                "billable": offering.billable,
-                "state": offering.get_state_display(),
-                "category_name": offering.category.title if offering.category else None,
-                "country": offering.country,
-                "latitude": float(offering.latitude) if offering.latitude else None,
-                "longitude": float(offering.longitude) if offering.longitude else None,
-                "access_url": offering.access_url,
-                "paused_reason": offering.paused_reason,
-            }
-        }
-
-        # Not in an export: imported elsewhere, it would name the same backend
-        # as this offering.
-        if params.get("include_backend_id", False):
-            export_data["offering"]["backend_id"] = offering.backend_id
-
-        # Conditionally add offering fields based on parameters
-        if params.get("include_attributes", True):
-            export_data["offering"]["attributes"] = offering.attributes
-
-        if params.get("include_options", True):
-            export_data["offering"]["options"] = offering.options
-
-        if params.get("include_resource_options", True):
-            export_data["resource_options"] = offering.resource_options
-
-        if params.get("include_plugin_options", True):
-            export_data["plugin_options"] = offering.plugin_options
-            exported = agent_configuration_policy.get().export(self.request, offering)
-            if exported is not None:
-                export_data["agent_configuration"] = exported
-
-        if params.get("include_secret_options", False):
-            export_data["secret_options"] = offering.secret_options
-
-        # Add related entities based on parameters
-        if params.get("include_components", True):
-            export_data["components"] = self._export_offering_components(offering)
-
-        if params.get("include_plans", True):
-            export_data["plans"] = self._export_offering_plans(offering)
-
-        if params.get("include_screenshots", True):
-            export_data["screenshots"] = self._export_offering_screenshots(offering)
-
-        if params.get("include_files", True):
-            export_data["files"] = self._export_offering_files(offering)
-
-        if params.get("include_endpoints", True):
-            export_data["endpoints"] = self._export_offering_endpoints(offering)
-
-        if params.get("include_organization_groups", True):
-            export_data["organization_groups"] = self._export_organization_groups(
-                offering
-            )
-
-        if params.get("include_terms_of_service", True):
-            export_data["terms_of_service"] = self._export_terms_of_service(offering)
-
-        return export_data
-
-    def _export_offering_components(self, offering):
-        """Export offering components."""
-        components = []
-        for component in offering.components.all():
-            components.append(
-                {
-                    "type": component.type,
-                    "name": component.name,
-                    "description": component.description,
-                    "billing_type": component.billing_type,
-                    "measured_unit": component.measured_unit,
-                    "unit_factor": float(component.unit_factor)
-                    if component.unit_factor
-                    else None,
-                    "limit_period": component.limit_period,
-                    "limit_amount": component.limit_amount,
-                    "limit_increase_only": component.limit_increase_only,
-                    "article_code": component.article_code,
-                    "backend_id": component.backend_id,
-                    "min_value": _export_decimal(component.min_value),
-                    "max_value": _export_decimal(component.max_value),
-                    "max_available_limit": _export_decimal(
-                        component.max_available_limit
-                    ),
-                    "default_limit": _export_decimal(component.default_limit),
-                    "spending_limit_periods": component.spending_limit_periods or {},
-                }
-            )
-        return components
-
-    def _export_offering_plans(self, offering):
-        """Export offering plans."""
-        plans = []
-        for plan in offering.plans.all():
-            plan_data = {
-                "name": plan.name,
-                "description": plan.description,
-                "unit_price": float(plan.unit_price) if plan.unit_price else 0,
-                "unit": plan.unit,
-                "archived": plan.archived,
-                "max_amount": plan.max_amount,
-                "article_code": plan.article_code,
-                "backend_id": plan.backend_id,
-                "components": [],
-            }
-
-            # Add plan components
-            for plan_component in plan.components.all():
-                plan_data["components"].append(
-                    {
-                        "component_type": plan_component.component.type
-                        if plan_component.component
-                        else None,
-                        "amount": plan_component.amount,
-                        "price": float(plan_component.price)
-                        if plan_component.price is not None
-                        else 0,
-                        "future_price": float(plan_component.future_price)
-                        if plan_component.future_price is not None
-                        else None,
-                    }
-                )
-
-            plans.append(plan_data)
-        return plans
-
-    def _export_offering_screenshots(self, offering):
-        """Export offering screenshots."""
-        screenshots = []
-        for screenshot in offering.screenshots.all():
-            screenshot_data = {
-                "name": screenshot.name,
-                "description": screenshot.description,
-            }
-
-            # Include base64 encoded image content
-            if screenshot.image:
-                try:
-                    with screenshot.image.open("rb") as image_file:
-                        image_content = image_file.read()
-                        screenshot_data["image_content"] = base64.b64encode(
-                            image_content
-                        ).decode("utf-8")
-                        screenshot_data["image_filename"] = screenshot.image.name.split(
-                            "/"
-                        )[-1]
-                        # Try to determine content type from file extension
-                        if screenshot.image.name.lower().endswith(".png"):
-                            screenshot_data["content_type"] = "image/png"
-                        elif screenshot.image.name.lower().endswith((".jpg", ".jpeg")):
-                            screenshot_data["content_type"] = "image/jpeg"
-                        elif screenshot.image.name.lower().endswith(".gif"):
-                            screenshot_data["content_type"] = "image/gif"
-                        elif screenshot.image.name.lower().endswith(".svg"):
-                            screenshot_data["content_type"] = "image/svg+xml"
-                        elif screenshot.image.name.lower().endswith(".webp"):
-                            screenshot_data["content_type"] = "image/webp"
-                        else:
-                            screenshot_data["content_type"] = "image/png"  # Default
-                except Exception:
-                    # If file access fails, fall back to URL
-                    screenshot_data["image_url"] = screenshot.image.url
-
-            screenshots.append(screenshot_data)
-        return screenshots
-
-    def _export_offering_files(self, offering):
-        """Export offering files."""
-        files = []
-        for file_obj in offering.files.all():
-            file_data = {
-                "name": file_obj.name,
-            }
-
-            # Include base64 encoded file content
-            if file_obj.file:
-                try:
-                    with file_obj.file.open("rb") as file_content:
-                        content = file_content.read()
-                        file_data["file_content"] = base64.b64encode(content).decode(
-                            "utf-8"
-                        )
-                        file_data["filename"] = file_obj.file.name.split("/")[-1]
-                        # Try to determine content type from file extension
-                        filename_lower = file_obj.file.name.lower()
-                        if filename_lower.endswith(".pdf"):
-                            file_data["content_type"] = "application/pdf"
-                        elif filename_lower.endswith((".txt", ".md")):
-                            file_data["content_type"] = "text/plain"
-                        elif filename_lower.endswith(".json"):
-                            file_data["content_type"] = "application/json"
-                        elif filename_lower.endswith((".yml", ".yaml")):
-                            file_data["content_type"] = "application/x-yaml"
-                        else:
-                            file_data["content_type"] = (
-                                "application/octet-stream"  # Default binary
-                            )
-                except Exception:
-                    # If file access fails, fall back to URL
-                    file_data["file_url"] = file_obj.file.url
-
-            files.append(file_data)
-        return files
-
-    def _export_offering_endpoints(self, offering):
-        """Export offering access endpoints."""
-        endpoints = []
-        for endpoint in offering.endpoints.all():
-            endpoints.append(
-                {
-                    "name": endpoint.name,
-                    "url": endpoint.url,
-                }
-            )
-        return endpoints
-
-    def _export_organization_groups(self, offering):
-        """Export organization groups associations."""
-        groups = []
-        for group in offering.organization_groups.all():
-            groups.append(
-                {
-                    "name": group.name,
-                    "parent_name": group.parent.name if group.parent else None,
-                }
-            )
-        return groups
-
-    def _export_terms_of_service(self, offering):
-        """Export terms of service configurations."""
-        terms_configs = []
-        for terms_config in offering.terms_of_service_configs.all():
-            terms_configs.append(
-                {
-                    "terms_of_service": terms_config.terms_of_service,
-                    "terms_of_service_link": terms_config.terms_of_service_link,
-                    "version": terms_config.version,
-                    "is_active": terms_config.is_active,
-                    "requires_reconsent": terms_config.requires_reconsent,
-                    "grace_period_days": terms_config.grace_period_days,
-                }
-            )
-        return terms_configs
-
-    def _get_exported_components_list(self, offering, params):
-        """Get list of exported component names."""
-        exported_components = []
-
-        if params.get("include_components", True):
-            exported_components.extend([c.type for c in offering.components.all()])
-
-        if params.get("include_plans", True):
-            exported_components.append("plans")
-
-        if params.get("include_screenshots", True):
-            exported_components.append("screenshots")
-
-        if params.get("include_files", True):
-            exported_components.append("files")
-
-        if params.get("include_endpoints", True):
-            exported_components.append("endpoints")
-
-        if params.get("include_organization_groups", True):
-            exported_components.append("organization_groups")
-
-        if params.get("include_terms_of_service", True):
-            exported_components.append("terms_of_service")
-
-        return exported_components
 
     export_offering_serializer_class = (
         catalog_serializers.OfferingExportParametersSerializer
@@ -3131,759 +2467,27 @@ class BaseProviderOfferingViewSet(
         # Anchors and aliases are refused: they would expand on save.
         try:
             import_data = yaml_utils.load_document(params["offering_data"])
-            _check_import_size(import_data)
+            catalog_services.check_import_size(import_data)
         except rf_exceptions.ValidationError as e:
             raise rf_exceptions.ValidationError({"offering_data": e.detail})
 
-        # Any validation error below rolls back everything imported so far.
-        with transaction.atomic():
-            offering, created, imported_components, warnings = self._import_document(
-                import_data, params, request.user
-            )
-
+        imported = catalog_services.import_offering_document(
+            import_data=import_data,
+            params=params,
+            actor=catalog_services.OfferingActor.from_request(request),
+        )
         response_data = {
-            "imported_offering_uuid": offering.uuid,
-            "imported_offering_name": offering.name,
-            "imported_components": imported_components,
-            "warnings": warnings,
+            "imported_offering_uuid": imported.offering.uuid,
+            "imported_offering_name": imported.offering.name,
+            "imported_components": imported.sections,
+            "warnings": imported.warnings,
             "import_timestamp": timezone.now(),
         }
 
         return response.Response(
             catalog_serializers.OfferingImportResponseSerializer(response_data).data,
-            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+            status=status.HTTP_201_CREATED if imported.created else status.HTTP_200_OK,
         )
-
-    def _import_document(self, import_data, params, user):
-        """Import a loaded offering document; return the offering, whether it
-        was created, the sections imported and the warnings.
-
-        Callers run it in a transaction: any validation error rolls back
-        everything imported so far.
-        """
-        warnings = []
-        # Create or update offering
-        offering, created, offering_warnings = self._import_offering_data(
-            import_data, params, user
-        )
-        warnings.extend(offering_warnings)
-
-        # Import related components based on parameters
-        imported_components = []
-
-        if params.get("import_components", True) and "components" in import_data:
-            components_data = _import_list(import_data, "components")
-            component_warnings = self._import_offering_components(
-                offering, components_data
-            )
-            warnings.extend(component_warnings)
-            imported_components.extend([str(c["type"]) for c in components_data])
-
-        if params.get("import_plans", True) and "plans" in import_data:
-            plan_warnings = self._import_offering_plans(
-                offering, _import_list(import_data, "plans")
-            )
-            warnings.extend(plan_warnings)
-            imported_components.append("plans")
-
-        if params.get("import_screenshots", True) and "screenshots" in import_data:
-            screenshot_warnings = self._import_offering_screenshots(
-                offering, _import_list(import_data, "screenshots")
-            )
-            warnings.extend(screenshot_warnings)
-            imported_components.append("screenshots")
-
-        if params.get("import_files", True) and "files" in import_data:
-            file_warnings = self._import_offering_files(
-                offering, _import_list(import_data, "files")
-            )
-            warnings.extend(file_warnings)
-            imported_components.append("files")
-
-        if params.get("import_endpoints", True) and "endpoints" in import_data:
-            endpoint_warnings = self._import_offering_endpoints(
-                offering, _import_list(import_data, "endpoints")
-            )
-            warnings.extend(endpoint_warnings)
-            imported_components.append("endpoints")
-
-        if (
-            params.get("import_organization_groups", True)
-            and "organization_groups" in import_data
-        ):
-            group_warnings = self._import_organization_groups(
-                offering, _import_list(import_data, "organization_groups")
-            )
-            warnings.extend(group_warnings)
-            imported_components.append("organization_groups")
-
-        if (
-            params.get("import_terms_of_service", True)
-            and "terms_of_service" in import_data
-        ):
-            terms_warnings = self._import_terms_of_service(
-                offering, _import_list(import_data, "terms_of_service")
-            )
-            warnings.extend(terms_warnings)
-            imported_components.append("terms_of_service")
-
-        return offering, created, imported_components, warnings
-
-    def _import_offering_data(self, import_data, params, user):
-        """Import core offering data."""
-        offering_data = _import_mapping(import_data.get("offering"), "offering")
-        offering_values = _import_fields(
-            catalog_models.Offering, offering_data, OFFERING_IMPORT_FIELDS, "offering"
-        )
-        # An export from an earlier release may carry a legacy type name.
-        if "type" in offering_values:
-            offering_values["type"] = normalize_offering_type(offering_values["type"])
-        # The name identifies the offering, both for the user and for the
-        # lookup of the offering an overwriting import updates.
-        offering_values["name"] = _import_lookup(
-            catalog_models.Offering, offering_data, "name", "offering"
-        )
-        warnings = []
-        created = False
-
-        # Determine target customer
-        customer = params.get("customer")
-        if not customer:
-            try:
-                customer = user.customer_permissions.first().customer
-            except (AttributeError, IndexError):
-                raise rf_exceptions.ValidationError(
-                    "No target customer specified or found"
-                )
-
-        # Determine target category - prioritize explicit parameter over export data
-        category = params.get("category")  # This gets the explicitly provided category
-
-        if not category:
-            # If no explicit category provided, try to use category from export data
-            category_name = offering_data.get("category_name")
-            if category_name:
-                try:
-                    category = catalog_models.Category.objects.get(title=category_name)
-                except catalog_models.Category.DoesNotExist:
-                    warnings.append(
-                        f"Category with name '{category_name}' not found, using first available category"
-                    )
-                    category = catalog_models.Category.objects.first()
-                except catalog_models.Category.MultipleObjectsReturned:
-                    raise rf_exceptions.ValidationError(
-                        f"Multiple categories match title '{category_name}'. Resolve "
-                        "the duplicate category titles, or specify the target category "
-                        "explicitly via the 'category' parameter."
-                    )
-
-        # If we still don't have a category, try to get the first available one
-        if not category:
-            category = catalog_models.Category.objects.first()
-            if category:
-                warnings.append(
-                    "No category specified or found in export data, using first available category"
-                )
-
-        if not category:
-            raise rf_exceptions.ValidationError("No target category specified or found")
-
-        # Check if offering exists
-        offering_name = offering_values["name"]
-        # Locked for the rest of the import, which runs in one transaction and
-        # saves the whole row: what it keeps of the offering must be what is
-        # stored now, or it would undo a change made meanwhile.
-        existing_offering = (
-            catalog_models.Offering.objects.select_for_update(of=("self",))
-            .filter(name=offering_name, customer=customer)
-            .first()
-        )
-
-        if existing_offering:
-            if not params.get("overwrite_existing", False):
-                raise rf_exceptions.ValidationError(
-                    f"Offering '{offering_name}' already exists. Set overwrite_existing=True to update it."
-                )
-            # Overwriting changes the offering, so it takes what update_overview
-            # takes, not only CREATE_OFFERING.
-            can_update_offering(self.request, self, existing_offering)
-            # The backend ID ties the offering to its backend, which may be
-            # using it already: change it with update_overview. Only a new
-            # offering takes it from an import, as one created from an
-            # offering template does.
-            backend_id = offering_values.pop("backend_id", None)
-            if backend_id is not None and backend_id != existing_offering.backend_id:
-                warnings.append(
-                    _(
-                        "The backend ID was not imported: an import does not "
-                        "change the backend ID of an existing offering."
-                    )
-                )
-            offering = existing_offering
-        else:
-            # As the offering create API: only a service provider offers.
-            if not catalog_models.ServiceProvider.objects.filter(
-                customer=customer
-            ).exists():
-                raise rf_exceptions.ValidationError(
-                    {"customer": [_("Customer should be a service provider.")]}
-                )
-            offering = catalog_models.Offering(customer=customer, category=category)
-            created = True
-
-        # Update offering fields
-        for name, value in offering_values.items():
-            setattr(offering, name, value)
-
-        # Always set imported offerings to DRAFT state for security
-        # Users must use proper state transition actions (activate, pause, etc.) after import
-        offering.state = catalog_models.Offering.States.DRAFT
-
-        # Set optional project
-        project = params.get("project")
-        if project:
-            offering.project = project
-
-        # Update JSON fields based on import parameters
-        # Note: plugin_options, secret_options, and resource_options are exported
-        # at the import_data level (sibling to "offering"), not inside offering_data
-        # A null JSON section keeps the current value: the columns are not nullable.
-        # Imported options go through the same serializers as create and
-        # update_integration, so an import cannot store what the API refuses.
-        if params.get("import_plugin_options", True):
-            self._import_plugin_options(offering, import_data, params, user, warnings)
-
-        if (
-            params.get("import_secret_options", False)
-            and import_data.get("secret_options") is not None
-        ):
-            if offering.pk:
-                self._check_integration_import(offering, {}, user)
-            secret_options = self._validated_import_options(
-                catalog_serializers.MergedSecretOptionsSerializer,
-                import_data["secret_options"],
-                "secret_options",
-                warnings,
-            )
-            certificate = secret_options.get("openstack_api_tls_certificate")
-            if certificate:
-                try:
-                    core_validators.validate_x509_certificate(certificate)
-                except DjangoValidationError as e:
-                    raise rf_exceptions.ValidationError(
-                        {
-                            "secret_options": {
-                                "openstack_api_tls_certificate": e.messages
-                            }
-                        }
-                    )
-            offering.secret_options = secret_options
-
-        if offering_data.get("attributes") is not None:
-            offering.attributes = offering_data["attributes"]
-
-        if offering_data.get("options") is not None:
-            offering.options = offering_data["options"]
-
-        if import_data.get("resource_options") is not None:
-            offering.resource_options = import_data["resource_options"]
-
-        # Imported options skip OfferingOptionsSerializer; their order still
-        # has to name every option once, or forms leave some out.
-        for key in ("options", "resource_options"):
-            setattr(
-                offering,
-                key,
-                option_order.normalize_options_order(getattr(offering, key)),
-            )
-
-        # Imported options are stored as given; at least a Kubernetes option's
-        # sites must be the provider's own, as when they are saved directly.
-        for key in ("options", "resource_options"):
-            try:
-                k8s_sites.check_offering_sites(
-                    getattr(offering, key),
-                    offering.customer,
-                    resource_options=key == "resource_options",
-                )
-                resource_references.check_offering_references(
-                    getattr(offering, key), offering.customer
-                )
-            except ValidationError as e:
-                raise ValidationError({key: e.detail})
-
-        # The row is locked since it was read above, so this is what is stored
-        # now; the import's own changes are on the instance.
-        stored = (
-            catalog_models.Offering.objects.filter(pk=offering.pk)
-            .values_list("agent_configuration", flat=True)
-            .first()
-            if offering.pk
-            else None
-        )
-        policy = agent_configuration_policy.get()
-        policy.authorize(
-            self.request,
-            offering if offering.pk else None,
-            offering.customer,
-            stored or {},
-            offering.agent_configuration,
-        )
-        offering.save()
-        if (offering.agent_configuration or {}) != (stored or {}):
-            policy.record_change(offering, user)
-        return offering, created, warnings
-
-    def _import_plugin_options(self, offering, import_data, params, user, warnings):
-        plugin_options = import_data.get("plugin_options")
-        agent_configuration = import_data.get("agent_configuration")
-        # Checked before anything reads them: the legacy settings move below
-        # treats both as mappings.
-        for section, value in (
-            ("plugin_options", plugin_options),
-            ("agent_configuration", agent_configuration),
-        ):
-            if value is not None and not isinstance(value, dict):
-                raise rf_exceptions.ValidationError({section: _("Expected a mapping.")})
-        if offering.pk and (
-            plugin_options is not None or agent_configuration is not None
-        ):
-            self._check_integration_import(offering, plugin_options or {}, user)
-        plugin_options, agent_configuration = (
-            agent_configuration_policy.get().import_prepare(
-                offering, agent_configuration, plugin_options, warnings
-            )
-        )
-
-        if plugin_options is not None:
-            plugin_options = self._validated_import_options(
-                catalog_serializers.MergedPluginOptionsSerializer,
-                plugin_options,
-                "plugin_options",
-                warnings,
-            )
-            existing = offering if offering.pk else None
-            # As in update_integration: a staff user's token without the staff
-            # scope acts without staff (#980).
-            if existing and not has_staff_access(self.request):
-                # An import replaces plugin_options as a whole, so leaving a
-                # staff-only option out would clear it; keep the current value.
-                for key in catalog_serializers.STAFF_ONLY_PLUGIN_OPTIONS:
-                    if key in existing.plugin_options and key not in plugin_options:
-                        plugin_options[key] = existing.plugin_options[key]
-            catalog_serializers.validate_staff_only_plugin_options(
-                self.request, existing, plugin_options, replace=True
-            )
-            catalog_serializers.validate_uses_robot_accounts(existing, plugin_options)
-            catalog_serializers.validate_api_key_options(existing, plugin_options)
-            offering.plugin_options = plugin_options
-
-        if agent_configuration is not None:
-            # The file's components count only when they are imported with it;
-            # otherwise the configuration could name a component never created.
-            imported_components = (
-                import_data.get("components") or []
-                if params.get("import_components", True)
-                else []
-            )
-            component_types = {
-                component.get("type")
-                for component in imported_components
-                if isinstance(component, dict)
-            }
-            if offering.pk:
-                component_types.update(
-                    offering.components.values_list("type", flat=True)
-                )
-            offering.agent_configuration = (
-                agent_configuration_policy.get().import_validate(
-                    offering, agent_configuration, component_types
-                )
-            )
-
-    def _check_integration_import(self, offering, plugin_options, user):
-        """Hold an overwriting import to what update_integration allows.
-
-        Creating an offering only needs CREATE_OFFERING, but replacing the
-        options of an existing one is an integration change.
-        """
-        if not catalog_permissions.can_see_secret_options(self.request, offering):
-            raise rf_exceptions.PermissionDenied(
-                _(
-                    "You do not have permission to change the integration "
-                    "settings of this offering."
-                )
-            )
-        if "account_scope" in plugin_options and plugin_options[
-            "account_scope"
-        ] != offering.plugin_options.get("account_scope", ""):
-            # Switching account scope may have to back existing accounts with
-            # the provider's; update_integration does that, an import does not.
-            raise rf_exceptions.ValidationError(
-                {
-                    "plugin_options": _(
-                        "Change account_scope with update_integration, not by "
-                        "importing over the offering."
-                    )
-                }
-            )
-
-    @staticmethod
-    def _validated_import_options(serializer_class, options, section, warnings):
-        """Validate one imported options section, keeping only the keys it names.
-
-        A key no serializer declares is dropped, as an update through the API
-        would drop it, and reported as a warning.
-        """
-        if not isinstance(options, dict):
-            raise rf_exceptions.ValidationError({section: _("Expected a mapping.")})
-        serializer = serializer_class(data=options)
-        if not serializer.is_valid():
-            raise rf_exceptions.ValidationError({section: serializer.errors})
-        dropped = sorted(set(options) - set(serializer.fields))
-        if dropped:
-            warnings.append(
-                _("Unknown %(section)s were not imported: %(keys)s")
-                % {"section": section.replace("_", " "), "keys": ", ".join(dropped)}
-            )
-        validated = {}
-        for key, value in serializer.validated_data.items():
-            # Unnamed keys would arrive as the serializer's defaults.
-            if key not in options:
-                continue
-            if isinstance(value, datetime.date | datetime.datetime):
-                value = value.isoformat()
-            validated[key] = value
-        return validated
-
-    def _import_offering_components(self, offering, components_data):
-        """Import offering components."""
-        warnings = []
-        shown = display_limits.display_limit_options(offering.resource_options)
-
-        for index, component_data in enumerate(components_data):
-            path = f"components[{index}]"
-            component_type = _import_lookup(
-                catalog_models.OfferingComponent, component_data, "type", path
-            )
-            values = _import_fields(
-                catalog_models.OfferingComponent,
-                component_data,
-                COMPONENT_IMPORT_FIELDS,
-                path,
-            )
-            component, created = catalog_models.OfferingComponent.objects.get_or_create(
-                offering=offering,
-                type=component_type,
-                defaults=values,
-            )
-
-            option = shown.get(component_type)
-            billing_type = values.get("billing_type", component.billing_type)
-            if "spending_limit_periods" in component_data:
-                # Checked as the component API checks it: periods suit only a
-                # usage-billed component, and not one a resource option
-                # already shows the limit of.
-                try:
-                    periods = spending_periods.validate_component_periods(
-                        component_data["spending_limit_periods"], billing_type
-                    )
-                except rf_exceptions.ValidationError as error:
-                    raise rf_exceptions.ValidationError(
-                        {f"{path}.spending_limit_periods": error.detail}
-                    )
-                if periods and option:
-                    raise _import_error(
-                        f"{path}.spending_limit_periods",
-                        _(
-                            "Resource option %s is shown as the limit of this "
-                            "component, so it cannot take spending limits."
-                        )
-                        % option,
-                    )
-                values["spending_limit_periods"] = periods
-                if created:
-                    component.spending_limit_periods = periods
-                    component.save(update_fields=["spending_limit_periods"])
-            if option and billing_type != BillingTypes.USAGE:
-                raise _import_error(
-                    f"{path}.billing_type",
-                    _(
-                        "Component %(component)s is used by resource option "
-                        "%(option)s; change or remove that option first."
-                    )
-                    % {"component": component_type, "option": option},
-                )
-            # The import does not carry is_prepaid, so the only way it makes a
-            # component prepaid without one-time billing is by moving a prepaid
-            # component to another type; see _validate_prepaid_billing_type.
-            if (
-                not created
-                and component.is_prepaid
-                and billing_type != component.billing_type
-                and billing_type != BillingTypes.ONE_TIME
-            ):
-                raise _import_error(
-                    f"{path}.billing_type",
-                    _("Only one-time components can be prepaid."),
-                )
-
-            if not created:
-                # Update existing component
-                for name, value in values.items():
-                    setattr(component, name, value)
-                component.save()
-
-        return warnings
-
-    def _import_offering_plans(self, offering, plans_data):
-        """Import offering plans."""
-        warnings = []
-
-        for index, plan_data in enumerate(plans_data):
-            path = f"plans[{index}]"
-            plan_name = _import_lookup(catalog_models.Plan, plan_data, "name", path)
-            values = _import_fields(
-                catalog_models.Plan, plan_data, PLAN_IMPORT_FIELDS, path
-            )
-            plan, created = catalog_models.Plan.objects.get_or_create(
-                offering=offering,
-                name=plan_name,
-                defaults=values,
-            )
-
-            if not created:
-                # Update existing plan
-                for name, value in values.items():
-                    setattr(plan, name, value)
-                plan.save()
-
-            # Import plan components
-            components_path = f"{path}.components"
-            plan_components_data = _import_list(
-                plan_data, "components", components_path
-            )
-            for component_index, component_data in enumerate(plan_components_data):
-                component_path = f"{components_path}[{component_index}]"
-                component_type = component_data.get("component_type")
-                if component_type is None or component_type == "":
-                    continue
-                component_type = _import_value(
-                    catalog_models.OfferingComponent._meta.get_field("type"),
-                    component_type,
-                    f"{component_path}.component_type",
-                )
-                component_values = _import_fields(
-                    catalog_models.PlanComponent,
-                    component_data,
-                    PLAN_COMPONENT_IMPORT_FIELDS,
-                    component_path,
-                )
-                try:
-                    component = offering.components.get(type=component_type)
-                except catalog_models.OfferingComponent.DoesNotExist:
-                    warnings.append(
-                        f"Component type '{component_type}' not found for plan '{plan.name}'"
-                    )
-                    continue
-
-                plan_component, created = (
-                    catalog_models.PlanComponent.objects.get_or_create(
-                        plan=plan,
-                        component=component,
-                        defaults=component_values,
-                    )
-                )
-
-                if not created:
-                    for name, value in component_values.items():
-                        setattr(plan_component, name, value)
-                    plan_component.save()
-
-        return warnings
-
-    def _import_offering_screenshots(self, offering, screenshots_data):
-        """Import offering screenshots."""
-        warnings = []
-
-        for index, screenshot_data in enumerate(screenshots_data):
-            path = f"screenshots[{index}]"
-            # The name identifies the screenshot within the offering.
-            screenshot_name = _import_lookup(
-                catalog_models.Screenshot, screenshot_data, "name", path
-            )
-            values = _import_fields(
-                catalog_models.Screenshot, screenshot_data, ("description",), path
-            )
-            description = values.get("description", "")
-
-            # Check if we have base64 content to import
-            if screenshot_data.get("image_content"):
-                try:
-                    # Decode base64 content
-                    image_content = base64.b64decode(screenshot_data["image_content"])
-                    filename = (
-                        screenshot_data.get("image_filename")
-                        or f"{screenshot_name}.png"
-                    )
-
-                    # Create screenshot with content
-                    screenshot, created = (
-                        catalog_models.Screenshot.objects.get_or_create(
-                            offering=offering,
-                            name=screenshot_name,
-                            defaults={"description": description},
-                        )
-                    )
-
-                    # Save the image content
-                    screenshot.image.save(
-                        filename, ContentFile(image_content), save=True
-                    )
-
-                    if not created and "description" in values:
-                        screenshot.description = description
-                        screenshot.save()
-
-                except Exception as e:
-                    warnings.append(
-                        f"Failed to import screenshot '{screenshot_name}': {str(e)}"
-                    )
-            else:
-                # No base64 content, just create metadata entry
-                screenshot, created = catalog_models.Screenshot.objects.get_or_create(
-                    offering=offering,
-                    name=screenshot_name,
-                    defaults={"description": description},
-                )
-                if not created and "description" in values:
-                    screenshot.description = description
-                    screenshot.save()
-
-                if "image_url" in screenshot_data:
-                    warnings.append(
-                        f"Screenshot '{screenshot_name}' imported without content (URL reference only)"
-                    )
-
-        return warnings
-
-    def _import_offering_files(self, offering, files_data):
-        """Import offering files."""
-        warnings = []
-
-        for index, file_data in enumerate(files_data):
-            # The name identifies the file within the offering.
-            file_name = _import_lookup(
-                catalog_models.OfferingFile, file_data, "name", f"files[{index}]"
-            )
-
-            # Check if we have base64 content to import
-            if file_data.get("file_content"):
-                try:
-                    # Decode base64 content
-                    content = base64.b64decode(file_data["file_content"])
-                    filename = file_data.get("filename") or file_name
-
-                    # Create or update file with content
-                    offering_file, created = (
-                        catalog_models.OfferingFile.objects.get_or_create(
-                            offering=offering, name=file_name, defaults={}
-                        )
-                    )
-
-                    # Save the file content
-                    offering_file.file.save(filename, ContentFile(content), save=True)
-
-                except Exception as e:
-                    warnings.append(f"Failed to import file '{file_name}': {str(e)}")
-            else:
-                # No base64 content, just create metadata entry
-                offering_file, created = (
-                    catalog_models.OfferingFile.objects.get_or_create(
-                        offering=offering, name=file_name, defaults={}
-                    )
-                )
-
-                if "file_url" in file_data:
-                    warnings.append(
-                        f"File '{file_name}' imported without content (URL reference only)"
-                    )
-
-        return warnings
-
-    def _import_offering_endpoints(self, offering, endpoints_data):
-        """Import offering access endpoints."""
-        warnings = []
-
-        for index, endpoint_data in enumerate(endpoints_data):
-            path = f"endpoints[{index}]"
-            endpoint_name = _import_lookup(
-                catalog_models.OfferingAccessEndpoint, endpoint_data, "name", path
-            )
-            values = _import_fields(
-                catalog_models.OfferingAccessEndpoint,
-                endpoint_data,
-                ENDPOINT_IMPORT_FIELDS,
-                path,
-            )
-            endpoint, created = (
-                catalog_models.OfferingAccessEndpoint.objects.get_or_create(
-                    offering=offering,
-                    name=endpoint_name,
-                    defaults=values,
-                )
-            )
-
-            if not created and "url" in values:
-                endpoint.url = values["url"]
-                endpoint.save()
-
-        return warnings
-
-    def _import_organization_groups(self, offering, groups_data):
-        """Import organization groups associations."""
-        warnings = []
-
-        for index, group_data in enumerate(groups_data):
-            # A group is referenced by name, so an entry without one is unusable.
-            group_name = _import_lookup(
-                structure_models.OrganizationGroup,
-                group_data,
-                "name",
-                f"organization_groups[{index}]",
-            )
-            try:
-                group = structure_models.OrganizationGroup.objects.get(name=group_name)
-                offering.organization_groups.add(group)
-            except structure_models.OrganizationGroup.DoesNotExist:
-                warnings.append(
-                    f"Organization group with name '{group_name}' not found"
-                )
-
-        return warnings
-
-    def _import_terms_of_service(self, offering, terms_data):
-        """Import terms of service configurations."""
-        warnings = []
-
-        for index, terms_config_data in enumerate(terms_data):
-            values = _import_fields(
-                catalog_models.OfferingTermsOfService,
-                terms_config_data,
-                TERMS_OF_SERVICE_IMPORT_FIELDS,
-                f"terms_of_service[{index}]",
-            )
-            # Deactivate existing active terms if we're importing a new active one
-            if values.get("is_active", False):
-                offering.terms_of_service_configs.filter(is_active=True).update(
-                    is_active=False
-                )
-
-            catalog_models.OfferingTermsOfService.objects.create(
-                offering=offering, **values
-            )
-
-        return warnings
 
     import_offering_serializer_class = (
         catalog_serializers.OfferingImportParametersSerializer
@@ -3946,8 +2550,18 @@ class BaseProviderOfferingViewSet(
             )
 
         serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(serializer.data, status=status.HTTP_200_OK)
+        changes = dict(serializer.validated_data)
+        # The config belongs to the offering in the URL, whatever the body says.
+        changes.pop("offering", None)
+        config = catalog_services.save_offering_user_attribute_config(
+            offering=offering, changes=changes
+        )
+        return Response(
+            catalog_serializers.OfferingUserAttributeConfigSerializer(
+                config, context=self.get_serializer_context()
+            ).data,
+            status=status.HTTP_200_OK,
+        )
 
     update_user_attribute_config_permissions = [structure_permissions.is_owner]
     update_user_attribute_config_validators = update_validators
@@ -4392,11 +3006,6 @@ def validate_plan_pricing_is_owned(plan):
         )
 
 
-def validate_plan_archive(plan):
-    if plan.archived:
-        raise rf_exceptions.ValidationError(_("Plan is already archived."))
-
-
 @extend_schema_view(
     list=extend_schema(
         summary="List provider plans",
@@ -4447,23 +3056,24 @@ class BaseProviderPlanViewSet(
         )
     ]
 
+    def perform_create(self, serializer):
+        data = dict(serializer.validated_data)
+        offering = data.pop("offering")
+        serializer.instance = catalog_services.create_plan(offering, data)
+
+    def perform_update(self, serializer):
+        # UpdateReversionMixin's revision, around the command instead of save().
+        with reversion.create_revision():
+            serializer.instance = catalog_services.update_plan(
+                plan=serializer.instance,
+                changes=serializer.validated_data,
+                user=self.request.user,
+            )
+            reversion.set_user(self.request.user)
+            reversion.set_comment("Updated via REST API")
+
     def perform_destroy(self, instance):
-        user = self.request.user
-        dependents.guard(dependents.Changes.PLAN_DELETED, instance, user)
-        logger.info(
-            f"Plan {instance.name} from {instance.offering.name} deleted by user {user}."
-        )
-        event_logger.emit(
-            f"Plan {event_logger.literal(instance.name)} from "
-            f"{event_logger.literal(instance.offering.name)} deleted by user "
-            f"{event_logger.literal(user)}.",
-            event_type=EventType.MARKETPLACE_PLAN_DELETED,
-            event_context={
-                "plan": instance,
-            },
-            scopes=get_plan_scopes(instance),
-        )
-        super().perform_destroy(instance)
+        catalog_services.delete_plan(plan=instance, user=self.request.user)
 
     @extend_schema(
         summary="Update plan component prices",
@@ -4478,7 +3088,9 @@ class BaseProviderPlanViewSet(
             data=request.data, instance=plan
         )
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        catalog_services.update_plan_prices(
+            plan=plan, prices=serializer.validated_data["prices"]
+        )
         return Response(status=status.HTTP_200_OK)
 
     update_prices_permissions = update_permissions
@@ -4497,7 +3109,9 @@ class BaseProviderPlanViewSet(
             data=request.data, instance=plan
         )
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        catalog_services.update_plan_quotas(
+            plan=plan, quotas=serializer.validated_data["quotas"]
+        )
         return Response(status=status.HTTP_200_OK)
 
     update_quotas_permissions = update_permissions
@@ -4526,7 +3140,9 @@ class BaseProviderPlanViewSet(
             data=request.data, instance=plan
         )
         serializer.is_valid(raise_exception=True)
-        updated_components = serializer.save()
+        updated_components = catalog_services.update_plan_discounts(
+            plan=plan, discounts=serializer.validated_data["discounts"]
+        )
 
         # Log the discount update
         logger.info(
@@ -4547,8 +3163,6 @@ class BaseProviderPlanViewSet(
         )
     ]
 
-    archive_validators = [validate_plan_archive]
-
     @extend_schema(
         summary="Archive a plan",
         description="Marks a plan as archived. Archived plans cannot be used for provisioning new resources, but existing resources will continue to be billed according to this plan.",
@@ -4558,12 +3172,7 @@ class BaseProviderPlanViewSet(
     @action(detail=True, methods=["post"])
     def archive(self, request, uuid=None):
         plan: catalog_models.Plan = self.get_object()
-        dependents.guard(dependents.Changes.PLAN_ARCHIVED, plan, request.user)
-        with reversion.create_revision():
-            plan.archived = True
-            plan.save(update_fields=["archived"])
-            reversion.set_user(self.request.user)
-            reversion.set_comment("Plan has been archived.")
+        catalog_services.archive_plan(plan=plan, user=request.user)
         return Response(
             {"detail": _("Plan has been archived.")}, status=status.HTTP_200_OK
         )
@@ -4581,7 +3190,10 @@ class BaseProviderPlanViewSet(
             instance=plan, context={"request": request}, data=request.data
         )
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        catalog_services.set_plan_organization_groups(
+            plan=plan,
+            organization_groups=serializer.validated_data["organization_groups"],
+        )
         return Response(status=status.HTTP_200_OK)
 
     update_organization_groups_permissions = update_permissions
@@ -4595,7 +3207,7 @@ class BaseProviderPlanViewSet(
     @action(detail=True, methods=["post"])
     def delete_organization_groups(self, request, uuid=None):
         plan: catalog_models.Plan = self.get_object()
-        plan.organization_groups.clear()
+        catalog_services.set_plan_organization_groups(plan=plan, organization_groups=[])
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     delete_organization_groups_permissions = update_organization_groups_permissions
@@ -4920,6 +3532,11 @@ class SectionViewSet(rf_viewsets.ModelViewSet):
             return catalog_serializers.SectionCreateSerializer
         return super().get_serializer_class()
 
+    def perform_create(self, serializer):
+        serializer.instance = catalog_services.create_section(
+            fields=serializer.validated_data
+        )
+
 
 @extend_schema_view(
     list=extend_schema(
@@ -4974,6 +3591,20 @@ class AttributeViewSet(rf_viewsets.ModelViewSet):
         if self.action == "create":
             return catalog_serializers.AttributeCreateSerializer
         return super().get_serializer_class()
+
+    def perform_create(self, serializer):
+        fields = dict(serializer.validated_data)
+        options = fields.pop("options", None)
+        serializer.instance = catalog_services.create_attribute(
+            fields=fields, options=options
+        )
+
+    def perform_update(self, serializer):
+        changes = dict(serializer.validated_data)
+        options = changes.pop("options", None)
+        serializer.instance = catalog_services.update_attribute(
+            attribute=serializer.instance, changes=changes, options=options
+        )
 
 
 @extend_schema_view(
@@ -5206,6 +3837,106 @@ class ProviderOfferingToSManagementViewset(core_views.ActionsViewSet):
 
 @extend_schema_view(
     list=extend_schema(
+        summary="List offering releases",
+        description="Returns the releases of offerings, newest first by SemVer "
+        "precedence. Filter by offering to list one offering's releases.",
+    ),
+    retrieve=extend_schema(summary="Retrieve an offering release"),
+    create=extend_schema(
+        summary="Create an offering release",
+        description="Adds a release to an offering. The version must be SemVer "
+        "2.0.0 and differ in precedence from the offering's other releases.",
+    ),
+    update=extend_schema(
+        summary="Update an offering release",
+        description="Updates a release. Its offering and version cannot change.",
+    ),
+    partial_update=extend_schema(summary="Partially update an offering release"),
+    destroy=extend_schema(
+        summary="Delete an offering release",
+        description="Deletes a release that no live resource runs and no "
+        "unfinished order asks for; deprecate it otherwise.",
+    ),
+)
+class OfferingReleaseViewSet(core_views.ActionsViewSet):
+    """The releases an offering publishes (see catalog.releases)."""
+
+    queryset = catalog_models.OfferingRelease.objects.select_related(
+        "offering"
+    ).order_by("pk")
+    serializer_class = catalog_serializers.OfferingReleaseSerializer
+    lookup_field = "uuid"
+    filter_backends = (DjangoFilterBackend,)
+    filterset_class = catalog_filters.OfferingReleaseFilter
+
+    @access.shows(
+        "Releases of the offerings the caller may order, of the offerings of "
+        "the resources they see, of the offerings they act on as provider, "
+        "and of the offerings of organizations where they hold a role. Staff "
+        "and support see all."
+    )
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        user = self.request.user
+        if user.is_staff or user.is_support:
+            return queryset
+        orderable = (
+            catalog_models.Offering.objects.all()
+            .filter_by_ordering_availability_for_user(user)
+            .values("pk")
+        )
+        return queryset.filter(
+            Q(offering__in=orderable)
+            | Q(offering__in=offering_resources.get().offering_ids_visible_to(user))
+            | Q(offering__in=get_connected_offerings(user))
+            | Q(offering__customer__in=get_connected_customers(user))
+        )
+
+    def list(self, request, *args, **kwargs):
+        # SemVer precedence is not a database order: an offering has few
+        # releases, so they are sorted here.
+        releases = catalog_releases.ordered(self.filter_queryset(self.get_queryset()))
+        page = self.paginate_queryset(releases)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
+
+    @access.describes(
+        access.custom(
+            f"Staff, or who holds {PermissionEnum.UPDATE_OFFERING.value} on the "
+            "offering named in the request or on its organization."
+        )
+    )
+    def check_create_permissions(request, view, obj=None):
+        # Only the offering is resolved before the check: the rest of the
+        # validation would tell anyone which releases another provider's
+        # offering has.
+        if not isinstance(request.data, dict):
+            raise ValidationError(_("Expected an object."))
+        field = view.get_serializer().fields["offering"]
+        try:
+            offering = field.to_internal_value(request.data.get("offering"))
+        except ValidationError as e:
+            raise ValidationError({"offering": e.detail})
+        if has_permission(
+            request, PermissionEnum.UPDATE_OFFERING, offering
+        ) or has_permission(request, PermissionEnum.UPDATE_OFFERING, offering.customer):
+            return
+        raise PermissionDenied()
+
+    create_permissions = [check_create_permissions]
+    update_permissions = partial_update_permissions = destroy_permissions = [
+        permission_factory(
+            PermissionEnum.UPDATE_OFFERING,
+            ["offering", "offering.customer"],
+        )
+    ]
+
+    def perform_destroy(self, instance):
+        catalog_releases.delete_release(instance)
+
+
+@extend_schema_view(
+    list=extend_schema(
         summary="List user offering consents",
         description="Returns a paginated list of Terms of Service consents for the current user. Staff and support users can see all consents.",
     ),
@@ -5368,33 +4099,7 @@ class ArticleCodeUpdateViewSet(rf_viewsets.GenericViewSet):
         search = serializer.validated_data["search"]
         replace = serializer.validated_data.get("replace", "")
         component_uuids = serializer.validated_data["component_uuids"]
-
-        with transaction.atomic():
-            components = list(
-                catalog_models.OfferingComponent.objects.select_for_update().filter(
-                    uuid__in=component_uuids, article_code__contains=search
-                )
-            )
-            if len(components) != len(component_uuids):
-                raise ValidationError(
-                    _(
-                        "Some components no longer match the search string. "
-                        "Please refresh the preview."
-                    )
-                )
-            for comp in components:
-                new_code = comp.article_code.replace(search, replace)
-                if len(new_code) > 30:
-                    raise ValidationError(
-                        _(
-                            "Replacement would exceed maximum article code length "
-                            "for component '%(name)s' (%(type)s)."
-                        )
-                        % {"name": comp.name, "type": comp.type}
-                    )
-                comp.article_code = new_code
-            catalog_models.OfferingComponent.objects.bulk_update(
-                components, ["article_code"]
-            )
-
-        return Response({"updated_count": len(components)})
+        updated_count = catalog_services.apply_article_codes(
+            search=search, replace=replace, component_uuids=component_uuids
+        )
+        return Response({"updated_count": updated_count})

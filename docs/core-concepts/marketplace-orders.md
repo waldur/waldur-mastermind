@@ -441,14 +441,15 @@ The update processor provides comprehensive error handling:
 
 1. Execute backend operation via `update_limits_process()` or `send_request()`
 2. Update resource attributes in database transaction
-3. Send success signals (`resource_limit_update_succeeded`)
-4. Complete order processing
+3. Complete the order through `orders.services.complete_order`, which
+   publishes `orders.events.ResourceLimitsApplied`
 
 #### Failure Path
 
 1. Catch exceptions during backend operations
 2. Set error message on order
-3. Send failure signals (`resource_limit_update_failed`)
+3. Fail the order through the processor's `fail_limit_update()`
+   (`orders.services.fail_order`)
 4. Maintain resource in current state
 
 #### Asynchronous Path
@@ -458,19 +459,20 @@ The update processor provides comprehensive error handling:
 3. Return control immediately
 4. Backend calls webhooks/callbacks upon completion
 
-### Signals and Callbacks
+### Events and Callbacks
 
-The processor integrates with Waldur's signal system for event handling:
+A processor settles an order by calling `orders.services` directly:
+`complete_order` on success, `fail_order` (for limit updates, the
+processor's `fail_limit_update()`) on failure. Completing an order publishes
+a domain event (`waldur_core.core.events`) that other modules subscribe to on
+commit:
 
-#### Success Signals
+- `orders.events.ResourceProvisioned`: a create or restore order succeeded
+- `orders.events.ResourceLimitsApplied`: a limit update or renewal order
+  applied its limits
 
-- `resource_limit_update_succeeded`: Fired after successful limit updates
-- `resource_update_succeeded`: Fired after successful options updates
-
-#### Failure Signals
-
-- `resource_limit_update_failed`: Fired when limit updates fail
-- `resource_update_failed`: Fired when general updates fail
+Ticket-based offerings settle through `marketplace_support` callbacks
+(`resource_update_succeeded`, `resource_update_failed` and the like).
 
 #### Integration Points
 

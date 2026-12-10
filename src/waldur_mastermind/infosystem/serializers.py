@@ -492,7 +492,7 @@ class ComponentSerializer(
         # Annotated by the view's queryset; a created instance has none.
         count = getattr(component, "live_bindings_count", None)
         if count is None:
-            count = component.bindings.filter(unbound_at__isnull=True).count()
+            count = component.bindings.filter(models.live_bindings()).count()
         return count
 
     def get_details_hidden(self, component) -> bool:
@@ -504,9 +504,9 @@ class ComponentSerializer(
         if hasattr(component, "live_binding_project_ids"):
             project_ids = component.live_binding_project_ids or []
         else:
-            project_ids = component.bindings.filter(
-                unbound_at__isnull=True
-            ).values_list("resource__project_id", flat=True)
+            project_ids = component.bindings.filter(models.live_bindings()).values_list(
+                "resource__project_id", flat=True
+            )
         return not details.shown(component, project_ids)
 
     def to_representation(self, instance):

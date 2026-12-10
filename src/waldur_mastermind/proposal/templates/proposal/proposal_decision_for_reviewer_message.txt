@@ -5,7 +5,7 @@ A decision has been made on the proposal "{{ proposal_name }}" in call "{{ call_
 Decision details:
 - Proposal: {{ proposal_name }}
 - Decision: {{ proposal_state }}
-- Decision date: {{ decision_date }}
+- Decision date: {{ decision_date|datetime_tz }}
 
 {% if proposal_state == "rejected" and rejection_reason %}Reason: {{ rejection_reason }}{% endif %}
 

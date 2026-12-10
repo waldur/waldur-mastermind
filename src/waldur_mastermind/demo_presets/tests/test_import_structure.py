@@ -11,6 +11,7 @@ from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
+from django.db.models import Sum
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -26,6 +27,7 @@ from waldur_core.permissions.models import Role, RolePermission, UserRole
 from waldur_core.structure.enums import ProjectKind
 from waldur_core.structure.models import Customer, Project
 from waldur_core.structure.tests import factories as structure_factories
+from waldur_mastermind.demo_presets.manifest import DemoPresetManager
 from waldur_mastermind.invoices import ledger
 from waldur_mastermind.invoices.models import (
     CreditLot,
@@ -61,23 +63,55 @@ from waldur_mastermind.policy.models import (
     SlurmPeriodicUsagePolicy,
 )
 from waldur_mastermind.policy.tests import factories as policy_factories
-from waldur_mastermind.proposal import call_templates
-from waldur_mastermind.proposal.enums import COITypes, ProposalDisclosureLevels
+from waldur_mastermind.proposal import call_templates, contributions
+from waldur_mastermind.proposal.enums import (
+    COIStatuses,
+    COITypes,
+    ContributorSources,
+    ProposalDisclosureLevels,
+    ReviewerBidChoices,
+    ReviewerPoolInvitationStatuses,
+    ReviewerStandings,
+    StepContributionStatuses,
+    StepKinds,
+    WorkflowStepInstanceStatuses,
+)
 from waldur_mastermind.proposal.models import (
+    AssignmentBatch,
+    AssignmentItem,
     AwardedResource,
     Call,
     CallAssignmentConfiguration,
     CallCOIConfiguration,
+    CallManagingOrganisation,
+    CallOfferingComponent,
     CallPanel,
     CallProposalRole,
+    CallResourcePool,
+    CallResourceTemplate,
+    CallReviewerPool,
     CallTemplate,
     CallWorkflowStep,
+    COIDisclosureForm,
+    ConflictOfInterest,
+    ExpertiseCategory,
+    MatchingConfiguration,
     Proposal,
     ProposalChangeRequest,
     ProposalRoleAssignment,
     ProposalRun,
     ProposalWorkflowStepInstance,
+    RequestedOffering,
+    RequestedResource,
     Review,
+    ReviewerAffiliation,
+    ReviewerBid,
+    ReviewerExpertise,
+    ReviewerProfile,
+    ReviewerProposalAffinity,
+    ReviewerPublication,
+    ReviewerSuggestion,
+    Round,
     RoundStep,
     StepContribution,
     WorkflowCriterion,
@@ -891,6 +925,27 @@ class ImportStructureCommandTest(TestCase):
         self.assertEqual(role.content_type, content_type)
         self.assertTrue(role.is_system_role)
         self.assertTrue(role.is_active)
+
+    def test_creating_roles_tells_to_restart(self):
+        content_type = ContentType.objects.get_for_model(Customer)
+        self._create_test_json(
+            {
+                "roles": [
+                    {
+                        "uuid": uuid.uuid4().hex,
+                        "name": "RecreatedRole",
+                        "content_type": f"{content_type.app_label}.{content_type.model}",
+                    }
+                ]
+            }
+        )
+        output = self._call_import_command("-i", self.test_file_path)
+        self.assertIn("restart the API and Celery workers", output)
+
+    def test_creating_no_roles_says_nothing(self):
+        self._create_test_json({"roles": []})
+        output = self._call_import_command("-i", self.test_file_path)
+        self.assertNotIn("restart the API and Celery workers", output)
 
     def test_import_role_permissions(self):
         """Test importing role permissions."""
@@ -4791,23 +4846,29 @@ class ImportReviewCriteriaScoresTest(TestCase):
         if os.path.exists(self.temp_dir):
             shutil.rmtree(self.temp_dir)
 
-    def _import(self, scores):
+    def _import(self, scores, update=False, state="submitted", **sections):
         data = {
             "reviews": [
                 {
                     "uuid": self.REVIEW_UUID,
                     "proposal_uuid": self.proposal.uuid.hex,
                     "reviewer_uuid": self.reviewer.uuid.hex,
-                    "state": "submitted",
+                    "state": state,
                     "summary_score": 4,
                     "criteria_scores": scores,
                 }
-            ]
+            ],
+            **sections,
         }
         with open(self.test_file_path, "w") as f:
             json.dump(data, f)
         output = StringIO()
-        call_command("import_structure", input=self.test_file_path, stdout=output)
+        call_command(
+            "import_structure",
+            input=self.test_file_path,
+            update=update,
+            stdout=output,
+        )
         return output.getvalue()
 
     def _key(self, criterion):
@@ -4820,6 +4881,136 @@ class ImportReviewCriteriaScoresTest(TestCase):
             review.criteria_scores,
             {self._key(self.relevance): 5, self._key(self.feasibility): 3},
         )
+
+    def test_a_review_the_import_skips_keeps_its_scores(self):
+        self._import({"Relevance": 5, "Feasibility": 3})
+        self._import({"Relevance": 1, "Feasibility": 1})
+        review = Review.objects.get(uuid=self.REVIEW_UUID)
+        self.assertEqual(
+            review.criteria_scores,
+            {self._key(self.relevance): 5, self._key(self.feasibility): 3},
+        )
+
+    def test_an_update_rewrites_the_scores(self):
+        self._import({"Relevance": 5, "Feasibility": 3})
+        self._import({"Relevance": 1, "Feasibility": 2}, update=True)
+        review = Review.objects.get(uuid=self.REVIEW_UUID)
+        self.assertEqual(
+            review.criteria_scores,
+            {self._key(self.relevance): 1, self._key(self.feasibility): 2},
+        )
+
+    def test_a_score_the_database_refuses_fails_only_its_review(self):
+        """jsonb holds no NaN: the review scored NaN fails, the next one is
+        still scored."""
+        other_uuid = "cf300000000000000000000000000002"
+        with open(self.test_file_path, "w") as f:
+            json.dump(
+                {
+                    "reviews": [
+                        {
+                            "uuid": review_uuid,
+                            "proposal_uuid": self.proposal.uuid.hex,
+                            "reviewer_uuid": reviewer.uuid.hex,
+                            "state": "submitted",
+                            "criteria_scores": {"Relevance": score},
+                        }
+                        for review_uuid, reviewer, score in [
+                            (self.REVIEW_UUID, self.reviewer, float("nan")),
+                            (other_uuid, structure_factories.UserFactory(), 4),
+                        ]
+                    ]
+                },
+                f,
+            )
+        output = StringIO()
+        call_command("import_structure", input=self.test_file_path, stdout=output)
+
+        self.assertEqual(
+            Review.objects.get(uuid=other_uuid).criteria_scores,
+            {self._key(self.relevance): 4},
+        )
+        failed = [
+            line.split(":")[0]
+            for line in output.getvalue().splitlines()
+            if line.startswith("Failed to import review")
+        ]
+        self.assertEqual(failed, [f"Failed to import review {self.REVIEW_UUID}"])
+
+    def test_scores_name_the_criteria_of_the_review_s_own_step(self):
+        """Made, the review contributes to the active review step; its
+        contribution, imported after it, moves it to a later one."""
+        call = self.proposal.round.call
+        main_step = self.relevance.workflow_step
+        main_step.contributor_source = ContributorSources.ASSIGNED_REVIEWERS
+        main_step.save(update_fields=["contributor_source"])
+        later_step = proposal_factories.CallWorkflowStepFactory(
+            call=call,
+            key="second_review",
+            kind=StepKinds.ASSESSMENT,
+            contributor_source=ContributorSources.ASSIGNED_REVIEWERS,
+            order=CallWorkflowStep.next_order(call.pk),
+        )
+        novelty = WorkflowCriterion.objects.create(
+            workflow_step=later_step, name="Novelty", order=0
+        )
+        proposal_factories.ProposalWorkflowStepInstanceFactory(
+            proposal=self.proposal,
+            step=main_step.key,
+            call_step=main_step,
+            status=WorkflowStepInstanceStatuses.ACTIVE,
+        )
+        proposal_factories.ProposalWorkflowStepInstanceFactory(
+            proposal=self.proposal,
+            step=later_step.key,
+            call_step=later_step,
+            status=WorkflowStepInstanceStatuses.PENDING,
+        )
+        self._import(
+            {"Novelty": 4},
+            step_contributions=[
+                {
+                    "uuid": "cf400000000000000000000000000001",
+                    "proposal_uuid": self.proposal.uuid.hex,
+                    "step": later_step.key,
+                    "review_uuid": self.REVIEW_UUID,
+                    "contributor_uuid": self.reviewer.uuid.hex,
+                }
+            ],
+        )
+        review = Review.objects.get(uuid=self.REVIEW_UUID)
+        self.assertEqual(review.contribution.proposal_step.call_step, later_step)
+        self.assertEqual(review.criteria_scores, {self._key(novelty): 4})
+
+    def test_scores_leave_the_imported_contribution_as_it_is(self):
+        """Saved, a review would set its contribution's status from its own
+        state, over the one the dump gives."""
+        main_step = self.relevance.workflow_step
+        main_step.contributor_source = ContributorSources.ASSIGNED_REVIEWERS
+        main_step.save(update_fields=["contributor_source"])
+        proposal_factories.ProposalWorkflowStepInstanceFactory(
+            proposal=self.proposal,
+            step=main_step.key,
+            call_step=main_step,
+            status=WorkflowStepInstanceStatuses.ACTIVE,
+        )
+        self._import(
+            {"Relevance": 4},
+            state="in_review",
+            step_contributions=[
+                {
+                    "uuid": "cf400000000000000000000000000002",
+                    "proposal_uuid": self.proposal.uuid.hex,
+                    "step": main_step.key,
+                    "review_uuid": self.REVIEW_UUID,
+                    "contributor_uuid": self.reviewer.uuid.hex,
+                    "status": StepContributionStatuses.DECLINED,
+                }
+            ],
+        )
+        review = Review.objects.get(uuid=self.REVIEW_UUID)
+        self.assertEqual(review.criteria_scores, {self._key(self.relevance): 4})
+        self.assertEqual(review.contribution.status, StepContributionStatuses.DECLINED)
 
     def test_a_criterion_the_step_lacks_is_reported(self):
         output = self._import({"Relevance": 5, "Novelty": 4})
@@ -4836,6 +5027,125 @@ class ImportReviewCriteriaScoresTest(TestCase):
         [exported] = [r for r in reviews if r["uuid"] == self.REVIEW_UUID]
         self.assertEqual(
             exported["criteria_scores"], {"Relevance": 5, "Feasibility": 3}
+        )
+
+
+class ImportStepCriteriaTest(TestCase):
+    """A step entry's criteria are matched by name, as a review's scores name
+    them, and stand for all of the step's criteria, as in the API."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.temp_dir, "test_structure.json")
+        fixture = proposal_fixtures.ProposalFixture()
+        self.proposal = fixture.proposal
+        self.step = CallWorkflowStep.review_step_for(self.proposal.round.call)
+        self.merit = WorkflowCriterion.objects.create(
+            workflow_step=self.step, name="Merit", order=0, weight=3
+        )
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def _import(self, criteria, update=False, **sections):
+        with open(self.path, "w") as f:
+            json.dump(
+                {
+                    "call_workflow_steps": [
+                        {
+                            "call_uuid": self.step.call.uuid.hex,
+                            "key": self.step.key,
+                            "criteria": criteria,
+                        }
+                    ],
+                    **sections,
+                },
+                f,
+            )
+        output = StringIO()
+        call_command("import_structure", input=self.path, update=update, stdout=output)
+        return output.getvalue()
+
+    def _criteria(self):
+        return sorted((c.name, c.order, c.weight) for c in self.step.criteria.all())
+
+    def test_unlisted_criterion_goes(self):
+        self._import([{"name": "Scientific merit", "order": 0, "weight": 1}])
+        self.assertEqual(self._criteria(), [("Scientific merit", 0, 1)])
+
+    def test_a_field_the_entry_leaves_out_keeps_its_value(self):
+        self._import([{"name": "Merit", "order": 2}])
+        self.assertEqual(self._criteria(), [("Merit", 2, 3)])
+
+    def test_a_name_listed_twice_is_one_criterion(self):
+        self._import(
+            [
+                {"name": "Impact", "order": 0, "weight": 1},
+                {"name": "Impact", "order": 1, "weight": 2},
+            ]
+        )
+        self.assertEqual(self._criteria(), [("Impact", 1, 2)])
+
+    def test_an_entry_without_a_name_is_refused(self):
+        output = self._import([{"order": 0, "weight": 2}])
+        failures = [line for line in output.splitlines() if "Failed" in line]
+        self.assertEqual(
+            failures,
+            [
+                f"Failed to import call workflow step {self.step.key}: "
+                "a criterion has no name"
+            ],
+        )
+        self.assertEqual(self._criteria(), [("Merit", 0, 3)])
+
+    def test_a_later_entry_for_the_step_stands(self):
+        entry = {"call_uuid": self.step.call.uuid.hex, "key": self.step.key}
+        with open(self.path, "w") as f:
+            json.dump(
+                {
+                    "call_workflow_steps": [
+                        {**entry, "criteria": []},
+                        {**entry, "criteria": [{"name": "Merit"}]},
+                    ]
+                },
+                f,
+            )
+        call_command("import_structure", input=self.path, stdout=StringIO())
+        self.assertEqual(self._criteria(), [("Merit", 0, 3)])
+
+    def test_unlisted_criterion_its_review_is_rescored_off_goes(self):
+        review = proposal_factories.ReviewFactory(
+            proposal=self.proposal,
+            criteria_scores={contributions.criterion_key(self.merit): 4},
+        )
+        self._import(
+            [{"name": "Impact", "order": 0, "weight": 1}],
+            update=True,
+            reviews=[
+                {
+                    "uuid": review.uuid.hex,
+                    "proposal_uuid": self.proposal.uuid.hex,
+                    "reviewer_uuid": review.reviewer.uuid.hex,
+                    "state": review.state,
+                    "criteria_scores": {"Impact": 3},
+                }
+            ],
+        )
+        self.assertEqual(self._criteria(), [("Impact", 0, 1)])
+        review.refresh_from_db()
+        impact = self.step.criteria.get(name="Impact")
+        self.assertEqual(
+            review.criteria_scores, {contributions.criterion_key(impact): 3}
+        )
+
+    def test_unlisted_criterion_a_review_is_scored_on_stays(self):
+        proposal_factories.ReviewFactory(
+            proposal=self.proposal,
+            criteria_scores={contributions.criterion_key(self.merit): 4},
+        )
+        self._import([{"name": "Scientific merit", "order": 1, "weight": 1}])
+        self.assertEqual(
+            self._criteria(), [("Merit", 0, 3), ("Scientific merit", 1, 1)]
         )
 
 
@@ -5519,7 +5829,11 @@ class ImportProposalRecordTest(TestCase):
             proposal.submitted_at,
             datetime.datetime(2026, 1, 15, 10, tzinfo=datetime.UTC),
         )
-        self.assertEqual(proposal.science_sub_domain, sub_domain)
+        # A dump from before proposals had several fields: one at 100%.
+        self.assertEqual(
+            [(f.sub_domain, f.share) for f in proposal.science_fields.all()],
+            [(sub_domain, 100)],
+        )
         self.assertEqual(proposal.completed_by, completer)
         self.assertTrue(proposal.decision_held)
 
@@ -5538,8 +5852,77 @@ class ImportProposalRecordTest(TestCase):
         )
 
         proposal = Proposal.objects.get(uuid="ae000000000000000000000000000001")
-        self.assertIsNone(proposal.science_sub_domain)
+        self.assertFalse(proposal.science_fields.exists())
         self.assertIn("science sub-domain 9.99 not found", output)
+
+    def test_science_fields_are_imported_with_their_shares(self):
+        astro = structure_factories.ScienceSubDomainFactory(code="1.3")
+        plasma = structure_factories.ScienceSubDomainFactory(code="1.4")
+        output = self._run(
+            {
+                "rounds": [self._round()],
+                "proposals": [
+                    self._proposal(
+                        science_fields=[
+                            {"code": "1.4", "share": 70},
+                            {"code": "9.99", "share": 10},
+                            {"code": "1.3", "share": 20},
+                        ]
+                    )
+                ],
+            }
+        )
+
+        proposal = Proposal.objects.get(uuid="ae000000000000000000000000000001")
+        self.assertEqual(
+            [(f.sub_domain, f.share) for f in proposal.science_fields.all()],
+            [(plasma, 70), (astro, 20)],
+        )
+        self.assertIn("science sub-domain 9.99 not found", output)
+
+    def test_science_fields_over_100_are_left_out(self):
+        structure_factories.ScienceSubDomainFactory(code="1.3")
+        structure_factories.ScienceSubDomainFactory(code="1.4")
+        output = self._run(
+            {
+                "rounds": [self._round()],
+                "proposals": [
+                    self._proposal(
+                        science_fields=[
+                            {"code": "1.3", "share": 70},
+                            {"code": "1.4", "share": 70},
+                        ]
+                    )
+                ],
+            }
+        )
+
+        proposal = Proposal.objects.get(uuid="ae000000000000000000000000000001")
+        self.assertFalse(proposal.science_fields.exists())
+        self.assertIn("science fields refused", output)
+
+    def test_a_share_out_of_range_or_missing_keeps_the_proposal(self):
+        structure_factories.ScienceSubDomainFactory(code="1.3")
+        structure_factories.ScienceSubDomainFactory(code="1.4")
+        output = self._run(
+            {
+                "rounds": [self._round()],
+                "proposals": [
+                    self._proposal(
+                        science_fields=[
+                            {"code": "1.3", "share": 0},
+                            {"code": "1.4"},
+                        ]
+                    )
+                ],
+            }
+        )
+
+        # The proposal is imported; only its fields are refused.
+        proposal = Proposal.objects.get(uuid="ae000000000000000000000000000001")
+        self.assertFalse(proposal.science_fields.exists())
+        self.assertIn("science field 1.4 has no valid share", output)
+        self.assertIn("science fields refused", output)
 
     def test_update_without_the_new_keys_keeps_stored_values(self):
         self._run(
@@ -5598,9 +5981,9 @@ class ImportProposalRecordTest(TestCase):
             lifecycle_state="closed",
             closed_at=timezone.now(),
         )
-        proposal = proposal_factories.ProposalFactory(
-            round=round_obj, state="accepted", science_sub_domain=sub_domain
-        )
+        other = structure_factories.ScienceSubDomainFactory(code="2.2")
+        proposal = proposal_factories.ProposalFactory(round=round_obj, state="accepted")
+        proposal_factories.set_science_fields(proposal, (sub_domain, 60), (other, 40))
         Proposal.objects.filter(pk=proposal.pk).update(
             submitted_at=timezone.now(), slug="EHPC-REG-2026-001"
         )
@@ -5608,9 +5991,8 @@ class ImportProposalRecordTest(TestCase):
         call_command("export_structure", "-o", export_path, stdout=StringIO())
         with open(export_path) as f:
             exported = json.load(f)
-        Proposal.objects.filter(pk=proposal.pk).update(
-            submitted_at=None, slug="X", science_sub_domain=None
-        )
+        Proposal.objects.filter(pk=proposal.pk).update(submitted_at=None, slug="X")
+        proposal_factories.set_science_fields(proposal)
         type(round_obj).objects.filter(pk=round_obj.pk).update(
             lifecycle_state=None, closed_at=None
         )
@@ -5624,7 +6006,10 @@ class ImportProposalRecordTest(TestCase):
         round_obj.refresh_from_db()
         self.assertEqual(proposal.slug, "EHPC-REG-2026-001")
         self.assertIsNotNone(proposal.submitted_at)
-        self.assertEqual(proposal.science_sub_domain, sub_domain)
+        self.assertEqual(
+            [(f.sub_domain, f.share) for f in proposal.science_fields.all()],
+            [(sub_domain, 60), (other, 40)],
+        )
         self.assertEqual(round_obj.lifecycle_state, "closed")
         self.assertIsNotNone(round_obj.closed_at)
 
@@ -5665,6 +6050,7 @@ class CallWorkflowRoundTripTest(TestCase):
                 else None,
                 sorted(r.key for r in step.assigns_roles.all()),
                 sorted(s.key for s in step.input_steps.all()),
+                [(c.name, c.order, c.weight) for c in step.criteria.all()],
             )
             for step in CallWorkflowStep.objects.filter(call=call)
         }
@@ -5724,6 +6110,172 @@ class CallWorkflowRoundTripTest(TestCase):
                 is_active=True,
             ).exists()
         )
+
+    def _scores_by_name(self, review):
+        names = {
+            contributions.criterion_key(c): c.name
+            for c in contributions.review_criteria(review)
+        }
+        return {names[key]: score for key, score in review.criteria_scores.items()}
+
+    def test_criteria_scores_round_trip(self):
+        step = CallWorkflowStep.review_step_for(self.call)
+        criteria = list(step.criteria.all())
+        self.assertTrue(criteria)
+        review = proposal_factories.ReviewFactory(
+            proposal=self.proposal,
+            criteria_scores={
+                contributions.criterion_key(c): index + 1
+                for index, c in enumerate(criteria)
+            },
+        )
+        before = self._scores_by_name(review)
+
+        export_path = os.path.join(self.temp_dir, "export.json")
+        call_command("export_structure", "-o", export_path, stdout=StringIO())
+        call_command("cleanup_structure", stdout=StringIO())
+        call_command("import_structure", "-i", export_path, stdout=StringIO())
+
+        imported = Review.objects.get(uuid=review.uuid)
+        self.assertEqual(self._scores_by_name(imported), before)
+
+
+class CreditDrawdownRoundTripTest(TestCase):
+    """Usage can draw an organization credit below what its projects were
+    allocated; that state survives an export into an empty deployment."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        customer = structure_factories.CustomerFactory()
+        project = structure_factories.ProjectFactory(customer=customer)
+        self.customer_credit = invoices_factories.CustomerCreditFactory(
+            customer=customer, value=1000
+        )
+        self.project_credit = invoices_factories.ProjectCreditFactory(
+            project=project, value=800
+        )
+        CustomerCredit.objects.filter(pk=self.customer_credit.pk).update(value=300)
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def test_drawn_down_credit_round_trips(self):
+        export_path = os.path.join(self.temp_dir, "export.json")
+        call_command("export_structure", "-o", export_path, stdout=StringIO())
+        call_command("cleanup_structure", stdout=StringIO())
+        self.assertFalse(ProjectCredit.objects.exists())
+        call_command("import_structure", "-i", export_path, stdout=StringIO())
+
+        customer_credit = CustomerCredit.objects.get(uuid=self.customer_credit.uuid)
+        self.assertEqual(customer_credit.value, 300)
+        project_credit = ProjectCredit.objects.get(uuid=self.project_credit.uuid)
+        self.assertEqual(project_credit.value, 800)
+        # The drawdown is in the credit's ledger, so the ledger and the lots
+        # add up to its value.
+        ledger_total = CreditTransaction.objects.filter(
+            credit=customer_credit
+        ).aggregate(sum=Sum("amount"))["sum"]
+        self.assertEqual(ledger_total, 300)
+        lots_total = customer_credit.lots.aggregate(sum=Sum("remaining"))["sum"]
+        self.assertEqual(lots_total, 300)
+
+    def test_drawn_down_credit_keeps_its_modified(self):
+        modified = datetime.datetime(2024, 2, 1, tzinfo=datetime.UTC)
+        CustomerCredit.objects.filter(pk=self.customer_credit.pk).update(
+            modified=modified
+        )
+        export_path = os.path.join(self.temp_dir, "export.json")
+        call_command("export_structure", "-o", export_path, stdout=StringIO())
+        call_command("cleanup_structure", stdout=StringIO())
+        call_command("import_structure", "-i", export_path, stdout=StringIO())
+
+        customer_credit = CustomerCredit.objects.get(uuid=self.customer_credit.uuid)
+        self.assertEqual(customer_credit.value, 300)
+        self.assertEqual(customer_credit.modified, modified)
+
+    def test_updated_credit_keeps_its_ledger_at_its_value(self):
+        export_path = os.path.join(self.temp_dir, "export.json")
+        call_command("export_structure", "-o", export_path, stdout=StringIO())
+        call_command("cleanup_structure", stdout=StringIO())
+        call_command("import_structure", "-i", export_path, stdout=StringIO())
+
+        call_command(
+            "import_structure", "-i", export_path, update=True, stdout=StringIO()
+        )
+
+        customer_credit = CustomerCredit.objects.get(uuid=self.customer_credit.uuid)
+        self.assertEqual(customer_credit.value, 300)
+        ledger_total = CreditTransaction.objects.filter(
+            credit=customer_credit
+        ).aggregate(sum=Sum("amount"))["sum"]
+        self.assertEqual(ledger_total, 300)
+        lots_total = customer_credit.lots.aggregate(sum=Sum("remaining"))["sum"]
+        self.assertEqual(lots_total, 300)
+
+    def test_a_malformed_drawdown_leaves_the_other_credits_drawn_down(self):
+        customers = [structure_factories.CustomerFactory() for _ in range(3)]
+        path = os.path.join(self.temp_dir, "credits.json")
+        with open(path, "w") as f:
+            json.dump(
+                {
+                    "customer_credits": [
+                        {
+                            "uuid": f"afc0000000000000000000000000000{i}",
+                            "customer_uuid": customer.uuid.hex,
+                            "value": "500",
+                            "value_after_allocations": after,
+                        }
+                        for i, (customer, after) in enumerate(
+                            zip(customers, ["lots", "-1", "200"]), start=1
+                        )
+                    ]
+                },
+                f,
+            )
+        output = StringIO()
+        call_command("import_structure", "-i", path, stdout=output)
+
+        self.assertEqual(
+            [CustomerCredit.objects.get(customer=c).value for c in customers],
+            [500, 500, 200],
+        )
+        failures = [line for line in output.getvalue().splitlines() if "Failed" in line]
+        self.assertEqual(
+            failures,
+            [
+                "Failed to import the drawdown of organization credit "
+                "afc00000000000000000000000000001: value_after_allocations "
+                "lots is not an amount of 0 or more",
+                "Failed to import the drawdown of organization credit "
+                "afc00000000000000000000000000002: value_after_allocations "
+                "-1 is not an amount of 0 or more",
+            ],
+        )
+        # A preset load counts them as errors.
+        self.assertEqual(DemoPresetManager._count_import_errors(output.getvalue()), 2)
+
+    def test_skipped_credit_keeps_its_value_and_lots(self):
+        export_path = os.path.join(self.temp_dir, "export.json")
+        call_command("export_structure", "-o", export_path, stdout=StringIO())
+        CustomerCredit.objects.filter(pk=self.customer_credit.pk).update(value=250)
+        lots = sorted(self.customer_credit.lots.values_list("pk", flat=True))
+
+        call_command("import_structure", "-i", export_path, stdout=StringIO())
+
+        self.customer_credit.refresh_from_db()
+        self.assertEqual(self.customer_credit.value, 250)
+        self.assertEqual(
+            sorted(self.customer_credit.lots.values_list("pk", flat=True)), lots
+        )
+
+    def test_credit_above_its_allocations_is_exported_as_it_is(self):
+        CustomerCredit.objects.filter(pk=self.customer_credit.pk).update(value=900)
+        export_path = os.path.join(self.temp_dir, "export.json")
+        call_command("export_structure", "-o", export_path, stdout=StringIO())
+        with open(export_path) as f:
+            [exported] = json.load(f)["customer_credits"]
+        self.assertEqual(exported["value"], "900.00000")
+        self.assertNotIn("value_after_allocations", exported)
 
 
 class ImportCallTemplateLinkTest(TestCase):
@@ -6121,6 +6673,18 @@ class ImportProposalHistoryTest(TestCase):
             ),
         }
 
+    def test_a_part_named_before_its_field_was_renamed_is_renamed(self):
+        data = self._history()
+        data["proposal_change_requests"][0]["unlocked_parts"] = [
+            "field:science_sub_domain",
+            "documents",
+        ]
+
+        self._import(data)
+
+        (change,) = self._snapshot()["changes"]
+        self.assertEqual(change[4], ["field:science_fields", "documents"])
+
     def test_history_is_written_as_recorded(self):
         self._import(self._history())
 
@@ -6407,6 +6971,446 @@ class ImportProposalHistoryTest(TestCase):
         self.assertEqual(Feed.objects.filter(event__uuid=self.EVENT).count(), 1)
         # Imported again without --update: skipped, and not warned about again.
         self.assertNotIn("Event scope", self._import(data))
+
+    def test_a_created_time_that_cannot_be_read_is_reported(self):
+        data = self._history()
+        data["proposal_runs"][0]["created"] = "10/01/2025"
+        started = timezone.now()
+
+        output = self._import(data)
+
+        self.assertIn(
+            f"Entry {self.RUN}: created '10/01/2025' is not a date and time", output
+        )
+        self.assertGreaterEqual(ProposalRun.objects.get(uuid=self.RUN).created, started)
+
+    # A call matches these by key, not uuid.
+    KEYED_MODELS = (CallProposalRole, CallWorkflowStep, CallPanel)
+    CREATED_MODELS = (
+        CallManagingOrganisation,
+        Call,
+        CallCOIConfiguration,
+        CallAssignmentConfiguration,
+        RequestedOffering,
+        CallResourceTemplate,
+        CallOfferingComponent,
+        Round,
+        CallResourcePool,
+        RoundStep,
+        Proposal,
+        ProposalRun,
+        ProposalWorkflowStepInstance,
+        ProposalRoleAssignment,
+        RequestedResource,
+        AwardedResource,
+        Review,
+        StepContribution,
+        ProposalChangeRequest,
+    )
+    ASSIGNMENT_MODELS = (AssignmentBatch, AssignmentItem, ReviewerSuggestion)
+    # The export sections of those models.
+    CREATED_SECTIONS = (
+        "call_managing_organisations",
+        "calls",
+        "call_proposal_roles",
+        "call_workflow_steps",
+        "call_coi_configurations",
+        "call_assignment_configurations",
+        "requested_offerings",
+        "call_resource_templates",
+        "call_offering_components",
+        "rounds",
+        "call_resource_pools",
+        "round_steps",
+        "call_panels",
+        "proposals",
+        "proposal_runs",
+        "proposal_workflow_step_instances",
+        "proposal_role_assignments",
+        "requested_resources",
+        "awarded_resources",
+        "reviews",
+        "step_contributions",
+        "proposal_change_requests",
+        "assignment_batches",
+        "assignment_items",
+        "reviewer_suggestions",
+    )
+
+    def _backdate(self, models):
+        """Give each row a created time of its own, long before the import."""
+        start = datetime.datetime(2024, 1, 1, tzinfo=datetime.UTC)
+        pks = [
+            (model, pk)
+            for model in models
+            for pk in model.objects.values_list("pk", flat=True)
+        ]
+        for hours, (model, pk) in enumerate(pks):
+            model.objects.filter(pk=pk).update(
+                created=start + datetime.timedelta(hours=hours)
+            )
+
+    def _created_times(self, models):
+        return {
+            model.__name__: sorted(
+                model.objects.values_list(
+                    "key" if model in self.KEYED_MODELS else "uuid", "created"
+                )
+            )
+            for model in models
+        }
+
+    def _export(self):
+        path = os.path.join(self.temp_dir, "export.json")
+        call_command("export_structure", "-o", path, stdout=StringIO())
+        return path
+
+    def _add_call_rows(self):
+        """A row of each call and proposal model the history leaves out."""
+        requested_offering = proposal_factories.RequestedOfferingFactory(call=self.call)
+        proposal_factories.CallResourceTemplateFactory(
+            call=self.call, requested_offering=requested_offering
+        )
+        rule = CallOfferingComponent.objects.create(
+            requested_offering=requested_offering,
+            component_type="cpu",
+            max_per_proposal=100,
+        )
+        CallResourcePool.objects.create(
+            offering_component=rule, round=self.round, offered_total=1000
+        )
+        CallCOIConfiguration.objects.get_or_create(call=self.call)
+        CallAssignmentConfiguration.objects.get_or_create(call=self.call)
+        CallPanel.objects.create(call=self.call, key="physics", name="Physics")
+        requested = proposal_factories.RequestedResourceFactory(
+            proposal=self.proposal,
+            requested_offering=requested_offering,
+            resource=None,
+        )
+        AwardedResource.objects.create(
+            proposal=self.proposal,
+            requested_offering=requested_offering,
+            requested_resource=requested,
+        )
+        proposal_factories.ReviewFactory(
+            proposal=self.proposal, reviewer=self.rapporteur
+        )
+        StepContribution.objects.create(
+            proposal_step=ProposalWorkflowStepInstance.objects.get(uuid=self.ADMIN),
+            contributor=self.chair,
+        )
+
+    def _add_assignment_rows(self):
+        pool_entry = proposal_factories.CallReviewerPoolFactory(call=self.call)
+        batch = proposal_factories.AssignmentBatchFactory(
+            call=self.call, reviewer_pool_entry=pool_entry
+        )
+        proposal_factories.AssignmentItemFactory(batch=batch, proposal=self.proposal)
+        ReviewerSuggestion.objects.create(
+            call=self.call, reviewer=pool_entry.reviewer, affinity_score=0.8
+        )
+
+    def test_call_and_proposal_rows_keep_their_created_times(self):
+        self._import(self._history())
+        self._add_call_rows()
+        models = self.KEYED_MODELS + self.CREATED_MODELS
+        self._backdate(models)
+        before = self._created_times(models)
+        self.assertTrue(all(before.values()))
+
+        path = self._export()
+        call_command("cleanup_structure", stdout=StringIO())
+        self.assertFalse(Proposal.objects.exists())
+        call_command("import_structure", "-i", path, stdout=StringIO())
+
+        self.assertEqual(self._created_times(models), before)
+
+    def test_reviewer_assignments_keep_their_created_times(self):
+        self._add_assignment_rows()
+        self._backdate(self.ASSIGNMENT_MODELS)
+        before = self._created_times(self.ASSIGNMENT_MODELS)
+        self.assertTrue(all(before.values()))
+
+        path = self._export()
+        call_command("cleanup_structure", stdout=StringIO())
+        self.assertFalse(AssignmentBatch.objects.exists())
+        call_command("import_structure", "-i", path, stdout=StringIO())
+
+        self.assertEqual(self._created_times(self.ASSIGNMENT_MODELS), before)
+
+    def test_an_update_import_takes_the_created_times_of_the_file(self):
+        self._import(self._history())
+        self._add_call_rows()
+        self._add_assignment_rows()
+        models = self.KEYED_MODELS + self.CREATED_MODELS + self.ASSIGNMENT_MODELS
+        self._backdate(models)
+        # Each row's time is its own, so the times alone show every row moved.
+        before = {
+            model.__name__: sorted(model.objects.values_list("created", flat=True))
+            for model in models
+        }
+
+        with open(self._export()) as f:
+            data = json.load(f)
+        a_day = datetime.timedelta(days=1)
+        for section in self.CREATED_SECTIONS:
+            for entry in data[section]:
+                entry["created"] = (
+                    datetime.datetime.fromisoformat(entry["created"]) + a_day
+                ).isoformat()
+        # Found by their customer and by their slot rather than by uuid.
+        (organisation,) = data["call_managing_organisations"]
+        organisation["uuid"] = uuid.uuid4().hex
+        (contribution,) = data["step_contributions"]
+        contribution["uuid"] = uuid.uuid4().hex
+        self._import(data, "--update")
+
+        self.assertEqual(
+            {
+                model.__name__: sorted(model.objects.values_list("created", flat=True))
+                for model in models
+            },
+            {name: [time + a_day for time in times] for name, times in before.items()},
+        )
+
+
+class ReviewerSideRoundTripTest(TestCase):
+    """A call's reviewers survive an export into an empty deployment: their
+    profiles and standing, the call's pool and how each invitation was
+    answered, the conflicts of interest recorded and the matching data, and
+    with the pool the assignment batches that hang off it."""
+
+    # Fields the export leaves behind: credentials for the reviewer's ORCID
+    # account, and the time of the last save.
+    NOT_EXPORTED = {
+        "id",
+        "modified",
+        "orcid_access_token",
+        "orcid_refresh_token",
+        "orcid_last_sync",
+    }
+    MODELS = (
+        ExpertiseCategory,
+        ReviewerProfile,
+        ReviewerAffiliation,
+        ReviewerExpertise,
+        ReviewerPublication,
+        MatchingConfiguration,
+        CallReviewerPool,
+        ConflictOfInterest,
+        COIDisclosureForm,
+        ReviewerProposalAffinity,
+        ReviewerBid,
+        AssignmentBatch,
+        AssignmentItem,
+    )
+    PAST = datetime.datetime(2024, 3, 1, 9, 0, tzinfo=datetime.UTC)
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        manager = proposal_factories.CallManagingOrganisationFactory()
+        self.call, _, _ = call_templates.import_template("extreme_scale", manager, None)
+        self.proposal = proposal_factories.ProposalFactory(
+            round=proposal_factories.RoundFactory(call=self.call), state="in_review"
+        )
+        self.staff = structure_factories.UserFactory(is_staff=True)
+        self.call_manager = structure_factories.UserFactory()
+
+        parent = proposal_factories.ExpertiseCategoryFactory()
+        child = proposal_factories.ExpertiseCategoryFactory(parent=parent, level=1)
+        self.profile = proposal_factories.ReviewerProfileFactory(
+            is_published=True,
+            published_at=self.PAST,
+            alternative_names=["A. Reviewer"],
+            orcid_access_token="secret",
+        )
+        proposal_factories.ReviewerAffiliationFactory(
+            reviewer_profile=self.profile,
+            organization=structure_factories.CustomerFactory(),
+        )
+        proposal_factories.ReviewerExpertiseFactory(
+            reviewer_profile=self.profile, expertise_category=child
+        )
+        proposal_factories.ReviewerPublicationFactory(
+            reviewer_profile=self.profile, coauthors=["B. Author"]
+        )
+        # Suspended by the operator, and has left since.
+        self.former = proposal_factories.ReviewerProfileFactory(
+            standing=ReviewerStandings.SUSPENDED,
+            standing_reason="Missed three deadlines.",
+            standing_changed_by=self.staff,
+            standing_changed_at=self.PAST,
+        )
+
+        proposal_factories.MatchingConfigurationFactory(call=self.call)
+        self.accepted = proposal_factories.CallReviewerPoolFactory(
+            call=self.call,
+            reviewer=self.profile,
+            invited_by=self.call_manager,
+            response_date=self.PAST,
+            override_reason="Accepted by phone.",
+            overridden_by=self.call_manager,
+            overridden_at=self.PAST,
+        )
+        proposal_factories.CallReviewerPoolFactory(
+            call=self.call,
+            reviewer=self.former,
+            invited_by=self.call_manager,
+            invitation_status=ReviewerPoolInvitationStatuses.DECLINED,
+            decline_reason="No time.",
+        )
+        proposal_factories.CallReviewerPoolFactory(
+            call=self.call,
+            reviewer=None,
+            invited_email="newcomer@example.com",
+            invitation_status=ReviewerPoolInvitationStatuses.PENDING,
+        )
+        proposal_factories.ConflictOfInterestFactory(
+            reviewer=self.former,
+            proposal=self.proposal,
+            conflicting_user=self.former.user,
+            status=COIStatuses.DISMISSED,
+            reviewed_by=self.call_manager,
+            reviewed_at=self.PAST,
+            review_notes="Different department.",
+        )
+        proposal_factories.COIDisclosureFormFactory(
+            reviewer=self.profile,
+            call=self.call,
+            certified=True,
+            certification_date=self.PAST,
+        )
+        ReviewerProposalAffinity.objects.create(
+            call=self.call,
+            reviewer=self.profile,
+            proposal=self.proposal,
+            affinity_score=0.7,
+            keyword_score=0.5,
+            text_score=0.9,
+        )
+        ReviewerBid.objects.create(
+            call=self.call,
+            reviewer=self.profile,
+            proposal=self.proposal,
+            bid=ReviewerBidChoices.EAGER,
+            comment="My field.",
+        )
+        batch = proposal_factories.AssignmentBatchFactory(
+            call=self.call, reviewer_pool_entry=self.accepted
+        )
+        proposal_factories.AssignmentItemFactory(batch=batch, proposal=self.proposal)
+
+        User.objects.filter(pk=self.former.user.pk).update(is_active=False)
+        # Times the models stamp themselves on save, long before the import.
+        for hours, model in enumerate(self.MODELS):
+            model.objects.update(
+                created=self.PAST - datetime.timedelta(days=30, hours=hours)
+            )
+        CallReviewerPool.objects.update(invited_at=self.PAST)
+        ConflictOfInterest.objects.update(detected_at=self.PAST)
+        ReviewerBid.objects.update(submitted_at=self.PAST, modified_at=self.PAST)
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def _rows(self):
+        """Every exported field of every row, related rows named by uuid; a
+        call's workflow steps round-trip by key, so by key."""
+
+        def value(row, field):
+            if field.is_relation:
+                related = getattr(row, field.name)
+                if related is None:
+                    return None
+                if isinstance(related, CallWorkflowStep):
+                    return related.key
+                return related.uuid.hex
+            return getattr(row, field.attname)
+
+        return {
+            model.__name__: sorted(
+                (
+                    {
+                        field.name: value(row, field)
+                        for field in model._meta.concrete_fields
+                        if field.name not in self.NOT_EXPORTED
+                    }
+                    for row in model.objects.all()
+                ),
+                key=lambda row: row["uuid"].hex,
+            )
+            for model in self.MODELS
+        }
+
+    def _reviewer_roles(self):
+        """The call's reviewer roles; the call is a new row after a round trip."""
+        call = Call.objects.get(uuid=self.call.uuid)
+        return list(
+            UserRole.objects.filter(
+                role__name=RoleEnum.CALL_REVIEWER,
+                content_type=ContentType.objects.get_for_model(Call),
+                object_id=call.pk,
+            ).values_list("uuid", "user__uuid", "is_active")
+        )
+
+    def _round_trip(self):
+        path = os.path.join(self.temp_dir, "export.json")
+        call_command("export_structure", "-o", path, stdout=StringIO())
+        call_command("cleanup_structure", stdout=StringIO())
+        self.assertFalse(ReviewerProfile.objects.exists())
+        output = StringIO()
+        call_command("import_structure", "-i", path, stdout=output)
+        return output.getvalue()
+
+    def test_the_reviewer_side_comes_back_as_it_was(self):
+        before = self._rows()
+        self.assertTrue(all(before.values()))
+
+        output = self._round_trip()
+
+        self.assertNotIn("Failed", output)
+        self.assertNotIn("Skipping", output)
+        # The call is a new row, so rows that name it are compared by uuid.
+        self.assertEqual(self._rows(), before)
+
+    def test_the_orcid_credentials_stay_behind(self):
+        self._round_trip()
+
+        profile = ReviewerProfile.objects.get(uuid=self.profile.uuid)
+        self.assertEqual(profile.orcid_access_token, "")
+        self.assertEqual(profile.orcid_id, self.profile.orcid_id)
+
+    def test_an_accepted_reviewer_keeps_the_reviewer_role_they_had(self):
+        before = self._reviewer_roles()
+        self.assertEqual(len(before), 1)
+
+        self._round_trip()
+
+        self.assertEqual(self._reviewer_roles(), before)
+
+    def test_an_accepted_reviewer_without_a_role_in_the_file_is_given_it(self):
+        path = os.path.join(self.temp_dir, "export.json")
+        call_command("export_structure", "-o", path, stdout=StringIO())
+        with open(path) as f:
+            data = json.load(f)
+        reviewer_role_uuids = {
+            role_uuid.hex for role_uuid, _, _ in self._reviewer_roles()
+        }
+        data["user_roles"] = [
+            row for row in data["user_roles"] if row["uuid"] not in reviewer_role_uuids
+        ]
+        with open(path, "w") as f:
+            json.dump(data, f)
+        call_command("cleanup_structure", stdout=StringIO())
+
+        call_command("import_structure", "-i", path, stdout=StringIO())
+
+        # Given anew, to the reviewer who accepted and not to the one who
+        # declined.
+        ((role_uuid, user_uuid, is_active),) = self._reviewer_roles()
+        self.assertNotIn(role_uuid.hex, reviewer_role_uuids)
+        self.assertEqual(user_uuid, self.profile.user.uuid)
+        self.assertTrue(is_active)
 
 
 class CallPanelsRoundTripTest(TestCase):

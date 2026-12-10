@@ -139,11 +139,13 @@ depends_on = [
     "waldur_core.checklist",
     "waldur_core.configuration",
     "waldur_core.logging",
+    "waldur_core.media",
     "waldur_core.permissions",
     "waldur_core.structure",
     "waldur_core.users",
     "waldur_mastermind.chat",
     "waldur_mastermind.common",
+    "waldur_mastermind.feedback",
     "waldur_mastermind.invoices",
     "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.accounts",
@@ -336,7 +338,6 @@ depends_on = [
     "waldur_mastermind.marketplace.plugins",
     "waldur_mastermind.marketplace.processors",
     "waldur_mastermind.marketplace.resources",
-    "waldur_mastermind.marketplace.signals",
     "waldur_mastermind.marketplace.usage",
     "waldur_mastermind.marketplace_metrics",
     "waldur_openstack",
@@ -435,7 +436,6 @@ depends_on = [
     "waldur_mastermind.marketplace.plugins",
     "waldur_mastermind.marketplace.processors",
     "waldur_mastermind.marketplace.resources",
-    "waldur_mastermind.marketplace.signals",
     "waldur_mastermind.marketplace.site_agent",
     "waldur_mastermind.marketplace.utils",
     "waldur_mastermind.policy",
@@ -680,7 +680,7 @@ depends_on = [
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.dependents",
     "waldur_mastermind.marketplace.enums",
-    "waldur_mastermind.marketplace.orderability",
+    "waldur_mastermind.marketplace.orders",
     "waldur_mastermind.marketplace.resources",
     "waldur_openstack",
 ]
@@ -808,7 +808,6 @@ depends_on = [
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.hooks",
     "waldur_mastermind.marketplace.managers",
-    "waldur_mastermind.marketplace.orderability",
     "waldur_mastermind.marketplace.orders",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.shared",
@@ -931,15 +930,6 @@ path = "waldur_mastermind.marketplace.processors"
 layer = "marketplace"
 depends_on = [
     "waldur_mastermind.marketplace.orders",
-]
-
-[[modules]]
-path = "waldur_mastermind.marketplace.orderability"
-layer = "marketplace"
-depends_on = [
-    "waldur_mastermind.marketplace.catalog",
-    "waldur_mastermind.marketplace.enums",
-    "waldur_mastermind.marketplace.plugins",
 ]
 
 [[modules]]
@@ -1107,7 +1097,6 @@ depends_on = [
     "waldur_mastermind.marketplace.pricing",
     "waldur_mastermind.marketplace.secret_options",
     "waldur_mastermind.marketplace.shared",
-    "waldur_mastermind.marketplace.signals",
     "waldur_mastermind.marketplace.task_names",
     "waldur_mastermind.marketplace.utils",
 ]
@@ -1555,6 +1544,7 @@ expose = [
     "models(\\..*)?",
     "limits(\\..*)?",
     "spending_periods(\\..*)?",
+    "releases(\\..*)?",
     "options(\\..*)?",
     "permissions(\\..*)?",
     "fields(\\..*)?",
@@ -1564,6 +1554,8 @@ expose = [
     "agent_configuration(\\..*)?",
     "detail_loaders(\\..*)?",
     "services(\\..*)?",
+    "exporting(\\..*)?",
+    "events(\\..*)?",
 ]
 
 # Catalog's HTTP layer, for the contexts that compose or subclass its views

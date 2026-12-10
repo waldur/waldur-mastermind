@@ -9,7 +9,6 @@ from django.core.exceptions import (
     ObjectDoesNotExist,
     ValidationError,
 )
-from django.db import transaction
 from django.db.models import (
     Count,
     Manager,
@@ -65,6 +64,7 @@ from waldur_mastermind.marketplace import (
 )
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog.fields import PublicPlanField
 from waldur_mastermind.marketplace.catalog.options import (
     display_limits,
@@ -90,9 +90,6 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.managers import OfferingQuerySet
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
-
-# The smallest price step, used to render prices with a fixed number of places.
-from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
 from waldur_mastermind.marketplace.orders.serializers import OrderDetailsSerializer
 from waldur_mastermind.marketplace.orders.utils import check_pending_order_exists
 from waldur_mastermind.marketplace.resource_projects import (
@@ -820,6 +817,16 @@ class ResourceListSerializer(serializers.ListSerializer):
         return super().to_representation(resources)
 
 
+class ResourceReleaseSettingsSerializer(serializers.Serializer):
+    """How the resource's offering names its releases, and whether it has any."""
+
+    enabled = serializers.BooleanField()
+    label = serializers.CharField(help_text="What the offering calls a release.")
+    upgrade_policy = serializers.ChoiceField(
+        choices=catalog_releases.UPGRADE_POLICY_CHOICES
+    )
+
+
 class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerializer):
     project_slug = serializers.ReadOnlyField(source="project.slug")
     spending_limits = SpendingLimitsField(
@@ -844,6 +851,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         "left out, as {state: count}. States with no keys are absent."
     )
     offering_account_settings = serializers.SerializerMethodField()
+    offering_release_settings = serializers.SerializerMethodField()
     option_secrets = serializers.SerializerMethodField(
         help_text=OPTION_SECRETS_HELP_TEXT
     )
@@ -942,6 +950,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
             "offering_account_settings",
             "display_limits",
             "option_secrets",
+            "offering_release_settings",
         )
         read_only_fields = (
             "backend_metadata",
@@ -1391,6 +1400,15 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
     def get_offering_account_settings(self, resource: resources_models.Resource):
         return resource.offering.account_settings
 
+    @extend_schema_field(ResourceReleaseSettingsSerializer)
+    def get_offering_release_settings(self, resource: resources_models.Resource):
+        settings = catalog_releases.ReleaseSettings.of(resource.offering)
+        return {
+            "enabled": settings.enabled,
+            "label": settings.label,
+            "upgrade_policy": settings.upgrade_policy,
+        }
+
     @extend_schema_field(serializers.DictField(child=serializers.IntegerField()))
     def get_api_key_counts(self, resource: resources_models.Resource) -> dict[str, int]:
         page = self._page(resource)
@@ -1679,6 +1697,87 @@ class ResourceReallocateLimitsResponseSerializer(serializers.Serializer):
     )
 
 
+class ReleaseChangelogSerializer(serializers.Serializer):
+    version = serializers.CharField()
+    released_at = serializers.DateTimeField(allow_null=True)
+    changelog = serializers.CharField(help_text="Markdown.")
+
+
+class ResourceReleaseSerializer(ReleaseChangelogSerializer):
+    uuid = serializers.UUIDField()
+    status = serializers.ChoiceField(
+        choices=catalog_models.OfferingRelease.Statuses.CHOICES
+    )
+    stability = serializers.SerializerMethodField()
+
+    @extend_schema_field(
+        serializers.ChoiceField(choices=catalog_releases.STABILITY_CHOICES)
+    )
+    def get_stability(self, release) -> str:
+        return catalog_releases.parse(release.version).stability
+
+
+class ResourceReleaseTargetSerializer(ResourceReleaseSerializer):
+    is_upgrade = serializers.SerializerMethodField()
+    included_releases = serializers.SerializerMethodField()
+
+    def get_is_upgrade(self, release) -> bool:
+        current = self.context["current"]
+        if not current:
+            return True
+        try:
+            return (
+                catalog_releases.parse(release.version).key
+                > catalog_releases.parse(current).key
+            )
+        except ValueError:
+            return True
+
+    @extend_schema_field(ReleaseChangelogSerializer(many=True))
+    def get_included_releases(self, release):
+        """The releases the move brings in, oldest first, with their changelogs."""
+        return ReleaseChangelogSerializer(
+            catalog_releases.releases_between(
+                self.context["releases"], self.context["current"], release
+            ),
+            many=True,
+        ).data
+
+
+class ResourceReleaseTargetsSerializer(serializers.Serializer):
+    current_version = serializers.CharField(
+        help_text="The release the resource runs; empty when none."
+    )
+    current = ResourceReleaseSerializer(
+        allow_null=True,
+        help_text="The offering's release the resource runs, if the offering "
+        "still has it.",
+    )
+    pending_version = serializers.CharField(
+        help_text="The release an unfinished order moves the resource to; empty "
+        "when none."
+    )
+    settings = ResourceReleaseSettingsSerializer()
+    targets = ResourceReleaseTargetSerializer(
+        many=True, help_text="The releases the resource may move to, newest first."
+    )
+    change_refusal = serializers.CharField(
+        allow_blank=True,
+        help_text="Why the resource cannot move to another release now: the "
+        "offering's rules, its integration, the resource's state or an "
+        "unfinished change. Empty when it can move to one of the targets.",
+    )
+
+
+class ResourceSwitchReleaseSerializer(serializers.Serializer):
+    release_version = serializers.CharField(
+        max_length=100, help_text="Version of the release to move the resource to."
+    )
+    request_comment = serializers.CharField(
+        required=False, allow_blank=True, write_only=True
+    )
+
+
 class ResourceSwitchPlanSerializer(serializers.HyperlinkedModelSerializer):
     class Meta:
         model = resources_models.Resource
@@ -1907,27 +2006,7 @@ class ResourceRenewSerializer(serializers.Serializer):
         return attrs
 
 
-class ResourceEndDateUpdateMixin:
-    """Write the end date and who set it, and nothing else.
-
-    A full save would write back every field of the resource as the view loaded
-    it, undoing whatever a concurrent request, such as the agent reporting the
-    resource OK, changed in between.
-    """
-
-    def update(self, instance, validated_data):
-        update_fields = ["end_date_requested_by"]
-        if "end_date" in validated_data:
-            instance.end_date = validated_data["end_date"]
-            update_fields.append("end_date")
-        instance.end_date_requested_by = self.context["request"].user
-        instance.save(update_fields=update_fields)
-        return instance
-
-
-class ResourceEndDateByProviderSerializer(
-    ResourceEndDateUpdateMixin, serializers.ModelSerializer
-):
+class ResourceEndDateByProviderSerializer(serializers.ModelSerializer):
     """Deprecated: Use ResourceEndDateSerializer instead."""
 
     class Meta:
@@ -1953,9 +2032,7 @@ class ResourceEndDateByProviderSerializer(
         return end_date
 
 
-class ResourceEndDateSerializer(
-    ResourceEndDateUpdateMixin, serializers.ModelSerializer
-):
+class ResourceEndDateSerializer(serializers.ModelSerializer):
     """Direct end-date write for holders of SET_RESOURCE_END_DATE.
 
     A set date uses the same bounds as resource PATCH and end-date change
@@ -2541,7 +2618,15 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
         return getattr(view, "action", None) == "update_options_direct"
 
     def validate_options(self, attrs):
+        # The model field is a nullable JSONField, so DRF lets null and any
+        # JSON value through to here; only an object of option values is an
+        # update.
+        if not isinstance(attrs, dict):
+            raise serializers.ValidationError(
+                _("Options must be an object of option values.")
+            )
         resource: resources_models.Resource = self.instance
+        attrs = catalog_releases.check_options_keep_release(resource.options, attrs)
         resource_options = resource.offering.resource_options
         if not resource_options or not resource_options.get("options"):
             raise serializers.ValidationError(
@@ -2605,52 +2690,22 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
         )
 
     def _validate_unique_options(self, values):
-        # Only values that change are checked, as at provider approval: a
-        # client may send the whole option set, and a value the resource
-        # already holds, even one it shares with another resource from before
-        # the option was made unique, must not block the change.
-        resource: resources_models.Resource = self.instance
-        current = resource.options or {}
-        orders_unique_options.validate_unique_options(
-            resource.offering,
-            resource.offering.resource_options.get("options"),
-            {key: value for key, value in values.items() if current.get(key) != value},
-            "options",
-            exclude_resource=resource,
-        )
+        resources_utils.validate_unique_option_changes(self.instance, values)
 
-    def lock_and_validate_unique_options(self):
-        """Re-check the submitted values under the offering lock.
-
-        Must run inside the transaction that writes them: the resource update
-        below, or the update order that carries them when the offering changes
-        options through orders.
-        """
-        resource: resources_models.Resource = self.instance
-        orders_unique_options.lock_offering_for_unique_options(
-            resource.offering, resource.offering.resource_options.get("options")
-        )
+    @property
+    def submitted_options(self) -> list[str]:
+        """The names of the options the caller sent, of the full set the
+        validated data holds."""
         submitted = self.initial_data.get("options")
-        if isinstance(submitted, dict):
-            self._validate_unique_options(
-                {
-                    key: value
-                    for key, value in self.validated_data.get("options", {}).items()
-                    if key in submitted
-                }
-            )
+        return list(submitted) if isinstance(submitted, dict) else []
 
     def update(self, instance, validated_data):
-        with transaction.atomic():
-            self.lock_and_validate_unique_options()
-            # Saved over the row as it is under the lock: a change to the model
-            # selection is told to the resource's keys by comparing it with the
-            # stored one, which a concurrent update may have changed since the
-            # instance was read.
-            locked = resources_models.Resource.objects.select_for_update().get(
-                pk=instance.pk
-            )
-            return super().update(locked, validated_data)
+        # Saving the instance this serializer was given would write a copy
+        # that may be stale over the stored options, unlocked.
+        raise NotImplementedError(
+            "Resource options are written by resources.services "
+            "(update_resource_options, write_resource_options)."
+        )
 
 
 class ResourceOfferingSerializer(serializers.ModelSerializer):
