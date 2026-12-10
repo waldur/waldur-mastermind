@@ -8,7 +8,7 @@ import dataclasses
 import datetime
 import enum
 from decimal import Decimal
-from typing import Any, TypedDict, cast
+from typing import Any, cast
 
 from django.core import exceptions as django_exceptions
 from django.db import transaction
@@ -18,9 +18,10 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework import serializers
 from rest_framework.request import Request
 
+from waldur_core.configuration import config
 from waldur_core.core.models import User
+from waldur_core.core.permissions import has_support_access
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace import plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.enums import (
@@ -33,6 +34,12 @@ from waldur_mastermind.marketplace.orders import permissions as orders_permissio
 from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders.option_changes import clean_option_change
+from waldur_mastermind.marketplace.orders.order_checks import (
+    CheckedNewOrder,
+    CheckedOrderEdit,
+    OrderCheckSkip,
+    PendingOrderEdit,
+)
 from waldur_mastermind.marketplace.orders.previews import Preview
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import option_secrets as resource_secrets
@@ -65,68 +72,25 @@ class OrderActor:
         return self.call
 
 
-class OrderCheckSkip(enum.Flag):
-    """Checks a caller of ``place_order`` has settled elsewhere."""
-
-    NONE = 0
-    AVAILABILITY = enum.auto()
-    OFFERING_ACCESS = enum.auto()
-    TERMS_OF_SERVICE = enum.auto()
-    PROJECT_POLICY = enum.auto()
-    ORDER_FORM = enum.auto()
-    OFFERING_TYPE = enum.auto()
-    QUOTAS = enum.auto()
-    LIMIT_INCREASE_ONLY = enum.auto()
-
-    DECIDED_ELSEWHERE = (
-        AVAILABILITY
-        | OFFERING_ACCESS
-        | TERMS_OF_SERVICE
-        | PROJECT_POLICY
-        | ORDER_FORM
-        | OFFERING_TYPE
-        | QUOTAS
-        | LIMIT_INCREASE_ONLY
-    )
-
-
 class EndDate(enum.Enum):
     """Where a new resource's end date comes from, when not given as a date."""
 
     FROM_ATTRIBUTES = "from-attributes"
 
 
-@dataclasses.dataclass(frozen=True)
-class CheckedNewOrder:
-    attributes: dict[str, Any]
-    spending_limits: dict[str, Any] | None
-
-
-@dataclasses.dataclass(frozen=True)
-class CheckedOrderEdit:
-    changes: dict[str, Any]
-    secrets: dict[str, Any] | None
-
-
-class PendingOrderEdit(TypedDict, total=False):
-    attributes: dict[str, Any]
-    limits: dict[str, Any]
-    start_date: datetime.date | None
-
-
 class OrderStage(enum.Enum):
     """The stages an order is placed through, in the order they run."""
 
-    # check_new_order: the offering, plan and order form values of a new
+    # order_checks.clean_new_order: the offering, plan and order form values of a new
     # resource; then, when placing it, its unique values under their lock.
     ORDER_FORM = "order_form"
     # build_new_resource: pricing the new resource, which asks the cost
     # policies whether it may be created.
     RESOURCE = "resource"
-    # check_order: organization and project state, offering availability and
+    # run_order_checks: organization and project state, offering availability and
     # access, terms of service and the offering type's own validation.
     ORDER = "order"
-    # check_quotas: the plugins' quotas on a new resource.
+    # order_checks.check_quotas: the plugins' quotas on a new resource.
     QUOTAS = "quotas"
 
 
@@ -380,7 +344,7 @@ def _run_stages(
     try:
         if resource is None:
             if checked is None:
-                checked = check_new_order(
+                checked = order_checks.clean_new_order(
                     project=project,
                     offering=offering,
                     actor=actor,
@@ -399,7 +363,7 @@ def _run_stages(
                     (offering.options or {}).get("options"),
                     (offering.resource_options or {}).get("options"),
                 )
-                orders_utils.validate_unique_order_values(offering, attributes)
+                order_checks.check_unique_order_values(offering, attributes)
                 catalog_releases.lock_release(
                     offering, catalog_releases.release_of(attributes)
                 )
@@ -441,7 +405,7 @@ def _run_stages(
             consumer_reviewed_by=consumer_reviewed_by,
             state=state,
         )
-        check_order(
+        run_order_checks(
             order,
             actor,
             accepting_terms_of_service=accepting_terms_of_service,
@@ -453,7 +417,7 @@ def _run_stages(
 
         if builds_resource and not skip & OrderCheckSkip.QUOTAS:
             stage = OrderStage.QUOTAS
-            check_quotas(order, actor, preview=preview)
+            order_checks.check_quotas(order, actor, preview=preview)
             passed.append(stage)
     except ORDER_REFUSALS as error:
         if run is not _Run.PREVIEW:
@@ -569,50 +533,7 @@ def build_new_resource(
     return resource
 
 
-def check_new_order(
-    *,
-    project: structure_models.Project,
-    offering: catalog_models.Offering,
-    actor: OrderActor,
-    plan: catalog_models.Plan | None,
-    attributes: dict[str, Any],
-    spending_limits: dict[str, Any] | None,
-    start_date: datetime.date | None,
-    accepting_terms_of_service: bool,
-    skip: OrderCheckSkip = OrderCheckSkip.NONE,
-) -> CheckedNewOrder:
-    cleaned_attrs, cleaned_limits = order_checks.check_new_order_values(
-        project=project,
-        offering=offering,
-        actor=actor,
-        plan=plan,
-        attributes=attributes,
-        spending_limits=spending_limits,
-        start_date=start_date,
-        accepting_terms_of_service=accepting_terms_of_service,
-        skip=skip,
-        skip_cls=OrderCheckSkip,
-    )
-    # A caller that settled the order form elsewhere may leave the release out.
-    release_version = catalog_releases.release_of(cleaned_attrs)
-    if release_version or not skip & OrderCheckSkip.ORDER_FORM:
-        cleaned_attrs = catalog_releases.with_new_order_release(offering, cleaned_attrs)
-    return CheckedNewOrder(cleaned_attrs, cleaned_limits)
-
-
-def offering_requires_start_date(offering: catalog_models.Offering) -> bool:
-    return order_checks.offering_requires_start_date(offering)
-
-
-def validate_prepaid_duration_against_component(
-    duration_in_months: int, component: Any, field_name: str
-) -> None:
-    order_checks.validate_prepaid_duration_against_component(
-        duration_in_months, component, field_name
-    )
-
-
-def check_order(
+def run_order_checks(
     order: orders_models.Order,
     actor: OrderActor,
     *,
@@ -621,36 +542,56 @@ def check_order(
     skip: OrderCheckSkip,
     preview: Preview | None = None,
 ) -> None:
-    order_checks.check_placed_order(
-        order,
-        actor,
-        accepting_terms_of_service=accepting_terms_of_service,
-        checks_limits=checks_limits,
-        skip=skip,
-        skip_cls=OrderCheckSkip,
-        preview=preview,
+    """The checks of a placed order, in the order they run, recording the
+    consent of a user who accepts the offering's terms with it."""
+    order_checks.check_order_access(order, actor, skip=skip)
+    if (
+        not skip & OrderCheckSkip.TERMS_OF_SERVICE
+        and config.ENFORCE_USER_CONSENT_FOR_OFFERINGS
+    ):
+        record_offering_consent(
+            order, actor, accepting_terms_of_service, preview=preview
+        )
+    order_checks.check_order_rules(
+        order, actor, checks_limits=checks_limits, skip=skip, preview=preview
     )
 
 
-def check_availability(order: orders_models.Order) -> None:
-    order_checks.check_availability(order)
-
-
-def confirm_offering_consent(
+def record_offering_consent(
     order: orders_models.Order,
     actor: OrderActor,
     accepting_terms_of_service: bool,
     preview: Preview | None = None,
 ) -> None:
-    order_checks.confirm_offering_consent(
-        order, actor, accepting_terms_of_service, preview=preview
+    """Record the consent of a user who accepts the terms with the order (a
+    remote offering pushes only consenting users). Only where the provider
+    creates offering users is every order refused without it."""
+    offering = order.offering
+    if has_support_access(actor.request):
+        return
+    if not offering.has_terms_of_service():
+        return
+    if offering.check_user_consent(actor.user):
+        return
+    if not accepting_terms_of_service:
+        if offering.plugin_options.get(
+            "service_provider_can_create_offering_user", False
+        ):
+            raise serializers.ValidationError(
+                _("You must accept Terms of Service before creating orders.")
+            )
+        return
+    if preview is not None:
+        # A preview records no consent; the order placed for real does.
+        return
+    active_tos = offering.terms_of_service_configs.filter(is_active=True).first()
+    version = active_tos.version if active_tos else ""
+    # A revoked consent is given again, as in UserOfferingConsentCreateSerializer.
+    catalog_models.UserOfferingConsent.objects.update_or_create(
+        user=actor.user,
+        offering=offering,
+        defaults={"version": version, "revocation_date": None},
     )
-
-
-def check_quotas(
-    order: orders_models.Order, actor: OrderActor, preview: Preview | None = None
-) -> None:
-    order_checks.check_quotas(order, actor, plugins.manager, preview=preview)
 
 
 def update_pending_order(
@@ -660,7 +601,9 @@ def update_pending_order(
     edit: PendingOrderEdit | CheckedOrderEdit,
 ) -> orders_models.Order:
     if not isinstance(edit, CheckedOrderEdit):
-        edit = check_pending_order_edit(order=order, actor=actor, edit=edit)
+        edit = order_checks.clean_pending_order_edit(
+            order=order, actor=actor, edit=edit
+        )
     changes, secrets = edit.changes, edit.secrets
     with transaction.atomic():
         locked, _resource = order_checks.lock_resource_then_order(order)
@@ -704,18 +647,6 @@ def update_pending_order(
                 order.resource, secrets, actor.user
             )
     return order
-
-
-def check_pending_order_edit(
-    *,
-    order: orders_models.Order,
-    actor: OrderActor,
-    edit: PendingOrderEdit,
-) -> CheckedOrderEdit:
-    changes, secrets = order_checks.clean_pending_order_edit(
-        order=order, actor=actor, changes=dict(edit)
-    )
-    return CheckedOrderEdit(changes=changes, secrets=secrets)
 
 
 def refusal_text(error: serializers.ValidationError) -> str:

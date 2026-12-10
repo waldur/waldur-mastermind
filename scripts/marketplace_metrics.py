@@ -93,6 +93,8 @@ PRE_SERIALIZER_FIELDS = "waldur_core.core.signals.pre_serializer_fields"
 # What another app may import from the marketplace (#1495). A target counts
 # as public when one of the parts after ``waldur_mastermind.marketplace`` is
 # one of these; ``models`` is public but reported apart, as read-model access.
+# An aggregate's ``*_checks`` module is its rules, which another app's
+# serializer calls as the marketplace's own do (#1578).
 PUBLIC_SURFACE = {
     "models",
     "enums",
@@ -102,6 +104,9 @@ PUBLIC_SURFACE = {
     "plugins",
     "processors",
     "api_extensions",
+    "order_checks",
+    "resource_checks",
+    "offering_checks",
 }
 
 

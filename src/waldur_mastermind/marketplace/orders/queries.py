@@ -29,7 +29,8 @@ from waldur_core.core.permissions import has_staff_access
 from waldur_mastermind.marketplace import plugins
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.enums import OfferingStates, OrderTypes
+from waldur_mastermind.marketplace.enums import OfferingStates, OrderStates, OrderTypes
+from waldur_mastermind.marketplace.orders import models as orders_models
 
 # The offering states an order may still be placed in, as the marketplace's
 # own order validation has them.
@@ -106,7 +107,7 @@ def plans_open_to(plans, project, request):
 def orderable_plans(offering, project, request):
     """The plans of ``offering`` an order in ``project`` may move to: not
     archived, and open to the project's organization, as the order's checks
-    hold it (``order_checks.check_placed_order``)."""
+    hold it (``order_checks.check_order_access``)."""
     plans = catalog_models.Plan.objects.filter(offering=offering, archived=False)
     return plans_open_to(plans, project, request).distinct()
 
@@ -196,3 +197,24 @@ def change_problem(resource, plan=None, limits=None) -> str:
             "offering": offering.name
         }
     return _limits_problem(offering, plan or resource.plan, limits)
+
+
+def has_pending_order(resource) -> bool:
+    """Whether ``resource`` has an order waiting for review or executing."""
+    if resource is not None and resource.pk is None:
+        # A resource an order is about to create has no orders yet, and an
+        # unsaved instance cannot be used in a query.
+        return False
+    states = (
+        OrderStates.PENDING_CONSUMER,
+        OrderStates.PENDING_PROVIDER,
+        OrderStates.EXECUTING,
+    )
+    # A subset of OrderStates.PENDING_STATES, so the page-wide prefetch of
+    # pending orders made by list views answers it without a query.
+    prefetched = getattr(resource, "prefetched_pending_orders", None)
+    if prefetched is not None:
+        return any(order.state in states for order in prefetched)
+    return orders_models.Order.objects.filter(
+        resource=resource, state__in=states
+    ).exists()

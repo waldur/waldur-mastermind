@@ -198,7 +198,7 @@ class PrepareOrderTool(BaseTool):
             return self._result(project, offering, plan, checks)
 
         serializer = view.get_serializer(data=data)
-        # Validating the request runs orders.services.check_new_order.
+        # Validating the request runs orders.order_checks.clean_new_order.
         passed, _ = order_preview.run_check(
             checks, "order", lambda: serializer.is_valid(raise_exception=True)
         )

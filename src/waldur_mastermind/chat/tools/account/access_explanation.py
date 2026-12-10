@@ -79,6 +79,7 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.managers import filter_orders_for_user
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
+from waldur_mastermind.marketplace.orders import queries as order_queries
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders import views as orders_views
 from waldur_mastermind.marketplace.resources import models as resources_models
@@ -841,9 +842,9 @@ def _offering_order_refusals(user, offering, project) -> list[Found]:
         return found
     request = AccessContext(user if user is not None else AnonymousUser()).as_request()
     check = (
-        orders_permissions.validate_public_offering
+        orders_permissions.check_public_offering_permission
         if offering.shared
-        else orders_permissions.validate_private_offering
+        else orders_permissions.check_private_offering_permission
     )
     try:
         check(offering, project, request)
@@ -894,7 +895,7 @@ def blockers(
         if catalog_permissions.offering_is_restricted(target) and user is not None:
             _restriction(report, user, target, project, sight)
     if rule.key == "resource.terminate":
-        if orders_utils.check_pending_order_exists(
+        if order_queries.has_pending_order(
             target
         ) and not orders_utils.get_pending_consumer_terminate_order(target):
             report.add(

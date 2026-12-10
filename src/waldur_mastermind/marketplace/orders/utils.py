@@ -29,7 +29,6 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_rules
 from waldur_mastermind.marketplace.orders import services as orders_services
-from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
 
 logger = logging.getLogger(__name__)
 
@@ -91,18 +90,6 @@ def process_order(order: orders_models.Order, user):
                 skip_if_finished=True,
                 resource_erred=True,
             )
-
-
-def validate_order(order, request, preview=None):
-    """Run the offering type's own validation of ``order``; ``preview`` is
-    the ``orders.previews.Preview`` when the order is only previewed."""
-    processor = get_order_processor(order)
-    if processor:
-        try:
-            processor(order, preview=preview).validate_order(request)
-        except NotImplementedError:
-            # It is okay if validation is not implemented yet
-            pass
 
 
 def get_order_url(order):
@@ -216,44 +203,6 @@ def keep_renewal_order_attributes(order, attributes):
     }
     kept.update({key: stored[key] for key in RENEWAL_ORDER_ATTRIBUTES if key in stored})
     return kept
-
-
-def validate_unique_order_values(
-    offering, attributes, keys=None, exclude_resource=None, exclude_order=None
-):
-    """Check the values of a create order against the offering's unique options.
-
-    The order form values are checked against unique order options. The ones
-    that also name a resource option are copied to the resource's options (see
-    copy_order_options_to_resource), so they are checked against unique
-    resource options too. `keys` limits the check to those option names, for
-    callers that change only some values.
-    """
-    attributes = attributes or {}
-    options = (offering.options or {}).get("options")
-    resource_options = (offering.resource_options or {}).get("options") or {}
-    copied = strip_hidden_options(
-        resource_options,
-        {key: attributes[key] for key in resource_options if key in attributes},
-    )
-    if keys is not None:
-        attributes = {key: value for key, value in attributes.items() if key in keys}
-        copied = {key: value for key, value in copied.items() if key in keys}
-    orders_unique_options.validate_unique_options(
-        offering,
-        options,
-        attributes,
-        "attributes",
-        exclude_resource=exclude_resource,
-        exclude_order=exclude_order,
-    )
-    orders_unique_options.validate_unique_options(
-        offering,
-        resource_options,
-        copied,
-        "options",
-        exclude_resource=exclude_resource,
-    )
 
 
 def format_limits_list(components_map, limits):
@@ -570,26 +519,6 @@ def get_new_order_notification_recipients(order) -> list[str]:
         )
 
     return sorted(emails)
-
-
-def check_pending_order_exists(resource):
-    if resource is not None and resource.pk is None:
-        # A resource an order is about to create has no orders yet, and an
-        # unsaved instance cannot be used in a query.
-        return False
-    states = (
-        OrderStates.PENDING_CONSUMER,
-        OrderStates.PENDING_PROVIDER,
-        OrderStates.EXECUTING,
-    )
-    # A subset of OrderStates.PENDING_STATES, so the page-wide prefetch of
-    # pending orders made by list views answers it without a query.
-    prefetched = getattr(resource, "prefetched_pending_orders", None)
-    if prefetched is not None:
-        return any(order.state in states for order in prefetched)
-    return orders_models.Order.objects.filter(
-        resource=resource, state__in=states
-    ).exists()
 
 
 def get_pending_consumer_terminate_order(resource):

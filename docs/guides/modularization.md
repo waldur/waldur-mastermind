@@ -303,6 +303,10 @@ follow three boundary rules when interacting with marketplace contexts:
 - **Upstream `models` are Published Language for reads**: downstream apps may
   import marketplace domain `models` and `enums` to filter, join and annotate
   `QuerySet`s downward (`PUBLIC_SURFACE` in `scripts/marketplace_metrics.py`).
+- **Upstream rules are called, not copied**: a downstream serializer that
+  refuses what a marketplace command would refuse calls the aggregate's
+  `*_checks` module (`orders.order_checks`, `resources.resource_checks`,
+  `catalog.offering_checks`), which is public as `services` is.
 - **State changes go exclusively through upstream `services`**: downstream apps
   do not construct `Order` rows or mutate `Order`, `Resource` and `Offering`
   fields directly; they invoke `orders.services` (placement, review, execution

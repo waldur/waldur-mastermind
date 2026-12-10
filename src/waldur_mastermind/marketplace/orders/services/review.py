@@ -25,9 +25,7 @@ from waldur_mastermind.marketplace.orders import order_approval, order_checks
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.orders import utils as orders_utils
-from waldur_mastermind.marketplace.orders.services.execution import (
-    check_creation_end_date_not_reached,
-)
+from waldur_mastermind.marketplace.orders.services import settlement
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +137,7 @@ def approve_by_consumer(*, order: orders_models.Order, reviewer: User) -> str:
             )
         locked.review_by_consumer(reviewer)
         outcome = _transition_from_consumer_approval(locked, reviewer)
-        order_checks.sync_order_in_memory(order, locked)
+        settlement.sync_order_in_memory(order, locked)
         return outcome
 
 
@@ -238,7 +236,7 @@ def approve_by_project(
         if next_state == OrderStates.PENDING_START_DATE:
             locked.state = OrderStates.PENDING_START_DATE
             locked.save(update_fields=["state"])
-            order_checks.sync_order_in_memory(order, locked)
+            settlement.sync_order_in_memory(order, locked)
             return "pending_start_date"
 
         if next_state == OrderStates.EXECUTING:
@@ -248,7 +246,7 @@ def approve_by_project(
                 locked, system_robot
             )
             orders_tasks.process_order_on_commit(locked, actor_user)
-            order_checks.sync_order_in_memory(order, locked)
+            settlement.sync_order_in_memory(order, locked)
             return "executing"
 
         locked.state = OrderStates.PENDING_PROVIDER
@@ -257,7 +255,7 @@ def approve_by_project(
         transaction.on_commit(
             lambda: orders_tasks.notify_provider_about_pending_order.delay(order_uuid)
         )
-        order_checks.sync_order_in_memory(order, locked)
+        settlement.sync_order_in_memory(order, locked)
         return "pending_provider"
 
 
@@ -277,9 +275,9 @@ def approve_by_provider(
             raise IncorrectStateException(
                 _("Order is no longer pending provider review.")
             )
-        check_creation_end_date_not_reached(locked, locked_resource)
+        order_checks.check_creation_end_date_not_reached(locked, locked_resource)
 
-        order_checks.apply_provider_approval_attributes(locked, provider_attributes)
+        settlement.apply_provider_approval_attributes(locked, provider_attributes)
         locked.review_by_provider(reviewer)
 
         if (
@@ -294,7 +292,7 @@ def approve_by_provider(
                 locked.pk,
                 locked.start_date,
             )
-            order_checks.sync_order_in_memory(order, locked)
+            settlement.sync_order_in_memory(order, locked)
             return "pending_start_date"
 
         locked.set_state_executing()
@@ -306,7 +304,7 @@ def approve_by_provider(
             locked.resource,
         )
         orders_tasks.process_order_on_commit(locked, reviewer)
-        order_checks.sync_order_in_memory(order, locked)
+        settlement.sync_order_in_memory(order, locked)
         return "executing"
 
 
@@ -340,7 +338,7 @@ def reject_by_consumer(
         locked.review_by_consumer(reviewer)
         locked.reject()
         locked.save()
-        order_checks.sync_order_in_memory(order, locked)
+        settlement.sync_order_in_memory(order, locked)
     return locked
 
 
@@ -361,7 +359,7 @@ def reject_by_provider(
         locked.review_by_provider(reviewer)
         locked.reject()
         locked.save()
-        order_checks.sync_order_in_memory(order, locked)
+        settlement.sync_order_in_memory(order, locked)
     return locked
 
 
@@ -382,7 +380,7 @@ def cancel_order(
         if termination_comment:
             update_fields.append("termination_comment")
         locked.save(update_fields=update_fields)
-        order_checks.sync_order_in_memory(order, locked)
+        settlement.sync_order_in_memory(order, locked)
     return locked
 
 
@@ -432,8 +430,8 @@ def retry_order(*, order: orders_models.Order, actor: User) -> orders_models.Ord
             ]
         )
         orders_tasks.process_order_on_commit(locked, actor)
-        order_checks.sync_resource_in_memory(order.resource, resource)
-        order_checks.sync_order_in_memory(order, locked)
+        settlement.sync_resource_in_memory(order.resource, resource)
+        settlement.sync_order_in_memory(order, locked)
     return locked
 
 
@@ -459,7 +457,7 @@ def _set_order_party_info(
         order_uuid_hex = locked.uuid.hex
         domain_events.publish(orders_events.OrderInfoSet(order=locked, action=action))
         transaction.on_commit(lambda: notify_task.delay(order_uuid_hex))
-        order_checks.sync_order_in_memory(order, locked)
+        settlement.sync_order_in_memory(order, locked)
     return locked
 
 

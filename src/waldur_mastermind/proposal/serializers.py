@@ -63,9 +63,7 @@ from waldur_mastermind.marketplace.catalog.serializers import (
 from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes
 from waldur_mastermind.marketplace.managers import filter_orders_for_user
 from waldur_mastermind.marketplace.orders import models as orders_models
-from waldur_mastermind.marketplace.orders.services import (
-    validate_prepaid_duration_against_component,
-)
+from waldur_mastermind.marketplace.orders import order_checks
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.shared.fields import LimitValueField
 from waldur_mastermind.matrix_chat import managers as matrix_managers
@@ -2778,9 +2776,7 @@ def _validate_prepaid_duration(
             {PREPAID_DURATION_FIELD: _("This offering is not sold by the month.")}
         )
     for component in prepaid_components:
-        validate_prepaid_duration_against_component(
-            months, component, PREPAID_DURATION_FIELD
-        )
+        order_checks.check_prepaid_duration(months, component, PREPAID_DURATION_FIELD)
 
     if proposal_round is None:
         # A call-level check, as for a template: the cap depends on the round.
