@@ -536,7 +536,7 @@ adapters in one step without scanning multi-thousand-line modules:
 - `permissions.py`: declarative permission predicates (`@access.describes` and
   `permission_factory` checks).
 - `<aggregate>_checks.py` (`orders/order_checks.py`,
-  `catalog/offering_checks.py`): the rules one aggregate keeps. Commands call
+  `resources/resource_checks.py`, `catalog/offering_checks.py`): the rules one aggregate keeps. Commands call
   them inside their lock and transaction; a serializer or a view's
   `*_validators` may call them for an early refusal, never as the only guard.
   They check and clean, and may read rows and lock them; they never save a
@@ -575,7 +575,8 @@ adapters in one step without scanning multi-thousand-line modules:
   | `validate_*`, `validate()` | DRF field and object hooks, `Model.clean` | `serializers`, `models` |
 
   `marketplace/tests/test_check_placement.py` refuses a module-level rule in
-  `views.py`, `utils.py`, `services` or `serializers.py`.
+  `views.py`, `utils.py` or `services`, and a module-level `validate_*` in
+  `serializers.py` or `permissions.py`.
 - **Component limits**: the rules an offering sets on its components
   (precision, bounds, derived limits, increase-only components) are
   `catalog.limits`; checking a resource's limits against its allocation,

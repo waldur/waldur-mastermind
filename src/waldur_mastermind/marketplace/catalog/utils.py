@@ -1,7 +1,6 @@
 import datetime
 import logging
 import os
-import re
 
 from django import forms
 from django.core.files.base import ContentFile
@@ -21,15 +20,11 @@ from django.db.models import (
 from django.db.models.fields import FloatField
 from django.db.models.functions import Coalesce
 from django.db.models.functions.math import Ceil
-from rest_framework import exceptions as rf_exceptions
 
 from waldur_core.configuration import config
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core import utils as core_utils
-from waldur_core.core.validators import (
-    is_potentially_dangerous_regex,
-    parse_expiration_reminders,
-)
+from waldur_core.core.validators import parse_expiration_reminders
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.media import downscale
@@ -242,29 +237,6 @@ def can_update_offering_in_any_scope(
         OFFERING_ADMIN_SOURCES,
         binding_on_path=binding_on_path,
     )
-
-
-def validate_backend_id_format(backend_id, offering):
-    """Check backend_id against the offering's format regex. Raises ValidationError if invalid."""
-    rules = offering.backend_id_rules or {}
-    fmt = rules.get("format", {})
-    regex = fmt.get("regex")
-    if not regex:
-        return
-
-    if is_potentially_dangerous_regex(regex):
-        # Skip validation for dangerous patterns
-        return
-
-    try:
-        if not re.fullmatch(regex, backend_id):
-            description = fmt.get("description", f"Must match pattern: {regex}")
-            raise rf_exceptions.ValidationError(
-                {"backend_id": f"Invalid format. {description}"}
-            )
-    except re.error:
-        # Skip validation for invalid patterns
-        return
 
 
 def _live_resource_exists():

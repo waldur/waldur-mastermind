@@ -36,7 +36,7 @@ from waldur_mastermind.marketplace.orders.option_changes import clean_option_cha
 from waldur_mastermind.marketplace.orders.previews import Preview
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import option_secrets as resource_secrets
-from waldur_mastermind.marketplace.resources import utils as resources_utils
+from waldur_mastermind.marketplace.resources import resource_checks
 from waldur_mastermind.marketplace.utils import parse_date
 
 
@@ -552,7 +552,7 @@ def build_new_resource(
         ),
     )
     if end_date is EndDate.FROM_ATTRIBUTES:
-        end_date = resources_utils.validate_end_date(
+        end_date = resource_checks.clean_end_date(
             offering,
             timezone.localdate(resource.created),
             parse_date(attributes.get("end_date")),

@@ -82,7 +82,7 @@ from waldur_mastermind.marketplace.orders import permissions as orders_permissio
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders import views as orders_views
 from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.marketplace.resources import permissions as resources_permissions
+from waldur_mastermind.marketplace.resources import resource_checks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.resources import views as resources_views
 from waldur_mastermind.marketplace.resources.filters import (
@@ -779,7 +779,7 @@ REFUSALS = (APIException, DjangoValidationError)
 VALIDATOR_CODES: dict[Callable, Blocker] = {
     structure_utils.project_is_empty: Blocker.PROJECT_NOT_EMPTY,
     structure_utils.check_project_end_date: Blocker.PROJECT_EXPIRED,
-    resources_permissions.validate_resource_terminate_state: Blocker.RESOURCE_STATE,
+    resource_checks.check_terminate_state: Blocker.RESOURCE_STATE,
     offering_checks.check_offering_editable: Blocker.OFFERING_ARCHIVED,
 }
 

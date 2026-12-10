@@ -134,7 +134,7 @@
       "target": "0 over 1 500",
       "ratchet": {
         "files_over_2000_lines": {
-          "value": 10,
+          "value": 9,
           "better": "lower"
         },
         "files_over_1500_lines": {
@@ -162,7 +162,7 @@
       "target": "all services, events, pricing",
       "ratchet": {
         "pyright_files": {
-          "value": 27,
+          "value": 28,
           "better": "higher"
         }
       },

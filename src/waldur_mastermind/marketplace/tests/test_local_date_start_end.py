@@ -34,10 +34,10 @@ from waldur_mastermind.marketplace.orders import order_checks
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.project_digest import EndDateProvider
+from waldur_mastermind.marketplace.resources import resource_checks
 from waldur_mastermind.marketplace.resources import (
     serializers as resources_serializers,
 )
-from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace.user_actions import ExpiringResourceProvider
 
@@ -200,13 +200,13 @@ class PastDateValidationTest(test.APITestCase):
     @TALLINN
     def test_order_end_date_yesterday_is_refused(self):
         with self.assertRaises(serializers.ValidationError):
-            resources_utils.validate_end_date(
+            resource_checks.clean_end_date(
                 self.fixture.offering, LOCAL_YESTERDAY, end_date=LOCAL_YESTERDAY
             )
 
     @UTC
     def test_order_end_date_yesterday_passes_on_utc_deployment(self):
-        resources_utils.validate_end_date(
+        resource_checks.clean_end_date(
             self.fixture.offering, LOCAL_YESTERDAY, end_date=LOCAL_YESTERDAY
         )
 
@@ -288,16 +288,14 @@ class TerminationOffsetTest(test.APITestCase):
     @TALLINN
     def test_end_date_at_max_offset_from_local_creation_date_is_allowed(self):
         self.assertEqual(
-            resources_utils.validate_end_date_for_resource(
-                self.resource, self.end_date
-            ),
+            resource_checks.clean_end_date_for_resource(self.resource, self.end_date),
             self.end_date,
         )
 
     @UTC
     def test_same_end_date_exceeds_max_offset_on_utc_deployment(self):
         with self.assertRaises(serializers.ValidationError):
-            resources_utils.validate_end_date_for_resource(self.resource, self.end_date)
+            resource_checks.clean_end_date_for_resource(self.resource, self.end_date)
 
 
 @freeze_time(JUST_AFTER_LOCAL_MIDNIGHT)

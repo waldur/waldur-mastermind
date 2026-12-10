@@ -44,8 +44,8 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import resource_checks
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
-from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.shared.permissions import any_permission
 from waldur_mastermind.marketplace.site_agent import (
     agent_import_serializers,
@@ -238,7 +238,7 @@ class BackendResourceViewSet(core_views.ActionsViewSet):
             )
 
         backend_id = backend_resource.backend_id
-        resources_utils.validate_backend_id(backend_id, offering)
+        resource_checks.check_backend_id(backend_id, offering)
         logger.info(
             "Importing the backend resource %s (%s)", backend_resource.name, backend_id
         )

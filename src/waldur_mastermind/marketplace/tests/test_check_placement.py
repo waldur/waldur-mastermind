@@ -24,15 +24,13 @@ CONTEXT_PACKAGES = ("orders", "resources", "catalog")
 
 # Where a module-level function with one of these prefixes is a rule out of place.
 CHECK_PREFIXES = ("check_", "validate_", "ensure_")
-# serializers.py may hold check_ helpers of its own request shape; only a
-# module-level validate_ there is a domain rule.
-SERIALIZER_PREFIXES = ("validate_",)
+# serializers.py may hold check_ helpers of its own request shape, and
+# permissions.py check_*_permission predicates; only a module-level validate_
+# there is a domain rule.
+VALIDATE_ONLY_PREFIXES = ("validate_",)
 
-# Rules still to move: to resources/resource_checks.py, a Resource's rules;
-# to orders/order_checks.py, an Order's.
+# Rules still to move to orders/order_checks.py, an Order's.
 NOT_YET_MOVED = {
-    # Checks a resource's backend id against its offering's format.
-    ("catalog/utils.py", "validate_backend_id_format"),
     ("orders/services/execution.py", "check_creation_end_date_not_reached"),
     ("orders/services/placement.py", "check_availability"),
     ("orders/services/placement.py", "check_new_order"),
@@ -40,24 +38,12 @@ NOT_YET_MOVED = {
     ("orders/services/placement.py", "check_pending_order_edit"),
     ("orders/services/placement.py", "check_quotas"),
     ("orders/services/placement.py", "validate_prepaid_duration_against_component"),
+    ("orders/permissions.py", "validate_plan_access"),
+    ("orders/permissions.py", "validate_private_offering"),
+    ("orders/permissions.py", "validate_public_offering"),
     ("orders/utils.py", "check_pending_order_exists"),
     ("orders/utils.py", "validate_order"),
     ("orders/utils.py", "validate_unique_order_values"),
-    ("resources/services.py", "check_pending_termination"),
-    ("resources/services.py", "ensure_operations_allowed"),
-    ("resources/utils.py", "validate_backend_id"),
-    ("resources/utils.py", "validate_backend_id_uniqueness"),
-    ("resources/utils.py", "validate_end_date"),
-    ("resources/utils.py", "validate_end_date_for_resource"),
-    ("resources/utils.py", "validate_reallocation"),
-    ("resources/utils.py", "validate_requested_limit_increase_only"),
-    ("resources/utils.py", "validate_source_component"),
-    ("resources/utils.py", "validate_source_resource"),
-    ("resources/utils.py", "validate_target_allocation"),
-    ("resources/utils.py", "validate_unique_option_changes"),
-    ("resources/views.py", "check_end_date_change_for_prepaid"),
-    ("resources/views.py", "check_order_creation_permission_for_limit_change_request"),
-    ("resources/views.py", "check_prepaid_resource"),
 }
 
 # Writes still in a *_checks module, to move to the commands that settle
@@ -99,7 +85,13 @@ def _rel(path: Path) -> str:
 def _adapter_modules():
     for package in CONTEXT_PACKAGES:
         root = MP_DIR / package
-        for name in ("views.py", "utils.py", "services.py", "serializers.py"):
+        for name in (
+            "views.py",
+            "utils.py",
+            "services.py",
+            "serializers.py",
+            "permissions.py",
+        ):
             if (root / name).exists():
                 yield root / name
         for sub in ("services", "views", "serializers"):
@@ -111,10 +103,11 @@ def rule_sites() -> set[tuple[str, str]]:
     """Module-level rules defined outside a ``*_checks`` module."""
     sites = set()
     for path in _adapter_modules():
-        is_serializers = path.name == "serializers.py" or path.parent.name == (
-            "serializers"
-        )
-        prefixes = SERIALIZER_PREFIXES if is_serializers else CHECK_PREFIXES
+        validate_only = path.name in (
+            "serializers.py",
+            "permissions.py",
+        ) or path.parent.name == ("serializers")
+        prefixes = VALIDATE_ONLY_PREFIXES if validate_only else CHECK_PREFIXES
         for node in ast.parse(path.read_text()).body:
             if isinstance(node, ast.FunctionDef) and node.name.startswith(prefixes):
                 sites.add((_rel(path), node.name))
