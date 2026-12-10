@@ -12,6 +12,7 @@ from django.db.models import (
 )
 from django.db.models.aggregates import Sum
 from django.db.models.functions import Coalesce
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
@@ -44,7 +45,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.serializers import Serializer
 
-from waldur_core.core import access, yaml_utils
+from waldur_core.core import access, features, yaml_utils
 from waldur_core.core import permissions as core_permissions
 from waldur_core.core import utils as core_utils
 from waldur_core.core import views as core_views
@@ -86,6 +87,7 @@ from waldur_mastermind.marketplace import (
 )
 from waldur_mastermind.marketplace.catalog import (
     detail_loaders,
+    offering_lint,
     offering_resources,
 )
 from waldur_mastermind.marketplace.catalog import exporting as catalog_exporting
@@ -2268,6 +2270,60 @@ class BaseProviderOfferingViewSet(
 
     move_offering_serializer_class = catalog_serializers.MoveOfferingSerializer
     move_offering_permissions = [structure_permissions.is_staff]
+
+    @extend_schema(
+        summary="Check the offering's data for what breaks cost estimates",
+        description=(
+            "Findings on the offering's prices, units, billing types and site "
+            "that make it bill something other than intended. Plans of the "
+            "provider's other offerings that the caller may list are compared "
+            "too."
+        ),
+        responses={200: catalog_serializers.OfferingLintSerializer},
+        filters=False,
+    )
+    @action(detail=True, methods=["get"])
+    def lint(self, request, uuid=None):
+        if not features.is_enabled("marketplace.offering_data_quality"):
+            raise Http404
+        offering = self.get_object()
+        # Findings name the sibling a plan is compared with, so only siblings
+        # the caller may already list are compared: an offering manager of
+        # one offering must not learn the provider's other drafts this way.
+        visible = catalog_models.Offering.objects.all().filter_for_user(request.user)
+        siblings = (
+            catalog_models.Offering.objects.filter(customer=offering.customer)
+            .filter(Q(id=offering.id) | Q(id__in=visible.values("id")))
+            .exclude(state=OfferingStates.ARCHIVED)
+            .select_related("customer", "parent")
+            .prefetch_related("plans__components__component")
+        )
+        findings = [
+            finding
+            for finding in offering_lint.lint(
+                [offering_lint.from_offering(o) for o in siblings]
+            )
+            if finding.offering_uuid == offering.uuid.hex
+        ]
+        return Response(
+            catalog_serializers.OfferingLintSerializer(
+                {
+                    "findings": [f.as_dict() for f in findings],
+                    "counts": offering_lint.summary(findings),
+                }
+            ).data
+        )
+
+    # Findings compare the provider's own plans and quote its descriptions, so
+    # they are for the provider: whoever may update the offering, and support.
+    lint_permissions = [
+        readable_by_support(
+            permission_factory(
+                PermissionEnum.UPDATE_OFFERING,
+                ["*", *OFFERING_PROVIDER_SOURCES],
+            )
+        )
+    ]
 
     @extend_schema(
         summary="Get Terms of Service consent statistics",

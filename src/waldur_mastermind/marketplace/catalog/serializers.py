@@ -8412,3 +8412,18 @@ class OfferingReleaseSerializer(
                 }
             )
         return attrs
+
+
+class OfferingLintFindingSerializer(serializers.Serializer):
+    """One finding of the offering data lint (catalog.offering_lint)."""
+
+    code = serializers.CharField()
+    severity = serializers.CharField(help_text="info, warning or error.")
+    message = serializers.CharField()
+    plan_name = serializers.CharField(allow_blank=True)
+    component_type = serializers.CharField(allow_blank=True)
+
+
+class OfferingLintSerializer(serializers.Serializer):
+    findings = OfferingLintFindingSerializer(many=True)
+    counts = serializers.DictField(child=serializers.IntegerField())
