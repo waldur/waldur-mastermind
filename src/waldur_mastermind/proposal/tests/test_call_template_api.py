@@ -300,6 +300,9 @@ class CallFromTemplateTest(CallTemplateTestBase):
         )
 
     def test_call_creator_creates_a_draft_call_from_a_template(self):
+        # The template requires science fields: without a domain to name,
+        # the import would warn that proposals cannot be submitted.
+        structure_factories.ScienceSubDomainFactory()
         response = self.import_(template=self.template.uuid.hex, name="Spring call")
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertEqual(response.data["warnings"], [])
@@ -737,6 +740,7 @@ class CallTemplatePresetInfoTest(CallTemplateTestBase):
         self.assertIn("preset.programme", str(response.data["document"]))
 
     def test_importing_a_document_with_the_block_ignores_it(self):
+        structure_factories.ScienceSubDomainFactory()
         manager = self.fixture.manager
         call, _, warnings = call_transfer.import_call(
             {**call_templates.load(TEMPLATE), "preset": GOOD_PRESET},

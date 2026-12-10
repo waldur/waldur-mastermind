@@ -18,6 +18,7 @@ import decimal
 import functools
 
 from waldur_core.checklist import models as checklist_models
+from waldur_mastermind.proposal import models
 from waldur_mastermind.proposal import workflow_description as wd
 
 BEHAVIOUR = "behaviour"
@@ -172,6 +173,26 @@ def _form_defaults(kind):
         "question": checklist_models.Question,
     }[kind]
     return wd._defaults(model)
+
+
+@functools.cache
+def _section_defaults(section):
+    model = {
+        "proposal_field_config": models.CallProposalFieldConfig,
+        "applicant_visibility_config": models.CallApplicantVisibilityConfig,
+        "coi_configuration": models.CallCOIConfiguration,
+        "matching_configuration": models.MatchingConfiguration,
+        "assignment_configuration": models.CallAssignmentConfiguration,
+    }[section]
+    return wd._defaults(model)
+
+
+def _with_section_defaults(values, section):
+    """A configuration section with the model's defaults for what it leaves
+    out: a template names only the settings it changes, an export all."""
+    merged = dict(_section_defaults(section))
+    merged.update({k: v for k, v in (values or {}).items() if v is not None})
+    return merged
 
 
 def _with_form_defaults(values, kind):
@@ -462,8 +483,8 @@ def diff(old_document, new_document) -> dict:
         if section in old.present and section in new.present:
             call.extend(
                 _flat(
-                    old.sections[section] or {},
-                    new.sections[section] or {},
+                    _with_section_defaults(old.sections[section], section),
+                    _with_section_defaults(new.sections[section], section),
                     prefix=f"{section}.",
                 )
             )

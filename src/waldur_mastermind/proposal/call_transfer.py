@@ -31,6 +31,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models import Prefetch, Q
+from django.utils.translation import gettext
 from rest_framework import serializers
 
 from waldur_core.checklist import enums as checklist_enums
@@ -56,6 +57,7 @@ from waldur_mastermind.proposal.enums import (
     PROPOSAL_FIELD_LEGACY_NAMES,
     CallStates,
     OrderAuthors,
+    ProposalFieldStates,
     RequestedOfferingStates,
 )
 
@@ -570,8 +572,9 @@ def resolve_sections(overrides=None):
 
 
 class _Importer:
-    def __init__(self, data, manager, user, sections, name=None):
+    def __init__(self, data, manager, user, sections, name=None, check_portal=True):
         self.data = data
+        self.check_portal = check_portal
         self.manager = manager
         self.user = user
         self.sections = resolve_sections(sections)
@@ -777,12 +780,30 @@ class _Importer:
             self._import_role_mappings(call)
         if self._section("documents", "documents"):
             self._import_documents(call)
+        if self.check_portal:
+            self._check_science_domains(call)
         # Checked once the allocation decision is in: rounds come first.
         if call.has_open_ended_round() and (
             conflict := call.open_ended_round_conflict()
         ):
             raise serializers.ValidationError({"rounds": conflict})
         return call
+
+    def _check_science_domains(self, call):
+        """Warn when the call requires science fields that no applicant can
+        give: a proposal names sub-domains, and this portal has none."""
+        required = models.CallProposalFieldConfig.objects.filter(
+            call=call, field_science_fields=ProposalFieldStates.REQUIRED
+        ).exists()
+        if required and not structure_models.ScienceSubDomain.objects.exists():
+            self.warn(
+                gettext(
+                    "Science fields are required, but no science domains are "
+                    "loaded: proposals can't be submitted until an "
+                    "administrator loads them (Administration → Classifiers → "
+                    "Science domains)."
+                )
+            )
 
     def _import_call(self):
         call = models.Call(
@@ -1786,15 +1807,21 @@ _NESTED_KEYS = frozenset(
 
 
 @transaction.atomic
-def import_call(data, manager, user, sections=None, name=None):
+def import_call(data, manager, user, sections=None, name=None, check_portal=True):
     """Create a draft call under ``manager`` from an exported document.
 
     Returns ``(call, imported_sections, warnings)``. Any validation error rolls
     back everything created so far. That includes document files: the media
     storage keeps them as database rows, inside the same transaction.
+
+    ``check_portal`` adds the warnings about this portal rather than the
+    document, such as a required field no applicant can fill in yet; a check
+    of the document alone leaves them out.
     """
     if not isinstance(data, dict):
         raise serializers.ValidationError({"call_data": "Expected a mapping."})
-    importer = _Importer(data, manager, user, sections, name=name)
+    importer = _Importer(
+        data, manager, user, sections, name=name, check_portal=check_portal
+    )
     call = importer.run()
     return call, importer.imported, importer.warnings

@@ -600,6 +600,8 @@ class MailTest(DryRunMixin, test.APITestCase):
             name="Example proposal",
         )
         fixtures.author_as_manager(proposal)
+        # The template requires science fields.
+        factories.ProposalScienceFieldFactory(proposal=proposal)
         requested = list(
             models.RequestedOffering.objects.filter(call=call).order_by("created", "id")
         )
@@ -985,8 +987,10 @@ class ViewAsTest(DryRunMixin, test.APITestCase):
             states = view["responses"]["workflow_states"]["data"]
             names = {row["step"]: row for row in states}
             self.assertEqual(
-                names["technical_assessment"].get("outcome") is None, hides, role
+                names["rapporteur_questions"].get("outcome") is None, hides, role
             )
+            # A step the call shows the applicant keeps its outcome.
+            self.assertIsNotNone(names["technical_assessment"].get("outcome"), role)
 
     def test_offering_team_reads_its_own_offering(self):
         call = self.import_template("ai_factory_large_scale")
