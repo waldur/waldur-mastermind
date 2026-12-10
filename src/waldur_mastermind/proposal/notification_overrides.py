@@ -214,7 +214,8 @@ _STEP_EVENT_COMMON = (
         "trigger",
         "The event: step_started, step_completed, step_rejected, step_expired, "
         "deadline_approaching, changes_requested, changes_submitted, "
-        "changes_lapsed, contribution_reopened or contribution_submitted.",
+        "changes_lapsed, contribution_reopened, contribution_submitted or "
+        "contribution_declined.",
         "step_started",
     ),
     _STEP,
