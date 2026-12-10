@@ -17,6 +17,7 @@ the estimate of an infosystem prices an addition.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import math
 from decimal import Decimal
@@ -33,7 +34,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes
 from waldur_mastermind.marketplace.orders.queries import ORDERABLE_OFFERING_STATES
 
-from . import enums, estimate, models
+from . import enums, estimate, models, template_library
 
 # Size tiers scale the sizing of every function of a template.
 TIERS = {"small": Decimal("0.5"), "medium": Decimal(1), "large": Decimal(2)}
@@ -57,14 +58,84 @@ class TemplateError(Exception):
     pass
 
 
-def scaled(component: models.TemplateComponent, tier: str, profile: str):
+# At most this many functions in a template put together in the calculator.
+MAX_DRAFT_COMPONENTS = 50
+
+
+@dataclasses.dataclass
+class Draft:
+    """A template put together in the calculator and saved nowhere: its
+    functions are unsaved template components, told apart by their uuid, and
+    it has no connections between them."""
+
+    components: list[models.TemplateComponent]
+    name: str = ""
+    version = None
+
+
+def _components(template) -> list[models.TemplateComponent]:
+    if isinstance(template, Draft):
+        return list(template.components)
+    return list(template.components.select_related("category"))
+
+
+def on_platform(components, platform) -> list[models.TemplateComponent]:
+    """The functions as ``platform`` (a category) runs them: each function
+    in the category of any platform moves to this one, on any of its
+    offerings; the others keep their own. Without a platform, as they are."""
+    if platform is None:
+        return components
+    platform_categories = {
+        entry["category"].pk for entry in template_library.platforms()
+    }
+    moved = []
+    for component in components:
+        if (
+            component.category_id in platform_categories
+            and component.category_id != platform.pk
+        ):
+            # An unsaved copy: the template keeps its own category, and the
+            # copy keeps the uuid choices and exclusions name it by.
+            component = copy.copy(component)
+            component.category = platform
+            component.offering_type = ""
+        moved.append(component)
+    return moved
+
+
+def _dependencies(template) -> list:
+    if isinstance(template, Draft):
+        return []
+    return list(template.dependencies.all())
+
+
+def environment_profile(profile: str, scale=None, one_of_each=None) -> dict:
+    """How big an environment of kind ``profile`` runs the functions, as a
+    share of production's sizing, and whether it runs one of each: the
+    kind's own unless the caller sets them."""
+    return {
+        "scale": PROFILES[profile]["size"] if scale is None else Decimal(scale),
+        "one_of_each": PROFILES[profile]["count"] == 1
+        if one_of_each is None
+        else bool(one_of_each),
+    }
+
+
+def scaled(
+    component: models.TemplateComponent,
+    tier: str,
+    profile: str,
+    scale=None,
+    one_of_each=None,
+):
     """The sizing and count of ``component`` in a tier and an environment."""
-    factor = TIERS[tier] * PROFILES[profile]["size"]
+    environment = environment_profile(profile, scale, one_of_each)
+    factor = TIERS[tier] * environment["scale"]
     sizing = {
         key: max(1, math.ceil(Decimal(str(amount)) * factor))
         for key, amount in (component.sizing or {}).items()
     }
-    count = PROFILES[profile]["count"] or component.count
+    count = 1 if environment["one_of_each"] else component.count
     return sizing, count
 
 
@@ -172,13 +243,38 @@ class ListPricer:
             raise billing_simulation.SimulationError(
                 _("The plan is billed by quantity, which has no monthly price.")
             )
-        return quantize_price(
-            Decimal(str(plan.get_estimate(limits or None))) * factor * count
+        # The estimate starts from the plan's own unit price, which nothing
+        # keeps in step with its fixed components; the invoice bills the
+        # components, so they replace it.
+        estimate = (
+            Decimal(str(plan.get_estimate(limits or None)))
+            - Decimal(str(plan.unit_price or 0))
+            + Decimal(str(plan.fixed_price or 0))
         )
+        return quantize_price(estimate * factor * count)
 
 
-def _pricer(customer, project, month=None):
-    return Pricer(customer, project, month) if customer else ListPricer()
+class EstimatePricer(ListPricer):
+    """The plan's own estimate at the limits ordered, for an organization:
+    only the plans it may order are priced, but no discount, credit or price
+    agreed with it applies. A plan is priced in microseconds where the
+    simulation of the organization's month takes a second, which is what a
+    forecast of many environments over many years can afford."""
+
+    def __init__(self, customer, project):
+        self.customer = customer
+        self.project = project
+
+
+def _pricer(customer, project, month=None, exact=False):
+    """The plans' own estimates, for an organization only the plans it may
+    order; with ``exact``, its month simulated with its discounts and
+    credit."""
+    if customer is None:
+        return ListPricer()
+    if exact:
+        return Pricer(customer, project, month)
+    return EstimatePricer(customer, project)
 
 
 def _plan_visible(plan, pricer) -> bool:
@@ -245,29 +341,34 @@ def candidate(offering, component, sizing, pricer: Pricer | ListPricer) -> Candi
 
 
 def quote(
-    template: models.InfosystemTemplate,
+    template: models.InfosystemTemplate | Draft,
     customer,
     project,
     tier=DEFAULT_TIER,
     profile=enums.EnvironmentKinds.PRODUCTION,
     choices=None,
-    month=None,
+    scale=None,
+    one_of_each=None,
+    platform=None,
 ) -> dict:
     """Every function of ``template`` with the offerings that can provide
     it, priced, and the one chosen: the offering named in ``choices`` (by
-    template component uuid) if it fits, else the cheapest. Without a
-    ``customer``, at the list prices of what every organization may order."""
+    template component uuid) if it fits, else the cheapest. By the plans' own
+    estimates, for a ``customer`` only the plans it may order; without one,
+    at the list prices of what every organization may order. ``scale`` and
+    ``one_of_each`` replace the environment kind's own sizing and count;
+    ``platform``, a category, is where the compute functions run."""
     if tier not in TIERS:
         raise TemplateError(_("Unknown size."))
     if profile not in PROFILES:
         raise TemplateError(_("Unknown environment."))
     choices = choices or {}
-    pricer = _pricer(customer, project, month)
+    pricer = _pricer(customer, project)
     rows = []
     total = Decimal(0)
     complete = True
-    for component in template.components.select_related("category"):
-        sizing, count = scaled(component, tier, profile)
+    for component in on_platform(_components(template), platform):
+        sizing, count = scaled(component, tier, profile, scale, one_of_each)
         candidates = [
             candidate(offering, component, sizing, pricer)
             for offering in _offerings(component, customer)
@@ -302,6 +403,7 @@ def quote(
         "template": template,
         "tier": tier,
         "profile": profile,
+        **environment_profile(profile, scale, one_of_each),
         "components": rows,
         "monthly": quantize_price(total),
         "yearly": quantize_price(total * 12),
@@ -312,6 +414,9 @@ def quote(
 # How many sizings one capacity quote may price: every environment of a
 # forecast in every year of it.
 MAX_CAPACITY_SIZINGS = 200
+# How many of them an exact quote may price: each one simulates the
+# organization's month for every plan of every offering.
+MAX_EXACT_SIZINGS = 10
 
 
 @dataclasses.dataclass
@@ -334,18 +439,30 @@ def capacity_quote(
     sizings: list[tuple[str, dict]],
     offering=None,
     month=None,
+    exact=False,
 ) -> dict:
     """Raw capacity priced on a category's offerings: each named sizing (an
     environment in a year of a forecast) on every offering the organization
     may order, or on ``offering`` only, with the cheapest plan that covers it.
-    An all-zero sizing costs nothing and is not priced."""
+    An all-zero sizing costs nothing and is not priced.
+
+    By the plans' own estimates unless ``exact``: an exact quote simulates
+    the organization's month, with its discounts and credit, and is for a
+    few sizings on one offering."""
     if len(sizings) > MAX_CAPACITY_SIZINGS:
         raise TemplateError(
             _("At most %(count)s sizings can be priced at once.")
             % {"count": MAX_CAPACITY_SIZINGS}
         )
+    if exact and len(sizings) > MAX_EXACT_SIZINGS:
+        raise TemplateError(
+            _("At most %(count)s sizings can be priced exactly at once.")
+            % {"count": MAX_EXACT_SIZINGS}
+        )
+    if exact and customer is None:
+        raise TemplateError(_("Exact prices are for an organization."))
     need = _CapacityNeed(category=category)
-    pricer = _pricer(customer, project, month)
+    pricer = _pricer(customer, project, month, exact)
     offerings = _offerings(need, customer)
     if offering is not None:
         offerings = [o for o in offerings if o.pk == offering.pk]
@@ -379,7 +496,7 @@ def capacity_quote(
             r["offering"].name,
         )
     )
-    return {"category": category, "offerings": results}
+    return {"category": category, "offerings": results, "exact": exact}
 
 
 def _unique_name(infosystem, name):
@@ -394,18 +511,31 @@ def _unique_name(infosystem, name):
 
 @transaction.atomic
 def apply(
-    template: models.InfosystemTemplate,
+    template: models.InfosystemTemplate | Draft,
     infosystem: models.Infosystem,
     project,
     kind=enums.EnvironmentKinds.PRODUCTION,
     tier=DEFAULT_TIER,
     choices=None,
     name="",
+    scale=None,
+    one_of_each=None,
+    platform=None,
 ) -> models.InfosystemEnvironment:
     """A new environment of ``infosystem`` made of the template's functions
     as planned components, on the offerings chosen (or the cheapest), with
     the template's dependencies between them."""
-    result = quote(template, infosystem.customer, project, tier, kind, choices)
+    result = quote(
+        template,
+        infosystem.customer,
+        project,
+        tier,
+        kind,
+        choices,
+        scale=scale,
+        one_of_each=one_of_each,
+        platform=platform,
+    )
     environment = models.InfosystemEnvironment.objects.create(
         infosystem=infosystem,
         customer=infosystem.customer,
@@ -424,12 +554,13 @@ def _add_components(environment, template, result, only=None) -> dict:
     that name instead. ``only``, when given, are the template component uuids
     to add."""
     existing = {c.name: c for c in environment.components.all()}
+    # By uuid: the functions of a draft are not saved and have no pk.
     by_template = {}
     added, kept = [], []
     for row in result["components"]:
         component = row["component"]
         if component.name in existing:
-            by_template[component.pk] = existing[component.name]
+            by_template[component.uuid.hex] = existing[component.name]
             kept.append(component.name)
             continue
         if only is not None and component.uuid.hex not in only:
@@ -450,12 +581,12 @@ def _add_components(environment, template, result, only=None) -> dict:
             critical=component.critical,
             entry_point=component.entry_point,
         )
-        by_template[component.pk] = created
+        by_template[component.uuid.hex] = created
         added.append(created)
     dependencies = 0
-    for dependency in template.dependencies.all():
-        source = by_template.get(dependency.from_component_id)
-        target = by_template.get(dependency.to_component_id)
+    for dependency in _dependencies(template):
+        source = by_template.get(dependency.from_component.uuid.hex)
+        target = by_template.get(dependency.to_component.uuid.hex)
         if source is None or target is None:
             continue
         _, made = models.Dependency.objects.get_or_create(
@@ -596,42 +727,81 @@ PLAN_PHASES = (
     enums.EnvironmentKinds.PRODUCTION,
 )
 
+# At most this many environments in one cost plan.
+MAX_PLAN_ENVIRONMENTS = 10
+
+
+@dataclasses.dataclass
+class PlanEnvironment:
+    """An environment of a cost plan: its kind, and the sizing and count it
+    runs the functions at when they are not the kind's own."""
+
+    key: str
+    kind: str
+    name: str = ""
+    scale: Decimal | None = None
+    one_of_each: bool | None = None
+
+
+def default_environments() -> list[PlanEnvironment]:
+    return [PlanEnvironment(key=kind, kind=kind) for kind in PLAN_PHASES]
+
 
 def cost_plan(
-    template: models.InfosystemTemplate,
+    template: models.InfosystemTemplate | Draft,
     customer,
     project,
     tier=DEFAULT_TIER,
     choices=None,
     excluded=None,
-    month=None,
+    environments: list[PlanEnvironment] | None = None,
+    platform=None,
 ) -> dict:
-    """The template priced through its phases, as the calculator shows it:
-    what test, staging and production each cost a month. Each function keeps
-    production's offering in every phase; ``excluded`` maps a phase to the
-    template component uuids it leaves out."""
+    """The template priced through its environments, as the calculator shows
+    it: what each costs a month. Each function keeps the offering of the
+    first production environment in every other; ``excluded`` maps an
+    environment's key to the template component uuids it leaves out.
+    Without ``environments``, test, staging and production as their kinds
+    run them."""
     excluded = excluded or {}
+    environments = environments or default_environments()
+    reference = next(
+        (e for e in environments if e.kind == enums.EnvironmentKinds.PRODUCTION),
+        None,
+    )
+    if reference is None:
+        raise TemplateError(_("A cost plan needs a production environment."))
     quotes = {
-        phase: quote(template, customer, project, tier, phase, choices, month)
-        for phase in PLAN_PHASES
+        e.key: quote(
+            template,
+            customer,
+            project,
+            tier,
+            e.kind,
+            choices,
+            scale=e.scale,
+            one_of_each=e.one_of_each,
+            platform=platform,
+        )
+        for e in environments
     }
-    production = quotes[enums.EnvironmentKinds.PRODUCTION]
+    production = quotes[reference.key]
     chosen = {
         row["component"].uuid.hex: row["chosen"].offering.uuid.hex
         for row in production["components"]
         if row["chosen"] is not None
     }
     rows = []
-    totals = dict.fromkeys(PLAN_PHASES, Decimal(0))
+    totals = {e.key: Decimal(0) for e in environments}
     for row in production["components"]:
         component = row["component"]
         uuid = component.uuid.hex
         cells = {}
-        for phase in PLAN_PHASES:
+        for e in environments:
             phase_row = next(
                 r
-                for r in quotes[phase]["components"]
-                if r["component"].pk == component.pk
+                for r in quotes[e.key]["components"]
+                if r["component"].uuid.hex == uuid
             )
             item = next(
                 (
@@ -641,23 +811,33 @@ def cost_plan(
                 ),
                 None,
             )
-            included = uuid not in set(excluded.get(phase) or [])
+            included = uuid not in set(excluded.get(e.key) or [])
             monthly = item.monthly if item is not None and item.fits else None
-            cells[phase] = {
+            cells[e.key] = {
                 "included": included,
                 "monthly": monthly,
                 "problem": item.problem if item is not None else "",
+                "sizing": phase_row["sizing"],
+                "count": phase_row["count"],
             }
             if included and monthly is not None:
-                totals[phase] += monthly
+                totals[e.key] += monthly
         rows.append({"row": row, "chosen": row["chosen"], "phases": cells})
+    running = sum(
+        (
+            totals[e.key]
+            for e in environments
+            if e.kind == enums.EnvironmentKinds.PRODUCTION
+        ),
+        Decimal(0),
+    )
     return {
         "template": template,
         "tier": tier,
+        "platform": platform,
+        "environments": environments,
         "rows": rows,
-        "totals": {phase: quantize_price(total) for phase, total in totals.items()},
-        "production_monthly": quantize_price(totals[enums.EnvironmentKinds.PRODUCTION]),
-        "production_yearly": quantize_price(
-            totals[enums.EnvironmentKinds.PRODUCTION] * 12
-        ),
+        "totals": {key: quantize_price(total) for key, total in totals.items()},
+        "production_monthly": quantize_price(running),
+        "production_yearly": quantize_price(running * 12),
     }

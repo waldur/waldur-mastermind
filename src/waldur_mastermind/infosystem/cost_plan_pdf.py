@@ -15,7 +15,7 @@ from django.utils.translation import gettext as _
 from waldur_core.configuration import config
 from waldur_core.core import pdf
 
-from . import enums, template_quotes
+from . import enums
 
 PDF_DIR = Path(__file__).parent / "pdf"
 
@@ -50,11 +50,31 @@ def _cell(cell, currency) -> str:
     return _money(cell["monthly"], currency)
 
 
-def get_cost_plan_pdf_data(plan: dict, customer) -> dict:
+def _services(services, currency) -> list[dict]:
+    return [
+        {
+            "name": item["offering"].name,
+            "plan": item["plan"].name,
+            "details": " · ".join(
+                f"{line['name']} {line['quantity_ordered'].normalize():f} "
+                f"{line['measured_unit']}".strip()
+                for line in item["lines"]
+                if line["quantity"]
+            ),
+            "monthly": _money(item["monthly"], currency),
+            "one_time": _money(item["one_time"], currency),
+        }
+        for item in (services or {}).get("services", [])
+    ]
+
+
+def get_cost_plan_pdf_data(plan: dict, customer, services=None) -> dict:
     currency = config.CURRENCY_NAME
     template = plan["template"]
-    phases = template_quotes.PLAN_PHASES
-    label = {kind: str(name) for kind, name in enums.EnvironmentKinds.CHOICES}
+    kinds = {kind: str(name) for kind, name in enums.EnvironmentKinds.CHOICES}
+    environments = plan["environments"]
+    phases = [e.key for e in environments]
+    label = {e.key: e.name or kinds.get(e.kind, e.kind) for e in environments}
     rows = []
     for item in plan["rows"]:
         row = item["row"]
@@ -78,9 +98,22 @@ def get_cost_plan_pdf_data(plan: dict, customer) -> dict:
             },
             {
                 "label": str(_("Template")),
-                "value": f"{template.name} (v{template.version})",
+                # A template put together in the calculator has no version.
+                "value": f"{template.name} (v{template.version})"
+                if template.version is not None
+                else template.name or str(_("Custom")),
             },
             {"label": str(_("Size")), "value": str(plan["tier"]).capitalize()},
+            *(
+                [
+                    {
+                        "label": str(_("Platform")),
+                        "value": plan["platform"].title,
+                    }
+                ]
+                if plan.get("platform") is not None
+                else []
+            ),
             {
                 "label": str(_("Prices as of")),
                 "value": datetime.date.today().isoformat(),
@@ -95,27 +128,50 @@ def get_cost_plan_pdf_data(plan: dict, customer) -> dict:
                 "label": str(_("Production per year")),
                 "value": _money(plan["production_yearly"], currency),
             },
+            *(
+                [
+                    {
+                        "label": str(_("Services per month")),
+                        "value": _money(services["monthly"], currency),
+                    },
+                    {
+                        "label": str(_("Services once")),
+                        "value": _money(services["one_time"], currency),
+                    },
+                ]
+                if services and services.get("services")
+                else []
+            ),
         ],
         "phases": [label[phase] for phase in phases],
         "rows": rows,
         "totals": [_money(plan["totals"][phase], currency) for phase in phases],
+        "services": _services(services, currency),
+        "service_totals": {
+            "monthly": _money((services or {}).get("monthly"), currency),
+            "one_time": _money((services or {}).get("one_time"), currency),
+        },
         "labels": {
+            "services": str(_("Services")),
+            "service": str(_("Service")),
+            "once": str(_("once")),
             "function": str(_("Function")),
             "offering": str(_("Offering")),
             "per_month": str(_("per month")),
             "total": str(_("Per month")),
             "note": str(
                 _(
-                    "Prices are net, excluding VAT, from the marketplace on the "
-                    "date above. Each phase runs the functions at the size of "
-                    "its environment."
+                    "Prices are the plans' own, net, excluding VAT, from the "
+                    "marketplace on the date above, before any discount or "
+                    "credit. Each phase runs the functions at the size of its "
+                    "environment."
                 )
             ),
         },
     }
 
 
-def create_cost_plan_pdf(plan: dict, customer) -> bytes:
+def create_cost_plan_pdf(plan: dict, customer, services=None) -> bytes:
     return pdf.render_pdf(
-        PDF_DIR / "cost_plan.typ", get_cost_plan_pdf_data(plan, customer)
+        PDF_DIR / "cost_plan.typ", get_cost_plan_pdf_data(plan, customer, services)
     )

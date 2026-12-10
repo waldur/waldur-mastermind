@@ -9,6 +9,7 @@ the same type.
 """
 
 from django.db import transaction
+from django.utils.translation import gettext_lazy as _
 
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 
@@ -174,6 +175,64 @@ def _category(titles):
         if category is not None:
             return category
     return None
+
+
+# The runtime platforms a template's compute functions can be priced on, in
+# the order they are offered. Each is the first category found by one of its
+# titles; a template's functions in any platform's category move to the one
+# chosen, while databases, storage and the rest keep their own.
+PLATFORMS = [
+    {
+        "key": "kubernetes",
+        "name": _("Kubernetes"),
+        "description": _(
+            "Containers on a managed Kubernetes cluster: each function gets "
+            "CPU, memory and storage in the cluster."
+        ),
+        "categories": CONTAINERS,
+    },
+    {
+        "key": "virtual-machines",
+        "name": _("Virtual machines"),
+        "description": _("Each function runs on virtual machines of its own size."),
+        "categories": COMPUTE,
+    },
+]
+
+# Categories of the services an infosystem is ordered with besides its
+# infrastructure: support, consulting, key management, data exchange.
+SERVICES = (
+    "Support",
+    "Consultancy",
+    "Professional services",
+    "Hardware security modules",
+    "Security services",
+    "Data exchange",
+)
+
+
+def platforms() -> list[dict]:
+    """The platforms this portal has a category for, with it."""
+    found = []
+    seen = set()
+    for entry in PLATFORMS:
+        category = _category(entry["categories"])
+        if category is None or category.pk in seen:
+            continue
+        seen.add(category.pk)
+        found.append({**entry, "category": category})
+    return found
+
+
+def service_categories() -> list:
+    """The categories of services this portal has, by the titles above."""
+    titles = [title.lower() for title in SERVICES]
+    categories = [
+        category
+        for category in catalog_models.Category.objects.all()
+        if category.title.lower() in titles
+    ]
+    return sorted(categories, key=lambda c: titles.index(c.title.lower()))
 
 
 @transaction.atomic
