@@ -369,7 +369,7 @@ td:nth-child(4) {
 | `recalculate_count_quota` | `Django Signal (post_delete)` | `marketplace.Order` | Recalculate count quota when an instance is created or deleted. |
 | `recompute_completions_on_dependency_change` | `Django Signal (post_save)` | `checklist.QuestionDependency` | Adding, changing or removing a dependency changes which questions are shown. |
 | `recompute_completions_on_dependency_change` | `Django Signal (post_delete)` | `checklist.QuestionDependency` | Adding, changing or removing a dependency changes which questions are shown. |
-| `recompute_completions_on_question_change` | `Django Signal (post_save)` | `checklist.Question` | A question that becomes required, or whose dependencies combine |
+| `recompute_completions_on_question_change` | `Django Signal (post_save)` | `checklist.Question` | A question that becomes required, whose dependencies combine |
 | `recompute_completions_on_question_delete` | `Django Signal (post_delete)` | `checklist.Question` | No description |
 | `release_held_invitations_when_early_acceptance_is_enabled` | `Django Signal (post_save)` | `structure.Customer` | Send invitations a future start date was holding, once the organisation allows it. |
 | `remember_question_visibility_fields` | `Django Signal (pre_save)` | `checklist.Question` | Keep the fields completion depends on, to tell on save whether they changed. |
@@ -504,7 +504,7 @@ td:nth-child(4) {
 | `cleanup_admin_announcement_on_maintenance_deletion` | `Django Signal (pre_delete)` | `marketplace.MaintenanceAnnouncement` | Ensure AdminAnnouncement is cleaned up when MaintenanceAnnouncement is deleted. |
 | `cleanup_agent_identity_queue` | `Django Signal (pre_delete)` | `marketplace_site_agent.AgentIdentity` | Delete the linked EventConsumer when an AgentIdentity is deleted. |
 | `clear_account_creation_failure` | `Django Signal (post_save)` | `marketplace.OfferingUser` | An account that exists is no longer missing: drop why it was. |
-| `clear_panel_chair_on_role_revoked` | `Custom Signal (role_revoked)` | `—` | Drop ``Call.panel_chair`` or ``Call.panel_vice_chair`` when its holder |
+| `clear_panel_chair_on_role_revoked` | `Custom Signal (role_revoked)` | `—` | Drop the panel chair or vice-chair seat of the call, or of the round, |
 | `close_assignments_on_leaving_pool` | `Django Signal (post_save)` | `proposal.CallReviewerPool` | A pool entry that stops being accepted, by whatever path, ends the |
 | `close_course_accounts_after_project_removal` | `Django Signal (pre_delete)` | `structure.Project` | No description |
 | `close_customer_service_accounts_on_customer_deletion` | `Django Signal (pre_delete)` | `structure.Customer` | Close service accounts associated with a customer when the customer is deleted. |
@@ -586,7 +586,7 @@ td:nth-child(4) {
 | `forget_ended_connection` | `Django Signal (pre_save)` | `oauth2_provider.Grant` | Before a new code, drop the record of the client's connection if it has |
 | `forward_attachment_to_children` | `Django Signal (post_save)` | `support.Attachment` | Forward new attachments from parent issues to child issues. |
 | `forward_comment_to_children` | `Django Signal (post_save)` | `support.Comment` | Forward new public comments from parent issues to child issues. |
-| `grant_role_on_acceptance` | `Django Signal (post_save)` | `proposal.CallReviewerPool` | An accepted pool entry gives its reviewer the call's reviewer role. |
+| `grant_role_on_acceptance` | `Django Signal (post_save)` | `proposal.CallReviewerPool` | An accepted pool entry gives its reviewer the reviewer role on the call, |
 | `handle_openstack_tenant_order_creation` | `Django Signal (post_save)` | `marketplace.Order` | No description |
 | `handle_openstack_tenant_order_termination` | `Django Signal (post_save)` | `marketplace.Order` | No description |
 | `handle_user_role_revoked` | `Custom Signal (role_revoked)` | `—` | Handle user role revocation by removing users from robot accounts |
@@ -598,8 +598,8 @@ td:nth-child(4) {
 | `import_resource_metadata_when_resource_is_created` | `Django Signal (post_save)` | `marketplace.Resource` | Import OpenStack resource metadata when marketplace resource is created |
 | `import_usage_on_tenant_quotas_pulled` | `Custom Signal (tenant_quotas_pulled)` | `openstack.Tenant` | No description |
 | `init_resource_parent` | `Django Signal (post_save)` | `marketplace.Resource` | Initialize the parent resource for a newly created resource. |
-| `join_pool_on_role_grant` | `Custom Signal (role_granted)` | `—` | Whoever is given the call's reviewer role is in its pool, accepted. |
-| `leave_pool_on_role_revoke` | `Custom Signal (role_revoked)` | `—` | Whoever loses the call's reviewer role is no longer an accepted member |
+| `join_pool_on_role_grant` | `Custom Signal (role_granted)` | `—` | Whoever is given the reviewer role on the call, or on a round of it, |
+| `leave_pool_on_role_revoke` | `Custom Signal (role_revoked)` | `—` | Whoever loses the reviewer role on the call, or on a round of it, is |
 | `lift_slurm_actions_upon_policy_deletion` | `Django Signal (post_delete)` | `policy.SlurmPeriodicUsagePolicy` | Lift the pause and downscale a deleted SLURM policy held. |
 | `log_access_subnet_offering_scope_deletion` | `Django Signal (post_delete)` | `marketplace.AccessSubnetOfferingScope` | Log an access subnet losing an offering scope. |
 | `log_access_subnet_offering_scope_save` | `Django Signal (post_save)` | `marketplace.AccessSubnetOfferingScope` | Log an access subnet gaining an offering scope. |

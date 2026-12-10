@@ -228,6 +228,12 @@ Enabled LEXIS link integrations for offerings.
 
 Scope: user (can also be turned on for selected users by feature rules)
 
+## marketplace.offering_data_quality
+
+Check the data of an offering for its provider: prices, units, billing types and site that make it bill other than intended.
+
+Scope: deployment (one value for the whole portal)
+
 ## marketplace.realtime_updates
 
 Enable push-driven UI updates over the event-consumer WebSocket (experimental). When disabled, the UI relies on polling and manual refresh as before. Requires RabbitMQ web-STOMP to be reachable at /rmqws-stomp on the API host.

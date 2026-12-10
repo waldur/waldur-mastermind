@@ -341,10 +341,14 @@ Delete all Waldur structure data from the database.
   - Marketplace: Categories, Offerings, Plans, Components, Resources, Orders
   - Permissions: Roles, User Roles, Role Permissions
   - Accounts: Project/Customer Service Accounts, Course Accounts
-  - Billing: Invoices, Invoice Items, Component Usages
+  - Billing: Invoices, Invoice Items, Component Usages, Payments, Payment Profiles
+  - Feedback: Reports, Collectors and their audience rules
   - Checklists: Categories, Checklists, Questions, Completions, Answers
   - System: Events, Feeds, Offering Users
   - User Management: Invitations, Group Invitations, Permission Requests
+  - The saved versions (django-reversion history) of the deleted rows
+  - Uploaded files that no remaining row, saved version or setting points at
+   (--skip-media keeps them)
 
   The cleanup follows reverse dependency order to prevent foreign key violations.
   Invoice item signals are temporarily disconnected to avoid race conditions.
@@ -363,7 +367,8 @@ waldur cleanup_structure --skip-rabbitmq-messages
 ```bash
 
 usage: waldur cleanup_structure [--skip-users] [--skip-roles] [--dry-run]
-                                [--skip-rabbitmq-messages] [--fast] [--strict]
+                                [--skip-rabbitmq-messages] [--fast]
+                                [--skip-media] [--strict]
 
 options:
   --skip-users          Skip deleting users.
@@ -374,6 +379,8 @@ options:
                         (recommended for large cleanups).
   --fast                Use fast raw SQL DELETE (bypasses all Django signals,
                         much faster for large datasets).
+  --skip-media          Keep uploaded files that no row or setting points at
+                        any more.
   --strict              Fail when anything could not be deleted, instead of
                         reporting it and carrying on.
 
@@ -715,16 +722,26 @@ Export comprehensive Waldur structure data to JSON format.
 
   This command exports a complete Waldur system structure including:
   - Users, Customers, Service Providers, Projects
-  - Marketplace: Categories, Offerings, Plans, Components, Resources, Orders
+  - Marketplace: Categories, Offering Groups, Offerings with their Screenshots
+   and Files, Plans, Components, Resources, Orders
   - Permissions: Roles, User Roles, Role Permissions
   - Accounts: Project/Customer Service Accounts, Course Accounts
-  - Billing: Invoices, Invoice Items, Component Usages, Resource Plan Periods
+  - Billing: Invoices, Invoice Items, Component Usages, Resource Plan Periods,
+   Payment Profiles, Payments
+  - Feedback: Collectors and their audience rules, Reports
   - Checklists: Categories, Checklists, Questions, Completions, Answers
   - System: Authentication Tokens, Offering Users
   - User Management: Invitations, Group Invitations, Permission Requests
 
   The exported JSON file can be used for backup, migration, analysis, or import
   using the import_structure command. All UUIDs and relationships are preserved.
+
+  Uploaded files and images the exported rows reference (file fields,
+  checklist file answers, /api/media/ links in text) are carried too: the JSON
+  lists them, and their content is written beside it, in a folder named after
+  the output with .media for its extension (structure.json -> structure.media),
+  one file per distinct content named by its SHA-256. Keep the folder with the
+  JSON. --no-media leaves the content out; rows still name their files.
 
   Usage:
 
@@ -735,14 +752,21 @@ waldur export_structure --output /path/to/structure.json
 
 ```bash
 
-usage: waldur export_structure -o OUTPUT [--verbose] [--include-events]
+usage: waldur export_structure -o OUTPUT [--verbose] [--media-dir MEDIA_DIR]
+                               [--no-media] [--include-events]
 
 options:
-  -o, --output OUTPUT  Path to the output JSON file.
-  --verbose            Enable verbose logging output
-  --include-events     Include audit log events of invoicing, credits and
-                       policies, and of calls, proposals and reviews, with
-                       their team changes.
+  -o, --output OUTPUT   Path to the output JSON file.
+  --verbose             Enable verbose logging output
+  --media-dir MEDIA_DIR
+                        Where to write the content of the files the export
+                        references, one file per distinct content named by its
+                        SHA-256. Defaults to the output path with .media for
+                        its extension.
+  --no-media            Leave uploaded files and images out of the export.
+  --include-events      Include audit log events of invoicing, credits and
+                        policies, and of calls, proposals and reviews, with
+                        their team changes.
 
 ```
 
@@ -926,16 +950,26 @@ Import comprehensive Waldur structure data from JSON format.
 
   This command imports a complete Waldur system structure including:
   - Users, Customers, Service Providers, Projects
-  - Marketplace: Categories, Offerings, Plans, Components, Resources, Orders
+  - Marketplace: Categories, Offering Groups, Offerings with their Screenshots
+   and Files, Plans, Components, Resources, Orders
   - Permissions: Roles, User Roles, Role Permissions
   - Accounts: Project/Customer Service Accounts, Course Accounts
-  - Billing: Invoices, Invoice Items, Component Usages, Resource Plan Periods
+  - Billing: Invoices, Invoice Items, Component Usages, Resource Plan Periods,
+   Payment Profiles, Payments
+  - Feedback: Collectors and their audience rules, Reports
   - Checklists: Categories, Checklists, Questions, Completions, Answers
   - System: Authentication Tokens, Offering Users
   - User Management: Invitations, Group Invitations, Permission Requests
 
   The import maintains dependency order and uses transaction isolation for safety.
   RabbitMQ messages are automatically disabled during import to prevent billing issues.
+
+  Uploaded files are read from the folder export_structure wrote beside the
+  JSON (--media-dir to point elsewhere) and stored with their uuid, name, type
+  and content as exported. A file whose content does not match its SHA-256,
+  size or type, or an SVG with a script, is refused and reported, never
+  changed. A row naming a file that is neither in the export nor stored is
+  reported, not given an empty file.
 
   Usage:
 
@@ -948,13 +982,16 @@ waldur import_structure -i structure.json --skip-rabbitmq-messages --skip-roles
 
 ```bash
 
-usage: waldur import_structure -i INPUT [--update] [--skip-users]
-                               [--skip-roles] [--dry-run]
+usage: waldur import_structure -i INPUT [--media-dir MEDIA_DIR] [--update]
+                               [--skip-users] [--skip-roles] [--dry-run]
                                [--skip-rabbitmq-messages] [--skip-user-sync]
                                [--protect-owned-settings]
 
 options:
   -i, --input INPUT     Path to the input JSON file.
+  --media-dir MEDIA_DIR
+                        Where the content of the export's files is. Defaults
+                        to the input path with .media for its extension.
   --update              Update existing objects instead of skipping them.
   --skip-users          Skip importing users.
   --skip-roles          Skip importing roles and role permissions.
