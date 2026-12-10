@@ -1,9 +1,12 @@
 import time
 
+from django.contrib.contenttypes.models import ContentType
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
-from django.db.models import signals
+from django.db.models import CharField, signals
+from django.db.models.functions import Cast
 from rest_framework.authtoken.models import Token
+from reversion.models import Revision, Version
 
 from waldur_core.checklist.models import (
     Answer,
@@ -29,11 +32,19 @@ from waldur_core.structure.models import (
     UserAgreement,
 )
 from waldur_core.users.models import GroupInvitation, Invitation, PermissionRequest
+from waldur_mastermind.demo_presets import media
+from waldur_mastermind.feedback.models import (
+    FeedbackAudienceRule,
+    FeedbackCollector,
+    FeedbackReport,
+)
 from waldur_mastermind.invoices import handlers as invoice_handlers
 from waldur_mastermind.invoices.models import (
     CustomerCredit,
     Invoice,
     InvoiceItem,
+    Payment,
+    PaymentProfile,
     ProjectCredit,
 )
 from waldur_mastermind.marketplace.accounts.models import (
@@ -105,10 +116,14 @@ class Command(BaseCommand):
     - Marketplace: Categories, Offerings, Plans, Components, Resources, Orders
     - Permissions: Roles, User Roles, Role Permissions
     - Accounts: Project/Customer Service Accounts, Course Accounts
-    - Billing: Invoices, Invoice Items, Component Usages
+    - Billing: Invoices, Invoice Items, Component Usages, Payments, Payment Profiles
+    - Feedback: Reports, Collectors and their audience rules
     - Checklists: Categories, Checklists, Questions, Completions, Answers
     - System: Events, Feeds, Offering Users
     - User Management: Invitations, Group Invitations, Permission Requests
+    - The saved versions (django-reversion history) of the deleted rows
+    - Uploaded files that no remaining row, saved version or setting points at
+      (--skip-media keeps them)
 
     The cleanup follows reverse dependency order to prevent foreign key violations.
     Invoice item signals are temporarily disconnected to avoid race conditions.
@@ -195,6 +210,16 @@ class Command(BaseCommand):
             "project_estimated_cost_policies": {"deleted": 0, "errors": 0},
             "customer_estimated_cost_policies": {"deleted": 0, "errors": 0},
             "slurm_periodic_policies": {"deleted": 0, "errors": 0},
+            "feedback_reports": {"deleted": 0, "errors": 0},
+            "feedback_audience_rules": {"deleted": 0, "errors": 0},
+            "feedback_collectors": {"deleted": 0, "errors": 0},
+            "payments": {"deleted": 0, "errors": 0},
+            "payment_profiles": {"deleted": 0, "errors": 0},
+            # The saved versions of the deleted rows, and the uploaded files
+            # nothing points at once both are gone
+            "versions": {"deleted": 0, "errors": 0},
+            "revisions": {"deleted": 0, "errors": 0},
+            "media_files": {"deleted": 0, "errors": 0},
         }
         self.dry_run = False
 
@@ -225,6 +250,11 @@ class Command(BaseCommand):
             help="Use fast raw SQL DELETE (bypasses all Django signals, much faster for large datasets).",
         )
         parser.add_argument(
+            "--skip-media",
+            action="store_true",
+            help="Keep uploaded files that no row or setting points at any more.",
+        )
+        parser.add_argument(
             "--strict",
             action="store_true",
             help="Fail when anything could not be deleted, instead of reporting it "
@@ -238,6 +268,7 @@ class Command(BaseCommand):
         skip_side_effects_flag = options["skip_rabbitmq_messages"]
         fast_mode = options["fast"]
         strict = options["strict"]
+        self.skip_media = options["skip_media"]
 
         if self.dry_run:
             self.stdout.write(
@@ -401,6 +432,10 @@ class Command(BaseCommand):
             self._safe_cleanup(self.cleanup_project_estimated_cost_policies)
             self._safe_cleanup(self.cleanup_customer_estimated_cost_policies)
 
+            # Feedback, and payments (a payment profile protects its customer)
+            self._safe_cleanup(self.cleanup_feedback)
+            self._safe_cleanup(self.cleanup_payments)
+
             # Delete offerings, service providers, projects, customers, categories
             self._safe_cleanup(self.cleanup_offerings)
             self._safe_cleanup(self.cleanup_service_providers)
@@ -419,6 +454,12 @@ class Command(BaseCommand):
                 self._safe_cleanup(self.cleanup_email_hooks)
                 self._safe_cleanup(self.cleanup_event_subscriptions)
                 self._safe_cleanup(self.cleanup_users)
+
+            # History of the deleted rows, then files: what pointed at them
+            # is gone now
+            self._safe_cleanup(self.cleanup_versions)
+            if not self.skip_media:
+                self._safe_cleanup(self.cleanup_media_files)
 
             if self.dry_run:
                 # Rollback transaction in dry-run mode
@@ -506,6 +547,8 @@ class Command(BaseCommand):
             ("categories", "marketplace_category"),
             ("category_groups", "marketplace_categorygroup"),
             ("user_agreements", "structure_useragreement"),
+            ("payments", "invoices_payment"),
+            ("payment_profiles", "invoices_paymentprofile"),
             ("customers", "structure_customer"),
         ]
 
@@ -530,10 +573,19 @@ class Command(BaseCommand):
             for stat_key, table_name in tables:
                 self.stdout.write(f"Deleting {stat_key}...")
                 self._fast_delete_table(cursor, stat_key, table_name)
+            # Deleted row by row, not truncated: truncating the collectors
+            # would cascade to every audience rule, the surveys' included.
+            # After the truncates, which a row delete's pending foreign key
+            # checks would refuse.
+            self._safe_cleanup(self.cleanup_feedback)
             if not skip_roles:
                 # The process caches system roles; an import that follows
                 # must not hand out the deleted ones.
                 Role.objects.clear_cache()
+
+            self._safe_cleanup(self.cleanup_versions)
+            if not self.skip_media:
+                self._safe_cleanup(self.cleanup_media_files)
 
             if self.dry_run:
                 raise Exception("Dry run - rolling back transaction")
@@ -580,6 +632,72 @@ class Command(BaseCommand):
                     )
                     self.stats[stat_key]["errors"] += 1
                     return
+
+    def cleanup_versions(self):
+        """Delete the saved versions (django-reversion) of every row that is
+        gone, and the revisions left with no version.
+
+        Deleting a row keeps its history, so without this a cleaned portal
+        would still hold every deleted customer's, project's, offering's and
+        invoice's past states. History of a row that is kept stays.
+
+        A dry run deletes no rows, so it counts only the versions of rows
+        already gone."""
+        self.stdout.write("Deleting the history of deleted rows...")
+        try:
+            versions = 0
+            for content_type_id in (
+                Version.objects.values_list("content_type_id", flat=True)
+                .order_by()
+                .distinct()
+            ):
+                model = ContentType.objects.get_for_id(content_type_id).model_class()
+                orphaned = Version.objects.filter(content_type_id=content_type_id)
+                if model is not None:
+                    # The base manager counts soft-deleted rows as kept.
+                    orphaned = orphaned.exclude(
+                        object_id__in=model._meta.base_manager.annotate(
+                            _pk_text=Cast("pk", CharField())
+                        ).values("_pk_text")
+                    )
+                if self.dry_run:
+                    versions += orphaned.count()
+                else:
+                    versions += orphaned.delete()[0]
+            empty = Revision.objects.filter(version__isnull=True)
+            revisions = empty.count() if self.dry_run else empty.delete()[0]
+            self.stats["versions"]["deleted"] = versions
+            self.stats["revisions"]["deleted"] = revisions
+        except Exception as e:
+            self.stdout.write(self.style.WARNING(f"Failed to delete history: {e}"))
+            self.stats["versions"]["errors"] += 1
+
+    def cleanup_media_files(self):
+        """Delete the uploaded files that no row or setting points at.
+
+        Waldur keeps every uploaded file as a ``media_file`` row; deleting a
+        row that points at one leaves the file. Without this step a cleaned
+        portal would still hold proposal documents, CVs and payment proofs.
+
+        A dry run deletes no rows, so it counts only the files nothing points
+        at already, not those of the rows a real run deletes."""
+        self.stdout.write("Deleting unreferenced media files...")
+        try:
+            ids, size = media.unreferenced_media()
+            if not self.dry_run:
+                media.delete_media(ids)
+            self.stats["media_files"]["deleted"] = len(ids)
+            self.stdout.write(
+                f"  {len(ids)} file(s), {size:,} bytes"
+                + (
+                    " (unreferenced now; a dry run deletes no rows)"
+                    if self.dry_run
+                    else ""
+                )
+            )
+        except Exception as e:
+            self.stdout.write(self.style.WARNING(f"Failed to delete media files: {e}"))
+            self.stats["media_files"]["errors"] += 1
 
     def cleanup_feeds(self):
         """Delete all feed data."""
@@ -701,6 +819,47 @@ class Command(BaseCommand):
         except Exception as e:
             self.stdout.write(self.style.WARNING(f"Failed to delete users: {e}"))
             self.stats["users"]["errors"] += 1
+
+    def _delete_all(self, stat_key, queryset):
+        count = queryset.count()
+        if not self.dry_run:
+            queryset.delete()
+        self.stats[stat_key]["deleted"] = count
+
+    def cleanup_feedback(self):
+        """Delete feedback reports, the collectors and the audience rules of
+        the collectors. A survey's rules stay with the survey."""
+        self.stdout.write("Deleting feedback...")
+        for stat_key, queryset in (
+            ("feedback_reports", FeedbackReport.objects.all()),
+            (
+                "feedback_audience_rules",
+                FeedbackAudienceRule.objects.filter(collector__isnull=False),
+            ),
+            ("feedback_collectors", FeedbackCollector.objects.all()),
+        ):
+            try:
+                self._delete_all(stat_key, queryset)
+            except Exception as e:
+                self.stdout.write(
+                    self.style.WARNING(f"Failed to delete {stat_key}: {e}")
+                )
+                self.stats[stat_key]["errors"] += 1
+
+    def cleanup_payments(self):
+        """Delete payments and payment profiles."""
+        self.stdout.write("Deleting payments...")
+        for stat_key, queryset in (
+            ("payments", Payment.objects.all()),
+            ("payment_profiles", PaymentProfile.objects.all()),
+        ):
+            try:
+                self._delete_all(stat_key, queryset)
+            except Exception as e:
+                self.stdout.write(
+                    self.style.WARNING(f"Failed to delete {stat_key}: {e}")
+                )
+                self.stats[stat_key]["errors"] += 1
 
     def cleanup_customers(self):
         """Delete all customer/organization data."""
