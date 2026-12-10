@@ -44,6 +44,7 @@ from waldur_core.core.signals import pre_serializer_fields
 from waldur_core.core.validators import (
     normalize_network_acl,
     validate_access_email_patterns,
+    validate_expiration_reminders,
 )
 from waldur_core.media.utils import process_brand_image
 from waldur_core.media.validators import validate_notification_emails
@@ -1072,6 +1073,11 @@ class ConstanceSettingsSerializer(serializers.Serializer):
         # lock users out instead of letting them in - reject it on write.
         validate_access_email_patterns(value)
         return value
+
+    def validate_RESOURCE_ENDING_EMAIL_REMINDERS(self, value):
+        # Each day mails every project member once per resource, so the
+        # schedule is held to the same limits as an offering's own.
+        return validate_expiration_reminders(value)
 
     def validate_ONBOARDING_NOTIFICATION_EMAILS(self, value):
         # A malformed address would only surface as a bounce, while an

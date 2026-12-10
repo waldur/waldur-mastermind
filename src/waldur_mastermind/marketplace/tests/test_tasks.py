@@ -14,6 +14,7 @@ from waldur_core.configuration import config
 from waldur_core.configuration.testing import override_config
 from waldur_core.core import models as core_models
 from waldur_core.core import utils as core_utils
+from waldur_core.core import validators as core_validators
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.permissions.enums import PermissionEnum
@@ -26,7 +27,6 @@ from waldur_mastermind.invoices.tests import factories as invoices_factories
 from waldur_mastermind.marketplace import models, tasks
 from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
-from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     BillingTypes,
@@ -764,6 +764,122 @@ class ResourceEndingReminderScheduleTest(test.APITestCase):
 
 
 @ddt
+class ResourceEndingEmailRemindersSettingTest(test.APITestCase):
+    """Offerings without their own resource_expiration_reminders follow
+    RESOURCE_ENDING_EMAIL_REMINDERS."""
+
+    END = datetime.date(2020, 4, 1)
+
+    def setUp(self):
+        self.fixture = fixtures.MarketplaceFixture()
+        self.fixture.resource.end_date = self.END
+        self.fixture.resource.set_state_ok()
+        self.fixture.resource.save()
+        self.fixture.manager
+        structure_factories.NotificationFactory(
+            key="marketplace.notification_about_resource_ending"
+        )
+
+    def _mail_sent_days_before(self, days, setting, plugin_options=None):
+        self.fixture.offering.plugin_options = plugin_options or {}
+        self.fixture.offering.save()
+        mail.outbox = []
+        with override_config(RESOURCE_ENDING_EMAIL_REMINDERS=setting):
+            with freeze_time(self.END - datetime.timedelta(days=days)):
+                resources_tasks.notification_about_resource_ending()
+        return len(mail.outbox)
+
+    @data((60, 1), (30, 1), (45, 0), (7, 0), (1, 0))
+    @unpack
+    def test_mail_only_on_the_days_of_the_setting(self, days, expected):
+        self.assertEqual(self._mail_sent_days_before(days, [60, 30]), expected)
+
+    @data((90, 1), (60, 0), (30, 0), (7, 0))
+    @unpack
+    def test_offering_schedule_wins_over_the_setting(self, days, expected):
+        options = {"resource_expiration_reminders": [90]}
+        self.assertEqual(self._mail_sent_days_before(days, [60, 30], options), expected)
+
+    def test_setting_and_offering_schedules_apply_side_by_side(self):
+        # Another offering's own schedule leaves this offering on the setting.
+        factories.OfferingFactory(
+            plugin_options={"resource_expiration_reminders": [90]}
+        )
+        self.assertEqual(self._mail_sent_days_before(60, [60, 30]), 1)
+
+    def test_offering_schedule_equal_to_the_setting_is_not_mailed_twice(self):
+        options = {"resource_expiration_reminders": [60, 30]}
+        self.assertEqual(self._mail_sent_days_before(60, [60, 30], options), 1)
+
+    @data((7, 1), (1, 1), (30, 0), (14, 0))
+    @unpack
+    def test_default_setting_keeps_7_and_1(self, days, expected):
+        self.assertEqual(self._mail_sent_days_before(days, [7, 1]), expected)
+
+    def test_not_mailed_until_the_notification_is_switched_on(self):
+        # A notification is registered disabled, so neither the default
+        # schedule nor a configured one mails anybody until an operator
+        # enables this one.
+        key = "marketplace.notification_about_resource_ending"
+        core_models.Notification.objects.filter(key=key).delete()
+        core_models.Notification.objects.create(key=key)
+        self.assertEqual(self._mail_sent_days_before(7, [7, 1]), 0)
+        self.assertEqual(self._mail_sent_days_before(60, [60, 30]), 0)
+
+    @data(
+        [],
+        ["soon"],
+        [0, -3],
+        [3651],
+        list(range(1, 12)),
+        "60, 30",
+        None,
+    )
+    def test_empty_or_invalid_setting_falls_back_to_7_and_1(self, setting):
+        # Stored without validation, e.g. by a deployment settings file.
+        self.assertEqual(self._mail_sent_days_before(7, setting), 1)
+        self.assertEqual(self._mail_sent_days_before(30, setting), 0)
+
+    @data(
+        {"resource_expiration_reminders": []},
+        {"resource_expiration_reminders": ["soon"]},
+        {"resource_expiration_reminders": [0, -3]},
+    )
+    def test_offering_with_empty_or_invalid_schedule_follows_the_setting(self, options):
+        self.assertEqual(self._mail_sent_days_before(60, [60, 30], options), 1)
+        self.assertEqual(self._mail_sent_days_before(7, [60, 30], options), 0)
+
+    def test_days_stored_as_strings_are_read(self):
+        self.assertEqual(self._mail_sent_days_before(60, ["60", "30"]), 1)
+
+    def test_change_applies_on_the_next_run(self):
+        self.assertEqual(self._mail_sent_days_before(60, [60, 30]), 1)
+        self.assertEqual(self._mail_sent_days_before(60, [7, 1]), 0)
+        self.assertEqual(self._mail_sent_days_before(60, [60]), 1)
+
+    @data((20, 1), (30, 0), (10, 0))
+    @unpack
+    def test_grace_period_counts_down_to_termination_with_the_setting(
+        self, days, expected
+    ):
+        # Terminates 10 days after the own end date; the reminder days count
+        # down to that date, not to the end date.
+        options = {"grace_period_days": 10}
+        self.assertEqual(self._mail_sent_days_before(days, [30], options), expected)
+
+    def test_grace_disabled_project_end_keeps_7_and_1(self):
+        # Found by its project's raw end date, not its own: not on the setting.
+        self.fixture.resource.end_date = None
+        self.fixture.resource.save()
+        self.fixture.project.end_date = self.END
+        self.fixture.project.grace_period_days = 5
+        self.fixture.project.save()
+        options = {"disable_grace_period": True}
+        self.assertEqual(self._mail_sent_days_before(60, [60, 30], options), 0)
+        self.assertEqual(self._mail_sent_days_before(7, [60, 30], options), 1)
+
+
+@ddt
 class ResourceExpirationRemindersOptionTest(test.APITestCase):
     def setUp(self):
         self.offering = factories.OfferingFactory(state=OfferingStates.DRAFT)
@@ -797,8 +913,8 @@ class ResourceExpirationRemindersOptionTest(test.APITestCase):
         [30, 0],
         [30, -2],
         ["soon"],
-        [catalog_utils.MAX_EXPIRATION_REMINDER_DAYS + 1],
-        list(range(catalog_utils.MAX_EXPIRATION_REMINDERS + 1, 0, -1)),
+        [core_validators.MAX_EXPIRATION_REMINDER_DAYS + 1],
+        list(range(core_validators.MAX_EXPIRATION_REMINDERS + 1, 0, -1)),
     )
     def test_invalid_schedule_is_rejected(self, reminders):
         response = self._update(reminders)
@@ -806,7 +922,7 @@ class ResourceExpirationRemindersOptionTest(test.APITestCase):
         self.assertNotIn("resource_expiration_reminders", self.offering.plugin_options)
 
     def test_longest_allowed_schedule_is_saved(self):
-        reminders = list(range(catalog_utils.MAX_EXPIRATION_REMINDERS, 0, -1))
+        reminders = list(range(core_validators.MAX_EXPIRATION_REMINDERS, 0, -1))
         response = self._update(reminders)
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(
@@ -814,7 +930,7 @@ class ResourceExpirationRemindersOptionTest(test.APITestCase):
         )
 
     def test_longest_allowed_day_is_saved(self):
-        response = self._update([catalog_utils.MAX_EXPIRATION_REMINDER_DAYS])
+        response = self._update([core_validators.MAX_EXPIRATION_REMINDER_DAYS])
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
     def _store(self, reminders):

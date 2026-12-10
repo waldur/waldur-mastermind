@@ -115,6 +115,16 @@ Example configurations:
 
 **Note**: One action is created per resource and updated as it moves through milestones (no duplicates)
 
+### Reminder Emails
+
+The same per-offering schedule also drives the `marketplace.notification_about_resource_ending` email, which the daily `notification_about_resource_ending` task sends to the resource's project users. The email is off by default; enable the notification to send it. For each resource, the email uses the first of these that names any days:
+
+1. The offering's `plugin_options.resource_expiration_reminders`
+2. The `RESOURCE_ENDING_EMAIL_REMINDERS` setting (default `[7, 1]`)
+3. 7 days and 1 day before the end
+
+The email does not use `USER_ACTIONS_DEFAULT_EXPIRATION_REMINDERS`, and the dashboard does not use `RESOURCE_ENDING_EMAIL_REMINDERS`. To give both the same deployment-wide schedule, set both settings to the same list. `RESOURCE_ENDING_EMAIL_REMINDERS` takes whole days from 1 to 3650, at most 10 of them, and a change takes effect on the next daily run. Every day on the schedule emails each project user once per resource.
+
 ## Creating Custom Providers
 
 1. Create a provider class inheriting from `BaseActionProvider`
