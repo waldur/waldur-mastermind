@@ -489,6 +489,7 @@ def question_columns(call, call_step=None, step_ids=None) -> list[QuestionColumn
             # A repeating group's questions are written in the group's cell.
             parent__isnull=True,
         )
+        .exclude(question_type__in=QuestionTypes.DISPLAY_ONLY_TYPES)
         .prefetch_related("question_options", "children__question_options")
         .order_by("order", "id")
     ):

@@ -16,7 +16,12 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from waldur_core.checklist.models import Answer, ChecklistCompletion, QuestionDependency
+from waldur_core.checklist.models import (
+    Answer,
+    ChecklistCompletion,
+    Question,
+    QuestionDependency,
+)
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.core.models import User
 from waldur_core.logging.enums import EventType
@@ -7685,3 +7690,96 @@ class QuestionDependencyValidationTest(TestCase):
         dependency, _ = self._import(self.text, "not_empty", None)
 
         self.assertEqual(dependency.required_answer_value, [])
+
+
+class QuestionSectionTest(TestCase):
+    """The import places a question in its section wherever the file lists it,
+    and an exported form comes back in the order it had."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.temp_dir)
+        self.path = os.path.join(self.temp_dir, "structure.json")
+        self.checklist = checklist_factories.ChecklistFactory(
+            checklist_type="proposal_compliance"
+        )
+
+    def _import(self, *questions, **options):
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump({"questions": questions}, f)
+        output = StringIO()
+        call_command("import_structure", "-i", self.path, stdout=output, **options)
+        return output.getvalue()
+
+    def _row(self, description, question_type="text_input", section=None, **values):
+        return {
+            "uuid": uuid.uuid4().hex,
+            "checklist_uuid": self.checklist.uuid.hex,
+            "description": description,
+            "question_type": question_type,
+            "section_uuid": section and section["uuid"],
+            **values,
+        }
+
+    def _section_of(self, row):
+        return Question.objects.get(uuid=row["uuid"]).section
+
+    def test_question_listed_before_its_section_is_placed_in_it(self):
+        team = self._row("Team", "section")
+        lead = self._row("Lead", section=team)
+        self._import(lead, team)
+        self.assertEqual(self._section_of(lead).description, "Team")
+
+    def test_missing_section_is_reported(self):
+        other = checklist_factories.QuestionFactory(question_type="section")
+        plain = self._row("Plain")
+        for section in (
+            {"uuid": uuid.uuid4().hex},
+            {"uuid": "not a uuid"},
+            {"uuid": other.uuid.hex},
+            plain,
+        ):
+            with self.subTest(section=section):
+                lead = self._row("Lead", section=section)
+                output = self._import(plain, lead)
+                self.assertIsNone(self._section_of(lead))
+                self.assertIn(
+                    f"Question {lead['uuid']} is left outside a section", output
+                )
+
+    def test_existing_question_moves_only_when_updating(self):
+        team, budget = self._row("Team", "section"), self._row("Budget", "section")
+        lead = self._row("Lead", section=team)
+        self._import(team, budget, lead)
+        moved = {**lead, "section_uuid": budget["uuid"]}
+        self._import(moved)
+        self.assertEqual(self._section_of(lead).description, "Team")
+        self._import(moved, update=True)
+        self.assertEqual(self._section_of(lead).description, "Budget")
+        self._import({**lead, "section_uuid": None}, update=True)
+        self.assertIsNone(self._section_of(lead))
+
+    def test_questions_of_the_same_order_keep_their_places(self):
+        def question(description, **values):
+            return checklist_factories.QuestionFactory(
+                checklist=self.checklist, description=description, order=0, **values
+            )
+
+        question("First")
+        section = question("Team", question_type="section")
+        question("Lead", section=section)
+        question("Last")
+        call_command("export_structure", "-o", self.path, stdout=StringIO())
+        self.checklist.questions.all().delete()
+        with open(self.path, encoding="utf-8") as f:
+            self._import(*json.load(f)["questions"])
+        self.assertEqual(
+            [
+                (
+                    question.description,
+                    question.section and question.section.description,
+                )
+                for question in self.checklist.get_questions()
+            ],
+            [("First", None), ("Team", None), ("Lead", "Team"), ("Last", None)],
+        )

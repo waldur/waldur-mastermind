@@ -238,6 +238,40 @@ class GuideProposalToolExecuteTest(TestCase):
         )
         self.assertEqual(result["type"], "error")
 
+    def test_layout_elements_are_context_not_questions(self):
+        form = checklist_factories.ChecklistFactory()
+
+        def question(order, question_type, description, **kwargs):
+            return checklist_factories.QuestionFactory(
+                checklist=form,
+                order=order,
+                question_type=question_type,
+                description=description,
+                operator="",
+                **kwargs,
+            )
+
+        question(0, "instructions", "Answer for the whole team.")
+        team = question(1, "section", "Team")
+        question(2, "text_input", "Lead", section=team)
+        question(3, "boolean", "Consent")
+        self.call.compliance_checklist = form
+        self.call.save()
+
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"uuid": str(self.call.uuid)}
+        )
+        entries = result["data"]["compliance_questions"]
+        self.assertEqual(
+            entries[:2],
+            [
+                {"layout": "instructions", "text": "Answer for the whole team."},
+                {"layout": "section", "text": "Team"},
+            ],
+        )
+        self.assertEqual(entries[2]["section"], "Team")
+        self.assertIn("2 compliance questions", result["summary"])
+
 
 class ProposalOverviewToolExecuteTest(TestCase):
     def setUp(self):

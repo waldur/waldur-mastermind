@@ -19,6 +19,7 @@ from django.utils import timezone
 from rest_framework.authtoken.models import Token
 from rest_framework.exceptions import ValidationError as DRFValidationError
 
+from waldur_core.checklist.enums import QuestionTypes
 from waldur_core.checklist.models import (
     Answer,
     Checklist,
@@ -6931,6 +6932,7 @@ class Command(BaseCommand):
     def import_questions(self, questions_data):
         """Import question data."""
         self.stdout.write("Importing questions...")
+        in_sections = []
 
         for question_data in questions_data:
             try:
@@ -6979,10 +6981,16 @@ class Command(BaseCommand):
                     else None,
                     "min_items": question_data.get("min_items"),
                     "max_items": question_data.get("max_items"),
+                    # Set once every question exists, see below.
+                    "section": None,
                 }
 
                 if not self.dry_run:
                     existing_question = Question.objects.filter(uuid=uuid).first()
+                    if question_data.get("section_uuid") and (
+                        self.update_existing or not existing_question
+                    ):
+                        in_sections.append(question_data)
 
                     if existing_question:
                         if self.update_existing:
@@ -7009,6 +7017,35 @@ class Command(BaseCommand):
                 self.stdout.write(
                     self.style.WARNING(
                         f"Failed to import question {question_data.get('uuid')}: {e}"
+                    )
+                )
+                self.stats["questions"]["errors"] += 1
+
+        self._place_in_sections(in_sections)
+
+    def _place_in_sections(self, questions_data):
+        """Set the section of each imported question, which the file may list
+        before the section."""
+        for question_data in questions_data:
+            uuid, section_uuid = question_data["uuid"], question_data["section_uuid"]
+            try:
+                question = Question.objects.filter(uuid=uuid).first()
+                if not question:
+                    continue  # Its import failed and is reported.
+                section = Question.objects.filter(
+                    uuid=section_uuid,
+                    checklist_id=question.checklist_id,
+                    question_type=QuestionTypes.SECTION,
+                ).first()
+                if not section:
+                    raise ValueError(
+                        f"{section_uuid} is not a section of its checklist"
+                    )
+                Question.objects.filter(pk=question.pk).update(section=section)
+            except Exception as e:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Question {uuid} is left outside a section: {e}"
                     )
                 )
                 self.stats["questions"]["errors"] += 1

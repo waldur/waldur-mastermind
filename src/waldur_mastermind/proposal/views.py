@@ -10510,7 +10510,9 @@ class ProposalViewSet(
             "completion": {
                 "uuid": None,
                 "is_completed": not required,
-                "completion_percentage": 0 if questions else 100,
+                "completion_percentage": (
+                    0 if any(not q.is_display_only for q in questions) else 100
+                ),
                 "unanswered_required_questions": [
                     {
                         "uuid": str(question.uuid),

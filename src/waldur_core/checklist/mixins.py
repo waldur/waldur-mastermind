@@ -324,7 +324,11 @@ class UserChecklistMixin(BaseChecklistMixin):
         )
 
         # Get all questions (no filtering by visibility yet)
-        questions = checklist.questions.all().order_by("order")
+        questions = (
+            checklist.questions.all()
+            .order_by("order", "id")
+            .select_related("section", "parent")
+        )
 
         # Create response data
         response_data = {

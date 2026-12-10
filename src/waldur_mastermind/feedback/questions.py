@@ -22,10 +22,13 @@ from waldur_core.core.openapi_extensions import AnyJSONField
 
 QuestionTypes = checklist_enums.QuestionTypes
 
+# The survey editor has no layout elements (#1510): a title, instructions or
+# section is for checklist forms only.
 SURVEY_QUESTION_TYPES = [
     (value, label)
     for value, label in QuestionTypes.CHOICES
     if value not in (QuestionTypes.FILE, QuestionTypes.MULTIPLE_FILES)
+    and value not in QuestionTypes.DISPLAY_ONLY_TYPES
 ]
 
 _NESTED_FIELDS = ("key", "options", "conditions")

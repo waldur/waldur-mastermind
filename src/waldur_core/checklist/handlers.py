@@ -22,7 +22,9 @@ def remember_question_visibility_fields(sender, instance, raw=False, **kwargs):
         return
     instance._previous_completion_fields = (
         models.Question.objects.filter(pk=instance.pk)
-        .values_list("required", "dependency_logic_operator")
+        .values_list(
+            "required", "dependency_logic_operator", "section_id", "question_type"
+        )
         .first()
     )
 
@@ -30,12 +32,18 @@ def remember_question_visibility_fields(sender, instance, raw=False, **kwargs):
 def recompute_completions_on_question_change(
     sender, instance, created=False, raw=False, **kwargs
 ):
-    """A question that becomes required, or whose dependencies combine
-    differently, changes which completions are complete."""
+    """A question that becomes required, whose dependencies combine
+    differently, that moves between sections or that changes type changes
+    which completions are complete."""
     if raw:
         return
     previous = getattr(instance, "_previous_completion_fields", None)
-    current = (instance.required, instance.dependency_logic_operator)
+    current = (
+        instance.required,
+        instance.dependency_logic_operator,
+        instance.section_id,
+        instance.question_type,
+    )
     if (created and instance.required) or (previous and previous != current):
         _recompute_completions(instance.checklist_id)
 
