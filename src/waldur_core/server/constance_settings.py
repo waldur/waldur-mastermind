@@ -2187,6 +2187,17 @@ CONSTANCE_CONFIG = {
         "passkeys or their personal access tokens; the grant this returns is "
         "good for one such change within this time.",
     ),
+    "REAUTHENTICATION_REVEAL_REUSE_SECONDS": (
+        600,
+        "How long, in seconds from its first use, a re-authentication grant "
+        "for revealing a resource API key or an offering user's initial "
+        "password keeps revealing secrets of the same kind, so that a user "
+        "who reloads the inference playground or reveals a second key is not "
+        "asked to confirm their identity again. Each reveal is still logged. "
+        "0 makes those grants single-use, like every other. A change applies "
+        "to grants used from then on; one already in use keeps the window its "
+        "first use set.",
+    ),
     # Personal Access Tokens
     "PAT_ENABLED": (
         False,
@@ -2478,6 +2489,7 @@ CONSTANCE_CONFIG_FIELDSETS = {
         "REMOTE_EDUTEAMS_REFRESH_TOKEN",
         "API_TOKEN_MAX_LIFETIME_MINUTES",
         "REAUTHENTICATION_GRANT_LIFETIME_SECONDS",
+        "REAUTHENTICATION_REVEAL_REUSE_SECONDS",
         "PASSWORD_FAILURES_PER_ADDRESS_LIMIT",
         "PASSWORD_FAILURES_PER_ADDRESS_WINDOW_MINUTES",
         "PASSWORD_FAILURES_PER_ADDRESS_COOLOFF_MINUTES",
