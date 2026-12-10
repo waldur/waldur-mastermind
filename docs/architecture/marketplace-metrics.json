@@ -61,7 +61,7 @@
       },
       "info": {
         "custom_signals": 2,
-        "dependents": 8,
+        "dependents": 9,
         "detail_loaders": 1,
         "hook_slots": 24,
         "protocol_ports": 6,
@@ -75,13 +75,13 @@
       "target": "0 unignored",
       "ratchet": {
         "bypass_imports": {
-          "value": 243,
+          "value": 224,
           "better": "lower"
         }
       },
       "info": {
-        "read_model_imports": 414,
-        "public_imports": 401
+        "read_model_imports": 438,
+        "public_imports": 433
       }
     },
     "M6": {
