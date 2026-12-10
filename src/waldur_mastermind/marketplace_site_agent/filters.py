@@ -38,7 +38,9 @@ class AgentServiceFilter(django_filters.FilterSet):
         view_name="marketplace-site-agent-identity-detail", field_name="identity__uuid"
     )
     mode = django_filters.CharFilter(field_name="mode", lookup_expr="exact")
-    state = django_filters.MultipleChoiceFilter(choices=AgentServiceState.CHOICES)
+    state = django_filters.MultipleChoiceFilter(
+        choices=AgentServiceState.CHOICES, distinct=False
+    )
     stale = django_filters.BooleanFilter(
         method="filter_stale", label="Inactive for more than 24 hours"
     )

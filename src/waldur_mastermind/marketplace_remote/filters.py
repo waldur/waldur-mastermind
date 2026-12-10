@@ -18,7 +18,7 @@ class ProjectUpdateRequestFilter(django_filters.FilterSet):
         view_name="marketplace-service-provider-detail",
         field_name="offering__customer__uuid",
     )
-    state = core_filters.ReviewStateFilter()
+    state = core_filters.ReviewStateFilter(distinct=False)
 
     class Meta:
         model = models.ProjectUpdateRequest

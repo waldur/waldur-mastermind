@@ -20,10 +20,12 @@ class OnboardingVerificationFilter(django_filters.FilterSet):
     status = core_filters.MappedMultipleChoiceFilter(
         enums.VerificationStatus.CHOICES,
         label="Verification status",
+        distinct=False,
     )
     validation_method = core_filters.MappedMultipleChoiceFilter(
         enums.ValidationMethod.CHOICES,
         label="Validation method",
+        distinct=False,
     )
     query = django_filters.CharFilter(
         method="filter_query",
@@ -74,6 +76,7 @@ class OnboardingJustificationFilter(django_filters.FilterSet):
     validation_decision = core_filters.MappedMultipleChoiceFilter(
         enums.ReviewDecision.CHOICES,
         label="Review decision",
+        distinct=False,
     )
 
     o = django_filters.OrderingFilter(

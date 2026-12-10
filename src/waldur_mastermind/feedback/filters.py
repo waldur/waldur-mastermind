@@ -27,7 +27,7 @@ class FeedbackRequestFilterSet(django_filters.FilterSet):
         view_name="feedbacksurvey-detail", field_name="survey__uuid"
     )
     state = django_filters.MultipleChoiceFilter(
-        choices=models.FeedbackRequest.States.CHOICES
+        choices=models.FeedbackRequest.States.CHOICES, distinct=False
     )
     customer_uuid = core_filters.RelatedUUIDFilter(
         view_name="customer-detail", method="filter_customer"
@@ -72,10 +72,10 @@ class FeedbackCollectorFilterSet(django_filters.FilterSet):
 class FeedbackReportFilterSet(django_filters.FilterSet):
     query = django_filters.CharFilter(method="filter_query")
     state = django_filters.MultipleChoiceFilter(
-        choices=models.FeedbackReport.States.CHOICES
+        choices=models.FeedbackReport.States.CHOICES, distinct=False
     )
     sentiment = django_filters.MultipleChoiceFilter(
-        choices=models.FeedbackReport.Sentiments.CHOICES
+        choices=models.FeedbackReport.Sentiments.CHOICES, distinct=False
     )
     collector_uuid = core_filters.RelatedUUIDFilter(
         view_name="feedbackcollector-detail", field_name="collector__uuid"

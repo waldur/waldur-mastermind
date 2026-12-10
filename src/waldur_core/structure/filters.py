@@ -299,6 +299,7 @@ class CustomerFilter(NameFilterSet):
         field_name="organization_groups__name",
         lookup_expr="icontains",
         label="Organization group name",
+        distinct=True,
     )
     slug = django_filters.CharFilter(
         field_name="slug", lookup_expr="exact", label="Slug"
@@ -542,6 +543,7 @@ class ProjectFilter(core_filters.CreatedModifiedFilter, NameFilterSet):
         to_field_name="uuid",
         queryset=models.AffiliatedOrganization.objects.all(),
         view_name="affiliated-organization-detail",
+        distinct=False,
     )
 
     affiliation_name = django_filters.CharFilter(
@@ -1088,7 +1090,7 @@ class ProjectEndDateChangeRequestFilter(django_filters.FilterSet):
         field_name="created_by__uuid",
         label="Created by UUID",
     )
-    state = core_filters.ReviewStateFilter()
+    state = core_filters.ReviewStateFilter(distinct=False)
 
     class Meta:
         model = models.ProjectEndDateChangeRequest
@@ -1125,6 +1127,7 @@ class ServiceSettingsFilter(NameFilterSet):
     state = core_filters.MappedMultipleChoiceFilter(
         CoreStates.choices,
         label="State",
+        distinct=False,
     )
     customer = core_filters.RelatedUUIDFilter(
         view_name="customer-detail", field_name="customer__uuid", label="Customer UUID"
@@ -1210,7 +1213,13 @@ class BaseResourceFilter(NameFilterSet):
     description = django_filters.CharFilter(
         lookup_expr="icontains", label="Description"
     )
-    state = core_filters.MappedMultipleChoiceFilter(CoreStates.choices, label="State")
+    # distinct=False on every choice filter of a column: the default wraps
+    # the whole list query in SELECT DISTINCT, which removes no row and only
+    # costs. core's test_filter_distinct
+    # guards it.
+    state = core_filters.MappedMultipleChoiceFilter(
+        CoreStates.choices, label="State", distinct=False
+    )
     backend_id = django_filters.CharFilter(
         field_name="backend_id", lookup_expr="exact", label="Backend ID"
     )

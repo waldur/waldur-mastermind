@@ -355,7 +355,9 @@ class HypervisorInventoryFilter(django_filters.FilterSet):
 
 
 class RouterFilter(TenantFilterSet, structure_filters.NameFilterSet):
-    state = core_filters.MappedMultipleChoiceFilter(CoreStates.choices, label="State")
+    state = core_filters.MappedMultipleChoiceFilter(
+        CoreStates.choices, label="State", distinct=False
+    )
 
     class Meta:
         model = models.Router
@@ -363,7 +365,9 @@ class RouterFilter(TenantFilterSet, structure_filters.NameFilterSet):
 
 
 class LoadBalancerFilter(TenantFilterSet, structure_filters.NameFilterSet):
-    state = core_filters.MappedMultipleChoiceFilter(CoreStates.choices, label="State")
+    state = core_filters.MappedMultipleChoiceFilter(
+        CoreStates.choices, label="State", distinct=False
+    )
 
     class Meta:
         model = models.LoadBalancer
@@ -386,7 +390,9 @@ class PoolFilter(structure_filters.NameFilterSet):
         field_name="load_balancer__tenant__uuid",
         label="Tenant UUID",
     )
-    state = core_filters.MappedMultipleChoiceFilter(CoreStates.choices, label="State")
+    state = core_filters.MappedMultipleChoiceFilter(
+        CoreStates.choices, label="State", distinct=False
+    )
 
     class Meta:
         model = models.Pool
@@ -409,7 +415,9 @@ class ListenerFilter(structure_filters.NameFilterSet):
         field_name="load_balancer__tenant__uuid",
         label="Tenant UUID",
     )
-    state = core_filters.MappedMultipleChoiceFilter(CoreStates.choices, label="State")
+    state = core_filters.MappedMultipleChoiceFilter(
+        CoreStates.choices, label="State", distinct=False
+    )
 
     class Meta:
         model = models.Listener
@@ -437,7 +445,9 @@ class PoolMemberFilter(structure_filters.NameFilterSet):
         field_name="pool__load_balancer__tenant__uuid",
         label="Tenant UUID",
     )
-    state = core_filters.MappedMultipleChoiceFilter(CoreStates.choices, label="State")
+    state = core_filters.MappedMultipleChoiceFilter(
+        CoreStates.choices, label="State", distinct=False
+    )
 
     class Meta:
         model = models.PoolMember
@@ -465,7 +475,9 @@ class HealthMonitorFilter(structure_filters.NameFilterSet):
         field_name="pool__load_balancer__tenant__uuid",
         label="Tenant UUID",
     )
-    state = core_filters.MappedMultipleChoiceFilter(CoreStates.choices, label="State")
+    state = core_filters.MappedMultipleChoiceFilter(
+        CoreStates.choices, label="State", distinct=False
+    )
 
     class Meta:
         model = models.HealthMonitor
@@ -570,7 +582,13 @@ def filter_tenant_fabric(model):
             return queryset.none()
 
         direct_networks = queryset.filter(**{tenant_path: tenant})
-        rbac_networks = queryset.filter(**{target_tenant_path: tenant})
+        # A subquery, not a join through the RBAC policies: a network shared
+        # with the tenant under two policy types would be listed twice.
+        rbac_networks = queryset.filter(
+            pk__in=queryset.model.objects.filter(**{target_tenant_path: tenant}).values(
+                "pk"
+            )
+        )
 
         if self.request.query_params.get("direct_only") == "true":
             return direct_networks
@@ -764,8 +782,10 @@ class InstanceAvailabilityZoneFilter(
 
 
 class InstanceFilter(TenantFilterSet, structure_filters.BaseResourceFilter):
+    # Through the ports and their floating IPs, which can match twice: an
+    # address is unique only within a tenant.
     external_ip = django_filters.CharFilter(
-        field_name="ports__floating_ips__address", label="External IP"
+        field_name="ports__floating_ips__address", label="External IP", distinct=True
     )
     availability_zone_name = django_filters.CharFilter(
         field_name="availability_zone__name", label="Availability zone name"
