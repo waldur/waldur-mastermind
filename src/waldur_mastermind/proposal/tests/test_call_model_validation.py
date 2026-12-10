@@ -1,11 +1,14 @@
+from unittest import mock
+
 from django.contrib import admin
+from django.core.exceptions import ValidationError
 from django.forms.models import model_to_dict
 from django.test import RequestFactory
-from rest_framework.exceptions import ValidationError
 from rest_framework.test import APITestCase
 
 from waldur_core.checklist.enums import ChecklistTypes
 from waldur_core.checklist.tests import factories as checklist_factories
+from waldur_core.permissions.fixtures import CallRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import models
 from waldur_mastermind.proposal.enums import ResourceTemplateSelectionModes
@@ -80,14 +83,52 @@ class CallModelValidationTest(APITestCase):
                 self.call.proposal_slug_template = new
                 self.call.clean()
 
+    def test_deactivated_panel_chair_does_not_block_other_changes(self):
+        chair = structure_factories.UserFactory()
+        self.call.add_user(chair, CallRole.PANEL_MEMBER)
+        self.call.panel_chair = chair
+        self.call.save()
+        chair.is_active = False
+        chair.save()
+        self.call = models.Call.objects.get(pk=self.call.pk)
+
+        self.call.name = "Renamed"
+        self.call.clean()
+
+    def test_deactivated_user_is_refused_as_a_new_panel_chair(self):
+        chair = structure_factories.UserFactory()
+        self.call.add_user(chair, CallRole.PANEL_MEMBER)
+        chair.is_active = False
+        chair.save()
+        self.call.panel_chair = chair
+
+        with self.assertRaises(ValidationError) as caught:
+            self.call.clean()
+
+        self.assertEqual(
+            caught.exception.message_dict["panel_chair"],
+            ["Panel chair's account is deactivated."],
+        )
+
+    def test_panel_chair_without_the_panel_member_role_is_refused(self):
+        self.call.panel_chair = structure_factories.UserFactory()
+
+        with self.assertRaises(ValidationError) as caught:
+            self.call.clean()
+
+        self.assertIn("panel_chair", caught.exception.message_dict)
+
 
 class CallAdminFormTest(APITestCase):
-    def test_change_form_validates_saved_call(self):
-        # The admin form validates the whole model, Call.clean() included.
-        call = proposal_factories.CallFactory()
+    def setUp(self):
+        self.call = proposal_factories.CallFactory()
         proposal_factories.ProposalFactory(
-            round=proposal_factories.RoundFactory(call=call)
+            round=proposal_factories.RoundFactory(call=self.call)
         )
+
+    def form(self, **changes):
+        # The admin form validates the whole model, Call.clean() included.
+        call = models.Call.objects.get(pk=self.call.pk)
         request = RequestFactory().get("/")
         request.user = structure_factories.UserFactory(is_staff=True, is_superuser=True)
         form_class = admin.site._registry[models.Call].get_form(
@@ -95,7 +136,56 @@ class CallAdminFormTest(APITestCase):
         )
         initial = model_to_dict(call, fields=form_class.base_fields)
         data = {key: value for key, value in initial.items() if value is not None}
+        return form_class(data={**data, **changes}, instance=call)
 
-        form = form_class(data=data, instance=call)
+    def test_change_form_validates_saved_call(self):
+        form = self.form()
+
+        self.assertTrue(form.is_valid(), form.errors)
+
+    def test_change_form_shows_a_refused_change_as_a_form_error(self):
+        form = self.form(allowed_duration_months="[3]", fixed_duration_in_days=30)
+
+        self.assertFalse(form.is_valid())
+        self.assertIn("allowed_duration_months", form.errors)
+
+    def test_change_form_shows_an_error_on_a_hidden_field(self):
+        form = self.form(name="Renamed")
+        refusal = ValidationError({"panel_vice_chair": "Refused."})
+
+        with mock.patch.object(models.Call, "clean", side_effect=refusal):
+            self.assertFalse(form.is_valid())
+
+        self.assertIn("Panel vice chair: Refused.", form.non_field_errors())
+
+    def test_change_form_saves_a_call_whose_chairs_are_one_person(self):
+        chair = structure_factories.UserFactory()
+        self.call.add_user(chair, CallRole.PANEL_MEMBER)
+        models.Call.objects.filter(pk=self.call.pk).update(
+            panel_chair=chair, panel_vice_chair=chair
+        )
+
+        form = self.form(name="Renamed")
+
+        self.assertTrue(form.is_valid(), form.errors)
+
+    def test_change_form_saves_a_call_naming_a_removed_role(self):
+        models.Call.objects.filter(pk=self.call.pk).update(
+            applicant_cc_roles=["No such role"]
+        )
+
+        form = self.form(name="Renamed")
+
+        self.assertTrue(form.is_valid(), form.errors)
+
+    def test_change_form_saves_a_call_whose_panel_chair_is_deactivated(self):
+        chair = structure_factories.UserFactory()
+        self.call.add_user(chair, CallRole.PANEL_MEMBER)
+        self.call.panel_chair = chair
+        self.call.save()
+        chair.is_active = False
+        chair.save()
+
+        form = self.form(name="Renamed")
 
         self.assertTrue(form.is_valid(), form.errors)
