@@ -11,7 +11,7 @@ from waldur_core.configuration.testing import (
 )
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
-from waldur_mastermind.marketplace import models, signals
+from waldur_mastermind.marketplace import models, processors
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     BillingTypes,
@@ -764,45 +764,23 @@ class ProcessorRenewalConstraintsTest(TestCase):
             attributes={"action": "renew", "extension_months": extension_months},
         )
 
-    def test_processor_sends_failure_signal_for_invalid_step(self):
+    def renew(self, extension_months):
+        order = self._make_renewal_order(extension_months)
+        processor = processors.BasicUpdateResourceProcessor(order)
+        processor._process_renewal_or_limit_update(order.created_by, is_renewal=True)
+        order.refresh_from_db()
+        return order
+
+    def test_processor_fails_the_order_for_invalid_step(self):
         # 18 months: (18-12)%12 != 0 — invalid step
-        order = self._make_renewal_order(18)
-        failure_signals = []
+        order = self.renew(18)
 
-        def capture_signal(sender, order, error_message, **kwargs):
-            failure_signals.append(error_message)
-
-        signals.resource_limit_update_failed.connect(capture_signal)
-        try:
-            from waldur_mastermind.marketplace import processors
-
-            processor = processors.BasicUpdateResourceProcessor(order)
-            processor._process_renewal_or_limit_update(
-                order.created_by, is_renewal=True
-            )
-        finally:
-            signals.resource_limit_update_failed.disconnect(capture_signal)
-
-        self.assertEqual(len(failure_signals), 1)
-        self.assertIn("not a valid step", failure_signals[0])
+        self.assertEqual(order.state, OrderStates.ERRED)
+        self.assertIn("not a valid step", order.error_message)
 
     def test_processor_succeeds_for_valid_renewal(self):
         # 24 months: (24-12)%12 == 0 — valid
-        order = self._make_renewal_order(24)
-        failure_signals = []
+        order = self.renew(24)
 
-        def capture_signal(sender, order, error_message, **kwargs):
-            failure_signals.append(error_message)
-
-        signals.resource_limit_update_failed.connect(capture_signal)
-        try:
-            from waldur_mastermind.marketplace import processors
-
-            processor = processors.BasicUpdateResourceProcessor(order)
-            processor._process_renewal_or_limit_update(
-                order.created_by, is_renewal=True
-            )
-        finally:
-            signals.resource_limit_update_failed.disconnect(capture_signal)
-
-        self.assertEqual(len(failure_signals), 0)
+        self.assertEqual(order.state, OrderStates.DONE)
+        self.assertEqual(order.error_message, "")

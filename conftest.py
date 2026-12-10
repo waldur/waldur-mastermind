@@ -120,6 +120,15 @@ def _immediate_on_commit(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _raise_domain_event_subscriber_failures(monkeypatch):
+    # In production an on-commit subscriber's failure is logged, so one
+    # subscriber cannot stop the others. A test must see it fail instead.
+    from waldur_core.core import events
+
+    monkeypatch.setattr(events, "robust_on_commit", False)
+
+
+@pytest.fixture(autouse=True)
 def _eager_component_usage_billing(monkeypatch):
     # In production, the post_save signal for ComponentUsage schedules
     # process_component_usage_billing on the celery worker. In tests there's

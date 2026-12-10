@@ -237,7 +237,7 @@ class ChangeRequestParts:
     # The Project details fields the applicant edits through
     # update_project_details, besides those the call configures
     # (PROPOSAL_CONFIGURABLE_FIELDS).
-    FIELDS = ("name", "project_summary", "description", "science_sub_domain")
+    FIELDS = ("name", "project_summary", "description", "science_fields")
     DURATION_FIELD = "requested_duration_months"
     DOCUMENTS = "documents"
     RESOURCES = "resources"
@@ -1841,7 +1841,7 @@ PROPOSAL_CONFIGURABLE_FIELDS = {
         ProposalFieldUsages.REVIEWER_MATCHING,
         ProposalFieldUsages.EXPORT_IMPORT,
     ),
-    "science_sub_domain": (
+    "science_fields": (
         ProposalFieldUsages.APPLICANT_FORM,
         ProposalFieldUsages.MANAGER_LISTS,
         ProposalFieldUsages.EXPORT_IMPORT,
@@ -1851,6 +1851,22 @@ PROPOSAL_CONFIGURABLE_FIELDS = {
         ProposalFieldUsages.REVIEWER_COMMENT,
     ),
 }
+
+# Former names of configurable fields, still read where a name may come from
+# outside the database: a settings file, an exported call document or a
+# structure dump written before the rename.
+# What the shares of a submitted proposal's science fields total.
+SCIENCE_FIELDS_FULL_SHARE = 100
+
+PROPOSAL_FIELD_LEGACY_NAMES = {
+    # waldur/waldur-mastermind#1449: one sub-domain became a list of science
+    # fields with shares.
+    "science_sub_domain": "science_fields",
+}
+
+
+def canonical_proposal_field(name):
+    return PROPOSAL_FIELD_LEGACY_NAMES.get(name, name)
 
 
 # Placeholder -> what it stands for, for the API's help text and errors.

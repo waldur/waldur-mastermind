@@ -170,15 +170,17 @@ flowchart TD
   otherwise falls back silently, which in billing means wrong invoices.
 - Hook or signal: a hook is a query, or a command whose effect the caller
   depends on (a renewal billed, a discount priced). A fact the lower layer
-  only announces, with no return value and nothing it waits for, is a signal:
-  `invoices.signals.component_usage_billed`,
-  `marketplace.signals.resource_limits_updated` and
-  `resource_grace_period_changed`. The receiver decides whether the fact
+  only announces, with no return value and nothing it waits for, is a domain
+  event (`marketplace.orders.events.ResourceLimitsApplied`) or, until it is
+  converted, a signal (`invoices.signals.component_usage_billed`). The
+  receiver decides whether the fact
   concerns it (policy, not marketplace, knows that only a downscaled or paused
   resource needs re-evaluation).
 - A signal an installed app must hear is listed in its sender's
-  `REQUIRED_LISTENERS`, and `waldur.marketplace.E002` / `waldur.invoices.E002`
-  fail when that app is installed but has not connected to it.
+  `REQUIRED_LISTENERS`, and `waldur.invoices.E002` fails when that app is
+  installed but has not connected to it. A domain event has no such check: a
+  test asserts each subscription the domain cannot do without, in its tier
+  (`events.subscriptions(EventType)`).
 - Type a provider's callbacks with the lower layer's own models (imported
   under `TYPE_CHECKING`), and give callbacks whose arguments are easy to swap
   (two dates, a year and a month) a `Protocol` with named parameters, called by
@@ -317,7 +319,7 @@ follow three boundary rules when interacting with marketplace contexts:
 | `invoices` | `supporting` | Monthly customer ledger (`Invoice`, `InvoiceItem`, `CustomerCredit`, `ProjectCredit`, `MonthlyCompensation`). Reads `catalog`, `resources`, `orders` and `usage` models, shares pure formulas from `pricing`, and fills `hooks.invoices_billing` and `hooks.invoices_reporting` (`hooks.InvoicesBillingProvider`, `hooks.InvoicesReportingProvider`) so marketplace can check invoice mutability and revenue aggregates without importing `invoices`. |
 | `billing` | `supporting` | Cached `PriceEstimate` rollups per `Project` and `Customer`. Subscribes to marketplace and invoice lifecycle signals and reads `catalog`, `resources` and `invoices`. |
 | `proposal` | `supporting` | Calls for proposals, reviews and resource allocations. Reads `catalog` offerings/plans, registers `dependents.register_provider` and fills `hooks.proposal` (`hooks.ProposalProvider`) to guard offerings/plans used in active calls, and places orders through provisioning entry points. |
-| `policy` | `supporting` | Cost, SLURM periodic and component usage policies (`ProjectEstimatedCostPolicy`, `CustomerEstimatedCostPolicy`, `SlurmPeriodicUsagePolicy`). Subscribes to `signals.resource_creation_validation`, `signals.resource_limits_updated` and `invoices.signals.component_usage_billed`, fills `hooks.policy` (`hooks.PolicyProvider`), and requests pause/downscale/notify actions on resources. |
+| `policy` | `supporting` | Cost, SLURM periodic and component usage policies (`ProjectEstimatedCostPolicy`, `CustomerEstimatedCostPolicy`, `SlurmPeriodicUsagePolicy`). Subscribes to `signals.resource_creation_validation`, `orders.events.ResourceLimitsApplied` (on commit) and `invoices.signals.component_usage_billed`, fills `hooks.policy` (`hooks.PolicyProvider`), and requests pause/downscale/notify actions on resources. |
 | `promotions` | `supporting` | Promotional `Campaign` discounts on offerings and resources. Fills `hooks.active_campaigns_counter` and `invoices.hooks.promotions`, and subscribes to resource activation signals to apply campaign discounts. |
 | `support` | `supporting` | Helpdesk/ticketing (`Issue`, `Comment`) and request-based order fulfilment (`marketplace_support`). Fills `hooks.unresolved_tickets_counter` and links issues to orders and resources. |
 | `chat` | `supporting` | AI assistant tools and streaming responses. Treats marketplace models and filters as read-only query surfaces and delegates actions to validated API/service entry points. |
@@ -361,34 +363,56 @@ model.
 | `resources.resource_api_keys` | `api_keys.resource_api_keys` | whether a resource has API keys, and how many per state |
 | `api_keys.agent_commands` | `site_agent.api_key_commands` | carrying a command on an API key to the agents, and whether one received it |
 
-**Signals and registries** in the kernel. The upstream domain fires them and
-the downstream one connects in `ready()`:
+**Domain events.** The upstream domain publishes a frozen dataclass with
+`waldur_core.core.events.publish(event)`, and the downstream one subscribes in
+`ready()` in one of two tiers:
 
-- `resources.events.resource_lifecycle_event`, sent by `Resource.save`
-  inside the transaction of the save with what `resources.lifecycle`
-  decided the save was: activated, terminated, plan or limits changed.
-  `invoices` bills from it and `resources` keeps plan periods by it, so a
-  receiver that raises undoes the change; receivers with external effects
-  wrap them in `transaction.on_commit`. Receive these instead of reading
-  `Resource.tracker` for those moments;
-- `signals.offering_moved` and `signals.resource_moved`, sent inside the
-  transaction that moves the offering or resource (`posix` ensures project
-  groups);
-- `signals.offering_resource_options_changed`, sent after an offering's
-  options are saved (`resources` gives its resources the option values they
-  lack, as `catalog.options.k8s_egress` says);
+- `subscribe_in_transaction`: runs inside the publisher's transaction, so a
+  subscriber that raises undoes the change. For what must hold or fall with
+  it: billing, plan periods, project groups.
+- `subscribe_on_commit`: runs once the transaction commits and never after a
+  rollback; a failure is logged and the other subscribers still run. For
+  external effects: Celery tasks, messages to agents, audit logs, emails. Such
+  a subscriber must be idempotent.
+
+Nothing is dispatched under `skip_side_effects()`. The dispatcher has no
+startup check: a test asserts that each subscription the domain cannot do
+without is in place, in its tier (`waldur_core.core.events.subscriptions()`).
+
+- `resources.events.ResourceLifecycleEvent` (`ResourceActivated`,
+  `ResourceTerminated`, `ResourcePlanChanged`, `ResourceLimitsChanged`),
+  published by `Resource.save` inside the transaction of the save with what
+  `resources.lifecycle` decided the save was. `invoices` bills from it and
+  `resources` keeps plan periods by it, both in the transaction. Subscribe to
+  these instead of reading `Resource.tracker` for those moments.
+- `resources.events.ResourceMoved`, published by `resources.utils.move_resource`
+  once the resource, its scope, its orders and its invoice items are in the new
+  project, and `resources.events.ResourceGracePeriodChanged`, published when a
+  grace period window opens, ends or is cancelled. `posix` ensures the target
+  project's group and `marketplace_site_agent` pushes the resource to the
+  offering's agent, both on commit.
+- `catalog.events.OfferingMoved` and `catalog.events.OfferingResourceOptionsChanged`,
+  published by `catalog.services` when an offering moves to another
+  organization and when its order or resource options are saved. `posix`
+  ensures the projects' groups at the new provider on commit; `resources`
+  gives the offering's resources the option values they lack in the
+  transaction, so the options and those values are written together.
+- `orders.events.ResourceProvisioned`, `ResourceLimitsApplied` and
+  `OrderInfoSet`, published by `orders.services` when a create or restore
+  order succeeds, a limit update or renewal order applies its limits, and one
+  side of an order leaves information for the other. `accounts` creates the
+  project's offering users, `policy` re-evaluates a downscaled or paused
+  resource against its SLURM periodic policies, and `site_agent` tells the
+  agents, all on commit.
+
+**Signals and registries** in the kernel. The upstream domain fires them and
+the downstream one connects in `ready()`. The custom signals become domain
+events as the command that owns each one lands (#1493):
+
 - `signals.integration_polled`, sent by the order and resource list and
-  retrieve views and the GLAuth directory views, and `signals.order_info_set`,
-  sent when one side sets order information for the other. `site_agent`
-  records an agent's request against the offering's integration status and
-  tells the agents; the sender names what it served and never whether the
-  client is an agent;
-- `signals.resource_limits_updated`, sent inside the transaction that
-  applies a limit update order (`policy` re-evaluates a downscaled or paused
-  resource against its SLURM periodic policies once it commits), and
-  `signals.resource_grace_period_changed`, sent when a grace period window
-  opens, ends or is cancelled (`marketplace_site_agent` pushes the resource to
-  the offering's agent);
+  retrieve views and the GLAuth directory views. `site_agent` records an
+  agent's request against the offering's integration status; the sender names
+  what it served and never whether the client is an agent;
 - `dependents.register_provider`, asked before a change of an offering, plan,
   component or resource option, to refuse it or name what it affects:
   `resources` refuses deleting an offering that promised its live resources

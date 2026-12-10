@@ -17,6 +17,7 @@ from django.db import transaction
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.waldur_arrow import models
 from waldur_mastermind.waldur_arrow.backend import ArrowClient, ArrowCredentials
 
@@ -434,16 +435,18 @@ class Command(BaseCommand):
 
             if resource:
                 self.stdout.write(f"  Updating existing resource: {resource.uuid}")
-                resource.name = info["name"]
-                resource.report = report
-                resource.current_usages = {
-                    "arrow_sell_total": str(info["sell_total"]),
-                    "arrow_buy_total": str(info["buy_total"]),
-                }
-                resource.save()
+                resources_services.sync_resource_from_backend(
+                    resource=resource,
+                    name=info["name"],
+                    report=report,
+                    current_usages={
+                        "arrow_sell_total": str(info["sell_total"]),
+                        "arrow_buy_total": str(info["buy_total"]),
+                    },
+                )
             else:
                 self.stdout.write("  Creating new resource")
-                resource = resources_models.Resource.objects.create(
+                resource = resources_services.create_resource(
                     name=info["name"],
                     offering=offering,
                     project=project,
@@ -454,6 +457,7 @@ class Command(BaseCommand):
                         "arrow_sell_total": str(info["sell_total"]),
                         "arrow_buy_total": str(info["buy_total"]),
                     },
+                    init_cost=False,
                 )
 
             self.stdout.write(self.style.SUCCESS(f"  Resource synced: {resource.uuid}"))

@@ -7,7 +7,14 @@ from rest_framework import status
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.utils import move_project
-from waldur_mastermind.infosystem import analysis, bindings, discovery, enums, models
+from waldur_mastermind.infosystem import (
+    analysis,
+    bindings,
+    discovery,
+    enums,
+    models,
+    tasks,
+)
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
@@ -131,18 +138,46 @@ class ManualBindStateTest(BindingTestBase):
 
 
 class ResourceDeleteTest(BindingTestBase):
-    def test_deleting_the_resource_ends_its_binding(self):
+    def test_a_deleted_resource_is_not_bound_and_reevaluation_ends_its_binding(
+        self,
+    ):
         vm = self.vm("kp-web-1")
         uuid = vm.uuid.hex
         with self.captureOnCommitCallbacks(execute=True):
             vm.delete()
+
+        # Nothing ends the binding at once, and nothing counts it meanwhile.
         binding = self.web.bindings.get()
+        self.assertIsNone(binding.unbound_at)
+        self.assertFalse(binding.is_live)
+        self.assertFalse(self.web.bindings.filter(models.live_bindings()).exists())
+        (row,) = analysis.analyse(self.environment)["components"]
+        self.assertEqual(row["count"], 0)
+        self.assertEqual(bindings.effective_live_bindings(self.web), [])
+
+        tasks.reevaluate_bindings()
+
+        binding.refresh_from_db()
         self.assertIsNotNone(binding.unbound_at)
         self.assertEqual(binding.unbind_reason, bindings.TERMINATED)
         self.assertEqual(binding.resource_uuid, uuid)
         self.assertEqual(binding.resource_name, "kp-web-1")
-        (row,) = analysis.analyse(self.environment)["components"]
-        self.assertEqual(row["count"], 0)
+
+    def test_the_component_list_does_not_count_a_deleted_resource(self):
+        self.client.force_authenticate(self.fixture.owner)
+        self.vm("kp-web-1").delete()
+
+        response = self.client.get(factories.ComponentFactory.get_url(self.web))
+        self.assertEqual(response.data["live_bindings_count"], 0)
+        response = self.client.get(
+            factories.ComponentFactory.get_url(),
+            {"environment_uuid": self.environment.uuid.hex},
+        )
+        self.assertEqual(response.data[0]["live_bindings_count"], 0)
+        response = self.client.get(
+            factories.BindingFactory.get_url(), {"is_live": True}
+        )
+        self.assertEqual(response.data, [])
 
 
 class DiscoveryEdgeTest(BindingTestBase):

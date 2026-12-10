@@ -1,8 +1,13 @@
+from io import StringIO
+
+from django.contrib.contenttypes.models import ContentType
 from django.core.management import call_command
 from django.test import TestCase, TransactionTestCase
 
 from waldur_core.core import models as core_models
 from waldur_core.logging import models as logging_models
+from waldur_core.permissions.models import Role
+from waldur_core.structure.models import Customer
 from waldur_core.structure.tests import factories as structure_factories
 
 
@@ -46,6 +51,24 @@ class CleanupStructureStandardTest(TestCase):
         )
         call_command("cleanup_structure")
         self.assertEqual(core_models.User.all_objects.count(), 0)
+
+
+class CleanupStructureRolesRestartWarningTest(TestCase):
+    def _cleanup(self, *args):
+        out = StringIO()
+        call_command("cleanup_structure", *args, stdout=out)
+        return out.getvalue()
+
+    def test_deleting_roles_tells_to_restart(self):
+        Role.objects.create(
+            name="SomeRole", content_type=ContentType.objects.get_for_model(Customer)
+        )
+        self.assertIn("restart the API and Celery workers", self._cleanup())
+
+    def test_keeping_roles_says_nothing(self):
+        self.assertNotIn(
+            "restart the API and Celery workers", self._cleanup("--skip-roles")
+        )
 
 
 class CleanupStructureFastTest(TransactionTestCase):

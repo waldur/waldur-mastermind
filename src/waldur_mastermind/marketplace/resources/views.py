@@ -1,5 +1,4 @@
 import logging
-from decimal import Decimal
 from typing import cast
 
 import reversion
@@ -13,7 +12,6 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django_filters.rest_framework import DjangoFilterBackend
-from django_fsm import TransitionNotAllowed
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
     OpenApiExample,
@@ -65,7 +63,6 @@ from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure import serializers as structure_serializers
-from waldur_core.structure import utils as structure_utils
 from waldur_core.structure import views as structure_views
 from waldur_core.structure.managers import (
     filter_queryset_by_user_ip,
@@ -77,20 +74,18 @@ from waldur_mastermind.marketplace import billing_mode, hooks, plugins
 from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.accounts import serializers as accounts_serializers
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
-from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
+from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.permissions import OFFERING_SEEN_ACCESS
-from waldur_mastermind.marketplace.catalog.utils import validate_endpoint_domain
 from waldur_mastermind.marketplace.catalog.views import (
     OFFERING_PROVIDER_SOURCES,
     readable_by_support,
 )
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
-    OfferingStates,
     OrderTypes,
     ResourceStates,
 )
@@ -99,10 +94,8 @@ from waldur_mastermind.marketplace.managers import (
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
-from waldur_mastermind.marketplace.orders import resource_changes
 from waldur_mastermind.marketplace.orders import serializers as orders_serializers
 from waldur_mastermind.marketplace.orders import services as orders_services
-from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.permissions import ORDER_PROVIDER_SOURCES
 from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
@@ -119,8 +112,9 @@ from waldur_mastermind.marketplace.resources import permissions as resources_per
 from waldur_mastermind.marketplace.resources import (
     provider_consumer_serializers as resources_provider_consumer_serializers,
 )
+from waldur_mastermind.marketplace.resources import releases as resources_releases
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
-from waldur_mastermind.marketplace.resources import tasks as resources_tasks
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.shared.permissions import any_permission
 from waldur_mastermind.marketplace.usage import log as usage_log
@@ -267,6 +261,7 @@ class BaseResourceViewSet(
         "offering_for_subresources",
         "order_period_usage",
         "plan_periods",
+        "release_targets",
         "team",
     )
 
@@ -282,8 +277,7 @@ class BaseResourceViewSet(
     def ensure_resource_operations_allowed(
         self, resource: resources_models.Resource
     ) -> None:
-        if resource.offering.state == OfferingStates.UNAVAILABLE:
-            raise rf_exceptions.ValidationError(_("Offering is unavailable."))
+        resources_services.ensure_operations_allowed(resource)
 
     def get_object(self):
         resource = super().get_object()
@@ -399,13 +393,7 @@ class BaseResourceViewSet(
         for removing resource stuck in transitioning state.
         """
         resource: resources_models.Resource = self.get_object()
-        logger.info("Starting unlink for resource %s", resource.uuid)
-        # Deletion cascades through quota ledgers and can outlast the request timeout.
-        # The task records the audit event, and holds the row lock while it deletes.
-        resource_uuid = resource.uuid.hex
-        transaction.on_commit(
-            lambda: resources_tasks.unlink_resource.delay(resource_uuid)
-        )
+        resources_services.unlink_resource(resource=resource, actor=request.user)
         return Response(status=status.HTTP_202_ACCEPTED)
 
     unlink_permissions = [structure_permissions.is_staff]
@@ -429,14 +417,12 @@ class BaseResourceViewSet(
         ``placed_automatically``: ``created_by`` says who it is for, and
         ``utils.get_order_processing_user`` keeps the work on the robot.
         """
-        self.ensure_resource_operations_allowed(resource)
-        order = orders_services.place_order(
-            project=resource.project,
-            offering=resource.offering,
+        order = resources_services.place_resource_order(
             resource=resource,
-            **self._resource_order_fields(
-                request, switch_price, order_author, kwargs.get("type")
-            ),
+            actor=orders_services.OrderActor.from_request(request),
+            accepting_terms_of_service=self._accepting_terms_of_service(request),
+            order_author=order_author,
+            cost=switch_price,
             **kwargs,
         )
         return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
@@ -447,54 +433,28 @@ class BaseResourceViewSet(
         resource: resources_models.Resource,
         switch_price=None,
         order_author=None,
-        preview_skipped_checks: "list[str] | None" = None,
+        preview: "orders_services.Preview | None" = None,
         **kwargs,
     ) -> orders_models.Order:
         """The order ``create_resource_order`` places, checked and priced but
         not saved. Raises what the action would answer with an error.
 
-        ``preview_skipped_checks`` marks the order as only previewed: checks
-        that would call the backend are left out and named in that list
-        (see ``BaseOrderProcessor.skip_in_preview``).
+        Given a ``preview``, the order is only previewed (see
+        ``orders.previews``).
         """
-        self.ensure_resource_operations_allowed(resource)
-        return orders_services.draft_order(
+        return resources_services.draft_resource_order(
             resource=resource,
-            preview_skipped_checks=preview_skipped_checks,
-            **self._resource_order_fields(
-                request, switch_price, order_author, kwargs.get("type")
-            ),
+            actor=orders_services.OrderActor.from_request(request),
+            accepting_terms_of_service=self._accepting_terms_of_service(request),
+            order_author=order_author,
+            cost=switch_price,
+            preview=preview,
             **kwargs,
         )
 
     @staticmethod
-    def _resource_order_fields(request, switch_price, order_author, order_type) -> dict:
-        """What an order for an action on a resource takes from the call.
-
-        An order for somebody else carries the consumer approval of the
-        caller, recorded up front as proposal allocation does: the decision
-        was taken elsewhere -- an end date reached, a cost policy fired -- and
-        the person named holds no role to approve with, so the order would
-        sit in PENDING_CONSUMER and mail every approver on the project about
-        something the robot force-approves moments later. A one-time charge,
-        such as a renewal fee, is the cost of an update order.
-        """
-        fields = {
-            "actor": orders_services.OrderActor.from_request(request),
-            "accepting_terms_of_service": bool(
-                request.data.get("accepting_terms_of_service", False)
-            ),
-        }
-        if order_author is not None:
-            fields.update(
-                created_by=order_author,
-                placed_automatically=True,
-                consumer_reviewed_by=request.user,
-            )
-        if order_type == OrderTypes.UPDATE and switch_price is not None:
-            # A renewal costs its fee alone; a plan switch its switch price.
-            fields["cost"] = switch_price
-        return fields
+    def _accepting_terms_of_service(request) -> bool:
+        return bool(request.data.get("accepting_terms_of_service", False))
 
     @extend_schema(
         summary="Terminate a resource",
@@ -508,23 +468,14 @@ class BaseResourceViewSet(
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        attributes = serializer.validated_data.get("attributes", {})
-
-        pending_order = orders_utils.get_pending_consumer_terminate_order(resource)
-        if pending_order:
-            self.check_pending_termination(request, resource, pending_order)
-            order = orders_services.confirm_pending_terminate_order(
-                pending_order, request.user
-            )
-            return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
-
-        return self.create_resource_order(
-            request=request,
+        order = resources_services.request_termination(
             resource=resource,
-            type=OrderTypes.TERMINATE,
-            attributes=attributes,
+            actor=orders_services.OrderActor.from_request(request),
+            attributes=serializer.validated_data.get("attributes", {}),
+            accepting_terms_of_service=self._accepting_terms_of_service(request),
             order_author=order_author,
         )
+        return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
 
     def check_pending_termination(
         self,
@@ -538,13 +489,10 @@ class BaseResourceViewSet(
         Confirming approves the pending order, so the request is checked as
         approve_by_consumer checks it.
         """
-        if not orders_permissions.user_can_approve_order_as_consumer(
-            request, pending_order
-        ):
-            raise ValidationError(_("Pending order for resource already exists."))
-        self.ensure_resource_operations_allowed(resource)
-        structure_utils.check_customer_blocked_or_archived(
-            pending_order.project.customer
+        resources_services.check_pending_termination(
+            resource=resource,
+            actor=orders_services.OrderActor.from_request(request),
+            pending_order=pending_order,
         )
 
     @extend_schema(
@@ -559,19 +507,12 @@ class BaseResourceViewSet(
                 _("Restoring resource is not supported for this offering type.")
             )
 
-        with transaction.atomic():
-            resources_utils.lock_and_validate_unique_options_of_resource(resource)
-            resource.set_state_creating()
-            resource.save(update_fields=["state"])
-
-            return self.create_resource_order(
-                request=request,
-                resource=resource,
-                type=OrderTypes.RESTORE,
-                attributes=resource.attributes,
-                plan=resource.plan,
-                limits=resource.limits,
-            )
+        order = resources_services.request_restore(
+            resource=resource,
+            actor=orders_services.OrderActor.from_request(request),
+            accepting_terms_of_service=self._accepting_terms_of_service(request),
+        )
+        return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
 
     restore_permissions = [
         permission_factory(
@@ -623,7 +564,9 @@ class BaseResourceViewSet(
         request_serializer.is_valid(raise_exception=True)
         project = request_serializer.validated_data["project"]
         try:
-            resources_utils.move_resource(resource, project)
+            resource = resources_services.move_resource(
+                resource=resource, project=project, actor=request.user
+            )
         except resources_utils.MoveResourceException as exception:
             error_message = str(exception)
             return JsonResponse({"error_message": error_message}, status=409)
@@ -653,52 +596,17 @@ class BaseResourceViewSet(
         resource: resources_models.Resource = self.get_object()
         serializer = self.get_serializer(resource, data=request.data)
         serializer.is_valid(raise_exception=True)
-        new_slug = serializer.validated_data["slug"]
-
-        with transaction.atomic():
-            # Lock the resource and its creation order, so an agent cannot set a
-            # backend_id or the order start executing before the save.
-            resource = resources_models.Resource.objects.select_for_update().get(
-                pk=resource.pk
-            )
-            list(
-                orders_models.Order.objects.select_for_update()
-                .filter(resource=resource, type=OrderTypes.CREATE)
-                .values_list("pk", flat=True)
-            )
-            old_slug = resource.slug
-            if new_slug == old_slug:
-                return Response(
-                    {"status": _("Resource slug is not changed.")},
-                    status=status.HTTP_200_OK,
-                )
-
-            if (
-                not has_staff_access(request)
-                and resources_models.Resource.objects.filter(pk=resource.pk)
-                .filter(resources_models.slug_locked_q())
-                .exists()
-            ):
-                raise rf_exceptions.ValidationError(
-                    {
-                        "slug": _(
-                            "The slug cannot be changed: the resource is being or "
-                            "has been provisioned with a backend account named "
-                            "after it."
-                        )
-                    }
-                )
-            resource.slug = new_slug
-            with reversion.create_revision():
-                resource.save(update_fields=["slug"])
-                reversion.set_user(request.user)
-                reversion.set_comment(f"Slug changed from '{old_slug}' to '{new_slug}'")
-        logger.info(
-            "%s has changed slug from %s to %s",
-            request.user.full_name,
-            old_slug,
-            new_slug,
+        changed = resources_services.set_slug(
+            resource=resource,
+            slug=serializer.validated_data["slug"],
+            actor=request.user,
+            by_staff=has_staff_access(request),
         )
+        if not changed:
+            return Response(
+                {"status": _("Resource slug is not changed.")},
+                status=status.HTTP_200_OK,
+            )
         return Response(
             {"status": _("Resource slug has been changed.")},
             status=status.HTTP_200_OK,
@@ -726,23 +634,11 @@ class BaseResourceViewSet(
         resource: resources_models.Resource = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        new_downscaled = serializer.validated_data["downscaled"]
-        old_downscaled = resource.downscaled
-        if new_downscaled != old_downscaled:
-            resource.downscaled = new_downscaled
-            with reversion.create_revision():
-                resource.save(update_fields=["downscaled"])
-                reversion.set_user(request.user)
-                reversion.set_comment(
-                    f"Downscaled changed from {old_downscaled} to {new_downscaled}"
-                )
-            logger.info(
-                "%s has changed downscaled from %s to %s for resource %s",
-                request.user.full_name,
-                old_downscaled,
-                new_downscaled,
-                resource.uuid,
-            )
+        if resources_services.set_downscaled(
+            resource=resource,
+            downscaled=serializer.validated_data["downscaled"],
+            actor=request.user,
+        ):
             return Response(
                 {"status": _("Resource downscaled flag has been changed.")},
                 status=status.HTTP_200_OK,
@@ -770,35 +666,11 @@ class BaseResourceViewSet(
         resource: resources_models.Resource = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        new_paused = serializer.validated_data["paused"]
-        old_paused = resource.paused
-        # Staff take the pause over from the project grace period either way: a
-        # staff pause is not lifted when the end date is extended, and unpausing
-        # during the grace period lasts until the next grace-period run.
-        took_over = resource.paused_by_grace_period
-        if new_paused == old_paused and not took_over:
-            return Response(
-                {"status": _("Resource paused flag is not changed.")},
-                status=status.HTTP_200_OK,
-            )
-        resource.paused = new_paused
-        resource.paused_by_grace_period = False
-        with reversion.create_revision():
-            resource.save(update_fields=["paused", "paused_by_grace_period"])
-            reversion.set_user(request.user)
-            reversion.set_comment(
-                f"Paused changed from {old_paused} to {new_paused}"
-                if new_paused != old_paused
-                else "Pause taken over from the project grace period"
-            )
-        logger.info(
-            "%s has set paused from %s to %s for resource %s",
-            request.user.full_name,
-            old_paused,
-            new_paused,
-            resource.uuid,
-        )
-        if new_paused == old_paused:
+        if not resources_services.set_paused(
+            resource=resource,
+            paused=serializer.validated_data["paused"],
+            actor=request.user,
+        ):
             return Response(
                 {"status": _("Resource paused flag is not changed.")},
                 status=status.HTTP_200_OK,
@@ -825,23 +697,11 @@ class BaseResourceViewSet(
         resource: resources_models.Resource = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        new_restrict = serializer.validated_data["restrict_member_access"]
-        old_restrict = resource.restrict_member_access
-        if new_restrict != old_restrict:
-            resource.restrict_member_access = new_restrict
-            with reversion.create_revision():
-                resource.save(update_fields=["restrict_member_access"])
-                reversion.set_user(request.user)
-                reversion.set_comment(
-                    f"Restrict member access changed from {old_restrict} to {new_restrict}"
-                )
-            logger.info(
-                "%s has changed restrict_member_access from %s to %s for resource %s",
-                request.user.full_name,
-                old_restrict,
-                new_restrict,
-                resource.uuid,
-            )
+        if resources_services.set_restrict_member_access(
+            resource=resource,
+            restrict=serializer.validated_data["restrict_member_access"],
+            actor=request.user,
+        ):
             return Response(
                 {"status": _("Resource restrict_member_access flag has been changed.")},
                 status=status.HTTP_200_OK,
@@ -874,65 +734,12 @@ class BaseResourceViewSet(
         resource: resources_models.Resource = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        start_date = serializer.validated_data["start_date"]
-        end_date = serializer.validated_data["end_date"]
-        comment = serializer.validated_data.get("comment", "")
-
-        allowed_states = (
-            ResourceStates.CREATING,
-            ResourceStates.UPDATING,
-            ResourceStates.OK,
-            ResourceStates.ERRED,
-        )
-        if resource.state not in allowed_states:
-            raise rf_exceptions.ValidationError(
-                _(
-                    "Dates can only be adjusted on resources in OK, ERRED, "
-                    "CREATING, or UPDATING state."
-                )
-            )
-
-        if not resource.offering.components.filter(is_prepaid=True).exists():
-            raise rf_exceptions.ValidationError(
-                _("Action is only available for prepaid resources.")
-            )
-
-        with transaction.atomic():
-            resource = resources_models.Resource.objects.select_for_update().get(
-                pk=resource.pk
-            )
-            creation_order = (
-                orders_models.Order.objects.select_for_update()
-                .filter(resource=resource, type=OrderTypes.CREATE)
-                .order_by("created")
-                .first()
-            )
-            with reversion.create_revision():
-                if creation_order is not None:
-                    creation_order.start_date = start_date
-                    creation_order.save(update_fields=["start_date"])
-                resource.end_date = end_date
-                resource.end_date_requested_by = request.user
-                resource.save(update_fields=["end_date", "end_date_requested_by"])
-                reversion.set_user(request.user)
-                reversion.set_comment(
-                    comment
-                    or f"Staff adjusted dates: start_date={start_date}, end_date={end_date}"
-                )
-
-        template = (
-            "End date of marketplace resource %(resource_name)s has been"
-            " adjusted by staff. End date: %(end_date)s. User: %(user)s."
-        )
-        resources_log.log_resource_end_date_has_been_updated(
-            resource, request.user, template
-        )
-        logger.info(
-            "%s adjusted dates of resource %s to start=%s end=%s",
-            request.user.full_name,
-            resource.uuid,
-            start_date,
-            end_date,
+        resources_services.adjust_prepaid_dates(
+            resource=resource,
+            start_date=serializer.validated_data["start_date"],
+            end_date=serializer.validated_data["end_date"],
+            actor=request.user,
+            comment=serializer.validated_data.get("comment", ""),
         )
         return Response(
             {"status": _("Resource dates have been adjusted.")},
@@ -943,6 +750,14 @@ class BaseResourceViewSet(
 
     adjust_dates_serializer_class = resources_serializers.AdjustResourceDatesSerializer
 
+    @staticmethod
+    def _end_date_change(serializer) -> dict:
+        """The end date the request sets, if it names one: one that leaves it
+        out records only who set the date."""
+        if "end_date" in serializer.validated_data:
+            return {"end_date": serializer.validated_data["end_date"]}
+        return {}
+
     def _set_end_date(self, request, is_staff_action):
         resource: resources_models.Resource = self.get_object()
         if not is_staff_action:
@@ -951,13 +766,6 @@ class BaseResourceViewSet(
             data=request.data, instance=resource, context={"request": request}
         )
         serializer.is_valid(raise_exception=True)
-        serializer.save()
-        transaction.on_commit(
-            lambda: resources_tasks.notify_about_resource_termination.delay(
-                resource.uuid.hex, request.user.uuid.hex, is_staff_action
-            )
-        )
-
         if not is_staff_action:
             template = (
                 "End date of marketplace resource %(resource_name)s has been updated by provider."
@@ -970,8 +778,14 @@ class BaseResourceViewSet(
                 " End date: %(end_date)s."
                 " User: %(user)s."
             )
-        resources_log.log_resource_end_date_has_been_updated(
-            resource, request.user, template
+        resources_services.set_end_date(
+            resource=resource,
+            actor=request.user,
+            message=template,
+            **self._end_date_change(serializer),
+            # This deprecated serializer has bounds of its own.
+            check_bounds=False,
+            by_staff=is_staff_action,
         )
 
         return Response(status=status.HTTP_200_OK)
@@ -997,14 +811,11 @@ class BaseResourceViewSet(
             data=request.data, instance=resource, context={"request": request}
         )
         serializer.is_valid(raise_exception=True)
-        serializer.save()
-        transaction.on_commit(
-            lambda: resources_tasks.notify_about_resource_termination.delay(
-                resource.uuid.hex, request.user.uuid.hex, False
-            )
-        )
-        resources_log.log_resource_end_date_has_been_updated(
-            resource, request.user, template
+        resources_services.set_end_date(
+            resource=resource,
+            actor=request.user,
+            message=template,
+            **self._end_date_change(serializer),
         )
         return Response(status=status.HTTP_200_OK)
 
@@ -1105,87 +916,20 @@ class BaseResourceViewSet(
         resource = cast(resources_models.Resource, self.get_object())
         serializer = self.get_serializer(data=request.data, instance=resource)
         serializer.is_valid(raise_exception=True)
-        response = self._change_options(request, resource, serializer)
-        # A secret option's value is never part of the options: it is stored
-        # encrypted once the change is accepted. It takes effect now, also when
-        # the change itself waits for an order.
-        option_secrets.store_submitted_secrets(
-            resource, serializer.option_secrets, request.user
+        order = resources_services.update_resource_options(
+            resource=resource,
+            actor=orders_services.OrderActor.from_request(request),
+            options=serializer.validated_data.get("options"),
+            submitted=serializer.submitted_options,
+            secrets=serializer.option_secrets,
+            accepting_terms_of_service=self._accepting_terms_of_service(request),
         )
-        return response
-
-    def _change_options(self, request, resource, serializer):
-        # A changed formula input changes the limits calculated from it, and so
-        # the price: it is always ordered, with the new limits on the order,
-        # which needs order creation rights whatever the offering says.
-        new_options = serializer.validated_data.get("options", {})
-        changed = catalog_limits.changed_derived_inputs(resource, new_options)
-        if changed:
-            orders_permissions.check_order_creation_permission_as_consumer(
-                request, self, resource
-            )
-            limits = resources_limits.validate_limits(
-                resource.limits or {},
-                resource.offering,
-                resource,
-                attributes=catalog_limits.derived_limit_inputs(resource, new_options),
-                fallback=resource.limits,
-            )
-            # A pending update order reserves its unique values, so they are
-            # re-checked under the lock in the transaction that creates it.
-            with transaction.atomic():
-                serializer.lock_and_validate_unique_options()
-                return self.create_resource_order(
-                    request=request,
-                    resource=resource,
-                    plan=resource.plan,
-                    type=OrderTypes.UPDATE,
-                    limits=limits,
-                    attributes={
-                        # A resource ordered before its resource option existed
-                        # has the old value only in its attributes.
-                        "old_options": {
-                            **(resource.options or {}),
-                            **{
-                                name: catalog_limits.derived_limit_inputs(resource).get(
-                                    name
-                                )
-                                for name in changed
-                            },
-                        },
-                        "new_options": new_options,
-                        "old_limits": resource.limits,
-                    },
-                )
-
-        # Check if offering requires order creation for option changes
-        if resource.offering.plugin_options.get(
-            "create_orders_on_resource_option_change"
-        ):
-            # Store old options for comparison
-            old_options = resource.options or {}
-            new_options = serializer.validated_data.get("options", {})
-
-            # Create order for option change; as above, it reserves the values.
-            with transaction.atomic():
-                serializer.lock_and_validate_unique_options()
-                return self.create_resource_order(
-                    request=request,
-                    resource=resource,
-                    plan=resource.plan,
-                    type=OrderTypes.UPDATE,
-                    attributes={
-                        "old_options": old_options,
-                        "new_options": new_options,
-                    },
-                )
-        else:
-            # Direct update without order
-            serializer.save()
-            return Response(
-                {"status": _("Resource options are submitted")},
-                status=status.HTTP_200_OK,
-            )
+        if order is not None:
+            return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
+        return Response(
+            {"status": _("Resource options are submitted")},
+            status=status.HTTP_200_OK,
+        )
 
     update_options_permissions = [
         resources_permissions.check_tos_consent_permission,
@@ -1691,28 +1435,110 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        plan = serializer.validated_data["plan"]
-
-        # The new plan may round a derived limit differently, or not bill its
-        # component as a limit at all, which refuses the switch.
-        limits = catalog_limits.apply_derived_limits(
-            resource.limits or {},
-            resource.offering,
-            catalog_limits.derived_limit_inputs(resource),
-            plan=plan,
-            fallback=resource.limits,
-        )
-
-        return self.create_resource_order(
-            request=request,
+        order = resources_services.request_plan_switch(
             resource=resource,
-            old_plan=resource.plan,
-            plan=plan,
-            type=OrderTypes.UPDATE,
-            limits=limits,
+            actor=orders_services.OrderActor.from_request(request),
+            plan=serializer.validated_data["plan"],
+            accepting_terms_of_service=self._accepting_terms_of_service(request),
         )
+        return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
 
     switch_plan_serializer_class = resources_serializers.ResourceSwitchPlanSerializer
+
+    @extend_schema(
+        summary="List the releases a resource may move to",
+        description="Returns the release the resource runs, the offering's "
+        "release settings, and the releases the offering's rules let it move "
+        "to, newest first. Each target lists the releases the move brings in, "
+        "with their changelogs.",
+        responses=resources_serializers.ResourceReleaseTargetsSerializer,
+    )
+    @action(detail=True, methods=["get"])
+    def release_targets(self, request, uuid=None):
+        resource = cast(resources_models.Resource, self.get_object())
+        offering = resource.offering
+        settings = catalog_releases.ReleaseSettings.of(offering)
+        releases = list(offering.releases.all()) if settings.enabled else []
+        current = resources_releases.current_release(resource)
+        pending_order = resources_releases.unfinished_change(resource).first()
+        pending = catalog_releases.release_of(
+            (pending_order.attributes or {}).get("new_options")
+            if pending_order
+            else None
+        )
+        # Nothing is offered while the resource cannot move at all, so that
+        # the reason, not an empty list, is what a client shows.
+        change_refusal = resources_releases.change_refusal(resource)
+        targets = (
+            []
+            if change_refusal
+            else [
+                release
+                for release in catalog_releases.ordered(releases)
+                if catalog_releases.refusal(settings, current, release) is None
+            ]
+        )
+        if not change_refusal and not targets:
+            change_refusal = str(
+                _("No release can replace the current one under this offering's rules.")
+            )
+        context = {
+            **self.get_serializer_context(),
+            "current": current,
+            "releases": releases,
+        }
+        data = {
+            "current_version": current,
+            "current": catalog_releases.find(releases, current) if current else None,
+            "pending_version": pending or "",
+            "settings": {
+                "enabled": settings.enabled,
+                "label": settings.label,
+                "upgrade_policy": settings.upgrade_policy,
+            },
+            "targets": targets,
+            "change_refusal": change_refusal or "",
+        }
+        return Response(
+            resources_serializers.ResourceReleaseTargetsSerializer(
+                data, context=context
+            ).data
+        )
+
+    @extend_schema(
+        summary="Move a resource to another release",
+        description="Creates an update order that moves the resource to another "
+        "release of its offering, within the offering's rules (see "
+        "release_targets). The order is an option change that holds only the "
+        "release_version option; the resource records the new release when it "
+        "is done. It costs nothing and changes neither plan nor limits. "
+        "update_options cannot change the release.",
+        request=resources_serializers.ResourceSwitchReleaseSerializer,
+        responses=orders_serializers.OrderUUIDSerializer,
+    )
+    @action(detail=True, methods=["post"])
+    def switch_release(self, request, uuid=None):
+        resource = cast(resources_models.Resource, self.get_object())
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        comment = serializer.validated_data.get("request_comment") or None
+        return resources_releases.change_release(
+            resource,
+            serializer.validated_data["release_version"],
+            lambda locked, release: self.create_resource_order(
+                request=request,
+                resource=locked,
+                type=OrderTypes.UPDATE,
+                attributes=catalog_releases.release_change_attributes(
+                    resources_releases.current_release(locked), release.version
+                ),
+                request_comment=comment,
+            ),
+        )
+
+    switch_release_serializer_class = (
+        resources_serializers.ResourceSwitchReleaseSerializer
+    )
 
     @extend_schema(
         summary="Update resource limits",
@@ -1732,28 +1558,15 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        limits = serializer.validated_data["limits"]
-        request_comment = serializer.validated_data.get("request_comment", "")
-        attachment = serializer.validated_data.get("attachment")
-
-        # Derived limits are set by the server, so compare what it would order.
-        limits = resources_limits.validate_limits(limits, resource.offering, resource)
-
-        if resource.limits == limits:
-            raise ValidationError(
-                "Impossible to create update orders with limits set to exactly the same."
-            )
-
-        return self.create_resource_order(
-            request=request,
+        order = resources_services.request_limit_update(
             resource=resource,
-            plan=resource.plan,
-            type=OrderTypes.UPDATE,
-            limits=limits,
-            attributes={"old_limits": resource.limits},
-            request_comment=request_comment,
-            attachment=attachment,
+            actor=orders_services.OrderActor.from_request(request),
+            limits=serializer.validated_data["limits"],
+            request_comment=serializer.validated_data.get("request_comment", ""),
+            attachment=serializer.validated_data.get("attachment"),
+            accepting_terms_of_service=self._accepting_terms_of_service(request),
         )
+        return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
 
     @extend_schema(
         summary="Set resource spending limits",
@@ -1878,68 +1691,14 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         for target_resource in target_resources.values():
             self.check_reallocation_target_permissions(request, target_resource)
 
-        resources_utils.validate_reallocation(
-            source_resource,
-            limits_to_reallocate,
-            targets,
-            target_resources,
-            may_lower_increase_only=orders_permissions.may_lower_increase_only_limits(
-                request, source_resource
-            ),
+        source_order, target_orders = resources_services.reallocate_limits(
+            source=source_resource,
+            targets=targets,
+            target_resources=target_resources,
+            limits=limits_to_reallocate,
+            actor=orders_services.OrderActor.from_request(request),
+            accepting_terms_of_service=self._accepting_terms_of_service(request),
         )
-
-        source_new_limits = resources_utils.calculate_new_limits(
-            source_resource.limits, limits_to_reallocate, subtract=True
-        )
-
-        actor = orders_services.OrderActor.from_request(request)
-        # One source order and the target orders: all are placed, or none.
-        with transaction.atomic():
-            # The offering type re-derives the source's limits, so moving a
-            # component a sum adds up lowers the sum too: the increase-only
-            # check runs on what is ordered, beyond the components named above.
-            source_order = orders_services.place_order(
-                project=source_resource.project,
-                offering=source_resource.offering,
-                resource=source_resource,
-                actor=actor,
-                plan=source_resource.plan,
-                type=OrderTypes.UPDATE,
-                limits=source_new_limits,
-                attributes={"old_limits": source_resource.limits},
-                accepting_terms_of_service=bool(
-                    request.data.get("accepting_terms_of_service", False)
-                ),
-            )
-
-            target_orders = []
-            for target_data in targets:
-                # The instance authorized above, so that each order goes where
-                # its permissions were checked.
-                target_resource = target_resources[target_data["resource_uuid"]]
-                self.ensure_resource_operations_allowed(target_resource)
-                target_orders.append(
-                    orders_services.place_order(
-                        project=target_resource.project,
-                        offering=target_resource.offering,
-                        resource=target_resource,
-                        actor=actor,
-                        plan=target_resource.plan,
-                        type=OrderTypes.UPDATE,
-                        limits=resources_utils.calculate_new_limits(
-                            target_resource.limits,
-                            target_data["allocated_limits"],
-                            subtract=False,
-                        ),
-                        attributes={"old_limits": target_resource.limits},
-                        accepting_terms_of_service=bool(
-                            request.data.get("accepting_terms_of_service", False)
-                        ),
-                        # A target only gains what the source gives up.
-                        skip=orders_services.OrderCheckSkip.LIMIT_INCREASE_ONLY,
-                    )
-                )
-
         return Response(
             {
                 "source_order_uuid": source_order.uuid.hex,
@@ -1984,6 +1743,20 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         core_validators.StateValidator(resources_models.Resource.States.OK),
     ]
 
+    # Moving to another release is a change of what the resource runs, asked
+    # for as an options change is: by who may change its options.
+    switch_release_permissions = [
+        resources_permissions.check_tos_consent_permission,
+        permission_factory(
+            PermissionEnum.UPDATE_RESOURCE_OPTIONS,
+            ["project", "project.customer", "offering.customer"],
+        ),
+        orders_permissions.check_order_creation_permission_for_release,
+    ]
+    switch_release_validators = [
+        core_validators.StateValidator(resources_models.Resource.States.OK),
+    ]
+
     update_limits_validators = [
         core_validators.StateValidator(resources_models.Resource.States.OK),
     ]
@@ -2014,80 +1787,16 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         )
         serializer.is_valid(raise_exception=True)
 
-        extension_months = serializer.validated_data["extension_months"]
-        new_limits = serializer.validated_data.get("limits")  # This can be None
-        request_comment = serializer.validated_data.get("request_comment", "")
-        attachment = serializer.validated_data.get("attachment")
-
-        # Priced at the limits the order will apply: those left out keep their
-        # current values and derived ones are set by the server.
-        final_limits = resources_utils.renewal_limits(resource, new_limits)
-
-        # Extend from the current end date, or from today if it has passed (the
-        # local date, as for the end-date sweeps and the estimate). A renewal
-        # that only lowers limits extends from where the paid-up value spread
-        # over the lower limits runs out instead.
-        quote = resource.get_renewal_quote(extension_months, final_limits)
-        new_end_date = quote["new_end_date"]
-
-        # The priced lines are recorded on the order, so that it shows what the
-        # user is charged for each term and the invoice bills exactly that.
-        renewal_lines = quote["lines"]
-        # Less the volume discount the invoice will give, where it is known now:
-        # the order cost is what the consumer is quoted and approves.
-        renewal_cost = sum(
-            (line["total"] - line["discount_total"] for line in renewal_lines),
-            Decimal("0"),
-        )
-
-        # Create an 'UPDATE' order to handle the renewal.
-        # The order processor will be responsible for updating the resource's
-        # end_date and limits upon successful payment/approval.
-        order_attributes = {
-            "name": resource.name,
-            "action": "renew",
-            "old_limits": resource.limits,
-            "old_end_date": resource.end_date.isoformat()
-            if resource.end_date
-            else None,
-            "paid_up_end_date": quote["paid_up_end_date"].isoformat(),
-            "new_end_date": new_end_date.isoformat(),
-            "extension_months": extension_months,
-            # The prices the quote used, so the invoice matches it even if the
-            # plan price changes before the renewal is approved.
-            "unit_prices": {
-                c.component.type: str(c.price) for c in resource.plan.components.all()
-            }
-            if resource.plan
-            else {},
-            "cost_lines": resources_utils.serialize_renewal_lines(renewal_lines),
-        }
-
-        # The renewal cost is passed as 'switch_price' to the order,
-        # which is the mechanism for one-time charges on UPDATE orders.
-        response = self.create_resource_order(
-            request=request,
+        order = resources_services.request_renewal(
             resource=resource,
-            plan=resource.plan,
-            type=OrderTypes.UPDATE,
-            limits=final_limits,
-            attributes=order_attributes,
-            switch_price=renewal_cost,
-            request_comment=request_comment,
-            attachment=attachment,
+            actor=orders_services.OrderActor.from_request(request),
+            extension_months=serializer.validated_data["extension_months"],
+            limits=serializer.validated_data.get("limits"),
+            request_comment=serializer.validated_data.get("request_comment", ""),
+            attachment=serializer.validated_data.get("attachment"),
+            accepting_terms_of_service=self._accepting_terms_of_service(request),
         )
-
-        # Silence all expiring_resource user actions for this resource
-        # since a renewal order has been submitted
-        from waldur_core.user_actions.models import UserAction
-
-        UserAction.objects.filter(
-            action_type="expiring_resource",
-            resource_uuid=resource.uuid,
-            is_silenced=False,
-        ).update(is_silenced=True, silenced_at=timezone.now())
-
-        return response
+        return Response({"order_uuid": order.uuid.hex}, status=status.HTTP_200_OK)
 
     renew_serializer_class = resources_serializers.ResourceRenewSerializer
 
@@ -2460,23 +2169,12 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         resource = cast(resources_models.Resource, self.get_object())
         serializer = self.get_serializer(data=request.data, instance=resource)
         serializer.is_valid(raise_exception=True)
-        changed = catalog_limits.changed_derived_inputs(
-            resource, serializer.validated_data.get("options", {})
+        resources_services.write_resource_options(
+            resource=resource,
+            actor=request.user,
+            options=serializer.validated_data.get("options"),
+            submitted=serializer.submitted_options,
         )
-        if changed:
-            # Written straight to the resource, the value would no longer
-            # match the limits billed for it.
-            raise ValidationError(
-                {
-                    "options": _(
-                        "%s sets limits, so a change to it has to be ordered "
-                        "(update_options)."
-                    )
-                    % ", ".join(sorted(changed))
-                }
-            )
-        # Always update options directly without creating orders
-        serializer.save()
         return Response(
             {"status": _("Resource options have been updated directly.")},
             status=status.HTTP_200_OK,
@@ -2550,8 +2248,11 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         resource = cast(resources_models.Resource, self.get_object())
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        resource.report = serializer.validated_data["report"]
-        resource.save(update_fields=["report"])
+        resources_services.submit_report(
+            resource=resource,
+            report=serializer.validated_data["report"],
+            actor=request.user,
+        )
 
         return Response({"status": _("Report is submitted")}, status=status.HTTP_200_OK)
 
@@ -2802,17 +2503,11 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         resource = cast(resources_models.Resource, self.get_object())
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        for endpoint in serializer.validated_data["endpoints"]:
-            validate_endpoint_domain(resource.offering, endpoint["url"])
-
-        with transaction.atomic():
-            resource.endpoints.all().delete()
-            for endpoint in serializer.validated_data["endpoints"]:
-                resources_models.ResourceAccessEndpoint.objects.create(
-                    resource=resource,
-                    name=endpoint["name"],
-                    url=endpoint["url"],
-                )
+        resources_services.set_endpoints(
+            resource=resource,
+            endpoints=serializer.validated_data["endpoints"],
+            actor=request.user,
+        )
 
         return Response(
             {"status": _("The access endpoints are updated")},
@@ -2840,29 +2535,12 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         resource: resources_models.Resource = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-
-        with transaction.atomic():
-            # Re-read under a lock: the copy get_object() loaded may already be
-            # stale, and saving all of its fields would undo concurrent changes.
-            resource = resources_models.Resource.objects.select_for_update().get(
-                pk=resource.pk
-            )
-            update_fields = ["state"]
-
-            if serializer.validated_data.get("error_message"):
-                resource.error_message = serializer.validated_data["error_message"]
-                update_fields.append("error_message")
-
-            if serializer.validated_data.get("error_traceback"):
-                resource.error_traceback = serializer.validated_data["error_traceback"]
-                update_fields.append("error_traceback")
-
-            resource.set_state_erred()
-            resource.save(update_fields=update_fields)
-
-            if resource.scope and hasattr(resource.scope, "set_erred"):
-                resource.scope.set_erred()
-                resource.scope.save()
+        resources_services.mark_resource_erred(
+            resource=resource,
+            actor=request.user,
+            error_message=serializer.validated_data.get("error_message") or "",
+            error_traceback=serializer.validated_data.get("error_traceback") or "",
+        )
 
         return Response(status=status.HTTP_200_OK)
 
@@ -2887,32 +2565,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     @action(detail=True, methods=["post"])
     def set_as_ok(self, request, uuid=None):
         resource: resources_models.Resource = self.get_object()
-
-        with transaction.atomic():
-            # Re-read under a lock and decide on the current state, not on the
-            # copy get_object() loaded.
-            resource = resources_models.Resource.objects.select_for_update().get(
-                pk=resource.pk
-            )
-
-            if resource.state == ResourceStates.OK:
-                logger.warning("Resource %s is already in OK state", resource)
-                return Response(status=status.HTTP_200_OK)
-
-            try:
-                resource.set_state_ok()
-            except TransitionNotAllowed:
-                raise ValidationError(
-                    _("Resource in state %s cannot be set to OK.")
-                    % resource.get_state_display()
-                )
-            resource.error_message = ""
-            resource.error_traceback = ""
-            resource.save(update_fields=["state", "error_message", "error_traceback"])
-
-            if resource.scope and hasattr(resource.scope, "set_ok"):
-                resource.scope.set_ok()
-                resource.scope.save()
+        resources_services.mark_resource_ok(resource=resource, actor=request.user)
 
         return Response(status=status.HTTP_200_OK)
 
@@ -3471,44 +3124,11 @@ class ResourceLimitChangeRequestViewSet(EagerLoadMixin, core_views.ActionsViewSe
         )
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        comment = serializer.validated_data.get("comment")
-
-        resource = limit_change_request.resource
-        requested_limits = limit_change_request.requested_limits
-
-        if resource.state != resources_models.Resource.States.OK:
-            raise ValidationError(_("Resource is not in OK state."))
-
-        if resource.limits == requested_limits:
-            raise ValidationError(
-                _("Requested limits are identical to the current resource limits.")
-            )
-
-        # Re-checked here rather than trusted from creation time: the offering
-        # may have stopped accepting these while the request waited. Reject and
-        # cancel stay open so such requests can still be closed out.
-        if not resources_utils.offering_allows_limit_change_requests(resource.offering):
-            raise ValidationError(
-                _("This offering no longer accepts limit change requests.")
-            )
-
-        # The resource's limits may have grown since the request was filed,
-        # turning it into a decrease; the approver must be exempt to grant it.
-        if not orders_permissions.may_lower_increase_only_limits(request, resource):
-            resources_utils.validate_requested_limit_increase_only(
-                resource, requested_limits
-            )
-
-        with transaction.atomic():
-            order = resource_changes.create_limit_update_order(
-                resource,
-                requested_limits,
-                orders_services.OrderActor.from_request(request),
-                # Checked above on the requested limits.
-                skip=orders_services.OrderCheckSkip.LIMIT_INCREASE_ONLY,
-            )
-            limit_change_request.approve(request.user, comment)
-
+        order = resources_services.approve_limit_change_request(
+            change_request=limit_change_request,
+            actor=orders_services.OrderActor.from_request(request),
+            comment=serializer.validated_data.get("comment"),
+        )
         return Response(
             {"order_uuid": order.uuid.hex},
             status=status.HTTP_200_OK,
@@ -3526,8 +3146,11 @@ class ResourceLimitChangeRequestViewSet(EagerLoadMixin, core_views.ActionsViewSe
         )
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        comment = serializer.validated_data.get("comment")
-        limit_change_request.reject(request.user, comment)
+        resources_services.reject_limit_change_request(
+            change_request=limit_change_request,
+            user=request.user,
+            comment=serializer.validated_data.get("comment"),
+        )
         return Response(status=status.HTTP_200_OK)
 
     @extend_schema(
@@ -3540,7 +3163,9 @@ class ResourceLimitChangeRequestViewSet(EagerLoadMixin, core_views.ActionsViewSe
         limit_change_request: resources_models.ResourceLimitChangeRequest = (
             self.get_object()
         )
-        limit_change_request.cancel()
+        resources_services.cancel_limit_change_request(
+            change_request=limit_change_request
+        )
         return Response(
             {"detail": _("Resource limit change request has been canceled.")},
             status=status.HTTP_200_OK,
@@ -3616,24 +3241,6 @@ class ResourceEndDateChangeRequestViewSet(EagerLoadMixin, core_views.ActionsView
         user_can_approve_resource_end_date_change_request
     ]
 
-    @staticmethod
-    def _lock_pending_request(end_date_request):
-        """Re-read the request under a row lock and insist it is still pending.
-
-        StateValidator runs before the action, so two concurrent decisions (or
-        a decision racing the requester's cancel) can both pass it. Must be
-        called inside transaction.atomic().
-        """
-        locked = resources_models.ResourceEndDateChangeRequest.objects.select_for_update().get(
-            pk=end_date_request.pk
-        )
-        if locked.state != ReviewStates.PENDING:
-            raise ValidationError(
-                _("This end date change request has already been %(state)s.")
-                % {"state": locked.get_state_display()}
-            )
-        return locked
-
     @extend_schema(
         request=ReviewCommentSerializer,
         responses={status.HTTP_200_OK: None},
@@ -3647,44 +3254,11 @@ class ResourceEndDateChangeRequestViewSet(EagerLoadMixin, core_views.ActionsView
         )
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        comment = serializer.validated_data.get("comment")
-
-        with transaction.atomic():
-            end_date_request = self._lock_pending_request(end_date_request)
-            resource = end_date_request.resource
-            requested_end_date = end_date_request.requested_end_date
-
-            if resource.state != resources_models.Resource.States.OK:
-                raise ValidationError(_("Resource is not in OK state."))
-
-            if resource.end_date == requested_end_date:
-                raise ValidationError(
-                    _("Requested end date is identical to the current end date.")
-                )
-
-            # Re-checked here rather than trusted from creation time, for the
-            # same reason the date is: the offering may have stopped accepting
-            # these while the request waited — the option turned off, or a
-            # prepaid component added, which routes extensions through renewal
-            # instead.
-            if not resources_utils.offering_allows_end_date_change_requests(
-                resource.offering
-            ):
-                raise ValidationError(
-                    _("This offering no longer accepts end date change requests.")
-                )
-
-            # Likewise the date: it may have stopped being acceptable while the
-            # request waited, for instance because the project end date moved in.
-            resources_utils.validate_end_date_for_resource(resource, requested_end_date)
-
-            # The end date is a Waldur-side concept — moving it provisions and
-            # releases nothing — so the approval writes it directly. The
-            # approver is recorded as the requester of the date, mirroring the
-            # direct path.
-            resource_changes.apply_end_date(resource, requested_end_date, request.user)
-
-            end_date_request.approve(request.user, comment)
+        resources_services.approve_end_date_change_request(
+            change_request=end_date_request,
+            user=request.user,
+            comment=serializer.validated_data.get("comment"),
+        )
 
         return Response(status=status.HTTP_200_OK)
 
@@ -3700,10 +3274,11 @@ class ResourceEndDateChangeRequestViewSet(EagerLoadMixin, core_views.ActionsView
         )
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        comment = serializer.validated_data.get("comment")
-        with transaction.atomic():
-            end_date_request = self._lock_pending_request(end_date_request)
-            end_date_request.reject(request.user, comment)
+        resources_services.reject_end_date_change_request(
+            change_request=end_date_request,
+            user=request.user,
+            comment=serializer.validated_data.get("comment"),
+        )
         return Response(status=status.HTTP_200_OK)
 
     @extend_schema(
@@ -3776,9 +3351,9 @@ class ResourceEndDateChangeRequestViewSet(EagerLoadMixin, core_views.ActionsView
         end_date_request: resources_models.ResourceEndDateChangeRequest = (
             self.get_object()
         )
-        with transaction.atomic():
-            end_date_request = self._lock_pending_request(end_date_request)
-            end_date_request.cancel()
+        resources_services.cancel_end_date_change_request(
+            change_request=end_date_request
+        )
         return Response(
             {"detail": _("Resource end date change request has been canceled.")},
             status=status.HTTP_200_OK,

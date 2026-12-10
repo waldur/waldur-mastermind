@@ -234,6 +234,22 @@ class SurveyQuestionSetTest(TestCase):
 
         self.assertEqual(self.dependency(created["Child"]).required_answer_value, 4)
 
+    def test_not_empty_condition_needs_no_value(self):
+        created = self.create(
+            [
+                _select("parent", description="Parent"),
+                _question(
+                    "child",
+                    description="Child",
+                    conditions=[{"depends_on": "parent", "operator": "not_empty"}],
+                ),
+            ]
+        )
+
+        dependency = self.dependency(created["Child"])
+        self.assertEqual(dependency.operator, "not_empty")
+        self.assertEqual(dependency.required_answer_value, [])
+
     def test_accepts_a_question_reached_by_two_paths(self):
         created = self.create(
             [
@@ -353,6 +369,15 @@ class SurveyQuestionSetTest(TestCase):
                 _question(
                     "child",
                     conditions=[_condition("parent", "many", operator="equals")],
+                ),
+            ],
+        ),
+        (
+            "condition without a value",
+            [
+                _question("parent", QuestionTypes.BOOLEAN),
+                _question(
+                    "child", conditions=[{"depends_on": "parent", "operator": "equals"}]
                 ),
             ],
         ),

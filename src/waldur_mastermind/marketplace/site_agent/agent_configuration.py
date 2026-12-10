@@ -488,6 +488,16 @@ class AgentSettingsSerializer(serializers.Serializer):
             "the whole report."
         ),
     )
+    release_changes_enabled = StrictBooleanField(
+        required=False,
+        help_text=_(
+            "Carry out the offering's releases: create a resource on the release "
+            "its order names and move it to another release. Takes effect only "
+            "with an order-processing backend that supports release changes; the "
+            "agent then reports the release_changes capability, which lets the "
+            "offering publish releases."
+        ),
+    )
 
     def to_internal_value(self, data):
         if isinstance(data, dict):

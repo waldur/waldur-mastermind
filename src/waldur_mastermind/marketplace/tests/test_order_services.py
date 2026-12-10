@@ -12,7 +12,7 @@ from rest_framework.test import APIRequestFactory
 
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import models
+from waldur_mastermind.marketplace import models, plugins
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderStates,
@@ -21,8 +21,15 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import resource_changes
 from waldur_mastermind.marketplace.orders import services as orders_services
+from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders.processors import CreateResourceProcessor
-from waldur_mastermind.marketplace.orders.services import OrderActor, OrderCheckSkip
+from waldur_mastermind.marketplace.orders.services import (
+    CheckedNewOrder,
+    OrderActor,
+    OrderCheckSkip,
+    OrderStage,
+    placement,
+)
 from waldur_mastermind.marketplace.tests import factories
 
 UNIQUE_NAME = {
@@ -126,6 +133,220 @@ class PlaceOrderTest(ServiceTestMixin, rf_test.APITestCase):
         self.assertEqual(
             models.Resource.objects.filter(project=self.project).count(), 1
         )
+
+
+class PreviewNewOrderTest(ServiceTestMixin, rf_test.APITestCase):
+    def draft(self, name="alpha", **kwargs):
+        kwargs.setdefault("actor", OrderActor.system(self.robot))
+        kwargs.setdefault("skip", OrderCheckSkip.DECIDED_ELSEWHERE)
+        return orders_services.preview_new_order(
+            project=self.project,
+            offering=self.offering,
+            plan=self.plan,
+            attributes={"name": name},
+            end_date=None,
+            **kwargs,
+        )
+
+    def test_the_order_place_order_would_place_is_built_unsaved(self):
+        draft = self.draft()
+
+        self.assertTrue(draft.accepted)
+        self.assertEqual(
+            draft.passed,
+            (OrderStage.ORDER_FORM, OrderStage.RESOURCE, OrderStage.ORDER),
+        )
+        self.assertIsNone(draft.order.pk)
+        self.assertIsNone(draft.order.resource.pk)
+        self.assertEqual(draft.order.type, OrderTypes.CREATE)
+        self.assertEqual(draft.order.resource.name, "alpha")
+        self.assertIsNotNone(draft.order.cost)
+        self.assertFalse(models.Order.objects.exists())
+        self.assertFalse(models.Resource.objects.exists())
+
+    def test_a_refused_order_form_stops_it_before_the_order_is_built(self):
+        self.place(
+            project=structure_factories.ProjectFactory(customer=self.fixture.customer)
+        )
+
+        draft = self.draft()
+
+        self.assertEqual(draft.refused, OrderStage.ORDER_FORM)
+        self.assertIsInstance(draft.error, serializers.ValidationError)
+        self.assertEqual(draft.passed, ())
+        self.assertIsNone(draft.order)
+
+    def test_a_refused_order_is_still_priced(self):
+        self.fixture.customer.blocked = True
+        self.fixture.customer.save()
+
+        draft = self.draft(
+            skip=OrderCheckSkip.DECIDED_ELSEWHERE & ~OrderCheckSkip.AVAILABILITY
+        )
+
+        self.assertEqual(draft.refused, OrderStage.ORDER)
+        self.assertEqual(draft.passed, (OrderStage.ORDER_FORM, OrderStage.RESOURCE))
+        self.assertIsNotNone(draft.order.cost)
+
+    def test_quotas_are_checked_unless_skipped(self):
+        with mock.patch.object(placement, "check_quotas") as check_quotas:
+            draft = self.draft(
+                skip=OrderCheckSkip.DECIDED_ELSEWHERE & ~OrderCheckSkip.QUOTAS
+            )
+
+        check_quotas.assert_called_once_with(draft.order, mock.ANY, preview=mock.ANY)
+        self.assertEqual(draft.passed[-1], OrderStage.QUOTAS)
+
+    def test_an_order_form_checked_by_the_caller_is_not_checked_again(self):
+        checked = CheckedNewOrder({"name": "checked"}, None)
+
+        with mock.patch.object(placement, "check_new_order") as check:
+            draft = self.draft(checked=checked)
+
+        check.assert_not_called()
+        self.assertEqual(draft.passed[0], OrderStage.RESOURCE)
+        self.assertEqual(draft.order.attributes, {"name": "checked"})
+
+    def caller(self):
+        CloudCheckProcessor.called_cloud = False
+        request = Request(APIRequestFactory().post("/"))
+        request.user = self.fixture.staff
+        return OrderActor.from_request(request)
+
+    def test_the_checks_a_preview_leaves_out_are_named(self):
+        with mock.patch.object(
+            orders_utils, "get_order_processor", return_value=CloudCheckProcessor
+        ):
+            draft = self.draft(
+                actor=self.caller(),
+                skip=OrderCheckSkip.DECIDED_ELSEWHERE & ~OrderCheckSkip.OFFERING_TYPE,
+            )
+
+        self.assertTrue(draft.accepted, draft.error)
+        self.assertEqual(draft.skipped_checks, ("the live cloud check",))
+        self.assertFalse(CloudCheckProcessor.called_cloud)
+
+    def test_an_order_drafted_without_a_preview_runs_every_check(self):
+        resource = factories.ResourceFactory(
+            project=self.project, offering=self.offering, state=ResourceStates.OK
+        )
+        with mock.patch.object(
+            orders_utils, "get_order_processor", return_value=CloudCheckProcessor
+        ):
+            orders_services.draft_order(
+                resource=resource,
+                actor=self.caller(),
+                type=OrderTypes.TERMINATE,
+                skip=OrderCheckSkip.DECIDED_ELSEWHERE & ~OrderCheckSkip.OFFERING_TYPE,
+            )
+
+        self.assertTrue(CloudCheckProcessor.called_cloud)
+
+
+class CloudCheckProcessor(CreateResourceProcessor):
+    """A processor whose validation would call the provider's cloud."""
+
+    called_cloud = False
+
+    def validate_order(self, request):
+        if self.skip_in_preview("the live cloud check"):
+            return
+        type(self).called_cloud = True
+
+
+# The stages, and the steps only placing takes, in the order they are called.
+STAGES = ("check_new_order", "build_new_resource", "check_order", "check_quotas")
+PLACING_ONLY = ("lock_offering_for_unique_options", "lock_release")
+
+
+class OneSequenceOfStagesTest(ServiceTestMixin, rf_test.APITestCase):
+    """place_order, draft_order and preview_new_order run the same stages."""
+
+    def calls(self, run):
+        calls = []
+
+        def recording(target, name):
+            original = getattr(target, name)
+
+            def record(*args, **kwargs):
+                calls.append(name)
+                return original(*args, **kwargs)
+
+            return mock.patch.object(target, name, side_effect=record)
+
+        patches = [recording(placement, name) for name in STAGES]
+        patches += [
+            recording(placement.orders_unique_options, PLACING_ONLY[0]),
+            recording(placement.catalog_releases, PLACING_ONLY[1]),
+        ]
+        for patch in patches:
+            patch.start()
+        try:
+            run()
+        finally:
+            for patch in patches:
+                patch.stop()
+        return calls
+
+    def arguments(self, name="alpha"):
+        return {
+            "project": self.project,
+            "offering": self.offering,
+            "plan": self.plan,
+            "attributes": {"name": name},
+            "end_date": None,
+            "actor": OrderActor.system(self.robot),
+            "skip": OrderCheckSkip.DECIDED_ELSEWHERE & ~OrderCheckSkip.QUOTAS,
+        }
+
+    def test_placing_and_previewing_a_new_resource_run_the_same_stages(self):
+        previewed = self.calls(
+            lambda: orders_services.preview_new_order(**self.arguments("beta"))
+        )
+        placed = self.calls(lambda: orders_services.place_order(**self.arguments()))
+
+        self.assertEqual(previewed, list(STAGES))
+        self.assertEqual([c for c in placed if c not in PLACING_ONLY], list(STAGES))
+        self.assertEqual(
+            placed,
+            ["check_new_order", *PLACING_ONLY, *STAGES[1:]],
+        )
+
+    def test_placing_and_drafting_on_a_resource_run_the_same_stages(self):
+        resource = orders_services.place_order(**self.arguments()).resource
+        resource.state = ResourceStates.OK
+        resource.save()
+        on_resource = {
+            "resource": resource,
+            "actor": OrderActor.system(self.robot),
+            "type": OrderTypes.TERMINATE,
+            "skip": OrderCheckSkip.DECIDED_ELSEWHERE,
+        }
+
+        drafted = self.calls(lambda: orders_services.draft_order(**on_resource))
+        placed = self.calls(
+            lambda: orders_services.place_order(
+                project=self.project, offering=self.offering, **on_resource
+            )
+        )
+
+        self.assertEqual(drafted, ["check_order"])
+        self.assertEqual(placed, drafted)
+
+    def test_a_draft_raises_what_placing_would(self):
+        self.fixture.customer.blocked = True
+        self.fixture.customer.save()
+        resource = factories.ResourceFactory(
+            project=self.project, offering=self.offering, state=ResourceStates.OK
+        )
+
+        with self.assertRaises(serializers.ValidationError):
+            orders_services.draft_order(
+                resource=resource,
+                actor=OrderActor.system(self.robot),
+                type=OrderTypes.TERMINATE,
+                skip=OrderCheckSkip.DECIDED_ELSEWHERE & ~OrderCheckSkip.AVAILABILITY,
+            )
 
 
 class GrantedLimitOrderTest(ServiceTestMixin, rf_test.APITestCase):
@@ -284,7 +505,7 @@ class QuotaCheckContextTest(ServiceTestMixin, rf_test.APITestCase):
         )
 
         with mock.patch.object(
-            orders_services.plugins.manager, "get_processor", return_value=Processor
+            plugins.manager, "get_processor", return_value=Processor
         ):
             orders_services.check_quotas(order, OrderActor.from_request(request))
 

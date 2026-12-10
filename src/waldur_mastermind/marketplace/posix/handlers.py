@@ -4,10 +4,12 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.db.models import ProtectedError, QuerySet
 
+from waldur_mastermind.marketplace.catalog import events as catalog_events
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import OrderTypes, ResourceStates
 from waldur_mastermind.marketplace.orders.models import Order
 from waldur_mastermind.marketplace.posix import models as posix_models
+from waldur_mastermind.marketplace.resources import events as resource_events
 from waldur_mastermind.marketplace.resources.models import Resource
 
 from . import ids as posix_ids
@@ -234,20 +236,22 @@ def create_provider_project_group_on_order_approval(
     )
 
 
-def ensure_groups_on_offering_moved(sender, offering, **kwargs):
-    # The projects using the offering now use the target provider.
-    transaction.on_commit(
-        lambda: project_groups.run_safely(
-            project_groups.ensure_groups_for_offering, offering
-        )
-    )
+def ensure_groups_on_offering_moved(event: catalog_events.OfferingMoved):
+    """Subscribed on commit to ``catalog.events.OfferingMoved``.
+
+    The projects using the offering now use the target provider. Creating
+    their groups tells the provider's agents, so it waits for the move to
+    commit; a second delivery finds the groups and their GIDs in place.
+    """
+    project_groups.ensure_groups_for_offering(event.offering)
 
 
-def ensure_group_on_resource_moved(sender, resource, **kwargs):
-    # The target project now uses the offering's provider. The source project
-    # keeps its group, which goes out of use if this was its last resource.
-    transaction.on_commit(
-        lambda: project_groups.run_safely(
-            project_groups.ensure_group_for_resource, resource
-        )
-    )
+def ensure_group_on_resource_moved(event: resource_events.ResourceMoved):
+    """Subscribed on commit to ``resources.events.ResourceMoved``.
+
+    The target project now uses the offering's provider. The source project
+    keeps its group, which goes out of use if this was its last resource.
+    Creating the group tells the provider's agents, so it waits for the move
+    to commit; a second delivery finds the group and its GID in place.
+    """
+    project_groups.ensure_group_for_resource(event.resource)

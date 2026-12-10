@@ -23,6 +23,7 @@ from waldur_mastermind.marketplace.orders import resource_changes
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import limits as resources_limits
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.proposal import (
     activity,
     change_requests,
@@ -357,14 +358,16 @@ def apply_extension(proposal, run, decided_by):
                 skip("The resource is prepaid: it is extended through a renewal.")
             else:
                 resource_previous_end = resource.end_date.isoformat()
-                resource_changes.apply_end_date(
-                    resource,
-                    granted_end,
-                    decided_by,
-                    "End date of marketplace resource %(resource_name)s has been "
-                    "updated by an approved extension of its proposal."
-                    " End date: %(end_date)s."
-                    " User: %(user)s.",
+                resources_services.set_end_date(
+                    resource=resource,
+                    actor=decided_by,
+                    message=(
+                        "End date of marketplace resource %(resource_name)s has "
+                        "been updated by an approved extension of its proposal."
+                        " End date: %(end_date)s."
+                        " User: %(user)s."
+                    ),
+                    end_date=granted_end,
                 )
                 applied["resource_end_dates"].append(
                     {

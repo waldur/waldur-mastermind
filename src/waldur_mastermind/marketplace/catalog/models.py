@@ -54,6 +54,7 @@ from waldur_mastermind.marketplace.enums import (
     CategoryColumnWidget,
     DiscountAggregations,
     LimitPeriods,
+    OfferingReleaseStatuses,
     OfferingStates,
 )
 from waldur_mastermind.marketplace.pricing import periods as pricing_periods
@@ -2023,6 +2024,65 @@ class OfferingAccessSubnet(
 
     def get_log_fields(self):
         return "description", "inet", "offering"
+
+
+class OfferingRelease(core_models.UuidMixin, TimeStampedModel):
+    """A release of what an offering delivers, with its changelog.
+
+    Optional: an offering publishes releases only when its plugin options turn
+    them on (see ``catalog.releases``). A resource names the release it runs by
+    version, in ``Resource.options["release_version"]``, and not by this
+    row, so the value keeps its meaning when a merge moves the resource to
+    another offering.
+    """
+
+    Statuses = OfferingReleaseStatuses
+
+    offering = models.ForeignKey(
+        on_delete=models.CASCADE, to=Offering, related_name="releases"
+    )
+    version = models.CharField(
+        max_length=100,
+        help_text=_("SemVer 2.0.0 version, such as 1.2.0 or v1.2.0-rc.1."),
+    )
+    status = models.CharField(
+        max_length=20, choices=Statuses.CHOICES, default=Statuses.AVAILABLE
+    )
+    released_at = models.DateTimeField(null=True, blank=True)
+    changelog = models.TextField(
+        blank=True, help_text=_("What the release brings, in markdown.")
+    )
+    min_upgrade_from = models.CharField(
+        max_length=100,
+        blank=True,
+        help_text=_(
+            "The earliest version a resource may move to this release from. "
+            "Any when empty."
+        ),
+    )
+
+    class Permissions:
+        customer_path = "offering__customer"
+
+    class Meta:
+        app_label = "marketplace"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["offering", "version"],
+                name="unique_offering_release_version",
+            )
+        ]
+
+    @classmethod
+    def get_url_name(cls):
+        return "marketplace-offering-release"
+
+    @property
+    def is_available(self) -> bool:
+        return self.status == self.Statuses.AVAILABLE
+
+    def __str__(self):
+        return f"{self.offering} {self.version}"
 
 
 class OfferingFile(

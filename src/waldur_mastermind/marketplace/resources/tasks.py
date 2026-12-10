@@ -9,7 +9,6 @@ from dateutil.relativedelta import relativedelta
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, Subquery
 from django.utils import timezone
-from rest_framework import status
 
 from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
@@ -51,10 +50,10 @@ def terminate_resource(serialized_resource, serialized_user):
     """Terminate a resource."""
     resource = core_utils.deserialize_instance(serialized_resource)
     user = core_utils.deserialize_instance(serialized_user)
-    response = resources_utils.terminate_resource(resource, user)
-
-    if response and response.status_code != status.HTTP_200_OK:
-        raise exceptions.ResourceTerminateException(response.rendered_content)
+    try:
+        resources_utils.terminate_resource(resource, user)
+    except resources_utils.TerminationRefused as exc:
+        raise exceptions.ResourceTerminateException(exc.rendered) from exc
 
 
 def _ready_for_scheduled_termination_filter() -> Q:

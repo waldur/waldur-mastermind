@@ -48,6 +48,7 @@ from waldur_mastermind.proposal import (
     models,
     proposal_roles,
     review_scale,
+    science_fields,
 )
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.applicant_visibility import ApplicantVisibility
@@ -419,10 +420,12 @@ PANEL_SHEET_COLUMNS = [
         ),
     ),
     Column(
-        "Science sub-domain",
-        lambda row: exports._text(
-            row.proposal.science_sub_domain and row.proposal.science_sub_domain.name
-        ),
+        "Primary science sub-domain",
+        lambda row: exports._text(exports.primary_sub_domain_name(row.proposal)),
+    ),
+    Column(
+        "Science fields",
+        lambda row: exports._text(science_fields.describe(row.proposal)),
     ),
     Column("State", lambda row: row.proposal.get_state_display()),
     Column("Workflow step", lambda row: exports._step_label(row.proposal)),
@@ -482,9 +485,11 @@ def question_columns(call, call_step=None, step_ids=None) -> list[QuestionColumn
     questions: dict[int, list] = {}
     for question in (
         checklist_models.Question.objects.filter(
-            checklist_id__in={step.checklist_id for step in steps}
+            checklist_id__in={step.checklist_id for step in steps},
+            # A repeating group's questions are written in the group's cell.
+            parent__isnull=True,
         )
-        .prefetch_related("question_options")
+        .prefetch_related("question_options", "children__question_options")
         .order_by("order", "id")
     ):
         questions.setdefault(question.checklist_id, []).append(question)
@@ -520,6 +525,9 @@ def answer_value(question, answer_data):
     if answer_data in (None, "", []):
         return ""
     question_type = question.question_type
+    if question_type == QuestionTypes.REPEATING_GROUP:
+        # A line per row, each cell headed by its question.
+        return question.group_answer_text(answer_data, answer_value)
     if question_type in (QuestionTypes.SINGLE_SELECT, QuestionTypes.MULTI_SELECT):
         labels = _option_labels(question)
         values = answer_data if isinstance(answer_data, list) else [answer_data]
@@ -790,13 +798,13 @@ def panel_proposals(call, viewer: Viewer, panel, round_uuid=None):
             "round__call",
             "panel",
             "created_by",
-            "science_sub_domain",
             "current_step__call_step",
         )
         .prefetch_related(
             "requestedresource_set",
             "review_set",
             exports._active_steps_prefetch(),
+            science_fields.prefetch(),
             Prefetch(
                 "workflow_step_instances",
                 queryset=models.ProposalWorkflowStepInstance.objects.filter(

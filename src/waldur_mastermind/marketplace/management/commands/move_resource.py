@@ -2,10 +2,8 @@ from django.core.management.base import BaseCommand
 
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.marketplace.resources.utils import (
-    MoveResourceException,
-    move_resource,
-)
+from waldur_mastermind.marketplace.resources import services as resources_services
+from waldur_mastermind.marketplace.resources.utils import MoveResourceException
 
 
 class Command(BaseCommand):
@@ -47,7 +45,7 @@ class Command(BaseCommand):
             return
 
         try:
-            move_resource(resource, project)
+            resources_services.move_resource(resource=resource, project=project)
             self.stdout.write(
                 self.style.SUCCESS("Resource has been moved to another project.")
             )

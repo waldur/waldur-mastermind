@@ -29,6 +29,7 @@ from waldur_mastermind.proposal import (
     handlers,
     models,
     my_tasks,
+    permissions,
     tasks,
     workflow_service,
 )
@@ -310,24 +311,64 @@ class SubmitChangesChecksUnlockedPartsTest(ChangeRequestBase):
         checklist = checklist_factories.ChecklistFactory(
             checklist_type=checklist_enums.ChecklistTypes.PROPOSAL_COMPLIANCE
         )
-        checklist_factories.QuestionFactory(
+        self.question = checklist_factories.QuestionFactory(
             checklist=checklist,
             question_type=checklist_enums.QuestionTypes.BOOLEAN,
             required=True,
+            description="Does the project handle personal data",
         )
         # Added to the call after the proposal was submitted: unanswered.
         self.call.compliance_checklist = checklist
         self.call.save()
 
-    def can_submit(self):
-        self.client.force_authenticate(self.applicant)
+    def can_submit(self, user=None):
+        self.client.force_authenticate(user or self.applicant)
         response = self.client.get(factories.ProposalFactory.get_url(self.proposal))
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         return response.data["can_submit"]
 
+    def test_unanswered_questions_are_listed_only_to_who_reads_the_checklist(self):
+        self.request_changes(parts=["compliance"])
+        verdict = self.can_submit()
+        self.assertEqual(verdict["code"], models.UNANSWERED_COMPLIANCE_CODE)
+        self.assertEqual(
+            verdict["unanswered_questions"],
+            [
+                {
+                    "uuid": self.question.uuid.hex,
+                    "description": "Does the project handle personal data",
+                }
+            ],
+        )
+
+        # A technical reviewer reads the proposal but not its compliance
+        # answers, which the questions shown would give away.
+        offering_manager = structure_factories.UserFactory()
+        self.fixture.offering.add_user(offering_manager, "OFFERING.MANAGER")
+        factories.RequestedResourceFactory(
+            proposal=self.proposal,
+            requested_offering=self.fixture.requested_offering_accepted,
+        )
+        self.assertFalse(
+            permissions.reads_proposal_checklist(offering_manager, self.proposal)
+        )
+        verdict = self.can_submit(offering_manager)
+        self.assertFalse(verdict["can_submit"])
+        self.assertEqual(verdict["code"], models.UNANSWERED_COMPLIANCE_CODE)
+        self.assertIn("1 unanswered", verdict["error"])
+        self.assertIsNone(verdict["unanswered_questions"])
+
     def test_a_gap_in_a_locked_part_does_not_hold_the_changes(self):
         self.request_changes(parts=["field:project_summary"])
-        self.assertEqual(self.can_submit(), {"can_submit": True, "error": None})
+        self.assertEqual(
+            self.can_submit(),
+            {
+                "can_submit": True,
+                "error": None,
+                "code": None,
+                "unanswered_questions": None,
+            },
+        )
 
         self.update_details(project_summary="Names the codes it benchmarks")
         response = self.submit_changes()
@@ -982,6 +1023,35 @@ class ChangeRequestInParallelStageTest(ParallelStageBase):
 
         response = self._submit_changes()
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+
+    def test_a_mail_about_several_steps_names_no_one_steps_key(self):
+        # A call's wording branching on step_key would otherwise word the
+        # mail about both steps as the first.
+        models.CallNotificationOverride.objects.create(
+            call=self.call,
+            mail_type="workflow_step_event",
+            variant="call_team",
+            subject="Key [{{ step_key }}] {{ step_name }}",
+            body_text="Body",
+        )
+        self._both_ask()
+        mail.outbox = []
+        with run_now(tasks.notify_changes_submitted):
+            response = self._submit_changes()
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        subjects = {
+            message.to[0]: message.subject
+            for message in mail.outbox
+            if message.subject.startswith("Key")
+        }
+        self.assertEqual(
+            subjects[self.call_manager.email],
+            "Key [] Panel review, Technical assessment",
+        )
+        self.assertEqual(
+            subjects[self.manager_a.email],
+            "Key [technical_assessment] Technical assessment",
+        )
 
     def test_only_a_step_with_its_own_request_waits_for_it(self):
         self._both_ask()

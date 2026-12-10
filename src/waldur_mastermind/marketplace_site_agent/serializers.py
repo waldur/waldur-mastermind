@@ -40,6 +40,7 @@ class AgentProcessorSerializer(serializers.HyperlinkedModelSerializer):
             "last_run",
             "backend_type",
             "backend_version",
+            "capabilities",
             "created",
             "modified",
         )
@@ -61,6 +62,7 @@ class NestedAgentProcessorSerializer(AgentProcessorSerializer):
             "last_run",
             "backend_type",
             "backend_version",
+            "capabilities",
             "created",
             "modified",
         )
@@ -73,9 +75,15 @@ class NestedAgentProcessorSerializer(AgentProcessorSerializer):
 
 
 class AgentProcessorCreateSerializer(serializers.ModelSerializer):
+    # Reported on every registration: an agent that leaves it out, such as one
+    # older than the field, reports no capabilities.
+    capabilities = serializers.ListField(
+        child=serializers.CharField(max_length=100), required=False, default=list
+    )
+
     class Meta:
         model = models.AgentProcessor
-        fields = ("name", "backend_type", "backend_version")
+        fields = ("name", "backend_type", "backend_version", "capabilities")
 
 
 class AgentServiceSerializer(serializers.HyperlinkedModelSerializer):

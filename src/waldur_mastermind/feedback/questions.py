@@ -40,7 +40,11 @@ class SurveyQuestionConditionSerializer(serializers.Serializer):
     depends_on = serializers.CharField(help_text="Key of the question it depends on.")
     operator = serializers.ChoiceField(choices=checklist_enums.OPERATORS)
     required_answer_value = AnyJSONField(
-        help_text="For a select question, option keys instead of option UUIDs."
+        required=False,
+        help_text=(
+            "For a select question, option keys instead of option UUIDs. "
+            "Not needed for the not_empty operator."
+        ),
     )
 
 
@@ -125,6 +129,13 @@ def _validate_condition(values, condition, by_key):
             f"'{parent['description']}' (type: {parent_type})."
         )
 
+    if operator == "not_empty":
+        return
+    if "required_answer_value" not in condition:
+        _refuse(
+            f"Question '{name}' has a condition on '{parent['description']}' "
+            "without a required answer value."
+        )
     value = condition["required_answer_value"]
     if parent_type in checklist_utils.SELECT_QUESTION_TYPES:
         # Stand-ins for the UUIDs the options get on create, so that the
@@ -213,9 +224,12 @@ def create_question_set(
         question, _ = created[values["key"]]
         for condition in values["conditions"]:
             parent, option_uuids = created[condition["depends_on"]]
-            value = condition["required_answer_value"]
-            if parent.question_type in checklist_utils.SELECT_QUESTION_TYPES:
-                value = checklist_utils.map_option_references(value, option_uuids)
+            if condition["operator"] == "not_empty":
+                value = []
+            else:
+                value = condition["required_answer_value"]
+                if parent.question_type in checklist_utils.SELECT_QUESTION_TYPES:
+                    value = checklist_utils.map_option_references(value, option_uuids)
             checklist_models.QuestionDependency.objects.create(
                 question=question,
                 depends_on_question=parent,

@@ -34,10 +34,10 @@ class PolicyConfig(AppConfig):
     def ready(self):
         from django.db.models import signals
 
+        from waldur_core.core import events as domain_events
         from waldur_core.core.utils import camel_case_to_underscore
         from waldur_core.structure import models as structure_models
         from waldur_mastermind.invoices import models as invoices_models
-        from waldur_mastermind.marketplace.resources import models as resources_models
         from waldur_mastermind.marketplace.resources import utils as resources_utils
         from waldur_mastermind.marketplace.usage import models as usage_models
         from waldur_mastermind.policy import handlers, policy_actions
@@ -140,16 +140,16 @@ class PolicyConfig(AppConfig):
         from waldur_mastermind.invoices import hooks as invoices_hooks
         from waldur_mastermind.invoices import signals as invoices_signals
         from waldur_mastermind.marketplace import hooks as marketplace_hooks
-        from waldur_mastermind.marketplace import signals as marketplace_signals
+        from waldur_mastermind.marketplace.orders import events as orders_events
 
         invoices_signals.component_usage_billed.connect(
             handlers.evaluate_usage_policies_when_usage_billed,
             sender=usage_models.ComponentUsage,
             dispatch_uid="waldur_mastermind.policy.evaluate_usage_policies_when_usage_billed",
         )
-        marketplace_signals.resource_limits_updated.connect(
+        domain_events.subscribe_on_commit(
+            orders_events.ResourceLimitsApplied,
             handlers.reevaluate_slurm_policies_when_limits_updated,
-            sender=resources_models.Resource,
             dispatch_uid="waldur_mastermind.policy.reevaluate_slurm_policies_when_limits_updated",
         )
 

@@ -500,39 +500,58 @@ class UpdateProposalProjectDetailsTest(test.APITestCase):
         proposal = self.client.get(factories.ProposalFactory.get_url(self.proposal))
         self.assertNotIn("duration_in_days", proposal.data)
 
-    def test_science_sub_domain_can_be_set(self):
-        sub_domain = structure_factories.ScienceSubDomainFactory()
+    def test_science_fields_can_be_set(self):
+        astro = structure_factories.ScienceSubDomainFactory()
+        plasma = structure_factories.ScienceSubDomainFactory(domain=astro.domain)
         self.client.force_authenticate(self.fixture.proposal_creator)
 
         response = self.client.post(
             self.url,
             {
                 "name": self.proposal.name,
-                "science_sub_domain": sub_domain.uuid.hex,
-            },
-        )
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.proposal.refresh_from_db()
-        self.assertEqual(self.proposal.science_sub_domain, sub_domain)
-
-    def test_science_sub_domain_can_be_cleared(self):
-        self.proposal.science_sub_domain = structure_factories.ScienceSubDomainFactory()
-        self.proposal.save()
-        self.client.force_authenticate(self.fixture.proposal_creator)
-
-        response = self.client.post(
-            self.url,
-            {
-                "name": self.proposal.name,
-                "science_sub_domain": None,
+                "science_fields": [
+                    {"sub_domain": astro.uuid.hex, "share": 40},
+                    {"sub_domain": plasma.uuid.hex, "share": 60},
+                ],
             },
             format="json",
         )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        self.proposal.refresh_from_db()
-        self.assertIsNone(self.proposal.science_sub_domain)
+        fields = self.client.get(factories.ProposalFactory.get_url(self.proposal)).data[
+            "science_fields"
+        ]
+        self.assertEqual(
+            [(f["sub_domain_name"], f["share"], f["is_primary"]) for f in fields],
+            [(astro.name, 40, False), (plasma.name, 60, True)],
+        )
+        self.assertEqual(fields[0]["domain_uuid"], astro.domain.uuid.hex)
+
+    def test_science_fields_can_be_cleared(self):
+        factories.set_science_fields(
+            self.proposal, (structure_factories.ScienceSubDomainFactory(), 100)
+        )
+        self.client.force_authenticate(self.fixture.proposal_creator)
+
+        response = self.client.post(
+            self.url,
+            {"name": self.proposal.name, "science_fields": []},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertFalse(self.proposal.science_fields.exists())
+
+    def test_science_fields_are_kept_when_left_out(self):
+        factories.set_science_fields(
+            self.proposal, (structure_factories.ScienceSubDomainFactory(), 100)
+        )
+        self.client.force_authenticate(self.fixture.proposal_creator)
+
+        response = self.client.post(self.url, {"name": "Renamed"}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self.proposal.science_fields.count(), 1)
 
 
 @ddt

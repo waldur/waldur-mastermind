@@ -3,23 +3,21 @@ import time
 from typing import cast
 
 from rest_framework import status
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.reverse import reverse
 
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.models import User
 from waldur_core.core.utils import get_system_robot
 from waldur_core.structure.models import Project
-from waldur_mastermind.common.utils import create_request
+from waldur_mastermind.common.utils import acting_as, create_request
 from waldur_mastermind.marketplace.catalog.models import Offering, Plan
 from waldur_mastermind.marketplace.enums import OrderStates
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders.models import Order
 from waldur_mastermind.marketplace.orders.views import OrderViewSet
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.resources.models import Resource
-from waldur_mastermind.marketplace.resources.views import (
-    BaseResourceViewSet,
-    ConsumerResourceViewSet,
-)
 from waldur_openstack.models import Instance, Tenant
 from waldur_rancher.exceptions import RancherException
 from waldur_rancher.models import Cluster
@@ -105,31 +103,34 @@ def submit_creation_order(
     return order_uuid
 
 
-def submit_termination_order(resource: Resource):
-    view = BaseResourceViewSet.as_view({"post": "terminate"})
-    response = create_request(
-        view, get_system_robot(), uuid=resource.uuid.hex, post_data={}
-    )
-    data = cast(dict, response.data)
-    if response.status_code != status.HTTP_200_OK:
-        raise ValidationError(data)
-    order_uuid = data["order_uuid"]
+def _order_as_robot(command, resource: Resource, **kwargs) -> str:
+    """Order ``command`` for ``resource`` as the system robot and wait for it.
+
+    Any refusal is a ValidationError carrying what the endpoint would have
+    answered, as when this replayed the endpoint.
+    """
+    try:
+        with acting_as(get_system_robot()) as request:
+            order = command(
+                resource=resource,
+                actor=orders_services.OrderActor.from_request(request),
+                **kwargs,
+            )
+    except APIException as exc:
+        raise ValidationError(exc.detail) from exc
+    order_uuid = order.uuid.hex
     wait_for_order(order_uuid)
     return order_uuid
+
+
+def submit_termination_order(resource: Resource):
+    return _order_as_robot(resources_services.request_termination, resource)
 
 
 def submit_update_order(resource: Resource, new_limits: dict):
-    post_data = {"limits": new_limits}
-    view = ConsumerResourceViewSet.as_view({"post": "update_limits"})
-    response = create_request(
-        view, get_system_robot(), uuid=resource.uuid.hex, post_data=post_data
+    return _order_as_robot(
+        resources_services.request_limit_update, resource, limits=new_limits
     )
-    data = cast(dict, response.data)
-    if response.status_code != status.HTTP_200_OK:
-        raise ValidationError(data)
-    order_uuid = data["order_uuid"]
-    wait_for_order(order_uuid)
-    return order_uuid
 
 
 class UnifiedRancherUsageCollector:

@@ -1450,6 +1450,17 @@ class SiteAgentOfferingConfigTest(test.APITestCase):
         self.assertIs(third["offering"]["omit_anomalous_usage_components"], True)
         self.assertNotEqual(third["version"], second["version"])
 
+        self.slurm_offering.agent_configuration = {
+            "agent_settings": {
+                "omit_anomalous_usage_components": True,
+                "release_changes_enabled": True,
+            }
+        }
+        self.slurm_offering.save()
+        fourth = self._config()
+        self.assertIs(fourth["offering"]["release_changes_enabled"], True)
+        self.assertNotEqual(fourth["version"], third["version"])
+
     def test_unset_event_setting_stored_as_null_does_not_change_the_version(self):
         # Saving a configuration back as it was read stores the unset setting
         # as null; the agent reads both as unset.

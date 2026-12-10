@@ -18,6 +18,7 @@ from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import services as resources_services
 
 from . import billing_changes, filters, models, serializers, tasks
 from .backend import (
@@ -1205,15 +1206,16 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
         old_backend_id = resource.backend_id
         # Resource sync finds its resources by the vendor subscription in
         # backend_id; replacing it would make the next sync create a copy.
+        values = {}
         if not old_backend_id or old_backend_id.upper().startswith("XSP"):
-            resource.backend_id = license_reference
+            values["backend_id"] = license_reference
         # Consumption sync and billing-line matching find Arrow resources by
         # this attribute, as for resources created by the resource sync.
-        resource.attributes = {
-            **(resource.attributes or {}),
-            "arrow_license_reference": license_reference,
-        }
-        resource.save(update_fields=["backend_id", "attributes"])
+        resources_services.sync_resource_from_backend(
+            resource=resource,
+            merge={"attributes": {"arrow_license_reference": license_reference}},
+            **values,
+        )
 
         logger.info(
             f"Linked resource {resource.name} ({resource.uuid}) to Arrow license {license_reference}. "
@@ -1296,7 +1298,7 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
             )
 
         # Create the marketplace resource directly
-        resource = resources_models.Resource(
+        resource = resources_services.create_resource(
             project=project,
             offering=offering,
             backend_id=license_reference,
@@ -1304,8 +1306,6 @@ class ArrowCustomerMappingViewSet(core_views.ActionsViewSet):
             name=license_name,
             attributes={"arrow_license_reference": license_reference},
         )
-        resource.init_cost()
-        resource.save()
 
         # The order that records the import, for the audit trail
         orders_services.record_executed_order(

@@ -5,7 +5,7 @@ terminated date each guessed from the field tracker, with rules of their own,
 and drifted apart -- a resource terminated without passing TERMINATING was
 billed to the month's end, one that recovered from an error before going into
 service was not billed for its first month. ``publish_after_save`` now
-sends what ``classify`` makes of each save, from ``post_save``.
+publishes what ``classify`` makes of each save, from ``post_save``.
 """
 
 from collections.abc import Iterable
@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from django.utils import timezone
 
+from waldur_core.core import events as domain_events
 from waldur_core.core.middleware import get_skip_side_effects
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.resources import events
@@ -27,8 +28,8 @@ NOT_YET_IN_SERVICE = (ResourceStates.CREATING,)
 MAYBE_IN_SERVICE = (ResourceStates.ERRED, ResourceStates.TERMINATED)
 
 
-#: The fields whose change a lifecycle event announces.
-ANNOUNCED_FIELDS = ("state", "plan_id", "limits")
+#: The fields whose change an event of a save announces.
+ANNOUNCED_FIELDS = ("state", "plan_id", "limits", "name")
 
 
 def _written_change(resource: "Resource", written_fields, field, *names) -> bool:
@@ -38,8 +39,8 @@ def _written_change(resource: "Resource", written_fields, field, *names) -> bool
 
 
 def may_announce(resource: "Resource", update_fields: Iterable[str] | None) -> bool:
-    """Whether this save of ``resource`` may send lifecycle events: it is not
-    the one that creates it, and it writes a changed state, plan or limits.
+    """Whether this save of ``resource`` may send events: it is not the one
+    that creates it, and it writes a changed state, plan, limits or name.
 
     ``Resource.save`` opens a transaction only then: a save that announces
     nothing keeps what a receiver of its own signals records before raising,
@@ -58,9 +59,10 @@ def may_announce(resource: "Resource", update_fields: Iterable[str] | None) -> b
 
 def classify(
     resource: "Resource", update_fields: Iterable[str] | None = None
-) -> list[events.ResourceLifecycleEvent]:
+) -> list[events.ResourceSaveEvent]:
     """The moments one save of an existing ``resource`` was, in the order
-    receivers get them: activation, termination, plan change, limits change.
+    receivers get them: activation, termination, plan change, limits change,
+    rename.
 
     Read from the tracker during the save (``post_save``), before it resets.
     A field the save does not write has not changed, whatever the instance
@@ -72,7 +74,7 @@ def classify(
     def changed(field, *names):
         return _written_change(resource, written_fields, field, *names)
 
-    found: list[events.ResourceLifecycleEvent] = []
+    found: list[events.ResourceSaveEvent] = []
     previous_state = tracker.previous("state")
     if changed("state") and previous_state is not None:
         if _went_into_service(resource, previous_state):
@@ -110,6 +112,12 @@ def classify(
                 resource=resource, old_limits=dict(tracker.previous("limits") or {})
             )
         )
+    if changed("name"):
+        found.append(
+            events.ResourceRenamed(
+                resource=resource, old_name=tracker.previous("name") or ""
+            )
+        )
     return found
 
 
@@ -135,7 +143,7 @@ def _went_into_service(resource: "Resource", previous_state: int) -> bool:
 def publish_after_save(
     sender, instance: "Resource", created=False, raw=False, update_fields=None, **kwargs
 ):
-    """``post_save`` receiver: send what this save of ``instance`` was.
+    """``post_save`` receiver: publish what this save of ``instance`` was.
 
     From post_save, inside the transaction ``Resource.save`` opens and while
     the tracker still holds what the save changed: it resets in ``save_base``,
@@ -143,7 +151,9 @@ def publish_after_save(
     it. A resource that is created is not in service until it reaches OK, and
     fixtures (``raw``) are loaded as they are: neither sends anything.
     """
+    # publish() would drop the events too; returning first spares a bulk
+    # import the classification, which may query plan periods.
     if created or raw or get_skip_side_effects():
         return
     for event in classify(instance, update_fields):
-        events.resource_lifecycle_event.send(sender=sender, event=event)
+        domain_events.publish(event)

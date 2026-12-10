@@ -92,8 +92,7 @@ class PanelsTestMixin(CallStepsTestMixin):
             completer_proposal_role=self.chair_role,
         )
         self.rapporteur_step.assigns_roles.set([self.rapporteur])
-        self.proposal.science_sub_domain = self.astro
-        self.proposal.save(update_fields=["science_sub_domain"])
+        factories.set_science_fields(self.proposal, (self.astro, 100))
 
     def panel_member(self):
         user = structure_factories.UserFactory()
@@ -265,14 +264,54 @@ class RoutingTest(PanelsTestMixin, test.APITestCase):
         )
 
     def test_a_sub_domain_mapping_wins_over_its_domain(self):
-        self.proposal.science_sub_domain = self.plasma
-        self.proposal.save()
+        factories.set_science_fields(self.proposal, (self.plasma, 100))
+        self.submit()
+        self.assertEqual(self.proposal.panel, self.chemistry_panel)
+
+    def test_the_largest_share_routes(self):
+        factories.set_science_fields(
+            self.proposal, (self.astro, 30), (self.materials, 70)
+        )
+        self.submit()
+        self.assertEqual(self.proposal.panel, self.chemistry_panel)
+
+    def test_a_tie_goes_to_the_field_listed_first(self):
+        factories.set_science_fields(
+            self.proposal, (self.materials, 50), (self.astro, 50)
+        )
+        self.submit()
+        self.assertEqual(self.proposal.panel, self.chemistry_panel)
+
+    def test_a_tie_listed_the_other_way_round(self):
+        factories.set_science_fields(
+            self.proposal, (self.astro, 50), (self.materials, 50)
+        )
+        self.submit()
+        self.assertEqual(self.proposal.panel, self.physics_panel)
+
+    def test_the_fields_last_saved_in_draft_route(self):
+        self.client.force_authenticate(self.fixture.proposal_creator)
+        response = self.client.post(
+            factories.ProposalFactory.get_url(
+                self.proposal, action="update_project_details"
+            ),
+            {
+                "name": self.proposal.name,
+                "science_fields": [
+                    {"sub_domain": self.astro.uuid.hex, "share": 40},
+                    {"sub_domain": self.materials.uuid.hex, "share": 60},
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.submit()
         self.assertEqual(self.proposal.panel, self.chemistry_panel)
 
     def test_unmapped_proposal_has_no_panel(self):
-        self.proposal.science_sub_domain = structure_factories.ScienceSubDomainFactory()
-        self.proposal.save()
+        factories.set_science_fields(
+            self.proposal, (structure_factories.ScienceSubDomainFactory(), 100)
+        )
         self.submit()
         self.assertIsNone(self.proposal.panel)
 
@@ -340,8 +379,7 @@ class ChairAssignmentTest(PanelsTestMixin, test.APITestCase):
         self.assertIsNone(self.chair_assignment())
 
     def test_an_unrouted_proposal_waits_for_its_panel(self):
-        self.proposal.science_sub_domain = None
-        self.proposal.save()
+        factories.set_science_fields(self.proposal)
         self.reach_chair_step()
         self.assertIsNone(self.chair_assignment())
         reason = contributions.why_step_waits(self.proposal.current_step)

@@ -11,7 +11,7 @@
     <p>
         <strong>Review summary:</strong><br>
         - Reviewer: {{ reviewer_name }}<br>
-        - Submission date: {{ submission_date }}<br>
+        - Submission date: {{ submission_date|datetime_tz }}<br>
         - Score: {% if score is not None %}{{ score }}/{{ max_score }}{% else %}not rated{% endif %}
     </p>
     {% if criteria %}

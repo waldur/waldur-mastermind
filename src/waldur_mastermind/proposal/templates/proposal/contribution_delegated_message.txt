@@ -1,6 +1,6 @@
 Dear {{ recipient_name }},
 {% if event == "delegated" %}
-{{ actor_name }} handed you "{{ step_name }}"{% if offering_name %} for {{ offering_name }}{% endif %} on the proposal "{{ proposal_name }}" in call "{{ call_name }}".{% if due_at %} It is due on {{ due_at }}.{% endif %}
+{{ actor_name }} handed you "{{ step_name }}"{% if offering_name %} for {{ offering_name }}{% endif %} on the proposal "{{ proposal_name }}" in call "{{ call_name }}".{% if due_at %} It is due on {{ due_at|datetime_tz }}.{% endif %}
 
 Open the proposal to accept or decline it:
 {% elif event == "accepted" %}

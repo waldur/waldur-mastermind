@@ -23,7 +23,7 @@ from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.policy import models
 
-from . import structures, utils
+from . import resource_flags, structures, utils
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +118,7 @@ def _release_uncovered_resource(policy, resource, current_period):
         "downscaled": bool(resource.downscaled),
     }
     liftable = policy.liftable_uncovered_flags(resource)
+    changes = []
     if "paused" in liftable:
         if resources_utils.is_held_by_project_grace(
             resource
@@ -126,9 +127,7 @@ def _release_uncovered_resource(policy, resource, current_period):
                 f"Resource {resource.uuid} remains paused - held by another reason"
             )
         else:
-            resource.paused = False
-            # A lifted pause no longer belongs to the grace period.
-            resource.paused_by_grace_period = False
+            changes.append((policy.FLAG_ACTIONS["paused"], "paused", False))
     if "downscaled" in liftable:
         if resources_utils.another_reason_keeps_downscaled(
             resource, exclude_policy=policy
@@ -137,15 +136,20 @@ def _release_uncovered_resource(policy, resource, current_period):
                 f"Resource {resource.uuid} remains downscaled - held by another reason"
             )
         else:
-            resource.downscaled = False
+            changes.append((policy.FLAG_ACTIONS["downscaled"], "downscaled", False))
 
+    if not changes:
+        return
+    resource_flags.save_flag_changes(
+        resource,
+        policy,
+        changes,
+        extra_comment="The policy does not cover the resource.",
+    )
     new_state = {
         "paused": bool(resource.paused),
         "downscaled": bool(resource.downscaled),
     }
-    if new_state == previous_state:
-        return
-    resource.save()
     logger.info(
         f"Resource {resource.uuid} is not covered by policy {policy.uuid}; "
         f"lifted its flags: {previous_state} -> {new_state}"
@@ -173,13 +177,25 @@ def _release_uncovered_resource(policy, resource, current_period):
 
 
 @shared_task
-def evaluate_resource_against_policy(resource_uuid: str, policy_uuid: str):
+def evaluate_resource_against_policy(
+    resource_uuid: str, policy_uuid: str, trigger: str | None = None
+):
     """
     Evaluate a specific resource against a specific SlurmPeriodicUsagePolicy.
 
     This performs the actual policy logic evaluation and applies actions
     as needed for individual resource management.
+
+    What the evaluation does is done on the system's behalf: its events name
+    the system robot, with the person whose request led to it as
+    ``initiated_by_*``, and its flag changes are attributed to the policy and
+    recorded by the robot, as the policy-wide actions do.
     """
+    with utils.system_actor_event_context(trigger):
+        _evaluate_resource_against_policy(resource_uuid, policy_uuid)
+
+
+def _evaluate_resource_against_policy(resource_uuid: str, policy_uuid: str):
     try:
         policy = models.SlurmPeriodicUsagePolicy.objects.get(uuid=policy_uuid)
 
@@ -198,7 +214,10 @@ def evaluate_resource_against_policy(resource_uuid: str, policy_uuid: str):
             # A policy that does not cover the resource never restricts it;
             # it only lifts the flags it may have set there.
             if not policy.covers(resource):
-                _release_uncovered_resource(policy, resource, current_period)
+                with utils.system_actor_event_context(
+                    structures.EvaluationTriggers.COVERAGE_CHANGED
+                ):
+                    _release_uncovered_resource(policy, resource, current_period)
                 return
 
             logger.info(
@@ -260,13 +279,17 @@ def evaluate_resource_against_policy(resource_uuid: str, policy_uuid: str):
                 if not already_notified:
                     actions_needed.append("notify")
 
-            # Apply or remove actions based on current usage
+            # Apply or remove actions based on current usage, saved together
+            # below with the policy's attribution.
+            changes = []
+            pause_action = policy.FLAG_ACTIONS["paused"]
+            downscale_action = policy.FLAG_ACTIONS["downscaled"]
+
             # Handle pausing
             if "pause" in actions_needed:
                 if not resource.paused:
                     if pause_for_usage:
-                        resource.paused = True
-                        resource.save()
+                        changes.append((pause_action, "paused", True))
                         logger.info(
                             f"Resource {resource.uuid} paused due to {usage_percentage:.1f}% usage"
                         )
@@ -284,10 +307,7 @@ def evaluate_resource_against_policy(resource_uuid: str, policy_uuid: str):
                         f"Resource {resource.uuid} remains paused - a usage limit or cost policy holds it"
                     )
                 else:
-                    resource.paused = False
-                    # A lifted pause no longer belongs to the grace period.
-                    resource.paused_by_grace_period = False
-                    resource.save()
+                    changes.append((pause_action, "paused", False))
                     logger.info(
                         f"Resource {resource.uuid} pause removed - usage {usage_percentage:.1f}% below grace limit"
                     )
@@ -295,8 +315,7 @@ def evaluate_resource_against_policy(resource_uuid: str, policy_uuid: str):
             # Handle downscaling
             if "downscale" in actions_needed:
                 if not resource.downscaled:
-                    resource.downscaled = True
-                    resource.save()
+                    changes.append((downscale_action, "downscaled", True))
                     logger.info(
                         f"Resource {resource.uuid} downscaled due to {usage_percentage:.1f}% usage"
                     )
@@ -308,11 +327,20 @@ def evaluate_resource_against_policy(resource_uuid: str, policy_uuid: str):
                         f"Resource {resource.uuid} remains downscaled - a usage limit or another policy holds it"
                     )
                 else:
-                    resource.downscaled = False
-                    resource.save()
+                    changes.append((downscale_action, "downscaled", False))
                     logger.info(
                         f"Resource {resource.uuid} downscaling removed - usage {usage_percentage:.1f}% below threshold"
                     )
+
+            resource_flags.save_flag_changes(
+                resource,
+                policy,
+                changes,
+                extra_comment=(
+                    f"Usage: {usage_percentage:.1f}%, "
+                    f"grace limit: {grace_limit_percentage:.1f}%."
+                ),
+            )
 
             # Handle notifications (always send, don't persist state)
             if "notify" in actions_needed:

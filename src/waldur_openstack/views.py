@@ -687,6 +687,20 @@ class FloatingIPViewSet(structure_views.ResourceViewSet):
     delete_executor = executors.FloatingIPDeleteExecutor
     pull_executor = executors.FloatingIPPullExecutor
 
+    # What attach_to_port checks after validating the request, on top of the
+    # floating IP's own administrator check.
+    access_declarations = {
+        "attach_to_port": [
+            access.custom(
+                "Staff, or who is an owner of the organization or an "
+                "administrator or manager of the project of the target port, or "
+                "of the project of the instance the port belongs to; and, with "
+                "replace_existing, of the project of every floating IP on that "
+                "port. A personal access token passes only within its bindings."
+            )
+        ],
+    }
+
     def list(self, request, *args, **kwargs):
         """
         Status *DOWN* means that floating IP is not linked to a VM, status *ACTIVE* means that it is in use.
@@ -705,6 +719,12 @@ class FloatingIPViewSet(structure_views.ResourceViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         port: models.Port = serializer.validated_data["port"]
+        # The port is looked up among all ports, and a tenant's ports can
+        # belong to other projects than the floating IP. Check the caller may
+        # act on the port before anything about it, its fixed IPs or the
+        # floating IPs on it goes into a response.
+        if not self._can_manage_port(request, port):
+            raise exceptions.PermissionDenied()
         if port.state != CoreStates.OK:
             raise core_exceptions.IncorrectStateException(
                 _(
@@ -726,11 +746,162 @@ class FloatingIPViewSet(structure_views.ResourceViewSet):
                 }
             )
 
+        fixed_ip_address = serializer.validated_data.get("fixed_ip_address")
+        replace_existing = serializer.validated_data["replace_existing"]
+        self._validate_attach_target(
+            request, floating_ip, port, fixed_ip_address, replace_existing
+        )
+
         executors.FloatingIPAttachExecutor().execute(
-            floating_ip, port=core_utils.serialize_instance(port)
+            floating_ip,
+            port=core_utils.serialize_instance(port),
+            fixed_ip_address=fixed_ip_address,
+            replace_existing=replace_existing,
         )
         return response.Response(
             {"status": _("attaching was scheduled")}, status=status.HTTP_202_ACCEPTED
+        )
+
+    @staticmethod
+    def _can_manage_port(request, port: models.Port) -> bool:
+        # A pull gives every port the tenant's project, while the instance it
+        # belongs to may be in another project of the same organization: its
+        # administrators may use its ports too.
+        if openstack_permissions.can_manage_project(request, port.project):
+            return True
+        return bool(
+            port.instance_id
+            and openstack_permissions.can_manage_project(request, port.instance.project)
+        )
+
+    @classmethod
+    def _validate_attach_target(
+        cls,
+        request,
+        floating_ip: models.FloatingIP,
+        port: models.Port,
+        fixed_ip_address: str | None,
+        replace_existing: bool,
+    ):
+        """Reject an attachment Neutron would refuse, before it is scheduled.
+
+        Neutron maps a floating IP to one fixed IP of the port and allows one
+        floating IP per fixed IP. A FloatingIP row records only its port, so
+        which fixed IP holds a floating IP is known locally only when the port
+        has a single IPv4 fixed IP; for a port with several, the backend asks
+        Neutron.
+        """
+        port_addresses = [
+            fixed_ip["ip_address"]
+            for fixed_ip in port.fixed_ips or []
+            if fixed_ip.get("ip_address")
+        ]
+        ipv4_addresses = [
+            address for address in port_addresses if ip_address(address).version == 4
+        ]
+
+        if fixed_ip_address:
+            if ip_address(fixed_ip_address) not in [
+                ip_address(address) for address in port_addresses
+            ]:
+                raise exceptions.ValidationError(
+                    {
+                        "fixed_ip_address": _(
+                            "The port [%(port)s] has no fixed IP %(address)s. "
+                            "Its IPv4 fixed IPs are: %(addresses)s."
+                        )
+                        % {
+                            "port": port,
+                            "address": fixed_ip_address,
+                            "addresses": ", ".join(ipv4_addresses) or "-",
+                        }
+                    }
+                )
+        elif len(ipv4_addresses) > 1:
+            raise exceptions.ValidationError(
+                {
+                    "fixed_ip_address": _(
+                        "The port [%(port)s] has several IPv4 fixed IPs; "
+                        "choose one of: %(addresses)s."
+                    )
+                    % {"port": port, "addresses": ", ".join(ipv4_addresses)}
+                }
+            )
+
+        others = list(port.floating_ips.exclude(pk=floating_ip.pk))
+        if replace_existing:
+            # Which fixed IP each floating IP holds is known locally only on a
+            # single-IPv4 port, so on any other port every floating IP on it
+            # may be the one replaced: the caller must be able to detach each
+            # of them, and none may be in the middle of another operation.
+            if any(
+                not openstack_permissions.can_manage_project(request, other.project)
+                for other in others
+            ):
+                raise exceptions.PermissionDenied()
+            busy = [other for other in others if other.state != CoreStates.OK]
+            if busy:
+                raise core_exceptions.IncorrectStateException(
+                    _(
+                        "Floating IP %(floating_ips)s on port [%(port)s] is "
+                        "expected to have [OK] state before it is replaced."
+                    )
+                    % {
+                        "floating_ips": ", ".join(str(other.address) for other in busy),
+                        "port": port,
+                    }
+                )
+
+        if replace_existing and not ipv4_addresses and not fixed_ip_address:
+            # Without a known fixed IP the backend could only match the
+            # floating IPs to replace by port, i.e. all of them.
+            raise exceptions.ValidationError(
+                {
+                    "fixed_ip_address": _(
+                        "The fixed IPs of port [%(port)s] are not known. Pull the "
+                        "tenant's ports, or give fixed_ip_address."
+                    )
+                    % {"port": port}
+                }
+            )
+
+        if len(ipv4_addresses) != 1:
+            return
+
+        if floating_ip.port_id == port.pk:
+            raise exceptions.ValidationError(
+                {
+                    "port": _(
+                        "Floating IP [%(fip)s] is already attached to port "
+                        "[%(port)s] at fixed IP %(address)s."
+                    )
+                    % {"fip": floating_ip, "port": port, "address": ipv4_addresses[0]}
+                }
+            )
+
+        if not others or replace_existing:
+            return
+        # Name each by the address users know it by: on a NAT-mapped
+        # deployment that is the public external_address.
+        addresses = ", ".join(
+            f"{other.address} ({other.external_address})"
+            if other.external_address
+            else str(other.address or other)
+            for other in others
+        )
+        raise exceptions.ValidationError(
+            {
+                "replace_existing": _(
+                    "The fixed IP %(address)s of port [%(port)s] already has "
+                    "floating IP %(floating_ips)s. Detach it first, or set "
+                    "replace_existing to replace it."
+                )
+                % {
+                    "address": ipv4_addresses[0],
+                    "port": port,
+                    "floating_ips": addresses,
+                }
+            }
         )
 
     attach_to_port_serializer_class = serializers.OpenStackFloatingIPAttachSerializer

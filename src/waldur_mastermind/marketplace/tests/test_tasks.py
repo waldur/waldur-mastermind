@@ -1145,10 +1145,10 @@ class ResourceEndDateTest(test.APITestCase):
         ProjectRole.ADMIN.add_permission(PermissionEnum.APPROVE_PRIVATE_ORDER)
 
         with freeze_time("2019-12-01"):
-            response = resources_utils.terminate_resource(
+            order = resources_utils.terminate_resource(
                 self.resource, self.fixture.admin
             )
-            self.assertEqual(response.status_code, 200)
+            self.assertIsNotNone(order)
 
         order = models.Order.objects.get(
             resource=self.resource, type=OrderTypes.TERMINATE

@@ -4,7 +4,7 @@ Your proposal "{{ proposal_name }}" in call "{{ call_name }}" has been canceled.
 
 Cancellation details:
 - Proposal: {{ proposal_name }}
-- Cancellation date: {{ cancellation_date }}
+- Cancellation date: {{ cancellation_date|datetime_tz }}
 - Reason for cancellation: Round closure/The submission deadline has passed and the proposal was not finalized
 
 All draft proposals are automatically canceled when a round closes. This ensures that only fully submitted proposals proceed to the review stage.

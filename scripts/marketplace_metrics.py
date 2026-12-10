@@ -104,6 +104,10 @@ PUBLIC_SURFACE = {
     "api_extensions",
 }
 
+# Kernel modules that are public as a whole (#1495). Matched by their full
+# dotted name, so a ``dependents`` part deeper in a context stays internal.
+PUBLIC_KERNEL_MODULES = {f"{MP}.billing_mode", f"{MP}.dependents"}
+
 
 def in_package(name: str, package: str) -> bool:
     """Whether the dotted ``name`` is ``package`` or inside it."""
@@ -318,19 +322,19 @@ def m1_excluded(sf: SourceFile) -> bool:
         in_package(sf.module, "waldur_mastermind.demo_presets")
         or sf.module.endswith(".management.commands.import_marketplace_orders")
         or sf.module == "waldur_mastermind.invoices.billing_simulation"
-        or sf.module == f"{MP}.orders.services"
+        or in_package(sf.module, f"{MP}.orders.services")
     )
 
 
 def order_constructions(files: Iterable[SourceFile]) -> list[Site]:
-    """M1: places that build an ``Order`` outside ``orders/services.py``.
+    """M1: places that build an ``Order`` outside ``orders/services/``.
 
     Counts calls of the marketplace ``Order`` class (``Order(...)``,
     ``orders_models.Order(...)``) and of ``Order.objects.create``,
     ``bulk_create``, ``get_or_create`` and ``update_or_create``, in every
     production module under ``src/``.
 
-    Excludes ``orders/services.py`` (the one place meant to build orders),
+    Excludes ``orders/services/`` (the one place meant to build orders),
     ``demo_presets``, the ``import_marketplace_orders`` command and
     ``invoices/billing_simulation.py`` (which builds orders it rolls back).
     """
@@ -753,6 +757,8 @@ def classify_marketplace_target(target: str) -> str:
         return "read_model"
     if any(part in PUBLIC_SURFACE for part in parts):
         return "public"
+    if any(in_package(target, module) for module in PUBLIC_KERNEL_MODULES):
+        return "public"
     return "bypass"
 
 
@@ -763,7 +769,8 @@ def external_imports(files: Iterable[SourceFile]) -> dict[str, list[Site]]:
     outside ``waldur_mastermind.marketplace`` whose target is inside it.
     ``bypass`` targets are outside the public surface (``PUBLIC_SURFACE``:
     models, enums, services, queries, events, plugins, processors,
-    api_extensions). ``read_model`` targets (``models``) are allowed and
+    api_extensions, and the kernel modules in ``PUBLIC_KERNEL_MODULES``).
+    ``read_model`` targets (``models``) are allowed and
     reported apart. Imports carrying a ``tach-ignore`` directive are skipped,
     as tach skips them.
     """
@@ -1583,7 +1590,7 @@ def collect(*, with_django: bool = True) -> list[Metric]:
     module_paths = list(tach)
     metrics = []
 
-    m = Metric("M1", "Order built outside orders/services.py", "0")
+    m = Metric("M1", "Order built outside orders/services/", "0")
     sites = order_constructions(files)
     m.lower("order_constructions", len(sites))
     m.details["order_constructions"] = sites

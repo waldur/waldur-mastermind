@@ -19,6 +19,7 @@ from waldur_core.structure import permissions as structure_permissions
 from waldur_mastermind.common.serializers import strip_hidden_options
 from waldur_mastermind.marketplace import model_lists, plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog.options import k8s_egress, network_options
 from waldur_mastermind.marketplace.enums import (
     SUPPORT_OFFERING,
@@ -92,11 +93,13 @@ def process_order(order: orders_models.Order, user):
             )
 
 
-def validate_order(order, request):
+def validate_order(order, request, preview=None):
+    """Run the offering type's own validation of ``order``; ``preview`` is
+    the ``orders.previews.Preview`` when the order is only previewed."""
     processor = get_order_processor(order)
     if processor:
         try:
-            processor(order).validate_order(request)
+            processor(order, preview=preview).validate_order(request)
         except NotImplementedError:
             # It is okay if validation is not implemented yet
             pass
@@ -149,10 +152,19 @@ def copy_order_options_to_resource(order):
     resource with the value it was first ordered with.
     """
     resource = order.resource
-    if not resource or not (order.offering.resource_options or {}).get("options"):
+    if not resource:
         return
-    resource.options = resource_options_from_attributes(
-        order.offering, order.attributes
+    if (order.offering.resource_options or {}).get("options"):
+        options = resource_options_from_attributes(order.offering, order.attributes)
+    elif catalog_releases.release_of(order.attributes) != catalog_releases.release_of(
+        resource.options
+    ):
+        options = catalog_releases.without_release(resource.options)
+    else:
+        return
+    # The release ordered is not one of the offering's options.
+    resource.options = (
+        catalog_releases.with_ordered_release(options, order.attributes) or {}
     )
     resource.save(update_fields=["options"])
 
@@ -558,16 +570,6 @@ def get_new_order_notification_recipients(order) -> list[str]:
         )
 
     return sorted(emails)
-
-
-def order_is_previewed(order) -> bool:
-    """Whether ``order`` is only being previewed, not placed.
-
-    A preview marks its unsaved order with ``preview_skipped_checks``, the
-    list in which checks it leaves out are named. Nothing a preview does may
-    be recorded, nor reach the backend.
-    """
-    return getattr(order, "preview_skipped_checks", None) is not None
 
 
 def check_pending_order_exists(resource):

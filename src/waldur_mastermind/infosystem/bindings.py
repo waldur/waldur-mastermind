@@ -6,7 +6,8 @@ starts matching and end, with the reason, when it stops: it is terminated,
 renamed, moved away, or its plan or offering no longer fits. The component
 keeps its identity throughout, so a recreated VM is a new binding of the same
 component. Manual bindings are left alone except when their resource is
-terminated or leaves the infosystem.
+terminated or leaves the infosystem. A binding whose resource row was deleted
+ends as terminated when its infosystem is next re-evaluated.
 
 A resource is bound to at most one component at a time; a second component
 that selects it is told which one holds it instead. Another infosystem of the
@@ -261,21 +262,30 @@ def _end_reason(binding: models.Binding):
     return None
 
 
+_BINDING_RELATED = (
+    "resource",
+    "resource__project",
+    "resource__offering",
+    "resource__plan",
+    "component",
+    "component__environment",
+)
+
+
 def _live(queryset):
-    return queryset.filter(unbound_at__isnull=True).select_related(
-        "resource",
-        "resource__project",
-        "resource__offering",
-        "resource__plan",
-        "component",
-        "component__environment",
-    )
+    return queryset.filter(models.live_bindings()).select_related(*_BINDING_RELATED)
+
+
+def _open(queryset):
+    """The bindings not ended yet, including those whose resource was
+    deleted, which only a re-evaluation ends."""
+    return queryset.filter(unbound_at__isnull=True).select_related(*_BINDING_RELATED)
 
 
 def sync_component(component: models.Component) -> SyncResult:
     result = SyncResult()
     now = timezone.now()
-    for binding in _live(component.bindings.all()):
+    for binding in _open(component.bindings.all()):
         reason = _end_reason(binding)
         if reason:
             end(binding, reason, now)
@@ -340,16 +350,6 @@ def sync_project_resources(project) -> SyncResult:
         result.bound += partial.bound
         result.ended += partial.ended
     return result
-
-
-def end_bindings_of_deleted_resource(resource):
-    """End the live bindings of a resource whose row is being deleted: the
-    foreign key is cleared, so nothing would end them otherwise."""
-    models.Binding.objects.filter(resource=resource, unbound_at__isnull=True).update(
-        unbound_at=timezone.now(),
-        unbind_reason=TERMINATED,
-        resource_name=resource.name,
-    )
 
 
 def _preview_row(resource) -> dict:

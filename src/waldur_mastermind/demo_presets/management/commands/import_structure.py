@@ -17,6 +17,7 @@ from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 from rest_framework.authtoken.models import Token
+from rest_framework.exceptions import ValidationError as DRFValidationError
 
 from waldur_core.checklist.models import (
     Answer,
@@ -51,8 +52,16 @@ from waldur_core.structure.models import (
     UserAgreement,
 )
 from waldur_core.users.models import GroupInvitation, Invitation, PermissionRequest
-from waldur_mastermind.demo_presets import settings_reset
-from waldur_mastermind.invoices import lots
+from waldur_mastermind.demo_presets import media, settings_reset
+from waldur_mastermind.demo_presets.management.commands.cleanup_structure import (
+    ROLES_RESTART_WARNING,
+)
+from waldur_mastermind.feedback.models import (
+    FeedbackAudienceRule,
+    FeedbackCollector,
+    FeedbackReport,
+)
+from waldur_mastermind.invoices import ledger, lots
 from waldur_mastermind.invoices.models import (
     AffiliateFeeAccrual,
     CreditTransaction,
@@ -60,6 +69,8 @@ from waldur_mastermind.invoices.models import (
     CustomerCredit,
     Invoice,
     InvoiceItem,
+    Payment,
+    PaymentProfile,
     ProjectCredit,
 )
 from waldur_mastermind.marketplace.accounts.models import (
@@ -77,8 +88,11 @@ from waldur_mastermind.marketplace.catalog.models import (
     Offering,
     OfferingAccessEndpoint,
     OfferingComponent,
+    OfferingFile,
+    OfferingGroup,
     Plan,
     PlanComponent,
+    Screenshot,
     ServiceProvider,
 )
 from waldur_mastermind.marketplace.enums import (
@@ -130,17 +144,21 @@ from waldur_mastermind.proposal import (
     proposal_roles,
     review_scale,
     reviewer_membership,
+    science_fields,
     workflow_service,
     workflow_versions,
 )
 from waldur_mastermind.proposal import panels as proposal_panels
 from waldur_mastermind.proposal.enums import (
     DEFAULT_CALL_STEPS_MAP,
+    ChangeRequestParts,
     ContributorSources,
     ProposalDisclosureLevels,
     ProposalRunStates,
+    ReviewerStandings,
     ReviewStates,
     WorkflowPhases,
+    canonical_proposal_field,
     parse_contributor_source,
 )
 from waldur_mastermind.proposal.models import (
@@ -166,6 +184,7 @@ from waldur_mastermind.proposal.models import (
     MatchingConfiguration,
     Proposal,
     ProposalChangeRequest,
+    ProposalDocumentation,
     ProposalProjectRoleMapping,
     ProposalRoleAssignment,
     ProposalRun,
@@ -183,6 +202,7 @@ from waldur_mastermind.proposal.models import (
     Round,
     RoundStep,
     StepContribution,
+    WorkflowCriterion,
 )
 from waldur_mastermind.proposal.serializers import (
     CallAssignmentConfigurationSerializer,
@@ -279,22 +299,44 @@ def _without_delegated(defaults: dict, offering_user) -> dict:
 ANSWER_BATCH_SIZE = 2000
 
 
+def _current_part_names(parts):
+    """Change-request parts as named now: a dump written before a form field
+    was renamed unlocks it under its former name."""
+    prefix = ChangeRequestParts.FIELD_PREFIX
+    return [
+        prefix + canonical_proposal_field(part[len(prefix) :])
+        if part.startswith(prefix)
+        else part
+        for part in parts
+    ]
+
+
 class Command(BaseCommand):
     help = """
     Import comprehensive Waldur structure data from JSON format.
 
     This command imports a complete Waldur system structure including:
     - Users, Customers, Service Providers, Projects
-    - Marketplace: Categories, Offerings, Plans, Components, Resources, Orders
+    - Marketplace: Categories, Offering Groups, Offerings with their Screenshots
+      and Files, Plans, Components, Resources, Orders
     - Permissions: Roles, User Roles, Role Permissions
     - Accounts: Project/Customer Service Accounts, Course Accounts
-    - Billing: Invoices, Invoice Items, Component Usages, Resource Plan Periods
+    - Billing: Invoices, Invoice Items, Component Usages, Resource Plan Periods,
+      Payment Profiles, Payments
+    - Feedback: Collectors and their audience rules, Reports
     - Checklists: Categories, Checklists, Questions, Completions, Answers
     - System: Authentication Tokens, Offering Users
     - User Management: Invitations, Group Invitations, Permission Requests
 
     The import maintains dependency order and uses transaction isolation for safety.
     RabbitMQ messages are automatically disabled during import to prevent billing issues.
+
+    Uploaded files are read from the folder export_structure wrote beside the
+    JSON (--media-dir to point elsewhere) and stored with their uuid, name, type
+    and content as exported. A file whose content does not match its SHA-256,
+    size or type, or an SVG with a script, is refused and reported, never
+    changed. A row naming a file that is neither in the export nor stored is
+    reported, not given an empty file.
 
     Usage:
         waldur import_structure -i structure.json
@@ -393,6 +435,17 @@ class Command(BaseCommand):
         # Organization credits whose value this run wrote past the ledger
         # handler, so their lots need rebuilding (`resplit_credit_lots`).
         self.credits_written = set()
+        # Organization credits this run created or updated: only those are
+        # drawn down (`apply_customer_credit_drawdown`).
+        self.customer_credits_imported = set()
+        # Criterion scores of the reviews this run wrote, by review UUID:
+        # written once the step contributions say which step each review is
+        # in (`import_review_criteria_scores`).
+        self.review_scores_to_write = {}
+        # Criteria a step entry did not list: removed once the reviews' scores
+        # are in, unless a review is still scored on them
+        # (`remove_unlisted_criteria`).
+        self.unlisted_criteria = set()
         self.stats = {
             "features": {"created": 0, "updated": 0, "skipped": 0, "errors": 0},
             "users": {"created": 0, "updated": 0, "skipped": 0, "errors": 0},
@@ -587,6 +640,35 @@ class Command(BaseCommand):
                 "errors": 0,
             },
             "call_documents": {
+                "created": 0,
+                "updated": 0,
+                "skipped": 0,
+                "errors": 0,
+            },
+            "proposal_documentation": {
+                "created": 0,
+                "updated": 0,
+                "skipped": 0,
+                "errors": 0,
+            },
+            **{
+                section: {"created": 0, "updated": 0, "skipped": 0, "errors": 0}
+                for section in (
+                    "offering_groups",
+                    "screenshots",
+                    "offering_files",
+                    "payment_profiles",
+                    "payments",
+                    "feedback_collectors",
+                    "feedback_audience_rules",
+                    "feedback_reports",
+                )
+            },
+            # The files of the export, and the rows pointed at them ("updated")
+            # or pointing at a file neither the export nor the portal holds
+            # ("errors").
+            "media_files": {"created": 0, "updated": 0, "skipped": 0, "errors": 0},
+            "media_references": {
                 "created": 0,
                 "updated": 0,
                 "skipped": 0,
@@ -930,6 +1012,14 @@ class Command(BaseCommand):
             required=True,
         )
         parser.add_argument(
+            "--media-dir",
+            dest="media_dir",
+            help=(
+                "Where the content of the export's files is. Defaults to the "
+                "input path with .media for its extension."
+            ),
+        )
+        parser.add_argument(
             "--update",
             action="store_true",
             help="Update existing objects instead of skipping them.",
@@ -968,6 +1058,8 @@ class Command(BaseCommand):
 
     def handle(self, **options):
         input_path = options["input"]
+        self.media_dir = options.get("media_dir") or media.media_dir_for(input_path)
+        self.accepted_media = media.References()
         self.update_existing = options["update"]
         self.dry_run = options["dry_run"]
         skip_users = options["skip_users"]
@@ -1035,6 +1127,8 @@ class Command(BaseCommand):
 
         # Print summary
         self.print_summary()
+        if not self.dry_run and self.stats["roles"]["created"]:
+            self.stdout.write(self.style.WARNING(ROLES_RESTART_WARNING))
 
     def _perform_import(self, data, skip_users, skip_roles):
         """Perform the actual import operations."""
@@ -1045,6 +1139,12 @@ class Command(BaseCommand):
         # rest of the load (and the running API) sees the right flags.
         self._safe_import(
             "features", lambda: self.import_features(data.get("features", []))
+        )
+
+        # Files first: every row that points at one may then find it.
+        self._safe_import(
+            "media_files",
+            lambda: self.import_media_files(data.get("media_files", [])),
         )
 
         # Science domains have no dependencies; calls created from a
@@ -1161,7 +1261,18 @@ class Command(BaseCommand):
         )
 
         self._safe_import(
+            "offering_groups",
+            lambda: self.import_offering_groups(data.get("offering_groups", [])),
+        )
+        self._safe_import(
             "offerings", lambda: self.import_offerings(data.get("offerings", []))
+        )
+        self._safe_import(
+            "screenshots", lambda: self.import_screenshots(data.get("screenshots", []))
+        )
+        self._safe_import(
+            "offering_files",
+            lambda: self.import_offering_files(data.get("offering_files", [])),
         )
         self._safe_import(
             "offering_endpoints",
@@ -1481,6 +1592,12 @@ class Command(BaseCommand):
             lambda: self.import_proposals(data.get("proposals", [])),
         )
         self._safe_import(
+            "proposal_documentation",
+            lambda: self.import_proposal_documentation(
+                data.get("proposal_documentation", [])
+            ),
+        )
+        self._safe_import(
             "requested_resources",
             lambda: self.import_requested_resources(
                 data.get("requested_resources", [])
@@ -1557,6 +1674,12 @@ class Command(BaseCommand):
             "step_contributions",
             lambda: self.import_step_contributions(data.get("step_contributions", [])),
         )
+        # A review's scores name the criteria of its step, known once its
+        # contribution is in.
+        self._safe_import("review_criteria_scores", self.import_review_criteria_scores)
+        # After the scores: a review the dump scores on other criteria no
+        # longer holds on to the ones its step dropped.
+        self._safe_import("unlisted_criteria", self.remove_unlisted_criteria)
         # Requests for changes name the step, and a reopened contribution.
         self._safe_import(
             "proposal_change_requests",
@@ -1656,6 +1779,13 @@ class Command(BaseCommand):
             "invoice_items",
             lambda: self.import_invoice_items(data.get("invoice_items", [])),
         )
+        self._safe_import(
+            "payment_profiles",
+            lambda: self.import_payment_profiles(data.get("payment_profiles", [])),
+        )
+        self._safe_import(
+            "payments", lambda: self.import_payments(data.get("payments", []))
+        )
 
         # Affiliate program (depends on customers, credits and invoices).
         self._safe_import(
@@ -1676,8 +1806,9 @@ class Command(BaseCommand):
                 data.get("affiliate_fee_accruals", [])
             ),
         )
-        # Last of the credit steps: the drawdown and the ledger import write
-        # credit values with queryset updates, past the handler that keeps lots.
+        # Last of the credit steps: an updated credit's drawdown and the ledger
+        # import write credit values with queryset updates, past the handler
+        # that keeps lots.
         self._safe_import(
             "credit_lots",
             self.resplit_credit_lots,
@@ -1765,10 +1896,35 @@ class Command(BaseCommand):
             lambda: self.import_constance_settings(data.get("constance_settings", {})),
         )
 
+        # Feedback: collectors, who they ask, and what people sent
+        self._safe_import(
+            "feedback_collectors",
+            lambda: self.import_feedback_collectors(
+                data.get("feedback_collectors", [])
+            ),
+        )
+        self._safe_import(
+            "feedback_audience_rules",
+            lambda: self.import_feedback_audience_rules(
+                data.get("feedback_audience_rules", [])
+            ),
+        )
+        self._safe_import(
+            "feedback_reports",
+            lambda: self.import_feedback_reports(data.get("feedback_reports", [])),
+        )
+
         # Import user agreements (terms of service, privacy policy)
         self._safe_import(
             "user_agreements",
             lambda: self.import_user_agreements(data.get("user_agreements", [])),
+        )
+
+        # Every row is in: point their file fields at the files, and report
+        # each reference no file answers.
+        self._safe_import(
+            "media_references",
+            lambda: self.link_media_files(data, skip_users),
         )
 
         # Re-apply authored resource state flags LAST. Importing usages and
@@ -2499,6 +2655,9 @@ class Command(BaseCommand):
                         "display_billing_info_in_projects", True
                     ),
                     "grace_period_days": customer_data.get("grace_period_days"),
+                    "allow_project_invitations_before_start": customer_data.get(
+                        "allow_project_invitations_before_start", False
+                    ),
                     "bank_name": customer_data.get("bank_name", ""),
                     "bank_account": customer_data.get("bank_account", ""),
                     "is_private_person": customer_data.get("is_private_person", False),
@@ -3616,6 +3775,14 @@ class Command(BaseCommand):
                     "project": project,
                     "compliance_checklist": compliance_checklist,
                 }
+                if "offering_group_uuid" in offering_data:
+                    defaults["offering_group"] = (
+                        OfferingGroup.objects.filter(
+                            uuid=offering_data["offering_group_uuid"]
+                        ).first()
+                        if offering_data["offering_group_uuid"]
+                        else None
+                    )
                 defaults = catalog_services.normalize_offering_options(defaults)
 
                 if defaults["type"] == SITE_AGENT_OFFERING:
@@ -6780,6 +6947,13 @@ class Command(BaseCommand):
                         "requires_review", False
                     ),
                     "max_files_count": question_data.get("max_files"),
+                    "parent": Question.objects.filter(
+                        uuid=question_data["parent_uuid"]
+                    ).first()
+                    if question_data.get("parent_uuid")
+                    else None,
+                    "min_items": question_data.get("min_items"),
+                    "max_items": question_data.get("max_items"),
                 }
 
                 if not self.dry_run:
@@ -7945,21 +8119,66 @@ class Command(BaseCommand):
         yet it is a real one, and the one the dashboard warns about: the
         organization balance is drawn down *after* the allocation was made, and
         from then on only part of the allocation can be spent. A preset
-        declares the end state with `value_after_allocations`, applied here with
-        a queryset update, which is the only way past the model guard.
+        declares the end state with `value_after_allocations`, applied here once
+        the allocations are in: as an adjustment in the ledger of a credit the
+        run created, past the ledger, as the update itself, for one it updated.
+        A credit the run skipped keeps its value.
         """
         for credit_data in customer_credits_data:
+            uuid = credit_data.get("uuid")
             final_value = credit_data.get("value_after_allocations")
             if final_value is None:
                 continue
-            credits = CustomerCredit.objects.filter(uuid=credit_data.get("uuid"))
-            self.credits_written.update(credits.values_list("pk", flat=True))
-            updated = credits.update(value=Decimal(str(final_value)))
-            if updated:
+            try:
+                credit = CustomerCredit.objects.filter(
+                    uuid=uuid, pk__in=self.customer_credits_imported
+                ).first()
+                if credit is None:
+                    continue
+                credit.value = self._credit_value_after_allocations(final_value)
+                with transaction.atomic():
+                    if credit.pk in self.credits_written:
+                        # The update wrote its value past the ledger: a recorded
+                        # drawdown would be measured from a value the ledger never
+                        # held. Its lots are rebuilt from the ledger after.
+                        CustomerCredit.objects.filter(pk=credit.pk).update(
+                            value=credit.value
+                        )
+                    else:
+                        modified = credit.modified
+                        with ledger.credit_transaction_type(
+                            CreditTransaction.Types.ADJUSTMENT,
+                            comment="Drawn down below the project allocations",
+                        ):
+                            credit.save(update_fields=["value"])
+                        # The save dates the credit now; it keeps the dump's date.
+                        CustomerCredit.objects.filter(pk=credit.pk).update(
+                            modified=modified
+                        )
                 self.stdout.write(
-                    f"Drew organization credit {credit_data.get('uuid')} "
-                    f"down to {final_value}"
+                    f"Drew organization credit {uuid} down to {final_value}"
                 )
+            except Exception as e:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Failed to import the drawdown of organization credit {uuid}: {e}"
+                    )
+                )
+                self.stats["customer_credits"]["errors"] += 1
+
+    @staticmethod
+    def _credit_value_after_allocations(final_value):
+        """``value_after_allocations`` as a credit value: an amount of 0 or
+        more, as the credit's field accepts."""
+        try:
+            value = Decimal(str(final_value))
+        except InvalidOperation:
+            value = None
+        if value is None or not value.is_finite() or value < 0:
+            raise ValueError(
+                f"value_after_allocations {final_value} is not an amount of 0 or more"
+            )
+        return value
 
     def import_customer_credits(self, customer_credits_data):
         """Import customer credit data."""
@@ -8067,6 +8286,7 @@ class Command(BaseCommand):
                                     **defaults
                                 )
                                 self.credits_written.add(existing_credit.pk)
+                                self.customer_credits_imported.add(existing_credit.pk)
 
                                 # Handle many-to-many offerings relationship
                                 offering_uuids = credit_data.get("offering_uuids", [])
@@ -8083,6 +8303,7 @@ class Command(BaseCommand):
                             credit = CustomerCredit.objects.create(
                                 uuid=uuid, **defaults
                             )
+                            self.customer_credits_imported.add(credit.pk)
 
                             # Handle many-to-many offerings relationship
                             offering_uuids = credit_data.get("offering_uuids", [])
@@ -8660,6 +8881,9 @@ class Command(BaseCommand):
                                 CallManagingOrganisation.objects.filter(
                                     uuid=uuid
                                 ).update(**defaults)
+                                self._keep_created(
+                                    CallManagingOrganisation, org_data, uuid=uuid
+                                )
                             self.stats["call_managing_organisations"]["updated"] += 1
                         else:
                             self.stats["call_managing_organisations"]["skipped"] += 1
@@ -8674,6 +8898,11 @@ class Command(BaseCommand):
                                     CallManagingOrganisation.objects.filter(
                                         customer=customer
                                     ).update(**defaults)
+                                    self._keep_created(
+                                        CallManagingOrganisation,
+                                        org_data,
+                                        customer=customer,
+                                    )
                                 self.stats["call_managing_organisations"][
                                     "updated"
                                 ] += 1
@@ -8685,6 +8914,9 @@ class Command(BaseCommand):
                             with transaction.atomic():
                                 CallManagingOrganisation.objects.create(
                                     uuid=uuid, **defaults
+                                )
+                                self._keep_created(
+                                    CallManagingOrganisation, org_data, uuid=uuid
                                 )
                             self.stats["call_managing_organisations"]["created"] += 1
                 else:
@@ -8783,12 +9015,14 @@ class Command(BaseCommand):
                         if self.update_existing:
                             with transaction.atomic():
                                 Call.objects.filter(uuid=uuid).update(**defaults)
+                                self._keep_created(Call, call_data, uuid=uuid)
                             self.stats["calls"]["updated"] += 1
                         else:
                             self.stats["calls"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             Call.objects.create(uuid=uuid, **defaults)
+                            self._keep_created(Call, call_data, uuid=uuid)
                         self.stats["calls"]["created"] += 1
                 else:
                     existing = Call.objects.filter(uuid=uuid).exists()
@@ -9011,12 +9245,16 @@ class Command(BaseCommand):
                                 RequestedOffering.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                                self._keep_created(
+                                    RequestedOffering, ro_data, uuid=uuid
+                                )
                             self.stats["requested_offerings"]["updated"] += 1
                         else:
                             self.stats["requested_offerings"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             RequestedOffering.objects.create(uuid=uuid, **defaults)
+                            self._keep_created(RequestedOffering, ro_data, uuid=uuid)
                         self.stats["requested_offerings"]["created"] += 1
                 else:
                     existing = RequestedOffering.objects.filter(uuid=uuid).exists()
@@ -9101,12 +9339,18 @@ class Command(BaseCommand):
                                 CallResourceTemplate.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                                self._keep_created(
+                                    CallResourceTemplate, template_data, uuid=uuid
+                                )
                             self.stats["call_resource_templates"]["updated"] += 1
                         else:
                             self.stats["call_resource_templates"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             CallResourceTemplate.objects.create(uuid=uuid, **defaults)
+                            self._keep_created(
+                                CallResourceTemplate, template_data, uuid=uuid
+                            )
                         self.stats["call_resource_templates"]["created"] += 1
                 else:
                     existing = CallResourceTemplate.objects.filter(uuid=uuid).exists()
@@ -9126,18 +9370,59 @@ class Command(BaseCommand):
                 )
                 self.stats["call_resource_templates"]["errors"] += 1
 
-    def _upsert(self, section, model, uuid, defaults):
-        """Create or, with update_existing, update the ``model`` row ``uuid``."""
+    def _created_of(self, entry):
+        """The ``created`` time an entry carries. A value that is not a date
+        and time is reported, and the row keeps the time of the import."""
+        value = entry.get("created")
+        created = self._parse_datetime(value)
+        if value and created is None:
+            self.stdout.write(
+                self.style.WARNING(
+                    f"Entry {entry.get('uuid') or entry.get('key')}: created "
+                    f"{value!r} is not a date and time, keeping the import time"
+                )
+            )
+        return created
+
+    def _keep_recorded_times(self, model, entry, uuid, stamped=()):
+        """Give the row with ``uuid`` the times its entry records: its
+        ``created``, and the ``stamped`` fields the model sets itself on save
+        (``auto_now_add`` / ``auto_now``), which a create would overwrite."""
+        self._keep_created(model, entry, uuid=uuid)
+        times = {}
+        for field in stamped:
+            value = self._parse_datetime(entry.get(field))
+            if value:
+                times[field] = value
+        if times and not self.dry_run:
+            model.objects.filter(uuid=uuid).update(**times)
+
+    def _keep_created(self, model, entry, **lookup):
+        """Give the row found by ``lookup`` the ``created`` time its entry
+        carries: for migrated history it is part of the record."""
+        created = self._created_of(entry)
+        if created and not self.dry_run:
+            model.objects.filter(**lookup).update(created=created)
+
+    def _upsert(self, section, model, uuid, defaults, entry, quiet=False):
+        """Create or, with update_existing, update the ``model`` row ``uuid``,
+        giving it the ``created`` time of its ``entry``. A ``quiet`` create
+        skips the row's save signals. Returns whether the row was (or, in a
+        dry run, would be) written."""
         existing = model.objects.filter(uuid=uuid).exists()
         if existing and not self.update_existing:
             self.stats[section]["skipped"] += 1
-            return
+            return False
         if not self.dry_run:
             if existing:
                 model.objects.filter(uuid=uuid).update(**defaults)
+            elif quiet:
+                model.objects.bulk_create([model(uuid=uuid, **defaults)])
             else:
                 model.objects.create(uuid=uuid, **defaults)
+            self._keep_created(model, entry, uuid=uuid)
         self.stats[section]["updated" if existing else "created"] += 1
+        return True
 
     def import_call_offering_components(self, components_data):
         """What a proposal may request of each component of a call offering."""
@@ -9175,6 +9460,7 @@ class Command(BaseCommand):
                             "default_amount": default,
                             "is_fixed": is_fixed,
                         },
+                        data,
                     )
             except Exception as e:
                 self.stdout.write(
@@ -9221,6 +9507,7 @@ class Command(BaseCommand):
                             "round": call_round,
                             "offered_total": data["offered_total"],
                         },
+                        data,
                     )
             except Exception as e:
                 self.stdout.write(
@@ -9308,12 +9595,14 @@ class Command(BaseCommand):
                         if self.update_existing:
                             with transaction.atomic():
                                 Round.objects.filter(uuid=uuid).update(**defaults)
+                                self._keep_created(Round, round_data, uuid=uuid)
                             self.stats["rounds"]["updated"] += 1
                         else:
                             self.stats["rounds"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             Round.objects.create(uuid=uuid, **defaults)
+                            self._keep_created(Round, round_data, uuid=uuid)
                         self.stats["rounds"]["created"] += 1
                 else:
                     existing = Round.objects.filter(uuid=uuid).exists()
@@ -9332,6 +9621,62 @@ class Command(BaseCommand):
                     )
                 )
                 self.stats["rounds"]["errors"] += 1
+
+    def _proposal_science_fields(self, uuid, proposal_data):
+        """The proposal's science fields as ``{"sub_domain", "share"}`` entries,
+        or None when the dump carries none, so that an update from it keeps
+        those stored.
+
+        Sub-domains are matched by code, as import_science_domains does. A dump
+        written before proposals had several fields names one sub-domain in
+        ``science_sub_domain_code``: it becomes one field at 100%. A field whose
+        sub-domain is unknown is left out rather than the proposal skipped:
+        the proposal itself is still whole.
+        """
+        if "science_fields" in proposal_data:
+            entries = proposal_data["science_fields"] or []
+        elif "science_sub_domain_code" in proposal_data:
+            code = proposal_data["science_sub_domain_code"]
+            entries = (
+                [{"code": code, "share": science_fields.FULL_SHARE}] if code else []
+            )
+        else:
+            return None
+        fields = []
+        for entry in entries:
+            code = entry.get("code")
+            sub_domain = (
+                ScienceSubDomain.objects.filter(code=code).first() if code else None
+            )
+            if sub_domain is None:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Proposal {uuid}: science sub-domain {code} not found, "
+                        "importing it without that field"
+                    )
+                )
+                continue
+            try:
+                share = int(entry.get("share"))
+            except (TypeError, ValueError):
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Proposal {uuid}: science field {code} has no valid "
+                        "share, importing it without that field"
+                    )
+                )
+                continue
+            fields.append({"sub_domain": sub_domain, "share": share})
+        try:
+            return science_fields.validate_entries(fields)
+        except DRFValidationError as error:
+            self.stdout.write(
+                self.style.WARNING(
+                    f"Proposal {uuid}: science fields refused ({error.detail}), "
+                    "importing it without them"
+                )
+            )
+            return []
 
     def import_proposals(self, proposals_data):
         """Import proposal data."""
@@ -9424,23 +9769,7 @@ class Command(BaseCommand):
                         if proposal_data["completed_by_uuid"]
                         else None
                     )
-                if "science_sub_domain_code" in proposal_data:
-                    code = proposal_data["science_sub_domain_code"]
-                    sub_domain = (
-                        ScienceSubDomain.objects.filter(code=code).first()
-                        if code
-                        else None
-                    )
-                    if code and sub_domain is None:
-                        # Imported without it rather than skipped: the
-                        # proposal itself is still whole.
-                        self.stdout.write(
-                            self.style.WARNING(
-                                f"Proposal {uuid}: science sub-domain {code} "
-                                "not found, importing it without one"
-                            )
-                        )
-                    defaults["science_sub_domain"] = sub_domain
+                fields = self._proposal_science_fields(uuid, proposal_data)
 
                 if not self.dry_run:
                     existing = Proposal.objects.filter(uuid=uuid).first()
@@ -9448,12 +9777,18 @@ class Command(BaseCommand):
                         if self.update_existing:
                             with transaction.atomic():
                                 Proposal.objects.filter(uuid=uuid).update(**defaults)
+                                if fields is not None:
+                                    science_fields.replace(existing, fields)
+                                self._keep_created(Proposal, proposal_data, uuid=uuid)
                             self.stats["proposals"]["updated"] += 1
                         else:
                             self.stats["proposals"]["skipped"] += 1
                     else:
                         with transaction.atomic():
-                            Proposal.objects.create(uuid=uuid, **defaults)
+                            proposal = Proposal.objects.create(uuid=uuid, **defaults)
+                            if fields:
+                                science_fields.replace(proposal, fields)
+                            self._keep_created(Proposal, proposal_data, uuid=uuid)
                         self.stats["proposals"]["created"] += 1
                 else:
                     existing = Proposal.objects.filter(uuid=uuid).exists()
@@ -9551,12 +9886,16 @@ class Command(BaseCommand):
                                 RequestedResource.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                                self._keep_created(
+                                    RequestedResource, rr_data, uuid=uuid
+                                )
                             self.stats["requested_resources"]["updated"] += 1
                         else:
                             self.stats["requested_resources"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             RequestedResource.objects.create(uuid=uuid, **defaults)
+                            self._keep_created(RequestedResource, rr_data, uuid=uuid)
                         self.stats["requested_resources"]["created"] += 1
                 else:
                     existing = RequestedResource.objects.filter(uuid=uuid).exists()
@@ -9653,6 +9992,7 @@ class Command(BaseCommand):
                             AwardedResource.objects.filter(uuid=uuid).update(**defaults)
                         else:
                             AwardedResource.objects.create(uuid=uuid, **defaults)
+                        self._keep_created(AwardedResource, awarded_data, uuid=uuid)
                         # An award in the dump is the award: never refill it
                         # from the request afterwards.
                         Proposal.objects.filter(
@@ -9667,9 +10007,345 @@ class Command(BaseCommand):
                 )
                 stats["errors"] += 1
 
+    def import_media_files(self, entries):
+        """Store the export's files with their uuid, name, type and content
+        as exported, or refuse each that does not check out."""
+        if not entries:
+            return
+        self.stdout.write(f"Importing media files from {self.media_dir}...")
+        result = media.import_media(
+            entries,
+            self.media_dir,
+            update=self.update_existing,
+            dry_run=self.dry_run,
+        )
+        stats = self.stats["media_files"]
+        stats["created"] += result.created
+        stats["updated"] += result.updated
+        stats["skipped"] += result.skipped
+        stats["errors"] += len(result.errors)
+        self.accepted_media.names |= result.accepted.names
+        self.accepted_media.uuids |= result.accepted.uuids
+        for error in result.errors:
+            self.stdout.write(self.style.WARNING(f"Refused file {error}"))
+
+    def link_media_files(self, data, skip_users):
+        """Point imported rows' file fields at the files the import stored
+        (or found stored) as the export describes them, and report each
+        reference (file field, checklist answer, markdown link) no such file
+        answers: it reads as empty, or as another file of this portal."""
+        stats = self.stats["media_references"]
+        if not self.dry_run:
+            stats["updated"] += media.restore_file_names(
+                data,
+                self.accepted_media,
+                update=self.update_existing,
+                skip={"users"} if skip_users else (),
+            )
+        missing = media.unanswered(media.references_in(data), self.accepted_media)
+        stats["errors"] += len(missing)
+        for reference in missing:
+            self.stdout.write(
+                self.style.WARNING(f"No file from the export for reference {reference}")
+            )
+
+    def _import_plain_rows(self, section, model, rows, build, quiet=False):
+        """Upsert each of ``rows`` as a ``model`` row, with the defaults
+        ``build(row)`` gives, and return the rows written. ``build`` raises
+        ValueError naming why a row cannot be imported (a missing parent,
+        say); that row is skipped. Each row has its own savepoint: a database
+        error in one would otherwise abort the section's transaction, and
+        every row after it, without a word."""
+        written = []
+        if not rows:
+            return written
+        self.stdout.write(f"Importing {section.replace('_', ' ')}...")
+        for row in rows:
+            try:
+                if not row.get("uuid"):
+                    raise ValueError("no uuid")
+                with transaction.atomic():
+                    if self._upsert(
+                        section, model, row["uuid"], build(row), row, quiet
+                    ):
+                        written.append(row)
+            except Exception as e:
+                self.stdout.write(
+                    self.style.WARNING(f"Skipping {section} {row.get('uuid')}: {e}")
+                )
+                self.stats[section]["errors"] += 1
+        return written
+
+    @staticmethod
+    def _row_of(model, uuid, what, manager=None):
+        """The ``model`` row ``uuid``, or ValueError naming the ``what``."""
+        row = (manager or model.objects).filter(uuid=uuid).first() if uuid else None
+        if row is None:
+            raise ValueError(f"{what} {uuid} not found")
+        return row
+
+    @staticmethod
+    def _optional_row(model, uuid, manager=None):
+        return (manager or model.objects).filter(uuid=uuid).first() if uuid else None
+
+    def import_offering_groups(self, rows):
+        """Import offering groups. Icons are linked once every row is in."""
+        self._import_plain_rows(
+            "offering_groups",
+            OfferingGroup,
+            rows,
+            lambda row: {
+                "customer": self._row_of(
+                    Customer, row.get("customer_uuid"), "customer"
+                ),
+                "title": row.get("title", ""),
+                "description": row.get("description", ""),
+            },
+        )
+
+    def import_screenshots(self, rows):
+        """Import offerings' screenshots. They are written without their save
+        signals, which would make a new thumbnail in place of the exported
+        one."""
+        self._import_plain_rows(
+            "screenshots",
+            Screenshot,
+            rows,
+            lambda row: {
+                "offering": self._row_of(
+                    Offering, row.get("offering_uuid"), "offering"
+                ),
+                "name": row.get("name", ""),
+                "description": row.get("description", ""),
+                "backend_id": row.get("backend_id", ""),
+            },
+            quiet=True,
+        )
+
+    def import_offering_files(self, rows):
+        """Import the files attached to offerings."""
+        self._import_plain_rows(
+            "offering_files",
+            OfferingFile,
+            rows,
+            lambda row: {
+                "offering": self._row_of(
+                    Offering, row.get("offering_uuid"), "offering"
+                ),
+                "name": row.get("name", ""),
+            },
+        )
+
+    def import_payment_profiles(self, rows):
+        """Import organizations' payment profiles."""
+        self._import_plain_rows(
+            "payment_profiles",
+            PaymentProfile,
+            rows,
+            lambda row: {
+                "organization": self._row_of(
+                    Customer, row.get("organization_uuid"), "organization"
+                ),
+                "name": row.get("name", ""),
+                "payment_type": row.get("payment_type"),
+                "attributes": row.get("attributes", {}),
+                "is_active": row.get("is_active", True),
+            },
+        )
+
+    def import_payments(self, rows):
+        """Import payments. Proofs of payment are linked once every row is in."""
+        self._import_plain_rows(
+            "payments",
+            Payment,
+            rows,
+            lambda row: {
+                "profile": self._row_of(
+                    PaymentProfile, row.get("profile_uuid"), "payment profile"
+                ),
+                "invoice": self._optional_row(Invoice, row.get("invoice_uuid")),
+                "sum": Decimal(row.get("sum") or 0),
+                "date_of_payment": self._parse_date(row.get("date_of_payment")),
+            },
+        )
+
+    def import_feedback_collectors(self, rows):
+        """Import the feedback collectors."""
+        self._import_plain_rows(
+            "feedback_collectors",
+            FeedbackCollector,
+            rows,
+            lambda row: {
+                "name": row.get("name", ""),
+                "description": row.get("description", ""),
+                "intro": row.get("intro", ""),
+                "is_active": row.get("is_active", True),
+                "starts_at": self._parse_datetime(row.get("starts_at")),
+                "ends_at": self._parse_datetime(row.get("ends_at")),
+                "allow_screenshots": row.get("allow_screenshots", True),
+                "show_launcher": row.get("show_launcher", False),
+                "priority": row.get("priority", 0),
+            },
+        )
+
+    AUDIENCE_RULE_RELATIONS = (
+        ("roles", Role, "role_uuids", None),
+        ("customers", Customer, "customer_uuids", None),
+        ("offerings", Offering, "offering_uuids", None),
+        ("users", User, "user_uuids", "all_objects"),
+    )
+
+    def _audience_rule_relations(self, row):
+        """The roles, organizations, offerings and users a rule names, or
+        ValueError if one is not here. A rule with fewer of them is not a
+        narrower rule but a wider one: an empty list matches everybody."""
+        relations = {}
+        for relation, model, key, manager in self.AUDIENCE_RULE_RELATIONS:
+            if key not in row:
+                continue
+            wanted = {str(uuid).replace("-", "").lower() for uuid in row[key]}
+            found = list(getattr(model, manager or "objects").filter(uuid__in=wanted))
+            absent = wanted - {item.uuid.hex for item in found}
+            if absent:
+                raise ValueError(
+                    f"{relation} {', '.join(sorted(absent))} not found; "
+                    "without them the rule would ask more people"
+                )
+            relations[relation] = found
+        return relations
+
+    def import_feedback_audience_rules(self, rows):
+        """Import who each feedback collector asks, with the roles,
+        organizations, offerings and users a rule names. A rule naming one
+        that is not here is refused. A rule left out narrows a collector: a
+        collector with no rules asks nobody."""
+        match_fields = (
+            "user_affiliations",
+            "user_email_patterns",
+            "user_identity_sources",
+            "user_nationalities",
+            "user_organization_types",
+            "user_assurance_levels",
+            "user_kinds",
+            "user_claims",
+        )
+        relations = {}
+
+        def build(row):
+            relations[row["uuid"]] = self._audience_rule_relations(row)
+            return {
+                "collector": self._row_of(
+                    FeedbackCollector, row.get("collector_uuid"), "collector"
+                ),
+                **{name: row[name] for name in match_fields if name in row},
+            }
+
+        written = self._import_plain_rows(
+            "feedback_audience_rules", FeedbackAudienceRule, rows, build
+        )
+        if self.dry_run:
+            return
+        for row in written:
+            rule = FeedbackAudienceRule.objects.get(uuid=row["uuid"])
+            for relation, items in relations[row["uuid"]].items():
+                getattr(rule, relation).set(items)
+
+    def import_feedback_reports(self, rows):
+        """Import feedback reports. Screenshots are linked once every row is
+        in; a report marked as a duplicate is pointed at the other report
+        once both are."""
+        written = self._import_plain_rows(
+            "feedback_reports",
+            FeedbackReport,
+            rows,
+            lambda row: {
+                "user": self._row_of(
+                    User, row.get("user_uuid"), "user", User.all_objects
+                ),
+                "collector": self._optional_row(
+                    FeedbackCollector, row.get("collector_uuid")
+                ),
+                "organization_names": row.get("organization_names", []),
+                "organization_uuids": row.get("organization_uuids", []),
+                "sentiment": row.get("sentiment"),
+                "comment": row.get("comment", ""),
+                "context": row.get("context", {}),
+                "backend_version": row.get("backend_version", ""),
+                "state": row.get("state", FeedbackReport.States.NEW),
+                "assignee": self._optional_row(
+                    User, row.get("assignee_uuid"), User.all_objects
+                ),
+                "tags": row.get("tags", []),
+                "internal_note": row.get("internal_note", ""),
+                "resolution_message": row.get("resolution_message", ""),
+                "closed_at": self._parse_datetime(row.get("closed_at")),
+            },
+        )
+        if self.dry_run:
+            return
+        for row in written:
+            if not row.get("duplicate_of_uuid"):
+                continue
+            original = FeedbackReport.objects.filter(
+                uuid=row["duplicate_of_uuid"]
+            ).first()
+            if original is None:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Feedback report {row['uuid']}: the report it "
+                        f"duplicates, {row['duplicate_of_uuid']}, is not here"
+                    )
+                )
+                continue
+            FeedbackReport.objects.filter(uuid=row["uuid"]).update(
+                duplicate_of=original
+            )
+
+    def import_proposal_documentation(self, documents_data):
+        """Import the supporting documents of proposals. Their files are
+        linked once every row is in (``link_media_files``)."""
+        if not documents_data:
+            return
+        self.stdout.write("Importing proposal documentation...")
+        for item in documents_data:
+            try:
+                uuid = item.get("uuid")
+                proposal = Proposal.objects.filter(
+                    uuid=item.get("proposal_uuid")
+                ).first()
+                if not uuid or not proposal:
+                    self.stdout.write(
+                        self.style.WARNING(
+                            f"Skipping proposal document {uuid}: "
+                            f"proposal {item.get('proposal_uuid')} not found"
+                        )
+                    )
+                    self.stats["proposal_documentation"]["errors"] += 1
+                    continue
+                uploaded_by = (
+                    User.all_objects.filter(uuid=item["uploaded_by_uuid"]).first()
+                    if item.get("uploaded_by_uuid")
+                    else None
+                )
+                self._upsert(
+                    "proposal_documentation",
+                    ProposalDocumentation,
+                    uuid,
+                    {"proposal": proposal, "uploaded_by": uploaded_by},
+                    item,
+                )
+            except Exception as e:
+                self.stdout.write(
+                    self.style.ERROR(f"Error importing proposal document: {e}")
+                )
+                self.stats["proposal_documentation"]["errors"] += 1
+
     def import_call_documents(self, documents_data):
-        """Import documentation files attached to calls, seeding a placeholder
-        file so the document (and the public-call Documents tab) is shown."""
+        """Import documentation files attached to calls.
+
+        A document whose entry names its file gets it once every row is in
+        (``link_media_files``). One without (a preset's) is given a
+        placeholder file, so the public call's Documents tab shows it."""
         from django.core.files.base import ContentFile
 
         self.stdout.write("Importing call documents...")
@@ -9703,7 +10379,7 @@ class Command(BaseCommand):
                         "description": item.get("description", ""),
                     },
                 )
-                if not document.file:
+                if not document.file and "file" not in item:
                     content = item.get(
                         "content",
                         f"{item.get('description') or 'Call document'}\n\n"
@@ -9803,19 +10479,21 @@ class Command(BaseCommand):
                         if self.update_existing:
                             with transaction.atomic():
                                 Review.objects.filter(uuid=uuid).update(**defaults)
+                                self._keep_created(Review, review_data, uuid=uuid)
                             self.stats["reviews"]["updated"] += 1
                         else:
                             self.stats["reviews"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             Review.objects.create(uuid=uuid, **defaults)
+                            self._keep_created(Review, review_data, uuid=uuid)
                         self.stats["reviews"]["created"] += 1
-                    if review_data.get("criteria_scores"):
-                        review = Review.objects.get(uuid=uuid)
-                        review.criteria_scores = self._review_criteria_scores(
-                            review, review_data["criteria_scores"]
-                        )
-                        review.save(update_fields=["criteria_scores"])
+                    if review_data.get("criteria_scores") and (
+                        not existing or self.update_existing
+                    ):
+                        self.review_scores_to_write[uuid] = review_data[
+                            "criteria_scores"
+                        ]
                 else:
                     existing = Review.objects.filter(uuid=uuid).exists()
                     if existing:
@@ -9843,6 +10521,27 @@ class Command(BaseCommand):
         ):
             return None
         return score
+
+    def import_review_criteria_scores(self):
+        """Write the criterion scores of the reviews this run wrote."""
+        self.stdout.write("Importing review criteria scores...")
+        for uuid, scores_by_name in self.review_scores_to_write.items():
+            try:
+                review = Review.objects.get(uuid=uuid)
+                # Not saved: saving sets the review's contribution from its
+                # state, over the one the dump gives. A savepoint keeps a
+                # refused write from ending the other reviews' transaction.
+                with transaction.atomic():
+                    Review.objects.filter(pk=review.pk).update(
+                        criteria_scores=self._review_criteria_scores(
+                            review, scores_by_name
+                        )
+                    )
+            except Exception as e:
+                self.stdout.write(
+                    self.style.WARNING(f"Failed to import review {uuid}: {e}")
+                )
+                self.stats["reviews"]["errors"] += 1
 
     def _review_criteria_scores(self, review, scores_by_name):
         """``scores_by_name`` keyed by criterion UUID, as the review stores them.
@@ -9904,6 +10603,7 @@ class Command(BaseCommand):
                         role = CallProposalRole(call=call, key=key, **values)
                         role.full_clean()
                         role.save()
+                    self._keep_created(CallProposalRole, role_data, call=call, key=key)
                 self.stats["call_proposal_roles"][
                     "updated" if existing else "created"
                 ] += 1
@@ -9953,6 +10653,50 @@ class Command(BaseCommand):
                 if hasattr(exc, "error_dict")
                 else " ".join(exc.messages)
             )
+
+    def _import_step_criteria(self, step, criteria_data):
+        """The criteria ``step``'s reviews are scored on, matched by name, as a
+        review's scores name them. Those the entry does not list are removed
+        once the reviews' scores are in, unless a review is still scored on them
+        (`remove_unlisted_criteria`). The API, unlike the import, refuses any
+        change but a reorder once a review on the step is scored."""
+        existing = {criterion.name: criterion for criterion in step.criteria.all()}
+        listed = set()
+        for criterion_data in criteria_data:
+            name = criterion_data.get("name")
+            if not name:
+                raise ValueError("a criterion has no name")
+            criterion = existing.get(name) or WorkflowCriterion(
+                workflow_step=step, name=name
+            )
+            # A field the entry leaves out keeps its value; the API does so
+            # for weight only, but an export always lists order.
+            for field in ("order", "weight"):
+                if field in criterion_data:
+                    setattr(criterion, field, criterion_data[field])
+            criterion.full_clean()
+            criterion.save()
+            # A name listed again updates the same criterion, as in the API.
+            existing[name] = criterion
+            listed.add(name)
+        for name, criterion in existing.items():
+            if name in listed:
+                # A later entry for the step stands over an earlier one.
+                self.unlisted_criteria.discard(criterion.pk)
+            else:
+                self.unlisted_criteria.add(criterion.pk)
+
+    def remove_unlisted_criteria(self):
+        """Remove the criteria a step entry did not list, unless a review is
+        scored on them."""
+        self.stdout.write("Removing unlisted criteria...")
+        for criterion in WorkflowCriterion.objects.filter(
+            pk__in=self.unlisted_criteria
+        ):
+            if not Review.objects.filter(
+                criteria_scores__has_key=contributions.criterion_key(criterion)
+            ).exists():
+                criterion.delete()
 
     def import_call_workflow_steps(self, steps_data):
         """Configure per-call workflow steps.
@@ -10075,6 +10819,7 @@ class Command(BaseCommand):
                         step = CallWorkflowStep.create_default(call, key, **values)
                         self._clean_step(step)
                         notification_rules.seed_default_rules(step)
+                    self._keep_created(CallWorkflowStep, step_data, pk=step.pk)
                     if assigns_roles is not None:
                         CallWorkflowStep.check_assigned_roles(
                             step.kind, call.pk, assigns_roles
@@ -10098,6 +10843,8 @@ class Command(BaseCommand):
                             step.pk, call.pk, step.order, inputs, phase=step.phase
                         )
                         step.input_steps.set(inputs)
+                    if "criteria" in step_data:
+                        self._import_step_criteria(step, step_data["criteria"] or [])
                 self.stats["call_workflow_steps"][
                     "updated" if existing else "created"
                 ] += 1
@@ -10235,6 +10982,9 @@ class Command(BaseCommand):
                             self.stats["proposal_workflow_step_instances"][
                                 "created"
                             ] += 1
+                        self._keep_created(
+                            ProposalWorkflowStepInstance, inst, uuid=uuid
+                        )
                         # Keep the proposal's pointer consistent with its
                         # active step (the submit/advance actions do this).
                         if (
@@ -10375,6 +11125,7 @@ class Command(BaseCommand):
                     "opened_reason": data.get("opened_reason", ""),
                     "sent_notifications": data.get("sent_notifications", []),
                 },
+                created=self._created_of(data),
                 existing=RoundStep.objects.filter(uuid=data["uuid"]).first()
                 or RoundStep.objects.filter(
                     round=call_round, call_step=call_step
@@ -10412,7 +11163,7 @@ class Command(BaseCommand):
                     "granted_limits": data.get("granted_limits", {}),
                     "applied_changes": data.get("applied_changes", {}),
                 },
-                created=self._parse_datetime(data.get("created")),
+                created=self._created_of(data),
             )
 
         self._import_rows(
@@ -10465,7 +11216,7 @@ class Command(BaseCommand):
                     "coi_declaration_text": data.get("coi_declaration_text", ""),
                     "coi_declaration_only": data.get("coi_declaration_only", False),
                 },
-                created=self._parse_datetime(data.get("created")),
+                created=self._created_of(data),
             )
 
         self._import_rows(
@@ -10538,13 +11289,15 @@ class Command(BaseCommand):
                     "contribution": contribution,
                     "requested_by": self._user_or_none(data, "requested_by_uuid"),
                     "message": data["message"],
-                    "unlocked_parts": data.get("unlocked_parts", []),
+                    "unlocked_parts": _current_part_names(
+                        data.get("unlocked_parts", [])
+                    ),
                     "due_at": self._parse_datetime(data.get("due_at")),
                     "closed_at": self._parse_datetime(data.get("closed_at")),
                     "closed_by": self._user_or_none(data, "closed_by_uuid"),
                     "resolution": data.get("resolution", ""),
                 },
-                created=self._parse_datetime(data.get("created")),
+                created=self._created_of(data),
             )
 
         self._import_rows(
@@ -10757,12 +11510,14 @@ class Command(BaseCommand):
                                 ExpertiseCategory.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                            self._keep_recorded_times(ExpertiseCategory, cat_data, uuid)
                             self.stats["expertise_categories"]["updated"] += 1
                         else:
                             self.stats["expertise_categories"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             ExpertiseCategory.objects.create(uuid=uuid, **defaults)
+                        self._keep_recorded_times(ExpertiseCategory, cat_data, uuid)
                         self.stats["expertise_categories"]["created"] += 1
                 else:
                     existing = ExpertiseCategory.objects.filter(uuid=uuid).exists()
@@ -10799,7 +11554,7 @@ class Command(BaseCommand):
                     self.stats["reviewer_profiles"]["errors"] += 1
                     continue
 
-                user = User.objects.filter(uuid=user_uuid).first()
+                user = User.all_objects.filter(uuid=user_uuid).first()
                 if not user:
                     self.stdout.write(
                         self.style.WARNING(
@@ -10819,6 +11574,16 @@ class Command(BaseCommand):
                     "available_for_reviews": profile_data.get(
                         "available_for_reviews", True
                     ),
+                    "standing": profile_data.get("standing", ReviewerStandings.ACTIVE),
+                    "standing_reason": profile_data.get("standing_reason", ""),
+                    "standing_changed_by": User.all_objects.filter(
+                        uuid=profile_data["standing_changed_by_uuid"]
+                    ).first()
+                    if profile_data.get("standing_changed_by_uuid")
+                    else None,
+                    "standing_changed_at": self._parse_datetime(
+                        profile_data.get("standing_changed_at")
+                    ),
                 }
 
                 # Parse published_at if provided
@@ -10834,12 +11599,16 @@ class Command(BaseCommand):
                                 ReviewerProfile.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                            self._keep_recorded_times(
+                                ReviewerProfile, profile_data, uuid
+                            )
                             self.stats["reviewer_profiles"]["updated"] += 1
                         else:
                             self.stats["reviewer_profiles"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             ReviewerProfile.objects.create(uuid=uuid, **defaults)
+                        self._keep_recorded_times(ReviewerProfile, profile_data, uuid)
                         self.stats["reviewer_profiles"]["created"] += 1
                 else:
                     existing = ReviewerProfile.objects.filter(uuid=uuid).exists()
@@ -10914,12 +11683,16 @@ class Command(BaseCommand):
                                 ReviewerAffiliation.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                            self._keep_recorded_times(
+                                ReviewerAffiliation, aff_data, uuid
+                            )
                             self.stats["reviewer_affiliations"]["updated"] += 1
                         else:
                             self.stats["reviewer_affiliations"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             ReviewerAffiliation.objects.create(uuid=uuid, **defaults)
+                        self._keep_recorded_times(ReviewerAffiliation, aff_data, uuid)
                         self.stats["reviewer_affiliations"]["created"] += 1
                 else:
                     existing = ReviewerAffiliation.objects.filter(uuid=uuid).exists()
@@ -10988,12 +11761,14 @@ class Command(BaseCommand):
                                 ReviewerExpertise.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                            self._keep_recorded_times(ReviewerExpertise, exp_data, uuid)
                             self.stats["reviewer_expertise"]["updated"] += 1
                         else:
                             self.stats["reviewer_expertise"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             ReviewerExpertise.objects.create(uuid=uuid, **defaults)
+                        self._keep_recorded_times(ReviewerExpertise, exp_data, uuid)
                         self.stats["reviewer_expertise"]["created"] += 1
                 else:
                     existing = ReviewerExpertise.objects.filter(uuid=uuid).exists()
@@ -11063,12 +11838,16 @@ class Command(BaseCommand):
                                 ReviewerPublication.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                            self._keep_recorded_times(
+                                ReviewerPublication, pub_data, uuid
+                            )
                             self.stats["reviewer_publications"]["updated"] += 1
                         else:
                             self.stats["reviewer_publications"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             ReviewerPublication.objects.create(uuid=uuid, **defaults)
+                        self._keep_recorded_times(ReviewerPublication, pub_data, uuid)
                         self.stats["reviewer_publications"]["created"] += 1
                 else:
                     existing = ReviewerPublication.objects.filter(uuid=uuid).exists()
@@ -11197,12 +11976,18 @@ class Command(BaseCommand):
                                 CallCOIConfiguration.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                                self._keep_created(
+                                    CallCOIConfiguration, config_data, uuid=uuid
+                                )
                             self.stats["call_coi_configurations"]["updated"] += 1
                         else:
                             self.stats["call_coi_configurations"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             CallCOIConfiguration.objects.create(uuid=uuid, **defaults)
+                            self._keep_created(
+                                CallCOIConfiguration, config_data, uuid=uuid
+                            )
                         self.stats["call_coi_configurations"]["created"] += 1
                 else:
                     existing = CallCOIConfiguration.objects.filter(uuid=uuid).exists()
@@ -11295,6 +12080,9 @@ class Command(BaseCommand):
                                 CallAssignmentConfiguration.objects.filter(
                                     uuid=uuid
                                 ).update(**defaults)
+                                self._keep_created(
+                                    CallAssignmentConfiguration, config_data, uuid=uuid
+                                )
                         stats["updated"] += 1
                     else:
                         stats["skipped"] += 1
@@ -11303,6 +12091,9 @@ class Command(BaseCommand):
                         with transaction.atomic():
                             CallAssignmentConfiguration.objects.create(
                                 uuid=uuid, **defaults
+                            )
+                            self._keep_created(
+                                CallAssignmentConfiguration, config_data, uuid=uuid
                             )
                     stats["created"] += 1
 
@@ -11374,12 +12165,18 @@ class Command(BaseCommand):
                                 MatchingConfiguration.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                            self._keep_recorded_times(
+                                MatchingConfiguration, config_data, uuid
+                            )
                             self.stats["matching_configurations"]["updated"] += 1
                         else:
                             self.stats["matching_configurations"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             MatchingConfiguration.objects.create(uuid=uuid, **defaults)
+                        self._keep_recorded_times(
+                            MatchingConfiguration, config_data, uuid
+                        )
                         self.stats["matching_configurations"]["created"] += 1
                 else:
                     existing = MatchingConfiguration.objects.filter(uuid=uuid).exists()
@@ -11472,12 +12269,12 @@ class Command(BaseCommand):
         Each entry is ``{"call_uuid", "key", "member_uuids", "chair_uuid"}``
         and names a panel the call already has -- one its template brought,
         say. An entry that also gives the panel's ``name`` (with its
-        ``description``, ``order`` and the codes of the science domains and
-        sub-domains it covers, as an export writes them) creates the panel
-        when the call lacks it, and sets those on it. Members must hold the
-        panel member role on the call and the chair must be one of them, as
-        the API requires. The seats are set on every import, replacing the
-        panel's members.
+        ``description``, ``order``, ``created`` time and the codes of the
+        science domains and sub-domains it covers, as an export writes them)
+        creates the panel when the call lacks it, and sets those on it.
+        Members must hold the panel member role on the call and the chair
+        must be one of them, as the API requires. The seats are set on every
+        import, replacing the panel's members.
         """
         if not entries:
             return
@@ -11499,6 +12296,7 @@ class Command(BaseCommand):
             if entry.get("name"):
                 try:
                     panel = self._define_call_panel(panel, entry)
+                    self._keep_created(CallPanel, entry, pk=panel.pk)
                 except Exception as e:
                     self.stdout.write(
                         self.style.WARNING(f"Skipping panel {entry.get('key')}: {e}")
@@ -11664,13 +12462,15 @@ class Command(BaseCommand):
                 invited_by = None
                 invited_by_uuid = pool_data.get("invited_by_uuid")
                 if invited_by_uuid:
-                    invited_by = User.objects.filter(uuid=invited_by_uuid).first()
+                    invited_by = User.all_objects.filter(uuid=invited_by_uuid).first()
 
                 # Look up invited_user if specified
                 invited_user = None
                 invited_user_uuid = pool_data.get("invited_user_uuid")
                 if invited_user_uuid:
-                    invited_user = User.objects.filter(uuid=invited_user_uuid).first()
+                    invited_user = User.all_objects.filter(
+                        uuid=invited_user_uuid
+                    ).first()
 
                 defaults = {
                     "call": call,
@@ -11683,7 +12483,24 @@ class Command(BaseCommand):
                     "max_assignments": pool_data.get("max_assignments", 5),
                     "current_assignments": pool_data.get("current_assignments", 0),
                     "expertise_match_score": pool_data.get("expertise_match_score"),
+                    "response_date": self._parse_datetime(
+                        pool_data.get("response_date")
+                    ),
+                    "override_reason": pool_data.get("override_reason", ""),
+                    "overridden_by": User.all_objects.filter(
+                        uuid=pool_data["overridden_by_uuid"]
+                    ).first()
+                    if pool_data.get("overridden_by_uuid")
+                    else None,
+                    "overridden_at": self._parse_datetime(
+                        pool_data.get("overridden_at")
+                    ),
                 }
+                invitation_expires_at = self._parse_datetime(
+                    pool_data.get("invitation_expires_at")
+                )
+                if invitation_expires_at:
+                    defaults["invitation_expires_at"] = invitation_expires_at
 
                 # Handle invitation_token separately
                 invitation_token = pool_data.get("invitation_token")
@@ -11696,6 +12513,9 @@ class Command(BaseCommand):
                                 CallReviewerPool.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                            self._keep_recorded_times(
+                                CallReviewerPool, pool_data, uuid, ("invited_at",)
+                            )
                             self.stats["call_reviewer_pools"]["updated"] += 1
                         else:
                             self.stats["call_reviewer_pools"]["skipped"] += 1
@@ -11704,7 +12524,16 @@ class Command(BaseCommand):
                         if invitation_token:
                             pool.invitation_token = invitation_token
                         with transaction.atomic():
-                            pool.save()
+                            # Without its save signals: they would give an
+                            # accepted reviewer the call's reviewer role now,
+                            # and the file's own role row, with its uuid and
+                            # time, would then be skipped. The roles are
+                            # brought into step after user_roles
+                            # (sync_call_reviewers).
+                            CallReviewerPool.objects.bulk_create([pool])
+                        self._keep_recorded_times(
+                            CallReviewerPool, pool_data, uuid, ("invited_at",)
+                        )
                         self.stats["call_reviewer_pools"]["created"] += 1
                 else:
                     existing = CallReviewerPool.objects.filter(uuid=uuid).exists()
@@ -11770,7 +12599,7 @@ class Command(BaseCommand):
                 conflicting_user = None
                 conflicting_user_uuid = coi_data.get("conflicting_user_uuid")
                 if conflicting_user_uuid:
-                    conflicting_user = User.objects.filter(
+                    conflicting_user = User.all_objects.filter(
                         uuid=conflicting_user_uuid
                     ).first()
 
@@ -11793,6 +12622,12 @@ class Command(BaseCommand):
                     "evidence_description": coi_data.get("evidence_description", ""),
                     "evidence_data": coi_data.get("evidence_data", {}),
                     "status": coi_data.get("status", "pending"),
+                    "reviewed_by": User.all_objects.filter(
+                        uuid=coi_data["reviewed_by_uuid"]
+                    ).first()
+                    if coi_data.get("reviewed_by_uuid")
+                    else None,
+                    "reviewed_at": self._parse_datetime(coi_data.get("reviewed_at")),
                     "review_notes": coi_data.get("review_notes", ""),
                     "management_plan": coi_data.get("management_plan", ""),
                 }
@@ -11805,12 +12640,18 @@ class Command(BaseCommand):
                                 ConflictOfInterest.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                            self._keep_recorded_times(
+                                ConflictOfInterest, coi_data, uuid, ("detected_at",)
+                            )
                             self.stats["conflicts_of_interest"]["updated"] += 1
                         else:
                             self.stats["conflicts_of_interest"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             ConflictOfInterest.objects.create(uuid=uuid, **defaults)
+                        self._keep_recorded_times(
+                            ConflictOfInterest, coi_data, uuid, ("detected_at",)
+                        )
                         self.stats["conflicts_of_interest"]["created"] += 1
                 else:
                     existing = ConflictOfInterest.objects.filter(uuid=uuid).exists()
@@ -11895,12 +12736,16 @@ class Command(BaseCommand):
                                 COIDisclosureForm.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                            self._keep_recorded_times(
+                                COIDisclosureForm, form_data, uuid
+                            )
                             self.stats["coi_disclosure_forms"]["updated"] += 1
                         else:
                             self.stats["coi_disclosure_forms"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             COIDisclosureForm.objects.create(uuid=uuid, **defaults)
+                        self._keep_recorded_times(COIDisclosureForm, form_data, uuid)
                         self.stats["coi_disclosure_forms"]["created"] += 1
                 else:
                     existing = COIDisclosureForm.objects.filter(uuid=uuid).exists()
@@ -11986,6 +12831,9 @@ class Command(BaseCommand):
                                 ReviewerProposalAffinity.objects.filter(
                                     uuid=uuid
                                 ).update(**defaults)
+                            self._keep_recorded_times(
+                                ReviewerProposalAffinity, aff_data, uuid
+                            )
                             self.stats["reviewer_proposal_affinities"]["updated"] += 1
                         else:
                             self.stats["reviewer_proposal_affinities"]["skipped"] += 1
@@ -11994,6 +12842,9 @@ class Command(BaseCommand):
                             ReviewerProposalAffinity.objects.create(
                                 uuid=uuid, **defaults
                             )
+                        self._keep_recorded_times(
+                            ReviewerProposalAffinity, aff_data, uuid
+                        )
                         self.stats["reviewer_proposal_affinities"]["created"] += 1
                 else:
                     existing = ReviewerProposalAffinity.objects.filter(
@@ -12078,12 +12929,21 @@ class Command(BaseCommand):
                         if self.update_existing:
                             with transaction.atomic():
                                 ReviewerBid.objects.filter(uuid=uuid).update(**defaults)
+                            self._keep_recorded_times(
+                                ReviewerBid,
+                                bid_data,
+                                uuid,
+                                ("submitted_at", "modified_at"),
+                            )
                             self.stats["reviewer_bids"]["updated"] += 1
                         else:
                             self.stats["reviewer_bids"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             ReviewerBid.objects.create(uuid=uuid, **defaults)
+                        self._keep_recorded_times(
+                            ReviewerBid, bid_data, uuid, ("submitted_at", "modified_at")
+                        )
                         self.stats["reviewer_bids"]["created"] += 1
                 else:
                     existing = ReviewerBid.objects.filter(uuid=uuid).exists()
@@ -12158,12 +13018,14 @@ class Command(BaseCommand):
                                 ReviewerSuggestion.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                                self._keep_created(ReviewerSuggestion, item, uuid=uuid)
                             self.stats["reviewer_suggestions"]["updated"] += 1
                         else:
                             self.stats["reviewer_suggestions"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             ReviewerSuggestion.objects.create(uuid=uuid, **defaults)
+                            self._keep_created(ReviewerSuggestion, item, uuid=uuid)
                         self.stats["reviewer_suggestions"]["created"] += 1
                 else:
                     self.stats["reviewer_suggestions"]["created"] += 1
@@ -12346,12 +13208,16 @@ class Command(BaseCommand):
                                 AssignmentBatch.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                                self._keep_created(
+                                    AssignmentBatch, batch_data, uuid=uuid
+                                )
                             self.stats["assignment_batches"]["updated"] += 1
                         else:
                             self.stats["assignment_batches"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             AssignmentBatch.objects.create(uuid=uuid, **defaults)
+                            self._keep_created(AssignmentBatch, batch_data, uuid=uuid)
                         self.stats["assignment_batches"]["created"] += 1
                 else:
                     existing = AssignmentBatch.objects.filter(uuid=uuid).exists()
@@ -12484,6 +13350,7 @@ class Command(BaseCommand):
                             uuid=uuid, **values
                         )
                         stats["updated"] += 1
+                    self._keep_created(StepContribution, row, uuid=uuid)
             except Exception as e:
                 self.stdout.write(
                     self.style.WARNING(
@@ -12570,12 +13437,14 @@ class Command(BaseCommand):
                                 AssignmentItem.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                                self._keep_created(AssignmentItem, item_data, uuid=uuid)
                             self.stats["assignment_items"]["updated"] += 1
                         else:
                             self.stats["assignment_items"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             AssignmentItem.objects.create(uuid=uuid, **defaults)
+                            self._keep_created(AssignmentItem, item_data, uuid=uuid)
                         self.stats["assignment_items"]["created"] += 1
                 else:
                     existing = AssignmentItem.objects.filter(uuid=uuid).exists()

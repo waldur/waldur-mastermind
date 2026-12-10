@@ -14,6 +14,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.reverse import reverse
 
+from waldur_core.core import events as domain_events
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.permissions.fixtures import (
@@ -23,13 +24,15 @@ from waldur_core.permissions.fixtures import (
     ServiceProviderRole,
 )
 from waldur_core.permissions.models import UserRole
+from waldur_core.structure import models as structure_models
 from waldur_core.structure import utils as structure_utils
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import (
     models,
     tasks,
 )
-from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog import events as catalog_events
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     OPENSTACK_INSTANCE_OFFERING,
@@ -46,6 +49,7 @@ from waldur_mastermind.marketplace.posix import (
     project_groups,
 )
 from waldur_mastermind.marketplace.posix.glauth import render_glauth_toml
+from waldur_mastermind.marketplace.resources import events as resource_events
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.test_provider_project_groups import (
@@ -579,6 +583,58 @@ class MovesTest(ScenarioTestCase):
         self.assertFalse(self.item()["in_use"])
         self.assertTrue(self.item(project=target)["in_use"])
 
+    def test_a_second_delivery_of_the_move_changes_nothing(self):
+        resource = self.make_resource()
+        old_project = resource.project
+        target = structure_factories.ProjectFactory()
+        with self.captureOnCommitCallbacks(execute=True):
+            resources_utils.move_resource(resource, target)
+        once = self.group_of(target).gid
+
+        with self.captureOnCommitCallbacks(execute=True):
+            domain_events.publish(
+                resource_events.ResourceMoved(
+                    resource=resource, old_project=old_project
+                )
+            )
+
+        self.assertEqual(self.group_of(target).gid, once)
+        self.assertEqual(
+            models.ServiceProviderProjectGroup.objects.filter(project=target).count(),
+            1,
+        )
+
+    def test_a_second_delivery_of_the_offering_move_changes_nothing(self):
+        self.make_resource()
+        old_customer = self.offering.customer
+        target = factories.ServiceProviderFactory(
+            account_options={"project_groups_enabled": True}
+        )
+        factories.PosixIdPoolFactory(
+            service_provider=target,
+            min_group_gid=50001,
+            max_group_gid=50100,
+            next_group_gid=50001,
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            offering = catalog_services.move_offering(
+                offering=self.offering, customer=target.customer
+            )
+        groups = models.ServiceProviderProjectGroup.objects.filter(
+            service_provider=target
+        )
+        once = list(groups.values_list("project_id", "gid"))
+
+        with self.captureOnCommitCallbacks(execute=True):
+            domain_events.publish(
+                catalog_events.OfferingMoved(
+                    offering=offering, old_customer=old_customer
+                )
+            )
+
+        self.assertEqual(once, [(self.project.pk, 50001)])
+        self.assertEqual(list(groups.values_list("project_id", "gid")), once)
+
     def test_move_offering_to_another_provider(self):
         self.make_resource()
         target = factories.ServiceProviderFactory(
@@ -591,7 +647,9 @@ class MovesTest(ScenarioTestCase):
             next_group_gid=50001,
         )
         with self.captureOnCommitCallbacks(execute=True):
-            catalog_utils.move_offering(self.offering, target.customer)
+            catalog_services.move_offering(
+                offering=self.offering, customer=target.customer
+            )
         moved = models.ServiceProviderProjectGroup.objects.get(
             service_provider=target, project=self.project
         )
@@ -763,9 +821,17 @@ class RangeChangesTest(ScenarioTestCase):
 
 class NamesTest(ScenarioTestCase):
     def test_non_ascii_project_name(self):
+        # Such a name slugifies to nothing, so the slug is the model name.
+        project = structure_factories.ProjectFactory(name="Проект", slug="")
+        self.assertTrue(project.slug.startswith("project"))
+        self.make_resource(project=project)
+        self.assertEqual(self.group_of(project).name, project.slug)
+
+    def test_empty_slug(self):
+        # Projects created before empty slugs fell back to the model name.
         project = structure_factories.ProjectFactory(name="Проект")
-        project.slug = ""
-        project.save()
+        structure_models.Project.objects.filter(pk=project.pk).update(slug="")
+        project.refresh_from_db()
         self.make_resource(project=project)
         self.assertEqual(self.group_of(project).name, f"p{project.uuid.hex[:8]}")
 
@@ -916,8 +982,8 @@ class UnrelatedOfferingTest(ScenarioTestCase):
             resource = models.Resource.objects.get(offering=offering)
             with self.captureOnCommitCallbacks(execute=True):
                 resources_utils.move_resource(resource, target)
-                catalog_utils.move_offering(
-                    offering, structure_factories.CustomerFactory()
+                catalog_services.move_offering(
+                    offering=offering, customer=structure_factories.CustomerFactory()
                 )
         provider_pool.assert_not_called()
         self.assertFalse(models.ServiceProviderProjectGroup.objects.exists())

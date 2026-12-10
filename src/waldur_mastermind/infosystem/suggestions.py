@@ -306,7 +306,7 @@ class _Context:
         self.environment = environment
         self.month = month
         self.projects = projects
-        live = models.Binding.objects.filter(unbound_at__isnull=True).select_related(
+        live = models.Binding.objects.filter(models.live_bindings()).select_related(
             *sites.related("resource__offering"),
             "resource__plan",
             "resource__project",

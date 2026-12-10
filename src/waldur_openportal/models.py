@@ -434,6 +434,10 @@ class RemoteAllocation(
                 allocation = max_allocation
 
         if resource is not None:
+            from waldur_mastermind.marketplace.resources import (
+                services as resources_services,
+            )
+
             options = resource.options or {}
 
             if "allocation" in options:
@@ -444,8 +448,10 @@ class RemoteAllocation(
                         logger.debug(
                             f"Updating allocation for resource {resource} to {allocation} {allocation_unit}"
                         )
-                        resource.options["allocation"] = allocation
-                        resource.save(update_fields=["options"])
+                        resources_services.sync_resource_from_backend(
+                            resource=resource,
+                            merge={"options": {"allocation": allocation}},
+                        )
                 except Exception as e:
                     logger.warning(f"Failed to set allocation: {e}")
             else:
@@ -453,9 +459,10 @@ class RemoteAllocation(
                     logger.debug(
                         f"Recording default allocation {allocation} for resource {resource}"
                     )
-                    options["allocation"] = allocation
-                    resource.options = options
-                    resource.save(update_fields=["options"])
+                    resources_services.sync_resource_from_backend(
+                        resource=resource,
+                        merge={"options": {"allocation": allocation}},
+                    )
                 except Exception as e:
                     logger.warning(f"Failed to set allocation: {e}")
 

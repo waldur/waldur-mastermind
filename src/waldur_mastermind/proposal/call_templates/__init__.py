@@ -370,7 +370,8 @@ def dry_run(document, user) -> list[str]:
     ValidationError. Nothing the import creates survives: it runs in a
     savepoint that is always rolled back. The organisation owns no forms, so
     the warnings are those of an organisation using the portal's shared forms
-    only.
+    only. Warnings about the portal rather than the document, such as missing
+    science domains, are left to the calls created from the template.
 
     The organisation and the import are scaffolding: no handler announces
     them, and any side effect they reach fails the check rather than
@@ -383,7 +384,11 @@ def dry_run(document, user) -> list[str]:
             )
             manager = models.CallManagingOrganisation.objects.create(customer=customer)
             _, _, warnings = call_transfer.import_call(
-                document, manager, user, sections=EXCLUDED_SECTIONS
+                document,
+                manager,
+                user,
+                sections=EXCLUDED_SECTIONS,
+                check_portal=False,
             )
             raise _DryRunDone(warnings)
     except _DryRunDone as done:

@@ -5,6 +5,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status, test
 
+from waldur_core.core import events as domain_events
 from waldur_core.core.middleware import skip_side_effects
 from waldur_core.core.models import Feature
 from waldur_core.permissions.enums import PermissionEnum
@@ -12,8 +13,17 @@ from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_core.structure.utils import move_project
-from waldur_mastermind.infosystem import analysis, bindings, enums, models, tasks
+from waldur_mastermind.infosystem import (
+    analysis,
+    bindings,
+    enums,
+    handlers,
+    models,
+    tasks,
+)
 from waldur_mastermind.marketplace.enums import ResourceStates
+from waldur_mastermind.marketplace.resources import events as resource_events
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
 from . import factories
@@ -102,10 +112,41 @@ class SelectorTest(BindingTestBase):
         self.environment.save()
         vm = self.vm("kp-web-1")
         other = structure_factories.ProjectFactory(customer=self.customer)
-        self.save(vm, project=other)
+        with self.captureOnCommitCallbacks(execute=True):
+            resources_utils.move_resource(vm, other)
         self.assertEqual(
             self.web.bindings.get().unbind_reason, bindings.LEFT_INFOSYSTEM
         )
+
+    def test_a_plan_change_out_of_the_selector_ends_the_binding(self):
+        self.web.selector = {"type": "resource", "plan_uuid": self.plan.uuid.hex}
+        self.web.save()
+        vm = self.vm("kp-web-1")
+        other_plan = marketplace_factories.PlanFactory(offering=self.offering)
+        self.save(vm, plan=other_plan)
+        self.assertEqual(
+            self.web.bindings.get().unbind_reason, bindings.NO_LONGER_MATCHES
+        )
+
+    def test_resource_changes_reach_the_bindings_through_resource_events(self):
+        # Nothing at startup notices a missing subscription; one in the
+        # transaction would bind from a change that may still roll back.
+        for event_type in (
+            resource_events.ResourceActivated,
+            resource_events.ResourceTerminated,
+            resource_events.ResourcePlanChanged,
+            resource_events.ResourceMoved,
+            resource_events.ResourceRenamed,
+        ):
+            with self.subTest(event_type.__name__):
+                self.assertTrue(
+                    any(
+                        s.handler is handlers.update_bindings_on_resource_change
+                        and s.tier is domain_events.Tier.ON_COMMIT
+                        and issubclass(event_type, s.event_type)
+                        for s in domain_events.subscriptions()
+                    )
+                )
 
     def test_resources_of_other_organisations_are_not_bound(self):
         foreign = structure_factories.ProjectFactory()

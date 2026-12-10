@@ -12,8 +12,8 @@
     <ul>
         <li><strong>Total proposals submitted:</strong> {{ total_proposals }}</li>
         <li><strong>Reviews on record:</strong> {{ total_reviews }}</li>
-        <li><strong>Start date:</strong> {{ start_date }}</li>
-        <li><strong>Closed date:</strong> {{ close_date }}</li>
+        <li><strong>Start date:</strong> {{ start_date|datetime_tz }}</li>
+        <li><strong>Closed date:</strong> {{ close_date|datetime_tz }}</li>
     </ul>
 
     <p>No further proposals can be submitted to this round. Proposals that had not been accepted or rejected by the cutoff are cancelled automatically, drafts included, so only proposals with a final decision remain.</p>

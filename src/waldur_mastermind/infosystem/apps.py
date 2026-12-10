@@ -7,6 +7,7 @@ class InfosystemConfig(AppConfig):
     verbose_name = "Infosystems"
 
     def ready(self):
+        from waldur_core.core import events as domain_events
         from waldur_core.logging import utils as logging_utils
         from waldur_core.permissions.utils import (
             register_role_change_guard,
@@ -15,7 +16,6 @@ class InfosystemConfig(AppConfig):
         from waldur_core.structure import models as structure_models
         from waldur_core.structure import signals as structure_signals
         from waldur_mastermind.marketplace import dependents as marketplace_dependents
-        from waldur_mastermind.marketplace.resources import models as resources_models
 
         from . import dependents, filters, handlers, models, pat_templates
 
@@ -38,15 +38,12 @@ class InfosystemConfig(AppConfig):
             dispatch_uid="waldur_mastermind.infosystem.revoke_roles_on_infosystem_deletion",
         )
 
-        signals.post_save.connect(
-            handlers.update_bindings_on_resource_save,
-            sender=resources_models.Resource,
-            dispatch_uid="waldur_mastermind.infosystem.update_bindings_on_resource_save",
-        )
-        signals.pre_delete.connect(
-            handlers.end_bindings_on_resource_delete,
-            sender=resources_models.Resource,
-            dispatch_uid="waldur_mastermind.infosystem.end_bindings_on_resource_delete",
+        # A deleted resource leaves its live bindings to the periodic
+        # re-evaluation, which ends them; until then nothing counts them.
+        domain_events.subscribe_on_commit(
+            handlers.BINDING_EVENTS,
+            handlers.update_bindings_on_resource_change,
+            dispatch_uid="waldur_mastermind.infosystem.update_bindings_on_resource_change",
         )
         structure_signals.project_moved.connect(
             handlers.retire_environments_of_moved_project,

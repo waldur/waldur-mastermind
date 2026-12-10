@@ -9,6 +9,7 @@ from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices import simulation as billing_simulation
 from waldur_mastermind.invoices.models import CustomerCredit, ProjectCredit
 from waldur_mastermind.marketplace.exceptions import PolicyException
+from waldur_mastermind.marketplace.orders import events as orders_events
 
 from . import models, tasks, utils
 from .models import ProjectEstimatedCostPolicy
@@ -324,20 +325,19 @@ def schedule_slurm_policy_evaluation(offering_id: int, resource_uuid: str) -> No
         tasks.evaluate_resource_against_policy.delay(resource_uuid, str(policy.uuid))
 
 
-def reevaluate_slurm_policies_when_limits_updated(sender, resource, **kwargs):
-    """Listens to ``marketplace.signals.resource_limits_updated``.
+def reevaluate_slurm_policies_when_limits_updated(
+    event: orders_events.ResourceLimitsApplied,
+):
+    """Subscribed on commit to ``marketplace.orders.events.ResourceLimitsApplied``.
 
     New limits on a downscaled or paused resource may lift its QoS
-    restriction, so its SLURM periodic policies are evaluated again once the
-    change commits instead of at the next periodic run.
+    restriction, so its SLURM periodic policies are evaluated again instead of
+    at the next periodic run. Evaluating twice changes nothing more.
     """
+    resource = event.resource
     if not (resource.downscaled or resource.paused):
         return
-    resource_uuid = str(resource.uuid)
-    offering_id = resource.offering_id
-    transaction.on_commit(
-        lambda: schedule_slurm_policy_evaluation(offering_id, resource_uuid)
-    )
+    schedule_slurm_policy_evaluation(resource.offering_id, str(resource.uuid))
 
 
 # Saves touching only these fields are sync bookkeeping (e.g. the site agent's

@@ -13,8 +13,10 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
 from rest_framework import serializers, status
+from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 
+from waldur_core.core import events as domain_events
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.middleware import get_skip_side_effects
@@ -34,9 +36,8 @@ from waldur_core.structure.managers import (
     get_connected_projects,
 )
 from waldur_mastermind.common import mixins as common_mixins
-from waldur_mastermind.common.utils import create_request
+from waldur_mastermind.common.utils import acting_as
 from waldur_mastermind.marketplace import hooks, managers
-from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.limits import (
     add_limit_values,
@@ -60,6 +61,8 @@ from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
 )
+from waldur_mastermind.marketplace.resources import events as resource_events
+from waldur_mastermind.marketplace.resources import filters as resources_filters
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources.limits import validate_limits
 from waldur_mastermind.marketplace.utils import parse_date
@@ -171,6 +174,33 @@ def lock_and_validate_unique_options_of_resource(resource):
         resource.options or {},
         "options",
         exclude_resource=resource,
+    )
+
+
+def validate_unique_option_changes(resource, values):
+    """Refuse ``values`` among the resource's options that another resource
+    of the offering already holds.
+
+    Only values that change are checked, as at provider approval: a client may
+    send the whole option set, and a value the resource already holds, even
+    one it shares with another resource from before the option was made
+    unique, must not block the change.
+    """
+    current = resource.options or {}
+    orders_unique_options.validate_unique_options(
+        resource.offering,
+        (resource.offering.resource_options or {}).get("options"),
+        {key: value for key, value in values.items() if current.get(key) != value},
+        "options",
+        exclude_resource=resource,
+    )
+
+
+def lock_offering_for_option_changes(offering):
+    """Take the offering's unique-options lock for a change of resource
+    options. Must run inside the transaction that writes them."""
+    orders_unique_options.lock_offering_for_unique_options(
+        offering, (offering.resource_options or {}).get("options")
     )
 
 
@@ -342,11 +372,11 @@ def move_resource(resource: resources_models.Resource, project):
         order.project = project
         order.save(update_fields=["project"])
 
-    marketplace_signals.resource_moved.send(
-        sender=resources_models.Resource, resource=resource, old_project=old_project
-    )
-
     hooks.move_resource_invoice_items(resource, old_project, project)
+
+    domain_events.publish(
+        resource_events.ResourceMoved(resource=resource, old_project=old_project)
+    )
 
 
 def _force_approve_pending_terminate_order(pending_order):
@@ -367,24 +397,42 @@ def _force_approve_pending_terminate_order(pending_order):
 TERMINATE_RESOURCE_SOURCES = ["project", "project.customer", "offering.customer"]
 
 
+class TerminationRefused(Exception):
+    """``terminate_resource`` could not order the termination: why, as the
+    terminate endpoint would have answered, with its HTTP status.
+
+    ``rendered`` is the body the endpoint would have sent, as JSON; it is also
+    the exception's message.
+    """
+
+    def __init__(self, detail, status_code: int):
+        self.detail = detail
+        self.status_code = status_code
+        self.rendered = JSONRenderer().render(detail).decode()
+        super().__init__(self.rendered)
+
+
 def terminate_resource(
     resource, user, termination_comment=None, scheduled=False, order_author=None
 ):
-    """Place a termination order for the resource, as `user`.
+    """Place a termination order for the resource, as `user`; the order, or
+    None when there is nothing to do.
 
-    `order_author` names somebody else as the person the order is for, leaving
-    `user` as the identity the work is carried out under; see
-    `ConsumerResourceViewSet.create_resource_order`.
+    Ordered as the terminate endpoint orders it, with every check the endpoint
+    runs for `user`: who may terminate the resource, its state, and the
+    order's own checks, which see a request authenticated as `user`. A refusal
+    raises `TerminationRefused`. `order_author` names somebody else as the
+    person the order is for, leaving `user` as the identity the work is carried
+    out under; see `resources.services.place_resource_order`.
     """
-    from waldur_mastermind.marketplace.resources import views as resources_views
+    # Imported here: resources.services imports this module.
+    from waldur_mastermind.marketplace.resources import services as resources_services
 
     if scheduled:
         pending_order = orders_utils.get_pending_consumer_terminate_order(resource)
         if pending_order:
             _force_approve_pending_terminate_order(pending_order)
             return
-
-    view = resources_views.ConsumerResourceViewSet.as_view({"post": "terminate"})
 
     # Terminate pending orders if they exist
     for order in orders_models.Order.objects.filter(
@@ -427,22 +475,46 @@ def terminate_resource(
         )
         return
 
-    response = create_request(
-        view, user, {}, uuid=resource.uuid.hex, order_author=order_author
-    )
+    try:
+        # Refused as the endpoint's token authentication refuses them.
+        if not user.is_active:
+            raise rf_exceptions.AuthenticationFailed(_("User inactive or deleted."))
+        with acting_as(user) as request:
+            # The terminate endpoint looks the resource up among those its
+            # consumer resource list shows `user`; one it does not show them
+            # is not found, so their termination is refused.
+            if not resources_filters.filter_resources_for_consumer(
+                resources_models.Resource.objects.filter(pk=resource.pk), request
+            ).exists():
+                raise rf_exceptions.NotFound(_("No Resource matches the given query."))
+            # The terminate endpoint's own permission check.
+            if not permission_utils.has_permission_on_any_source(
+                request,
+                PermissionEnum.TERMINATE_RESOURCE,
+                resource,
+                TERMINATE_RESOURCE_SOURCES,
+            ):
+                raise rf_exceptions.PermissionDenied()
+            order = resources_services.request_termination(
+                resource=resource,
+                actor=orders_services.OrderActor.from_request(request),
+                order_author=order_author,
+            )
+    except rf_exceptions.APIException as exc:
+        raise TerminationRefused(exc.detail, exc.status_code) from exc
 
-    if scheduled and response and response.status_code == status.HTTP_200_OK:
+    if scheduled:
         # The freshly created order may still be PENDING_CONSUMER if `user`
         # couldn't get it approved themselves (e.g. no APPROVE_ORDER). Force
         # it through now rather than waiting for tomorrow's sweep to catch it
         # via the pending_order branch above.
         new_pending_order = orders_models.Order.objects.filter(
-            uuid=response.data.get("order_uuid"), state=OrderStates.PENDING_CONSUMER
+            pk=order.pk, state=OrderStates.PENDING_CONSUMER
         ).first()
         if new_pending_order:
             _force_approve_pending_terminate_order(new_pending_order)
 
-    return response
+    return order
 
 
 def get_creation_order_author(resource):
@@ -487,12 +559,11 @@ def schedule_resources_termination(resources, termination_comment=None, user=Non
         # `user` would short-circuit the fallback chain on the next iteration
         # and attribute every later resource to the first resource's actor.
         #
-        # The actor authenticates the internal termination request, so a
-        # candidate the terminate endpoint would refuse is skipped: an inactive
-        # user gets HTTP 401 "User inactive or deleted.", and one who can no
-        # longer terminate the resource -- removed from the project after
-        # requesting its end date, say -- gets HTTP 403. Either way the
-        # resource would never be terminated.
+        # The termination is ordered as the actor, with the terminate
+        # endpoint's checks, so a candidate it would refuse is skipped: an
+        # inactive user, or one who can no longer terminate the resource --
+        # removed from the project after requesting its end date, say. Either
+        # way the resource would never be terminated.
         actor = next(
             (
                 candidate
@@ -519,9 +590,7 @@ def schedule_resources_termination(resources, termination_comment=None, user=Non
             # being announced to the offering's notification recipients. One
             # who cannot approve it themselves is still force-approved below.
             author = actor
-            response = terminate_resource(
-                resource, actor, termination_comment, scheduled=True
-            )
+            requester, order_author = actor, None
         else:
             # Nobody asked. A creation order placed on somebody's behalf
             # carries the name its orders are for -- for a granted resource,
@@ -536,20 +605,21 @@ def schedule_resources_termination(resources, termination_comment=None, user=Non
             author = get_creation_order_author(resource)
             if author is None or not author.is_active:
                 author = system_robot
-            response = terminate_resource(
+            requester = system_robot
+            order_author = None if author == system_robot else author
+
+        try:
+            terminate_resource(
                 resource,
-                system_robot,
+                requester,
                 termination_comment,
                 scheduled=True,
-                order_author=None if author == system_robot else author,
+                order_author=order_author,
             )
-
-        if response and response.status_code != status.HTTP_200_OK:
+        except TerminationRefused as exc:
             # Include the HTTP status and resource state so a repeating failure
-            # is diagnosable from the log alone. A 404 here means the terminate
-            # view could not resolve the resource by uuid (e.g. it is already
-            # gone on the backend) — retrying the daily sweep will keep failing
-            # identically until the resource row is reconciled.
+            # is diagnosable from the log alone: retrying the daily sweep will
+            # keep failing identically until whatever refused it changes.
             logger.error(
                 "Terminating resource %s (state=%s, offering=%s, project=%s, "
                 "author=%s) has failed with HTTP %s. %s",
@@ -558,8 +628,8 @@ def schedule_resources_termination(resources, termination_comment=None, user=Non
                 resource.offering,
                 resource.project,
                 author,
-                response.status_code,
-                response.rendered_content,
+                exc.status_code,
+                exc.rendered,
             )
 
 
@@ -959,8 +1029,10 @@ def _emit_grace_signal(resource, event_type) -> None:
         event_context={"resource": resource},
         scopes=_grace_signal_scopes(resource),
     )
-    marketplace_signals.resource_grace_period_changed.send(
-        sender=resources_models.Resource, resource=resource, event_type=event_type
+    domain_events.publish(
+        resource_events.ResourceGracePeriodChanged(
+            resource=resource, event_type=event_type
+        )
     )
 
 
@@ -973,8 +1045,8 @@ def sync_grace_period_signal(resource, today=None) -> bool:
     effective end date has passed, and cancelled when an end date was moved
     past today or cleared. A repeated daily run does not emit again.
 
-    Each emit sends ``resource_grace_period_changed``, which pushes the
-    resource to the offering's site agent.
+    Each emit publishes ``ResourceGracePeriodChanged``, on which the site
+    agent module pushes the resource to the offering's agent.
     """
     if get_skip_side_effects() or resource.pk is None:
         return False

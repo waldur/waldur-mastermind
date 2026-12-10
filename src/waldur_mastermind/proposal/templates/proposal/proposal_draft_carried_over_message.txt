@@ -4,8 +4,8 @@ Your draft proposal "{{ proposal_name }}" in call "{{ call_name }}" was not subm
 
 It has not been cancelled. It has moved on to the call's next round, with its content, team, documents and requested resources unchanged:
 - Round: {{ round_name }}
-- Opens for submissions: {{ round_start_date }}
-- Submission deadline: {{ deadline_date }}
+- Opens for submissions: {{ round_start_date|datetime_tz }}
+- Submission deadline: {{ deadline_date|datetime_tz }}
 
 Your proposal is still in DRAFT state. Submit it before the new deadline to have it considered: {{ proposal_url }}
 

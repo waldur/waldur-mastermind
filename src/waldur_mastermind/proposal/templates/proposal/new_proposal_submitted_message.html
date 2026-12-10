@@ -11,7 +11,7 @@
         <strong>Proposal details:</strong><br>
         - Name: {{ proposal_name }}<br>
         - Submitted by: {{ proposal_creator_name }}<br>
-        - Submission date: {{ submission_date }}<br>
+        - Submission date: {{ submission_date|datetime_tz }}<br>
         - Round: {{ round_name }}
     </p>
 
