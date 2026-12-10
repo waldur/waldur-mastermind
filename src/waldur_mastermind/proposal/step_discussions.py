@@ -34,13 +34,14 @@ from waldur_core.core.models import User
 from waldur_core.permissions import models as permissions_models
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.pat_filtering import PATScopeListFilter
-from waldur_core.permissions.utils import check_pat_support_scope, get_users
+from waldur_core.permissions.utils import check_pat_support_scope
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.matrix_chat import matrix_client, room_provisioning
 from waldur_mastermind.matrix_chat import models as matrix_models
 from waldur_mastermind.matrix_chat import tasks as matrix_tasks
 from waldur_mastermind.proposal import (
     archive,
+    call_team,
     contributions,
     dry_run_context,
     models,
@@ -236,14 +237,16 @@ def _call_manager_ids(call, cache=None) -> set[int]:
     )
 
 
-def _panel_people(call, cache=None):
-    """``(the call's panel members, {panel id: its members})``: those holding
-    the call's panel member role now, the only people a panel counts
+def _panel_people(call, round, cache=None):
+    """``(the panel members, {panel id: its members})``: those holding the
+    panel member role for ``round`` now, the only people a panel counts
     (panels.members_of), and whom each panel names, in two queries for all
     of the call's panels."""
 
     def compute():
-        role_ids = set(panels.call_panel_members(call).values_list("id", flat=True))
+        role_ids = set(
+            panels.call_panel_members(call, round).values_list("id", flat=True)
+        )
         members: dict[int, set[int]] = {}
         for panel_id, user_id in models.CallPanel.members.through.objects.filter(
             callpanel__call=call
@@ -251,40 +254,46 @@ def _panel_people(call, cache=None):
             members.setdefault(panel_id, set()).add(user_id)
         return role_ids, members
 
-    return _memo(cache, ("panel_people", call.pk), compute)
+    return _memo(cache, ("panel_people", call.pk, round.pk), compute)
 
 
-def _panel_chair_id(call, panel, cache=None):
-    """The chair of ``panel`` while they hold the call's panel member role
-    (panels.chair_of_panel), or None."""
-    role_ids, _ = _panel_people(call, cache)
+def _panel_chair_id(call, round, panel, cache=None):
+    """The chair of ``panel`` while they hold the panel member role for
+    ``round`` (panels.chair_of_panel), or None."""
+    role_ids, _ = _panel_people(call, round, cache)
     return panel.chair_id if panel.chair_id in role_ids else None
 
 
-def _panel_member_ids(call, panel, cache=None) -> set[int]:
-    """The members of ``panel``, its chair included; without a panel, the
-    call's panel members when the call has no panels, else nobody."""
+def _panel_member_ids(call, round, panel, cache=None) -> set[int]:
+    """The members of ``panel`` for ``round``, its chair included; without
+    a panel, the round's panel members when the call has no panels, else
+    nobody."""
     if panel is None and _has_panels(call, cache):
         return set()
-    role_ids, members = _panel_people(call, cache)
+    role_ids, members = _panel_people(call, round, cache)
     if panel is None:
         return set(role_ids)
     ids = members.get(panel.pk, set()) & role_ids
-    if (chair_id := _panel_chair_id(call, panel, cache)) is not None:
+    if (chair_id := _panel_chair_id(call, round, panel, cache)) is not None:
         ids.add(chair_id)
     return ids
 
 
-def _chair_ids(call, panel, proposal=None, cache=None) -> set[int]:
-    """The chair of ``panel``; without one, the call's panel chair and
-    vice-chair."""
+def _chair_ids(call, round, panel, proposal=None, cache=None) -> set[int]:
+    """The chair of ``panel``; without one, the panel chair and vice-chair
+    for ``round``."""
     if panel is not None:
-        chair_id = _panel_chair_id(call, panel, cache)
+        chair_id = _panel_chair_id(call, round, panel, cache)
         return {chair_id} if chair_id is not None else set()
     return _memo(
         cache,
-        ("call_chairs", call.pk, proposal.pk if proposal is not None else None),
-        lambda: proposal_permissions.panel_chair_ids(call, proposal),
+        (
+            "call_chairs",
+            call.pk,
+            round.pk,
+            proposal.pk if proposal is not None else None,
+        ),
+        lambda: proposal_permissions.panel_chair_ids(call, proposal, round=round),
     )
 
 
@@ -298,7 +307,7 @@ def _proposal_step_people(instance, cache=None):
     if call_step.discussion_call_managers:
         ids |= _call_manager_ids(call, cache)
     if call_step.discussion_panel_members:
-        ids |= _panel_member_ids(call, panel, cache)
+        ids |= _panel_member_ids(call, proposal.round, panel, cache)
     # A conflict of interest with the proposal, or a place on its team or
     # its authorship -- conflicts of their own -- keeps anyone out, whatever
     # brought them in: the round-reading rule (rankings).
@@ -309,7 +318,9 @@ def _proposal_step_people(instance, cache=None):
             models.Proposal.objects.filter(pk=proposal.pk)
         ),
     )
-    moderators = (completers | _chair_ids(call, panel, proposal, cache)) & ids
+    moderators = (
+        completers | _chair_ids(call, proposal.round, panel, proposal, cache)
+    ) & ids
     return ids, moderators
 
 
@@ -507,23 +518,28 @@ def _round_people(call_round, call_step, panel, discussion_id=None, cache=None):
     call = call_round.call
     instances = _round_instances(call_round.pk, call_step.pk, panel)
     covered = _round_covered(call_round, call_step, panel, cache)
-    completers = _round_completer_ids(call, call_step, instances, covered)
-    ids = _round_author_ids(call, call_step, instances, covered) | completers
+    completers = _round_completer_ids(call_round, call_step, instances, covered)
+    ids = _round_author_ids(call_round, call_step, instances, covered) | completers
     if call_step.discussion_call_managers:
         ids |= _call_manager_ids(call, cache)
     if call_step.discussion_panel_members:
-        ids |= _panel_member_ids(call, panel, cache)
+        ids |= _panel_member_ids(call, call_round, panel, cache)
     ids -= _round_conflicted_ids(call_round.pk, panel, discussion_id, cache)
-    moderators = (completers | _chair_ids(call, panel, cache=cache)) & ids
+    moderators = (completers | _chair_ids(call, call_round, panel, cache=cache)) & ids
     return ids, moderators
 
 
-def _call_role_holder_ids(call, role_name) -> set[int]:
-    return set(get_users(call, role_name=role_name).values_list("id", flat=True))
+def _call_role_holder_ids(call_round, role_name) -> set[int]:
+    return set(
+        call_team.role_holders(call_round.call, role_name, call_round).values_list(
+            "id", flat=True
+        )
+    )
 
 
-def _round_author_ids(call, call_step, instances, covered) -> set[int]:
+def _round_author_ids(call_round, call_step, instances, covered) -> set[int]:
     """``round_reports.report_authors`` of the covered proposals at once."""
+    call = call_round.call
     if not covered:
         return set()
     try:
@@ -540,7 +556,7 @@ def _round_author_ids(call, call_step, instances, covered) -> set[int]:
     if source != ContributorSources.CALL_ROLE:
         return set()
     if parameter == ResponsibleRoles.PANEL_CHAIR:
-        return proposal_permissions.panel_chair_ids(call)
+        return proposal_permissions.panel_chair_ids(call, round=call_round)
     role_name = proposal_permissions.RESPONSIBLE_ROLE_TO_CALL_ROLE.get(parameter or "")
     if role_name == RoleEnum.CALL_REVIEWER:
         return {
@@ -548,12 +564,13 @@ def _round_author_ids(call, call_step, instances, covered) -> set[int]:
             for instance in instances
             for user in round_reports.report_authors(instance)
         }
-    return _call_role_holder_ids(call, role_name) if role_name else set()
+    return _call_role_holder_ids(call_round, role_name) if role_name else set()
 
 
-def _round_completer_ids(call, call_step, instances, covered) -> set[int]:
+def _round_completer_ids(call_round, call_step, instances, covered) -> set[int]:
     """``notification_rules.step_completer_users`` of the covered proposals
     at once."""
+    call = call_round.call
     role = call_step.completer
     if not role or not covered:
         return set()
@@ -567,7 +584,7 @@ def _round_completer_ids(call, call_step, instances, covered) -> set[int]:
             lead_only=proposal_roles.completer_is_lead_only(call_step),
         )
     if role == ResponsibleRoles.PANEL_CHAIR:
-        return proposal_permissions.panel_chair_ids(call)
+        return proposal_permissions.panel_chair_ids(call, round=call_round)
     if role == ResponsibleRoles.OFFERING_MANAGER:
         offering_ids = models.RequestedResource.objects.filter(
             proposal_id__in=covered,
@@ -581,7 +598,7 @@ def _round_completer_ids(call, call_step, instances, covered) -> set[int]:
             for instance in instances
             for pk in _completer_ids(call_step, instance.proposal)
         }
-    return _call_role_holder_ids(call, role_name) if role_name else set()
+    return _call_role_holder_ids(call_round, role_name) if role_name else set()
 
 
 def people(discussion, cache=None):
@@ -633,14 +650,24 @@ def discussion_ids_for_user(user):
     """The open discussions ``user`` takes part in now, for matrix_chat to
     bring a reactivated user back into the rooms a sync left them out of
     while they were inactive. Only discussions they could take part in are
-    asked about: of calls they hold a role on, of proposals they hold an
-    evaluator role on or a contribution to, or requesting an offering whose
-    team they are on."""
-    call_ids = permissions_models.UserRole.objects.filter(
-        user=user,
-        is_active=True,
-        content_type=ContentType.objects.get_for_model(models.Call),
-    ).values("object_id")
+    asked about: of calls they hold a role on or on a round of, of proposals
+    they hold an evaluator role on or a contribution to, or requesting an
+    offering whose team they are on."""
+    grants = permissions_models.UserRole.objects.filter(user=user, is_active=True)
+    call_ids = models.Call.objects.filter(
+        Q(
+            pk__in=grants.filter(
+                content_type=ContentType.objects.get_for_model(models.Call)
+            ).values("object_id")
+        )
+        | Q(
+            pk__in=models.Round.objects.filter(
+                pk__in=grants.filter(
+                    content_type=ContentType.objects.get_for_model(models.Round)
+                ).values("object_id")
+            ).values("call_id")
+        )
+    ).values("pk")
     held = models.ProposalRoleAssignment.objects.filter(
         user=user, revoked_at__isnull=True
     ).values("proposal_id")
@@ -749,23 +776,26 @@ def member_roles(discussion) -> dict[int, str]:
     if discussion.proposal_step_id:
         instance = discussion.proposal_step
         proposal = instance.proposal
-        call = proposal.round.call
+        call_round = proposal.round
+        call = call_round.call
         panel = panels.panel_of(proposal)
         completers = _completer_ids(call_step, proposal)
         contributors = _contributor_ids(instance)
-        chairs = _chair_ids(call, panel, proposal)
+        chairs = _chair_ids(call, call_round, panel, proposal)
     else:
         call_round = discussion.round_step.round
         call = call_round.call
         panel = discussion.panel
         instances = _round_instances(call_round.pk, call_step.pk, panel)
         covered = _round_covered(call_round, call_step, panel)
-        completers = _round_completer_ids(call, call_step, instances, covered)
-        contributors = _round_author_ids(call, call_step, instances, covered)
-        chairs = _chair_ids(call, panel)
+        completers = _round_completer_ids(call_round, call_step, instances, covered)
+        contributors = _round_author_ids(call_round, call_step, instances, covered)
+        chairs = _chair_ids(call, call_round, panel)
     managers = _call_manager_ids(call) if call_step.discussion_call_managers else set()
     members = (
-        _panel_member_ids(call, panel) if call_step.discussion_panel_members else set()
+        _panel_member_ids(call, call_round, panel)
+        if call_step.discussion_panel_members
+        else set()
     )
     participants, _ = people(discussion)
     completer_label = _completer_label(call_step, call)

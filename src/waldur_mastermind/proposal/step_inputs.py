@@ -308,7 +308,9 @@ def can_read_released_reports(user, proposal) -> bool:
         return True
     if not (
         proposal_roles.is_on_applicant_team(user, proposal)
-        or proposal_permissions.holds_call_role(user, proposal.round.call)
+        or proposal_permissions.holds_call_role(
+            user, proposal.round.call, proposal.round
+        )
     ):
         return False
     return not proposal.decision_held

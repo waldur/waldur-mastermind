@@ -25,7 +25,7 @@ from waldur_mastermind.proposal.enums import (
     WorkflowStepInstanceStatuses,
 )
 
-from . import models, proposal_roles, serializers, step_discussions
+from . import call_team, models, proposal_roles, serializers, step_discussions
 from . import permissions as proposal_permissions
 from .managers import (
     assignment_batch_status_q,
@@ -591,12 +591,10 @@ class ProposalFilter(django_filters.FilterSet):
                 queryset.filter(
                     Q(round__call__panel_chair=user)
                     | Q(round__call__panel_vice_chair=user)
+                    | Q(round__panel_chair=user)
+                    | Q(round__panel_vice_chair=user)
                 )
-                .filter(
-                    round__call__in=get_connected_calls(
-                        user, RoleEnum.CALL_PANEL_MEMBER
-                    )
-                )
+                .filter(call_team.proposals_q(user, RoleEnum.CALL_PANEL_MEMBER))
                 .exclude(state=models.Proposal.States.DRAFT)
                 .exclude(id__in=team)
             )
@@ -616,7 +614,8 @@ class ProposalFilter(django_filters.FilterSet):
         # review, a sent assignment they have not declined, a contribution
         # that still counts -- as models.filter_proposals grants them. The
         # call's reviewer role is the pool and grants no proposal by itself.
-        # A panel member: the call's submitted proposals, as the committee.
+        # A panel member: the submitted proposals of the rounds they sit
+        # for, as the committee.
         if value == ResponsibleRoles.REVIEWER:
             by_role = (
                 Q(pk__in=get_reviewed_proposals(user))
@@ -624,7 +623,7 @@ class ProposalFilter(django_filters.FilterSet):
                 | Q(pk__in=get_contributed_proposals(user))
             )
         else:
-            by_role = Q(round__call__in=get_connected_calls(user, call_role)) & ~Q(
+            by_role = call_team.proposals_q(user, call_role) & ~Q(
                 state=models.Proposal.States.DRAFT
             )
         return queryset.filter(by_role).exclude(id__in=team)
@@ -1061,6 +1060,11 @@ class CallReviewerPoolFilter(django_filters.FilterSet):
     reviewer_uuid = core_filters.RelatedUUIDFilter(
         view_name="reviewer-profile-detail", field_name="reviewer__uuid"
     )
+    round_uuid = core_filters.RelatedUUIDFilter(
+        view_name="call-round-detail",
+        method="filter_round_uuid",
+        label="The pool of this round: its own entries and those of every round.",
+    )
     invitation_status = django_filters.MultipleChoiceFilter(
         choices=models.CallReviewerPool._meta.get_field("invitation_status").choices,
         method="filter_invitation_status",
@@ -1077,6 +1081,9 @@ class CallReviewerPoolFilter(django_filters.FilterSet):
             "created",
         )
     )
+
+    def filter_round_uuid(self, queryset, name, value):
+        return queryset.filter(Q(round__isnull=True) | Q(round__uuid=value))
 
     def filter_invitation_status(self, queryset, name, value):
         """Match the effective status: a pending invitation past its deadline is expired."""

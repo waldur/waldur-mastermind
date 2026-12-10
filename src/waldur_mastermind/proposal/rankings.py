@@ -37,6 +37,7 @@ from waldur_core.permissions.utils import get_scope_ids, has_permission_on_any_s
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_mastermind.proposal import (
     archive,
+    call_team,
     contributions,
     managers,
     models,
@@ -82,11 +83,6 @@ def _managed_call_ids(user):
     return models.Call.objects.filter(
         Q(id__in=on_call) | Q(manager_id__in=on_org)
     ).values("id")
-
-
-def _panel_call_ids(user):
-    call_ct = ContentType.objects.get_for_model(models.Call)
-    return get_scope_ids(user, call_ct, role=RoleEnum.CALL_PANEL_MEMBER)
 
 
 def _conflicted_proposals(user):
@@ -181,7 +177,7 @@ def readable_rounds(user):
     if not user.is_support:
         rounds = rounds.filter(
             Q(call_id__in=_managed_call_ids(user))
-            | Q(call_id__in=_panel_call_ids(user))
+            | Q(id__in=call_team.round_ids(user, RoleEnum.CALL_PANEL_MEMBER))
             # A results reader, once the round's results are out.
             | Q(
                 call_id__in=managers.get_results_readable_calls(user),
@@ -233,6 +229,7 @@ def readable_report_ids(user):
         .filter(
             Q(proposals__in=held)
             | Q(round__call_id__in=_call_role_call_ids(user))
+            | Q(round_id__in=_round_role_round_ids(user))
             | Q(
                 proposals__requestedresource__requested_offering__offering_id__in=(
                     contributions.offering_ids_managed_by(user)
@@ -253,6 +250,13 @@ def _call_role_call_ids(user):
     call_ct = ContentType.objects.get_for_model(models.Call)
     return permissions_models.UserRole.objects.filter(
         user=user, is_active=True, content_type=call_ct
+    ).values("object_id")
+
+
+def _round_role_round_ids(user):
+    round_ct = ContentType.objects.get_for_model(models.Round)
+    return permissions_models.UserRole.objects.filter(
+        user=user, is_active=True, content_type=round_ct
     ).values("object_id")
 
 
@@ -328,7 +332,7 @@ def can_write_ranking(user, call_round, meeting_note=None) -> bool:
     if can_write(user, call_round):
         return True
     return user.pk in proposal_permissions.panel_chair_ids(
-        call_round.call
+        call_round.call, round=call_round
     ) and can_read(user, call_round)
 
 

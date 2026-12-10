@@ -27,6 +27,7 @@ class ProposalConfig(AppConfig):
 
         from . import (
             activity,
+            call_team,
             event_publishing,
             handlers,
             managers,
@@ -132,6 +133,8 @@ class ProposalConfig(AppConfig):
 
         register_role_change_guard(handlers.guard_proposal_team_change)
         register_role_change_guard(handlers.guard_call_reviewer_grant)
+        # A call's panel members and reviewers are named where its team is.
+        register_role_change_guard(call_team.guard_team_scope)
         # A call manager reads the projects the call allocated, and in them
         # only the resources the allocation provisioned.
         register_read_only_project_provider(managers.get_call_managed_project_ids)

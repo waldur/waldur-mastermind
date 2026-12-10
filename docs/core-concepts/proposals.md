@@ -241,6 +241,66 @@ the round would delete them with it. `ProtectedRoundSerializer.has_proposals`
 tells clients whether deletion is possible; it counts every proposal, including
 those the viewer cannot see.
 
+### Call team: per call or per round
+
+A call names its panel members and reviewers in one of two places, set by the
+call's `team_scope`:
+
+- `call` (default): on the call, the same people for every round
+  (`CALL.PANEL_MEMBER`, `CALL.REVIEWER`).
+- `round`: on each round, its own (`ROUND.PANEL_MEMBER`, `ROUND.REVIEWER`),
+  granted at `/api/call-rounds/{uuid}/add_user/` and listed at
+  `/api/call-rounds/{uuid}/list_users/`. Each round also has its own panel
+  chair and vice-chair (`/api/call-rounds/{uuid}/set_panel_chairs/`) and its
+  own reviewer pool: an invitation names the round (`round`), and the pool is
+  listed per round with `round_uuid`. `/api/call-rounds/{uuid}/copy_team/`
+  copies another round's team.
+
+Call managers are named on the call in both cases and run every round. Who
+may change a round's team is whoever may change the call's: the call's
+`CALL.CREATE_PERMISSION` and friends, held on the call, its managing
+organisation or the organisation.
+
+Access does not depend on the setting. What a panel member or a reviewer is
+for is a permission their role carries -- `PROPOSAL.EVALUATE` for the panel,
+`PROPOSAL.REVIEW` for the reviewer pool -- checked on the proposal's round and
+on its call, as an organisation owner's and a project admin's permissions are
+checked on a project and its organisation. A panel member granted on one round
+reads that round's submitted proposals and no others; one granted on the call
+reads every round's. A custom call role carrying one of these permissions
+counts the same way. A site-wide grant puts nobody on a call's team.
+
+The setting decides only where the roles may be granted: a panel member's or a
+reviewer's role on the call is refused while the team is per round, and one on
+a round while it is the call's. `team_scope` can be changed only before any
+round of the call has begun evaluation (past its cut-off, or with a proposal
+whose workflow has started), and set to per round only once the call has a
+round to take its team. Changing it moves the team: to per round, only the
+rounds named in `team_rounds` get the call's panel members, reviewers, panel
+chair seats and accepted reviewer pool, and no round does when none is named.
+Being on a call's team is not a reason to read a round's proposals: a round's
+team is given round by round, once its members may read them (on EuroHPC
+calls, once their contract for that cut-off is signed). Back to the call, the
+call gets everyone any round had, and the seats of the first round that named
+them. A moved role keeps its expiry: the
+latest of the person's grants, none if any of them was permanent. A change
+that would give someone a role they could not be given directly -- a
+suspended reviewer, a deactivated user, someone the round's restrictions turn
+away -- is refused with who and why, and nothing moves: fix those first, or
+switch to per round naming no round, which grants nothing, and give each
+round its team as it is ready. Unanswered
+pool invitations at the level left behind expire, to be sent again where the
+team now is. Moving the team to the rounds also cancels the call's open
+invitations to a panel member's or a reviewer's role: accepting one would be
+refused.
+
+A call's panels stay defined on the call. On a call whose team is per round,
+a panel's members for a proposal are those who also sit on the panel of the
+proposal's round. Its rosters are kept when someone's round role ends: they
+sit on their panel again once given the next round, and count for no round
+they were not given. On a call whose team is named on the call, revoking the
+panel member role still takes its holder off the call's panels.
+
 ### Panels
 
 A call may route its proposals to panels (`CallPanel`: `key`, `name`,

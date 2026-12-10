@@ -33,6 +33,7 @@ from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.models import UserRole
 from waldur_core.permissions.utils import get_users, has_user
 from waldur_mastermind.proposal import (
+    call_team,
     coi_declarations,
     models,
     panels,
@@ -325,17 +326,20 @@ def eligible_users(role, proposal=None):
     """Users who may hold ``role`` by its ``eligible_from``, on ``proposal``
     when given.
 
-    The reviewers of a proposal are the call's reviewers who submitted a
-    review of it; without a proposal, the call's reviewers. A role held
-    through the proposal's panel is for its chair or its members; without a
-    proposal, or for one with no panel, for nobody.
+    The reviewers of a proposal are the reviewers of its round who
+    submitted a review of it; without a proposal, the call's reviewers. A
+    call role is held for the proposal's round (``call_team``); without a
+    proposal, on the call or any of its rounds. A role held through the
+    proposal's panel is for its chair or its members; without a proposal, or
+    for one with no panel, for nobody.
     """
     if panels.is_panel_based(role):
         return panels.eligible_users(role, proposal)
+    call_round = proposal.round if proposal is not None else None
     if role.eligible_from == ProposalRoleEligibility.PROPOSAL_REVIEWERS:
-        users = get_users(role.call, role_name=RoleEnum.CALL_REVIEWER).filter(
-            is_active=True
-        )
+        users = call_team.role_holders(
+            role.call, RoleEnum.CALL_REVIEWER, call_round
+        ).filter(is_active=True)
         if proposal is None:
             return users
         return users.filter(
@@ -345,7 +349,9 @@ def eligible_users(role, proposal=None):
         )
     call_role = ELIGIBILITY_TO_CALL_ROLE.get(role.eligible_from)
     if call_role is not None:
-        return get_users(role.call, role_name=call_role).filter(is_active=True)
+        return call_team.role_holders(role.call, call_role, call_round).filter(
+            is_active=True
+        )
     if role.eligible_from == ProposalRoleEligibility.ANY_USER:
         return User.objects.filter(is_active=True)
     return User.objects.none()
@@ -965,6 +971,9 @@ def eligible_count(role):
         depends_on_proposal(role)
     ):
         return None
+    call_role = ELIGIBILITY_TO_CALL_ROLE.get(role.eligible_from)
+    if call_role is not None:
+        return call_team.fewest_holders(role.call, call_role)[1]
     return eligible_users(role).count()
 
 
@@ -990,7 +999,7 @@ def holders_shortfall(role, needed=None):
     if call_role is None or not needed:
         return None
     return _call_role_shortfall(
-        eligible_users(role).count(),
+        call_team.fewest_holders(role.call, call_role)[1],
         needed,
         call_role,
         f"each proposal needs {needed} "
@@ -1046,7 +1055,7 @@ def contributors_shortfall(call_step):
         and parameter == ResponsibleRoles.PANEL_CHAIR
     ):
         call = call_step.call
-        seated = len({call.panel_chair_id, call.panel_vice_chair_id} - {None})
+        seated = call_team.fewest_chairs(call)[1]
         if seated >= needed:
             return None
         have = (
@@ -1062,19 +1071,16 @@ def contributors_shortfall(call_step):
     if source == ContributorSources.CALL_ROLE and needed:
         role_name = CONTRIBUTOR_CALL_ROLES[parameter]
         return _call_role_shortfall(
-            get_users(call_step.call, role_name=role_name).count(),
+            call_team.fewest_holders(call_step.call, role_name)[1],
             needed,
             role_name,
             f"the step needs {needed} "
             f"{'contribution' if needed == 1 else 'contributions'}",
         )
     if source == ContributorSources.ASSIGNED_REVIEWERS and needed:
-        # Only reviewers who may still be given reviews count.
-        accepted = (
-            models.CallReviewerPool.objects.eligible()
-            .filter(call=call_step.call)
-            .count()
-        )
+        # Only reviewers who may still be given reviews count, in the pool
+        # of the round with the fewest on a call whose team is per round.
+        accepted = call_team.fewest_in_pool(call_step.call)
         if accepted < needed:
             have = "no reviewer" if accepted == 0 else f"only {accepted}"
             return (

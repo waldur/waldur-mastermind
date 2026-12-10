@@ -21,6 +21,7 @@ from waldur_core.checklist.models import (
 from waldur_core.core.models import User
 from waldur_core.logging.enums import EVENT_GROUP_MAPPING, EventGroup, EventType
 from waldur_core.logging.models import Event, Feed
+from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.models import Role, RolePermission, UserRole
 from waldur_core.structure.models import (
     Customer,
@@ -93,7 +94,12 @@ from waldur_mastermind.policy.models import (
     ProjectEstimatedCostPolicy,
     SlurmPeriodicUsagePolicy,
 )
-from waldur_mastermind.proposal import contributions, proposal_roles, review_scale
+from waldur_mastermind.proposal import (
+    call_team,
+    contributions,
+    proposal_roles,
+    review_scale,
+)
 from waldur_mastermind.proposal import panels as proposal_panels
 from waldur_mastermind.proposal.models import (
     AssignmentBatch,
@@ -2093,6 +2099,7 @@ class Command(BaseCommand):
                     "external_url": call.external_url,
                     "reviewer_identity_visible_to_submitters": call.reviewer_identity_visible_to_submitters,
                     "reviews_visible_to_submitters": call.reviews_visible_to_submitters,
+                    "team_scope": call.team_scope,
                     "fixed_duration_in_days": call.fixed_duration_in_days,
                     "allowed_duration_months": call.allowed_duration_months,
                     "review_score_min": str(call.review_score_min),
@@ -2393,6 +2400,32 @@ class Command(BaseCommand):
                 rows.append(
                     {
                         "call_uuid": call.uuid.hex,
+                        **{key: _uuid(user) for key, user in seats.items() if user},
+                    }
+                )
+        # A round's own seats, on a call whose team is per round, while they
+        # still hold the panel member role for the round.
+        for call_round in (
+            Round.objects.filter(
+                Q(panel_chair__isnull=False) | Q(panel_vice_chair__isnull=False)
+            )
+            .select_related("call")
+            .order_by("id")
+        ):
+            members = call_team.holders(call_round, RoleEnum.CALL_PANEL_MEMBER)
+            seats = {
+                key: members.filter(pk=user_id).first()
+                for key, user_id in (
+                    ("chair_uuid", call_round.panel_chair_id),
+                    ("vice_chair_uuid", call_round.panel_vice_chair_id),
+                )
+                if user_id
+            }
+            if any(seats.values()):
+                rows.append(
+                    {
+                        "call_uuid": call_round.call.uuid.hex,
+                        "round_uuid": call_round.uuid.hex,
                         **{key: _uuid(user) for key, user in seats.items() if user},
                     }
                 )
@@ -3211,6 +3244,9 @@ class Command(BaseCommand):
             {
                 "uuid": entry.uuid.hex,
                 "call_uuid": entry.call.uuid.hex,
+                # The round whose pool it is, on a call whose team is per
+                # round; none for the call's.
+                "round_uuid": _uuid(entry.round),
                 "reviewer_uuid": _uuid(entry.reviewer),
                 "invited_email": entry.invited_email,
                 "invited_user_uuid": _uuid(entry.invited_user),
@@ -3230,7 +3266,12 @@ class Command(BaseCommand):
                 "created": _iso(entry.created),
             }
             for entry in CallReviewerPool.objects.select_related(
-                "call", "reviewer", "invited_user", "invited_by", "overridden_by"
+                "call",
+                "round",
+                "reviewer",
+                "invited_user",
+                "invited_by",
+                "overridden_by",
             ).order_by("created", "id")
         ]
 

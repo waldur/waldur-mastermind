@@ -9,12 +9,13 @@ from rest_framework.exceptions import ValidationError
 
 from waldur_core.checklist import models as checklist_models
 from waldur_core.logging.enums import EventType
-from waldur_core.permissions.enums import RoleEnum
+from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.models import Role, UserRole
 from waldur_core.permissions.utils import RoleChange, RoleEventDetails
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.proposal import (
     activity,
+    call_team,
     change_requests,
     contributions,
     dry_run_context,
@@ -29,7 +30,7 @@ from waldur_mastermind.proposal import (
     workflow_service,
 )
 from waldur_mastermind.proposal import permissions as proposal_permissions
-from waldur_mastermind.proposal.enums import RequestedOfferingStates
+from waldur_mastermind.proposal.enums import RequestedOfferingStates, TeamScopes
 
 logger = logging.getLogger(__name__)
 
@@ -73,13 +74,15 @@ def guard_call_reviewer_grant(
     is checked when it is accepted, once the user is known."""
     if change == RoleChange.REVOKE or user is None:
         return
-    if not isinstance(scope, models.Call):
+    if isinstance(scope, models.Round):
+        call = scope.call
+    elif isinstance(scope, models.Call):
+        call = scope
+    else:
         return
-    if role.name != RoleEnum.CALL_REVIEWER and not (
-        role.template_id and role.template.name == RoleEnum.CALL_REVIEWER
-    ):
+    if PermissionEnum.REVIEW_PROPOSALS not in call_team.team_permissions_of(role):
         return
-    reviewer_standing.ensure_reviewer_eligible(user, scope)
+    reviewer_standing.ensure_reviewer_eligible(user, call)
 
 
 def _is_manager_role(role) -> bool:
@@ -150,15 +153,9 @@ def is_last_proposal_manager_role(user_role) -> bool:
 
 def _evaluates_proposal(user, proposal) -> bool:
     """Whether ``user`` evaluates ``proposal``, or may be asked to: a role on
-    its call, an evaluator role on it, or a review of it."""
-    call = proposal.round.call
+    its call or on its round, an evaluator role on it, or a review of it."""
     return (
-        UserRole.objects.filter(
-            user=user,
-            is_active=True,
-            content_type=ContentType.objects.get_for_model(models.Call),
-            object_id=call.pk,
-        ).exists()
+        call_team.grants_for(user, proposal.round).exists()
         or models.ProposalRoleAssignment.objects.filter(
             user=user, proposal=proposal, revoked_at__isnull=True
         ).exists()
@@ -350,24 +347,44 @@ def call_step_values(default):
 
 
 def clear_panel_chair_on_role_revoked(sender, instance, **kwargs):
-    """Drop ``Call.panel_chair`` or ``Call.panel_vice_chair`` when its holder
-    loses the panel member role, and take them off the call's panels.
+    """Drop the panel chair or vice-chair seat of the call, or of the round,
+    the revoked panel member role was held on, when its holder no longer
+    holds the role there; and, on a call whose team is named on the call,
+    take them off the call's panels once they hold it for none of its
+    rounds. A call whose team is per round keeps its panels as they were
+    set up: who sits on one for a round is narrowed to who holds the role
+    for that round (``panels.members_of``), so the roster stands ready for
+    the next round without opening anything.
 
     ``UserRole.revoke`` is the single choke point for the Team tab's remove
     action, admin revocation and the expiry sweep, so one handler covers all.
     """
-    if instance.role.name != RoleEnum.CALL_PANEL_MEMBER:
+    scope = instance.scope
+    if isinstance(scope, models.Call):
+        call = scope
+    elif isinstance(scope, models.Round):
+        call = scope.call
+    else:
         return
-    if not isinstance(instance.scope, models.Call):
+    if PermissionEnum.EVALUATE_PROPOSALS not in call_team.team_permissions_of(
+        instance.role
+    ):
         return
-    models.Call.objects.filter(
-        pk=instance.scope.pk, panel_chair_id=instance.user_id
-    ).update(panel_chair=None)
-    models.Call.objects.filter(
-        pk=instance.scope.pk, panel_vice_chair_id=instance.user_id
-    ).update(panel_vice_chair=None)
+    if (
+        not call_team.holders_on(scope, RoleEnum.CALL_PANEL_MEMBER)
+        .filter(pk=instance.user_id)
+        .exists()
+    ):
+        seats = type(scope).objects.filter(pk=scope.pk)
+        seats.filter(panel_chair_id=instance.user_id).update(panel_chair=None)
+        seats.filter(panel_vice_chair_id=instance.user_id).update(panel_vice_chair=None)
+        step_discussions.resync_call_chairs(call.pk)
     # Nor do they sit on, or chair, any of the call's panels.
-    panels.remove_from_call_panels(instance.scope, instance.user)
+    call.refresh_from_db(fields=["team_scope"])
+    if call.team_scope == TeamScopes.CALL and not call_team.holds_on_call(
+        instance.user, call, RoleEnum.CALL_PANEL_MEMBER
+    ):
+        panels.remove_from_call_panels(call, instance.user)
 
 
 def end_evaluation_on_joining_team(sender, instance, current_user=None, **kwargs):
@@ -555,8 +572,11 @@ def end_evaluator_roles_on_call_role_revoked(
 ):
     """Whoever loses a role on a call -- taken away, or lapsed and swept by
     the expiry task -- loses the evaluator roles they held through it, or
-    through the call's panels they were taken off with it."""
+    through the call's panels they were taken off with it. A role on a round
+    of the call likewise."""
     call = instance.scope
+    if isinstance(call, models.Round):
+        call = call.call
     if not isinstance(call, models.Call) or instance.is_active:
         return
     end_evaluator_roles_no_longer_eligible(
@@ -603,9 +623,16 @@ def settle_slots_on_call_role_revoked(sender, instance, current_user=None, **kwa
     it gave them on the call's proposals: those of the steps of the role's
     holders. They lapse as an evaluator role's do, and the step their slot
     was the last open one of is completed (see ``settle_slots_on_conflict``).
+    A role on a round of the call: on the round's proposals.
     """
-    call = instance.scope
-    if not isinstance(call, models.Call) or instance.is_active:
+    scope = instance.scope
+    if isinstance(scope, models.Round):
+        of_scope = {"proposal_step__proposal__round": scope}
+    elif isinstance(scope, models.Call):
+        of_scope = {"proposal_step__proposal__round__call": scope}
+    else:
+        return
+    if instance.is_active:
         return
     user = instance.user
     proposal_ids = set(
@@ -614,7 +641,7 @@ def settle_slots_on_call_role_revoked(sender, instance, current_user=None, **kwa
             requested_offering__isnull=True,
             review__isnull=True,
             status__in=enums.StepContributionStatuses.OPEN,
-            proposal_step__proposal__round__call=call,
+            **of_scope,
             proposal_step__call_step__contributor_source__startswith=(
                 f"{enums.ContributorSources.CALL_ROLE}:"
             ),
@@ -916,6 +943,12 @@ def resync_discussions_on_role_change(sender, instance, **kwargs):
         step_discussions.resync_call_role(
             scope.pk, instance.role.name, instance.user_id
         )
+    elif isinstance(scope, models.Round):
+        # A round's panel member or reviewer: as the call role they stand for.
+        for permission in call_team.team_permissions_of(instance.role):
+            step_discussions.resync_call_role(
+                scope.call_id, call_team.call_role_of(permission), instance.user_id
+            )
     elif isinstance(scope, models.Proposal):
         step_discussions.resync_proposal(scope)
     elif isinstance(scope, catalog_models.Offering):

@@ -15,6 +15,10 @@ the other:
 - an entry that stops being accepted, by whatever path, closes the
   assignments its reviewer had not answered.
 
+On a call whose team is per round, each round has its own pool, kept in step
+the same way with the reviewer role on the round (ROUND.REVIEWER). A role is
+a reviewer's by the permission it carries (``call_team``).
+
 Each direction checks before it writes, so neither sets the other off again.
 """
 
@@ -25,11 +29,11 @@ from django.utils import timezone
 
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
-from waldur_core.permissions.enums import RoleEnum
-from waldur_core.permissions.fixtures import CallRole
+from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.permissions.fixtures import CallRole, RoundRole
 from waldur_core.permissions.models import UserRole
 from waldur_core.structure.permissions import _get_customer
-from waldur_mastermind.proposal import models
+from waldur_mastermind.proposal import call_team, models
 from waldur_mastermind.proposal.enums import (
     AssignmentBatchStatuses,
     AssignmentItemStatuses,
@@ -42,23 +46,41 @@ LEFT_REASON = "The reviewer left the call's reviewer pool."
 
 
 def _is_call_reviewer_role(role) -> bool:
-    return role.name == RoleEnum.CALL_REVIEWER or bool(
-        role.template_id and role.template.name == RoleEnum.CALL_REVIEWER
-    )
+    return PermissionEnum.REVIEW_PROPOSALS in call_team.team_permissions_of(role)
+
+
+def _pool_of(scope):
+    """``(call, round)`` of the pool a reviewer role on ``scope`` stands for,
+    or None for a scope with none."""
+    if isinstance(scope, models.Round):
+        return scope.call, scope
+    if isinstance(scope, models.Call):
+        return scope, None
+    return None
+
+
+def _role_scope(entry):
+    """Where an entry's reviewer holds the reviewer role, and which role."""
+    if entry.round_id:
+        return entry.round, RoundRole.REVIEWER
+    return entry.call, CallRole.REVIEWER
 
 
 def _entry_user(entry):
     return entry.reviewer.user if entry.reviewer_id else entry.invited_user
 
 
-def _entry_of(call, user):
-    """``user``'s entry in ``call``'s pool: by their profile, as invitee, or
-    else an invitation sent to their address that no account has taken up.
+def _entry_of(call, user, call_round=None):
+    """``user``'s entry in ``call``'s pool, or ``call_round``'s: by their
+    profile, as invitee, or else an invitation sent to their address that no
+    account has taken up.
 
     The last matters because the pool allows one entry per address: an entry
     created beside such an invitation would break ``unique_call_invited_email``.
     """
-    pool = models.CallReviewerPool.objects.filter(call=call).order_by("pk")
+    pool = models.CallReviewerPool.objects.filter(call=call, round=call_round).order_by(
+        "pk"
+    )
     return (
         pool.filter(Q(reviewer__user=user) | Q(invited_user=user)).first()
         or pool.filter(models.CallReviewerPool.addressed_to(user)).first()
@@ -74,7 +96,7 @@ def _link(entry, user):
     if (
         profile is not None
         and not models.CallReviewerPool.objects.filter(
-            call_id=entry.call_id, reviewer=profile
+            call_id=entry.call_id, round_id=entry.round_id, reviewer=profile
         )
         .exclude(pk=entry.pk)
         .exists()
@@ -84,32 +106,34 @@ def _link(entry, user):
 
 
 def grant_role_on_acceptance(sender, instance, created=False, **kwargs):
-    """An accepted pool entry gives its reviewer the call's reviewer role."""
+    """An accepted pool entry gives its reviewer the reviewer role on the call,
+    or on the entry's round."""
     if instance.invitation_status != ReviewerPoolInvitationStatuses.ACCEPTED:
         return
     if not created and not instance.tracker.has_changed("invitation_status"):
         return
     user = _entry_user(instance)
-    if user is None or instance.call.has_user(user, CallRole.REVIEWER):
+    scope, role = _role_scope(instance)
+    if user is None or scope.has_user(user, role):
         return
-    instance.call.add_user_or_skip(
+    scope.add_user_or_skip(
         user,
-        CallRole.REVIEWER,
+        role,
         created_by=instance.overridden_by or instance.invited_by,
         reason="Accepted the call's reviewer pool invitation.",
     )
 
 
 def join_pool_on_role_grant(sender, instance, current_user=None, **kwargs):
-    """Whoever is given the call's reviewer role is in its pool, accepted."""
-    if not isinstance(instance.scope, models.Call):
+    """Whoever is given the reviewer role on the call, or on a round of it,
+    is in that pool, accepted."""
+    pool = _pool_of(instance.scope)
+    if pool is None or not _is_call_reviewer_role(instance.role):
         return
-    if not _is_call_reviewer_role(instance.role):
-        return
-    call, user = instance.scope, instance.user
+    (call, call_round), user = pool, instance.user
     now = timezone.now()
     with transaction.atomic():
-        entry = _entry_of(call, user)
+        entry = _entry_of(call, user, call_round)
         if entry is not None:
             if entry.invitation_status == ReviewerPoolInvitationStatuses.ACCEPTED:
                 return
@@ -128,6 +152,7 @@ def join_pool_on_role_grant(sender, instance, current_user=None, **kwargs):
             return
         models.CallReviewerPool.objects.create(
             call=call,
+            round=call_round,
             reviewer=profile,
             invited_user=None if profile else user,
             invited_email="" if profile else (user.email or ""),
@@ -187,14 +212,15 @@ def close_pending_assignments(entry, reason):
 
 
 def leave_pool_on_role_revoke(sender, instance, **kwargs):
-    """Whoever loses the call's reviewer role is no longer an accepted member
-    of its pool: their entry is marked declined, not deleted, and the
-    assignments they have not answered close."""
-    if not isinstance(instance.scope, models.Call):
+    """Whoever loses the reviewer role on the call, or on a round of it, is
+    no longer an accepted member of that pool: their entry is marked
+    declined, not deleted, and the assignments they have not answered
+    close."""
+    pool = _pool_of(instance.scope)
+    if pool is None or not _is_call_reviewer_role(instance.role):
         return
-    if not _is_call_reviewer_role(instance.role):
-        return
-    entry = _entry_of(instance.scope, instance.user)
+    call, call_round = pool
+    entry = _entry_of(call, instance.user, call_round)
     if entry is None:
         return
     with transaction.atomic():
@@ -234,8 +260,14 @@ def sync_call_reviewers(calls):
     """
     for call in calls:
         grants = UserRole.objects.filter(
-            content_type=ContentType.objects.get_for_model(models.Call),
-            object_id=call.pk,
+            Q(
+                content_type=ContentType.objects.get_for_model(models.Call),
+                object_id=call.pk,
+            )
+            | Q(
+                content_type=ContentType.objects.get_for_model(models.Round),
+                object_id__in=call.round_set.values("pk"),
+            ),
             is_active=True,
         ).select_related("role__template", "user")
         for grant in grants:

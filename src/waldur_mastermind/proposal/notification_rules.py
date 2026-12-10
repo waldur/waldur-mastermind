@@ -19,7 +19,13 @@ from waldur_core.permissions import models as permissions_models
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.utils import get_users
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.proposal import dry_run_context, managers, models, proposal_roles
+from waldur_mastermind.proposal import (
+    call_team,
+    dry_run_context,
+    managers,
+    models,
+    proposal_roles,
+)
 from waldur_mastermind.proposal.enums import (
     COMMON_NOTIFICATION_RULES,
     CONTRIBUTION_DECLINED_NOTIFICATION_RULES,
@@ -178,7 +184,9 @@ def _responsible_role_users(call_step, proposal=None):
     role_name = RESPONSIBLE_ROLE_TO_CALL_ROLE.get(role)
     if not role_name:
         return User.objects.none()
-    users = get_users(call, role_name=role_name)
+    users = call_team.role_holders(
+        call, role_name, proposal.round if proposal is not None else None
+    )
     if proposal is not None and role_name != RoleEnum.CALL_MANAGER:
         # A conflict of interest with the proposal keeps a call role's
         # holder off it (``permissions.holds_call_role_on_proposal``).
@@ -376,10 +384,14 @@ def contributing_users_for_step(call_step):
         ).distinct()
     elif source == ContributorSources.CALL_ROLE:
         if parameter == ResponsibleRoles.PANEL_CHAIR:
-            users = User.objects.filter(id__in=panel_chair_ids(call))
+            # Each round's seats too, on a call whose team is per round.
+            ids = panel_chair_ids(call)
+            for call_round in call.round_set.all():
+                ids |= panel_chair_ids(call, round=call_round)
+            users = User.objects.filter(id__in=ids)
         else:
-            users = get_users(
-                call, role_name=proposal_roles.CONTRIBUTOR_CALL_ROLES[parameter]
+            users = call_team.role_holders(
+                call, proposal_roles.CONTRIBUTOR_CALL_ROLES[parameter]
             )
     else:
         return User.objects.none()
@@ -412,7 +424,11 @@ def resolve_recipients(rule, proposal):
     elif recipient == NotificationRuleRecipients.CALL_MANAGERS:
         users = call.call_managers
     elif recipient == NotificationRuleRecipients.ALL_POOL_REVIEWERS:
-        users = call.reviewers
+        users = call_team.role_holders(
+            call,
+            RoleEnum.CALL_REVIEWER,
+            proposal.round if proposal is not None else None,
+        )
     elif recipient == NotificationRuleRecipients.PANEL_CHAIR:
         # The chair and the vice-chair; unset, the rule is simply inert.
         users = User.objects.filter(id__in=panel_chair_ids(call, proposal))

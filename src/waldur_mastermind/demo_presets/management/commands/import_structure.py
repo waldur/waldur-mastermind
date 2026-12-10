@@ -35,7 +35,7 @@ from waldur_core.core.middleware import skip_side_effects
 from waldur_core.core.models import Feature, SshPublicKey, User
 from waldur_core.core.serializers import ConstanceSettingsSerializer
 from waldur_core.logging.models import Event, Feed
-from waldur_core.permissions.enums import ROLE_DESCRIPTIONS
+from waldur_core.permissions.enums import ROLE_DESCRIPTIONS, RoleEnum
 from waldur_core.permissions.models import (
     Role,
     RoleAvailability,
@@ -139,6 +139,7 @@ from waldur_mastermind.policy.models import (
     SlurmPeriodicUsagePolicy,
 )
 from waldur_mastermind.proposal import (
+    call_team,
     call_templates,
     contributions,
     notification_rules,
@@ -158,6 +159,7 @@ from waldur_mastermind.proposal.enums import (
     ProposalRunStates,
     ReviewerStandings,
     ReviewStates,
+    TeamScopes,
     WorkflowPhases,
     canonical_proposal_field,
     parse_contributor_source,
@@ -1526,14 +1528,6 @@ class Command(BaseCommand):
             ),
         )
 
-        # Import call reviewer pools (depends on calls and reviewer_profiles)
-        self._safe_import(
-            "call_reviewer_pools",
-            lambda: self.import_call_reviewer_pools(
-                data.get("call_reviewer_pools", [])
-            ),
-        )
-
         self._safe_import(
             "requested_offerings",
             lambda: self.import_requested_offerings(
@@ -1555,6 +1549,14 @@ class Command(BaseCommand):
         self._safe_import(
             "rounds",
             lambda: self.import_rounds(data.get("rounds", [])),
+        )
+        # Import call reviewer pools (depends on calls, reviewer_profiles and,
+        # for a round's pool, rounds)
+        self._safe_import(
+            "call_reviewer_pools",
+            lambda: self.import_call_reviewer_pools(
+                data.get("call_reviewer_pools", [])
+            ),
         )
         # A pool names its round, or none for the whole call.
         self._safe_import(
@@ -4693,6 +4695,9 @@ class Command(BaseCommand):
                     self.style.ERROR(f"Error importing resource project: {e}")
                 )
 
+    # Scopes whose roles must be granted on that very scope.
+    CALL_TEAM_SCOPES = frozenset({("proposal", "call"), ("proposal", "round")})
+
     def import_user_roles(self, user_roles_data):
         """Import user role assignments."""
         self.stdout.write("Importing user roles...")
@@ -4782,6 +4787,25 @@ class Command(BaseCommand):
                     self.stdout.write(
                         self.style.WARNING(
                             f"Skipping user role {uuid}: role {role_uuid or role_name} not found"
+                        )
+                    )
+                    self.stats["user_roles"]["errors"] += 1
+                    continue
+
+                # A call's role on a round, or a round's on a call, would be
+                # a grant nothing reads: a per-cut-off team is named with
+                # the round roles, on the round.
+                if (
+                    content_type is not None
+                    and role.content_type_id != content_type.id
+                    and (role.content_type.app_label, role.content_type.model)
+                    in self.CALL_TEAM_SCOPES
+                ):
+                    self.stdout.write(
+                        self.style.WARNING(
+                            f"Skipping user role {uuid}: role {role.name} is "
+                            f"granted on a {role.content_type.model}, not on "
+                            f"a {content_type.model}"
                         )
                     )
                     self.stats["user_roles"]["errors"] += 1
@@ -9015,6 +9039,9 @@ class Command(BaseCommand):
                     "reviews_visible_to_submitters": call_data.get(
                         "reviews_visible_to_submitters", True
                     ),
+                    # Before the call's roles (``user_roles``): where its
+                    # team is named decides which of them it may hold.
+                    "team_scope": call_data.get("team_scope", TeamScopes.CALL),
                     "fixed_duration_in_days": call_data.get("fixed_duration_in_days"),
                     "allowed_duration_months": call_data.get("allowed_duration_months")
                     or [],
@@ -12233,12 +12260,35 @@ class Command(BaseCommand):
             return None
         return [found[uuid] for uuid in wanted]
 
+    def _round_panel_members(self, call_round, uuids, stats):
+        """The users ``uuids`` names, each a panel member for
+        ``call_round``; None, with a warning, if one is not."""
+        wanted = {self._normalize_uuid(uuid) for uuid in uuids if uuid}
+        found = {
+            self._normalize_uuid(str(user.uuid)): user
+            for user in call_team.holders(call_round, RoleEnum.CALL_PANEL_MEMBER)
+        }
+        missing = sorted(wanted - set(found))
+        if missing:
+            self.stdout.write(
+                self.style.WARNING(
+                    f"Skipping the panel chairs of round {call_round.uuid.hex}: "
+                    f"not a panel member for the round: {', '.join(missing)}"
+                )
+            )
+            stats["errors"] += 1
+            return None
+        return [found[uuid] for uuid in wanted]
+
     def import_call_panel_chairs(self, entries):
         """Seat a call's panel chair and vice-chair.
 
         Each entry is ``{"call_uuid", "chair_uuid", "vice_chair_uuid"}``,
         either seat optional. Both must hold the panel member role on the
-        call, as the API requires; the seats are set on every import.
+        call, as the API requires; the seats are set on every import. An
+        entry naming a ``round_uuid`` seats that round's chairs instead, on a
+        call whose team is per round: both must hold the panel member role
+        for the round.
         """
         if not entries:
             return
@@ -12263,16 +12313,33 @@ class Command(BaseCommand):
                 )
                 if entry.get(key)
             }
-            users = self._call_panel_members(
-                call, seats.values(), stats, "the panel chairs"
-            )
+            seated = Call.objects.filter(pk=call.pk)
+            if entry.get("round_uuid"):
+                call_round = Round.objects.filter(
+                    uuid=entry["round_uuid"], call=call
+                ).first()
+                if call_round is None:
+                    self.stdout.write(
+                        self.style.WARNING(
+                            f"Skipping panel chairs: round {entry['round_uuid']} "
+                            f"of call {call.uuid.hex} not found"
+                        )
+                    )
+                    stats["errors"] += 1
+                    continue
+                seated = Round.objects.filter(pk=call_round.pk)
+                users = self._round_panel_members(call_round, seats.values(), stats)
+            else:
+                users = self._call_panel_members(
+                    call, seats.values(), stats, "the panel chairs"
+                )
             if users is None:
                 continue
             if self.dry_run:
                 stats["updated"] += 1
                 continue
             by_uuid = {self._normalize_uuid(str(u.uuid)): u for u in users}
-            Call.objects.filter(pk=call.pk).update(
+            seated.update(
                 **{
                     field: by_uuid[self._normalize_uuid(uuid)]
                     for field, uuid in seats.items()
@@ -12461,6 +12528,23 @@ class Command(BaseCommand):
                     self.stats["call_reviewer_pools"]["errors"] += 1
                     continue
 
+                # The round whose pool it is; none for the call's.
+                call_round = None
+                round_uuid = pool_data.get("round_uuid")
+                if round_uuid:
+                    call_round = Round.objects.filter(
+                        uuid=round_uuid, call=call
+                    ).first()
+                    if not call_round:
+                        self.stdout.write(
+                            self.style.WARNING(
+                                f"Skipping pool {uuid}: round {round_uuid} of "
+                                f"call {call_uuid} not found"
+                            )
+                        )
+                        self.stats["call_reviewer_pools"]["errors"] += 1
+                        continue
+
                 # Reviewer is optional for email-only invitations
                 reviewer = None
                 if reviewer_uuid:
@@ -12491,6 +12575,7 @@ class Command(BaseCommand):
 
                 defaults = {
                     "call": call,
+                    "round": call_round,
                     "reviewer": reviewer,
                     "invited_email": invited_email,
                     "invited_user": invited_user,

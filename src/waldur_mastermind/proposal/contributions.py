@@ -31,10 +31,10 @@ from waldur_core.checklist import utils as checklist_utils
 from waldur_core.checklist.enums import QuestionTypes
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.permissions import models as permissions_models
-from waldur_core.permissions import utils as permission_utils
 from waldur_core.permissions.enums import RoleEnum
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.proposal import (
+    call_team,
     change_requests,
     coi_declarations,
     dry_run_context,
@@ -2387,15 +2387,15 @@ def _completer_missing(instance) -> str | None:
     completer = call_step.completer
     if completer in _CALL_ROLE_LABELS:
         role_name = proposal_permissions.RESPONSIBLE_ROLE_TO_CALL_ROLE[completer]
-        if permission_utils.get_users(
-            proposal.round.call, role_name=role_name
+        if call_team.role_holders(
+            proposal.round.call, role_name, proposal.round
         ).exists():
             return None
         label = _CALL_ROLE_LABELS[completer]
         return (
-            f"Nobody holds the {label} role on the call, so nobody but a call "
-            f"manager can complete this step: add a {label} in the call's Team "
-            "tab, or complete the step as a call manager."
+            f"Nobody holds the {label} role for the proposal's round, so nobody "
+            f"but a call manager can complete this step: add a {label} in the "
+            "Team tab, or complete the step as a call manager."
         )
     if completer == ResponsibleRoles.PANEL_CHAIR:
         if proposal_permissions.panel_chair_ids(proposal.round.call, proposal):
