@@ -15,6 +15,7 @@ from waldur_core.configuration.testing import override_config
 from waldur_core.core import models as core_models
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
+from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.registry import SupportedServices
@@ -35,6 +36,7 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
     RobotAccountStates,
 )
+from waldur_mastermind.marketplace.orders import order_checks
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
@@ -1497,6 +1499,221 @@ class ResourceEndDateTest(test.APITestCase):
             subject = "Resource %s will be deleted." % self.resource.name
             self.assertEqual(mail.outbox[0].subject, subject)
             self.assertTrue(self.resource.uuid.hex in mail.outbox[0].body)
+
+
+@ddt
+class UnprovisionedResourceEndDateTest(test.APITestCase):
+    """A creation still pending when its end date passes is cancelled.
+
+    The sweeps terminate OK and ERRED resources only, so a CREATING resource
+    whose creation was still awaiting approval used to stay pending past its
+    end date, keeping the expired project alive for a provider to approve.
+    """
+
+    def setUp(self):
+        self.fixture = fixtures.MarketplaceFixture()
+        self.resource = self.fixture.resource
+        self.assertEqual(self.resource.state, ResourceStates.CREATING)
+        self.project = self.fixture.project
+        self.project.end_date = datetime.date(2020, 1, 1)
+        self.project.save()
+
+    def create_order(self, state, order_type=OrderTypes.CREATE):
+        return factories.OrderFactory(
+            resource=self.resource,
+            project=self.project,
+            offering=self.fixture.offering,
+            plan=self.fixture.plan,
+            type=order_type,
+            state=state,
+        )
+
+    @data(
+        OrderStates.PENDING_CONSUMER,
+        OrderStates.PENDING_PROVIDER,
+        OrderStates.PENDING_PROJECT,
+        OrderStates.PENDING_START_DATE,
+    )
+    @freeze_time("2020-01-02")
+    def test_pending_creation_is_cancelled_when_project_end_date_has_passed(
+        self, state
+    ):
+        order = self.create_order(state)
+
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
+
+        order.refresh_from_db()
+        self.resource.refresh_from_db()
+        self.assertEqual(order.state, OrderStates.CANCELED)
+        self.assertIn("before the resource was provisioned", order.termination_comment)
+        self.assertEqual(self.resource.state, ResourceStates.TERMINATED)
+        # Nothing exists at the provider, so no terminate order is placed.
+        self.assertFalse(
+            models.Order.objects.filter(
+                resource=self.resource, type=OrderTypes.TERMINATE
+            ).exists()
+        )
+
+    @freeze_time("2020-01-02")
+    def test_pending_restore_is_not_cancelled(self):
+        # A restore keeps the end date the resource was terminated for;
+        # cancelling it would leave no way to bring the resource back.
+        order = self.create_order(
+            OrderStates.PENDING_PROVIDER, order_type=OrderTypes.RESTORE
+        )
+
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
+
+        order.refresh_from_db()
+        self.assertEqual(order.state, OrderStates.PENDING_PROVIDER)
+
+    @freeze_time("2020-01-02")
+    def test_executing_creation_is_left_to_the_provider(self):
+        order = self.create_order(OrderStates.EXECUTING)
+
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
+
+        order.refresh_from_db()
+        self.resource.refresh_from_db()
+        self.assertEqual(order.state, OrderStates.EXECUTING)
+        self.assertEqual(self.resource.state, ResourceStates.CREATING)
+
+    @freeze_time("2020-01-02")
+    def test_pending_creation_is_kept_during_grace_period(self):
+        self.fixture.offering.plugin_options = {"grace_period_days": 5}
+        self.fixture.offering.save()
+        order = self.create_order(OrderStates.PENDING_PROVIDER)
+
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
+
+        order.refresh_from_db()
+        self.assertEqual(order.state, OrderStates.PENDING_PROVIDER)
+
+        with freeze_time("2020-01-06"):
+            resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
+
+        order.refresh_from_db()
+        self.assertEqual(order.state, OrderStates.CANCELED)
+
+    def test_expired_project_is_deleted_once_its_pending_creation_is_cancelled(
+        self,
+    ):
+        self.create_order(OrderStates.PENDING_PROVIDER)
+
+        with freeze_time("2020-01-02"):
+            resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
+        with freeze_time("2020-01-03"):
+            resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
+
+        self.project.refresh_from_db()
+        self.assertTrue(self.project.is_removed)
+
+    @freeze_time("2020-01-02")
+    def test_pending_creation_is_cancelled_when_resource_end_date_has_passed(self):
+        self.project.end_date = None
+        self.project.save()
+        self.resource.end_date = datetime.date(2020, 1, 1)
+        self.resource.save()
+        order = self.create_order(OrderStates.PENDING_PROVIDER)
+
+        resources_tasks.terminate_expired_resources()
+
+        order.refresh_from_db()
+        self.resource.refresh_from_db()
+        self.assertEqual(order.state, OrderStates.CANCELED)
+        self.assertIn("before it was provisioned", order.termination_comment)
+        self.assertEqual(self.resource.state, ResourceStates.TERMINATED)
+
+    @freeze_time("2019-12-31")
+    def test_pending_creation_is_kept_before_end_date(self):
+        order = self.create_order(OrderStates.PENDING_PROVIDER)
+
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
+        resources_tasks.terminate_expired_resources()
+
+        order.refresh_from_db()
+        self.assertEqual(order.state, OrderStates.PENDING_PROVIDER)
+
+    def test_pending_child_offering_creation_is_cancelled(self):
+        # Termination skips child offerings, which go with their parent, but a
+        # pending creation does not, and provider approval refuses it: left
+        # alone it would hold the expired project open for good.
+        child_offering = factories.OfferingFactory(
+            customer=self.fixture.customer, parent=self.fixture.offering
+        )
+        self.resource.offering = child_offering
+        self.resource.save()
+        order = self.create_order(OrderStates.PENDING_PROVIDER)
+
+        with freeze_time("2020-01-02"):
+            resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
+        order.refresh_from_db()
+        self.assertEqual(order.state, OrderStates.CANCELED)
+
+        with freeze_time("2020-01-03"):
+            resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
+        self.project.refresh_from_db()
+        self.assertTrue(self.project.is_removed)
+
+    @freeze_time("2020-01-02")
+    def test_failure_to_cancel_one_order_does_not_stop_the_sweep(self):
+        other_project = structure_factories.ProjectFactory(
+            customer=self.fixture.customer, end_date=datetime.date(2020, 1, 1)
+        )
+        other_resource = factories.ResourceFactory(
+            project=other_project,
+            offering=self.fixture.offering,
+            plan=self.fixture.plan,
+            state=ResourceStates.CREATING,
+        )
+        orders = [
+            self.create_order(OrderStates.PENDING_PROVIDER),
+            factories.OrderFactory(
+                resource=other_resource,
+                project=other_project,
+                offering=self.fixture.offering,
+                plan=self.fixture.plan,
+                type=OrderTypes.CREATE,
+                state=OrderStates.PENDING_PROVIDER,
+            ),
+        ]
+        real_lock = order_checks.lock_resource_then_order
+        calls = []
+
+        def lock_failing_first(order, *args, **kwargs):
+            calls.append(order.pk)
+            if len(calls) == 1:
+                raise IncorrectStateException("The order has changed.")
+            return real_lock(order, *args, **kwargs)
+
+        with mock.patch.object(
+            order_checks, "lock_resource_then_order", side_effect=lock_failing_first
+        ):
+            resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
+
+        states = []
+        for order in orders:
+            order.refresh_from_db()
+            states.append(order.state)
+        self.assertCountEqual(
+            states, [OrderStates.PENDING_PROVIDER, OrderStates.CANCELED]
+        )
+
+    def test_creation_past_end_date_is_not_released_by_start_date(self):
+        # The start date came after the end date: the order must not be
+        # released for provisioning, and the end-date sweep cancels it.
+        order = self.create_order(OrderStates.PENDING_START_DATE)
+        order.start_date = datetime.date(2020, 1, 2)
+        order.save()
+
+        with freeze_time("2020-01-02"):
+            orders_tasks.process_pending_start_date_orders()
+            order.refresh_from_db()
+            self.assertEqual(order.state, OrderStates.PENDING_START_DATE)
+
+            resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
+            order.refresh_from_db()
+            self.assertEqual(order.state, OrderStates.CANCELED)
 
 
 class MarkResourcesAsErredAfterTimeoutTest(test.APITestCase):

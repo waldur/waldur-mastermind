@@ -620,7 +620,9 @@ class OrderViewSet(
     @action(detail=True, methods=["post"])
     def set_state_executing(self, request, uuid=None):
         order: orders_models.Order = self.get_object()
-        orders_services.start_order_execution(order=order, actor=request.user)
+        orders_services.start_order_execution(
+            order=order, actor=request.user, refuse_expired_creation=True
+        )
         return Response(status=status.HTTP_200_OK)
 
     set_state_done_validators = [
