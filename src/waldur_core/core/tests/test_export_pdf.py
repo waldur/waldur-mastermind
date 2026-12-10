@@ -14,6 +14,7 @@ from rest_framework.test import APITestCase
 from waldur_core.core import pdf
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core import views as core_views
+from waldur_core.core.tests.helpers import assert_uses_bundled_font
 from waldur_core.structure.tests import fixtures
 
 
@@ -56,14 +57,6 @@ class ExportPdfTest(APITestCase):
     def pdf_text(self, response):
         reader = pypdf.PdfReader(io.BytesIO(response.content))
         return "\n".join(page.extract_text() for page in reader.pages)
-
-    def pdf_fonts(self, response):
-        reader = pypdf.PdfReader(io.BytesIO(response.content))
-        return {
-            str(font["/BaseFont"])
-            for page in reader.pages
-            for font in page["/Resources"]["/Font"].values()
-        }
 
     def test_table_holds_title_headers_and_cells(self):
         response = self.post(
@@ -150,9 +143,7 @@ class ExportPdfTest(APITestCase):
         text = self.pdf_text(response)
         for value in values:
             self.assertIn(value, text)
-        self.assertTrue(self.pdf_fonts(response))
-        for font in self.pdf_fonts(response):
-            self.assertIn("SourceSans3", font)
+        assert_uses_bundled_font(self, response.content)
 
     def test_chart_image_is_embedded(self):
         image = base64.b64encode(make_png(40, 20)).decode()

@@ -10,16 +10,12 @@ Rendered with Typst like the invoice PDF: every value reaches the template as
 a string already formatted and translated here, and is inserted as text.
 """
 
-import json
-import threading
 from pathlib import Path
-from typing import cast
 
-import typst
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
-from waldur_mastermind.invoices.utils import INVOICE_PDF_DIR
+from waldur_core.core import pdf
 from waldur_mastermind.proposal import (
     workflow_checks,
     workflow_description,
@@ -379,21 +375,9 @@ def get_workflow_report_data(call) -> dict:
     }
 
 
-_compiler = None
-_compiler_lock = threading.Lock()
-
-
 def create_workflow_report_pdf(call) -> bytes:
-    """Render the report. The compiler is built once per process, as the
-    invoice's is; the template imports nothing and reads only its inputs."""
-    global _compiler
-    data = json.dumps(get_workflow_report_data(call))
-    with _compiler_lock:
-        if _compiler is None:
-            _compiler = typst.Compiler(
-                str(REPORT_PDF_DIR / "workflow_report.typ"),
-                root=str(REPORT_PDF_DIR),
-                font_paths=[str(INVOICE_PDF_DIR / "fonts")],
-            )
-        # One document in, one PDF out: never a list of pages, never None.
-        return cast(bytes, _compiler.compile(sys_inputs={"report": data}))
+    """Render the report with the shared renderer and bundled fonts; the
+    template imports nothing and reads only its inputs."""
+    return pdf.render_pdf(
+        REPORT_PDF_DIR / "workflow_report.typ", get_workflow_report_data(call)
+    )

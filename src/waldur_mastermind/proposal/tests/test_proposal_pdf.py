@@ -11,6 +11,7 @@ from django.test import SimpleTestCase
 from rest_framework import status, test
 
 from waldur_core.core import pdf as core_pdf
+from waldur_core.core.tests.helpers import assert_uses_bundled_font
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import models, proposal_pdf
 from waldur_mastermind.proposal.tests.test_step_inputs import (
@@ -79,6 +80,11 @@ class ProposalPdfTest(StepInputsTestMixin, test.APITestCase):
                     proposal_pdf.file_name({"slug": self.proposal.slug}),
                     response["Content-Disposition"],
                 )
+
+    def test_the_document_uses_the_bundled_font(self):
+        response = self.get(self.manager)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        assert_uses_bundled_font(self, response.content)
 
     def test_others_do_not(self):
         for user in (self.bystander, structure_factories.UserFactory()):

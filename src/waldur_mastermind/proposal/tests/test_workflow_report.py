@@ -4,6 +4,7 @@ import pypdf
 from django.core.cache import cache
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import assert_uses_bundled_font
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import workflow_report
 from waldur_mastermind.proposal.tests import factories, fixtures
@@ -63,6 +64,11 @@ class WorkflowReportTest(test.APITestCase):
         self.assertIn(self.call.name, text)
         step = self.call.workflow_steps.order_by("order").first()
         self.assertIn(step.name, text)
+
+    def test_the_report_uses_the_bundled_font(self):
+        response = self.get(self.fixture.staff)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        assert_uses_bundled_font(self, response.content)
 
     def test_findings_come_errors_first_and_name_their_step(self):
         data = workflow_report.get_workflow_report_data(self.call)
