@@ -101,6 +101,7 @@ from waldur_mastermind.marketplace.resources import (
     option_references,
     option_secrets,
     resource_api_keys,
+    resource_checks,
 )
 from waldur_mastermind.marketplace.resources import permissions as resources_permissions
 from waldur_mastermind.marketplace.resources import utils as resources_utils
@@ -113,7 +114,6 @@ from waldur_mastermind.marketplace.resources.option_secret_serializers import (
     ResourceOptionSecretStatusSerializer,
     serialize_secret_statuses,
 )
-from waldur_mastermind.marketplace.resources.utils import validate_end_date
 from waldur_mastermind.marketplace.shared import (
     spending_limit_serializers as shared_spending_limit_serializers,
 )
@@ -1906,7 +1906,7 @@ class ResourceUpdateSerializer(serializers.ModelSerializer):
         # Termination offsets are measured from the creation order's start_date
         # when provisioning was delayed, same as at order creation time.
         creation_order = resource.creation_order
-        end_date = validate_end_date(
+        end_date = resource_checks.clean_end_date(
             offering=resource.offering,
             created_date=timezone.localdate(resource.created),
             end_date=end_date,
@@ -2049,7 +2049,7 @@ class ResourceEndDateSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         end_date = attrs.get("end_date")
         if end_date and self.instance:
-            resources_utils.validate_end_date_for_resource(self.instance, end_date)
+            resource_checks.clean_end_date_for_resource(self.instance, end_date)
         return attrs
 
 
@@ -2218,7 +2218,7 @@ class ResourceLimitChangeRequestCreateSerializer(serializers.ModelSerializer):
             )
         ):
             # Checked again on approval, against the limits held by then.
-            resources_utils.validate_requested_limit_increase_only(
+            resource_checks.check_requested_limit_increase_only(
                 resource, attrs["requested_limits"]
             )
         return attrs
@@ -2324,7 +2324,7 @@ class ResourceEndDateChangeRequestCreateSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     _("Requested end date is identical to the current end date.")
                 )
-            resources_utils.validate_end_date_for_resource(resource, requested_end_date)
+            resource_checks.clean_end_date_for_resource(resource, requested_end_date)
 
         if (
             resource
@@ -2690,7 +2690,7 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
         )
 
     def _validate_unique_options(self, values):
-        resources_utils.validate_unique_option_changes(self.instance, values)
+        resource_checks.check_unique_option_changes(self.instance, values)
 
     @property
     def submitted_options(self) -> list[str]:

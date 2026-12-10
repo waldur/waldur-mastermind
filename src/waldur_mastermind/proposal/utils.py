@@ -39,8 +39,7 @@ from waldur_mastermind.marketplace.orders.queries import (
     order_problem,
     validate_orderable_limits,
 )
-from waldur_mastermind.marketplace.resources import option_references
-from waldur_mastermind.marketplace.resources import utils as resources_utils
+from waldur_mastermind.marketplace.resources import option_references, resource_checks
 from waldur_mastermind.matrix_chat import matrix_client
 from waldur_mastermind.proposal import (
     activity,
@@ -354,7 +353,7 @@ def _requested_end_date(
     keeps both the period the applicant chose and the cost the reviewer priced,
     where an absolute date would quietly deliver a shorter grant and invoice less
     than the approved figure — and, once review outlasts the period, would have
-    passed altogether, which ``validate_end_date`` rejects outright.
+    passed altogether, which ``resource_checks.clean_end_date`` rejects outright.
 
     Returns None when no period was requested, or when the anchored date breaks
     the offering's own termination rules — allocation must not fail over a date,
@@ -374,7 +373,7 @@ def _requested_end_date(
     anchor = project.start_date or today
     end_date = anchor + relativedelta(months=months)
 
-    # Clamped, not left to be rejected. ``validate_end_date`` raises when a
+    # Clamped, not left to be rejected. ``resource_checks.clean_end_date`` raises when a
     # resource outlasts its project, and the handler below turns any rejection
     # into "no end date at all" — which bills a prepaid resource for a single
     # month. A resource that would outrun its project should be shortened to it,
@@ -391,14 +390,14 @@ def _requested_end_date(
 
     offering = requested_resource.requested_offering.offering
     try:
-        return resources_utils.validate_end_date(
+        return resource_checks.clean_end_date(
             offering,
             today,
             end_date,
             # The offering's own termination offset is measured from the same
             # anchor the period is, or a date only N months from the project's
             # start reads as N months plus the wait before it. The marketplace's
-            # own path says the same thing in validate_end_date_for_resource.
+            # own path says the same thing in resource_checks.clean_end_date_for_resource.
             start_date=project.start_date,
             project_end_date=project.end_date,
         )
