@@ -35,10 +35,7 @@ from waldur_core.structure.tests import factories as structure_factories
 # "<module>.<View> ?<param>" (an ordering: "?o=<key>"), or "<module>.<View>"
 # for a list that fails without parameters, as the failure lists it. Remove the entry with the fix: the test fails on an entry that no longer
 # breaks, so that the list only shrinks.
-KNOWN_BROKEN = {
-    # #1576
-    "waldur_mastermind.feedback.views.FeedbackReportViewSet ?query",
-}
+KNOWN_BROKEN: set[str] = set()
 
 
 def list_routes():

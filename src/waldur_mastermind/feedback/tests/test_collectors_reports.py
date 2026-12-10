@@ -435,6 +435,23 @@ class ReportApiTest(test.APITestCase):
         )
         self.assertEqual([row["uuid"] for row in response.data], [report.uuid.hex])
 
+    def test_staff_search_reports_by_comment_name_or_email(self):
+        author = structure_factories.UserFactory(
+            first_name="Jüri", last_name="Õunapuu", email="juri@example.com"
+        )
+        report = factories.FeedbackReportFactory(
+            user=author, comment="The export button fails."
+        )
+        factories.FeedbackReportFactory(comment="All good.")
+        self.client.force_authenticate(self.fixture.staff)
+        url = factories.FeedbackReportFactory.get_list_url()
+        for query in ("export button", "Jüri Õunapuu", "juri ounapuu", "juri@example"):
+            response = self.client.get(url, {"query": query})
+            self.assertEqual(response.status_code, status.HTTP_200_OK, query)
+            self.assertEqual(
+                [row["uuid"] for row in response.data], [report.uuid.hex], query
+            )
+
     def test_authors_cannot_probe_triage_fields_by_filtering(self):
         mine = factories.FeedbackReportFactory(user=self.user, tags=["spam"])
         url = factories.FeedbackReportFactory.get_list_url()
