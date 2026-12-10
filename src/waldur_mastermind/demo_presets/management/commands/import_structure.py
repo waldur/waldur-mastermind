@@ -185,6 +185,7 @@ from waldur_mastermind.proposal.models import (
     CallWorkflowStep,
     COIDisclosureForm,
     ConflictOfInterest,
+    ExpertContract,
     ExpertiseCategory,
     MatchingConfiguration,
     Proposal,
@@ -803,6 +804,12 @@ class Command(BaseCommand):
                 "errors": 0,
             },
             "call_panel_chairs": {
+                "created": 0,
+                "updated": 0,
+                "skipped": 0,
+                "errors": 0,
+            },
+            "expert_contracts": {
                 "created": 0,
                 "updated": 0,
                 "skipped": 0,
@@ -1551,6 +1558,11 @@ class Command(BaseCommand):
         self._safe_import(
             "rounds",
             lambda: self.import_rounds(data.get("rounds", [])),
+        )
+        # Contracts before anything grants a role on a call requiring them.
+        self._safe_import(
+            "expert_contracts",
+            lambda: self.import_expert_contracts(data.get("expert_contracts", [])),
         )
         # Import call reviewer pools (depends on calls, reviewer_profiles and,
         # for a round's pool, rounds)
@@ -9080,6 +9092,9 @@ class Command(BaseCommand):
                     # Before the call's roles (``user_roles``): where its
                     # team is named decides which of them it may hold.
                     "team_scope": call_data.get("team_scope", TeamScopes.CALL),
+                    "requires_expert_contract": call_data.get(
+                        "requires_expert_contract", False
+                    ),
                     "panel_reads": call_data.get("panel_reads", PanelReads.ALL),
                     "fixed_duration_in_days": call_data.get("fixed_duration_in_days"),
                     "allowed_duration_months": call_data.get("allowed_duration_months")
@@ -12385,6 +12400,66 @@ class Command(BaseCommand):
                 }
             )
             stats["updated"] += 1
+
+    def import_expert_contracts(self, entries):
+        """Experts' contracts: ``{"uuid", "call_uuid", "round_uuid",
+        "user_uuid", "signed_on", "reference", "notes"}``, with no round for a
+        contract for the whole call."""
+        if not entries:
+            return
+        self.stdout.write("Importing expert contracts...")
+        stats = self.stats["expert_contracts"]
+        for entry in entries:
+            call = Call.objects.filter(uuid=entry.get("call_uuid") or None).first()
+            user = User.all_objects.filter(uuid=entry.get("user_uuid") or None).first()
+            call_round = None
+            if entry.get("round_uuid"):
+                call_round = Round.objects.filter(
+                    uuid=entry["round_uuid"], call=call
+                ).first()
+            if (
+                not entry.get("uuid")
+                or call is None
+                or user is None
+                or (entry.get("round_uuid") and call_round is None)
+            ):
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Skipping expert contract {entry.get('uuid')}: its call, "
+                        "round or expert is not found"
+                    )
+                )
+                stats["errors"] += 1
+                continue
+            created_by = (
+                User.all_objects.filter(uuid=entry["created_by_uuid"]).first()
+                if entry.get("created_by_uuid")
+                else None
+            )
+            try:
+                with transaction.atomic():
+                    self._upsert(
+                        "expert_contracts",
+                        ExpertContract,
+                        entry["uuid"],
+                        {
+                            "call": call,
+                            "round": call_round,
+                            "user": user,
+                            "signed_on": entry.get("signed_on"),
+                            "reference": entry.get("reference", ""),
+                            "notes": entry.get("notes", ""),
+                            "created_by": created_by,
+                        },
+                        entry,
+                    )
+            except Exception as e:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Skipping expert contract {entry.get('uuid')}: {e}"
+                    )
+                )
+                stats["errors"] += 1
 
     def import_call_panels(self, entries):
         """Seat the members and the chair of a call's panels.

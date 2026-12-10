@@ -97,6 +97,7 @@ from waldur_mastermind.proposal import (
     coi_detection,
     contributions,
     dry_run,
+    expert_contracts,
     exports,
     filters,
     models,
@@ -113,6 +114,7 @@ from waldur_mastermind.proposal import (
     provider_calls,
     rankings,
     reports,
+    reviewer_membership,
     reviewer_pool,
     reviewer_registry,
     reviewer_standing,
@@ -12303,6 +12305,109 @@ class CallWorkflowStepNotificationRuleViewSet(ActionsViewSet):
         if self.action in ("list", "retrieve"):
             return [rf_permissions.IsAuthenticated()]
         return super().get_permissions()
+
+
+class ExpertContractViewSet(ActionsViewSet):
+    """Experts' contracts for evaluating a call's proposals, kept by the
+    call's managers: for one round (a cut-off) or the whole call, dated when
+    fully signed. On a call that ``requires_expert_contract`` a panel
+    member's, a reviewer's or an evaluator role is granted only under a
+    signed one."""
+
+    lookup_field = "uuid"
+    serializer_class = serializers.ExpertContractSerializer
+    filterset_class = filters.ExpertContractFilter
+    filter_backends = (DjangoFilterBackend,)
+    permission_classes = [
+        rf_permissions.IsAuthenticated,
+        proposal_permissions.CanUpdateCallPermission,
+        proposal_permissions.ArchivedCallIsReadOnly,
+    ]
+
+    access_declarations = {
+        "create": [
+            access.custom(
+                "The serializer requires CALL.UPDATE on the call named in the "
+                "request or on its managing organisation."
+            )
+        ],
+        "uncontracted": [
+            access.custom(
+                "CALL.UPDATE on the call named in the query or on its managing "
+                "organisation, checked in the action."
+            )
+        ],
+    }
+
+    @access.shows(
+        "Users with the staff or support flag see every contract; others the "
+        "contracts of the calls whose configuration they may change, and "
+        "their own."
+    )
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):
+            return models.ExpertContract.objects.none()
+        queryset = expert_contracts.with_access(
+            models.ExpertContract.objects.select_related(
+                "call", "round", "user", "created_by"
+            )
+        ).order_by("round__start_time", "user__first_name", "user__last_name")
+        user = self.request.user
+        if user.is_staff or user.is_support:
+            return queryset
+        return queryset.filter(
+            Q(call_id__in=proposal_permissions.configurable_call_ids(user))
+            | Q(user=user)
+        )
+
+    def get_permissions(self):
+        # Writes need CALL.UPDATE on the contract's call (object-level, and
+        # the serializer on create); reads are narrowed by get_queryset.
+        if self.action in ("list", "retrieve", "uncontracted"):
+            return [rf_permissions.IsAuthenticated()]
+        return super().get_permissions()
+
+    def _save(self, serializer):
+        contract = serializer.save()
+        # A reviewer role that waited for the signature is given now.
+        reviewer_membership.grant_on_signed_contract(contract)
+        # Answered as listed, with whether the expert has access yet.
+        serializer.instance = self.get_queryset().get(pk=contract.pk)
+
+    perform_create = perform_update = _save
+
+    @extend_schema(
+        summary="Roles held without a signed expert contract",
+        description=(
+            "The panel members' and reviewers' roles of a call -- or of one of "
+            "its rounds -- whose holder has no signed contract covering where "
+            "they hold it: granted before the call required contracts, or "
+            "whose contract was unsigned or removed since."
+        ),
+        parameters=[serializers.UncontractedQuerySerializer],
+        responses={200: serializers.UncontractedGrantSerializer(many=True)},
+    )
+    @decorators.action(detail=False, methods=["get"])
+    def uncontracted(self, request):
+        query = serializers.UncontractedQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        call = get_object_or_404(models.Call, uuid=query.validated_data["call_uuid"])
+        if not permissions_utils.has_permission_on_any_source(
+            request,
+            PermissionEnum.UPDATE_CALL,
+            call,
+            proposal_permissions.CALL_PERMISSION_SOURCES,
+        ):
+            raise exceptions.PermissionDenied()
+        call_round = None
+        if "round_uuid" in query.validated_data:
+            call_round = get_object_or_404(
+                models.Round, uuid=query.validated_data["round_uuid"], call=call
+            )
+        grants = call_team.uncontracted(call, call_round)
+        return response.Response(
+            serializers.UncontractedGrantSerializer(grants, many=True).data
+        )
 
 
 class ProposalRoleAssignmentViewSet(ReadOnlyActionsViewSet):

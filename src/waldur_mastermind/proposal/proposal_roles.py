@@ -35,6 +35,7 @@ from waldur_core.permissions.utils import get_users, has_user
 from waldur_mastermind.proposal import (
     call_team,
     coi_declarations,
+    expert_contracts,
     models,
     panels,
     reviewer_standing,
@@ -679,6 +680,8 @@ def assign(
     standing_error = reviewer_standing.standing_error(user)
     if standing_error:
         raise serializers.ValidationError({"user": standing_error})
+    # Nor anyone the call requires a signed expert contract of, without one.
+    expert_contracts.check_signed(user, proposal.round.call, proposal.round)
     if not discloses_conflicts and (
         not is_eligible(user, role, proposal)
         or recorded_conflicts(user, proposal).exists()

@@ -4123,6 +4123,7 @@ class ProtectedCallSerializer(PublicCallSerializer):
             "panel_vice_chair_name",
             "team_scope",
             "team_rounds",
+            "requires_expert_contract",
             "panel_reads",
             "proposal_slug_template",
             "project_description_template",
@@ -11164,6 +11165,129 @@ class CallProposalRoleSerializer(
                     }
                 )
         return attrs
+
+
+class ExpertContractSerializer(serializers.ModelSerializer):
+    """An expert's contract for a call's round, or for the whole call."""
+
+    uuid = serializers.UUIDField(read_only=True, format="hex")
+    call = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=models.Call.objects.all()
+    )
+    call_name = serializers.ReadOnlyField(source="call.name")
+    round = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=models.Round.objects.all(),
+        required=False,
+        allow_null=True,
+        help_text="The round it covers; null for every round of the call.",
+    )
+    round_name = serializers.ReadOnlyField(source="round.name", allow_null=True)
+    user = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=core_models.User.objects.all()
+    )
+    user_full_name = serializers.ReadOnlyField(source="user.full_name")
+    user_email = serializers.ReadOnlyField(source="user.email")
+    is_signed = serializers.BooleanField(read_only=True)
+    has_access = serializers.BooleanField(
+        read_only=True,
+        help_text=(
+            "The expert holds a panel member's or a reviewer's role where "
+            "the contract covers."
+        ),
+    )
+    created_by_full_name = serializers.ReadOnlyField(
+        source="created_by.full_name", allow_null=True
+    )
+
+    class Meta:
+        model = models.ExpertContract
+        fields = [
+            "uuid",
+            "call",
+            "call_name",
+            "round",
+            "round_name",
+            "user",
+            "user_full_name",
+            "user_email",
+            "signed_on",
+            "reference",
+            "notes",
+            "is_signed",
+            "has_access",
+            "created_by_full_name",
+            "created",
+            "modified",
+        ]
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if self.instance is not None:
+            # Who and what it covers are the contract; a new one is recorded
+            # for another expert or round.
+            for field in ("call", "round", "user"):
+                if field in attrs and attrs[field] != getattr(self.instance, field):
+                    raise serializers.ValidationError(
+                        {field: _("A contract's expert and coverage do not change.")}
+                    )
+            return attrs
+        call = attrs["call"]
+        if not permissions_utils.has_permission_on_any_source(
+            self.context["request"],
+            permissions_enums.PermissionEnum.UPDATE_CALL,
+            call,
+            proposal_permissions.CALL_PERMISSION_SOURCES,
+        ):
+            raise PermissionDenied()
+        if call.state == CallStates.ARCHIVED:
+            raise serializers.ValidationError(_("Cannot modify an archived call."))
+        call_round = attrs.get("round")
+        if call_round is not None and call_round.call_id != call.id:
+            raise serializers.ValidationError(
+                {"round": _("The round belongs to another call.")}
+            )
+        if models.ExpertContract.objects.filter(
+            call=call, round=call_round, user=attrs["user"]
+        ).exists():
+            raise serializers.ValidationError(
+                _("The expert already has a contract recorded for this.")
+            )
+        return attrs
+
+    def create(self, validated_data):
+        validated_data["created_by"] = self.context["request"].user
+        return super().create(validated_data)
+
+
+class UncontractedGrantSerializer(serializers.Serializer):
+    """A panel member's or a reviewer's role held without a signed contract."""
+
+    user_uuid = serializers.UUIDField(source="user.uuid", format="hex")
+    user_full_name = serializers.CharField(source="user.full_name")
+    user_email = serializers.CharField(source="user.email")
+    role_name = serializers.CharField(source="role.name")
+    round_uuid = serializers.SerializerMethodField()
+    round_name = serializers.SerializerMethodField()
+
+    def _round(self, grant):
+        scope = grant.scope
+        return scope if isinstance(scope, models.Round) else None
+
+    @extend_schema_field(serializers.UUIDField(format="hex", allow_null=True))
+    def get_round_uuid(self, grant):
+        call_round = self._round(grant)
+        return call_round.uuid.hex if call_round else None
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_round_name(self, grant):
+        call_round = self._round(grant)
+        return call_round.name if call_round else None
+
+
+class UncontractedQuerySerializer(serializers.Serializer):
+    call_uuid = serializers.UUIDField()
+    round_uuid = serializers.UUIDField(required=False)
 
 
 class ProposalRoleAssignmentSerializer(serializers.ModelSerializer):

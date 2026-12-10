@@ -873,6 +873,41 @@ class CallWorkflowStepNotificationRuleFilter(django_filters.FilterSet):
         fields = []
 
 
+class ExpertContractFilter(django_filters.FilterSet):
+    call_uuid = core_filters.RelatedUUIDFilter(
+        view_name="proposal-protected-call-detail", field_name="call__uuid"
+    )
+    round_uuid = core_filters.RelatedUUIDFilter(
+        view_name="call-round-detail", field_name="round__uuid"
+    )
+    user_uuid = core_filters.RelatedUUIDFilter(
+        view_name="user-detail", field_name="user__uuid"
+    )
+    for_whole_call = django_filters.BooleanFilter(
+        field_name="round", lookup_expr="isnull", widget=BooleanWidget
+    )
+    is_signed = django_filters.BooleanFilter(
+        method="filter_is_signed", widget=BooleanWidget
+    )
+    has_access = django_filters.BooleanFilter(widget=BooleanWidget)
+    query = django_filters.CharFilter(method="filter_query")
+
+    class Meta:
+        model = models.ExpertContract
+        fields = []
+
+    def filter_is_signed(self, queryset, name, value):
+        return queryset.filter(signed_on__isnull=not value)
+
+    def filter_query(self, queryset, name, value):
+        return queryset.filter(
+            Q(user__first_name__icontains=value)
+            | Q(user__last_name__icontains=value)
+            | Q(user__email__icontains=value)
+            | Q(reference__icontains=value)
+        )
+
+
 class ProposalProjectRoleMappingFilter(django_filters.FilterSet):
     call_uuid = core_filters.RelatedUUIDFilter(
         view_name="proposal-public-call-detail", field_name="call__uuid"
