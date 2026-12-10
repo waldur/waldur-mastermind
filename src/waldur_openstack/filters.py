@@ -1,7 +1,9 @@
 from typing import cast
 
 import django_filters
-from django.db.models import Q
+from django.db.models import JSONField, OuterRef, Q, Subquery, Value
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
+from django.db.models.functions import Cast, NullIf
 from django_filters.widgets import BooleanWidget
 from rest_framework.filters import BaseFilterBackend
 
@@ -781,7 +783,41 @@ class InstanceAvailabilityZoneFilter(
         model = models.InstanceAvailabilityZone
 
 
+class InstanceOrderingFilter(django_filters.OrderingFilter):
+    """Orders by ip_address: the first fixed IP of the instance's first port.
+
+    fixed_ips is JSON stored as text (waldur_core's JSONField is a TextField),
+    which has no key lookups: cast to jsonb, its first IP is read through a
+    subquery, which also keeps an instance with several ports to one row. The
+    IP is annotated only when the ordering asks for it.
+    """
+
+    def filter(self, qs, value):
+        if value and any(v.lstrip("-") == "ip_address" for v in value):
+            first_ip = (
+                models.Port.objects.filter(instance=OuterRef("pk"))
+                .order_by("id")
+                .annotate(
+                    ip=KeyTextTransform(
+                        "ip_address",
+                        KeyTransform(
+                            0, Cast(NullIf("fixed_ips", Value("")), JSONField())
+                        ),
+                    )
+                )
+                .values("ip")[:1]
+            )
+            qs = qs.annotate(first_fixed_ip=Subquery(first_ip))
+        return super().filter(qs, value)
+
+
 class InstanceFilter(TenantFilterSet, structure_filters.BaseResourceFilter):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.filters["o"] = InstanceOrderingFilter(
+            fields=self.ORDERING_FIELDS, label="Ordering"
+        )
+
     # Through the ports and their floating IPs, which can match twice: an
     # address is unique only within a tenant.
     external_ip = django_filters.CharFilter(
@@ -875,7 +911,7 @@ class InstanceFilter(TenantFilterSet, structure_filters.BaseResourceFilter):
         )
 
     ORDERING_FIELDS = structure_filters.BaseResourceFilter.ORDERING_FIELDS + (
-        ("ports__fixed_ips__0__ip_address", "ip_address"),
+        ("first_fixed_ip", "ip_address"),
         ("ports__floating_ips__address", "external_ips"),
     )
 

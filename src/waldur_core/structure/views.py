@@ -3420,7 +3420,8 @@ class ExternalLinkViewSet(viewsets.ModelViewSet):
     filter_backends = (DjangoFilterBackend, rf_filters.OrderingFilter)
     filterset_class = filters.ExternalLinkFilter
     permission_classes = (core_permissions.IsAdminOrReadOnly,)
-    ordering_fields = ("name", "url")
+    # The external address is "link"; "url" is this object's own hyperlink.
+    ordering_fields = ("name", "link")
 
 
 # What the get_customer of the four compliance views below lets through.

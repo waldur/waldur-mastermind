@@ -260,7 +260,7 @@ class KeycloakUserGroupMembershipFilter(django_filters.FilterSet):
     scope_type = django_filters.CharFilter(field_name="group__role__scope_type")
     scope_uuid = django_filters.UUIDFilter(field_name="group__scope_uuid")
     role_uuid = core_filters.RelatedUUIDFilter(
-        view_name="rancher-role-template-detail", field_name="role__uuid"
+        view_name="rancher-role-template-detail", field_name="group__role__uuid"
     )
     username = django_filters.CharFilter()
     email = django_filters.CharFilter()

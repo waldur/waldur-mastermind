@@ -84,7 +84,7 @@ class SchedulesOrderingFilter(OrderingFilter):
 
 
 class BookingResourceFilter(ResourceFilter):
-    o = SchedulesOrderingFilter(fields=("name", "created", "type"))
+    o = SchedulesOrderingFilter(fields=("name", "created", ("offering__type", "type")))
     connected_customer_uuid = core_filters.RelatedUUIDFilter(
         view_name="customer-detail", method="filter_connected_customer"
     )

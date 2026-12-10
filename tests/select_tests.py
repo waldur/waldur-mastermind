@@ -109,6 +109,7 @@ CODEBASE_WIDE_TESTS = (
     "src/waldur_core/core/tests/test_actions_permission.py",
     "src/waldur_core/core/tests/test_facets.py",
     "src/waldur_core/core/tests/test_filter_distinct.py",
+    "src/waldur_core/core/tests/test_filter_lookups.py",
     "src/waldur_core/core/tests/test_serializer_meta_options.py",
     "src/waldur_core/media/tests/test_access_registry.py::CoverageTest",
     "src/waldur_core/structure/tests/test_model_ordering.py",
