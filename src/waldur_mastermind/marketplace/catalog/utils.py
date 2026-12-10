@@ -46,6 +46,10 @@ from waldur_mastermind.marketplace.catalog import offering_resources
 from waldur_mastermind.marketplace.catalog.limits import (
     validate_component_precision_is_supported,
 )
+from waldur_mastermind.marketplace.enums import (
+    SWAPPABLE_OFFERING_TYPES,
+    normalize_offering_type,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -306,6 +310,21 @@ VALID_UNIQUENESS_SCOPES = {
     "service_provider",
     "service_provider_category",
 }
+
+
+def validate_offering_type_swap(offering) -> None:
+    """Refuse to change the type of an offering whose type is not swappable.
+
+    Basic and site-agent offerings share one data shape, so either can become
+    the other; any other type keeps its own.
+    """
+    if normalize_offering_type(offering.type) not in SWAPPABLE_OFFERING_TYPES:
+        raise rf_exceptions.ValidationError(
+            _(
+                "Offering type can only be changed when the current type is one of: %(types)s."
+            )
+            % {"types": ", ".join(sorted(SWAPPABLE_OFFERING_TYPES))}
+        )
 
 
 def validate_backend_id_rules(rules):

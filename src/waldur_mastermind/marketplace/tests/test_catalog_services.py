@@ -7,6 +7,7 @@ refused as the API refuses it.
 from contextlib import contextmanager
 from unittest import mock
 
+from django.core.files.base import ContentFile
 from rest_framework import exceptions as rf_exceptions
 from rest_framework import test
 from rest_framework.request import ForcedAuthentication, Request
@@ -26,6 +27,9 @@ from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.catalog.options import derived_limits
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
+    LEGACY_SITE_AGENT_OFFERING,
+    SCRIPT_OFFERING,
+    SITE_AGENT_OFFERING,
     BillingTypes,
     OfferingStates,
     ResourceStates,
@@ -325,6 +329,167 @@ class UpdateOfferingOverviewTest(test.APITestCase):
         self.assertTrue(serializer.is_valid(), serializer.errors)
         with self.assertRaises(NotImplementedError):
             serializer.save()
+
+
+class OfferingSettingsTest(test.APITestCase):
+    def setUp(self):
+        self.offering = factories.OfferingFactory(type=BASIC_OFFERING)
+
+    def test_a_setting_writes_only_its_columns(self):
+        stale = catalog_models.Offering.objects.get(pk=self.offering.pk)
+        catalog_models.Offering.objects.filter(pk=self.offering.pk).update(
+            name="Renamed meanwhile"
+        )
+
+        catalog_services.update_offering_location(
+            offering=stale, latitude=59.4, longitude=24.7
+        )
+
+        self.offering.refresh_from_db()
+        self.assertEqual(
+            (self.offering.latitude, self.offering.longitude), (59.4, 24.7)
+        )
+        self.assertEqual(self.offering.name, "Renamed meanwhile")
+
+    def test_the_legacy_site_agent_name_is_stored_as_the_canonical_one(self):
+        catalog_services.change_offering_type(
+            offering=self.offering, offering_type=LEGACY_SITE_AGENT_OFFERING
+        )
+
+        self.offering.refresh_from_db()
+        self.assertEqual(self.offering.type, SITE_AGENT_OFFERING)
+
+    def test_an_offering_of_another_type_keeps_it(self):
+        offering = factories.OfferingFactory(type=SCRIPT_OFFERING)
+
+        with self.assertRaises(rf_exceptions.ValidationError):
+            catalog_services.change_offering_type(
+                offering=offering, offering_type=BASIC_OFFERING
+            )
+
+        offering.refresh_from_db()
+        self.assertEqual(offering.type, SCRIPT_OFFERING)
+
+    def test_the_type_check_reads_the_type_under_the_lock(self):
+        stale = catalog_models.Offering.objects.get(pk=self.offering.pk)
+        catalog_models.Offering.objects.filter(pk=self.offering.pk).update(
+            type=SCRIPT_OFFERING
+        )
+
+        with self.assertRaises(rf_exceptions.ValidationError):
+            catalog_services.change_offering_type(
+                offering=stale, offering_type=SITE_AGENT_OFFERING
+            )
+
+    def test_attributes_are_saved_with_a_revision_naming_the_user(self):
+        user = structure_factories.UserFactory()
+
+        catalog_services.update_offering_attributes(
+            offering=self.offering, attributes={"vendor": "ACME"}, user=user
+        )
+
+        self.offering.refresh_from_db()
+        self.assertEqual(self.offering.attributes, {"vendor": "ACME"})
+        version = Version.objects.get_for_object(self.offering).first()
+        self.assertEqual(version.revision.user, user)
+
+    def test_a_removed_image_leaves_storage_once_committed(self):
+        catalog_services.set_offering_image(
+            offering=self.offering,
+            field="thumbnail",
+            image=ContentFile(b"<svg/>", name="logo.svg"),
+        )
+        self.offering.refresh_from_db()
+        storage, name = self.offering.thumbnail.storage, self.offering.thumbnail.name
+        self.assertTrue(storage.exists(name))
+
+        with self.captureOnCommitCallbacks(execute=True):
+            catalog_services.remove_offering_image(
+                offering=self.offering, field="thumbnail"
+            )
+
+        self.offering.refresh_from_db()
+        self.assertFalse(self.offering.thumbnail)
+        self.assertFalse(storage.exists(name))
+
+    def test_tags_and_organization_groups_are_replaced(self):
+        kept, dropped = factories.TagFactory(), factories.TagFactory()
+        self.offering.tags.add(dropped)
+        group = structure_factories.OrganizationGroupFactory()
+
+        catalog_services.set_offering_tags(offering=self.offering, tags=[kept])
+        catalog_services.set_offering_organization_groups(
+            offering=self.offering, organization_groups=[group]
+        )
+
+        self.assertEqual(list(self.offering.tags.all()), [kept])
+        self.assertEqual(list(self.offering.organization_groups.all()), [group])
+
+        catalog_services.set_offering_tags(offering=self.offering, tags=[])
+        self.assertFalse(self.offering.tags.exists())
+
+    def test_the_user_attribute_config_is_created_once_then_updated(self):
+        defaults = (
+            catalog_models.OfferingUserAttributeConfig.get_default_exposure_flags()
+        )
+        flag = next(iter(defaults))
+
+        created = catalog_services.save_offering_user_attribute_config(
+            offering=self.offering, changes={}
+        )
+        updated = catalog_services.save_offering_user_attribute_config(
+            offering=self.offering, changes={flag: not defaults[flag]}
+        )
+
+        self.assertEqual(created.pk, updated.pk)
+        self.assertEqual(getattr(created, flag), defaults[flag])
+        updated.refresh_from_db()
+        self.assertEqual(getattr(updated, flag), not defaults[flag])
+
+    def test_the_serializers_validate_but_do_not_save(self):
+        serializer = catalog_serializers.TagsSerializer(
+            self.offering, data={"tags": []}
+        )
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        with self.assertRaises(NotImplementedError):
+            serializer.save()
+
+
+class CategoryFormCommandsTest(test.APITestCase):
+    def test_a_section_without_a_key_gets_one_from_the_titles(self):
+        category = factories.CategoryFactory(title="HPC")
+
+        section = catalog_services.create_section(
+            fields={"category": category, "title": "Support"}
+        )
+
+        self.assertEqual(section.key, "hpc_support")
+
+    def test_an_attribute_gets_its_key_and_its_options_their_keys(self):
+        section = factories.SectionFactory(key="hpc")
+
+        attribute = catalog_services.create_attribute(
+            fields={"section": section, "title": "Vendor", "type": "choice"},
+            options=[{"title": "ACME"}, {"key": "other", "title": "Other"}],
+        )
+
+        self.assertEqual(attribute.key, "hpc_vendor")
+        self.assertEqual(
+            sorted(attribute.options.values_list("key", flat=True)),
+            ["acme", "other"],
+        )
+
+    def test_a_type_without_options_drops_them(self):
+        attribute = factories.AttributeFactory(type="choice")
+        catalog_models.AttributeOption.objects.create(
+            attribute=attribute, key="a", title="A"
+        )
+
+        catalog_services.update_attribute(
+            attribute=attribute, changes={"type": "string"}
+        )
+
+        self.assertFalse(attribute.options.exists())
 
 
 class UpdateOfferingIntegrationTest(test.APITestCase):

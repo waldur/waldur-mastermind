@@ -7,10 +7,14 @@ import logging
 from collections.abc import Collection
 from typing import Any, cast
 
+import reversion
+from django.core.files import File
 from django.db import transaction
+from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
 from rest_framework import serializers
 
+from waldur_core.checklist import models as checklist_models
 from waldur_core.core import events as domain_events
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.models import User
@@ -27,6 +31,7 @@ from waldur_mastermind.marketplace.catalog import (
     provider_accounts as provider_accounts_policy,
 )
 from waldur_mastermind.marketplace.catalog import releases
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.options import (
     derived_limits,
     k8s_egress,
@@ -35,6 +40,10 @@ from waldur_mastermind.marketplace.catalog.options import (
 from waldur_mastermind.marketplace.catalog.services._common import (
     OfferingActor,
     _lock_offering,
+)
+from waldur_mastermind.marketplace.enums import (
+    SWAPPABLE_OFFERING_TYPES,
+    normalize_offering_type,
 )
 
 logger = logging.getLogger(__name__)
@@ -49,12 +58,176 @@ def update_offering_overview(
     Only those columns are written, onto the copy read under the lock, so a
     concurrent change to another column is kept.
     """
+    return _write_columns(offering, changes)
+
+
+def _write_columns(
+    offering: catalog_models.Offering, changes: dict[str, Any]
+) -> catalog_models.Offering:
+    """Write ``changes`` onto the copy of ``offering`` read under the lock,
+    and only those columns, so a concurrent change to another column is
+    kept."""
     with transaction.atomic():
         offering = _lock_offering(offering)
         for field, value in changes.items():
             setattr(offering, field, value)
         offering.save(update_fields=sorted({*changes, "modified"}))
     return offering
+
+
+def update_offering_location(
+    *, offering: catalog_models.Offering, latitude: float, longitude: float
+) -> catalog_models.Offering:
+    """Place ``offering`` on the map."""
+    return _write_columns(offering, {"latitude": latitude, "longitude": longitude})
+
+
+def update_offering_category(
+    *, offering: catalog_models.Offering, category: catalog_models.Category
+) -> catalog_models.Offering:
+    """File ``offering`` under ``category``."""
+    return _write_columns(offering, {"category": category})
+
+
+def change_offering_type(
+    *, offering: catalog_models.Offering, offering_type: str
+) -> catalog_models.Offering:
+    """Swap ``offering`` between the basic and the site-agent type; the
+    legacy site-agent name is stored as the canonical one."""
+    offering_type = normalize_offering_type(offering_type)
+    if offering_type not in SWAPPABLE_OFFERING_TYPES:
+        raise serializers.ValidationError(
+            {"type": _("Offering type %s cannot be swapped to.") % offering_type}
+        )
+    with transaction.atomic():
+        offering = _lock_offering(offering)
+        catalog_utils.validate_offering_type_swap(offering)
+        offering.type = offering_type
+        offering.save(update_fields=["type", "modified"])
+    return offering
+
+
+def set_offering_compliance_checklist(
+    *,
+    offering: catalog_models.Offering,
+    checklist: checklist_models.Checklist | None,
+) -> catalog_models.Offering:
+    """Ask the offering's consumers to fill in ``checklist``; ``None`` asks
+    for none."""
+    return _write_columns(offering, {"compliance_checklist": checklist})
+
+
+def update_offering_backend_id_rules(
+    *, offering: catalog_models.Offering, backend_id_rules: dict[str, Any]
+) -> catalog_models.Offering:
+    """Replace the rules a resource backend id of ``offering`` must follow
+    (format and uniqueness scope); the caller has validated them with
+    ``catalog.utils.validate_backend_id_rules``."""
+    return _write_columns(offering, {"backend_id_rules": backend_id_rules})
+
+
+def set_offering_backend_metadata(
+    *, offering: catalog_models.Offering, backend_metadata: dict[str, Any]
+) -> catalog_models.Offering:
+    """Replace what the backend (the site agent, say) reports about
+    ``offering``."""
+    return _write_columns(offering, {"backend_metadata": backend_metadata})
+
+
+def update_offering_attributes(
+    *,
+    offering: catalog_models.Offering,
+    attributes: dict[str, Any],
+    user: User,
+) -> catalog_models.Offering:
+    """Replace the category attributes of ``offering``, recording a revision
+    by ``user``; the caller has validated them against the category."""
+    with transaction.atomic(), reversion.create_revision():
+        offering = _lock_offering(offering)
+        offering.attributes = attributes
+        offering.save(update_fields=["attributes", "modified"])
+        reversion.set_user(user)
+        reversion.set_comment("Offering attributes have been updated via REST API")
+    return offering
+
+
+OFFERING_IMAGE_FIELDS = frozenset({"thumbnail", "image"})
+
+
+def set_offering_image(
+    *, offering: catalog_models.Offering, field: str, image: File
+) -> catalog_models.Offering:
+    """Store ``image`` as the offering's ``thumbnail`` or main ``image``."""
+    _check_image_field(field)
+    return _write_columns(offering, {field: image})
+
+
+def remove_offering_image(
+    *, offering: catalog_models.Offering, field: str
+) -> catalog_models.Offering:
+    """Clear the offering's ``thumbnail`` or main ``image``; the file leaves
+    storage once the change is committed."""
+    _check_image_field(field)
+    with transaction.atomic():
+        offering = _lock_offering(offering)
+        stored = getattr(offering, field)
+        if stored:
+            storage, name = stored.storage, stored.name
+            transaction.on_commit(lambda: storage.delete(name))
+        setattr(offering, field, None)
+        offering.save(update_fields=[field, "modified"])
+    return offering
+
+
+def _check_image_field(field: str) -> None:
+    if field not in OFFERING_IMAGE_FIELDS:
+        raise ValueError(f"{field} is not an image of an offering.")
+
+
+def set_offering_organization_groups(
+    *, offering: catalog_models.Offering, organization_groups
+) -> None:
+    """Make ``offering`` available to these organization groups only; none
+    makes it available to all."""
+    with transaction.atomic():
+        offering = _lock_offering(offering)
+        offering.organization_groups.clear()
+        if organization_groups:
+            offering.organization_groups.add(*organization_groups)
+
+
+def set_offering_tags(*, offering: catalog_models.Offering, tags) -> None:
+    """Tag ``offering`` with ``tags`` and nothing else."""
+    with transaction.atomic():
+        offering = _lock_offering(offering)
+        offering.tags.clear()
+        if tags:
+            offering.tags.add(*tags)
+
+
+def save_offering_user_attribute_config(
+    *, offering: catalog_models.Offering, changes: dict[str, Any]
+) -> catalog_models.OfferingUserAttributeConfig:
+    """Write ``changes`` onto which user attributes ``offering`` shares with
+    its provider, creating the configuration on first write.
+
+    A new configuration starts from the deployment's default exposure flags,
+    so a partial first write does not expose what the defaults hide. The
+    offering lock makes two first writes create one configuration.
+    """
+    model = catalog_models.OfferingUserAttributeConfig
+    with transaction.atomic():
+        offering = _lock_offering(offering)
+        config = model.objects.filter(offering=offering).first()
+        if config is None:
+            return model.objects.create(
+                **{**model.get_default_exposure_flags(), **changes},
+                offering=offering,
+            )
+        for field, value in changes.items():
+            setattr(config, field, value)
+        config.save()
+    return config
 
 
 def update_offering_integration(
