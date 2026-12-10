@@ -36,7 +36,6 @@ class AdminAnnouncementFilterSet(django_filters.FilterSet):
     o = core_filters.ExtendedOrderingFilter(
         fields=(
             ("created", "created"),
-            ("name", "name"),
             ("type", "type"),
             ("active_from", "active_from"),
             ("active_to", "active_to"),

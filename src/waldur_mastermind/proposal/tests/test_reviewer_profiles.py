@@ -272,6 +272,28 @@ class ReviewerProfileAPITest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertGreaterEqual(len(response.data), 2)
 
+    def test_staff_can_search_and_order_profiles_by_user_name(self):
+        jurgen = factories.ReviewerProfileFactory(
+            user=structure_factories.UserFactory(
+                first_name="Jürgen", last_name="Müller"
+            )
+        )
+        anna = factories.ReviewerProfileFactory(
+            user=structure_factories.UserFactory(first_name="Anna", last_name="Berg")
+        )
+        self.client.force_authenticate(self.staff)
+        url = factories.ReviewerProfileFactory.get_list_url()
+
+        # The full name, without its accents: only the normalised name matches.
+        response = self.client.get(url, {"user_name": "jurgen muller"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual([p["uuid"] for p in response.data], [jurgen.uuid.hex])
+
+        response = self.client.get(url, {"o": "user_name"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        uuids = [p["uuid"] for p in response.data]
+        self.assertLess(uuids.index(anna.uuid.hex), uuids.index(jurgen.uuid.hex))
+
 
 class ReviewerPoolAPITest(test.APITestCase):
     """Test reviewer pool API endpoints."""

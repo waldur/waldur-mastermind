@@ -129,6 +129,19 @@ class ScienceSubDomainListTest(test.APITestCase):
         self.assertEqual(status.HTTP_200_OK, response.status_code)
         self.assertEqual(len(response.data), 2)
 
+    def test_order_by_domain_name(self):
+        other_domain = factories.ScienceDomainFactory(name="Astronomy Test")
+        other = factories.ScienceSubDomainFactory(name="Zodiacal", domain=other_domain)
+        self.client.force_authenticate(user=self.fixture.staff)
+        for o, first in (("domain_name", other), ("-domain_name", None)):
+            response = self.client.get(self.url, data={"o": o})
+            self.assertEqual(status.HTTP_200_OK, response.status_code)
+            uuids = [row["uuid"] for row in response.data]
+            if first:
+                self.assertEqual(uuids[0], first.uuid.hex)
+            else:
+                self.assertEqual(uuids[-1], other.uuid.hex)
+
     def test_domain_info_in_response(self):
         self.client.force_authenticate(user=self.fixture.staff)
         url = factories.ScienceSubDomainFactory.get_url(self.sub1)

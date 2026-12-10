@@ -1936,3 +1936,30 @@ class ServiceProviderOfferingListVisibilityTest(test.APITestCase):
                     self.shown(user),
                     (["Active", "Draft"], ["Marketplace.Basic", "Marketplace.Slurm"]),
                 )
+
+
+class ServiceProviderOfferingListOrderingTest(test.APITestCase):
+    """The list does not show the provider's totals, so it does not order by
+    them: they are unknown ordering keys, as on the public catalog."""
+
+    def setUp(self):
+        provider = factories.ServiceProviderFactory()
+        for name in ("b", "a"):
+            factories.OfferingFactory(
+                customer=provider.customer, name=name, shared=True, billable=True
+            )
+        self.url = reverse(
+            "service-provider-offerings-list",
+            kwargs={"service_provider_uuid": provider.uuid.hex},
+        )
+        self.client.force_authenticate(structure_factories.UserFactory(is_staff=True))
+
+    def test_totals_are_not_ordering_keys(self):
+        for o in ("total_customers", "-total_cost", "total_cost_estimated"):
+            response = self.client.get(self.url, {"o": o})
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, o)
+
+    def test_order_by_name(self):
+        response = self.client.get(self.url, {"o": "name"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual([row["name"] for row in response.data], ["a", "b"])

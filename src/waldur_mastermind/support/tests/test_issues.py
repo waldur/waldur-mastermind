@@ -956,6 +956,18 @@ class IssueFilterTest(base.BaseTest):
         self.assertEqual(len(response.data), 1)
         self.assertEqual(response.data[0]["uuid"], self.issue.uuid.hex)
 
+    def test_filter_by_internal_ip_matches_the_whole_address(self):
+        self.openstack_fixture.port.fixed_ips = [
+            {"ip_address": "10.0.0.10", "subnet_id": "subnet"}
+        ]
+        self.openstack_fixture.port.save()
+        self.client.force_authenticate(self.fixture.staff)
+
+        for ip, count in (("10.0.0.1", 0), ("0.0.0.10", 0), ("10.0.0.10", 1)):
+            response = self.client.get(self.url, data={"resource_internal_ip": ip})
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(len(response.data), count, ip)
+
     def test_filter_by_external_ip(self):
         port = PortFactory(instance=self.openstack_fixture.instance)
         floating_ip = FloatingIPFactory(port=port)

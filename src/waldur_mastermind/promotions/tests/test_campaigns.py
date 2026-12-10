@@ -187,6 +187,24 @@ class GetCampaignTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 0)
 
+    def test_filter_by_offering(self):
+        offering = self.fixture.offering
+        other = factories.CampaignFactory(
+            service_provider=self.fixture.service_provider
+        )
+        other.offerings.add(marketplace_factories.OfferingFactory())
+        self.client.force_authenticate(self.fixture.staff)
+        for params in (
+            {"offering_uuid": offering.uuid.hex},
+            {"offering": marketplace_factories.OfferingFactory.get_url(offering)},
+        ):
+            response = self.client.get(self.url, params)
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(
+                [campaign["uuid"] for campaign in response.data],
+                [self.fixture.campaign.uuid.hex],
+            )
+
     def test_orders(self):
         url = factories.CampaignFactory.get_url(self.fixture.campaign, "orders")
         self.client.force_authenticate(self.fixture.staff)

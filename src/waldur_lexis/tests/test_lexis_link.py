@@ -1,3 +1,5 @@
+import uuid
+
 import responses
 from ddt import data, ddt
 from django.test import override_settings
@@ -344,3 +346,25 @@ class LexisLinkUpdateTest(test.APITestCase):
         # The schema has to say so too, or generated clients fail to parse it.
         field = serializers.LexisLinkSerializer().fields["resource_end_date"]
         self.assertTrue(field.allow_null)
+
+
+class LexisLinkFilterTest(test.APITestCase):
+    def setUp(self):
+        self.fixture = fixtures.MarketplaceFixture()
+        robot_account = factories.RobotAccountFactory(
+            resource=self.fixture.resource, type="hl000", username="robot"
+        )
+        self.lexis_link = models.LexisLink.objects.create(
+            robot_account=robot_account, heappe_project_id=1
+        )
+        self.url = reverse("lexis-link-list")
+
+    def test_filter_by_customer(self):
+        self.client.force_authenticate(self.fixture.staff)
+        for customer_uuid, expected in (
+            (self.fixture.customer.uuid.hex, [self.lexis_link.uuid.hex]),
+            (uuid.uuid4().hex, []),
+        ):
+            response = self.client.get(self.url, {"customer_uuid": customer_uuid})
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual([link["uuid"] for link in response.data], expected)

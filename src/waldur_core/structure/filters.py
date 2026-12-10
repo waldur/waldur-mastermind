@@ -1396,7 +1396,8 @@ class NaturalCodeOrderingFilter(django_filters.OrderingFilter):
                 else:
                     ordering.extend([length_expr.asc(), "code"])
             else:
-                ordering.append(field)
+                # The parameter is the public name; order by the field it maps to.
+                ordering.append(self.get_ordering_value(field))
         return qs.order_by(*ordering)
 
 
@@ -1597,7 +1598,8 @@ class NotificationTemplateFilter(NameFilterSet):
         return queryset.exclude(uuid__in=overridden_uuids)
 
 
-class NotificationFilter(NameFilterSet):
+class NotificationFilter(django_filters.FilterSet):
+    # A notification has a key and a description, no name: search them with query.
     query = django_filters.CharFilter(
         method="filter_query", label="Filter by key or description"
     )

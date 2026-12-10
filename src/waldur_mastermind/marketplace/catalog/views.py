@@ -344,7 +344,7 @@ class ServiceProviderOfferingsViewSet(
     serializer_class = catalog_serializers.ProviderOfferingSerializer
     queryset = catalog_models.Offering.objects.all()
     filter_backends = (DjangoFilterBackend,)
-    filterset_class = catalog_filters.OfferingFilter
+    filterset_class = catalog_filters.PublicOfferingFilter
     facet_fields = catalog_filters.OFFERING_FACETS
     # types counts the rows that list shows.
     access_filtered_actions = ("types",)
@@ -2600,7 +2600,7 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
     queryset = catalog_models.Offering.objects.filter()
     lookup_field = "uuid"
     serializer_class = catalog_serializers.PublicOfferingDetailsSerializer
-    filterset_class = catalog_filters.OfferingFilter
+    filterset_class = catalog_filters.PublicOfferingFilter
     facet_fields = catalog_filters.OFFERING_FACETS
     permission_classes = []
 
