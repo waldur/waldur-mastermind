@@ -1514,7 +1514,7 @@ def prefetch_answers(contributions):
             checklist_id__in=checklist_ids, parent__isnull=True
         )
         .order_by("order")
-        .prefetch_related("dependencies")
+        .prefetch_related("dependencies", "children__dependencies")
     ):
         questions[question.checklist_id].append(question)
     for contribution in contributions:

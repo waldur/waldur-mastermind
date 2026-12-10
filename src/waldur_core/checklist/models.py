@@ -78,17 +78,22 @@ class Checklist(
                 "question_options",
                 "dependencies__depends_on_question",
                 "children__question_options",
+                "children__dependencies__depends_on_question",
             )
         )
 
     def get_visibility_questions(self):
         """Top-level questions in display order with only what visibility and
-        progress read prefetched: a repeating group's questions tell whether
-        its rows are complete."""
+        progress read prefetched: a repeating group's questions, and their
+        dependencies, tell whether its rows are complete."""
         return (
             self.questions.filter(parent__isnull=True)
             .order_by("order")
-            .prefetch_related("dependencies", "children__question_options")
+            .prefetch_related(
+                "dependencies",
+                "children__question_options",
+                "children__dependencies",
+            )
         )
 
     def get_visible_questions(
@@ -113,7 +118,8 @@ class Checklist(
         """Progress of ``answers`` (question id to answer) through the checklist.
 
         A question hidden by its dependencies cannot be answered, so it is neither
-        required nor counted in the percentage. Pass ``{}`` for no answers yet,
+        required nor counted in the percentage; neither is a question of a
+        repeating group hidden in every row. Pass ``{}`` for no answers yet,
         and ``questions`` from ``get_visibility_questions()`` when checking many
         sets of answers to one checklist.
         """
@@ -128,7 +134,10 @@ class Checklist(
             # A repeating group with rows still being filled in is unanswered.
             and (
                 not question.is_repeating_group
-                or question.is_group_answer_complete(answers[question.id].answer_data)
+                or question.is_group_answer_complete(
+                    answers[question.id].answer_data,
+                    question.hidden_children_ids(answers, questions),
+                )
             )
         }
         unanswered = {
@@ -389,6 +398,29 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         ``all()`` keeps a prefetch of ``children`` usable."""
         return sorted(self.children.all(), key=lambda child: (child.order, child.id))
 
+    def hidden_children_ids(self, answers, questions=None) -> set[int]:
+        """Ids of the group's questions that ``answers`` (question id to
+        answer) hide.
+
+        A question of a group may depend on top-level questions of its
+        checklist. Their answers show or hide it in every row, decided as for
+        a top-level question (``utils.visible_question_ids``): a hidden
+        question's cells are kept, but neither checked nor required.
+        ``questions`` are the checklist's top-level questions with their
+        dependencies prefetched; they are loaded only when a question of the
+        group has dependencies. The group's ``children__dependencies`` should
+        be prefetched.
+        """
+        conditional = [
+            child for child in self.get_children() if child.dependencies.all()
+        ]
+        if not conditional:
+            return set()
+        if questions is None:
+            questions = self.checklist.get_visibility_questions()
+        shown = utils.visible_question_ids([*questions, *conditional], answers)
+        return {child.id for child in conditional if child.id not in shown}
+
     def normalize_answer(self, answer_data):
         """The answer as it is stored.
 
@@ -429,7 +461,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         return rows or None
 
     def group_answer_errors(
-        self, answer_data, stored=None, check_phone_format=True
+        self, answer_data, stored=None, check_phone_format=True, hidden=frozenset()
     ) -> list[str]:
         """What keeps a repeating group's rows from being saved, as messages.
 
@@ -445,6 +477,9 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         unchanged answer (see ``is_valid_answer``). With
         ``check_phone_format`` false, phone numbers are not held to E.164
         form at all.
+
+        The cells of ``hidden``, ids of the group's questions hidden for the
+        answers (``hidden_children_ids``), are kept as they are, unchecked.
         """
         if not isinstance(answer_data, list):
             return [_("The answer must be a list of rows.")]
@@ -484,15 +519,22 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                     )
                 elif value in (None, "", []):
                     continue
-                elif not child.is_valid_answer(
-                    value,
-                    previous=value
-                    if isinstance(value, str)
-                    and (
-                        not check_phone_format
-                        or value in stored_phones.get(child.uuid.hex, ())
+                elif not (
+                    # A question the top-level answers hide keeps its cells
+                    # as sent, typed in before it was hidden: they are held
+                    # to their type, not to its range or phone format.
+                    utils.is_valid_answer(value, child.question_type)
+                    if child.id in hidden
+                    else child.is_valid_answer(
+                        value,
+                        previous=value
+                        if isinstance(value, str)
+                        and (
+                            not check_phone_format
+                            or value in stored_phones.get(child.uuid.hex, ())
+                        )
+                        else None,
                     )
-                    else None,
                 ):
                     errors.append(
                         _(
@@ -507,21 +549,27 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                     )
         return errors
 
-    def is_group_answer_complete(self, answer_data) -> bool:
+    def is_group_answer_complete(self, answer_data, hidden=frozenset()) -> bool:
         """Whether a repeating group is fully answered: its rows can be saved,
         there are at least ``min_items`` of them, and at least one, and every
-        row answers each required question of the group.
+        row answers each required question of the group that is shown.
+        ``hidden`` are the ids of the group's questions hidden for the answers
+        (``hidden_children_ids``).
 
         Phone numbers are not held to E.164 form here: the rows are already
         stored, and an answer saved before the format was checked is still an
         answer."""
         if not answer_data or self.group_answer_errors(
-            answer_data, check_phone_format=False
+            answer_data, check_phone_format=False, hidden=hidden
         ):
             return False
         if self.min_items is not None and len(answer_data) < self.min_items:
             return False
-        required = [child.uuid.hex for child in self.get_children() if child.required]
+        required = [
+            child.uuid.hex
+            for child in self.get_children()
+            if child.required and child.id not in hidden
+        ]
         for row in answer_data:
             cells = {utils.uuid_hex_or_none(key): value for key, value in row.items()}
             if any(cells.get(key) in (None, "", []) for key in required):

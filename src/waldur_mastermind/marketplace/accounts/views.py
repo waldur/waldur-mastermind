@@ -1721,7 +1721,7 @@ class OfferingUserChecklistCompletionsViewSet(core_views.ReadOnlyActionsViewSet)
                     "checklist__questions",
                     queryset=checklist_models.Question.objects.order_by(
                         "order"
-                    ).prefetch_related("dependencies"),
+                    ).prefetch_related("dependencies", "children__dependencies"),
                 ),
             )
         )

@@ -1,3 +1,6 @@
+from types import SimpleNamespace
+
+from django.db.models import prefetch_related_objects
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -101,6 +104,31 @@ class QuestionOptionsAdminSerializer(QuestionOptionsSerializer):
         }
 
 
+def group_dependency_error(parent_id, checklist_id, depends_on_question):
+    """Why a question placed in group ``parent_id`` of checklist
+    ``checklist_id`` (no group for a top-level question) cannot depend on
+    ``depends_on_question``, or None when it can.
+
+    A question of a group may depend on a top-level question of its checklist:
+    the answer shows or hides it in every row. Nothing else of a group takes
+    part in a dependency: a row has no answer of its own for another question
+    to depend on, and a dependency between questions of a row would have to be
+    evaluated row by row, which it is not.
+    """
+    if depends_on_question.parent_id:
+        return "A question cannot depend on a question inside a repeating group."
+    if not parent_id:
+        return None
+    if depends_on_question.checklist_id != checklist_id:
+        return (
+            "A question inside a repeating group can only depend on a question "
+            "of its own checklist."
+        )
+    if depends_on_question.pk == parent_id:
+        return "A question inside a repeating group cannot depend on its own group."
+    return None
+
+
 class QuestionDependencySerializer(
     core_serializers.AugmentedSerializerMixin, serializers.HyperlinkedModelSerializer
 ):
@@ -123,16 +151,17 @@ class QuestionDependencySerializer(
     )
 
     def validate(self, attrs):
-        question = attrs.get("question")
-        depends_on_question = attrs.get("depends_on_question")
+        # A partial update may leave either question as it is.
+        question = _effective(attrs, self.instance, "question")
+        depends_on_question = _effective(attrs, self.instance, "depends_on_question")
         required_answer_value = attrs.get("required_answer_value")
         operator = attrs.get("operator")
 
-        if question.parent_id or depends_on_question.parent_id:
-            raise serializers.ValidationError(
-                "A question inside a repeating group can neither depend on "
-                "another question nor be depended on."
-            )
+        error = group_dependency_error(
+            question.parent_id, question.checklist_id, depends_on_question
+        )
+        if error:
+            raise serializers.ValidationError(error)
 
         # Check for circular dependencies
         if models.QuestionDependency.is_circular(question, depends_on_question):
@@ -302,11 +331,42 @@ class QuestionDependencyInfoSerializer(serializers.Serializer):
     conditions = QuestionConditionSerializer(many=True)
 
 
-class RepeatingGroupChildSerializer(serializers.ModelSerializer):
+class DependenciesInfoMixin:
+    """Serves a question's ``dependencies_info``: the conditions on other
+    questions' answers that show it. Declare the field as a
+    ``SerializerMethodField``."""
+
+    @extend_schema_field(QuestionDependencyInfoSerializer(allow_null=True))
+    def get_dependencies_info(self, obj):
+        """Return dependency information for conditional questions."""
+        # all() rather than exists(): it is served from a prefetch.
+        dependencies = obj.dependencies.all()
+        if not dependencies:
+            return None
+
+        return {
+            "logic": obj.dependency_logic_operator,
+            "conditions": [
+                {
+                    "question_uuid": dep.depends_on_question.uuid.hex,
+                    "question_description": dep.depends_on_question.description,
+                    "operator": dep.operator,
+                    "required_value": dep.required_answer_value,
+                }
+                for dep in dependencies
+            ],
+        }
+
+
+class RepeatingGroupChildSerializer(DependenciesInfoMixin, serializers.ModelSerializer):
     """A question of a repeating group, as one column of its rows. Its answers
-    are the cells of the group's answer, keyed by its UUID in hex."""
+    are the cells of the group's answer, keyed by its UUID in hex.
+
+    Its ``dependencies_info`` names top-level questions only: their answers
+    show or hide the column in every row."""
 
     question_options = QuestionOptionsSerializer(many=True, read_only=True)
+    dependencies_info = serializers.SerializerMethodField()
 
     class Meta:
         model = models.Question
@@ -322,11 +382,12 @@ class RepeatingGroupChildSerializer(serializers.ModelSerializer):
             "max_value",
             "rich_text_char_limit",
             "rich_text_toolbar_level",
+            "dependencies_info",
         )
         read_only_fields = fields
 
 
-class QuestionWithAnswerSerializer(serializers.ModelSerializer):
+class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSerializer):
     """Generic serializer for questions with existing answer context (basic view - no review logic)."""
 
     existing_answer = serializers.SerializerMethodField()
@@ -478,27 +539,6 @@ class QuestionWithAnswerSerializer(serializers.ModelSerializer):
         if obj.should_show_guidance(answer.answer_data):
             return obj.user_guidance if obj.user_guidance.strip() else None
         return None
-
-    @extend_schema_field(QuestionDependencyInfoSerializer(allow_null=True))
-    def get_dependencies_info(self, obj):
-        """Return dependency information for conditional questions."""
-        # all() rather than exists(): it is served from a prefetch.
-        dependencies = obj.dependencies.all()
-        if not dependencies:
-            return None
-
-        return {
-            "logic": obj.dependency_logic_operator,
-            "conditions": [
-                {
-                    "question_uuid": dep.depends_on_question.uuid.hex,
-                    "question_description": dep.depends_on_question.description,
-                    "operator": dep.operator,
-                    "required_value": dep.required_answer_value,
-                }
-                for dep in dependencies
-            ],
-        }
 
 
 class QuestionWithAnswerReviewerSerializer(QuestionWithAnswerSerializer):
@@ -808,6 +848,18 @@ def validate_repeating_group(attrs, instance=None):
                 "min_items cannot be greater than max_items."
             )
 
+    checklist = _effective(attrs, instance, "checklist")
+    if (
+        instance is not None
+        and checklist is not None
+        and checklist.pk != instance.checklist_id
+        and instance.dependent_questions.filter(question__parent__isnull=False).exists()
+    ):
+        raise serializers.ValidationError(
+            "Questions inside a repeating group depend on the question: it "
+            "cannot be moved to another checklist."
+        )
+
     if parent is None:
         return
     if parent.question_type != group_type:
@@ -816,7 +868,6 @@ def validate_repeating_group(attrs, instance=None):
         )
     if instance is not None and parent.pk == instance.pk:
         raise serializers.ValidationError("A question cannot contain itself.")
-    checklist = _effective(attrs, instance, "checklist")
     if checklist is not None and parent.checklist_id != checklist.pk:
         raise serializers.ValidationError(
             "A question and its repeating group must belong to the same checklist."
@@ -833,13 +884,23 @@ def validate_repeating_group(attrs, instance=None):
             "A question inside a repeating group cannot trigger a review: "
             "set the review on the group instead."
         )
-    has_dependencies = instance is not None and (
-        instance.dependencies.exists() or instance.dependent_questions.exists()
-    )
-    if has_dependencies:
+    if instance is None:
+        return
+    if instance.dependent_questions.exists():
         raise serializers.ValidationError(
-            "A question with dependencies cannot be placed inside a repeating group."
+            "A question other questions depend on cannot be placed inside a "
+            "repeating group."
         )
+    # Its own dependencies must be ones a question of the group may have.
+    for dependency in instance.dependencies.select_related("depends_on_question"):
+        error = group_dependency_error(
+            parent.pk, parent.checklist_id, dependency.depends_on_question
+        )
+        if error:
+            raise serializers.ValidationError(
+                "The question cannot be placed inside the repeating group with "
+                f"its dependency on '{dependency.depends_on_question}': {error}"
+            )
 
 
 FILE_QUESTION_TYPES = (enums.QuestionTypes.FILE, enums.QuestionTypes.MULTIPLE_FILES)
@@ -899,6 +960,8 @@ class AnswerSubmitSerializer(serializers.Serializer):
                 "answer it in a row of the group's answer."
             )
 
+        if question.is_repeating_group:
+            prefetch_related_objects([question], "children__dependencies")
         answer_data = question.normalize_answer(answer_data)
         attrs["answer_data"] = answer_data
 
@@ -921,16 +984,18 @@ class AnswerSubmitSerializer(serializers.Serializer):
             elif answer_data in stored:
                 previous = answer_data
 
-        # A repeating group says which row and question are wrong.
+        # Validate answer data for question type (skip validation for null
+        # values - they indicate removal). A repeating group says which row and
+        # question are wrong, and leaves the cells of a question its checklist's
+        # answers hide unchecked.
         if answer_data is not None and question.is_repeating_group:
-            errors = question.group_answer_errors(answer_data, previous)
+            hidden = question.hidden_children_ids(self._answers_shown_with(completion))
+            errors = question.group_answer_errors(answer_data, previous, hidden=hidden)
             if errors:
                 raise serializers.ValidationError(
                     [f"{question.description}: {error}" for error in errors]
                 )
-
-        # Validate answer data for question type (skip validation for null values - they indicate removal)
-        if answer_data is not None and not question.is_valid_answer(
+        elif answer_data is not None and not question.is_valid_answer(
             answer_data, previous
         ):
             if question.question_type == enums.QuestionTypes.PHONE_NUMBER:
@@ -950,6 +1015,45 @@ class AnswerSubmitSerializer(serializers.Serializer):
 
         attrs["question"] = question
         return attrs
+
+    def _answers_shown_with(self, completion):
+        """The answers that decide which questions are shown, as visibility
+        reads them: those stored, with the answers sent in the same request in
+        their place. A question of a repeating group that an answer sent with
+        the rows shows or hides is judged by that answer."""
+        key = ("_answers_shown_with", completion.pk)
+        if key in self.context:
+            return self.context[key]
+        answers = dict(completion.get_latest_answers()) if completion.pk else {}
+        if isinstance(self.parent, serializers.ListSerializer):
+            sent = getattr(self.parent, "initial_data", [])
+        else:
+            sent = [getattr(self, "initial_data", None)]
+        sent_values = {
+            utils.uuid_hex_or_none(item.get("question_uuid")): item.get("answer_data")
+            for item in sent
+            if isinstance(item, dict)
+        }
+        sent_values.pop(None, None)
+        for question in completion.checklist.questions.filter(
+            parent__isnull=True, uuid__in=list(sent_values)
+        ):
+            value = question.normalize_answer(sent_values[question.uuid.hex])
+            if value is None:
+                # Saving no answer deletes the sender's own: another user's
+                # latest answer, if any, stands for the question after it.
+                answers.pop(question.id, None)
+                request = self.context.get("request")
+                others = completion.answers.filter(question=question)
+                if request is not None:
+                    others = others.exclude(user=request.user)
+                other = utils.latest_answers_by_question(others).get(question.id)
+                if other is not None:
+                    answers[question.id] = other
+            else:
+                answers[question.id] = SimpleNamespace(answer_data=value)
+        self.context[key] = answers
+        return answers
 
     def _refuse_files_from_elsewhere(self, question, completion, answer_data):
         """Refuse an already-stored file that this completion's answers do not hold.
