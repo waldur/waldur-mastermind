@@ -103,7 +103,9 @@ class CallFilter(django_filters.FilterSet):
         method="filter_open_for_offering_uuid",
         label="Calls the offering can be requested through right now",
     )
-    state = django_filters.MultipleChoiceFilter(choices=CallStates.CHOICES)
+    state = django_filters.MultipleChoiceFilter(
+        choices=CallStates.CHOICES, distinct=False
+    )
     o = django_filters.OrderingFilter(
         fields=("manager__customer__name", "created", "name")
     )
@@ -112,7 +114,7 @@ class CallFilter(django_filters.FilterSet):
     )
     name = django_filters.CharFilter(lookup_expr="icontains")
     offerings_provider_uuid = core_filters.RelatedUUIDFilter(
-        view_name="customer-detail", field_name="offerings__customer__uuid"
+        view_name="customer-detail", method="filter_offerings_provider_uuid"
     )
 
     class Meta:
@@ -140,6 +142,16 @@ class CallFilter(django_filters.FilterSet):
     def filter_offering_uuid(self, queryset, name, value):
         return queryset.filter(offerings__uuid=value).distinct()
 
+    def filter_offerings_provider_uuid(self, queryset, name, value):
+        # A subquery, not a join through the offerings: a call with two
+        # offerings of the provider would be listed, and counted, twice. The
+        # state filter's DISTINCT used to hide that when the two were combined.
+        return queryset.filter(
+            id__in=models.RequestedOffering.objects.filter(
+                offering__customer__uuid=value
+            ).values("call_id")
+        )
+
     def filter_open_for_offering_uuid(self, queryset, name, value):
         """Calls a proposal for this offering can be submitted to right now.
 
@@ -160,7 +172,8 @@ class PublicCallFilter(CallFilter):
             (value, label)
             for value, label in CallStates.CHOICES
             if value in (CallStates.ACTIVE, CallStates.ARCHIVED)
-        ]
+        ],
+        distinct=False,
     )
 
 
@@ -255,7 +268,14 @@ class ProposalFilter(django_filters.FilterSet):
     round_uuid = core_filters.RelatedUUIDFilter(
         view_name="call-round-detail", field_name="round__uuid"
     )
-    state = django_filters.MultipleChoiceFilter(choices=ProposalStates.CHOICES)
+    # distinct=False here and on every MultipleChoiceFilter of a column (or a
+    # forward FK's column): the default wraps the whole list query, page and
+    # count, in SELECT DISTINCT over every annotation, which removes no row
+    # and took the proposal list from 0.3 s to 12 s. test_filter_distinct
+    # guards it.
+    state = django_filters.MultipleChoiceFilter(
+        choices=ProposalStates.CHOICES, distinct=False
+    )
     # The key of a step of the proposal's call: each call names its own.
     workflow_step = core_filters.CharInFilter(
         field_name="current_step__step", label="Current workflow step"
@@ -661,7 +681,9 @@ class ReviewFilter(django_filters.FilterSet):
         field_name="reviewer__uuid",
         method="filter_reviewer_uuid",
     )
-    state = django_filters.MultipleChoiceFilter(choices=models.Review.States.CHOICES)
+    state = django_filters.MultipleChoiceFilter(
+        choices=models.Review.States.CHOICES, distinct=False
+    )
     due_within_days = django_filters.NumberFilter(
         method="filter_due_within_days",
         min_value=0,
@@ -727,12 +749,17 @@ class RequestedOfferingFilter(django_filters.FilterSet):
         view_name="proposal-public-call-detail", field_name="call__uuid"
     )
     call_state = django_filters.MultipleChoiceFilter(
-        field_name="call__state", choices=CallStates.CHOICES, label="Call state"
+        field_name="call__state",
+        choices=CallStates.CHOICES,
+        label="Call state",
+        distinct=False,
     )
     o = django_filters.OrderingFilter(
         fields=("created", "state", "offering__name", "call__name")
     )
-    state = django_filters.MultipleChoiceFilter(choices=RequestedOfferingStates.CHOICES)
+    state = django_filters.MultipleChoiceFilter(
+        choices=RequestedOfferingStates.CHOICES, distinct=False
+    )
 
     class Meta:
         model = models.RequestedOffering
@@ -786,6 +813,7 @@ class RequestedResourceFilter(django_filters.FilterSet):
         field_name="proposal__state",
         choices=ProposalStates.CHOICES,
         label="Proposal state",
+        distinct=False,
     )
     query = django_filters.CharFilter(
         method="filter_query",
@@ -876,7 +904,9 @@ class ExpertiseCategoryFilter(django_filters.FilterSet):
 
 class ReviewerRegistryFilter(django_filters.FilterSet):
     query = django_filters.CharFilter(method="filter_query")
-    standing = django_filters.MultipleChoiceFilter(choices=ReviewerStandings.CHOICES)
+    standing = django_filters.MultipleChoiceFilter(
+        choices=ReviewerStandings.CHOICES, distinct=False
+    )
     publication_pending = django_filters.BooleanFilter(
         method="filter_publication_pending", widget=BooleanWidget
     )
@@ -920,12 +950,17 @@ class ReviewerProfileFilter(django_filters.FilterSet):
     has_orcid = django_filters.BooleanFilter(
         method="filter_has_orcid", widget=BooleanWidget
     )
+    # Through a reviewer's expertise, of which they have many: without
+    # DISTINCT a reviewer with two matching keywords was listed twice.
     expertise_keyword = django_filters.CharFilter(
-        field_name="expertise_set__expertise_keyword", lookup_expr="icontains"
+        field_name="expertise_set__expertise_keyword",
+        lookup_expr="icontains",
+        distinct=True,
     )
     expertise_category_uuid = core_filters.RelatedUUIDFilter(
         view_name="expertise-category-detail",
         field_name="expertise_set__expertise_category__uuid",
+        distinct=True,
     )
     o = django_filters.OrderingFilter(
         fields=(
@@ -973,16 +1008,19 @@ class ConflictOfInterestFilter(django_filters.FilterSet):
     )
     reviewer_name = django_filters.CharFilter(method="filter_reviewer_name")
     coi_type = django_filters.MultipleChoiceFilter(
-        choices=models.ConflictOfInterest._meta.get_field("coi_type").choices
+        choices=models.ConflictOfInterest._meta.get_field("coi_type").choices,
+        distinct=False,
     )
     severity = django_filters.ChoiceFilter(
         choices=models.ConflictOfInterest._meta.get_field("severity").choices
     )
     status = django_filters.MultipleChoiceFilter(
-        choices=models.ConflictOfInterest._meta.get_field("status").choices
+        choices=models.ConflictOfInterest._meta.get_field("status").choices,
+        distinct=False,
     )
     detection_method = django_filters.MultipleChoiceFilter(
-        choices=models.ConflictOfInterest._meta.get_field("detection_method").choices
+        choices=models.ConflictOfInterest._meta.get_field("detection_method").choices,
+        distinct=False,
     )
     o = django_filters.OrderingFilter(
         fields=("detected_at", "severity", "status", "created")
@@ -1066,7 +1104,7 @@ class COIDetectionJobFilter(django_filters.FilterSet):
         choices=models.COIDetectionJob._meta.get_field("job_type").choices
     )
     state = django_filters.MultipleChoiceFilter(
-        choices=models.COIDetectionJob._meta.get_field("state").choices
+        choices=models.COIDetectionJob._meta.get_field("state").choices, distinct=False
     )
     o = django_filters.OrderingFilter(
         fields=("created", "started_at", "completed_at", "state")
@@ -1082,7 +1120,7 @@ class BulkStepDecisionFilter(django_filters.FilterSet):
         view_name="proposal-public-call-detail", field_name="call__uuid"
     )
     state = django_filters.MultipleChoiceFilter(
-        choices=models.BulkStepDecision._meta.get_field("state").choices
+        choices=models.BulkStepDecision._meta.get_field("state").choices, distinct=False
     )
     dry_run = django_filters.BooleanFilter()
     # A dialog follows one run in the background by its summary.
@@ -1105,7 +1143,7 @@ class ReviewerBidFilter(django_filters.FilterSet):
         view_name="reviewer-profile-detail", field_name="reviewer__uuid"
     )
     bid = django_filters.MultipleChoiceFilter(
-        choices=models.ReviewerBid._meta.get_field("bid").choices
+        choices=models.ReviewerBid._meta.get_field("bid").choices, distinct=False
     )
     o = django_filters.OrderingFilter(fields=("submitted_at", "modified_at", "bid"))
 
@@ -1122,7 +1160,8 @@ class ReviewerSuggestionFilter(django_filters.FilterSet):
         view_name="reviewer-profile-detail", field_name="reviewer__uuid"
     )
     status = django_filters.MultipleChoiceFilter(
-        choices=models.ReviewerSuggestion._meta.get_field("status").choices
+        choices=models.ReviewerSuggestion._meta.get_field("status").choices,
+        distinct=False,
     )
     min_affinity_score = django_filters.NumberFilter(
         field_name="affinity_score", lookup_expr="gte"
@@ -1157,7 +1196,7 @@ class AssignmentBatchFilter(django_filters.FilterSet):
         method="filter_status",
     )
     source = django_filters.MultipleChoiceFilter(
-        choices=models.AssignmentBatch._meta.get_field("source").choices
+        choices=models.AssignmentBatch._meta.get_field("source").choices, distinct=False
     )
     sent_after = django_filters.DateTimeFilter(field_name="sent_at", lookup_expr="gte")
     sent_before = django_filters.DateTimeFilter(field_name="sent_at", lookup_expr="lte")
