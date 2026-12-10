@@ -6,6 +6,7 @@ from rest_framework import status, test
 from rest_framework.reverse import reverse
 
 from waldur_core.configuration import config
+from waldur_core.core.models import Feature
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -432,6 +433,18 @@ class CapacityQuoteTest(QuoteFixture):
 
     def offerings(self, response):
         return {o["offering_name"]: o for o in response.data["offerings"]}
+
+    def test_hidden_while_cost_estimation_is_disabled(self):
+        Feature.objects.filter(key=enums.COST_ESTIMATION).update(value=False)
+        response = self.capacity([{"key": "prod:1", "sizing": {"vcpu": 1}}])
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_concealed_prices_hide_it(self):
+        Feature.objects.update_or_create(
+            key="marketplace.conceal_prices", defaults={"value": True}
+        )
+        response = self.capacity([{"key": "prod:1", "sizing": {"vcpu": 1}}])
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
     def test_each_sizing_is_priced_on_every_offering(self):
         response = self.capacity(

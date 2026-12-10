@@ -661,6 +661,8 @@ class InfosystemTemplateViewSet(FeatureGatedMixin, core_views.ActionsViewSet):
         "platforms": enums.COST_ESTIMATION,
         "service_offerings": enums.COST_ESTIMATION,
         "service_quote": enums.COST_ESTIMATION,
+        # Plan prices, as the quotes are: hidden with the cost estimation.
+        "capacity_quote": enums.COST_ESTIMATION,
     }
     create_permissions = update_permissions = partial_update_permissions = [
         structure_permissions.is_staff
