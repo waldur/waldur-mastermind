@@ -17,7 +17,8 @@ so callers write ``catalog_services.<command>``:
     staff, refuses an offering that has live resources or has left draft.
     ``move_offering`` hands the offering to another organization and
     publishes ``catalog.events.OfferingMoved``.
-``configuration`` -- overview, integration and option forms
+``configuration`` -- overview, integration, option forms and the rest of
+the offering's settings
     ``update_offering_overview`` writes the fields the provider describes
     the offering with. ``update_offering_integration`` merges plugin and
     secret options, replaces the agent configuration (authorized against the
@@ -29,7 +30,16 @@ so callers write ``catalog_services.<command>``:
     and publish ``catalog.events.OfferingResourceOptionsChanged``. Dropping a
     paired resource option passes ``dependents.Changes.OPTION_UNPAIRED``.
     ``normalize_offering_options`` and ``without_unpublished_release`` are
-    helpers for apps that write offerings themselves.
+    helpers for apps that write offerings themselves. One command per
+    remaining setting writes only its columns under the lock:
+    ``update_offering_location``, ``update_offering_category``,
+    ``change_offering_type`` (basic and site-agent only,
+    ``catalog.utils.validate_offering_type_swap``),
+    ``set_offering_compliance_checklist``, ``update_offering_backend_id_rules``,
+    ``set_offering_backend_metadata``, ``update_offering_attributes`` (with a
+    revision), ``set_offering_image`` and ``remove_offering_image``,
+    ``set_offering_organization_groups``, ``set_offering_tags`` and
+    ``save_offering_user_attribute_config``.
 ``components`` -- custom components, billing mode, article codes
     ``create_offering_component``, ``update_offering_component`` and
     ``remove_offering_component`` change the offering's custom components;
@@ -46,6 +56,11 @@ so callers write ``catalog_services.<command>``:
     plan; ``update_plan_prices``, ``update_plan_quotas`` and
     ``update_plan_discounts`` write its price rows, and
     ``set_plan_organization_groups`` who may order it.
+``categories`` -- the category form
+    ``create_section``, ``create_attribute`` and ``update_attribute`` write
+    the sections and attributes a category's offerings fill in, generating a
+    free key when none is given (retrying on a collision at insert) and
+    keeping an attribute's options in step with its type.
 ``importing`` -- offering import
     ``import_offering_document`` writes an exported offering document, or a
     filled-in offering template, as a draft offering with the sections the
@@ -64,6 +79,12 @@ Locks
 from waldur_mastermind.marketplace.catalog.services._common import (  # noqa: F401
     OfferingActor,
 )
+from waldur_mastermind.marketplace.catalog.services.categories import (  # noqa: F401
+    create_attribute,
+    create_section,
+    make_unique_key,
+    update_attribute,
+)
 from waldur_mastermind.marketplace.catalog.services.components import (  # noqa: F401
     ARTICLE_CODE_MAX_LENGTH,
     apply_article_codes,
@@ -73,8 +94,21 @@ from waldur_mastermind.marketplace.catalog.services.components import (  # noqa:
     update_offering_component,
 )
 from waldur_mastermind.marketplace.catalog.services.configuration import (  # noqa: F401
+    OFFERING_IMAGE_FIELDS,
+    change_offering_type,
     normalize_offering_options,
+    remove_offering_image,
+    save_offering_user_attribute_config,
+    set_offering_backend_metadata,
+    set_offering_compliance_checklist,
+    set_offering_image,
+    set_offering_organization_groups,
+    set_offering_tags,
+    update_offering_attributes,
+    update_offering_backend_id_rules,
+    update_offering_category,
     update_offering_integration,
+    update_offering_location,
     update_offering_options,
     update_offering_overview,
     update_offering_resource_options,

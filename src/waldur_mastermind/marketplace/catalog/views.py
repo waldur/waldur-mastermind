@@ -1203,11 +1203,9 @@ class BaseProviderOfferingViewSet(
         if not isinstance(request.data, dict):
             raise rf_exceptions.ValidationError("Dictionary is expected.")
         validate_attributes(request.data, offering.category)
-        offering.attributes = request.data
-        with reversion.create_revision():
-            offering.save(update_fields=["attributes"])
-            reversion.set_user(self.request.user)
-            reversion.set_comment("Offering attributes have been updated via REST API")
+        catalog_services.update_offering_attributes(
+            offering=offering, attributes=request.data, user=request.user
+        )
         return Response(status=status.HTTP_200_OK)
 
     update_attributes_permissions = [
@@ -1218,12 +1216,11 @@ class BaseProviderOfferingViewSet(
     ]
     update_attributes_validators = update_validators
 
-    def _update_action(self, request):
+    def _validated(self, request) -> tuple[catalog_models.Offering, dict]:
         offering: catalog_models.Offering = self.get_object()
         serializer = self.get_serializer(offering, data=request.data)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(status=status.HTTP_200_OK)
+        return offering, serializer.validated_data
 
     @staticmethod
     def _extract_validation_errors(exc):
@@ -1250,7 +1247,11 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_location(self, request, uuid=None):
-        return self._update_action(request)
+        offering, data = self._validated(request)
+        catalog_services.update_offering_location(
+            offering=offering, latitude=data["latitude"], longitude=data["longitude"]
+        )
+        return Response(status=status.HTTP_200_OK)
 
     update_location_permissions = [
         permission_factory(
@@ -1271,7 +1272,11 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_description(self, request, uuid=None):
-        return self._update_action(request)
+        offering, data = self._validated(request)
+        catalog_services.update_offering_category(
+            offering=offering, category=data["category"]
+        )
+        return Response(status=status.HTTP_200_OK)
 
     update_description_permissions = [
         permission_factory(
@@ -1321,7 +1326,11 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_type(self, request, uuid=None):
-        return self._update_action(request)
+        offering, data = self._validated(request)
+        catalog_services.change_offering_type(
+            offering=offering, offering_type=data["type"]
+        )
+        return Response(status=status.HTTP_200_OK)
 
     update_type_permissions = [catalog_permissions.can_update_offering]
     update_type_validators = update_validators
@@ -1515,7 +1524,14 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_compliance_checklist(self, request, uuid=None):
-        return self._update_action(request)
+        offering, data = self._validated(request)
+        # The field is optional: a request without it leaves the checklist as
+        # it is, and only an explicit null detaches it.
+        if "compliance_checklist" in data:
+            catalog_services.set_offering_compliance_checklist(
+                offering=offering, checklist=data["compliance_checklist"]
+            )
+        return Response(status=status.HTTP_200_OK)
 
     update_compliance_checklist_permissions = [
         permission_factory(
@@ -1529,20 +1545,21 @@ class BaseProviderOfferingViewSet(
     )
 
     def _update_media(
-        self, request: Request, serializer_class: type[Serializer]
+        self, request: Request, serializer_class: type[Serializer], field: str
     ) -> Response:
         """Helper for updating offering media."""
         offering: catalog_models.Offering = self.get_object()
         serializer = serializer_class(instance=offering, data=request.data)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        catalog_services.set_offering_image(
+            offering=offering, field=field, image=serializer.validated_data[field]
+        )
         return Response(status=status.HTTP_200_OK)
 
     def _delete_media(self, media_field: str) -> Response:
         """Helper for deleting offering media."""
         offering: catalog_models.Offering = self.get_object()
-        getattr(offering, media_field).delete()
-        offering.save()
+        catalog_services.remove_offering_image(offering=offering, field=media_field)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @extend_schema(
@@ -1554,7 +1571,7 @@ class BaseProviderOfferingViewSet(
     @action(detail=True, methods=["post"])
     def update_thumbnail(self, request, uuid=None):
         return self._update_media(
-            request, catalog_serializers.OfferingThumbnailSerializer
+            request, catalog_serializers.OfferingThumbnailSerializer, "thumbnail"
         )
 
     @extend_schema(
@@ -1575,7 +1592,9 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_image(self, request, uuid=None):
-        return self._update_media(request, catalog_serializers.OfferingImageSerializer)
+        return self._update_media(
+            request, catalog_serializers.OfferingImageSerializer, "image"
+        )
 
     @extend_schema(
         summary="Delete offering image",
@@ -1777,7 +1796,10 @@ class BaseProviderOfferingViewSet(
             instance=offering, context={"request": request}, data=request.data
         )
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        catalog_services.set_offering_organization_groups(
+            offering=offering,
+            organization_groups=serializer.validated_data["organization_groups"],
+        )
         return Response(status=status.HTTP_200_OK)
 
     update_organization_groups_permissions = [structure_permissions.is_owner]
@@ -1792,7 +1814,9 @@ class BaseProviderOfferingViewSet(
     @action(detail=True, methods=["post"])
     def delete_organization_groups(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
-        offering.organization_groups.clear()
+        catalog_services.set_offering_organization_groups(
+            offering=offering, organization_groups=[]
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     delete_organization_groups_permissions = update_organization_groups_permissions
@@ -1811,7 +1835,9 @@ class BaseProviderOfferingViewSet(
             instance=offering, context={"request": request}, data=request.data
         )
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        catalog_services.set_offering_tags(
+            offering=offering, tags=serializer.validated_data["tags"]
+        )
         return Response(status=status.HTTP_200_OK)
 
     update_tags_permissions = [structure_permissions.is_owner]
@@ -1826,7 +1852,7 @@ class BaseProviderOfferingViewSet(
     @action(detail=True, methods=["post"])
     def delete_tags(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
-        offering.tags.clear()
+        catalog_services.set_offering_tags(offering=offering, tags=[])
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     delete_tags_permissions = update_tags_permissions
@@ -2191,10 +2217,13 @@ class BaseProviderOfferingViewSet(
     @action(detail=True, methods=["POST"])
     def set_backend_metadata(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
-        offering_data = request.data
-        serializer = self.get_serializer(offering, data=offering_data, partial=True)
+        serializer = self.get_serializer(offering, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        if "backend_metadata" in serializer.validated_data:
+            catalog_services.set_offering_backend_metadata(
+                offering=offering,
+                backend_metadata=serializer.validated_data["backend_metadata"],
+            )
 
         return Response(
             status=status.HTTP_200_OK,
@@ -2329,7 +2358,13 @@ class BaseProviderOfferingViewSet(
     )
     @action(detail=True, methods=["post"])
     def update_backend_id_rules(self, request, uuid=None):
-        return self._update_action(request)
+        offering, data = self._validated(request)
+        # Optional, as the model gives it a default: without it nothing changes.
+        if "backend_id_rules" in data:
+            catalog_services.update_offering_backend_id_rules(
+                offering=offering, backend_id_rules=data["backend_id_rules"]
+            )
+        return Response(status=status.HTTP_200_OK)
 
     update_backend_id_rules_permissions = [
         permission_factory(
@@ -2806,8 +2841,18 @@ class BaseProviderOfferingViewSet(
             )
 
         serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(serializer.data, status=status.HTTP_200_OK)
+        changes = dict(serializer.validated_data)
+        # The config belongs to the offering in the URL, whatever the body says.
+        changes.pop("offering", None)
+        config = catalog_services.save_offering_user_attribute_config(
+            offering=offering, changes=changes
+        )
+        return Response(
+            catalog_serializers.OfferingUserAttributeConfigSerializer(
+                config, context=self.get_serializer_context()
+            ).data,
+            status=status.HTTP_200_OK,
+        )
 
     update_user_attribute_config_permissions = [structure_permissions.is_owner]
     update_user_attribute_config_validators = update_validators
@@ -3778,6 +3823,11 @@ class SectionViewSet(rf_viewsets.ModelViewSet):
             return catalog_serializers.SectionCreateSerializer
         return super().get_serializer_class()
 
+    def perform_create(self, serializer):
+        serializer.instance = catalog_services.create_section(
+            fields=serializer.validated_data
+        )
+
 
 @extend_schema_view(
     list=extend_schema(
@@ -3832,6 +3882,20 @@ class AttributeViewSet(rf_viewsets.ModelViewSet):
         if self.action == "create":
             return catalog_serializers.AttributeCreateSerializer
         return super().get_serializer_class()
+
+    def perform_create(self, serializer):
+        fields = dict(serializer.validated_data)
+        options = fields.pop("options", None)
+        serializer.instance = catalog_services.create_attribute(
+            fields=fields, options=options
+        )
+
+    def perform_update(self, serializer):
+        changes = dict(serializer.validated_data)
+        options = changes.pop("options", None)
+        serializer.instance = catalog_services.update_attribute(
+            attribute=serializer.instance, changes=changes, options=options
+        )
 
 
 @extend_schema_view(

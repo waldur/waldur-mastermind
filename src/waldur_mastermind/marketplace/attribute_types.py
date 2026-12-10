@@ -80,6 +80,10 @@ ATTRIBUTE_TYPES = (
 )
 
 
+#: Attribute types whose values are picked from the attribute's options.
+OPTION_ATTRIBUTE_TYPES = ("choice", "list")
+
+
 def get_attribute_type(name):
     attribute_type = {
         "boolean": BooleanAttribute,

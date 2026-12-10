@@ -15,7 +15,6 @@ from django.core.exceptions import (
     ValidationError,
 )
 from django.core.validators import DomainNameValidator
-from django.db import IntegrityError, transaction
 from django.db.models import (
     Prefetch,
     Q,
@@ -2138,30 +2137,11 @@ class ServiceProviderApiSecretCodeSerializer(serializers.Serializer):
     )
 
 
-OPTION_ATTRIBUTE_TYPES = ("choice", "list")
-
-
 def is_default_option(default, key) -> bool:
     """A list attribute's default is a list of option keys, a choice's is one key."""
     if isinstance(default, list):
         return key in default
     return default == key
-
-
-def make_unique_key(model, base: str, fallback: str, taken=(), **scope) -> str:
-    """Build a key that is free in ``model`` within ``scope``.
-
-    Section and attribute keys are primary keys shared by every category, so a
-    key derived from a title alone collides as soon as two categories use the
-    same section name; numbering the candidate keeps it readable.
-    """
-    base = slugify(base).replace("-", "_")[:240] or fallback
-    key = base
-    suffix = 2
-    while key in taken or model.objects.filter(key=key, **scope).exists():
-        key = f"{base}_{suffix}"
-        suffix += 1
-    return key
 
 
 def reject_key_change(serializer, attrs):
@@ -2175,27 +2155,6 @@ def reject_key_change(serializer, attrs):
         raise serializers.ValidationError(
             {"key": _("Key cannot be changed once it is created.")}
         )
-
-
-GENERATED_KEY_ATTEMPTS = 5
-
-
-def create_with_generated_key(create, validated_data, make_key):
-    """Create a row whose key was not given, retrying on a key collision.
-
-    The free key is looked up before the insert, so two requests generating
-    the same key at once would otherwise end in an IntegrityError.
-    """
-    taken = set()
-    for attempt in range(GENERATED_KEY_ATTEMPTS):
-        validated_data["key"] = make_key(taken)
-        try:
-            with transaction.atomic():
-                return create(validated_data)
-        except IntegrityError:
-            if attempt == GENERATED_KEY_ATTEMPTS - 1:
-                raise
-            taken.add(validated_data["key"])
 
 
 class NestedAttributeOptionSerializer(serializers.ModelSerializer):
@@ -5072,7 +5031,11 @@ class NestedOfferingAccessSubnetSerializer(serializers.ModelSerializer):
     inet = serializers.CharField()
 
 
-class OfferingBackendMetadataSerializer(serializers.ModelSerializer):
+class OfferingBackendMetadataSerializer(
+    ValidateOnlySerializerMixin, serializers.ModelSerializer
+):
+    written_by = "catalog.services.set_offering_backend_metadata"
+
     class Meta:
         model = catalog_models.Offering
         fields = ("backend_metadata",)
@@ -6175,7 +6138,10 @@ class OfferingPauseSerializer(serializers.ModelSerializer):
         fields = ["paused_reason"]
 
 
-class OfferingLocationUpdateSerializer(serializers.ModelSerializer):
+class OfferingLocationUpdateSerializer(
+    ValidateOnlySerializerMixin, serializers.ModelSerializer
+):
+    written_by = "catalog.services.update_offering_location"
     latitude = serializers.FloatField()
     longitude = serializers.FloatField()
 
@@ -6188,9 +6154,12 @@ class OfferingLocationUpdateSerializer(serializers.ModelSerializer):
 
 
 class OfferingDescriptionUpdateSerializer(
+    ValidateOnlySerializerMixin,
     core_serializers.AugmentedSerializerMixin,
     serializers.HyperlinkedModelSerializer,
 ):
+    written_by = "catalog.services.update_offering_category"
+
     class Meta:
         model = catalog_models.Offering
         fields = ("category",)
@@ -6279,7 +6248,10 @@ class OfferingOptionsUpdateSerializer(
         return options
 
 
-class OfferingTypeUpdateSerializer(serializers.ModelSerializer):
+class OfferingTypeUpdateSerializer(
+    ValidateOnlySerializerMixin, serializers.ModelSerializer
+):
+    written_by = "catalog.services.change_offering_type"
     # The legacy site-agent name is accepted and stored as the canonical one.
     type = serializers.ChoiceField(
         choices=sorted(SWAPPABLE_OFFERING_TYPES | {LEGACY_SITE_AGENT_OFFERING})
@@ -6293,17 +6265,8 @@ class OfferingTypeUpdateSerializer(serializers.ModelSerializer):
         return normalize_offering_type(offering_type)
 
     def validate(self, attrs):
-        if (
-            self.instance is not None
-            and normalize_offering_type(self.instance.type)
-            not in SWAPPABLE_OFFERING_TYPES
-        ):
-            raise serializers.ValidationError(
-                _(
-                    "Offering type can only be changed when the current type is one of: %(types)s."
-                )
-                % {"types": ", ".join(sorted(SWAPPABLE_OFFERING_TYPES))}
-            )
+        if self.instance is not None:
+            catalog_utils.validate_offering_type_swap(self.instance)
         return attrs
 
 
@@ -6347,7 +6310,10 @@ class OfferingResourceOptionsUpdateSerializer(
         return resource_options
 
 
-class OfferingComplianceChecklistUpdateSerializer(serializers.ModelSerializer):
+class OfferingComplianceChecklistUpdateSerializer(
+    ValidateOnlySerializerMixin, serializers.ModelSerializer
+):
+    written_by = "catalog.services.set_offering_compliance_checklist"
     compliance_checklist = serializers.SlugRelatedField(
         queryset=checklist_models.Checklist.objects.filter(
             checklist_type=checklist_enums.ChecklistTypes.OFFERING_COMPLIANCE
@@ -6897,7 +6863,11 @@ class AggregatedAccessSubnetsSerializer(serializers.Serializer):
     organization_subnets = OrganizationAccessSubnetRowSerializer(many=True)
 
 
-class OfferingBackendIdRulesUpdateSerializer(serializers.ModelSerializer):
+class OfferingBackendIdRulesUpdateSerializer(
+    ValidateOnlySerializerMixin, serializers.ModelSerializer
+):
+    written_by = "catalog.services.update_offering_backend_id_rules"
+
     class Meta:
         model = catalog_models.Offering
         fields = ("backend_id_rules",)
@@ -6972,7 +6942,10 @@ def add_service_provider_url(sender, fields, **kwargs):
     )
 
 
-class OfferingThumbnailSerializer(serializers.HyperlinkedModelSerializer):
+class OfferingThumbnailSerializer(
+    ValidateOnlySerializerMixin, serializers.HyperlinkedModelSerializer
+):
+    written_by = "catalog.services.set_offering_image"
     thumbnail = serializers.FileField(required=True, validators=[ImageValidator])
 
     class Meta:
@@ -6980,7 +6953,10 @@ class OfferingThumbnailSerializer(serializers.HyperlinkedModelSerializer):
         fields = ("thumbnail",)
 
 
-class OfferingImageSerializer(serializers.HyperlinkedModelSerializer):
+class OfferingImageSerializer(
+    ValidateOnlySerializerMixin, serializers.HyperlinkedModelSerializer
+):
+    written_by = "catalog.services.set_offering_image"
     image = serializers.ImageField(required=True)
 
     class Meta:
@@ -7006,21 +6982,14 @@ class MarkdownImageUploadResponseSerializer(serializers.Serializer):
     )
 
 
-class TagsSerializer(serializers.Serializer):
+class TagsSerializer(ValidateOnlySerializerMixin, serializers.Serializer):
+    written_by = "catalog.services.set_offering_tags"
     tags = serializers.SlugRelatedField(
         queryset=catalog_models.Tag.objects.all(),
         slug_field="uuid",
         required=False,
         many=True,
     )
-
-    def save(self, **kwargs):
-        offering = self.instance
-        tags = self.validated_data["tags"]
-        offering.tags.clear()
-
-        if tags:
-            offering.tags.add(*tags)
 
 
 class ProviderOfferingCostsSerializer(serializers.Serializer):
@@ -7222,7 +7191,10 @@ class AttributeOptionItemSerializer(serializers.ModelSerializer):
         return is_default_option(obj.attribute.default, obj.key)
 
 
-class AttributeSerializer(serializers.HyperlinkedModelSerializer):
+class AttributeSerializer(
+    ValidateOnlySerializerMixin, serializers.HyperlinkedModelSerializer
+):
+    written_by = "catalog.services.create_attribute and update_attribute"
     section_title = serializers.ReadOnlyField(source="section.title")
     options = AttributeOptionItemSerializer(many=True, required=False)
 
@@ -7260,7 +7232,7 @@ class AttributeSerializer(serializers.HyperlinkedModelSerializer):
 
         options = attrs.get("options")
         if options is not None:
-            if options and attribute_type not in OPTION_ATTRIBUTE_TYPES:
+            if options and attribute_type not in attribute_types.OPTION_ATTRIBUTE_TYPES:
                 raise serializers.ValidationError(
                     {
                         "options": _(
@@ -7274,7 +7246,10 @@ class AttributeSerializer(serializers.HyperlinkedModelSerializer):
                     {"options": _("Option keys must be unique.")}
                 )
             option_keys = keys
-        elif instance is not None and attribute_type in OPTION_ATTRIBUTE_TYPES:
+        elif (
+            instance is not None
+            and attribute_type in attribute_types.OPTION_ATTRIBUTE_TYPES
+        ):
             option_keys = list(instance.options.values_list("key", flat=True))
         else:
             option_keys = []
@@ -7298,71 +7273,6 @@ class AttributeSerializer(serializers.HyperlinkedModelSerializer):
                 except ValidationError:
                     attrs["default"] = None
         return attrs
-
-    @transaction.atomic
-    def create(self, validated_data):
-        options = validated_data.pop("options", None)
-        if validated_data.get("key"):
-            attribute = super().create(validated_data)
-        else:
-            section = validated_data["section"]
-            attribute = create_with_generated_key(
-                super().create,
-                validated_data,
-                lambda taken: make_unique_key(
-                    catalog_models.Attribute,
-                    f"{section.key}_{validated_data['title']}",
-                    fallback=f"{section.key}_attribute",
-                    taken=taken,
-                ),
-            )
-        if options:
-            self._sync_options(attribute, options)
-        return attribute
-
-    @transaction.atomic
-    def update(self, instance, validated_data):
-        # Serialises concurrent edits of one attribute, so two option syncs
-        # cannot generate the same option key.
-        catalog_models.Attribute.objects.select_for_update().filter(
-            pk=instance.pk
-        ).first()
-        options = validated_data.pop("options", None)
-        attribute = super().update(instance, validated_data)
-        if attribute.type not in OPTION_ATTRIBUTE_TYPES:
-            # Options of a type that no longer takes them would only linger
-            # and resurface if the type is switched back.
-            attribute.options.all().delete()
-        elif options is not None:
-            self._sync_options(attribute, options)
-        return attribute
-
-    @staticmethod
-    def _sync_options(attribute, options):
-        existing = {option.key: option for option in attribute.options.all()}
-        # Keys named in the request are reserved up front, so an option whose
-        # key is generated cannot take one that a later item asks for.
-        kept = {item["key"] for item in options if item.get("key")}
-        for item in options:
-            key = item.get("key")
-            option = existing.get(key) if key else None
-            if option:
-                if option.title != item["title"]:
-                    option.title = item["title"]
-                    option.save(update_fields=["title"])
-            else:
-                key = key or make_unique_key(
-                    catalog_models.AttributeOption,
-                    item["title"],
-                    fallback="option",
-                    taken=kept,
-                    attribute=attribute,
-                )
-                catalog_models.AttributeOption.objects.create(
-                    attribute=attribute, key=key, title=item["title"]
-                )
-            kept.add(key)
-        attribute.options.exclude(key__in=kept).delete()
 
 
 class AttributeCreateSerializer(AttributeSerializer):
@@ -7410,7 +7320,7 @@ class AttributeOptionSerializer(serializers.HyperlinkedModelSerializer):
         return is_default_option(obj.attribute.default, obj.key)
 
     def validate_attribute(self, value):
-        if value.type not in OPTION_ATTRIBUTE_TYPES:
+        if value.type not in attribute_types.OPTION_ATTRIBUTE_TYPES:
             raise serializers.ValidationError(
                 _("Options can only be added to attributes of type choice or list.")
             )
@@ -7452,31 +7362,18 @@ class SectionSerializer(serializers.HyperlinkedModelSerializer):
         return attrs
 
 
-class SectionCreateSerializer(SectionSerializer):
+class SectionCreateSerializer(ValidateOnlySerializerMixin, SectionSerializer):
     """Create-only: the key may be left out and is then generated.
 
     A separate class keeps ``key`` required in the response schema, which
     every client reads, while only the create request may omit it.
     """
 
+    written_by = "catalog.services.create_section"
+
     class Meta(SectionSerializer.Meta):
         extra_kwargs = dict(
             SectionSerializer.Meta.extra_kwargs, key={"required": False}
-        )
-
-    def create(self, validated_data):
-        if validated_data.get("key"):
-            return super().create(validated_data)
-        category = validated_data["category"]
-        return create_with_generated_key(
-            super().create,
-            validated_data,
-            lambda taken: make_unique_key(
-                catalog_models.Section,
-                f"{category.title}_{validated_data['title']}",
-                fallback=f"section_{category.uuid.hex[:8]}",
-                taken=taken,
-            ),
         )
 
 
@@ -7927,13 +7824,17 @@ class UserAttributeConfigBaseSerializer(serializers.ModelSerializer):
         return super().create(merged)
 
 
-class OfferingUserAttributeConfigSerializer(UserAttributeConfigBaseSerializer):
+class OfferingUserAttributeConfigSerializer(
+    ValidateOnlySerializerMixin, UserAttributeConfigBaseSerializer
+):
     """
     Serializer for configuring which user attributes an offering exposes.
     Supports GDPR compliance by declaring personal data processing.
 
     Used as a nested action under ProviderOfferingViewSet.
     """
+
+    written_by = "catalog.services.save_offering_user_attribute_config"
 
     offering = serializers.SlugRelatedField(
         queryset=catalog_models.Offering.objects.all(),
