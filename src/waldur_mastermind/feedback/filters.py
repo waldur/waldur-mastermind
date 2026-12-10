@@ -2,6 +2,7 @@ import django_filters
 from django.db.models import Q
 
 from waldur_core.core import filters as core_filters
+from waldur_core.core.utils import normalize_unicode
 
 from . import models
 
@@ -121,7 +122,8 @@ class FeedbackReportFilterSet(django_filters.FilterSet):
     def filter_query(self, queryset, name, value):
         return queryset.filter(
             Q(comment__icontains=value)
-            | Q(user__full_name__icontains=value)
+            # full_name is a property; query_field holds it without accents.
+            | Q(user__query_field__icontains=normalize_unicode(value))
             | Q(user__email__icontains=value)
         )
 
