@@ -1844,6 +1844,12 @@ def _announce_submitted(contribution):
     notification_rules.dispatch_contribution_submitted(contribution)
 
 
+def _announce_declined(contribution):
+    from waldur_mastermind.proposal import notification_rules
+
+    notification_rules.dispatch_contribution_declined(contribution)
+
+
 def submit(contribution, user, outcome="", conditions="", comment=""):
     """Submit a contribution with its outcome; the caller holds its row lock.
 
@@ -1939,6 +1945,9 @@ def decline(contribution, user, comment=""):
     change_requests.close_open_of_contributions(
         [contribution], ChangeRequestResolutions.WITHDRAWN, user
     )
+    if contribution.status == Statuses.DECLINED:
+        # A withdrawal is the call managers' own doing: nobody is told.
+        _announce_declined(contribution)
     return contribution
 
 
