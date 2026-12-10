@@ -145,6 +145,7 @@ from waldur_mastermind.proposal.enums import (
     ContributorSources,
     ProposalDisclosureLevels,
     ProposalRunStates,
+    ReviewerStandings,
     ReviewStates,
     WorkflowPhases,
     canonical_proposal_field,
@@ -9260,6 +9261,19 @@ class Command(BaseCommand):
             )
         return created
 
+    def _keep_recorded_times(self, model, entry, uuid, stamped=()):
+        """Give the row with ``uuid`` the times its entry records: its
+        ``created``, and the ``stamped`` fields the model sets itself on save
+        (``auto_now_add`` / ``auto_now``), which a create would overwrite."""
+        self._keep_created(model, entry, uuid=uuid)
+        times = {}
+        for field in stamped:
+            value = self._parse_datetime(entry.get(field))
+            if value:
+                times[field] = value
+        if times and not self.dry_run:
+            model.objects.filter(uuid=uuid).update(**times)
+
     def _keep_created(self, model, entry, **lookup):
         """Give the row found by ``lookup`` the ``created`` time its entry
         carries: for migrated history it is part of the record."""
@@ -11032,12 +11046,14 @@ class Command(BaseCommand):
                                 ExpertiseCategory.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                            self._keep_recorded_times(ExpertiseCategory, cat_data, uuid)
                             self.stats["expertise_categories"]["updated"] += 1
                         else:
                             self.stats["expertise_categories"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             ExpertiseCategory.objects.create(uuid=uuid, **defaults)
+                        self._keep_recorded_times(ExpertiseCategory, cat_data, uuid)
                         self.stats["expertise_categories"]["created"] += 1
                 else:
                     existing = ExpertiseCategory.objects.filter(uuid=uuid).exists()
@@ -11074,7 +11090,7 @@ class Command(BaseCommand):
                     self.stats["reviewer_profiles"]["errors"] += 1
                     continue
 
-                user = User.objects.filter(uuid=user_uuid).first()
+                user = User.all_objects.filter(uuid=user_uuid).first()
                 if not user:
                     self.stdout.write(
                         self.style.WARNING(
@@ -11094,6 +11110,16 @@ class Command(BaseCommand):
                     "available_for_reviews": profile_data.get(
                         "available_for_reviews", True
                     ),
+                    "standing": profile_data.get("standing", ReviewerStandings.ACTIVE),
+                    "standing_reason": profile_data.get("standing_reason", ""),
+                    "standing_changed_by": User.all_objects.filter(
+                        uuid=profile_data["standing_changed_by_uuid"]
+                    ).first()
+                    if profile_data.get("standing_changed_by_uuid")
+                    else None,
+                    "standing_changed_at": self._parse_datetime(
+                        profile_data.get("standing_changed_at")
+                    ),
                 }
 
                 # Parse published_at if provided
@@ -11109,12 +11135,16 @@ class Command(BaseCommand):
                                 ReviewerProfile.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                            self._keep_recorded_times(
+                                ReviewerProfile, profile_data, uuid
+                            )
                             self.stats["reviewer_profiles"]["updated"] += 1
                         else:
                             self.stats["reviewer_profiles"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             ReviewerProfile.objects.create(uuid=uuid, **defaults)
+                        self._keep_recorded_times(ReviewerProfile, profile_data, uuid)
                         self.stats["reviewer_profiles"]["created"] += 1
                 else:
                     existing = ReviewerProfile.objects.filter(uuid=uuid).exists()
@@ -11189,12 +11219,16 @@ class Command(BaseCommand):
                                 ReviewerAffiliation.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                            self._keep_recorded_times(
+                                ReviewerAffiliation, aff_data, uuid
+                            )
                             self.stats["reviewer_affiliations"]["updated"] += 1
                         else:
                             self.stats["reviewer_affiliations"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             ReviewerAffiliation.objects.create(uuid=uuid, **defaults)
+                        self._keep_recorded_times(ReviewerAffiliation, aff_data, uuid)
                         self.stats["reviewer_affiliations"]["created"] += 1
                 else:
                     existing = ReviewerAffiliation.objects.filter(uuid=uuid).exists()
@@ -11263,12 +11297,14 @@ class Command(BaseCommand):
                                 ReviewerExpertise.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                            self._keep_recorded_times(ReviewerExpertise, exp_data, uuid)
                             self.stats["reviewer_expertise"]["updated"] += 1
                         else:
                             self.stats["reviewer_expertise"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             ReviewerExpertise.objects.create(uuid=uuid, **defaults)
+                        self._keep_recorded_times(ReviewerExpertise, exp_data, uuid)
                         self.stats["reviewer_expertise"]["created"] += 1
                 else:
                     existing = ReviewerExpertise.objects.filter(uuid=uuid).exists()
@@ -11338,12 +11374,16 @@ class Command(BaseCommand):
                                 ReviewerPublication.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                            self._keep_recorded_times(
+                                ReviewerPublication, pub_data, uuid
+                            )
                             self.stats["reviewer_publications"]["updated"] += 1
                         else:
                             self.stats["reviewer_publications"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             ReviewerPublication.objects.create(uuid=uuid, **defaults)
+                        self._keep_recorded_times(ReviewerPublication, pub_data, uuid)
                         self.stats["reviewer_publications"]["created"] += 1
                 else:
                     existing = ReviewerPublication.objects.filter(uuid=uuid).exists()
@@ -11661,12 +11701,18 @@ class Command(BaseCommand):
                                 MatchingConfiguration.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                            self._keep_recorded_times(
+                                MatchingConfiguration, config_data, uuid
+                            )
                             self.stats["matching_configurations"]["updated"] += 1
                         else:
                             self.stats["matching_configurations"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             MatchingConfiguration.objects.create(uuid=uuid, **defaults)
+                        self._keep_recorded_times(
+                            MatchingConfiguration, config_data, uuid
+                        )
                         self.stats["matching_configurations"]["created"] += 1
                 else:
                     existing = MatchingConfiguration.objects.filter(uuid=uuid).exists()
@@ -11952,13 +11998,15 @@ class Command(BaseCommand):
                 invited_by = None
                 invited_by_uuid = pool_data.get("invited_by_uuid")
                 if invited_by_uuid:
-                    invited_by = User.objects.filter(uuid=invited_by_uuid).first()
+                    invited_by = User.all_objects.filter(uuid=invited_by_uuid).first()
 
                 # Look up invited_user if specified
                 invited_user = None
                 invited_user_uuid = pool_data.get("invited_user_uuid")
                 if invited_user_uuid:
-                    invited_user = User.objects.filter(uuid=invited_user_uuid).first()
+                    invited_user = User.all_objects.filter(
+                        uuid=invited_user_uuid
+                    ).first()
 
                 defaults = {
                     "call": call,
@@ -11971,7 +12019,24 @@ class Command(BaseCommand):
                     "max_assignments": pool_data.get("max_assignments", 5),
                     "current_assignments": pool_data.get("current_assignments", 0),
                     "expertise_match_score": pool_data.get("expertise_match_score"),
+                    "response_date": self._parse_datetime(
+                        pool_data.get("response_date")
+                    ),
+                    "override_reason": pool_data.get("override_reason", ""),
+                    "overridden_by": User.all_objects.filter(
+                        uuid=pool_data["overridden_by_uuid"]
+                    ).first()
+                    if pool_data.get("overridden_by_uuid")
+                    else None,
+                    "overridden_at": self._parse_datetime(
+                        pool_data.get("overridden_at")
+                    ),
                 }
+                invitation_expires_at = self._parse_datetime(
+                    pool_data.get("invitation_expires_at")
+                )
+                if invitation_expires_at:
+                    defaults["invitation_expires_at"] = invitation_expires_at
 
                 # Handle invitation_token separately
                 invitation_token = pool_data.get("invitation_token")
@@ -11984,6 +12049,9 @@ class Command(BaseCommand):
                                 CallReviewerPool.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                            self._keep_recorded_times(
+                                CallReviewerPool, pool_data, uuid, ("invited_at",)
+                            )
                             self.stats["call_reviewer_pools"]["updated"] += 1
                         else:
                             self.stats["call_reviewer_pools"]["skipped"] += 1
@@ -11992,7 +12060,16 @@ class Command(BaseCommand):
                         if invitation_token:
                             pool.invitation_token = invitation_token
                         with transaction.atomic():
-                            pool.save()
+                            # Without its save signals: they would give an
+                            # accepted reviewer the call's reviewer role now,
+                            # and the file's own role row, with its uuid and
+                            # time, would then be skipped. The roles are
+                            # brought into step after user_roles
+                            # (sync_call_reviewers).
+                            CallReviewerPool.objects.bulk_create([pool])
+                        self._keep_recorded_times(
+                            CallReviewerPool, pool_data, uuid, ("invited_at",)
+                        )
                         self.stats["call_reviewer_pools"]["created"] += 1
                 else:
                     existing = CallReviewerPool.objects.filter(uuid=uuid).exists()
@@ -12058,7 +12135,7 @@ class Command(BaseCommand):
                 conflicting_user = None
                 conflicting_user_uuid = coi_data.get("conflicting_user_uuid")
                 if conflicting_user_uuid:
-                    conflicting_user = User.objects.filter(
+                    conflicting_user = User.all_objects.filter(
                         uuid=conflicting_user_uuid
                     ).first()
 
@@ -12081,6 +12158,12 @@ class Command(BaseCommand):
                     "evidence_description": coi_data.get("evidence_description", ""),
                     "evidence_data": coi_data.get("evidence_data", {}),
                     "status": coi_data.get("status", "pending"),
+                    "reviewed_by": User.all_objects.filter(
+                        uuid=coi_data["reviewed_by_uuid"]
+                    ).first()
+                    if coi_data.get("reviewed_by_uuid")
+                    else None,
+                    "reviewed_at": self._parse_datetime(coi_data.get("reviewed_at")),
                     "review_notes": coi_data.get("review_notes", ""),
                     "management_plan": coi_data.get("management_plan", ""),
                 }
@@ -12093,12 +12176,18 @@ class Command(BaseCommand):
                                 ConflictOfInterest.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                            self._keep_recorded_times(
+                                ConflictOfInterest, coi_data, uuid, ("detected_at",)
+                            )
                             self.stats["conflicts_of_interest"]["updated"] += 1
                         else:
                             self.stats["conflicts_of_interest"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             ConflictOfInterest.objects.create(uuid=uuid, **defaults)
+                        self._keep_recorded_times(
+                            ConflictOfInterest, coi_data, uuid, ("detected_at",)
+                        )
                         self.stats["conflicts_of_interest"]["created"] += 1
                 else:
                     existing = ConflictOfInterest.objects.filter(uuid=uuid).exists()
@@ -12183,12 +12272,16 @@ class Command(BaseCommand):
                                 COIDisclosureForm.objects.filter(uuid=uuid).update(
                                     **defaults
                                 )
+                            self._keep_recorded_times(
+                                COIDisclosureForm, form_data, uuid
+                            )
                             self.stats["coi_disclosure_forms"]["updated"] += 1
                         else:
                             self.stats["coi_disclosure_forms"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             COIDisclosureForm.objects.create(uuid=uuid, **defaults)
+                        self._keep_recorded_times(COIDisclosureForm, form_data, uuid)
                         self.stats["coi_disclosure_forms"]["created"] += 1
                 else:
                     existing = COIDisclosureForm.objects.filter(uuid=uuid).exists()
@@ -12274,6 +12367,9 @@ class Command(BaseCommand):
                                 ReviewerProposalAffinity.objects.filter(
                                     uuid=uuid
                                 ).update(**defaults)
+                            self._keep_recorded_times(
+                                ReviewerProposalAffinity, aff_data, uuid
+                            )
                             self.stats["reviewer_proposal_affinities"]["updated"] += 1
                         else:
                             self.stats["reviewer_proposal_affinities"]["skipped"] += 1
@@ -12282,6 +12378,9 @@ class Command(BaseCommand):
                             ReviewerProposalAffinity.objects.create(
                                 uuid=uuid, **defaults
                             )
+                        self._keep_recorded_times(
+                            ReviewerProposalAffinity, aff_data, uuid
+                        )
                         self.stats["reviewer_proposal_affinities"]["created"] += 1
                 else:
                     existing = ReviewerProposalAffinity.objects.filter(
@@ -12366,12 +12465,21 @@ class Command(BaseCommand):
                         if self.update_existing:
                             with transaction.atomic():
                                 ReviewerBid.objects.filter(uuid=uuid).update(**defaults)
+                            self._keep_recorded_times(
+                                ReviewerBid,
+                                bid_data,
+                                uuid,
+                                ("submitted_at", "modified_at"),
+                            )
                             self.stats["reviewer_bids"]["updated"] += 1
                         else:
                             self.stats["reviewer_bids"]["skipped"] += 1
                     else:
                         with transaction.atomic():
                             ReviewerBid.objects.create(uuid=uuid, **defaults)
+                        self._keep_recorded_times(
+                            ReviewerBid, bid_data, uuid, ("submitted_at", "modified_at")
+                        )
                         self.stats["reviewer_bids"]["created"] += 1
                 else:
                     existing = ReviewerBid.objects.filter(uuid=uuid).exists()

@@ -25,6 +25,7 @@ from waldur_core.permissions.models import Role, RolePermission, UserRole
 from waldur_core.structure.models import (
     Customer,
     Project,
+    ScienceDomain,
     ServiceSettings,
     UserAgreement,
 )
@@ -96,7 +97,12 @@ from waldur_mastermind.proposal.models import (
     CallProposalRole,
     CallResourcePool,
     CallResourceTemplate,
+    CallReviewerPool,
     CallWorkflowStep,
+    COIDisclosureForm,
+    ConflictOfInterest,
+    ExpertiseCategory,
+    MatchingConfiguration,
     Proposal,
     ProposalChangeRequest,
     ProposalProjectRoleMapping,
@@ -106,6 +112,12 @@ from waldur_mastermind.proposal.models import (
     RequestedOffering,
     RequestedResource,
     Review,
+    ReviewerAffiliation,
+    ReviewerBid,
+    ReviewerExpertise,
+    ReviewerProfile,
+    ReviewerProposalAffinity,
+    ReviewerPublication,
     ReviewerSuggestion,
     Round,
     RoundStep,
@@ -335,6 +347,25 @@ class Command(BaseCommand):
             "user_agreements": self.log_export_step(
                 "user_agreements", self.export_user_agreements
             ),
+            # Reviewer registry: the taxonomies and the people who review
+            "science_domains": self.log_export_step(
+                "science_domains", self.export_science_domains
+            ),
+            "expertise_categories": self.log_export_step(
+                "expertise_categories", self.export_expertise_categories
+            ),
+            "reviewer_profiles": self.log_export_step(
+                "reviewer_profiles", self.export_reviewer_profiles
+            ),
+            "reviewer_affiliations": self.log_export_step(
+                "reviewer_affiliations", self.export_reviewer_affiliations
+            ),
+            "reviewer_expertise": self.log_export_step(
+                "reviewer_expertise", self.export_reviewer_expertise
+            ),
+            "reviewer_publications": self.log_export_step(
+                "reviewer_publications", self.export_reviewer_publications
+            ),
             # Proposal/Call management exports
             "call_managing_organisations": self.log_export_step(
                 "call_managing_organisations", self.export_call_managing_organisations
@@ -352,6 +383,12 @@ class Command(BaseCommand):
             "call_assignment_configurations": self.log_export_step(
                 "call_assignment_configurations",
                 self.export_call_assignment_configurations,
+            ),
+            "matching_configurations": self.log_export_step(
+                "matching_configurations", self.export_matching_configurations
+            ),
+            "call_reviewer_pools": self.log_export_step(
+                "call_reviewer_pools", self.export_call_reviewer_pools
             ),
             "requested_offerings": self.log_export_step(
                 "requested_offerings", self.export_requested_offerings
@@ -400,6 +437,19 @@ class Command(BaseCommand):
             ),
             "proposal_change_requests": self.log_export_step(
                 "proposal_change_requests", self.export_proposal_change_requests
+            ),
+            "conflicts_of_interest": self.log_export_step(
+                "conflicts_of_interest", self.export_conflicts_of_interest
+            ),
+            "coi_disclosure_forms": self.log_export_step(
+                "coi_disclosure_forms", self.export_coi_disclosure_forms
+            ),
+            "reviewer_proposal_affinities": self.log_export_step(
+                "reviewer_proposal_affinities",
+                self.export_reviewer_proposal_affinities,
+            ),
+            "reviewer_bids": self.log_export_step(
+                "reviewer_bids", self.export_reviewer_bids
             ),
             "reviewer_suggestions": self.log_export_step(
                 "reviewer_suggestions", self.export_reviewer_suggestions
@@ -2724,6 +2774,281 @@ class Command(BaseCommand):
                 }
             )
         return rows
+
+    def export_science_domains(self):
+        """Export the science domain taxonomy, matched by code on import.
+
+        A call's panels name their domains by code, so the portal the file
+        is imported into needs the same codes."""
+        return [
+            {
+                "code": domain.code,
+                "name": domain.name,
+                "sub_domains": [
+                    {"code": sub.code, "name": sub.name}
+                    for sub in sorted(domain.subdomains.all(), key=lambda sub: sub.code)
+                ],
+            }
+            for domain in ScienceDomain.objects.prefetch_related("subdomains").order_by(
+                "code"
+            )
+        ]
+
+    def export_expertise_categories(self):
+        """Export expertise categories, parents before their children."""
+        return [
+            {
+                "uuid": category.uuid.hex,
+                "code": category.code,
+                "name": category.name,
+                "description": category.description,
+                "parent_uuid": _uuid(category.parent),
+                "level": category.level,
+                "created": _iso(category.created),
+            }
+            for category in ExpertiseCategory.objects.select_related("parent").order_by(
+                "level", "code", "id"
+            )
+        ]
+
+    def export_reviewer_profiles(self):
+        """Export reviewer profiles with the operator's standing on each.
+
+        The ORCID access and refresh tokens are credentials for the
+        reviewer's ORCID account and stay behind: the reviewer links ORCID
+        again on the portal the file is imported into."""
+        return [
+            {
+                "uuid": profile.uuid.hex,
+                "user_uuid": profile.user.uuid.hex,
+                "orcid_id": profile.orcid_id,
+                "biography": profile.biography,
+                "alternative_names": profile.alternative_names,
+                "description": profile.description,
+                "is_published": profile.is_published,
+                "published_at": _iso(profile.published_at),
+                "available_for_reviews": profile.available_for_reviews,
+                "standing": profile.standing,
+                "standing_reason": profile.standing_reason,
+                "standing_changed_by_uuid": _uuid(profile.standing_changed_by),
+                "standing_changed_at": _iso(profile.standing_changed_at),
+                "created": _iso(profile.created),
+            }
+            for profile in ReviewerProfile.objects.select_related(
+                "user", "standing_changed_by"
+            ).order_by("created", "id")
+        ]
+
+    def export_reviewer_affiliations(self):
+        """Export reviewers' affiliations."""
+        return [
+            {
+                "uuid": affiliation.uuid.hex,
+                "reviewer_profile_uuid": affiliation.reviewer_profile.uuid.hex,
+                "organization_uuid": _uuid(affiliation.organization),
+                "organization_name": affiliation.organization_name,
+                "organization_identifier": affiliation.organization_identifier,
+                "department": affiliation.department,
+                "position_title": affiliation.position_title,
+                "start_date": _iso(affiliation.start_date),
+                "end_date": _iso(affiliation.end_date),
+                "is_primary": affiliation.is_primary,
+                "affiliation_type": affiliation.affiliation_type,
+                "created": _iso(affiliation.created),
+            }
+            for affiliation in ReviewerAffiliation.objects.select_related(
+                "reviewer_profile", "organization"
+            ).order_by("created", "id")
+        ]
+
+    def export_reviewer_expertise(self):
+        """Export reviewers' declared expertise."""
+        return [
+            {
+                "uuid": expertise.uuid.hex,
+                "reviewer_profile_uuid": expertise.reviewer_profile.uuid.hex,
+                "expertise_keyword": expertise.expertise_keyword,
+                "expertise_category_uuid": _uuid(expertise.expertise_category),
+                "proficiency_level": expertise.proficiency_level,
+                "years_experience": expertise.years_experience,
+                "last_active_date": _iso(expertise.last_active_date),
+                "created": _iso(expertise.created),
+            }
+            for expertise in ReviewerExpertise.objects.select_related(
+                "reviewer_profile", "expertise_category"
+            ).order_by("created", "id")
+        ]
+
+    def export_reviewer_publications(self):
+        """Export reviewers' publications."""
+        return [
+            {
+                "uuid": publication.uuid.hex,
+                "reviewer_profile_uuid": publication.reviewer_profile.uuid.hex,
+                "title": publication.title,
+                "doi": publication.doi,
+                "publication_year": publication.publication_year,
+                "venue": publication.venue,
+                "venue_type": publication.venue_type,
+                "abstract": publication.abstract,
+                "coauthors": publication.coauthors,
+                "external_ids": publication.external_ids,
+                "is_excluded_from_matching": publication.is_excluded_from_matching,
+                "created": _iso(publication.created),
+            }
+            for publication in ReviewerPublication.objects.select_related(
+                "reviewer_profile"
+            ).order_by("created", "id")
+        ]
+
+    def export_matching_configurations(self):
+        """Export each call's reviewer matching settings."""
+        return [
+            {
+                "uuid": config.uuid.hex,
+                "call_uuid": config.call.uuid.hex,
+                "affinity_method": config.affinity_method,
+                "keyword_weight": config.keyword_weight,
+                "text_weight": config.text_weight,
+                "min_reviewers_per_proposal": config.min_reviewers_per_proposal,
+                "max_reviewers_per_proposal": config.max_reviewers_per_proposal,
+                "min_proposals_per_reviewer": config.min_proposals_per_reviewer,
+                "max_proposals_per_reviewer": config.max_proposals_per_reviewer,
+                "algorithm": config.algorithm,
+                "min_affinity_threshold": config.min_affinity_threshold,
+                "use_reviewer_bids": config.use_reviewer_bids,
+                "bid_weight": config.bid_weight,
+                "created": _iso(config.created),
+            }
+            for config in MatchingConfiguration.objects.select_related("call").order_by(
+                "created", "id"
+            )
+        ]
+
+    def export_call_reviewer_pools(self):
+        """Export each call's reviewer pool: who was invited, by whom, and
+        how they answered. A pending invitation keeps its token, so the link
+        already sent still opens it."""
+        return [
+            {
+                "uuid": entry.uuid.hex,
+                "call_uuid": entry.call.uuid.hex,
+                "reviewer_uuid": _uuid(entry.reviewer),
+                "invited_email": entry.invited_email,
+                "invited_user_uuid": _uuid(entry.invited_user),
+                "invited_by_uuid": _uuid(entry.invited_by),
+                "invited_at": _iso(entry.invited_at),
+                "invitation_status": entry.invitation_status,
+                "response_date": _iso(entry.response_date),
+                "decline_reason": entry.decline_reason,
+                "max_assignments": entry.max_assignments,
+                "current_assignments": entry.current_assignments,
+                "expertise_match_score": entry.expertise_match_score,
+                "invitation_token": entry.invitation_token,
+                "invitation_expires_at": _iso(entry.invitation_expires_at),
+                "override_reason": entry.override_reason,
+                "overridden_by_uuid": _uuid(entry.overridden_by),
+                "overridden_at": _iso(entry.overridden_at),
+                "created": _iso(entry.created),
+            }
+            for entry in CallReviewerPool.objects.select_related(
+                "call", "reviewer", "invited_user", "invited_by", "overridden_by"
+            ).order_by("created", "id")
+        ]
+
+    def export_conflicts_of_interest(self):
+        """Export conflicts of interest, with how each was settled."""
+        return [
+            {
+                "uuid": coi.uuid.hex,
+                "reviewer_uuid": coi.reviewer.uuid.hex,
+                "call_uuid": coi.call.uuid.hex,
+                "proposal_uuid": _uuid(coi.proposal),
+                "conflicting_user_uuid": _uuid(coi.conflicting_user),
+                "conflicting_organization_uuid": _uuid(coi.conflicting_organization),
+                "coi_type": coi.coi_type,
+                "severity": coi.severity,
+                "detection_method": coi.detection_method,
+                "detected_at": _iso(coi.detected_at),
+                "evidence_description": coi.evidence_description,
+                "evidence_data": coi.evidence_data,
+                "status": coi.status,
+                "reviewed_by_uuid": _uuid(coi.reviewed_by),
+                "reviewed_at": _iso(coi.reviewed_at),
+                "review_notes": coi.review_notes,
+                "management_plan": coi.management_plan,
+                "created": _iso(coi.created),
+            }
+            for coi in ConflictOfInterest.objects.select_related(
+                "reviewer",
+                "call",
+                "proposal",
+                "conflicting_user",
+                "conflicting_organization",
+                "reviewed_by",
+            ).order_by("created", "id")
+        ]
+
+    def export_coi_disclosure_forms(self):
+        """Export reviewers' conflict-of-interest disclosures."""
+        return [
+            {
+                "uuid": form.uuid.hex,
+                "reviewer_uuid": form.reviewer.uuid.hex,
+                "call_uuid": _uuid(form.call),
+                "certified": form.certified,
+                "certification_date": _iso(form.certification_date),
+                "certification_statement": form.certification_statement,
+                "has_financial_interests": form.has_financial_interests,
+                "has_personal_relationships": form.has_personal_relationships,
+                "personal_relationships": form.personal_relationships,
+                "has_other_conflicts": form.has_other_conflicts,
+                "other_conflicts_description": form.other_conflicts_description,
+                "valid_until": _iso(form.valid_until),
+                "is_current": form.is_current,
+                "created": _iso(form.created),
+            }
+            for form in COIDisclosureForm.objects.select_related(
+                "reviewer", "call"
+            ).order_by("created", "id")
+        ]
+
+    def export_reviewer_proposal_affinities(self):
+        """Export the computed reviewer–proposal affinity scores."""
+        return [
+            {
+                "uuid": affinity.uuid.hex,
+                "call_uuid": affinity.call.uuid.hex,
+                "reviewer_uuid": affinity.reviewer.uuid.hex,
+                "proposal_uuid": affinity.proposal.uuid.hex,
+                "affinity_score": affinity.affinity_score,
+                "keyword_score": affinity.keyword_score,
+                "text_score": affinity.text_score,
+                "created": _iso(affinity.created),
+            }
+            for affinity in ReviewerProposalAffinity.objects.select_related(
+                "call", "reviewer", "proposal"
+            ).order_by("created", "id")
+        ]
+
+    def export_reviewer_bids(self):
+        """Export reviewers' bids on proposals."""
+        return [
+            {
+                "uuid": bid.uuid.hex,
+                "call_uuid": bid.call.uuid.hex,
+                "reviewer_uuid": bid.reviewer.uuid.hex,
+                "proposal_uuid": bid.proposal.uuid.hex,
+                "bid": bid.bid,
+                "comment": bid.comment,
+                "submitted_at": _iso(bid.submitted_at),
+                "modified_at": _iso(bid.modified_at),
+                "created": _iso(bid.created),
+            }
+            for bid in ReviewerBid.objects.select_related(
+                "call", "reviewer", "proposal"
+            ).order_by("created", "id")
+        ]
 
     def export_reviewer_suggestions(self):
         """Export reviewer suggestion data (algorithm-generated matches)."""
