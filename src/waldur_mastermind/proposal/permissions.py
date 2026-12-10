@@ -33,6 +33,7 @@ from waldur_core.structure.managers import get_connected_customers_by_permission
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.proposal import (
     archive,
+    call_team,
     change_requests,
     contributions,
     managers,
@@ -656,8 +657,11 @@ RESPONSIBLE_ROLE_TO_CALL_ROLE = {
 }
 
 
-def holds_call_role(user, call) -> bool:
-    """Whether ``user`` holds any role on ``call`` itself."""
+def holds_call_role(user, call, round=None) -> bool:
+    """Whether ``user`` holds any role on ``call`` itself, or on ``round``
+    of it when given."""
+    if round is not None:
+        return call_team.grants_for(user, round).exists()
     return permissions_models.UserRole.objects.filter(
         is_active=True,
         user=user,
@@ -671,13 +675,14 @@ def holds_call_role_on_proposal(user, proposal, role_name) -> bool:
 
     A call reviewer holds it only on the proposals they hold work on: the
     reviewer role is the call's pool, not a grant on all its proposals. The
-    other call roles hold it on every proposal of the call. A conflict of
+    other call roles hold it on every proposal of the rounds they hold it
+    for (``team``): every round, for a role on the call. A conflict of
     interest standing between the user and the proposal stops every role but
     the call manager's, as it stops the holder of an evaluator role (see
     ``proposal_roles.recorded_conflicts``).
     """
     call = proposal.round.call
-    if not get_users(call, role_name=role_name).filter(pk=user.pk).exists():
+    if not call_team.holds_role(user, call, role_name, proposal.round):
         return False
     if (
         role_name != RoleEnum.CALL_MANAGER
@@ -689,21 +694,25 @@ def holds_call_role_on_proposal(user, proposal, role_name) -> bool:
     return True
 
 
-def panel_chair_ids(call, proposal=None) -> set[int]:
+def panel_chair_ids(call, proposal=None, round=None) -> set[int]:
     """Ids of the call's panel chair and vice-chair who act as such.
 
     The one resolver for the ``panel_chair`` completer, contributor source
     and notification recipient, so the people who may act and the people who
-    are told are one set. Each still holds the panel member role on the call:
-    the pointers are cleared when it is revoked, and checked here as well.
-    For ``proposal``, neither a chair with a conflict of interest recorded
-    with it nor one on its applicant team.
+    are told are one set. Each still holds the panel member role, for the
+    round of ``proposal`` or ``round`` when given: the pointers are cleared
+    when it is revoked, and checked here as well. For ``proposal``, neither
+    a chair with a conflict of interest recorded with it nor one on its
+    applicant team.
     """
-    ids = {call.panel_chair_id, call.panel_vice_chair_id} - {None}
+    if proposal is not None:
+        round = proposal.round
+    # The call's seats, or the round's on a call whose team is per round.
+    ids = call_team.chair_ids(call, round)
     if not ids:
         return set()
     ids = set(
-        get_users(call, role_name=RoleEnum.CALL_PANEL_MEMBER)
+        call_team.role_holders(call, RoleEnum.CALL_PANEL_MEMBER, round)
         .filter(pk__in=ids)
         .values_list("id", flat=True)
     )
@@ -967,11 +976,6 @@ def user_may_act_on_locked_step(user, instance, rejecting=False):
     return True
 
 
-# Call roles that grant no call-wide read of the proposals' step internals:
-# the reviewer pool and the panel read those of the steps they take part in.
-STEP_SCOPED_CALL_ROLES = frozenset({RoleEnum.CALL_REVIEWER, RoleEnum.CALL_PANEL_MEMBER})
-
-
 def user_can_view_internal_notes(
     user, proposal, instance=None, access=None, staff=None
 ):
@@ -986,7 +990,8 @@ def user_can_view_internal_notes(
     hidden from them). Staff always do. A call manager, or any other call
     role granted call-wide, reads it on every step of the call's proposals,
     including steps that are already past. A call reviewer or panel member
-    reads it only on ``instance`` -- one of the proposal's step instances --
+    (any role carrying a team permission, on the call or on the proposal's
+    round: ``team``) reads it only on ``instance`` -- one of the proposal's step instances --
     when they take part in that step: complete it or contribute to it
     through their call role or an evaluator role, or hold a later step that
     reads it as an input (``contributions.takes_part_in_step``). Without an
@@ -1012,18 +1017,10 @@ def user_can_view_internal_notes(
         return True
     if proposal_roles.is_on_applicant_team(user, proposal):
         return False
-    call_ct = ContentType.objects.get_for_model(proposal_models.Call)
-    held = set(
-        permissions_models.UserRole.objects.filter(
-            is_active=True,
-            user=user,
-            content_type=call_ct,
-            object_id=proposal.round.call_id,
-        ).values_list("role__name", flat=True)
-    )
-    if not held:
+    held = call_team.grants_for(user, proposal.round)
+    if not held.exists():
         return False
-    if held - STEP_SCOPED_CALL_ROLES:
+    if call_team.without_team_roles(held).exists():
         return True
     if instance is None:
         return False
@@ -1096,20 +1093,15 @@ def reads_as_reviewer_only(user, proposal) -> bool:
         return False
     if proposal_roles.is_on_applicant_team(user, proposal):
         return False
-    call = proposal.round.call
     if oversees_proposal_call(user, proposal) or manages_proposal_workflow(
         user, proposal
     ):
         return False
-    call_roles = set(
-        permissions_models.UserRole.objects.filter(
-            is_active=True,
-            user=user,
-            content_type=ContentType.objects.get_for_model(proposal_models.Call),
-            object_id=call.pk,
-        ).values_list("role__name", flat=True)
-    )
-    if call_roles - {RoleEnum.CALL_REVIEWER}:
+    if (
+        call_team.grants_for(user, proposal.round)
+        .exclude(role__permissions__permission=PermissionEnum.REVIEW_PROPOSALS)
+        .exists()
+    ):
         return False
     if _user_holds_offering_manager_for_proposal(user, proposal):
         return False
@@ -1391,7 +1383,7 @@ def can_read_call_panels(request, view, obj=None):
         request, PermissionEnum.UPDATE_CALL, obj, CALL_PERMISSION_SOURCES
     ):
         return
-    if get_users(obj, role_name=RoleEnum.CALL_PANEL_MEMBER).filter(pk=user.pk).exists():
+    if call_team.holds_on_call(user, obj, RoleEnum.CALL_PANEL_MEMBER):
         return
     raise exceptions.PermissionDenied("You cannot see the call's panels.")
 
@@ -1412,8 +1404,9 @@ def export_panel(call, raw):
 
 
 def sits_on_panel(user, panel) -> bool:
-    """Whether ``user`` chairs or sits on ``panel`` while holding the call's
-    panel member role, as ``panels`` counts the panel's people."""
+    """Whether ``user`` chairs or sits on ``panel`` while holding the panel
+    member role for any round of the call, as ``panels`` counts the panel's
+    people."""
     if panel is None or user is None or user.is_anonymous:
         return False
     if panels.chair_of_panel(panel) == user:
@@ -1501,38 +1494,56 @@ def can_reject_at_active_workflow_step(request, view, obj=None):
 can_reject_at_active_workflow_step.sources = ["*"]
 
 
-def completes_round_step(user, call, call_step) -> bool:
+def completes_round_step(user, call, call_step, round=None) -> bool:
     """Whether ``user`` completes the round step ``call_step`` of ``call``
-    for the round as its completer, without managing the call: the call's
-    panel chair or vice-chair for a step they complete, or a holder of the
-    call role that completes it. Each proposal is checked again when it is
+    for ``round`` as its completer, without managing the call: the panel
+    chair or vice-chair for a step they complete, or a holder of the call
+    role that completes it. Each proposal is checked again when it is
     completed (``user_can_act_on_step``)."""
-    return call_step.round_scoped and completes_call_step(user, call, call_step)
+    return call_step.round_scoped and completes_call_step(user, call, call_step, round)
 
 
-def completes_call_step(user, call, call_step) -> bool:
+def completes_call_step(user, call, call_step, round=None) -> bool:
     """Whether ``user`` completes ``call_step`` of ``call`` as its completer
-    on the call, without managing the call: the call's panel chair or
-    vice-chair for a step they complete, a holder of the proposal role that
-    completes it on a proposal of the call, or a holder of the call role
-    that completes it. Each proposal is checked again when it is completed
-    (``user_can_act_on_step``)."""
+    on the call, or for ``round`` of it when given, without managing the
+    call: the panel chair or vice-chair for a step they complete, a holder
+    of the proposal role that completes it on a proposal of the call, or a
+    holder of the call role that completes it. Each proposal is checked
+    again when it is completed (``user_can_act_on_step``)."""
     if user is None or user.is_anonymous or not user.is_active:
         return False
     role = call_step.completer
     if role == ResponsibleRoles.PANEL_CHAIR:
-        return user.pk in panel_chair_ids(call)
+        if round is not None:
+            return user.pk in panel_chair_ids(call, round=round)
+        return any(
+            user.pk in panel_chair_ids(call, round=call_round)
+            for call_round in call.round_set.all()
+        ) or user.pk in panel_chair_ids(call)
     if role == ResponsibleRoles.PROPOSAL_ROLE:
-        return proposal_models.ProposalRoleAssignment.objects.filter(
+        assignments = proposal_models.ProposalRoleAssignment.objects.filter(
             user=user,
             role_id=call_step.completer_proposal_role_id,
             proposal__round__call=call,
             revoked_at__isnull=True,
-        ).exists()
+        )
+        if round is not None:
+            assignments = assignments.filter(proposal__round=round)
+        return assignments.exists()
     role_name = RESPONSIBLE_ROLE_TO_CALL_ROLE.get(role)
     if not role_name or role_name == RoleEnum.CALL_MANAGER:
         return False
-    return get_users(call, role_name=role_name).filter(pk=user.pk).exists()
+    return call_team.holds_role(user, call, role_name, round)
+
+
+def _round_of_route(call, view):
+    """The round of ``call`` a ``.../rounds/<obj_uuid>/...`` route names, or
+    None."""
+    try:
+        round_uuid = uuid.UUID(str(view.kwargs.get("obj_uuid"))).hex
+    except (TypeError, ValueError, AttributeError):
+        return None
+    return call.round_set.filter(uuid=round_uuid).first()
 
 
 def can_complete_workflow_step_round(request, view, obj=None):
@@ -1554,7 +1565,8 @@ def can_complete_workflow_step_round(request, view, obj=None):
         call_step = steps.filter(key=str(data.get("step"))).first()
     else:
         call_step = None
-    if call_step is None or not completes_round_step(user, obj, call_step):
+    call_round = _round_of_route(obj, view)
+    if call_step is None or not completes_round_step(user, obj, call_step, call_round):
         raise exceptions.PermissionDenied(
             "Only the call's managers, or the completer of a step run once "
             "per round, complete a step for the round."

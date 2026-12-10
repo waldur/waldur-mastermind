@@ -1021,6 +1021,23 @@ class ResultsPublication:
     )
 
 
+class TeamScopes:
+    """Where a call's panel members and reviewers are named.
+
+    ``call``: on the call, the same people for every round. ``round``: on
+    each round, its own; the call's panel chair and vice-chair are then each
+    round's too. The call's managers run every round either way.
+    """
+
+    CALL = "call"
+    ROUND = "round"
+
+    CHOICES = (
+        (CALL, "The same team for every round"),
+        (ROUND, "A team per round"),
+    )
+
+
 class UndecidedAtRoundCompletion:
     """What completing a round does with proposals still without a decision.
 

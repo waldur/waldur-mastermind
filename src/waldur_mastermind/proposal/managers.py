@@ -17,14 +17,14 @@ from waldur_core.core.models import User
 from waldur_core.core.utils import SubqueryCount
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.fixtures import CallRole
-from waldur_core.permissions.models import UserRole
+from waldur_core.permissions.models import Role, UserRole
 from waldur_core.permissions.utils import get_scope_ids, global_grant_sees_all
 from waldur_core.structure.managers import get_connected_customers
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.managers import MixinManager
 from waldur_mastermind.marketplace.resources import models as resources_models
 
-from . import models, proposal_roles
+from . import call_team, models, proposal_roles
 from .enums import (
     AssignmentBatchStatuses,
     AssignmentItemStatuses,
@@ -278,6 +278,13 @@ class ReviewerProfileQuerySet(django_models.QuerySet):
 
 
 class CallReviewerPoolQuerySet(django_models.QuerySet):
+    def covering(self, call_round):
+        """The entries for ``call_round``: those of every round of its call,
+        and those of that round, on a call whose pool is per round."""
+        return self.filter(call_id=call_round.call_id).filter(
+            Q(round__isnull=True) | Q(round=call_round)
+        )
+
     def eligible(self):
         """Accepted pool members who may be given new review work: in good
         standing and with an active account. Every path that picks reviewers
@@ -302,6 +309,8 @@ class CallReviewerPoolQuerySet(django_models.QuerySet):
         ).values("pk")
         direct_reviews = models.Review.objects.filter(
             proposal__round__call=OuterRef("call_id"),
+            # Of the entry's round alone, for an entry of one round.
+            proposal__round_id=Coalesce(OuterRef("round_id"), F("proposal__round_id")),
             reviewer=OuterRef("reviewer__user_id"),
             state=models.Review.States.IN_REVIEW,
             assignment_item__isnull=True,
@@ -404,8 +413,36 @@ def get_connected_call_organizers(user):
 
 
 def get_connected_calls(user, role=None):
-    ctype = ContentType.objects.get_for_model(models.Call)
-    return get_scope_ids(user, ctype, role)
+    """Ids of the calls ``user`` holds ``role`` on (any role when None), or
+    on one of whose rounds they do. A panel member's or a reviewer's role
+    counts by the permission it carries (``call_team``)."""
+    call_ct = ContentType.objects.get_for_model(models.Call)
+    if role is None:
+        round_ct = ContentType.objects.get_for_model(models.Round)
+        return (
+            models.Call.objects.filter(
+                Q(pk__in=get_scope_ids(user, call_ct))
+                | Q(
+                    pk__in=models.Round.objects.filter(
+                        pk__in=get_scope_ids(user, round_ct)
+                    ).values("call_id")
+                )
+            )
+            .order_by()
+            .values_list("pk", flat=True)
+        )
+    names = [
+        item.name if isinstance(item, Role) else item
+        for item in (role if isinstance(role, list | tuple) else [role])
+    ]
+    team_names = [name for name in names if call_team.is_team_role(name)]
+    other_names = [name for name in names if not call_team.is_team_role(name)]
+    if not team_names:
+        return get_scope_ids(user, call_ct, other_names)
+    lookup = Q(pk__in=get_scope_ids(user, call_ct, other_names)) if other_names else Q()
+    for name in team_names:
+        lookup |= Q(pk__in=call_team.call_ids(user, name))
+    return models.Call.objects.filter(lookup).order_by().values_list("pk", flat=True)
 
 
 def get_results_readable_calls(user):
@@ -671,10 +708,20 @@ def _given_by_call_role(responsible_role):
 
 def _without_lapsed_call_roles(contributions, user):
     """``contributions`` but those a call role gave ``user`` that they no
-    longer hold on the contribution's call: revoked, or lapsed and swept."""
+    longer hold for the contribution's proposal: revoked, or lapsed and
+    swept. A panel member's or a reviewer's is held for the proposal's round
+    (``call_team``)."""
     call_type = ContentType.objects.get_for_model(models.Call)
     for responsible_role, role_name in proposal_roles.CONTRIBUTOR_CALL_ROLES.items():
         alias = f"holds_{responsible_role}"
+        if call_team.is_team_role(role_name):
+            held = Q(
+                proposal_step__proposal__round__in=call_team.round_ids(user, role_name)
+            )
+            contributions = contributions.exclude(
+                _given_by_call_role(responsible_role) & ~held
+            )
+            continue
         contributions = contributions.alias(
             **{
                 alias: Exists(
@@ -689,13 +736,19 @@ def _without_lapsed_call_roles(contributions, user):
                 )
             }
         ).exclude(_given_by_call_role(responsible_role) & Q(**{alias: False}))
-    # The panel chair and vice-chair are seats on the call, not roles: they
-    # hold one while the call names them (it stops naming them once their
-    # panel member role is revoked).
+    # The panel chair and vice-chair are seats on the call, or on the round
+    # of a call whose team is per round, not roles: they hold one while it
+    # names them (it stops naming them once their panel member role is
+    # revoked).
     contributions = contributions.alias(
         chairs_panel=Exists(
             models.Call.objects.filter(
                 pk=OuterRef("proposal_step__proposal__round__call_id")
+            ).filter(Q(panel_chair=user) | Q(panel_vice_chair=user))
+        )
+        | Exists(
+            models.Round.objects.filter(
+                pk=OuterRef("proposal_step__proposal__round_id")
             ).filter(Q(panel_chair=user) | Q(panel_vice_chair=user))
         )
     ).exclude(_given_by_call_role(ResponsibleRoles.PANEL_CHAIR) & Q(chairs_panel=False))

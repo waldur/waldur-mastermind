@@ -21,6 +21,9 @@ class RoleEnum(StrEnum):
     CALL_REVIEWER = "CALL.REVIEWER"
     CALL_MANAGER = "CALL.MANAGER"
     CALL_PANEL_MEMBER = "CALL.PANEL_MEMBER"
+    # The two above for one round of a call whose team is per round.
+    ROUND_REVIEWER = "ROUND.REVIEWER"
+    ROUND_PANEL_MEMBER = "ROUND.PANEL_MEMBER"
 
     PROPOSAL_MEMBER = "PROPOSAL.MEMBER"
     PROPOSAL_MANAGER = "PROPOSAL.MANAGER"
@@ -54,6 +57,8 @@ ROLE_DESCRIPTIONS: dict[str, str] = {
     RoleEnum.CALL_REVIEWER: "Call reviewer",
     RoleEnum.CALL_MANAGER: "Call manager",
     RoleEnum.CALL_PANEL_MEMBER: "Call panel member",
+    RoleEnum.ROUND_REVIEWER: "Round reviewer",
+    RoleEnum.ROUND_PANEL_MEMBER: "Round panel member",
     RoleEnum.PROPOSAL_MEMBER: "Proposal member",
     RoleEnum.PROPOSAL_MANAGER: "Proposal manager",
     RoleEnum.PROPOSAL_ADMIN: "Proposal administrator",
@@ -108,6 +113,7 @@ TYPE_MAP = {
     "resource": ("marketplace", "resource"),
     "resource_project": ("marketplace", "resourceproject"),
     "call": ("proposal", "call"),
+    "round": ("proposal", "round"),
     "proposal": ("proposal", "proposal"),
     "global": ("permissions", "globalrolescope"),
 }
@@ -115,8 +121,11 @@ TYPE_MAP = {
 # Scope types an entity can be bound to: a personal access token's
 # allowed_scopes, an event consumer's bindings, an invitation's target. The site
 # scope is left out. Roles are granted on it (/api/global-user-roles/), but it
-# is not an entity to bind a token or a queue to.
-BINDABLE_TYPE_MAP = {key: pair for key, pair in TYPE_MAP.items() if key != "global"}
+# is not an entity to bind a token or a queue to. Nor is a call's round: a
+# token, a queue or an invitation is bound to its call.
+BINDABLE_TYPE_MAP = {
+    key: pair for key, pair in TYPE_MAP.items() if key not in ("global", "round")
+}
 
 # Inverse of TYPE_MAP — (app_label, model) → type key. Used by PAT
 # serialization and the list-filter backend to map a ContentType back to
@@ -132,6 +141,7 @@ TYPE_KEYS = Literal[
     "resource",
     "resource_project",
     "call",
+    "round",
     "proposal",
     "global",
 ]
@@ -346,6 +356,10 @@ class PermissionEnum(StrEnum):
 
     LIST_ROUNDS = "ROUND.LIST"
     LIST_PROPOSALS = "PROPOSAL.LIST"
+    # What a call's panel members and reviewers are for. Held on a call, or on
+    # one of its rounds when the call's team is per round.
+    EVALUATE_PROPOSALS = "PROPOSAL.EVALUATE"
+    REVIEW_PROPOSALS = "PROPOSAL.REVIEW"
 
     MANAGE_SERVICE_ACCOUNT = "SERVICE_ACCOUNT.MANAGE"
 
@@ -373,6 +387,8 @@ CREATE_PERMISSIONS = {
     "project": PermissionEnum.CREATE_PROJECT_PERMISSION,
     "offering": PermissionEnum.CREATE_OFFERING_PERMISSION,
     "call": PermissionEnum.CREATE_CALL_PERMISSION,
+    # A round's team is the call's to run.
+    "round": PermissionEnum.CREATE_CALL_PERMISSION,
     "proposal": PermissionEnum.MANAGE_PROPOSAL,
     # Keyed by model_name (see get_create_permission); CallManagingOrganisation's
     # model_name is "callmanagingorganisation", not the scope-type alias
@@ -390,6 +406,7 @@ UPDATE_PERMISSIONS = {
     "project": PermissionEnum.UPDATE_PROJECT_PERMISSION,
     "offering": PermissionEnum.UPDATE_OFFERING_PERMISSION,
     "call": PermissionEnum.UPDATE_CALL_PERMISSION,
+    "round": PermissionEnum.UPDATE_CALL_PERMISSION,
     "proposal": PermissionEnum.UPDATE_PROPOSAL_PERMISSION,
     "callmanagingorganisation": PermissionEnum.UPDATE_CALL_PERMISSION,
     "service_provider": PermissionEnum.UPDATE_CUSTOMER_PERMISSION,
@@ -403,6 +420,7 @@ DELETE_PERMISSIONS = {
     "project": PermissionEnum.DELETE_PROJECT_PERMISSION,
     "offering": PermissionEnum.DELETE_OFFERING_PERMISSION,
     "call": PermissionEnum.DELETE_CALL_PERMISSION,
+    "round": PermissionEnum.DELETE_CALL_PERMISSION,
     "proposal": PermissionEnum.DELETE_PROPOSAL_PERMISSION,
     "callmanagingorganisation": PermissionEnum.DELETE_CALL_PERMISSION,
     "service_provider": PermissionEnum.DELETE_CUSTOMER_PERMISSION,
@@ -444,6 +462,17 @@ TEAM_VIEW_PERMISSIONS: dict[tuple[str, str], PermissionEnum] = {
 }
 
 
+# Permissions that say what a system role is for, so that code can tell its
+# holders apart by permission rather than by role name. permissions.yaml grants
+# them; tests create system roles bare and mirror this map (conftest.py).
+ROLE_DEFINING_PERMISSIONS: dict[str, tuple[PermissionEnum, ...]] = {
+    RoleEnum.CALL_PANEL_MEMBER: (PermissionEnum.EVALUATE_PROPOSALS,),
+    RoleEnum.CALL_REVIEWER: (PermissionEnum.REVIEW_PROPOSALS,),
+    RoleEnum.ROUND_PANEL_MEMBER: (PermissionEnum.EVALUATE_PROPOSALS,),
+    RoleEnum.ROUND_REVIEWER: (PermissionEnum.REVIEW_PROPOSALS,),
+}
+
+
 # Canonical scope of every system role this release defines, mirroring the
 # content types passed to Role.objects.get_system_role in fixtures.py. Note
 # CUSTOMER.MANAGER lives on ServiceProvider, not Customer.
@@ -462,6 +491,8 @@ SYSTEM_ROLE_SCOPES: dict[str, tuple[str, str]] = {
     RoleEnum.CALL_REVIEWER: TYPE_MAP["call"],
     RoleEnum.CALL_MANAGER: TYPE_MAP["call"],
     RoleEnum.CALL_PANEL_MEMBER: TYPE_MAP["call"],
+    RoleEnum.ROUND_REVIEWER: TYPE_MAP["round"],
+    RoleEnum.ROUND_PANEL_MEMBER: TYPE_MAP["round"],
     RoleEnum.PROPOSAL_MEMBER: TYPE_MAP["proposal"],
     RoleEnum.PROPOSAL_MANAGER: TYPE_MAP["proposal"],
     RoleEnum.PROPOSAL_ADMIN: TYPE_MAP["proposal"],
@@ -484,6 +515,7 @@ SCOPE_NAME_PREFIXES: dict[str, str] = {
     "resource_project": "RESOURCE_PROJECT",
     "call_organizer": "CALL_ORGANIZER",
     "call": "CALL",
+    "round": "ROUND",
     "proposal": "PROPOSAL",
     "global": "GLOBAL",
 }
@@ -507,7 +539,8 @@ SCOPE_ANCESTORS: dict[str, tuple[str, ...]] = {
     ),
     "call_organizer": ("customer",),
     "call": ("call_organizer", "customer"),
-    "proposal": ("call", "call_organizer", "customer"),
+    "round": ("call", "call_organizer", "customer"),
+    "proposal": ("round", "call", "call_organizer", "customer"),
 }
 
 
@@ -571,6 +604,12 @@ def get_permission_scope_types(permission: str) -> tuple[str, ...] | None:
 # provider side, and the generated "Manage consumer api key for resource" does
 # not tell an admin which side it is.
 PERMISSION_LABELS = {
+    PermissionEnum.EVALUATE_PROPOSALS.value: (
+        "Sit on the call's panel: read its submitted proposals and evaluate them"
+    ),
+    PermissionEnum.REVIEW_PROPOSALS.value: (
+        "Join the call's reviewer pool and review the proposals assigned"
+    ),
     PermissionEnum.UPDATE_OFFERING_AGENT_CONFIGURATION.value: (
         "Change where a site agent connects, what it runs and what access it grants"
     ),

@@ -123,6 +123,22 @@ class CallRole:
         )
 
 
+class RoundRole:
+    @classproperty
+    def REVIEWER(self):
+        return Role.objects.get_system_role(
+            RoleEnum.ROUND_REVIEWER,
+            content_type=ContentType.objects.get_by_natural_key("proposal", "round"),
+        )
+
+    @classproperty
+    def PANEL_MEMBER(self):
+        return Role.objects.get_system_role(
+            RoleEnum.ROUND_PANEL_MEMBER,
+            content_type=ContentType.objects.get_by_natural_key("proposal", "round"),
+        )
+
+
 class ProposalRole:
     @classproperty
     def MEMBER(self):

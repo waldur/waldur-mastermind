@@ -41,7 +41,7 @@ class PoolIndex:
     another.
     """
 
-    def __init__(self, call, users=(), emails=()):
+    def __init__(self, call, users=(), emails=(), call_round=None):
         users = [user for user in users if user is not None]
         user_ids = {user.pk for user in users}
         emails = {email.lower() for email in emails if email} | {
@@ -58,7 +58,7 @@ class PoolIndex:
             self.entries = []
             return
         self.entries = list(
-            models.CallReviewerPool.objects.filter(call=call)
+            models.CallReviewerPool.objects.filter(call=call, round=call_round)
             .alias(
                 invited_email_lower=Lower("invited_email"),
                 reviewer_email_lower=Lower("reviewer__user__email"),
@@ -97,9 +97,10 @@ class PoolIndex:
         return None
 
 
-def find_pool_entry(call, user=None, email=""):
-    """The call's pool entry of ``user`` or of ``email``, or None."""
-    return PoolIndex(call, [user], [email]).find(user, email)
+def find_pool_entry(call, user=None, email="", call_round=None):
+    """The pool entry of ``user`` or of ``email`` in the call's pool, or
+    ``call_round``'s, or None."""
+    return PoolIndex(call, [user], [email], call_round).find(user, email)
 
 
 def resend_invitation(entry):
@@ -140,9 +141,15 @@ def resend_invitation(entry):
 
 
 def invite_by_email(
-    call, email, invited_by, max_assignments=None, invitation_message=""
+    call,
+    email,
+    invited_by,
+    max_assignments=None,
+    invitation_message="",
+    call_round=None,
 ):
-    """Invite the person with ``email`` to the call's reviewer pool.
+    """Invite the person with ``email`` to the call's reviewer pool, or to
+    ``call_round``'s on a call whose team is per round.
 
     The invitation names the user with that address, and their reviewer
     profile, when they exist, and keeps the workload asked of them
@@ -151,9 +158,8 @@ def invite_by_email(
     transaction commits. Raises ``AlreadyInPool`` when the address, or that reviewer, is
     already invited.
     """
-    existing = models.CallReviewerPool.objects.filter(
-        call=call, invited_email__iexact=email
-    ).first()
+    pool = models.CallReviewerPool.objects.filter(call=call, round=call_round)
+    existing = pool.filter(invited_email__iexact=email).first()
     if existing:
         raise AlreadyInPool(existing, _("An invitation for this email already exists."))
 
@@ -165,9 +171,7 @@ def invite_by_email(
         reviewer_standing.ensure_reviewer_eligible(user, call)
         reviewer = models.ReviewerProfile.objects.filter(user=user).first()
         if reviewer:
-            existing = models.CallReviewerPool.objects.filter(
-                call=call, reviewer=reviewer
-            ).first()
+            existing = pool.filter(reviewer=reviewer).first()
             if existing:
                 raise AlreadyInPool(
                     existing, _("This reviewer is already in the pool.")
@@ -177,6 +181,7 @@ def invite_by_email(
         with transaction.atomic():
             pool_member = models.CallReviewerPool.objects.create(
                 call=call,
+                round=call_round,
                 reviewer=reviewer,  # May be None
                 invited_email=email,
                 invited_user=user,  # May be None
@@ -193,7 +198,7 @@ def invite_by_email(
             )
     except IntegrityError:
         # Invited in the meantime, by a concurrent request.
-        existing = find_pool_entry(call, user=user, email=email)
+        existing = find_pool_entry(call, user=user, email=email, call_round=call_round)
         if existing is None:
             raise
         raise AlreadyInPool(existing, _("An invitation for this email already exists."))

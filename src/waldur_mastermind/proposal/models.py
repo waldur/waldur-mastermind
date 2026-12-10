@@ -96,10 +96,12 @@ from waldur_mastermind.proposal.enums import (
     RoundLifecycleStates,
     RoundStatuses,
     SuggestionSourceTypes,
+    TeamScopes,
     UndecidedAtRoundCompletion,
 )
 
 from . import (
+    call_team,
     managers,
     proposal_roles,
     review_scale,
@@ -623,6 +625,17 @@ class Call(
         ),
     )
 
+    team_scope = models.CharField(
+        max_length=10,
+        choices=TeamScopes.CHOICES,
+        default=TeamScopes.CALL,
+        help_text=(
+            "Where the call's panel members and reviewers are named: on the "
+            "call, for every round, or on each round, its own. Changed only "
+            "before any round has begun evaluation."
+        ),
+    )
+
     undecided_at_round_completion = models.CharField(
         max_length=20,
         choices=UndecidedAtRoundCompletion.CHOICES,
@@ -737,7 +750,8 @@ class Call(
 
     @property
     def reviewers(self):
-        return get_users(self, RoleEnum.CALL_REVIEWER)
+        """The call's reviewers, on the call or on any of its rounds."""
+        return call_team.call_holders(self, RoleEnum.CALL_REVIEWER)
 
     @property
     def call_managers(self):
@@ -758,7 +772,12 @@ class Call(
         """
         if not user_id or user_id == self.tracker.previous(f"{field}_id"):
             return None
-        if get_users(self, RoleEnum.CALL_PANEL_MEMBER).filter(pk=user_id).exists():
+        # Whoever holds the panel member role here, under whatever name.
+        if (
+            call_team.holders_on(self, RoleEnum.CALL_PANEL_MEMBER)
+            .filter(pk=user_id)
+            .exists()
+        ):
             return None
         # User.objects holds active accounts only.
         if not core_models.User.objects.filter(pk=user_id).exists():
@@ -3974,17 +3993,20 @@ class CallResourcePool(core_models.UuidMixin, TimeStampedModel):
 
 
 def filter_rounds(user):
+    # The call's managers run each round's team, on a call whose team is per
+    # round, from the round itself.
     return Q(
         call__manager__customer__callmanagingorganisation__in=managers.get_connected_call_organizers(
             user
         )
-    )
+    ) | Q(call__in=managers.get_connected_calls(user, RoleEnum.CALL_MANAGER))
 
 
 class Round(
     TimeStampedModel,
     core_models.UuidMixin,
     core_models.SlugMixin,
+    PermissionMixin,
 ):
     """Time-bounded submission and allocation-scheduling window within a call.
 
@@ -4013,6 +4035,29 @@ class Round(
     )
     call = models.ForeignKey(Call, on_delete=models.PROTECT)
     proposal_set: models.Manager["Proposal"]
+
+    # The call's panel chair and vice-chair for this round alone, on a call
+    # whose team is per round (``Call.team_scope``).
+    panel_chair = models.ForeignKey(
+        core_models.User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text=(
+            "Panel member of the round who chairs its panel, on a call whose "
+            "team is per round. Cleared when their panel member role on the "
+            "round is revoked."
+        ),
+    )
+    panel_vice_chair = models.ForeignKey(
+        core_models.User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="Panel member of the round who deputises for its panel chair.",
+    )
 
     objects = managers.RoundQuerySet.as_manager()
 
@@ -4278,17 +4323,13 @@ def reads_whole_proposal_q(user):
             )
         )
         # The call's managers read every proposal of the call, drafts
-        # included; its panel members read its submitted ones, as the
-        # committee. A call reviewer reads none through the call: the role is
-        # the reviewer pool, and a reviewer reads only the proposals they hold
-        # work on (the branches below).
+        # included; its panel members read the submitted ones of the rounds
+        # they sit for, as the committee. A call reviewer reads none through
+        # the call: the role is the reviewer pool, and a reviewer reads only
+        # the proposals they hold work on (the branches below).
         | Q(round__call__in=managers.get_connected_calls(user, RoleEnum.CALL_MANAGER))
         | (
-            Q(
-                round__call__in=managers.get_connected_calls(
-                    user, RoleEnum.CALL_PANEL_MEMBER
-                )
-            )
+            call_team.proposals_q(user, RoleEnum.CALL_PANEL_MEMBER)
             & ~Q(state=ProposalStates.DRAFT)
             # A conflict of interest standing with the proposal keeps a
             # panel member off it, as it does an evaluator role's holder.
@@ -6835,6 +6876,18 @@ class CallReviewerPool(
         on_delete=models.CASCADE,
         related_name="reviewer_pool",
     )
+    # A call whose team is per round has a pool per round (Call.team_scope).
+    round = models.ForeignKey(
+        "Round",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="reviewer_pool",
+        help_text=(
+            "The round the reviewer is invited for, on a call whose team is "
+            "per round. Empty: every round of the call."
+        ),
+    )
     # Nullable to support email invitations where profile doesn't exist yet
     reviewer = models.ForeignKey(
         ReviewerProfile,
@@ -6925,17 +6978,27 @@ class CallReviewerPool(
             models.Index(fields=["invitation_token"]),
         ]
         constraints = [
-            # Unique constraint for reviewer-based invitations
+            # One entry per reviewer and per address in the call's pool, or
+            # in a round's on a call whose team is per round.
             models.UniqueConstraint(
                 fields=["call", "reviewer"],
-                condition=models.Q(reviewer__isnull=False),
+                condition=models.Q(reviewer__isnull=False, round__isnull=True),
                 name="unique_call_reviewer",
             ),
-            # Unique constraint for email-based invitations
             models.UniqueConstraint(
                 fields=["call", "invited_email"],
-                condition=models.Q(invited_email__gt=""),
+                condition=models.Q(invited_email__gt="", round__isnull=True),
                 name="unique_call_invited_email",
+            ),
+            models.UniqueConstraint(
+                fields=["round", "reviewer"],
+                condition=models.Q(reviewer__isnull=False, round__isnull=False),
+                name="unique_round_reviewer",
+            ),
+            models.UniqueConstraint(
+                fields=["round", "invited_email"],
+                condition=models.Q(invited_email__gt="", round__isnull=False),
+                name="unique_round_invited_email",
             ),
             # Ensure either reviewer or invited_email is provided
             models.CheckConstraint(
@@ -6946,13 +7009,19 @@ class CallReviewerPool(
         ]
 
     def __str__(self):
+        where = self.round.name if self.round_id else self.call.name
         if self.reviewer:
-            return f"{self.reviewer.user.full_name} - {self.call.name}"
-        return f"{self.invited_email} - {self.call.name}"
+            return f"{self.reviewer.user.full_name} - {where}"
+        return f"{self.invited_email} - {where}"
 
     @classmethod
     def get_url_name(cls):
         return "call-reviewer-pool"
+
+    def covers(self, call_round) -> bool:
+        """Whether the entry is for ``call_round``: one of every round, or
+        of that one."""
+        return self.round_id is None or self.round_id == call_round.pk
 
     DEFAULT_INVITATION_EXPIRATION_DAYS = 7
 

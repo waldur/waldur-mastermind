@@ -13,7 +13,7 @@ from rest_framework import status, test
 from waldur_core.checklist.enums import ChecklistTypes, QuestionTypes
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.fixtures import CallRole, ProposalRole
+from waldur_core.permissions.fixtures import CallRole, ProposalRole, RoundRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import (
     contributions,
@@ -37,6 +37,7 @@ from waldur_mastermind.proposal.enums import (
     ResponsibleRoles,
     RoundLifecycleStates,
     StepKinds,
+    TeamScopes,
     TransitionModes,
     WorkflowPhases,
     WorkflowStepInstanceStatuses,
@@ -796,6 +797,33 @@ class RoundReportReadTest(RoundStepTestBase):
         instance.input_steps.set([self.meeting])
         self.assertTrue(self.reads(self.outsider))
         self.assertFalse(self.reads(self.first.created_by))
+
+    def test_a_round_panel_member_on_the_later_step_reads_the_report(self):
+        models.Call.objects.filter(pk=self.call.pk).update(team_scope=TeamScopes.ROUND)
+        member = structure_factories.UserFactory()
+        self.round.add_user(member, RoundRole.PANEL_MEMBER)
+        self.assertFalse(self.reads(member))
+        self.decision.order = 3
+        self.decision.save(update_fields=["order"])
+        later = models.CallWorkflowStep.objects.create(
+            call=self.call,
+            key="final",
+            kind=StepKinds.ASSESSMENT,
+            name="Final",
+            order=2,
+            outcome_set=OutcomeSets.DONE,
+            completer=ResponsibleRoles.PANEL_MEMBER,
+        )
+        later.input_steps.set([self.meeting])
+        instance = factories.ProposalWorkflowStepInstanceFactory(
+            proposal=self.first,
+            call_step=later,
+            step="final",
+            order=2,
+            status=WorkflowStepInstanceStatuses.ACTIVE,
+        )
+        instance.input_steps.set([self.meeting])
+        self.assertTrue(self.reads(member))
 
 
 class RoundStepDueDateTest(RoundStepTestBase):

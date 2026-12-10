@@ -350,12 +350,28 @@
   scope: call
   permissions:
     - PROPOSAL.LIST
+    - PROPOSAL.REVIEW
 
 - role: CALL.PANEL_MEMBER
   description: Call panel member
   scope: call
   permissions:
     - PROPOSAL.LIST
+    - PROPOSAL.EVALUATE
+
+- role: ROUND.REVIEWER
+  description: Round reviewer
+  scope: round
+  permissions:
+    - PROPOSAL.LIST
+    - PROPOSAL.REVIEW
+
+- role: ROUND.PANEL_MEMBER
+  description: Round panel member
+  scope: round
+  permissions:
+    - PROPOSAL.LIST
+    - PROPOSAL.EVALUATE
 
 - role: CUSTOMER.SUPPORT
   description: Organization support

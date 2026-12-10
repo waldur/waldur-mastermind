@@ -205,6 +205,10 @@ are support, or because they have a role on that object.
 | `SERVICE_ACCOUNT.MANAGE` | Every project service account |
 | `PROJECT.COURSE_ACCOUNT_MANAGE` | Every course account |
 
+`PROPOSAL.EVALUATE` and `PROPOSAL.REVIEW` on a site role open nothing: they say
+what a call's panel members and reviewers are for, and count only held on a
+call or one of its rounds (see the call team in the proposal guide).
+
 `PROJECT.CREATE` does not list organizations. Creating a project still needs an
 organization the user can see. Support plus `PROJECT.CREATE` can create one in
 an organization they do not belong to.
