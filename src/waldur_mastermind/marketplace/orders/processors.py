@@ -7,8 +7,8 @@ from rest_framework import serializers, status
 from rest_framework.reverse import reverse
 
 from waldur_mastermind.common import utils as common_utils
+from waldur_mastermind.marketplace.catalog import offering_checks
 from waldur_mastermind.marketplace.catalog.limits import derived_limit_inputs
-from waldur_mastermind.marketplace.catalog.utils import validate_endpoint_domain
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders.previews import Preview
@@ -107,7 +107,7 @@ class AbstractCreateResourceProcessor(BaseOrderProcessor):
                 # outside the provider's allowed domains is dropped rather than
                 # failing the order.
                 try:
-                    validate_endpoint_domain(resource.offering, url)
+                    offering_checks.check_endpoint_domain(resource.offering, url)
                 except serializers.ValidationError as error:
                     logger.warning(
                         "Endpoint %s of resource %s is not stored: %s",

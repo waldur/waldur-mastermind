@@ -18,26 +18,18 @@ from waldur_core.logging.enums import EventType
 from waldur_mastermind.common.utils import prices_are_equal
 from waldur_mastermind.marketplace import billing_mode, dependents, plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.catalog import offering_resources
+from waldur_mastermind.marketplace.catalog import offering_checks, offering_resources
 from waldur_mastermind.marketplace.catalog.handlers import get_plan_scopes
 from waldur_mastermind.marketplace.enums import BillingTypes
 
 logger = logging.getLogger(__name__)
 
 
-def validate_plan_billing_mode(offering, mode, plan=None) -> None:
-    """A plan mode other than inherit needs builtin components to act on,
-    and it is frozen while resources use the plan."""
-    error = billing_mode.check_plan_billing_mode(offering, mode, plan)
-    if error:
-        raise rf_exceptions.ValidationError({"billing_mode": _(error)})
-
-
 def create_plan(
     offering: catalog_models.Offering, plan_data: dict[str, Any]
 ) -> catalog_models.Plan:
     """Add a plan to ``offering``, with a price row for each component."""
-    validate_plan_billing_mode(offering, plan_data.get("billing_mode"))
+    offering_checks.check_plan_billing_mode(offering, plan_data.get("billing_mode"))
     with transaction.atomic():
         plan = catalog_models.Plan.objects.create(offering=offering, **plan_data)
         for component in offering.components.all():
@@ -55,26 +47,6 @@ def _lock_plan(plan: catalog_models.Plan) -> catalog_models.Plan:
     return catalog_models.Plan.objects.select_for_update(of=("self",)).get(pk=plan.pk)
 
 
-def validate_plan_unit_in_use(plan, changes, user=None) -> None:
-    """Refuse a new unit for a plan that resources use.
-
-    Resources on the plan are billed by its unit, so it stays as it is while
-    they exist; validate_plan_billing_mode holds the billing mode the same way.
-    Name, description, article code and max amount do not touch billing. A unit
-    sent with its current value, as the edit dialog does, is no change, and a
-    unit the offering type does not let anyone edit is ignored anyway.
-    """
-    if "unit" in plugins.manager.get_plan_fields_that_cannot_be_edited(
-        plan.offering.type
-    ):
-        return
-    if "unit" not in changes or changes["unit"] == plan.unit:
-        return
-    refusing = dependents.refusals(dependents.Changes.PLAN_UNIT_CHANGED, plan, user)
-    if refusing:
-        raise rf_exceptions.ValidationError({"unit": [dependents.summary(refusing)]})
-
-
 def update_plan(
     *, plan: catalog_models.Plan, changes: dict[str, Any], user: User | None = None
 ) -> catalog_models.Plan:
@@ -86,9 +58,9 @@ def update_plan(
     """
     with transaction.atomic():
         plan = _lock_plan(plan)
-        validate_plan_unit_in_use(plan, changes, user)
+        offering_checks.check_plan_unit_in_use(plan, changes, user)
         if "billing_mode" in changes:
-            validate_plan_billing_mode(
+            offering_checks.check_plan_billing_mode(
                 plan.offering, changes["billing_mode"], plan=plan
             )
         editable = PLAN_FIELDS.difference(

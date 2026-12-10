@@ -34,11 +34,9 @@ from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure import utils as structure_utils
 from waldur_mastermind.marketplace import hooks
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import offering_checks
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
-from waldur_mastermind.marketplace.catalog.views import (
-    validate_offering_update,
-)
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     OfferingStates,
@@ -602,7 +600,7 @@ class ProviderOfferingSiteAgentMixin:
     ]
 
     import_agent_configuration_validators = [
-        validate_offering_update,
+        offering_checks.check_offering_editable,
         structure_utils.check_customer_blocked_or_archived,
     ]
 

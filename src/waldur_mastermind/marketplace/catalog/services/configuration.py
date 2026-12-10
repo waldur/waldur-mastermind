@@ -27,11 +27,10 @@ from waldur_mastermind.marketplace.catalog import (
 )
 from waldur_mastermind.marketplace.catalog import events as catalog_events
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import offering_checks, releases
 from waldur_mastermind.marketplace.catalog import (
     provider_accounts as provider_accounts_policy,
 )
-from waldur_mastermind.marketplace.catalog import releases
-from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.options import (
     derived_limits,
     k8s_egress,
@@ -101,7 +100,7 @@ def change_offering_type(
         )
     with transaction.atomic():
         offering = _lock_offering(offering)
-        catalog_utils.validate_offering_type_swap(offering)
+        offering_checks.check_offering_type_swap(offering)
         offering.type = offering_type
         offering.save(update_fields=["type", "modified"])
     return offering
@@ -122,7 +121,7 @@ def update_offering_backend_id_rules(
 ) -> catalog_models.Offering:
     """Replace the rules a resource backend id of ``offering`` must follow
     (format and uniqueness scope); the caller has validated them with
-    ``catalog.utils.validate_backend_id_rules``."""
+    ``catalog.offering_checks.check_backend_id_rules``."""
     return _write_columns(offering, {"backend_id_rules": backend_id_rules})
 
 

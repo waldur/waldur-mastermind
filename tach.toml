@@ -1531,6 +1531,7 @@ expose = [
     "role_scopes(\\..*)?",
     "offering_resources(\\..*)?",
     "provider_accounts(\\..*)?",
+    "offering_checks(\\..*)?",
     "agent_configuration(\\..*)?",
     "detail_loaders(\\..*)?",
     "services(\\..*)?",
@@ -1609,7 +1610,7 @@ visibility = [
 [[interfaces]]
 from = ["waldur_mastermind.marketplace.catalog"]
 expose = ["views(\\..*)?"]
-visibility = ["waldur_mastermind.chat", "waldur_mastermind.proposal"]
+visibility = ["waldur_mastermind.proposal"]
 
 [[interfaces]]
 from = ["waldur_mastermind.marketplace.catalog"]

@@ -13,7 +13,7 @@ from waldur_core.permissions.tests.pat_utils import use_pat
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace import models
-from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.catalog import offering_checks
 from waldur_mastermind.marketplace.enums import (
     SUPPORT_OFFERING,
     LimitDecreasePolicies,
@@ -21,7 +21,7 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.tests import factories
 
 # A value that differs from what an offering without the option has. A key
-# added to STAFF_ONLY_PLUGIN_OPTIONS needs one here, so that it is tested.
+# added to offering_checks.STAFF_ONLY_PLUGIN_OPTIONS needs one here, so that it is tested.
 CHANGED_VALUES = {
     "disabled_resource_actions": ["terminate"],
     "auto_approve_for_roles": [RoleEnum.PROJECT_MANAGER.value],
@@ -36,7 +36,7 @@ CHANGED_VALUES = {
 class StaffOnlyPluginOptionsListTest(test.APISimpleTestCase):
     def test_every_staff_only_option_is_tested(self):
         self.assertEqual(
-            set(CHANGED_VALUES), set(catalog_serializers.STAFF_ONLY_PLUGIN_OPTIONS)
+            set(CHANGED_VALUES), set(offering_checks.STAFF_ONLY_PLUGIN_OPTIONS)
         )
 
 
