@@ -26,7 +26,7 @@ from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes, LimitPeriods
-from waldur_mastermind.marketplace.orderability import ORDERABLE_OFFERING_STATES
+from waldur_mastermind.marketplace.orders.queries import ORDERABLE_OFFERING_STATES
 
 from . import template_library, template_quotes
 
