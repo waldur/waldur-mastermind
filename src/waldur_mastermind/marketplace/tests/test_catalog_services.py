@@ -48,7 +48,7 @@ from waldur_mastermind.marketplace.tests.test_offering_template_create_offering 
 def dependent_refusing(change, *, blocks_staff=False):
     """Register, for the block, a dependent that refuses ``change``."""
 
-    def provider(requested, obj):
+    def provider(requested, obj, user=None):
         if requested == change:
             return dependents.Dependent(
                 summary="Something depends on it.",
