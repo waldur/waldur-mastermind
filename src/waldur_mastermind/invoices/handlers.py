@@ -935,7 +935,9 @@ def bill_resource_lifecycle_event(
             )
         return
     elif isinstance(event, resource_events.ResourcePlanChanged):
-        MarketplaceBillingService.handle_plan_change(resource)
+        MarketplaceBillingService.handle_plan_change(
+            resource, old_plan_id=event.old_plan_id, old_limits=event.old_limits
+        )
     elif isinstance(event, resource_events.ResourceLimitsChanged):
         MarketplaceBillingService.handle_limits_change(
             resource, old_limits=event.old_limits

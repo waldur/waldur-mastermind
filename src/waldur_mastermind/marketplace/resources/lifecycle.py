@@ -98,17 +98,19 @@ def classify(
                     at=resource.terminated_at,
                 )
             )
+    # As stored before this save: the instance may hold limits it does not write.
+    old_limits = dict(tracker.previous("limits") or {})
     if changed("plan_id", "plan"):
         found.append(
             events.ResourcePlanChanged(
-                resource=resource, old_plan_id=tracker.previous("plan_id")
+                resource=resource,
+                old_plan_id=tracker.previous("plan_id"),
+                old_limits=old_limits,
             )
         )
     if changed("limits"):
         found.append(
-            events.ResourceLimitsChanged(
-                resource=resource, old_limits=dict(tracker.previous("limits") or {})
-            )
+            events.ResourceLimitsChanged(resource=resource, old_limits=old_limits)
         )
     return found
 

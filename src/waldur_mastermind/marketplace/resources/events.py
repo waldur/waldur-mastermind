@@ -43,8 +43,12 @@ class ResourceTerminated:
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class ResourcePlanChanged:
+    """``old_limits`` are the limits the resource had before this save, also
+    when the save changes them along with the plan."""
+
     resource: "Resource"
     old_plan_id: int | None
+    old_limits: dict[str, Any]
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
