@@ -7,6 +7,8 @@ from rest_framework import status, test
 from rest_framework.reverse import reverse
 
 from waldur_core.core import encryption
+from waldur_core.core.enums import ReauthenticationAction
+from waldur_core.core.tests.helpers import reauthenticated
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
     CustomerRole,
@@ -31,6 +33,12 @@ def list_url(action=None):
     if action:
         name = f"marketplace-resource-api-key-{action}"
     return reverse(name)
+
+
+def reveal_grant(user):
+    # The grant a reveal on the API token or a session needs; how a reveal is
+    # guarded is tested in test_reveal_reauthentication.
+    return reauthenticated(user, ReauthenticationAction.REVEAL_API_KEY)
 
 
 def detail_url(api_key, action=None):
@@ -125,7 +133,9 @@ class ConsumerApiKeyTest(test.APITestCase):
         with mock.patch(
             "waldur_mastermind.marketplace.api_keys.views.log.log_resource_api_key_revealed"
         ) as log_reveal:
-            response = self.client.post(detail_url(self.key, "reveal"))
+            response = self.client.post(
+                detail_url(self.key, "reveal"), **reveal_grant(self.fixture.admin)
+            )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["api_key"], "sk-secret-one")
         # The audit event must identify which key was revealed, not just the
@@ -144,7 +154,9 @@ class ConsumerApiKeyTest(test.APITestCase):
         with mock.patch(
             "waldur_mastermind.marketplace.api_keys.views.log.log_resource_api_key_revealed"
         ) as log_reveal:
-            response = self.client.post(detail_url(self.key, "reveal"))
+            response = self.client.post(
+                detail_url(self.key, "reveal"), **reveal_grant(self.fixture.admin)
+            )
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
         self.assertIn("FIELD_ENCRYPTION_KEY", str(response.data))
         log_reveal.assert_not_called()
@@ -171,8 +183,8 @@ class ConsumerApiKeyTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_staff_and_support_outside_the_project_cannot_reveal(self):
-        # Support is read-only, and a staff reveal goes through impersonation,
-        # which records who did it. Neither reads a secret directly.
+        # Support is read-only, and staff hold no role here. Neither reads a
+        # secret directly.
         assigned = models.ResourceApiKey.objects.create(
             resource=self.resource,
             client_id="cid-2",
@@ -196,7 +208,9 @@ class ConsumerApiKeyTest(test.APITestCase):
             with self.subTest(user=user):
                 self.fixture.project.add_user(user, ProjectRole.MEMBER)
                 self.client.force_authenticate(user)
-                response = self.client.post(detail_url(self.key, "reveal"))
+                response = self.client.post(
+                    detail_url(self.key, "reveal"), **reveal_grant(user)
+                )
                 self.assertEqual(response.status_code, status.HTTP_200_OK)
                 self.assertEqual(response.data["api_key"], "sk-secret-one")
 
@@ -205,7 +219,9 @@ class ConsumerApiKeyTest(test.APITestCase):
             with self.subTest(user=user):
                 self.fixture.customer.add_user(user, CustomerRole.OWNER)
                 self.client.force_authenticate(user)
-                response = self.client.post(detail_url(self.key, "reveal"))
+                response = self.client.post(
+                    detail_url(self.key, "reveal"), **reveal_grant(user)
+                )
                 self.assertEqual(response.status_code, status.HTTP_200_OK)
 
     def test_staff_and_support_still_see_every_key_without_the_secret(self):

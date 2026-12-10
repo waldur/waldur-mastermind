@@ -141,6 +141,8 @@ class TokenHolderTest(test.APITestCase):
         self.assertEqual(response.data["code"], "reauthentication_required")
         self.assertEqual(response.data["action"], action)
         self.assertEqual(response.data["methods"], list(methods))
+        # An account change uses its grant up: nothing for a client to keep.
+        self.assertEqual(response.data["reuse_seconds"], 0)
 
 
 class TokenAloneIsNotEnoughTest(TokenHolderTest):

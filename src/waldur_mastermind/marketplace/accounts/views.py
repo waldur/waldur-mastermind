@@ -41,11 +41,12 @@ from rest_framework.response import Response
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.mixins import ReviewerChecklistMixin, UserChecklistMixin
 from waldur_core.configuration import config
-from waldur_core.core import access, encryption
+from waldur_core.core import access, encryption, reauthentication
 from waldur_core.core import models as core_models
 from waldur_core.core import validators as core_validators
 from waldur_core.core import views as core_views
 from waldur_core.core.auth_utils import is_pat_auth
+from waldur_core.core.enums import ReauthenticationAction
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.facets import FacetsMixin
 from waldur_core.core.permissions import has_support_access
@@ -1384,30 +1385,48 @@ class OfferingUsersViewSet(
             "Returns the password the site agent created the user's account with "
             "at the backend. Revealed only to the user it belongs to, signed in "
             "as themselves: refused with 403 to anyone else, to staff "
-            "impersonating the user, and to a personal access token. "
-            "Audit-logged. It is the initial password: once the user changes it "
-            "at the backend, it no longer works."
+            "impersonating the user, and to a personal access token. Signed in "
+            "with the API token or a session, the request needs a "
+            "re-authentication grant for reveal_initial_password in "
+            "X-Reauthentication-Grant, or gets a 401 challenge; a user who signs "
+            "in only through an identity provider, with no method to "
+            "re-authenticate with, reveals without one, as does an OIDC access "
+            "token. Audit-logged. It is the initial password: once the user "
+            "changes it at the backend, it no longer works."
         ),
-        responses={200: accounts_serializers.OfferingUserInitialPasswordSerializer},
+        request=None,
+        responses={
+            200: accounts_serializers.OfferingUserInitialPasswordSerializer,
+            **reauthentication.CHALLENGE_RESPONSES,
+        },
+        parameters=[reauthentication.GRANT_PARAMETER],
     )
-    @action(detail=True, methods=["get"])
+    # POST, because a reveal is not a safe read: it writes an audit event and
+    # hands out a live secret, which prefetchers, link scanners and cross-site
+    # requests must not be able to trigger.
+    @action(detail=True, methods=["post"])
     def reveal_initial_password(self, request, uuid=None):
         offering_user: accounts_models.OfferingUser = self.get_object()
         if not offering_user.initial_password_ciphertext:
             raise IncorrectStateException("No initial password is stored.")
-        try:
-            password = encryption.decrypt_value(
-                offering_user.initial_password_ciphertext
+        # The password works outside Waldur, so holding the API token is not
+        # enough to take it. A reveal that fails leaves the grant unused.
+        with reauthentication.guarded_reveal(
+            request, ReauthenticationAction.REVEAL_INITIAL_PASSWORD
+        ):
+            try:
+                password = encryption.decrypt_value(
+                    offering_user.initial_password_ciphertext
+                )
+            except InvalidToken:
+                raise IncorrectStateException(
+                    "The stored initial password cannot be decrypted with the "
+                    "configured encryption keys; check FIELD_ENCRYPTION_KEY and "
+                    "FIELD_ENCRYPTION_KEY_FALLBACKS."
+                )
+            accounts_log.log_offering_user_initial_password_revealed(
+                offering_user, request.user
             )
-        except InvalidToken:
-            raise IncorrectStateException(
-                "The stored initial password cannot be decrypted with the "
-                "configured encryption keys; check FIELD_ENCRYPTION_KEY and "
-                "FIELD_ENCRYPTION_KEY_FALLBACKS."
-            )
-        accounts_log.log_offering_user_initial_password_revealed(
-            offering_user, request.user
-        )
         response = Response(
             accounts_serializers.OfferingUserInitialPasswordSerializer(
                 {"password": password}

@@ -57,8 +57,10 @@ inference offering that is not enough: usage cannot be attributed to a person, a
 single key cannot be limited, and a leaked key can only be rotated. So a key may
 carry an **assignee**, and then only that person can reveal it. Staff and
 support are no exception: a revealed key is a working credential that spends
-against its holder's limit, so neither reads one directly. Staff who need a key
-impersonate a user who may reveal it, and the audit event names them.
+against its holder's limit, so neither reads one directly, and a reveal while
+impersonating a user is refused. Signed in with the API token or a session, a
+reveal also needs step-up re-authentication (see [Revealing a key needs
+re-authentication](#revealing-a-key-needs-re-authentication)).
 
 **A resource under per-key management starts with no keys.** Where the offering
 manages keys one by one (`enable_api_key_provisioning`, below) and the agent's
@@ -658,21 +660,22 @@ Consumer side. The actions marked *governance* need the offering's
   provider-org member, who can reach the write actions, holds no such role. Staff
   and support are held to the same rules: `is_staff` and a site-wide grant of
   the permission do not count, only a role on the project or its organization
-  does. Staff reveal any other key by impersonating its assignee or, for an
-  unassigned key, a member who may. A personal access token reveals a key only
+  does, and a reveal while impersonating a user is refused with `403`. Signed in
+  with the API token or a session, the request also needs a re-authentication
+  grant (see [Revealing a key needs
+  re-authentication](#revealing-a-key-needs-re-authentication)). A personal
+  access token reveals a key only
   when it carries `RESOURCE.REVEAL_API_KEY` and is unbound or bound to the key's
   resource, project or organization (not its offering or service provider), and
   its user is then held to the rules above; any other token gets
-  `403`, the assignee's own included. An OIDC
-  access token is admitted: with `OIDC_ACCESS_TOKEN_ENABLED` it is what HomePort
+  `403`, the assignee's own included. A token admitted needs no grant. An OIDC
+  access token is admitted, without a grant: with `OIDC_ACCESS_TOKEN_ENABLED` it is what HomePort
   itself signs in with, and Waldur does not yet tell it from a token issued to
   another client of the identity provider. Only an `OK` key is revealed — a transitional
   or paused key's stored value may not match the gateway. **Audited** — each
   reveal emits the `marketplace_resource_api_key_revealed` event identifying
-  the key. Under impersonation it reads "… has been revealed to *user*,
-  impersonated by *staff*", and its context carries `user_impersonator_uuid`
-  and `user_impersonator_username`. Staff and support still list every key and
-  read its details, without the secret.
+  the key. Staff and support still list every key and read its details,
+  without the secret.
 - `POST /{uuid}/rotate/` — the `rotate` command. Available on every backend,
   and to the key's assignee as well as to whoever holds
   `RESOURCE.MANAGE_CONSUMER_API_KEY`.
@@ -867,6 +870,59 @@ token, so no existing token gains it.
 
 A token bound to organizations, projects, offerings or resources lists only the
 keys of resources its bindings reach, as it does resources themselves.
+
+### Revealing a key needs re-authentication {#revealing-a-key-needs-re-authentication}
+
+A key works outside Waldur, and the API token is what every sign-in returns, so
+holding the token or a session proves nothing about who is asking. A reveal
+made with either needs a re-authentication grant for the `reveal_api_key`
+action in the `X-Reauthentication-Grant` header, as creating a personal access
+token does (see [Re-authentication](personal-access-tokens.md#re-authentication)).
+Without a valid one the request gets the `401` `reauthentication_required`
+challenge and nothing is revealed. HomePort shows its "Confirm it's you"
+dialog on the challenge and retries with the grant.
+
+Unlike the grants for account changes, a `reveal_api_key` grant is not used up
+by its first reveal. From that first use it reveals the user's keys, any of
+them and nothing else, until `REAUTHENTICATION_REVEAL_REUSE_SECONDS` (default
+600) have passed. The window is fixed: reusing the grant does not extend it.
+So a user who reloads the inference playground, or reveals a second key, is
+not asked again within ten minutes, and each reveal is still logged with the
+grant's `reauthentication_grant_used` event. A grant for `reveal_initial_password`
+never reveals a key, nor the other way round. Set the window to `0` to make
+reveal grants single-use, so each reveal asks again.
+
+| Caller | Grant needed |
+| --- | --- |
+| API token or session | Yes |
+| Personal access token issued with `RESOURCE.REVEAL_API_KEY` | No: creating it needed one |
+| OIDC access token (`OIDC_ACCESS_TOKEN_ENABLED`) | No: it cannot obtain one |
+| Staff impersonating a user | Refused with `403`, with or without one |
+
+A user who signs in only through an identity provider, and so has no password
+or passkey to confirm with, reveals without a grant, and each such reveal is
+recorded as `reauthentication_waived`. The rules are those of the token
+actions (see
+[Re-authentication](personal-access-tokens.md#re-authentication)):
+
+- the account was registered through the provider and has no passkey;
+- a password counts only while local sign-in (`LOCAL_SIGNIN`) is enabled, so
+  with local sign-in disabled such a user is waived even if a password is set;
+- an account that had a local credential and lost it is not waived, nor is a
+  service account, which single sign-on may still sign someone in to.
+
+The deprecated `GET` is guarded as `POST` is.
+
+A reveal sent with no grant gets the challenge without a
+`reauthentication_refused` event. HomePort sends a kept grant only once the
+first request is challenged, so each reuse begins with such a request, and
+recording it would fill the user's log with refusals that never happened. A
+grant that is not valid for the reveal is recorded as refused, and so is a
+reveal by a user with no method to confirm with who is not waived.
+
+The S3 bucket browser signs its requests with the key's stored secret and asks
+for no grant: it never returns the secret, but it uses it on the caller's
+behalf.
 
 ### Upgrading from `RESOURCE.MANAGE_USERS`
 

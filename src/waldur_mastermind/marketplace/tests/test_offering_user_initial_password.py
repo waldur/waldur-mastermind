@@ -9,7 +9,8 @@ from rest_framework.authtoken.models import Token
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core import encryption
-from waldur_core.core.tests.helpers import create_pat
+from waldur_core.core.enums import ReauthenticationAction
+from waldur_core.core.tests.helpers import create_pat, reauthenticated
 from waldur_core.logging import enums as logging_enums
 from waldur_core.logging.models import Event
 from waldur_core.permissions.enums import PermissionEnum
@@ -60,8 +61,13 @@ class InitialPasswordTestBase(test.APITestCase):
         )
 
     def reveal(self, user):
+        # With the grant the API token or a session needs; how a reveal is
+        # guarded is tested in test_reveal_reauthentication.
         self.client.force_authenticate(user)
-        return self.client.get(self.url("reveal_initial_password"))
+        return self.client.post(
+            self.url("reveal_initial_password"),
+            **reauthenticated(user, ReauthenticationAction.REVEAL_INITIAL_PASSWORD),
+        )
 
     def clear(self, user):
         self.client.force_authenticate(user)
@@ -219,7 +225,7 @@ class RevealInitialPasswordTest(InitialPasswordTestBase):
             }
         )
 
-        response = self.client.get(self.url("reveal_initial_password"))
+        response = self.client.post(self.url("reveal_initial_password"))
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
         self.assertIn("impersonating", str(response.data))
@@ -233,7 +239,7 @@ class RevealInitialPasswordTest(InitialPasswordTestBase):
         _, token = create_pat(self.member, scopes=[])
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
 
-        response = self.client.get(self.url("reveal_initial_password"))
+        response = self.client.post(self.url("reveal_initial_password"))
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
         self.assertIn("personal access token", str(response.data))
