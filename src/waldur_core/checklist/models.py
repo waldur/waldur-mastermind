@@ -20,7 +20,8 @@ from . import enums, utils
 
 class CompletionProgress(NamedTuple):
     """How far a set of answers is through a checklist, counting only the
-    questions shown for those answers."""
+    questions shown for those answers that take an answer: a title,
+    instructions or a section is never counted."""
 
     visible_question_ids: set[int]
     unanswered_required_question_ids: set[int]
@@ -73,7 +74,8 @@ class Checklist(
         """
         return (
             self.questions.filter(parent__isnull=True)
-            .order_by("order")
+            .order_by("order", "id")
+            .select_related("section")
             .prefetch_related(
                 "question_options",
                 "dependencies__depends_on_question",
@@ -82,13 +84,19 @@ class Checklist(
             )
         )
 
+    def answerable_questions(self):
+        """Questions that take an answer: not titles, instructions or sections."""
+        return self.questions.exclude(
+            question_type__in=enums.QuestionTypes.DISPLAY_ONLY_TYPES
+        )
+
     def get_visibility_questions(self):
         """Top-level questions in display order with only what visibility and
         progress read prefetched: a repeating group's questions, and their
         dependencies, tell whether its rows are complete."""
         return (
             self.questions.filter(parent__isnull=True)
-            .order_by("order")
+            .order_by("order", "id")
             .prefetch_related(
                 "dependencies",
                 "children__question_options",
@@ -126,7 +134,12 @@ class Checklist(
         if questions is None:
             questions = self.get_visibility_questions()
         visible_ids = utils.visible_question_ids(questions, answers)
-        visible = [question for question in questions if question.id in visible_ids]
+        visible = [
+            question
+            for question in questions
+            if question.id in visible_ids and not question.is_display_only
+        ]
+        visible_ids = {question.id for question in visible}
         answered_ids = {
             question.id
             for question in visible
@@ -178,6 +191,18 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         help_text=_(
             "Repeating group the question belongs to. Its answers are kept in "
             "the group's answer, one value per row."
+        ),
+    )
+    section = models.ForeignKey(
+        to="self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="section_questions",
+        help_text=_(
+            "Section the question is shown under. Unlike a repeating group's, "
+            "its questions are answered and counted on their own; hiding the "
+            "section hides them."
         ),
     )
     min_items = models.PositiveIntegerField(
@@ -391,6 +416,44 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
     @property
     def is_repeating_group(self) -> bool:
         return self.question_type == enums.QuestionTypes.REPEATING_GROUP
+
+    @property
+    def is_display_only(self) -> bool:
+        return self.question_type in enums.QuestionTypes.DISPLAY_ONLY_TYPES
+
+    @property
+    def is_section(self) -> bool:
+        return self.question_type == enums.QuestionTypes.SECTION
+
+    def is_shown_only_with(
+        self, other: "Question", through_section: bool = False
+    ) -> bool:
+        """Whether showing this question waits on ``other`` being shown.
+
+        Follows its conditions and its section, however indirectly. With
+        ``through_section`` only a way that passes a section counts.
+        """
+        seen = set()
+        pending = [(self.pk, not through_section)]
+        while pending:
+            pk, counts = pending.pop()
+            if pk == other.pk and counts:
+                return True
+            if pk == other.pk or (pk, counts) in seen:
+                continue
+            seen.add((pk, counts))
+            pending.extend(
+                (depends_on_id, counts)
+                for depends_on_id in QuestionDependency.objects.filter(
+                    question_id=pk
+                ).values_list("depends_on_question_id", flat=True)
+            )
+            section_id = (
+                Question.objects.filter(pk=pk).values_list("section_id", flat=True)
+            ).first()
+            if section_id is not None:
+                pending.append((section_id, True))
+        return False
 
     def get_children(self) -> list["Question"]:
         """The questions of a repeating group, in display order.
@@ -620,6 +683,9 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         saved before phone numbers were checked can be sent again as they are.
         A blank one is no number at all and is not checked, as before.
         """
+        if self.is_display_only:
+            return False
+
         if self.required and answer_data is None:
             return False
 

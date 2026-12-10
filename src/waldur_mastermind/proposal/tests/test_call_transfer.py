@@ -1001,3 +1001,109 @@ class CallTransferFormsTest(test.APITestCase):
                 self.assertEqual(
                     response.status_code, status.HTTP_400_BAD_REQUEST, response.data
                 )
+
+    def _add_section(self):
+        # The section comes after the question it holds, so an import must
+        # place the question once every question of the form exists.
+        section = checklist_factories.QuestionFactory(
+            checklist=self.form,
+            order=7,
+            description="Team",
+            question_type=QuestionTypes.SECTION,
+            operator="",
+        )
+        checklist_factories.QuestionFactory(
+            checklist=self.form,
+            order=6,
+            description="Lead",
+            question_type=QuestionTypes.TEXT_INPUT,
+            operator="",
+            required=True,
+            section=section,
+        )
+        checklist_factories.QuestionFactory(
+            checklist=self.form,
+            order=0,
+            description="Panel report",
+            question_type=QuestionTypes.TITLE,
+            operator="",
+        )
+        checklist_factories.QuestionDependencyFactory(
+            question=section,
+            depends_on_question=self.verdict,
+            required_answer_value=[self.options[0].uuid.hex],
+            operator="in",
+        )
+        return section
+
+    def test_layout_elements_and_sections_travel_with_the_form(self):
+        self._add_section()
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        names = [q["description"] for q in questions]
+        lead = questions[names.index("Lead")]
+        self.assertEqual(lead["section"], names.index("Team"))
+        self.assertNotIn("section", questions[names.index("Team")])
+
+        new_call = self.imported_call(exported)
+        form = new_call.workflow_steps.get(key="administrative_check").checklist
+        section = form.questions.get(description="Team")
+        self.assertEqual(section.question_type, QuestionTypes.SECTION)
+        self.assertEqual(
+            [q.description for q in section.section_questions.all()], ["Lead"]
+        )
+        self.assertEqual(
+            form.questions.get(description="Panel report").question_type,
+            QuestionTypes.TITLE,
+        )
+        [dependency] = section.dependencies.all()
+        self.assertEqual(dependency.depends_on_question.description, "Verdict")
+
+    def test_section_of_another_form_is_left_out_of_the_export(self):
+        self._add_section()
+        # Saved directly: the admin API keeps a question and its section together.
+        stray = checklist_factories.QuestionFactory(
+            question_type=QuestionTypes.SECTION, operator=""
+        )
+        self.form.questions.filter(description="Lead").update(section=stray)
+        questions = self.export()["checklists"][0]["questions"]
+        lead = next(q for q in questions if q["description"] == "Lead")
+        self.assertNotIn("section", lead)
+
+    def test_question_must_name_a_section_of_the_form(self):
+        self._add_section()
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        names = [q["description"] for q in questions]
+        for section in (99, names.index("Verdict"), True):
+            with self.subTest(section=section):
+                questions[names.index("Lead")]["section"] = section
+                response = self.import_(exported)
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+                )
+
+    def test_condition_looping_through_a_section_is_refused(self):
+        self._add_section()
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        names = [q["description"] for q in questions]
+        # Team is shown for a Verdict; a Verdict shown only once Lead, inside
+        # Team, has an answer would wait on itself.
+        questions[names.index("Verdict")]["dependencies"] = [
+            {"depends_on": names.index("Lead"), "operator": "not_empty"}
+        ]
+        response = self.import_(exported)
+        self.assertEqual(
+            response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+        )
+        self.assertIn("depend on itself", str(response.data))
+
+    def test_required_layout_element_is_refused(self):
+        self._add_section()
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        title = next(q for q in questions if q["question_type"] == "title")
+        title["required"] = True
+        response = self.import_(exported)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)

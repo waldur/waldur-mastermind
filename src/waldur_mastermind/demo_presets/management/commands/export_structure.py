@@ -1685,9 +1685,15 @@ class Command(BaseCommand):
     def export_questions(self):
         """Export question data."""
         questions = []
-        # A repeating group comes before its questions, which name it.
-        for question in Question.objects.select_related("checklist", "parent").order_by(
-            "checklist", F("parent").asc(nulls_first=True), "order"
+        # A repeating group comes before its questions, which name it. The id
+        # keeps questions of the same order in their places.
+        for question in Question.objects.select_related(
+            "checklist", "parent", "section"
+        ).order_by(
+            "checklist",
+            F("parent").asc(nulls_first=True),
+            "order",
+            "id",
         ):
             questions.append(
                 {
@@ -1707,6 +1713,9 @@ class Command(BaseCommand):
                     else None,
                     "min_items": question.min_items,
                     "max_items": question.max_items,
+                    "section_uuid": question.section.uuid.hex
+                    if question.section
+                    else None,
                 }
             )
         return questions

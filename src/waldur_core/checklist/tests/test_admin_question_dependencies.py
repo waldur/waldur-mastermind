@@ -121,8 +121,14 @@ class QuestionDependencyAdminCreateTest(test.APITestCase):
         response = self.client.post(self.url, payload)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
-    @data(*[choice[0] for choice in enums.QuestionTypes.CHOICES])
-    def test_not_empty_is_valid_for_every_question_type(self, question_type):
+    @data(
+        *[
+            choice[0]
+            for choice in enums.QuestionTypes.CHOICES
+            if choice[0] not in enums.QuestionTypes.DISPLAY_ONLY_TYPES
+        ]
+    )
+    def test_not_empty_is_valid_for_every_answerable_question_type(self, question_type):
         self.client.force_authenticate(self.fixture.staff)
         parent = factories.QuestionFactory(
             checklist=self.fixture.checklist, question_type=question_type

@@ -1163,9 +1163,11 @@ class _Run:
                 "question_id", flat=True
             )
         )
-        for question in checklist.questions.filter(
-            required=True, parent__isnull=True
-        ).exclude(id__in=answered):
+        for question in (
+            checklist.questions.filter(required=True, parent__isnull=True)
+            .exclude(id__in=answered)
+            .exclude(question_type__in=QuestionTypes.DISPLAY_ONLY_TYPES)
+        ):
             checklist_models.Answer.objects.create(
                 completion=completion,
                 question=question,
@@ -1366,6 +1368,8 @@ def example_answer(question):
     """A placeholder answer of the question's type: the highest a rating
     allows, so a score gate reads it as a pass."""
     kind = question.question_type
+    if kind in QuestionTypes.DISPLAY_ONLY_TYPES:
+        return None
     if kind == QuestionTypes.REPEATING_GROUP:
         row = {
             child.uuid.hex: example_answer(child) for child in question.get_children()

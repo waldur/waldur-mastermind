@@ -115,9 +115,15 @@ class SurveyQuestionSetTest(TestCase):
         self.assertNotIn(QuestionTypes.FILE, types)
         self.assertNotIn(QuestionTypes.MULTIPLE_FILES, types)
         self.assertEqual(
-            types | {QuestionTypes.FILE, QuestionTypes.MULTIPLE_FILES},
+            types
+            | {QuestionTypes.FILE, QuestionTypes.MULTIPLE_FILES}
+            | set(QuestionTypes.DISPLAY_ONLY_TYPES),
             {value for value, _ in QuestionTypes.CHOICES},
         )
+
+    def test_layout_elements_are_not_offered(self):
+        types = {value for value, _ in questions.SURVEY_QUESTION_TYPES}
+        self.assertFalse(types & set(QuestionTypes.DISPLAY_ONLY_TYPES))
 
     def test_dump_of_every_type_validates_when_sent_back(self):
         types = [value for value, _ in questions.SURVEY_QUESTION_TYPES]

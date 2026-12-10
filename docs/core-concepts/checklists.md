@@ -51,6 +51,7 @@ Individual questions with configurable types, ordering, conditional user guidanc
 - **Country**: Country selection (supports `in`/`not_in` operators for regional triggers)
 - **Rating**: Rating scale input (e.g., 1-5, 1-10) with min/max validation
 - **Datetime**: Combined date and time input (ISO 8601 format)
+- **Title**, **Instructions**, **Section**: Layout elements that take no answer (see below)
 
 **Features:**
 
@@ -59,6 +60,18 @@ Individual questions with configurable types, ordering, conditional user guidanc
 - Conditional user guidance display
 - Required/optional questions
 - Ordered display
+
+#### TITLE, INSTRUCTIONS and SECTION Layout Elements
+
+These types structure a form and are never answered. Their text is the question's `description`.
+
+- **Title** is a heading; **Instructions** is a block of explanatory text.
+- **Section** is a heading that questions join through `Question.section`. A question in a section is still answered and counted on its own; hiding the section (through its own dependencies) hides its questions.
+- They are never required, never counted in completion progress, and take no review triggers or conditional guidance. An answer sent to one is refused.
+- They may have dependencies, but no dependency may point at one. A section cannot depend on a question inside it.
+- Only the forms of a call can have them: checklists of type `proposal_compliance` or `workflow_step`. A checklist that holds them keeps to these types.
+- Sections don't nest. A question inside a repeating group cannot set a section; the repeating group itself may sit in one.
+- A question that already has answers or dependents cannot become a layout element, and a section that holds questions keeps its type.
 
 #### NUMBER, YEAR, and RATING Question Type Validation
 

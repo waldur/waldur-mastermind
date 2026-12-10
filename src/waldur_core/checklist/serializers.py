@@ -15,7 +15,9 @@ from . import enums, models, utils
 class ChecklistSerializer(
     core_serializers.AugmentedSerializerMixin, serializers.HyperlinkedModelSerializer
 ):
-    questions_count = serializers.IntegerField(source="questions.count", read_only=True)
+    questions_count = serializers.IntegerField(
+        source="answerable_questions.count", read_only=True
+    )
     customer = serializers.SlugRelatedField(
         source="organization",
         slug_field="uuid",
@@ -68,6 +70,19 @@ class ChecklistSerializer(
                     f"'{value}' type checklist already exists. "
                     f"Please either update the existing checklist or remove to create a new one."
                 )
+
+        if (
+            self.instance
+            and value not in enums.ChecklistTypes.CALL_FORM_TYPES
+            and self.instance.questions.filter(
+                question_type__in=enums.QuestionTypes.DISPLAY_ONLY_TYPES
+            ).exists()
+        ):
+            raise serializers.ValidationError(
+                "The checklist has titles, instructions or sections, which can "
+                "only be used in the forms of a call: delete them before "
+                "changing its type."
+            )
 
         return value
 
@@ -141,8 +156,19 @@ def dependency_error(question, depends_on_question, operator, required_answer_va
     )
     if error:
         return error
+    if depends_on_question.is_display_only:
+        return (
+            "A title, instructions or section takes no answer, so no "
+            "question can depend on it."
+        )
+    if question.is_section and depends_on_question.section_id == question.pk:
+        return "A section cannot depend on a question inside it."
     if models.QuestionDependency.is_circular(question, depends_on_question):
         return "Question cannot depend on itself"
+    # Only a loop through a section: forms that loop otherwise exist, and
+    # refusing them here would stop their calls from being copied.
+    if depends_on_question.is_shown_only_with(question, through_section=True):
+        return "The question would depend on itself through a section."
     question_type = depends_on_question.question_type
     if operator != "not_empty":
         if required_answer_value is None:
@@ -242,6 +268,16 @@ class QuestionSerializer(
             "per row in the group's answer."
         ),
     )
+    section = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=models.Question.objects.all(),
+        required=False,
+        allow_null=True,
+        help_text=(
+            "SECTION type question the question is shown under. Hiding the "
+            "section hides it."
+        ),
+    )
 
     class Meta:
         model = models.Question
@@ -254,6 +290,7 @@ class QuestionSerializer(
             "question_type",
             "order",
             "parent",
+            "section",
             "min_items",
             "max_items",
             "min_value",
@@ -413,6 +450,12 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "Empty for any other question."
         ),
     )
+    section = serializers.SlugRelatedField(
+        slug_field="uuid",
+        read_only=True,
+        allow_null=True,
+        help_text="SECTION type question the question is shown under.",
+    )
 
     class Meta:
         model = models.Question
@@ -428,6 +471,7 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "min_items",
             "max_items",
             "children",
+            "section",
             "min_value",
             "max_value",
             "allowed_file_types",
@@ -454,6 +498,7 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "min_items",
             "max_items",
             "children",
+            "section",
             "min_value",
             "max_value",
             "allowed_file_types",
@@ -795,6 +840,8 @@ class QuestionAdminSerializer(QuestionSerializer):
             )
 
         validate_repeating_group(attrs, self.instance)
+        validate_display_only(attrs, self.instance)
+        validate_section(attrs, self.instance)
 
         return attrs
 
@@ -913,6 +960,115 @@ def validate_repeating_group(attrs, instance=None):
             )
 
 
+def _holds_answer_value(value) -> bool:
+    # False and 0 are answers a trigger can match, so they count as set.
+    return value not in (None, [], "")
+
+
+def validate_display_only(attrs, instance=None):
+    """A title, instructions or section is shown, never answered: it is not
+    required, triggers no review, shows no guidance for an answer, and no
+    question depends on it. Only the forms of a call have them."""
+    if _effective(attrs, instance, "question_type") not in (
+        enums.QuestionTypes.DISPLAY_ONLY_TYPES
+    ):
+        return
+    checklist = _effective(attrs, instance, "checklist")
+    if (
+        checklist is not None
+        and checklist.checklist_type not in enums.ChecklistTypes.CALL_FORM_TYPES
+    ):
+        raise serializers.ValidationError(
+            "A title, instructions or section can only be used in the forms of "
+            "a call: a proposal compliance or workflow step checklist."
+        )
+    if _effective(attrs, instance, "required"):
+        raise serializers.ValidationError(
+            "A title, instructions or section takes no answer, so it cannot "
+            "be required."
+        )
+    if _holds_answer_value(
+        _effective(attrs, instance, "review_answer_value")
+    ) or _effective(attrs, instance, "always_requires_review"):
+        raise serializers.ValidationError(
+            "A title, instructions or section takes no answer, so it cannot "
+            "trigger a review."
+        )
+    if _effective(attrs, instance, "always_show_guidance", True) is False or (
+        _holds_answer_value(_effective(attrs, instance, "guidance_answer_value"))
+    ):
+        raise serializers.ValidationError(
+            "A title, instructions or section takes no answer, so its guidance "
+            "cannot depend on one."
+        )
+    if instance is None or instance.is_display_only:
+        return
+    if instance.dependent_questions.exists():
+        raise serializers.ValidationError(
+            "Other questions depend on this question's answer: remove those "
+            "conditions before making it a title, instructions or section."
+        )
+    if instance.answer_set.exists():
+        raise serializers.ValidationError(
+            "The question has answers, so it cannot become a title, "
+            "instructions or section."
+        )
+
+
+def validate_section(attrs, instance=None):
+    """The rules a section and its questions keep.
+
+    A section holds top-level questions of its own checklist, one level deep.
+    A repeating group may be in a section; its own questions follow it there.
+    """
+    question_type = _effective(attrs, instance, "question_type")
+    section = _effective(attrs, instance, "section")
+    section_type = enums.QuestionTypes.SECTION
+
+    if (
+        instance is not None
+        and instance.is_section
+        and instance.section_questions.exists()
+    ):
+        if question_type != section_type:
+            raise serializers.ValidationError(
+                "The section holds questions: move or delete them before "
+                "changing its type."
+            )
+        if _effective(attrs, instance, "checklist").pk != instance.checklist_id:
+            raise serializers.ValidationError(
+                "The section holds questions: move or delete them before "
+                "moving it to another checklist."
+            )
+    if section is None:
+        return
+    if section.question_type != section_type:
+        raise serializers.ValidationError(
+            "A question can only be placed in a SECTION type question."
+        )
+    if instance is not None and section.pk == instance.pk:
+        raise serializers.ValidationError("A section cannot contain itself.")
+    if question_type == section_type:
+        raise serializers.ValidationError(
+            "A section cannot be placed inside another section."
+        )
+    checklist = _effective(attrs, instance, "checklist")
+    if checklist is not None and section.checklist_id != checklist.pk:
+        raise serializers.ValidationError(
+            "A question and its section must belong to the same checklist."
+        )
+    if _effective(attrs, instance, "parent") is not None:
+        raise serializers.ValidationError(
+            "A question inside a repeating group is shown in its group's "
+            "section: place the group in the section instead."
+        )
+    if instance is not None and section.is_shown_only_with(instance):
+        raise serializers.ValidationError(
+            "The section depends on this question's answer, so the question "
+            "cannot be inside it."
+        )
+
+
 FILE_QUESTION_TYPES = (enums.QuestionTypes.FILE, enums.QuestionTypes.MULTIPLE_FILES)
 
 
@@ -968,6 +1124,12 @@ class AnswerSubmitSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 f"Question {question_uuid} belongs to a repeating group: "
                 "answer it in a row of the group's answer."
+            )
+
+        if question.is_display_only:
+            raise serializers.ValidationError(
+                f"Question {question_uuid} is a title, instructions or section "
+                "and takes no answer."
             )
 
         if question.is_repeating_group:

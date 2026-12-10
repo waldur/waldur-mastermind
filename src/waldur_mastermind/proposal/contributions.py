@@ -1513,7 +1513,7 @@ def prefetch_answers(contributions):
         checklist_models.Question.objects.filter(
             checklist_id__in=checklist_ids, parent__isnull=True
         )
-        .order_by("order")
+        .order_by("order", "id")
         .prefetch_related("dependencies", "children__dependencies")
     ):
         questions[question.checklist_id].append(question)

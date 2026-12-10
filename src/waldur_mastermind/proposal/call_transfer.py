@@ -233,7 +233,8 @@ def _dump_checklist(checklist, call=None):
     """The definition of an evaluation form: its questions, their options and
     the dependencies between them. A dependency names the question it depends
     on by its position in ``questions``; a question of a repeating group names
-    its group the same way, as ``parent``, and follows it."""
+    its group the same way, as ``parent``, and follows it, and a question in a
+    section names the section as ``section``."""
     questions = list(
         checklist.questions.order_by("order", "id").prefetch_related(
             "question_options", "dependencies__depends_on_question__question_options"
@@ -258,6 +259,8 @@ def _dump_checklist(checklist, call=None):
         entry["options"] = [_dump(option) for option in question.question_options.all()]
         if question.parent_id is not None:
             entry["parent"] = position[question.parent_id]
+        if question.section_id in position:
+            entry["section"] = position[question.section_id]
         entry["dependencies"] = [
             {
                 **_dump(dependency),
@@ -1388,6 +1391,15 @@ class _Importer:
                     [q for q, _, _ in questions],
                 )
             )
+        # A section, like a dependency, is named by its position, which may
+        # come before or after the question.
+        for question, question_values, question_context in questions:
+            self._place_in_section(
+                question,
+                [q for q, _, _ in questions],
+                question_values.get("section"),
+                question_context,
+            )
         # A dependency names an earlier or later question by its position.
         for question, question_values, question_context in questions:
             for index, dependency_values in enumerate(
@@ -1492,6 +1504,30 @@ class _Importer:
         except serializers.ValidationError as e:
             raise serializers.ValidationError({context: e.detail})
         return question, values, context
+
+    def _place_in_section(self, question, questions, position, context):
+        if position is None:
+            return
+        if (
+            not isinstance(position, int)
+            or isinstance(position, bool)
+            or not 0 <= position < len(questions)
+        ):
+            raise serializers.ValidationError(
+                {
+                    f"{context}.section": (
+                        "Expected the position of a question of this form."
+                    )
+                }
+            )
+        question.section = questions[position]
+        try:
+            checklist_serializers.validate_section(
+                {"section": question.section}, question
+            )
+        except serializers.ValidationError as e:
+            raise serializers.ValidationError({context: e.detail})
+        question.save(update_fields=["section"])
 
     def _create_dependency(self, question, questions, values, context):
         self._mapping(values, context)
@@ -1813,6 +1849,7 @@ _NESTED_KEYS = frozenset(
         "options",
         "dependencies",
         "parent",
+        "section",
         _CALL_REFERENCE_CODE,
     }
 )
