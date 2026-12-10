@@ -680,7 +680,7 @@ depends_on = [
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.dependents",
     "waldur_mastermind.marketplace.enums",
-    "waldur_mastermind.marketplace.orderability",
+    "waldur_mastermind.marketplace.orders",
     "waldur_mastermind.marketplace.resources",
     "waldur_openstack",
 ]
@@ -808,7 +808,6 @@ depends_on = [
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.hooks",
     "waldur_mastermind.marketplace.managers",
-    "waldur_mastermind.marketplace.orderability",
     "waldur_mastermind.marketplace.orders",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.shared",
@@ -931,15 +930,6 @@ path = "waldur_mastermind.marketplace.processors"
 layer = "marketplace"
 depends_on = [
     "waldur_mastermind.marketplace.orders",
-]
-
-[[modules]]
-path = "waldur_mastermind.marketplace.orderability"
-layer = "marketplace"
-depends_on = [
-    "waldur_mastermind.marketplace.catalog",
-    "waldur_mastermind.marketplace.enums",
-    "waldur_mastermind.marketplace.plugins",
 ]
 
 [[modules]]

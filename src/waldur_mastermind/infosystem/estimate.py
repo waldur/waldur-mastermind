@@ -36,9 +36,9 @@ from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.invoices import billing_simulation
 from waldur_mastermind.invoices.billing_simulation import Change
 from waldur_mastermind.marketplace import billing_mode
-from waldur_mastermind.marketplace.orders import queries as orderability
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes
+from waldur_mastermind.marketplace.orders import queries as orderability
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import enums, filters, models
