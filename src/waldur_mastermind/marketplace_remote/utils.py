@@ -26,6 +26,7 @@ from httpx import TransportError
 from rest_framework.exceptions import ValidationError
 
 from waldur_auth_social.const import ProviderChoices
+from waldur_core.configuration import config
 from waldur_core.core.client import (
     ClientValidationError,
     call_remote,
@@ -86,6 +87,14 @@ logger = logging.getLogger(__name__)
 INVALID_RESOURCE_STATES = (
     ResourceStates.CREATING,
     ResourceStates.TERMINATED,
+)
+
+# Orders that already tie a project to a remote offering before its resource
+# leaves CREATING.
+PENDING_REMOTE_ORDER_STATES = (
+    OrderStates.PENDING_CONSUMER,
+    OrderStates.PENDING_PROVIDER,
+    OrderStates.EXECUTING,
 )
 
 
@@ -329,11 +338,7 @@ def get_projects_with_remote_offerings():
     order_pairs = (
         orders_models.Order.objects.filter(
             offering__type=REMOTE_OFFERING,
-            state__in=(
-                OrderStates.PENDING_CONSUMER,
-                OrderStates.PENDING_PROVIDER,
-                OrderStates.EXECUTING,
-            ),
+            state__in=PENDING_REMOTE_ORDER_STATES,
         )
         .values("offering", "project")
         .distinct()
@@ -474,7 +479,9 @@ def sync_resource_team(resource: resources_models.Resource):
         (record.username, record.role): record.uuid.hex for record in remote_team
     }
 
-    local_roles = UserRole.objects.filter(scope=project, is_active=True)
+    local_roles = filter_roles_by_remote_consent(
+        UserRole.objects.filter(scope=project, is_active=True), offering, project
+    )
     local_permissions = {
         (record.user.username, record.role.name): record for record in local_roles
     }
@@ -574,6 +581,15 @@ def sync_project_permission(
     from waldur_api_client.errors import UnexpectedStatus
 
     for offering in get_remote_offerings_for_project(project):
+        # A revocation always goes through; a grant only for a user the
+        # remote Waldur may receive.
+        if grant and not has_remote_consent(user, offering, project):
+            logger.info(
+                f"Not pushing role {role_name} of user {user.username} on project "
+                f"{project} to offering {offering}: Terms of Service not accepted."
+            )
+            continue
+
         client = get_client_for_offering(offering)
         try:
             remote_user_uuid = get_remote_user_uuid(client, user.username)
@@ -619,6 +635,91 @@ def sync_project_permission(
                 )
 
 
+def get_remote_api_url(offering: catalog_models.Offering) -> str:
+    return (offering.secret_options.get("api_url") or "").rstrip("/")
+
+
+def get_offerings_sharing_remote_project(
+    offering: catalog_models.Offering, project: structure_models.Project
+) -> list[catalog_models.Offering]:
+    """The remote offerings of ``project`` served by ``offering``'s remote Waldur.
+
+    A project has one remote project per remote Waldur, found there by its
+    backend ID, so every remote offering of the project that reaches the same
+    Waldur shares that one remote team. ``offering`` itself is always included.
+    """
+    offering_ids = {offering.id}
+    offering_ids.update(
+        resources_models.Resource.objects.filter(
+            project=project, offering__type=REMOTE_OFFERING
+        )
+        .exclude(state__in=INVALID_RESOURCE_STATES)
+        .values_list("offering_id", flat=True)
+    )
+    offering_ids.update(
+        orders_models.Order.objects.filter(
+            project=project,
+            offering__type=REMOTE_OFFERING,
+            state__in=PENDING_REMOTE_ORDER_STATES,
+        ).values_list("offering_id", flat=True)
+    )
+    api_url = get_remote_api_url(offering)
+    return [
+        candidate
+        for candidate in catalog_models.Offering.objects.filter(id__in=offering_ids)
+        if get_remote_api_url(candidate) == api_url
+    ]
+
+
+def get_consent_gated_offerings(
+    offering: catalog_models.Offering, project: structure_models.Project
+) -> list[catalog_models.Offering]:
+    """The offerings whose Terms of Service a user must have accepted to be
+    pushed to the remote team of ``project`` behind ``offering``.
+
+    The remote Waldur trusts this one to send only users who accepted the
+    terms. As that remote team is shared (see
+    ``get_offerings_sharing_remote_project``), a user joins it only after
+    accepting the terms of every offering that shares it and enforces them;
+    checking each offering alone would let one offering's sync add a user that
+    another's removes, on every run.
+
+    A consent stays active until it is revoked: ``revoke_outdated_consents``
+    revokes those of an outdated version once the grace period ends. Consent
+    changes reach the remote team with the next periodic
+    ``sync_remote_project_permissions``, which adds users who accepted the
+    terms and removes those who no longer have.
+    """
+    if not config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
+        return []
+    return [
+        candidate
+        for candidate in get_offerings_sharing_remote_project(offering, project)
+        if candidate.has_terms_of_service()
+    ]
+
+
+def filter_roles_by_remote_consent(
+    roles, offering: catalog_models.Offering, project: structure_models.Project
+):
+    """Drop the ``UserRole`` rows of users that may not be pushed to the
+    remote team of ``project`` behind ``offering``."""
+    for gated in get_consent_gated_offerings(offering, project):
+        roles = roles.filter(user__in=gated.get_active_consents().values("user"))
+    return roles
+
+
+def has_remote_consent(
+    user, offering: catalog_models.Offering, project: structure_models.Project
+) -> bool:
+    """Whether ``user`` may be pushed to the remote team of ``project``
+    behind ``offering``."""
+    return all(
+        gated.get_active_consents().filter(user=user).exists()
+        for gated in get_consent_gated_offerings(offering, project)
+    )
+
+
 def push_project_users(
     offering: catalog_models.Offering,
     project: structure_models.Project,
@@ -658,13 +759,16 @@ def collect_local_permissions(
     offering: catalog_models.Offering, project: structure_models.Project
 ) -> dict[str, tuple[str, datetime.datetime | None]]:
     permissions = defaultdict()
-    for permission in get_permissions(project).filter(
+    roles = get_permissions(project).filter(
         Q(role__is_system_role=True)
         & (
             Q(user__registration_method=ProviderChoices.EDUTEAMS)
             | Q(user__identity_source=ProviderChoices.EDUTEAMS)
         )
-    ):
+    )
+    # Users that may not be pushed are left out, so the periodic sync also
+    # removes them from the remote team.
+    for permission in filter_roles_by_remote_consent(roles, offering, project):
         permissions[permission.user.username] = (
             permission.role.name,
             permission.expiration_time,
