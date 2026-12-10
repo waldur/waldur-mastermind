@@ -80,6 +80,15 @@ class UpdateProcessor(
 ):
     hook_type = "update"
 
+    def validate_order(self, request):
+        # The mixin comes first in the MRO and does not call super(), so the
+        # base class's handling of limit updates and renewals, which stores
+        # the limits the server derives on the order, is run explicitly. Its
+        # fallback for other updates posts to a viewset, which scripts lack.
+        ContainerExecutorMixin.validate_order(self, request)
+        if self.is_update_limit_order() or self.is_renewal_order():
+            processors.AbstractUpdateResourceProcessor.validate_order(self, request)
+
     def send_request(self, user):
         self.order.resource.set_state_updating()
         self.order.resource.save(update_fields=["state"])
