@@ -15,7 +15,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderStates,
 )
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
-from waldur_mastermind.proposal import models, utils
+from waldur_mastermind.proposal import models, science_fields, utils
 from waldur_mastermind.proposal.enums import (
     ProposalStates,
     RequestedOfferingStates,
@@ -591,6 +591,7 @@ class CanSubmitQueryCountTest(test.APITestCase):
             models.Proposal.objects.prefetch_related(
                 "requestedresource_set__requested_offering__offering__components",
                 "requestedresource_set__call_resource_template__requested_offering__offering",
+                science_fields.prefetch(),
             )
             .select_related("round__call")
             .annotate(**models.can_submit_annotations())

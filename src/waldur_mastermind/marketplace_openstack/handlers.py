@@ -23,6 +23,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_openstack import handlers as openstack_handlers
@@ -138,8 +139,12 @@ def synchronize_instance_hypervisor_hostname(
         )
         return
 
-    resource.backend_metadata["hypervisor_hostname"] = instance.hypervisor_hostname
-    resource.save()
+    resources_services.sync_resource_from_backend(
+        resource=resource,
+        merge={
+            "backend_metadata": {"hypervisor_hostname": instance.hypervisor_hostname}
+        },
+    )
 
 
 def synchronize_instance_name(sender, instance: Instance, created=False, **kwargs):
@@ -158,8 +163,10 @@ def synchronize_instance_name(sender, instance: Instance, created=False, **kwarg
             )
             continue
 
-        resource.backend_metadata["instance_name"] = volume.instance.name
-        resource.save(update_fields=["backend_metadata"])
+        resources_services.sync_resource_from_backend(
+            resource=resource,
+            merge={"backend_metadata": {"instance_name": volume.instance.name}},
+        )
 
 
 def synchronize_instance_after_pull(sender, instance: Instance, **kwargs):
@@ -324,7 +331,7 @@ def create_resource_of_volume_if_instance_created(
         # The resource follows the volume's state only on a transition, so it
         # starts from the volume's current state: the volume of an imported
         # instance is already OK and may never transition again.
-        volume_resource = resources_models.Resource(
+        volume_resource = resources_services.create_resource(
             project=resource.project,
             offering=volume_offering,
             created=resource.created,
@@ -333,9 +340,6 @@ def create_resource_of_volume_if_instance_created(
             state=resources_utils.get_resource_state(volume.state),
             backend_id=volume.backend_id or "",
         )
-
-        volume_resource.init_cost()
-        volume_resource.save()
         utils.import_volume_metadata(volume_resource)
 
 
@@ -626,29 +630,39 @@ def synchronize_router_backend_metadata(
         )
         return
 
-    metadata_router_ips = set(
-        resource.backend_metadata.get("routers", {}).get(router.uuid.hex, [])
-    )
+    routers = dict(resource.backend_metadata.get("routers", {}))
+    metadata_router_ips = set(routers.get(router.uuid.hex, []))
     metadata_all_ips = set(resource.backend_metadata.get("router_fixed_ips", []))
     new_ips = (metadata_all_ips - metadata_router_ips) | set(router.fixed_ips)
-    resource.backend_metadata["router_fixed_ips"] = list(new_ips)
+    routers[router.uuid.hex] = router.fixed_ips
 
-    if "routers" in resource.backend_metadata.keys():
-        resource.backend_metadata["routers"][router.uuid.hex] = router.fixed_ips
-    else:
-        resource.backend_metadata["routers"] = {}
-        resource.backend_metadata["routers"][router.uuid.hex] = router.fixed_ips
-
-    resource.save()
+    resources_services.sync_resource_from_backend(
+        resource=resource,
+        merge={
+            "backend_metadata": {
+                "router_fixed_ips": list(new_ips),
+                "routers": routers,
+            }
+        },
+    )
 
 
 def tenant_does_not_exist_in_backend(sender, instance: Tenant, created=False, **kwargs):
     tenant = instance
 
     for resource in resources_models.Resource.objects.filter(scope=tenant):
-        resources_utils.terminate_resource(
-            resource, core_utils.get_system_robot(), "Does not exist in backend."
-        )
+        try:
+            resources_utils.terminate_resource(
+                resource, core_utils.get_system_robot(), "Does not exist in backend."
+            )
+        except resources_utils.TerminationRefused as exc:
+            logger.warning(
+                "Resource %s of a tenant missing in the backend was not "
+                "terminated: HTTP %s. %s",
+                resource.uuid.hex,
+                exc.status_code,
+                exc.rendered,
+            )
 
 
 def set_mtu_when_network_has_been_created(

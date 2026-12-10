@@ -2,10 +2,11 @@
 
 from rest_framework import test
 
+from waldur_core.core import events as domain_events
 from waldur_core.core.middleware import skip_side_effects
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import ResourceStates
-from waldur_mastermind.marketplace.resources import events
+from waldur_mastermind.marketplace.resources import events, handlers
 from waldur_mastermind.marketplace.tests import factories
 
 S = ResourceStates
@@ -14,19 +15,12 @@ S = ResourceStates
 class ResourceLifecycleTest(test.APITestCase):
     def setUp(self):
         self.seen = []
-
-        def record(sender, event, **kwargs):
-            self.seen.append(event)
-
-        self.record = record
-        events.resource_lifecycle_event.connect(
-            record, sender=models.Resource, dispatch_uid="test-lifecycle"
-        )
-        self.addCleanup(
-            events.resource_lifecycle_event.disconnect,
-            sender=models.Resource,
+        domain_events.subscribe_in_transaction(
+            events.ResourceLifecycleEvent,
+            self.seen.append,
             dispatch_uid="test-lifecycle",
         )
+        self.addCleanup(domain_events.unsubscribe, "test-lifecycle")
         self.plan = factories.PlanFactory()
         self.resource = factories.ResourceFactory(
             offering=self.plan.offering, plan=self.plan, state=S.CREATING
@@ -126,20 +120,30 @@ class ResourceLifecycleTest(test.APITestCase):
 
         self.assertEqual(self.kinds(), [events.ResourceActivated])
 
+    def test_plan_periods_follow_the_events_in_their_transaction(self):
+        # Nothing at startup notices a missing subscription: a plan period
+        # kept on commit could not undo the save it follows.
+        self.assertIn(
+            (
+                handlers.maintain_resource_plan_periods,
+                domain_events.Tier.IN_TRANSACTION,
+            ),
+            [
+                (s.handler, s.tier)
+                for s in domain_events.subscriptions(events.ResourceLifecycleEvent)
+            ],
+        )
+
     def test_receivers_see_what_the_save_changed(self):
         seen_by_receiver = []
 
-        def read_tracker(sender, event, **kwargs):
+        def read_tracker(event):
             seen_by_receiver.append(event.resource.tracker.has_changed("state"))
 
-        events.resource_lifecycle_event.connect(
-            read_tracker, sender=models.Resource, dispatch_uid="test-tracker"
+        domain_events.subscribe_in_transaction(
+            events.ResourceLifecycleEvent, read_tracker, dispatch_uid="test-tracker"
         )
-        self.addCleanup(
-            events.resource_lifecycle_event.disconnect,
-            sender=models.Resource,
-            dispatch_uid="test-tracker",
-        )
+        self.addCleanup(domain_events.unsubscribe, "test-tracker")
 
         self.move(S.OK)
 

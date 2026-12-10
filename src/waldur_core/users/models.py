@@ -187,6 +187,15 @@ class Invitation(
     )
     full_name = models.CharField(_("full name"), max_length=100, blank=True)
     extra_invitation_text = models.TextField(blank=True, max_length=2000)
+    reminder_sent_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text=_(
+            "When the reminder about the upcoming expiration was sent. "
+            "A reminder sent before the invitation was last renewed does not count."
+        ),
+    )
     # The inviter's authority is judged when the invitation is created. Where
     # it rests on overseeing the scope (a call manager over a proposal of the
     # call), what it was then is kept here for the role change guards to read

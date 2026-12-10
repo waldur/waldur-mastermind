@@ -310,7 +310,12 @@ class ArchivedCallApplicationTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(
             response.data["can_submit"],
-            {"can_submit": False, "error": str(models.CALL_NOT_ACTIVE_MESSAGE)},
+            {
+                "can_submit": False,
+                "error": str(models.CALL_NOT_ACTIVE_MESSAGE),
+                "code": None,
+                "unanswered_questions": None,
+            },
         )
 
 

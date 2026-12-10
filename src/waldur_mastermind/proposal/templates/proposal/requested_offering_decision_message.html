@@ -12,7 +12,7 @@
     <ul>
         <li><strong>Offering:</strong> {{ offering_name }}</li>
         <li><strong>Provider:</strong> {{ provider_name }}</li>
-        <li><strong>Decision Date:</strong> {{ decision_date }}</li>
+        <li><strong>Decision Date:</strong> {{ decision_date|datetime_tz }}</li>
         <li><strong>State:</strong> {{ decision }}</li>
     </ul>
 

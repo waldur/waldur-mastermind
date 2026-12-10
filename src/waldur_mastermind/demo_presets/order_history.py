@@ -60,10 +60,7 @@ def _consumer(resource):
     project = resource.project
     for role in (
         RoleEnum.PROJECT_MANAGER,
-        # The roles of a project awarded through a call.
-        RoleEnum.PROJECT_PRINCIPAL_INVESTIGATOR,
         RoleEnum.PROJECT_ADMIN,
-        RoleEnum.PROJECT_CO_INVESTIGATOR,
         RoleEnum.PROJECT_MEMBER,
     ):
         user = _first(get_users(project, role_name=role).order_by("date_joined"))

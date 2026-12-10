@@ -15,6 +15,7 @@ from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.resources import events as resource_events
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 from waldur_mastermind.marketplace_site_agent import utils
@@ -153,14 +154,16 @@ def send_resource_update_message_to_queue(
 
 
 def push_resource_when_grace_period_changes(
-    sender, resource: resources_models.Resource, event_type=None, **kwargs
+    event: resource_events.ResourceGracePeriodChanged,
 ):
-    """Tell the offering's agent that the resource's grace period window moved.
+    """Subscribed on commit to ``resources.events.ResourceGracePeriodChanged``.
 
+    Tells the offering's agent that the resource's grace period window moved.
     The grace flag in the message is computed, not stored, so no save of the
-    resource announces it; marketplace sends the event when it logs it.
+    resource announces it; marketplace publishes the event when it logs it. A
+    second delivery carries the same content, which is not sent again.
     """
-    utils.push_resource_update_message(resource)
+    utils.push_resource_update_message(event.resource)
 
 
 def send_account_message(

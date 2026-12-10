@@ -55,6 +55,11 @@ def register_urls(router):
         basename="marketplace-offering-access-subnet",
     )
     router.register(
+        r"marketplace-offering-releases",
+        views.OfferingReleaseViewSet,
+        basename="marketplace-offering-release",
+    )
+    router.register(
         r"marketplace-offering-files",
         views.OfferingFileViewSet,
         basename="marketplace-offering-file",

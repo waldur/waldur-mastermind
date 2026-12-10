@@ -1,12 +1,17 @@
+from unittest import mock
+
 from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from rest_framework import status, test
 
+from waldur_core.core import events as domain_events
+from waldur_core.logging.enums import ObservableObjectType
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace.enums import OrderStates
+from waldur_mastermind.marketplace.orders import events as orders_events
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.tests import factories, fixtures
 
@@ -421,3 +426,56 @@ class ProviderInfoNotificationTest(test.APITestCase):
         )
         orders_tasks.notify_consumer_about_provider_info(self.order.uuid.hex)
         self.assertEqual(len(mail.outbox), 0)
+
+
+class OrderInfoSetEventTest(BaseProviderConsumerInfoTest):
+    def post(self, user, action, data):
+        self.client.force_authenticate(user)
+        url = factories.OrderFactory.get_url(self.order, action)
+        with domain_events.captured() as published:
+            response = self.client.post(url, data)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return [e for e in published if isinstance(e, orders_events.OrderInfoSet)]
+
+    def test_each_side_publishes_what_it_set(self):
+        cases = (
+            (
+                self.fixture.offering_owner,
+                "set_provider_info",
+                {"provider_message": "Please sign NDA"},
+                "provider_info_set",
+            ),
+            (
+                self.fixture.owner,
+                "set_consumer_info",
+                {"consumer_message": "Signed"},
+                "consumer_info_set",
+            ),
+        )
+        for user, action, data, expected in cases:
+            with self.subTest(action=action):
+                events = self.post(user, action, data)
+                self.assertEqual(len(events), 1)
+                self.assertEqual(events[0].order.pk, self.order.pk)
+                self.assertEqual(events[0].action, expected)
+
+    @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
+    @mock.patch(
+        "waldur_mastermind.marketplace.site_agent.handlers."
+        "site_agent_utils.prepare_messages",
+        return_value=[{"message": "order info"}],
+    )
+    def test_agents_are_told(self, prepare_mock, publish_mock):
+        self.post(
+            self.fixture.offering_owner,
+            "set_provider_info",
+            {"provider_message": "Please sign NDA"},
+        )
+
+        # Saving the order may tell the agents other things too.
+        prepare_mock.assert_any_call(
+            self.offering,
+            {"order_uuid": self.order.uuid.hex, "action": "provider_info_set"},
+            ObservableObjectType.ORDER,
+        )
+        publish_mock.assert_any_call([{"message": "order info"}])

@@ -2799,3 +2799,38 @@ class ProjectCustomerCannotBeChangedByUpdateTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.project.refresh_from_db()
         self.assertEqual(self.project.customer, self.other_customer)
+
+
+class AllowProjectInvitationsBeforeStartTest(test.APITestCase):
+    def setUp(self):
+        self.fixture = fixtures.ProjectFixture()
+        self.staff = factories.UserFactory(is_staff=True)
+        CustomerRole.OWNER.add_permission(PermissionEnum.UPDATE_CUSTOMER)
+        self.url = factories.CustomerFactory.get_url(self.fixture.customer)
+
+    def test_staff_can_allow_invitations_before_project_start(self):
+        self.client.force_authenticate(self.staff)
+        response = self.client.patch(
+            self.url, {"allow_project_invitations_before_start": True}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.fixture.customer.refresh_from_db()
+        self.assertTrue(self.fixture.customer.allow_project_invitations_before_start)
+
+    def test_owner_sees_the_setting_and_cannot_change_it(self):
+        self.fixture.customer.allow_project_invitations_before_start = True
+        self.fixture.customer.save(
+            update_fields=["allow_project_invitations_before_start"]
+        )
+        self.client.force_authenticate(self.fixture.owner)
+
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.data["allow_project_invitations_before_start"])
+
+        response = self.client.patch(
+            self.url, {"allow_project_invitations_before_start": False}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.fixture.customer.refresh_from_db()
+        self.assertTrue(self.fixture.customer.allow_project_invitations_before_start)

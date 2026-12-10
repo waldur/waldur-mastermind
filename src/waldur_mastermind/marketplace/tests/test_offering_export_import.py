@@ -14,7 +14,8 @@ from waldur_core.permissions.tests import factories as permission_factories
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace import models
-from waldur_mastermind.marketplace.catalog import views as catalog_views
+from waldur_mastermind.marketplace.catalog import exporting as catalog_exporting
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.catalog.serializers import (
     ExportImportOfferingSerializer,
 )
@@ -1661,7 +1662,7 @@ class OfferingImportSafetyTest(test.APITestCase):
                 "offering": {
                     "name": "Large",
                     "attributes": {
-                        "blob": "x" * catalog_views.OFFERING_IMPORT_MAX_BYTES
+                        "blob": "x" * catalog_services.OFFERING_IMPORT_MAX_BYTES
                     },
                 }
             }
@@ -1672,7 +1673,7 @@ class OfferingImportSafetyTest(test.APITestCase):
 
     def test_file_content_does_not_count_towards_the_size_limit(self):
         content = base64.b64encode(
-            b"x" * catalog_views.OFFERING_IMPORT_MAX_BYTES
+            b"x" * catalog_services.OFFERING_IMPORT_MAX_BYTES
         ).decode()
         response = self._import(
             {
@@ -1735,3 +1736,39 @@ class OfferingImportSafetyTest(test.APITestCase):
         self.assertEqual(self.offering.description, "New description")
         self.assertEqual(self.offering.backend_id, "alpha")
         self.assertIn("backend ID was not imported", str(response.data["warnings"]))
+
+
+class OfferingExportingTest(test.APITestCase):
+    """The export without the API: what callers other than the view read."""
+
+    def setUp(self):
+        self.offering = factories.OfferingFactory(backend_id="site-1")
+        factories.OfferingComponentFactory(offering=self.offering, type="cores")
+        factories.PlanFactory(offering=self.offering)
+
+    def export(self, **params):
+        # Without plugin options the request is never read.
+        return catalog_exporting.export_offering_document(
+            self.offering, {"include_plugin_options": False, **params}, request=None
+        )
+
+    def test_the_backend_id_is_left_out_unless_asked_for(self):
+        self.assertNotIn("backend_id", self.export()["offering"])
+        self.assertEqual(
+            self.export(include_backend_id=True)["offering"]["backend_id"], "site-1"
+        )
+
+    def test_the_parts_named_are_the_parts_exported(self):
+        document = self.export(include_screenshots=False)
+
+        self.assertEqual(
+            [component["type"] for component in document["components"]], ["cores"]
+        )
+        self.assertEqual(len(document["plans"]), 1)
+        self.assertNotIn("screenshots", document)
+        parts = catalog_exporting.exported_parts(
+            self.offering, {"include_screenshots": False}
+        )
+        self.assertIn("cores", parts)
+        self.assertIn("plans", parts)
+        self.assertNotIn("screenshots", parts)

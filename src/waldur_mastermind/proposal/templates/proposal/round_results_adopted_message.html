@@ -6,7 +6,7 @@
 <body>
     <p>Dear call manager,</p>
 
-    <p>The results of the round "{{ round_name }}" of the call "{{ call_name }}" were adopted on {{ adopted_at }}. {{ recorded_by }} recorded the adoption.</p>
+    <p>The results of the round "{{ round_name }}" of the call "{{ call_name }}" were adopted on {{ adopted_at|datetime_tz }}. {{ recorded_by }} recorded the adoption.</p>
 
     <p>The round's results can now be published to the applicants.</p>
 

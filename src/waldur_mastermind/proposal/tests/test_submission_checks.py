@@ -181,7 +181,15 @@ class SubmitTest(test.APITestCase):
         )
 
     def test_without_checks_submission_goes_through(self):
-        self.assertEqual(self._can_submit(), {"can_submit": True, "error": None})
+        self.assertEqual(
+            self._can_submit(),
+            {
+                "can_submit": True,
+                "error": None,
+                "code": None,
+                "unanswered_questions": None,
+            },
+        )
 
         response = self._submit()
 
@@ -212,11 +220,27 @@ class SubmitTest(test.APITestCase):
 
     def test_can_submit_reports_the_check(self):
         submission_checks.register_submission_check(KEY, blocked_by_summary)
-        self.assertEqual(self._can_submit(), {"can_submit": True, "error": None})
+        self.assertEqual(
+            self._can_submit(),
+            {
+                "can_submit": True,
+                "error": None,
+                "code": None,
+                "unanswered_questions": None,
+            },
+        )
 
         self._block()
 
-        self.assertEqual(self._can_submit(), {"can_submit": False, "error": REASON})
+        self.assertEqual(
+            self._can_submit(),
+            {
+                "can_submit": False,
+                "error": REASON,
+                "code": None,
+                "unanswered_questions": None,
+            },
+        )
         self.proposal.refresh_from_db()
         self.assertEqual(self.proposal.can_submit(), (False, REASON))
 
@@ -231,8 +255,24 @@ class SubmitTest(test.APITestCase):
 
         self.assertEqual(listed.status_code, status.HTTP_200_OK, listed.data)
         [row] = [row for row in listed.data if row["uuid"] == self.proposal.uuid.hex]
-        self.assertEqual(row["can_submit"], {"can_submit": False, "error": generic})
-        self.assertEqual(verdict, {"can_submit": False, "error": generic})
+        self.assertEqual(
+            row["can_submit"],
+            {
+                "can_submit": False,
+                "error": generic,
+                "code": None,
+                "unanswered_questions": None,
+            },
+        )
+        self.assertEqual(
+            verdict,
+            {
+                "can_submit": False,
+                "error": generic,
+                "code": None,
+                "unanswered_questions": None,
+            },
+        )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(response.data, {KEY: [generic]})
         self.proposal.refresh_from_db()
@@ -296,7 +336,15 @@ class SubmitChangesTest(ChangeRequestBase):
         )
         self.request_changes(parts=[ChangeRequestParts.TEAM])
 
-        self.assertEqual(self.can_submit(), {"can_submit": False, "error": REASON})
+        self.assertEqual(
+            self.can_submit(),
+            {
+                "can_submit": False,
+                "error": REASON,
+                "code": None,
+                "unanswered_questions": None,
+            },
+        )
         response = self.submit_changes()
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(response.data, {KEY: [REASON]})
@@ -311,7 +359,15 @@ class SubmitChangesTest(ChangeRequestBase):
             project_summary="Fixed"
         )
 
-        self.assertEqual(self.can_submit(), {"can_submit": True, "error": None})
+        self.assertEqual(
+            self.can_submit(),
+            {
+                "can_submit": True,
+                "error": None,
+                "code": None,
+                "unanswered_questions": None,
+            },
+        )
         response = self.submit_changes()
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
@@ -321,7 +377,15 @@ class SubmitChangesTest(ChangeRequestBase):
         )
         self.request_changes(parts=["field:project_summary"])
 
-        self.assertEqual(self.can_submit(), {"can_submit": True, "error": None})
+        self.assertEqual(
+            self.can_submit(),
+            {
+                "can_submit": True,
+                "error": None,
+                "code": None,
+                "unanswered_questions": None,
+            },
+        )
         response = self.submit_changes()
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
@@ -329,7 +393,15 @@ class SubmitChangesTest(ChangeRequestBase):
         submission_checks.register_submission_check(KEY, blocked_by_summary)
         self.request_changes(parts=["field:project_summary", "documents"])
 
-        self.assertEqual(self.can_submit(), {"can_submit": True, "error": None})
+        self.assertEqual(
+            self.can_submit(),
+            {
+                "can_submit": True,
+                "error": None,
+                "code": None,
+                "unanswered_questions": None,
+            },
+        )
         response = self.submit_changes()
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
@@ -372,7 +444,13 @@ class RunChangesTest(PostAwardBase):
         response = self.client.get(self._url(None))
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(
-            response.data["can_submit"], {"can_submit": True, "error": None}
+            response.data["can_submit"],
+            {
+                "can_submit": True,
+                "error": None,
+                "code": None,
+                "unanswered_questions": None,
+            },
         )
 
         response = self._post(self.applicant, "submit_changes")

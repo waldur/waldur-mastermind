@@ -47,7 +47,6 @@ from waldur_core.structure.managers import (
     get_connected_customers,
     get_connected_projects,
 )
-from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace import plugins
 from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.catalog import models as catalog_models
@@ -286,9 +285,7 @@ class OrderViewSet(
         offering = serializer.validated_data.get("offering")
         if project and offering:
             orders_permissions.check_offering_restriction(request, project, offering)
-        if project and marketplace_permissions.has_project_permission(
-            request, PermissionEnum.CREATE_ORDER, project
-        ):
+        if project and orders_permissions.may_order_in_project(request, project):
             return
         raise rf_exceptions.PermissionDenied()
 

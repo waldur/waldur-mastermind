@@ -275,6 +275,29 @@ class ProposalFactory(
         return url if action is None else url + action + "/"
 
 
+class ProposalScienceFieldFactory(
+    factory.django.DjangoModelFactory,
+    metaclass=BaseMetaFactory[models.ProposalScienceField],
+):
+    class Meta:
+        model = models.ProposalScienceField
+
+    proposal = factory.SubFactory(ProposalFactory)
+    sub_domain = factory.SubFactory(structure_factories.ScienceSubDomainFactory)
+    share = 100
+    order = factory.Sequence(lambda n: n)
+
+
+def set_science_fields(proposal, *fields):
+    """Give ``proposal`` exactly these fields: ``(sub_domain, share)`` pairs,
+    in order."""
+    models.ProposalScienceField.objects.filter(proposal=proposal).delete()
+    for order, (sub_domain, share) in enumerate(fields):
+        ProposalScienceFieldFactory(
+            proposal=proposal, sub_domain=sub_domain, share=share, order=order
+        )
+
+
 class RequestedResourceFactory(
     factory.django.DjangoModelFactory,
     metaclass=BaseMetaFactory[models.RequestedResource],

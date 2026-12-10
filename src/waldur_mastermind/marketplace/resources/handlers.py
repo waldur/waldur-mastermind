@@ -15,6 +15,7 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.utils import RoleChange
 from waldur_core.structure import models as structure_models
+from waldur_mastermind.marketplace.catalog import events as catalog_events
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.models import (
     Offering,
@@ -25,7 +26,6 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
@@ -154,9 +154,7 @@ def _close_resource_plan_period(resource: resources_models.Resource) -> None:
     ).update(end=now())
 
 
-def maintain_resource_plan_periods(
-    sender, event: resource_events.ResourceLifecycleEvent, **kwargs
-):
+def maintain_resource_plan_periods(event: resource_events.ResourceLifecycleEvent):
     """Keep a resource's plan periods in step with its lifecycle, from the
     same events billing follows, so that the two cannot drift apart."""
     if isinstance(event, resource_events.ResourceActivated):
@@ -342,24 +340,6 @@ def sync_limits(sender, instance: Resource, created=False, **kwargs):
     if not created and not instance.tracker.has_changed("limits"):
         return
     transaction.on_commit(lambda: usage_handlers.update_or_create_quotas(instance))
-
-
-def limit_update_succeeded(sender, order: orders_models.Order, **kwargs):
-    """Handle successful limit updates via the unified completion coordinator."""
-    del sender
-    orders_services.complete_order(order_or_resource=order, actor=kwargs.get("actor"))
-
-
-def limit_update_failed(sender, order: orders_models.Order, error_message="", **kwargs):
-    """Handle failed limit updates via orders.services.fail_order."""
-    del sender
-    resolved_error = str(error_message or kwargs.get("message", ""))
-    orders_services.fail_order(
-        order_or_resource=order,
-        error_message=resolved_error,
-        limit_update=True,
-        skip_if_finished=True,
-    )
 
 
 def resource_has_been_changed(sender, instance: Resource, created=False, **kwargs):
@@ -844,9 +824,17 @@ def enable_service_settings_when_not_archived(
     enable_nonempty_service_settings(instance)
 
 
-def fill_missing_resource_options(sender, offering, **kwargs):
-    """Give each live resource of ``offering`` the values of its resource
-    options it lacks; values already set are kept."""
+def fill_missing_resource_options(
+    event: catalog_events.OfferingResourceOptionsChanged,
+):
+    """Subscribed in the transaction to
+    ``catalog.events.OfferingResourceOptionsChanged``.
+
+    Gives each live resource of the offering the values of its resource
+    options it lacks; values already set are kept, so the options and the
+    values they imply are written together or not at all.
+    """
+    offering = event.offering
     values_for = k8s_egress.existing_resource_values(offering)
     if values_for is None:
         return

@@ -5,11 +5,11 @@ The state of your proposal "{{ proposal_name }}" in call "{{ call_name }}" has b
 State change:
 - Previous state: {{ previous_state }}
 - New state: {{ new_state }}
-- Updated on: {{ update_date }}
+- Updated on: {{ update_date|datetime_tz }}
 
 {% if new_state == 'accepted' %}
 Project created: {{ project_name }}
-Allocation start date: {{ allocation_date }}
+Allocation start date: {{ allocation_date|datetime_tz }}
 {% if duration %}Duration: {{ duration }}{% endif %}
 
 Allocated resources:

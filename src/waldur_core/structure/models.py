@@ -381,8 +381,8 @@ class ScienceSubDomain(
     """
     Sub-domain within a science domain (e.g. Astrophysics & Cosmology under Physics).
 
-    Projects and proposals reference a ScienceSubDomain; the parent domain
-    is always derivable from the FK.
+    Projects reference a ScienceSubDomain, and proposals one per science
+    field; the parent domain is always derivable from the FK.
     """
 
     domain = models.ForeignKey(
@@ -768,6 +768,17 @@ class Customer(
             "Number of extra days after project end date before resources are terminated"
         ),
     )
+    allow_project_invitations_before_start = models.BooleanField(
+        default=False,
+        help_text=_(
+            "When enabled, project invitations are sent and can be accepted before "
+            "the project's start date. Turning this on sends invitations that are "
+            "already waiting. Turning it off does not withdraw invitations already "
+            "sent. Resource orders still wait for the start date. An invitation "
+            "sent early stays valid until the invitation lifetime has passed after "
+            "the start date."
+        ),
+    )
     project_slug_template = models.CharField(
         max_length=255,
         blank=True,
@@ -789,7 +800,13 @@ class Customer(
     )
     tracker = cast(
         FieldInstanceTracker,
-        FieldTracker(fields=["project_metadata_checklist", "invoice_emails"]),
+        FieldTracker(
+            fields=[
+                "project_metadata_checklist",
+                "invoice_emails",
+                "allow_project_invitations_before_start",
+            ]
+        ),
     )
     objects = NetManager()
 
@@ -1206,24 +1223,7 @@ class Project(
         return existing_count + 1
 
     def _ensure_slug_unique(self, base_slug):
-        existing_slugs = Project.objects.filter(slug__startswith=base_slug).values_list(
-            "slug", flat=True
-        )
-
-        if base_slug not in existing_slugs:
-            return base_slug
-
-        max_num = 1
-        for slug in existing_slugs:
-            if slug == base_slug:
-                continue
-            try:
-                num = int(slug.split("-")[-1])
-                if num > max_num:
-                    max_num = num
-            except ValueError:
-                pass
-        return f"{base_slug}-{max_num + 1}"
+        return core_models.ensure_unique_slug(base_slug, Project)
 
     def get_grace_period_days(self):
         """Get the grace period days, with project-level setting overriding customer-level."""

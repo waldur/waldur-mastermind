@@ -318,19 +318,19 @@ def m1_excluded(sf: SourceFile) -> bool:
         in_package(sf.module, "waldur_mastermind.demo_presets")
         or sf.module.endswith(".management.commands.import_marketplace_orders")
         or sf.module == "waldur_mastermind.invoices.billing_simulation"
-        or sf.module == f"{MP}.orders.services"
+        or in_package(sf.module, f"{MP}.orders.services")
     )
 
 
 def order_constructions(files: Iterable[SourceFile]) -> list[Site]:
-    """M1: places that build an ``Order`` outside ``orders/services.py``.
+    """M1: places that build an ``Order`` outside ``orders/services/``.
 
     Counts calls of the marketplace ``Order`` class (``Order(...)``,
     ``orders_models.Order(...)``) and of ``Order.objects.create``,
     ``bulk_create``, ``get_or_create`` and ``update_or_create``, in every
     production module under ``src/``.
 
-    Excludes ``orders/services.py`` (the one place meant to build orders),
+    Excludes ``orders/services/`` (the one place meant to build orders),
     ``demo_presets``, the ``import_marketplace_orders`` command and
     ``invoices/billing_simulation.py`` (which builds orders it rolls back).
     """
@@ -1583,7 +1583,7 @@ def collect(*, with_django: bool = True) -> list[Metric]:
     module_paths = list(tach)
     metrics = []
 
-    m = Metric("M1", "Order built outside orders/services.py", "0")
+    m = Metric("M1", "Order built outside orders/services/", "0")
     sites = order_constructions(files)
     m.lower("order_constructions", len(sites))
     m.details["order_constructions"] = sites

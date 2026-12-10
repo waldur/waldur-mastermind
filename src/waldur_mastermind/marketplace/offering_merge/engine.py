@@ -68,9 +68,11 @@ from django.db import models as django_models
 from django.utils import timezone
 from django_fsm import TransitionNotAllowed
 
+from waldur_core.core import utils as core_utils
 from waldur_core.quotas import fields as quotas_fields
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     REMOTE_OFFERING,
@@ -1892,9 +1894,10 @@ def _store_verification(
 def _archive_sources(merge: offering_merge_models.OfferingMerge, source_ids: list[int]):
     """Archive the sources through the FSM, journalling their previous state.
 
-    A regular save, unlike every other write, so that the offering state
-    handlers (category offering counts, service settings) see the archive just
-    as they do when staff archive an offering by hand.
+    Through ``catalog.services.change_offering_state``, unlike every other
+    write, so that the offering state handlers (category offering counts,
+    service settings) see the archive just as they do when staff archive an
+    offering by hand, and the revision names who ran the merge.
     """
     for source in catalog_models.Offering.objects.filter(pk__in=source_ids).order_by(
         "pk"
@@ -1902,8 +1905,11 @@ def _archive_sources(merge: offering_merge_models.OfferingMerge, source_ids: lis
         previous = source.state
         if previous == OfferingStates.ARCHIVED:
             continue
-        source.archive()
-        source.save(update_fields=["state"])
+        source = catalog_services.change_offering_state(
+            offering=source,
+            action="archive",
+            actor=merge.created_by or core_utils.get_system_robot(),
+        )
         _journal(
             merge,
             catalog_models.Offering,

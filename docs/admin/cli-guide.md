@@ -740,8 +740,9 @@ usage: waldur export_structure -o OUTPUT [--verbose] [--include-events]
 options:
   -o, --output OUTPUT  Path to the output JSON file.
   --verbose            Enable verbose logging output
-  --include-events     Include audit log events related to invoicing, credits
-                       and policies.
+  --include-events     Include audit log events of invoicing, credits and
+                       policies, and of calls, proposals and reviews, with
+                       their team changes.
 
 ```
 

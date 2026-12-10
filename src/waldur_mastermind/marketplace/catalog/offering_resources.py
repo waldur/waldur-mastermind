@@ -84,6 +84,10 @@ class OfferingResources(Protocol):
         """A subquery counting, for a queryset of plans, the resources using
         each one."""
 
+    def release_in_use(self, offering, version: str) -> bool:
+        """Whether a live resource of the offering runs the release
+        ``version``, or an order not yet finished asks for it."""
+
     # The offering's scope resource
 
     def annotate_scope_resource(self, queryset) -> Any:

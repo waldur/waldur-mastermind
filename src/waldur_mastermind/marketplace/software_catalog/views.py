@@ -26,7 +26,7 @@ from waldur_mastermind.marketplace.software_catalog.loaders import (
     detect_spack_version,
 )
 
-from . import filters, models, serializers, tasks
+from . import filters, models, serializers, software_modules, tasks
 
 logger = logging.getLogger(__name__)
 
@@ -337,10 +337,50 @@ class SoftwareVersionViewSet(
     filterset_class = filters.SoftwareVersionFilter
 
     unsafe_methods_permissions = [structure_permissions.is_staff]
+    # resolve reads the same catalog data as list.
+    public_actions = ("list", "retrieve", "resolve")
     access_declarations = {
         "list": [PUBLIC_CATALOG_ACCESS],
         "retrieve": [PUBLIC_CATALOG_ACCESS],
+        "resolve": [PUBLIC_CATALOG_ACCESS],
     }
+
+    @extend_schema(
+        summary="Resolve software module names against an offering's catalogs",
+        description=(
+            "For each module name (Name/Version, e.g. GROMACS/2024.1-foss-2023b), "
+            "returns the matching version among the software catalogs linked to "
+            "the offering: matched on package name and module_version, falling "
+            "back to version. Extension packages are not matched. When several "
+            "versions match, an exact module_version match wins, then a version "
+            "without a module_version, then one with a target for build, then "
+            "the newest catalog. With build, the target whose location is or "
+            "ends with it is returned too. Names without a match come back with "
+            f"version null. At most {software_modules.MAX_MODULES} modules per "
+            "request; duplicates are returned once. A read-only lookup: it is a "
+            "POST only because that many module names do not fit in a URL."
+        ),
+        request=serializers.SoftwareModuleResolveSerializer,
+        responses={200: serializers.ResolvedSoftwareModuleSerializer(many=True)},
+        filters=False,
+    )
+    @action(detail=False, methods=["post"], filter_backends=[], pagination_class=None)
+    def resolve(self, request):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        resolved = software_modules.resolve_modules(
+            serializer.validated_data["offering_uuid"],
+            serializer.validated_data["modules"],
+            serializer.validated_data.get("build", ""),
+        )
+        response_serializer = serializers.ResolvedSoftwareModuleSerializer(
+            resolved, many=True, context=self.get_serializer_context()
+        )
+        return Response(response_serializer.data)
+
+    resolve_serializer_class = serializers.SoftwareModuleResolveSerializer
+    # Not the staff-only unsafe_methods_permissions: resolve writes nothing.
+    resolve_permissions = []
 
 
 @extend_schema_view(

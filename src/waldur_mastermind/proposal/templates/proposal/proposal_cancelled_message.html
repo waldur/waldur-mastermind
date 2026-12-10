@@ -11,7 +11,7 @@
     <p>
         <strong>Cancellation details:</strong><br>
         - Proposal: {{ proposal_name }}<br>
-        - Cancelation date: {{ cancellation_date }}<br>
+        - Cancelation date: {{ cancellation_date|datetime_tz }}<br>
         - Reason for cancellation: Round closure/The submission deadline has passed and the proposal was not finalized
     </p>
 

@@ -35,7 +35,13 @@ from waldur_core.core.models import DESCRIPTION_LENGTH
 from waldur_core.core.validators import get_project_name_regex_error
 from waldur_core.core.yaml_utils import load_document
 from waldur_core.media import models as media_models
-from waldur_core.media.validators import DocumentValidator, ImageValidator
+from waldur_core.media.validators import (
+    DOCUMENT_FORMAT_CHOICES,
+    DocumentValidator,
+    ImageValidator,
+    document_format,
+    document_validator,
+)
 from waldur_core.permissions import enums as permissions_enums
 from waldur_core.permissions import utils as permissions_utils
 from waldur_core.permissions.models import Role
@@ -143,6 +149,7 @@ from . import (
     review_scale,
     reviewer_suggestions,
     round_reports,
+    science_fields,
     step_discussions,
     step_inputs,
     utils,
@@ -2054,16 +2061,30 @@ class ProposalBudgetSerializer(serializers.Serializer):
 
 class CallProposalFieldConfigSerializer(serializers.ModelSerializer):
     """The per-call Project details field states, as a flat map of field -> state,
-    and how many supporting documents the call requires while that field is
-    required."""
+    how many supporting documents the call requires while that field is
+    required, and the formats it accepts them in."""
+
+    supporting_documentation_types = serializers.ListField(
+        child=serializers.ChoiceField(choices=DOCUMENT_FORMAT_CHOICES),
+        required=False,
+        help_text=(
+            "The document formats a supporting document may have. Empty "
+            "accepts every format."
+        ),
+    )
 
     class Meta:
         model = models.CallProposalFieldConfig
         fields = [
             models.CallProposalFieldConfig.column_for(field_name)
             for field_name in models.CallProposalFieldConfig.field_names()
-        ] + ["minimum_supporting_documents"]
+        ] + ["minimum_supporting_documents", "supporting_documentation_types"]
         extra_kwargs = {field: {"required": False} for field in fields}
+
+    def validate_supporting_documentation_types(self, value):
+        # Stored in the order of the choices, once each.
+        chosen = set(value)
+        return [name for name, _label in DOCUMENT_FORMAT_CHOICES if name in chosen]
 
 
 class ProposalFieldMetadataSerializer(serializers.Serializer):
@@ -4426,6 +4447,23 @@ class ProtectedCallSerializer(PublicCallSerializer):
                 "being submittable. Duplicate the call to run a stricter round."
                 % {"current": current_minimum, "minimum": minimum}
             )
+
+        # Nor may the accepted formats narrow: a draft could hold a document
+        # in a format dropped from the list. Empty accepts every format.
+        formats = value.get("supporting_documentation_types")
+        current_formats = (
+            models.CallProposalFieldConfig.supporting_documentation_types_for_call(call)
+        )
+        if formats and (
+            not current_formats or not set(formats) >= set(current_formats)
+        ):
+            raise serializers.ValidationError(
+                _(
+                    "This call already has proposals, which may hold documents "
+                    "in the formats you removed. Formats can be added but not "
+                    "removed; to accept fewer formats, duplicate the call."
+                )
+            )
         return value
 
     def validate_compliance_checklist(self, value):
@@ -5093,6 +5131,58 @@ class ProposalDocumentationListSerializer(serializers.ListSerializer):
         return super().to_representation(documents)
 
 
+class ProposalScienceFieldListSerializer(serializers.ListSerializer):
+    def validate(self, attrs):
+        return science_fields.validate_entries(attrs)
+
+
+class ProposalScienceFieldSerializer(serializers.ModelSerializer):
+    """One science field of a proposal. A list of them is written whole: it
+    replaces the proposal's fields, in its order."""
+
+    sub_domain = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=structure_models.ScienceSubDomain.objects.all(),
+    )
+    share = serializers.IntegerField(
+        min_value=1,
+        max_value=science_fields.FULL_SHARE,
+        help_text=(
+            "Share of the proposal in this field, in whole percent. The shares "
+            "of a submitted proposal total 100."
+        ),
+    )
+    sub_domain_name = serializers.ReadOnlyField(source="sub_domain.name")
+    sub_domain_code = serializers.ReadOnlyField(source="sub_domain.code")
+    domain_uuid = serializers.UUIDField(
+        source="sub_domain.domain.uuid", format="hex", read_only=True
+    )
+    domain_name = serializers.ReadOnlyField(source="sub_domain.domain.name")
+    is_primary = serializers.SerializerMethodField(
+        help_text=(
+            "The field with the largest share, the first listed on a tie: its "
+            "sub-domain routes the proposal to a panel."
+        )
+    )
+
+    class Meta:
+        model = models.ProposalScienceField
+        fields = (
+            "sub_domain",
+            "share",
+            "sub_domain_name",
+            "sub_domain_code",
+            "domain_uuid",
+            "domain_name",
+            "is_primary",
+        )
+        list_serializer_class = ProposalScienceFieldListSerializer
+
+    def get_is_primary(self, row) -> bool:
+        primary = science_fields.primary(row.proposal)
+        return primary is not None and primary.pk == row.pk
+
+
 class ProposalDocumentationSerializer(serializers.ModelSerializer):
     serializer_field_mapping = {
         **serializers.ModelSerializer.serializer_field_mapping,
@@ -5134,6 +5224,25 @@ class ProposalDocumentationSerializer(serializers.ModelSerializer):
         proposal = self.context.get("proposal")
         if proposal is None:
             return upload
+        formats = (
+            models.CallProposalFieldConfig.supporting_documentation_types_for_call(
+                proposal.round.call
+            )
+        )
+        if formats:
+            try:
+                document_validator(formats)(upload)
+            except DjangoValidationError as error:
+                # Named as an accepted format, but its content is another:
+                # saying which formats are accepted would not explain it.
+                named_format = document_format(upload.name)
+                if error.code == "invalid_type" and named_format in formats:
+                    raise serializers.ValidationError(
+                        models.disguised_supporting_document_message(named_format)
+                    )
+                raise serializers.ValidationError(
+                    models.supporting_document_format_message(formats)
+                )
         # Hashed in chunks from the start, whatever an earlier validator left
         # the position at, and rewound for the storage that saves it.
         upload.seek(0)
@@ -5168,11 +5277,16 @@ class GrandfatheredProjectSummaryField(serializers.CharField):
 
 
 class ProposalUpdateProjectDetailsSerializer(serializers.ModelSerializer):
-    science_sub_domain = serializers.SlugRelatedField(
-        slug_field="uuid",
-        queryset=structure_models.ScienceSubDomain.objects.all(),
-        allow_null=True,
+    science_fields = ProposalScienceFieldSerializer(
+        many=True,
         required=False,
+        # Checked before each row is: a row costs a query.
+        max_length=science_fields.MAX_FIELDS,
+        error_messages={"max_length": science_fields.TOO_MANY_FIELDS_MESSAGE},
+        help_text=(
+            "The proposal's science fields, in order. Replaces those it has; "
+            "left out, they are kept."
+        ),
     )
     # As on ProposalSerializer: the form saves through this action, so what
     # create sanitises must be sanitised here too.
@@ -5199,7 +5313,7 @@ class ProposalUpdateProjectDetailsSerializer(serializers.ModelSerializer):
             "name",
             "description",
             "project_summary",
-            "science_sub_domain",
+            "science_fields",
             "requested_duration_months",
         ]
 
@@ -5250,6 +5364,15 @@ class ProposalUpdateProjectDetailsSerializer(serializers.ModelSerializer):
         self._refuse_locked_changes(attrs)
         return attrs
 
+    @staticmethod
+    def changes(proposal, name, value):
+        """Whether ``value`` differs from what the proposal holds for ``name``."""
+        if name == "science_fields":
+            return science_fields.signature(value) != science_fields.signature(
+                science_fields.rows(proposal)
+            )
+        return value != getattr(proposal, name)
+
     def _refuse_locked_changes(self, attrs):
         """Once submitted, a field changes only while an open request for
         changes unlocks it. A field sent with the value it has is no change."""
@@ -5260,7 +5383,7 @@ class ProposalUpdateProjectDetailsSerializer(serializers.ModelSerializer):
         locked = [
             name
             for name, value in attrs.items()
-            if value != getattr(proposal, name)
+            if self.changes(proposal, name, value)
             and ChangeRequestParts.field(name) not in unlocked
         ]
         if locked:
@@ -5268,6 +5391,13 @@ class ProposalUpdateProjectDetailsSerializer(serializers.ModelSerializer):
             raise IncorrectStateException(
                 {name: change_requests.LOCKED_MESSAGE for name in locked}
             )
+
+    def update(self, instance, validated_data):
+        fields = validated_data.pop("science_fields", None)
+        instance = super().update(instance, validated_data)
+        if fields is not None and self.changes(instance, "science_fields", fields):
+            science_fields.replace(instance, fields)
+        return instance
 
 
 class ProposalRunSerializer(serializers.ModelSerializer):
@@ -5527,9 +5657,39 @@ class ProposalWithdrawSerializer(serializers.Serializer):
     reason = serializers.CharField(required=False, allow_blank=True, max_length=2000)
 
 
+class UnansweredComplianceQuestionSerializer(serializers.Serializer):
+    uuid = serializers.UUIDField()
+    description = serializers.CharField()
+
+
+def unanswered_compliance_question_data(questions):
+    return [
+        {"uuid": question.uuid.hex, "description": question.description}
+        for question in questions
+    ]
+
+
 class ProposalCanSubmitResponseSerializer(serializers.Serializer):
     can_submit = serializers.BooleanField()
     error = serializers.CharField(allow_null=True)
+    code = serializers.CharField(
+        allow_null=True,
+        help_text=(
+            "What holds the submission back, for a client to tell the refusals "
+            "apart: 'unanswered_compliance_questions', or null where the "
+            "refusal has no code yet."
+        ),
+    )
+    unanswered_questions = UnansweredComplianceQuestionSerializer(
+        many=True,
+        allow_null=True,
+        help_text=(
+            "With the code 'unanswered_compliance_questions', the required "
+            "compliance questions left unanswered, in the form's order. Null "
+            "otherwise, and for a viewer who may not read the proposal's "
+            "checklist: which questions show depends on the answers."
+        ),
+    )
 
 
 class ProposalChangeRequestSerializer(serializers.ModelSerializer):
@@ -5683,20 +5843,16 @@ class ProposalSerializer(
     oecd_fos_2007_label = serializers.CharField(
         read_only=True, source="get_oecd_fos_2007_code_display"
     )
-    science_sub_domain = serializers.SlugRelatedField(
-        slug_field="uuid",
-        queryset=structure_models.ScienceSubDomain.objects.all(),
-        allow_null=True,
+    science_fields = ProposalScienceFieldSerializer(
+        many=True,
         required=False,
-    )
-    science_sub_domain_name = serializers.ReadOnlyField(
-        source="science_sub_domain.name",
-    )
-    science_domain_uuid = serializers.ReadOnlyField(
-        source="science_sub_domain.domain.uuid",
-    )
-    science_domain_name = serializers.ReadOnlyField(
-        source="science_sub_domain.domain.name",
+        # Checked before each row is: a row costs a query.
+        max_length=science_fields.MAX_FIELDS,
+        error_messages={"max_length": science_fields.TOO_MANY_FIELDS_MESSAGE},
+        help_text=(
+            "The research fields the proposal names, each a science sub-domain "
+            "with a share, in the applicant's order."
+        ),
     )
     panel_uuid = serializers.UUIDField(
         source="panel.uuid",
@@ -5925,10 +6081,7 @@ class ProposalSerializer(
             "call_adoption_required",
             "oecd_fos_2007_code",
             "oecd_fos_2007_label",
-            "science_sub_domain",
-            "science_sub_domain_name",
-            "science_domain_uuid",
-            "science_domain_name",
+            "science_fields",
             "panel_uuid",
             "panel_name",
             "allocation_comment",
@@ -6008,9 +6161,14 @@ class ProposalSerializer(
         attrs["round"] = call_round
         return attrs
 
+    @transaction.atomic
     def create(self, validated_data):
         validated_data["created_by"] = self.context["request"].user
-        return super().create(validated_data)
+        fields = validated_data.pop("science_fields", None)
+        proposal = super().create(validated_data)
+        if fields:
+            science_fields.replace(proposal, fields)
+        return proposal
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -6162,7 +6320,27 @@ class ProposalSerializer(
             can_submit, error = obj.can_submit(run_registered_checks=False)
         else:
             can_submit, error = obj.can_submit()
-        return {"can_submit": can_submit, "error": error}
+        code = getattr(error, "code", None)
+        unanswered = None
+        if code == models.UNANSWERED_COMPLIANCE_CODE and self._reads_checklist(obj):
+            unanswered = unanswered_compliance_question_data(
+                obj.unanswered_compliance_question_list()
+            )
+        return {
+            "can_submit": can_submit,
+            "error": error,
+            "code": code,
+            "unanswered_questions": unanswered,
+        }
+
+    def _reads_checklist(self, obj):
+        """Whether the viewer may read the proposal's compliance answers: the
+        questions shown depend on them, so naming the unanswered ones tells
+        what was answered."""
+        request = self.context.get("request")
+        return bool(request) and proposal_permissions.reads_proposal_checklist(
+            request, obj
+        )
 
     def _pending_changes(self, obj):
         """The open requests for changes to the applicant on ``obj``, read
@@ -7041,6 +7219,38 @@ def _scalar_display(value) -> str | None:
     return str(value)
 
 
+def answer_display(question, value):
+    """An answer as text: option labels for select questions, file names and
+    sizes for file questions, a line per row for a repeating group."""
+    if question.question_type == checklist_enums.QuestionTypes.REPEATING_GROUP:
+        return question.group_answer_text(value, answer_display) or None
+    if question.question_type in ("single_select", "multi_select"):
+        option_uuids = value if isinstance(value, list) else [value]
+        labels = list(
+            checklist_models.QuestionOption.objects.filter(
+                question=question, uuid__in=[str(u) for u in option_uuids]
+            )
+            .order_by("order")
+            .values_list("label", flat=True)
+        )
+        return ", ".join(labels) if labels else None
+    if question.question_type in (
+        checklist_enums.QuestionTypes.FILE,
+        checklist_enums.QuestionTypes.MULTIPLE_FILES,
+    ):
+        files = value if isinstance(value, list) else [value]
+        labels = [_file_label(item) for item in files]
+        return ", ".join(label for label in labels if label) or None
+    if isinstance(value, bool):
+        return _("Yes") if value else _("No")
+    if value in (None, ""):
+        return None
+    if isinstance(value, list):
+        items = [_scalar_display(item) for item in value]
+        return ", ".join(item for item in items if item) or None
+    return _scalar_display(value)
+
+
 class TechnicalAssessmentAnswerSerializer(serializers.Serializer):
     """One reviewer's answer to a technical-assessment question, with a
     human-readable ``answer_display``: option labels for select questions,
@@ -7054,33 +7264,7 @@ class TechnicalAssessmentAnswerSerializer(serializers.Serializer):
 
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_answer_display(self, obj):
-        question = obj.question
-        value = obj.answer_data
-        if question.question_type in ("single_select", "multi_select"):
-            option_uuids = value if isinstance(value, list) else [value]
-            labels = list(
-                checklist_models.QuestionOption.objects.filter(
-                    question=question, uuid__in=[str(u) for u in option_uuids]
-                )
-                .order_by("order")
-                .values_list("label", flat=True)
-            )
-            return ", ".join(labels) if labels else None
-        if question.question_type in (
-            checklist_enums.QuestionTypes.FILE,
-            checklist_enums.QuestionTypes.MULTIPLE_FILES,
-        ):
-            files = value if isinstance(value, list) else [value]
-            labels = [_file_label(item) for item in files]
-            return ", ".join(label for label in labels if label) or None
-        if isinstance(value, bool):
-            return _("Yes") if value else _("No")
-        if value in (None, ""):
-            return None
-        if isinstance(value, list):
-            items = [_scalar_display(item) for item in value]
-            return ", ".join(item for item in items if item) or None
-        return _scalar_display(value)
+        return answer_display(obj.question, obj.answer_data)
 
 
 class ContributionDelegationCandidateSerializer(serializers.Serializer):
@@ -15121,7 +15305,11 @@ class WorkflowDescriptionRuleSerializer(serializers.Serializer):
         help_text="The audience the mail is worded for: applicant or call_team."
     )
     customised = serializers.BooleanField(
-        help_text="Whether the call words this mail itself."
+        help_text="Whether the call words this mail itself, for every step or for this one."
+    )
+    step_customised = serializers.BooleanField(
+        default=False,
+        help_text="Whether this step words the mail for itself, in place of the call's wording.",
     )
 
 
@@ -15235,7 +15423,10 @@ class WorkflowDescriptionNotificationsSerializer(serializers.Serializer):
     always_sent = WorkflowDescriptionAlwaysSentSerializer(many=True)
     customised = serializers.ListField(
         child=serializers.CharField(),
-        help_text="Keys of the mail types the call words itself.",
+        help_text=(
+            "Keys of the mail types the call words itself; a step's own "
+            "wording as <mail type key>@<step key>."
+        ),
     )
 
 
@@ -16268,6 +16459,23 @@ class CallNotificationOverrideSerializer(serializers.ModelSerializer):
 
     updated_by_name = serializers.SerializerMethodField()
     key = serializers.SerializerMethodField()
+    # By key, not uuid: a key names a step within its call (the queryset is
+    # narrowed to the call's steps in get_fields), and the previews, the
+    # notification matrix and export/import all address a step by its key.
+    step = serializers.SlugRelatedField(
+        source="workflow_step",
+        slug_field="key",
+        queryset=models.CallWorkflowStep.objects.none(),
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Key of the step whose mail this words, for the step mail only; "
+            "empty for the call's wording of every step."
+        ),
+    )
+    step_name = serializers.CharField(
+        source="workflow_step.name", read_only=True, allow_null=True, default=None
+    )
 
     class Meta:
         model = models.CallNotificationOverride
@@ -16276,6 +16484,8 @@ class CallNotificationOverrideSerializer(serializers.ModelSerializer):
             "key",
             "mail_type",
             "variant",
+            "step",
+            "step_name",
             "subject",
             "body_text",
             "body_html",
@@ -16283,7 +16493,13 @@ class CallNotificationOverrideSerializer(serializers.ModelSerializer):
             "updated_by_name",
             "modified",
         )
-        read_only_fields = ("uuid", "key", "updated_by_name", "modified")
+        read_only_fields = (
+            "uuid",
+            "key",
+            "step_name",
+            "updated_by_name",
+            "modified",
+        )
         extra_kwargs = {
             "subject": {"max_length": notification_overrides.MAX_SUBJECT},
             "body_text": {"max_length": notification_overrides.MAX_BODY_TEXT},
@@ -16298,6 +16514,15 @@ class CallNotificationOverrideSerializer(serializers.ModelSerializer):
     def get_updated_by_name(self, obj) -> str | None:
         user = obj.updated_by
         return (user.full_name or user.username) if user else None
+
+    def get_fields(self):
+        fields = super().get_fields()
+        # A step of the wording's own call: the call the view acts on, or the
+        # one the wording belongs to.
+        call = self.context.get("call") or getattr(self.instance, "call", None)
+        if isinstance(call, models.Call):
+            fields["step"].queryset = call.workflow_steps.all()
+        return fields
 
     def get_key(self, obj) -> str:
         return notification_overrides.mail_key(obj.mail_type, obj.variant)
@@ -16315,12 +16540,28 @@ class CallNotificationOverrideSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"mail_type": "The mail type of a wording cannot be changed."}
             )
+        if instance is not None and "workflow_step" in attrs:
+            if attrs["workflow_step"] != instance.workflow_step:
+                raise serializers.ValidationError(
+                    {"step": "The step of a wording cannot be changed."}
+                )
+        step = attrs.get("workflow_step", instance.workflow_step if instance else None)
+        if step is not None and not notification_overrides.steps_may_word(definition):
+            raise serializers.ValidationError(
+                {"step": "Only the step mail can be worded for one step."}
+            )
+        # Saved through the call's list, a wording replaces the one stored
+        # for its mail and scope: names are checked where it differs.
+        stored = instance or notification_overrides.stored_override(
+            self.context.get("call"), definition, step
+        )
         try:
             notification_overrides.validate(
                 definition,
                 attrs.get("subject", instance.subject if instance else ""),
                 attrs.get("body_text", instance.body_text if instance else ""),
                 attrs.get("body_html", instance.body_html if instance else ""),
+                stored=stored,
             )
         except notification_overrides.OverrideError as error:
             raise serializers.ValidationError(error.errors)
@@ -16352,7 +16593,16 @@ class CallNotificationMailTypeSerializer(serializers.Serializer):
     portal_overridden = serializers.BooleanField(
         help_text="Whether staff reworded this mail for the whole portal."
     )
-    override = CallNotificationOverrideSerializer(allow_null=True)
+    override = CallNotificationOverrideSerializer(
+        allow_null=True, help_text="The call's wording, for every step."
+    )
+    step_overrides = CallNotificationOverrideSerializer(
+        many=True,
+        help_text=(
+            "The steps' own wording of the step mail, each sent in place of "
+            "the call's for its step; empty for every other mail."
+        ),
+    )
 
 
 class NotificationPreviewParametersSerializer(serializers.Serializer):
@@ -16376,6 +16626,11 @@ class NotificationPreviewParametersSerializer(serializers.Serializer):
 
 
 class NotificationPreviewDraftSerializer(NotificationPreviewParametersSerializer):
+    for_step = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Whether the draft is the step's own wording, not the call's.",
+    )
     subject = serializers.CharField(
         allow_blank=True, max_length=notification_overrides.MAX_SUBJECT
     )
@@ -16390,6 +16645,42 @@ class NotificationPreviewDraftSerializer(NotificationPreviewParametersSerializer
     )
 
 
+class NotificationPreviewSendSerializer(NotificationPreviewParametersSerializer):
+    """What to mail to oneself: a mail as the call words it, or, with a
+    subject and a text body, a draft of its wording."""
+
+    for_step = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Whether the draft is the step's own wording, not the call's.",
+    )
+
+    subject = serializers.CharField(
+        allow_blank=True,
+        required=False,
+        max_length=notification_overrides.MAX_SUBJECT,
+    )
+    body_text = serializers.CharField(
+        allow_blank=True,
+        required=False,
+        max_length=notification_overrides.MAX_BODY_TEXT,
+    )
+    body_html = serializers.CharField(
+        allow_blank=True,
+        required=False,
+        default="",
+        max_length=notification_overrides.MAX_BODY_HTML,
+    )
+
+
+class NotificationPreviewSendResultSerializer(serializers.Serializer):
+    sent = serializers.BooleanField()
+    email = serializers.CharField(
+        allow_blank=True, help_text="The address the preview went to."
+    )
+    detail = serializers.CharField(allow_blank=True)
+
+
 class NotificationPreviewSerializer(serializers.Serializer):
     key = serializers.CharField()
     mail_type = serializers.CharField()
@@ -16401,8 +16692,10 @@ class NotificationPreviewSerializer(serializers.Serializer):
         help_text="Whether the portal sends this notification at all."
     )
     source = serializers.ChoiceField(
-        choices=["call", "portal", "default"],
-        help_text="Whose wording: the call's own, the portal's, or Waldur's.",
+        choices=["step", "call", "portal", "default"],
+        help_text=(
+            "Whose wording: the step's own, the call's, the portal's, or Waldur's."
+        ),
     )
     step = serializers.CharField(allow_null=True)
     trigger = serializers.CharField(allow_null=True)

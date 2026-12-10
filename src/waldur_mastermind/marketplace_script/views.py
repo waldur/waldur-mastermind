@@ -22,6 +22,7 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.managers import ResourceQuerySet
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace_script import (
     executors as marketplace_script_executors,
 )
@@ -85,7 +86,7 @@ class DryRunView(ActionsViewSet):
         project = structure_models.Project.objects.create(
             name="Dry-run project", customer=offering.customer
         )
-        resource = resources_models.Resource(
+        resource = resources_services.create_resource(
             project=project,
             offering=offering,
             plan=serializer.validated_data.get("plan"),
@@ -93,8 +94,6 @@ class DryRunView(ActionsViewSet):
             name=serializer.validated_data["attributes"].get("name", "test-resource"),
             state=ResourceStates.CREATING,
         )
-        resource.init_cost()
-        resource.save()
         # The script runs against a throwaway project; the order only carries
         # what the script reads, in the state a new order is in.
         order = orders_services.record_executed_order(
@@ -129,22 +128,19 @@ class DryRunView(ActionsViewSet):
             name="Dry-run project", customer=offering.customer
         )
         attributes = serializer.validated_data.get("attributes", {})
-        resource = resources_models.Resource(
+        # is_mocked is a runtime property that is not persisted to the database.
+        # It indicates that this is a temporary/fake resource object used for testing or preview purposes.
+        # When is_mocked is True, we skip policy checks and other validations that would normally
+        # be required for real resource creation.
+        resource = resources_services.create_resource(
             project=project,
             offering=offering,
             plan=serializer.validated_data.get("plan"),
             attributes=attributes,
             name=attributes.get("name", "test-resource"),
             state=ResourceStates.CREATING,
+            is_mocked=True,
         )
-
-        # is_mocked is a runtime property that is not persisted to the database.
-        # It indicates that this is a temporary/fake resource object used for testing or preview purposes.
-        # When is_mocked is True, we skip policy checks and other validations that would normally
-        # be required for real resource creation.
-        resource.is_mocked = True
-        resource.init_cost()
-        resource.save()
         # Executing, as the order a script runs for is; the executor below
         # runs it against the throwaway project.
         order = orders_services.record_executed_order(

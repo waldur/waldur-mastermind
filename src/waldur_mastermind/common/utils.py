@@ -1,20 +1,26 @@
 import copy
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import ROUND_UP, Decimal
+from typing import cast
 from urllib.parse import urlencode
 
 import structlog
 from dateutil import parser
+from django.contrib.auth.base_user import AbstractBaseUser
 from django.utils.timezone import get_current_timezone
+from rest_framework.parsers import JSONParser
+from rest_framework.request import Request
 from rest_framework.response import Response
-from rest_framework.test import APIRequestFactory
+from rest_framework.test import APIRequestFactory, force_authenticate
 
 from waldur_core.core import middleware as core_middleware
 from waldur_core.core import models as core_models
 from waldur_core.core.authentication import refresh_token
 from waldur_core.core.utils import mark_internal_request
+from waldur_core.logging import middleware as logging_middleware
 from waldur_core.logging.middleware import get_event_context, set_event_context
 from waldur_mastermind.common import mixins as common_mixins
 
@@ -48,6 +54,34 @@ def _call_view(view: Callable, request, **kwargs) -> Response:
     mark_internal_request(request)
     try:
         return view(request, **kwargs)
+    finally:
+        set_event_context(previous_context)
+        core_middleware.set_current_user(previous_user)
+        structlog.contextvars.clear_contextvars()
+        structlog.contextvars.bind_contextvars(**previous_log_vars)
+
+
+@contextmanager
+def acting_as(user: core_models.User) -> Iterator[Request]:
+    """A request authenticated as ``user``, for work a task does on their behalf.
+
+    Checks that read the caller's request get one for ``user``, and events
+    logged meanwhile name them, as during an internal API call; the caller's
+    context is restored afterwards. Unlike an internal API call, it refreshes
+    no token of ``user``'s.
+    """
+    previous_context = copy.copy(get_event_context())
+    previous_user = core_middleware.get_current_user()
+    previous_log_vars = structlog.contextvars.get_contextvars()
+    django_request = APIRequestFactory().post(
+        "/", data="{}", content_type="application/json", SERVER_NAME="localhost"
+    )
+    force_authenticate(django_request, user=cast(AbstractBaseUser, user))
+    mark_internal_request(django_request)
+    logging_middleware.set_current_user(user)
+    core_middleware.set_current_user(user)
+    try:
+        yield Request(django_request, parsers=[JSONParser()])
     finally:
         set_event_context(previous_context)
         core_middleware.set_current_user(previous_user)

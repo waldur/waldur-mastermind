@@ -4,7 +4,7 @@ This is a friendly reminder that the submission deadline for your draft proposal
 
 Deadline information:
 - Round: {{ round_name }}
-- Submission deadline: {{ deadline_date }}
+- Submission deadline: {{ deadline_date|datetime_tz }}
 - Time remaining: {{ time_remaining_days }} days {{ time_remaining_hours }} hours
 
 Your proposal is currently in DRAFT state. To be considered for review, you must submit your proposal before the deadline.

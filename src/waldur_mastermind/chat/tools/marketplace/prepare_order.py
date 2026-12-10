@@ -3,8 +3,6 @@
 from django.urls import reverse
 from rest_framework import exceptions as rf_exceptions
 
-from waldur_core.core.permissions import has_support_access
-from waldur_core.permissions.enums import PermissionEnum
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
     accessible_projects,
@@ -26,11 +24,11 @@ from waldur_mastermind.chat.tools.output_schemas import (
     obj,
 )
 from waldur_mastermind.chat.tools.registry import tool_registry
-from waldur_mastermind.marketplace.catalog.models import Offering, Plan
-from waldur_mastermind.marketplace.enums import OfferingStates, OrderTypes
+from waldur_mastermind.marketplace.catalog.models import Offering
+from waldur_mastermind.marketplace.orders import permissions as orders_permissions
+from waldur_mastermind.marketplace.orders import queries as orders_queries
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders.views import OrderViewSet
-from waldur_mastermind.marketplace.permissions import has_project_permission
 
 OUTPUT_SCHEMA = obj(
     {
@@ -199,8 +197,6 @@ class PrepareOrderTool(BaseTool):
             )
             return self._result(project, offering, plan, checks)
 
-        # The stages orders.services.place_order runs, one check each.
-        actor = orders_services.OrderActor.from_request(view.request)
         serializer = view.get_serializer(data=data)
         # Validating the request runs orders.services.check_new_order.
         passed, _ = order_preview.run_check(
@@ -210,71 +206,24 @@ class PrepareOrderTool(BaseTool):
             return self._result(project, offering, plan, checks)
         validated = serializer.validated_data
         plan = validated.get("plan")
-        attributes = serializer.checked_order.attributes
-        spending_limits = serializer.checked_order.spending_limits
-        accepting = validated.get("accepting_terms_of_service", False)
-
-        # Pricing the new resource asks the cost policies whether it may be
-        # created.
-        passed, resource = order_preview.run_check(
-            checks,
-            "cost_policies",
-            lambda: orders_services.build_new_resource(
-                project=validated["project"],
-                offering=validated["offering"],
-                actor=actor,
-                plan=plan,
-                attributes=attributes,
-                limits=validated.get("limits", {}),
-                spending_limits=spending_limits,
-                start_date=validated.get("start_date"),
-                name=None,
-                slug=validated.get("slug") or "",
-                end_date=orders_services.EndDate.FROM_ATTRIBUTES,
-            ),
-        )
-        if not passed:
-            return self._result(project, offering, plan, checks)
-        order = orders_services.build_order(
+        # The order the endpoint would place, through place_order's stages.
+        draft = orders_services.preview_new_order(
             project=validated["project"],
             offering=validated["offering"],
-            actor=actor,
-            type=OrderTypes.CREATE,
+            actor=orders_services.OrderActor.from_request(view.request),
             plan=plan,
-            old_plan=None,
-            resource=resource,
-            attributes=attributes,
             limits=validated.get("limits", {}),
             start_date=validated.get("start_date"),
-            request_comment=None,
-            attachment=None,
-            created_by=None,
-            placed_automatically=False,
-            consumer_reviewed_by=None,
-            state=None,
-        )
-        # Marks the order as previewed: checks that would call the cloud are
-        # left out and named here.
-        order.preview_skipped_checks = []
-        # The checks on the order itself: organization and project state,
-        # offering availability and access, terms of service and the offering
-        # type's own validation.
-        passed, _ = order_preview.run_check(
-            checks,
-            "offering_and_project",
-            lambda: orders_services.check_order(
-                order,
-                actor,
-                accepting_terms_of_service=accepting,
-                checks_limits=False,
-                skip=orders_services.OrderCheckSkip.NONE,
+            accepting_terms_of_service=validated.get(
+                "accepting_terms_of_service", False
             ),
+            resource_slug=validated.get("slug") or "",
+            checked=serializer.checked_order,
         )
-        if passed:
-            order_preview.run_check(
-                checks, "quotas", lambda: orders_services.check_quotas(order, actor)
-            )
-        order.init_cost()
+        checks.extend(_stage_checks(draft))
+        order = draft.order
+        if order is None:
+            return self._result(project, offering, plan, checks)
         price = order_preview.price(
             None,
             None,
@@ -290,7 +239,7 @@ class PrepareOrderTool(BaseTool):
             checks,
             price,
             approval,
-            order.preview_skipped_checks,
+            draft.skipped_checks,
         )
 
     @staticmethod
@@ -313,6 +262,31 @@ class PrepareOrderTool(BaseTool):
         )
         lines = order_preview.summary_lines(data)
         return {"type": "success", "data": data, "summary": " ".join([head, *lines])}
+
+
+# The checks the preview reports for the stages of orders.services.place_order.
+_STAGE_CHECKS = {
+    orders_services.OrderStage.ORDER_FORM: "order",
+    orders_services.OrderStage.RESOURCE: "cost_policies",
+    orders_services.OrderStage.ORDER: "offering_and_project",
+    orders_services.OrderStage.QUOTAS: "quotas",
+}
+
+
+def _stage_checks(draft: orders_services.OrderDraft) -> list[dict]:
+    checks = [
+        {"check": _STAGE_CHECKS[stage], "passed": True, "message": ""}
+        for stage in draft.passed
+    ]
+    if draft.refused is not None and draft.error is not None:
+        checks.append(
+            {
+                "check": _STAGE_CHECKS[draft.refused],
+                "passed": False,
+                "message": order_preview.exception_text(draft.error),
+            }
+        )
+    return checks
 
 
 def order_preview_argument_error(arguments: dict, definition) -> str:
@@ -376,12 +350,8 @@ def _resolve_offering_and_plan(access: AccessContext, args: dict, project):
                 },
             )
     offering = offerings_queryset_for(access.user).filter(uuid=offering_uuid).first()
-    # Who may order in the project, as OrderViewSet.check_create_permissions
-    # decides it: support and staff anywhere, else ORDER.CREATE on the project
-    # or its organization.
-    if offering is None and (
-        has_support_access(access.request)
-        or has_project_permission(access.request, PermissionEnum.CREATE_ORDER, project)
+    if offering is None and orders_permissions.may_order_in_project(
+        access.request, project
     ):
         # The catalogue lists a private offering only with a plan, but the
         # order endpoint takes one without from the project's own
@@ -391,16 +361,13 @@ def _resolve_offering_and_plan(access: AccessContext, args: dict, project):
             uuid=offering_uuid,
             shared=False,
             customer=project.customer,
-            state__in=(OfferingStates.ACTIVE, OfferingStates.PAUSED),
+            state__in=orders_queries.ORDERABLE_OFFERING_STATES,
         ).first()
     if offering is None:
         return None, None, {"type": "error", "summary": "Offering not found."}
-    # The plans the project's organization may use.
-    plans = (
-        Plan.objects.filter(offering=offering, archived=False)
-        .filter_for_customer(project.customer.uuid)
-        .distinct()
-        .order_by("name")
+    # The plans the order may be placed on, as the order's checks hold it.
+    plans = orders_queries.orderable_plans(offering, project, access.request).order_by(
+        "name"
     )
     if plan_uuid:
         plan = plans.filter(uuid=plan_uuid).first()

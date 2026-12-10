@@ -1,6 +1,6 @@
 Dear call manager,
 
-The results of the round "{{ round_name }}" of the call "{{ call_name }}" were adopted on {{ adopted_at }}. {{ recorded_by }} recorded the adoption.
+The results of the round "{{ round_name }}" of the call "{{ call_name }}" were adopted on {{ adopted_at|datetime_tz }}. {{ recorded_by }} recorded the adoption.
 
 The round's results can now be published to the applicants.
 

@@ -299,6 +299,8 @@
 - openstack_subnet_imported
 - openstack_subnet_pulled
 - openstack_subnet_updated
+- openstack_tenant_federated_role_granted
+- openstack_tenant_federated_role_revoked
 - openstack_tenant_quota_limit_updated
 
 ## Openstack_router
@@ -332,6 +334,8 @@
 
 ## Permissions
 
+- openstack_tenant_federated_role_granted
+- openstack_tenant_federated_role_revoked
 - role_cloned
 - role_concealed
 - role_definition_created

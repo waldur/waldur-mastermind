@@ -98,6 +98,10 @@ class InvitationEventsTest(BaseInvitationTest):
     def test_resending_invitation_for_future_project_is_logged_as_rescheduled(self):
         self.project.start_date = timezone.now().date() + timezone.timedelta(days=5)
         self.project.save()
+        # A pending invitation was already sent, so resend repeats the mail.
+        # Reviving an expired one is a new send and waits for the start date.
+        self.project_invitation.state = InvitationState.EXPIRED
+        self.project_invitation.save(update_fields=["state"])
         self.client.force_authenticate(user=self.customer_owner)
         response = self.client.post(
             factories.ProjectInvitationFactory.get_url(

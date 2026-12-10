@@ -1,3 +1,4 @@
+from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
@@ -127,12 +128,24 @@ class QuestionDependencySerializer(
         required_answer_value = attrs.get("required_answer_value")
         operator = attrs.get("operator")
 
+        if question.parent_id or depends_on_question.parent_id:
+            raise serializers.ValidationError(
+                "A question inside a repeating group can neither depend on "
+                "another question nor be depended on."
+            )
+
         # Check for circular dependencies
         if models.QuestionDependency.is_circular(question, depends_on_question):
             raise serializers.ValidationError("Question cannot depend on itself")
 
-        # Validate required answer value
-        if not utils.is_valid_condition_value(
+        if operator == "not_empty":
+            # The column is not nullable; the value means nothing here.
+            attrs["required_answer_value"] = []
+        elif required_answer_value is None:
+            raise serializers.ValidationError(
+                "A required answer value is needed unless the operator is 'not_empty'."
+            )
+        elif not utils.is_valid_condition_value(
             required_answer_value, depends_on_question.question_type
         ):
             raise serializers.ValidationError(
@@ -180,6 +193,16 @@ class QuestionSerializer(
         child=serializers.CharField(), required=False
     )
     question_options = QuestionOptionsSerializer(many=True, read_only=True)
+    parent = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=models.Question.objects.all(),
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Repeating group the question belongs to; its answers are kept "
+            "per row in the group's answer."
+        ),
+    )
 
     class Meta:
         model = models.Question
@@ -191,6 +214,9 @@ class QuestionSerializer(
             "question_options",
             "question_type",
             "order",
+            "parent",
+            "min_items",
+            "max_items",
             "min_value",
             "max_value",
             "allowed_file_types",
@@ -257,7 +283,16 @@ class AnswerSerializer(serializers.ModelSerializer):
 
 
 class QuestionConditionSerializer(serializers.Serializer):
-    question_description = serializers.CharField()
+    question_uuid = serializers.UUIDField(
+        format="hex",
+        help_text=(
+            "UUID (hex) of the question this condition depends on. Match the "
+            "parent by it: descriptions need not be unique."
+        ),
+    )
+    question_description = serializers.CharField(
+        help_text="Description of the question this condition depends on, for display."
+    )
     operator = serializers.CharField()
     required_value = serializers.JSONField()
 
@@ -267,6 +302,30 @@ class QuestionDependencyInfoSerializer(serializers.Serializer):
     conditions = QuestionConditionSerializer(many=True)
 
 
+class RepeatingGroupChildSerializer(serializers.ModelSerializer):
+    """A question of a repeating group, as one column of its rows. Its answers
+    are the cells of the group's answer, keyed by its UUID in hex."""
+
+    question_options = QuestionOptionsSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = models.Question
+        fields = (
+            "uuid",
+            "description",
+            "user_guidance",
+            "question_type",
+            "required",
+            "order",
+            "question_options",
+            "min_value",
+            "max_value",
+            "rich_text_char_limit",
+            "rich_text_toolbar_level",
+        )
+        read_only_fields = fields
+
+
 class QuestionWithAnswerSerializer(serializers.ModelSerializer):
     """Generic serializer for questions with existing answer context (basic view - no review logic)."""
 
@@ -274,6 +333,15 @@ class QuestionWithAnswerSerializer(serializers.ModelSerializer):
     question_options = serializers.SerializerMethodField()
     user_guidance = serializers.SerializerMethodField()
     dependencies_info = serializers.SerializerMethodField()
+    children = RepeatingGroupChildSerializer(
+        source="get_children",
+        many=True,
+        read_only=True,
+        help_text=(
+            "The questions of a repeating group, one column each. "
+            "Empty for any other question."
+        ),
+    )
 
     class Meta:
         model = models.Question
@@ -286,6 +354,9 @@ class QuestionWithAnswerSerializer(serializers.ModelSerializer):
             "order",
             "existing_answer",
             "question_options",
+            "min_items",
+            "max_items",
+            "children",
             "min_value",
             "max_value",
             "allowed_file_types",
@@ -309,6 +380,9 @@ class QuestionWithAnswerSerializer(serializers.ModelSerializer):
             "order",
             "existing_answer",
             "question_options",
+            "min_items",
+            "max_items",
+            "children",
             "min_value",
             "max_value",
             "allowed_file_types",
@@ -417,6 +491,7 @@ class QuestionWithAnswerSerializer(serializers.ModelSerializer):
             "logic": obj.dependency_logic_operator,
             "conditions": [
                 {
+                    "question_uuid": dep.depends_on_question.uuid.hex,
                     "question_description": dep.depends_on_question.description,
                     "operator": dep.operator,
                     "required_value": dep.required_answer_value,
@@ -479,6 +554,12 @@ class QuestionAdminSerializer(QuestionSerializer):
         effective_question_type = question_type or (
             self.instance.question_type if self.instance else None
         )
+
+        # Review triggers and guidance need a value to compare against.
+        if "not_empty" in (operator, guidance_operator):
+            raise serializers.ValidationError(
+                "The 'not_empty' operator is only for question dependencies."
+            )
 
         # Validate review trigger configuration
         # Check if both operator and review_answer_value are set together or both empty
@@ -663,6 +744,8 @@ class QuestionAdminSerializer(QuestionSerializer):
                 "rich_text_char_limit must be a positive number."
             )
 
+        validate_repeating_group(attrs, self.instance)
+
         return attrs
 
     class Meta(QuestionSerializer.Meta):
@@ -679,6 +762,84 @@ class QuestionAdminSerializer(QuestionSerializer):
                 "lookup_field": "uuid",
             },
         }
+
+
+def _effective(attrs, instance, field, default=None):
+    """A field as the write leaves it: sent, else as stored."""
+    if field in attrs:
+        return attrs[field]
+    return getattr(instance, field) if instance is not None else default
+
+
+def validate_repeating_group(attrs, instance=None):
+    """The rules a repeating group and its questions keep.
+
+    A group holds only plain-value questions, one level deep, of its own
+    checklist; its rows are bounded by ``min_items`` and ``max_items``. A
+    question inside a group has no review trigger of its own: the group's
+    answer is reviewed as a whole.
+    """
+    question_type = _effective(attrs, instance, "question_type")
+    parent = _effective(attrs, instance, "parent")
+    min_items = _effective(attrs, instance, "min_items")
+    max_items = _effective(attrs, instance, "max_items")
+    group_type = enums.QuestionTypes.REPEATING_GROUP
+
+    if question_type != group_type:
+        if min_items is not None or max_items is not None:
+            raise serializers.ValidationError(
+                "min_items and max_items can only be set for REPEATING_GROUP "
+                "type questions."
+            )
+        if instance is not None and instance.children.exists():
+            raise serializers.ValidationError(
+                "The question holds the questions of a repeating group: "
+                "move or delete them before changing its type."
+            )
+    else:
+        if parent is not None:
+            raise serializers.ValidationError(
+                "A repeating group cannot be placed inside another one."
+            )
+        if max_items is not None and max_items < 1:
+            raise serializers.ValidationError("max_items must be at least 1.")
+        if min_items is not None and max_items is not None and min_items > max_items:
+            raise serializers.ValidationError(
+                "min_items cannot be greater than max_items."
+            )
+
+    if parent is None:
+        return
+    if parent.question_type != group_type:
+        raise serializers.ValidationError(
+            "A question can only be placed inside a REPEATING_GROUP type question."
+        )
+    if instance is not None and parent.pk == instance.pk:
+        raise serializers.ValidationError("A question cannot contain itself.")
+    checklist = _effective(attrs, instance, "checklist")
+    if checklist is not None and parent.checklist_id != checklist.pk:
+        raise serializers.ValidationError(
+            "A question and its repeating group must belong to the same checklist."
+        )
+    if question_type not in enums.QuestionTypes.REPEATING_GROUP_CHILD_TYPES:
+        raise serializers.ValidationError(
+            f"A question of type '{question_type}' cannot be placed inside a "
+            "repeating group."
+        )
+    if _effective(attrs, instance, "review_answer_value") or _effective(
+        attrs, instance, "always_requires_review"
+    ):
+        raise serializers.ValidationError(
+            "A question inside a repeating group cannot trigger a review: "
+            "set the review on the group instead."
+        )
+    has_dependencies = instance is not None and (
+        instance.dependencies.exists() or instance.dependent_questions.exists()
+    )
+    if has_dependencies:
+        raise serializers.ValidationError(
+            "A question with dependencies cannot be placed inside a repeating group."
+        )
 
 
 FILE_QUESTION_TYPES = (enums.QuestionTypes.FILE, enums.QuestionTypes.MULTIPLE_FILES)
@@ -732,8 +893,55 @@ class AnswerSubmitSerializer(serializers.Serializer):
                 f"Question {question_uuid} does not belong to this checklist"
             )
 
+        if question.parent_id:
+            raise serializers.ValidationError(
+                f"Question {question_uuid} belongs to a repeating group: "
+                "answer it in a row of the group's answer."
+            )
+
+        answer_data = question.normalize_answer(answer_data)
+        attrs["answer_data"] = answer_data
+
+        # An answer saved before a stricter check was added may be sent again
+        # unchanged; only a new or changed answer is held to it.
+        previous = None
+        if answer_data is not None and (
+            question.is_repeating_group
+            or question.question_type == enums.QuestionTypes.PHONE_NUMBER
+        ):
+            stored = list(
+                completion.answers.filter(question=question).values_list(
+                    "answer_data", flat=True
+                )
+            )
+            if question.is_repeating_group:
+                previous = [
+                    row for rows in stored if isinstance(rows, list) for row in rows
+                ]
+            elif answer_data in stored:
+                previous = answer_data
+
+        # A repeating group says which row and question are wrong.
+        if answer_data is not None and question.is_repeating_group:
+            errors = question.group_answer_errors(answer_data, previous)
+            if errors:
+                raise serializers.ValidationError(
+                    [f"{question.description}: {error}" for error in errors]
+                )
+
         # Validate answer data for question type (skip validation for null values - they indicate removal)
-        if answer_data is not None and not question.is_valid_answer(answer_data):
+        if answer_data is not None and not question.is_valid_answer(
+            answer_data, previous
+        ):
+            if question.question_type == enums.QuestionTypes.PHONE_NUMBER:
+                raise serializers.ValidationError(
+                    _(
+                        "'%(answer)s' is not a valid answer to the question '%(question)s'."
+                    )
+                    % {"answer": answer_data, "question": question}
+                    + " "
+                    + str(utils.PHONE_NUMBER_FORMAT_HINT)
+                )
             raise serializers.ValidationError(
                 f"Answer value '{answer_data}' is not valid for the question '{question}' (type: {question.question_type})."
             )

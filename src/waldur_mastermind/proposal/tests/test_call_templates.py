@@ -31,6 +31,7 @@ from waldur_mastermind.proposal.enums import (
     NotificationRuleTriggers,
     OnNegativeOutcomes,
     OutcomeSets,
+    ProposalFieldStates,
     ProposalRoleEligibility,
     ResponsibleRoles,
     ResultsPublication,
@@ -87,7 +88,10 @@ class CallTemplateImportTest(test.APITestCase):
             with self.subTest(template=name):
                 response = self.import_template(name)
                 self.assertEqual(response.data["warnings"], [])
-                self.assertEqual(response.data["imported_sections"], ["workflow_steps"])
+                sections = ["workflow_steps"]
+                if "proposal_field_config" in call_templates.load(name):
+                    sections.append("field_configs")
+                self.assertCountEqual(response.data["imported_sections"], sections)
 
     def test_every_template_has_a_final_report_and_the_tenders_extensions(self):
         # The tender gives Extreme Scale, Regular Access and AI for Science
@@ -128,6 +132,12 @@ class CallTemplateImportTest(test.APITestCase):
                 exported, warnings = call_transfer.export_call(call)
                 self.assertEqual(warnings, [])
                 self.assert_contains(exported["call"], template["call"], "call")
+                if "proposal_field_config" in template:
+                    self.assert_contains(
+                        exported["proposal_field_config"],
+                        template["proposal_field_config"],
+                        "proposal_field_config",
+                    )
                 self.assertEqual(
                     len(exported["proposal_roles"]), len(template["proposal_roles"])
                 )
@@ -580,6 +590,55 @@ class CallTemplateImportTest(test.APITestCase):
                     "manual",
                 )
 
+    def test_eurohpc_applicants_follow_the_evaluation(self):
+        """The applicant tracker of a EuroHPC access call names the technical
+        assessment, the feedback they are given and the allocation decision,
+        and the science fields of the proposal are required."""
+        expected = {
+            "extreme_scale": {"final_feedback"},
+            "regular_access": {"final_feedback"},
+            "ai_for_science": set(),
+            "ai_factory_large_scale": set(),
+            "ai_factory_fast_lane": set(),
+            "ai_factory_playground": set(),
+            "benchmark_access": set(),
+            "development_access": set(),
+            "quantum_access": {"emulation_assessment"},
+        }
+        self.assertEqual(
+            {
+                name
+                for name in call_templates.names()
+                if (call_templates.preset_block(name) or {}).get("programme")
+                == "eurohpc-ju-access"
+            },
+            set(expected),
+        )
+        for name, extra in expected.items():
+            with self.subTest(template=name):
+                call = models.Call.objects.get(
+                    uuid=self.import_template(name).data["call_uuid"]
+                )
+                steps = {s.key: s for s in call.workflow_steps.all()}
+                for key in {"technical_assessment", "allocation_decision"} | extra:
+                    self.assertTrue(steps[key].applicant_visible, key)
+                decision = steps["allocation_decision"]
+                self.assertTrue(decision.is_allocation_decision)
+                self.assertNotEqual(decision.name, "Resources allocation decision")
+                self.assertEqual(
+                    models.CallProposalFieldConfig.get_states_for_call(call)[
+                        "science_fields"
+                    ],
+                    ProposalFieldStates.REQUIRED,
+                )
+        names = {
+            step["name"]
+            for name in expected
+            for step in call_templates.load(name)["workflow_steps"]
+            if "resource" in step["name"].lower() and "decision" in step["name"]
+        }
+        self.assertEqual(names, {"Resource allocation decision"})
+
     def test_template_name_can_be_overridden(self):
         user = structure_factories.UserFactory()
         call, sections, warnings = call_templates.import_template(
@@ -616,6 +675,13 @@ DOMAIN_NOT_FOUND = re.compile(
     r"^Science (sub-)?domain '[0-9.]+' was not found on this portal, skipped\.$"
 )
 
+NO_SCIENCE_DOMAINS = re.compile(r"^Science fields are required, but no science domains")
+
+
+def requires_science_fields(name):
+    config = call_templates.load(name).get("proposal_field_config") or {}
+    return config.get("field_science_fields") == ProposalFieldStates.REQUIRED
+
 
 class CatalogueTemplatesTest(test.APITestCase):
     """Every shipped preset imports, checks and describes cleanly."""
@@ -629,15 +695,60 @@ class CatalogueTemplatesTest(test.APITestCase):
 
     def test_on_a_portal_without_science_domains_only_domains_are_missed(self):
         # No science domains are loaded here: a panel's domains are the only
-        # thing an import may not find.
+        # thing an import may not find, and a call requiring science fields
+        # says that its proposals cannot be submitted yet.
         for name in call_templates.names():
             with self.subTest(template=name):
                 _, _, warnings = call_templates.import_template(
                     name, self.manager, self.staff
                 )
+                missing = [w for w in warnings if NO_SCIENCE_DOMAINS.match(w)]
+                self.assertEqual(len(missing), int(requires_science_fields(name)))
                 self.assertEqual(
-                    [w for w in warnings if not DOMAIN_NOT_FOUND.match(w)], []
+                    [
+                        w
+                        for w in warnings
+                        if not DOMAIN_NOT_FOUND.match(w)
+                        and not NO_SCIENCE_DOMAINS.match(w)
+                    ],
+                    [],
                 )
+
+    def test_requiring_science_fields_warns_without_science_domains(self):
+        self.client.force_authenticate(self.staff)
+        url = factories.CallFactory.get_protected_list_url("import_call")
+        payload = {
+            "manager": self.manager.uuid.hex,
+            "call_data": call_templates.load("extreme_scale"),
+        }
+        self.assertTrue(requires_science_fields("extreme_scale"))
+
+        response = self.client.post(url, payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(len(response.data["warnings"]), 1)
+        self.assertRegex(response.data["warnings"][0], NO_SCIENCE_DOMAINS)
+
+        # A sub-domain is what a proposal names: one is enough.
+        structure_factories.ScienceSubDomainFactory()
+        response = self.client.post(url, payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(response.data["warnings"], [])
+
+    def test_optional_science_fields_need_no_science_domains(self):
+        document = call_templates.load("extreme_scale")
+        document["proposal_field_config"]["field_science_fields"] = (
+            ProposalFieldStates.OPTIONAL
+        )
+        _, _, warnings = call_transfer.import_call(document, self.manager, self.staff)
+        self.assertEqual(warnings, [])
+
+    def test_checking_a_template_leaves_the_portal_out(self):
+        # The template check is about the document; the calls created from
+        # it are warned.
+        self.assertEqual(
+            call_templates.dry_run(call_templates.load("extreme_scale"), self.staff),
+            [],
+        )
 
     def test_the_checker_finds_no_errors_in_any_preset(self):
         for name in call_templates.names():

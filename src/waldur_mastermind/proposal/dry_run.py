@@ -1163,9 +1163,9 @@ class _Run:
                 "question_id", flat=True
             )
         )
-        for question in checklist.questions.filter(required=True).exclude(
-            id__in=answered
-        ):
+        for question in checklist.questions.filter(
+            required=True, parent__isnull=True
+        ).exclude(id__in=answered):
             checklist_models.Answer.objects.create(
                 completion=completion,
                 question=question,
@@ -1366,6 +1366,11 @@ def example_answer(question):
     """A placeholder answer of the question's type: the highest a rating
     allows, so a score gate reads it as a pass."""
     kind = question.question_type
+    if kind == QuestionTypes.REPEATING_GROUP:
+        row = {
+            child.uuid.hex: example_answer(child) for child in question.get_children()
+        }
+        return [row] * max(1, question.min_items or 0)
     if kind == QuestionTypes.BOOLEAN:
         return True
     if kind in (QuestionTypes.NUMBER, QuestionTypes.YEAR):
@@ -1386,6 +1391,9 @@ def example_answer(question):
         return f"example@{EXAMPLE_DOMAIN}"
     if kind == QuestionTypes.URL:
         return f"https://{EXAMPLE_DOMAIN}/"
+    if kind == QuestionTypes.PHONE_NUMBER:
+        # A number reserved for fiction, in the E.164 form answers are kept in.
+        return "+15555550100"
     return PLACEHOLDER_TEXT
 
 

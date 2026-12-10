@@ -27,6 +27,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_rules
+from waldur_mastermind.marketplace.orders import queries as order_queries
 from waldur_mastermind.marketplace.permissions import (
     ORDER_PROVIDER_SOURCES,
     has_project_permission,
@@ -60,6 +61,32 @@ def validate_public_offering(
         _(
             "This offering is not available for ordering due to the org group limitation."
         )
+    )
+
+
+def may_order_in_project(request, project: structure_models.Project) -> bool:
+    """Whether the caller may place orders in ``project``: support and staff
+    anywhere, else who holds ORDER.CREATE on the project or its organization."""
+    return has_support_access(request) or has_project_permission(
+        request, PermissionEnum.CREATE_ORDER, project
+    )
+
+
+def validate_plan_access(
+    plan: catalog_models.Plan, project: structure_models.Project, request
+):
+    """The project's organization may order on ``plan``, by its organization
+    groups."""
+    plans = catalog_models.Plan.objects.filter(pk=plan.pk)
+    if order_queries.plans_open_to(plans, project, request).exists():
+        return
+    raise serializers.ValidationError(
+        {
+            "plan": _(
+                "This plan is not available for ordering due to the org group "
+                "limitation."
+            )
+        }
     )
 
 
@@ -340,6 +367,25 @@ def check_order_creation_permission_as_consumer(request, view, resource):
         return
 
     check_order_creation_permission(request, view, resource)
+
+
+@access.describes(
+    access.any_of(
+        access.permission(
+            PermissionEnum.UPDATE_RESOURCE_OPTIONS, ["offering.customer"]
+        ),
+        access.permission(PermissionEnum.CREATE_ORDER, ["project"]),
+    ),
+    needs_object=True,
+)
+def check_order_creation_permission_for_release(
+    request, view, resource: resources_models.Resource = None
+):
+    """Order authorization for a release change, which is always an order:
+    the consumer needs order creation rights; the offering's provider does not."""
+    if resource is None:
+        return
+    check_order_creation_permission_as_consumer(request, view, resource)
 
 
 def may_lower_increase_only_limits(

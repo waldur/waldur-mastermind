@@ -31,12 +31,14 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models import Prefetch, Q
+from django.utils.translation import gettext
 from rest_framework import serializers
 
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist import serializers as checklist_serializers
 from waldur_core.checklist.utils import SELECT_QUESTION_TYPES, map_option_references
+from waldur_core.permissions import enums as permissions_enums
 from waldur_core.permissions import models as permissions_models
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
@@ -52,8 +54,10 @@ from waldur_mastermind.proposal import (
 from waldur_mastermind.proposal.enums import (
     DEFAULT_CALL_STEPS,
     DEFAULT_CALL_STEPS_MAP,
+    PROPOSAL_FIELD_LEGACY_NAMES,
     CallStates,
     OrderAuthors,
+    ProposalFieldStates,
     RequestedOfferingStates,
 )
 
@@ -227,12 +231,23 @@ def _option_labels(question, value):
 def _dump_checklist(checklist, call=None):
     """The definition of an evaluation form: its questions, their options and
     the dependencies between them. A dependency names the question it depends
-    on by its position in ``questions``."""
+    on by its position in ``questions``; a question of a repeating group names
+    its group the same way, as ``parent``, and follows it."""
     questions = list(
         checklist.questions.order_by("order", "id").prefetch_related(
             "question_options", "dependencies__depends_on_question__question_options"
         )
     )
+    children = {}
+    for question in questions:
+        if question.parent_id is not None:
+            children.setdefault(question.parent_id, []).append(question)
+    questions = [
+        member
+        for question in questions
+        if question.parent_id is None
+        for member in [question, *children.get(question.pk, [])]
+    ]
     position = {question.pk: index for index, question in enumerate(questions)}
     entries = []
     for question in questions:
@@ -240,6 +255,8 @@ def _dump_checklist(checklist, call=None):
         for field in _ANSWER_VALUE_FIELDS:
             entry[field] = _option_labels(question, entry[field])
         entry["options"] = [_dump(option) for option in question.question_options.all()]
+        if question.parent_id is not None:
+            entry["parent"] = position[question.parent_id]
         entry["dependencies"] = [
             {
                 **_dump(dependency),
@@ -555,8 +572,9 @@ def resolve_sections(overrides=None):
 
 
 class _Importer:
-    def __init__(self, data, manager, user, sections, name=None):
+    def __init__(self, data, manager, user, sections, name=None, check_portal=True):
         self.data = data
+        self.check_portal = check_portal
         self.manager = manager
         self.user = user
         self.sections = resolve_sections(sections)
@@ -701,6 +719,7 @@ class _Importer:
     def _role(self, ref, model, what, context):
         self._mapping(ref, context)
         name = self._text(ref.get("name"), f"{context}.name", required=True)
+        name = permissions_enums.RETIRED_ROLE_REPLACEMENTS.get(name, name)
         return self._unique(
             permissions_models.Role.objects.filter(
                 name=name,
@@ -743,15 +762,17 @@ class _Importer:
             self.warn("tracks: application tracks are not supported, ignored.")
         if "panels" in self.data:
             self._import_panels(call)
-        if "notification_overrides" in self.data:
-            self._import_notification_overrides(call)
         if self._section("rounds", "rounds"):
             self._import_rounds(call)
         if self._section("offerings", "requested_offerings"):
             self._import_offerings(call)
-        if self._section("workflow_steps", "workflow_steps", "proposal_roles"):
+        with_steps = self._section("workflow_steps", "workflow_steps", "proposal_roles")
+        if with_steps:
             self._import_proposal_roles(call)
             self._import_workflow_steps(call)
+        # After the steps: a step's wording names its step.
+        if "notification_overrides" in self.data:
+            self._import_notification_overrides(call, with_steps)
         for section, configs in _ONE_TO_ONE_CONFIGS.items():
             if self._section(section, *(name for name, _ in configs)):
                 self._import_one_to_one(call, section, configs)
@@ -759,12 +780,30 @@ class _Importer:
             self._import_role_mappings(call)
         if self._section("documents", "documents"):
             self._import_documents(call)
+        if self.check_portal:
+            self._check_science_domains(call)
         # Checked once the allocation decision is in: rounds come first.
         if call.has_open_ended_round() and (
             conflict := call.open_ended_round_conflict()
         ):
             raise serializers.ValidationError({"rounds": conflict})
         return call
+
+    def _check_science_domains(self, call):
+        """Warn when the call requires science fields that no applicant can
+        give: a proposal names sub-domains, and this portal has none."""
+        required = models.CallProposalFieldConfig.objects.filter(
+            call=call, field_science_fields=ProposalFieldStates.REQUIRED
+        ).exists()
+        if required and not structure_models.ScienceSubDomain.objects.exists():
+            self.warn(
+                gettext(
+                    "Science fields are required, but no science domains are "
+                    "loaded: proposals can't be submitted until an "
+                    "administrator loads them (Administration → Classifiers → "
+                    "Science domains)."
+                )
+            )
 
     def _import_call(self):
         call = models.Call(
@@ -812,10 +851,15 @@ class _Importer:
         call.save()
         return call
 
-    def _import_notification_overrides(self, call):
+    def _import_notification_overrides(self, call, with_steps=True):
         """The call's own wording of its mail. One the portal cannot word --
-        an unknown mail type, a template the sandbox refuses -- is left out
-        with a warning, and the portal's wording is sent instead."""
+        an unknown mail type, a template the sandbox refuses, a step the call
+        does not have -- is left out with a warning, and the portal's wording
+        is sent instead. Its names are not checked: wording a call sends
+        today, unknown names and all, is carried as it is."""
+        steps = (
+            {step.key: step for step in call.workflow_steps.all()} if with_steps else {}
+        )
         seen = set()
         entries = self._list(
             self.data["notification_overrides"], "notification_overrides"
@@ -834,13 +878,31 @@ class _Importer:
             body_html = (
                 self._text(values.get("body_html"), f"{context}.body_html") or ""
             )
+            step_key = self._text(values.get("step"), f"{context}.step") or ""
             definition = notification_overrides.get_type(mail_type, variant)
             key = notification_overrides.mail_key(mail_type, variant)
+            if step_key:
+                key = f"{key}@{step_key}"
             if definition is None:
                 self.warn(
                     f"The wording of mail '{key}' is not a mail of a call; left out."
                 )
                 continue
+            step = None
+            if step_key:
+                if not notification_overrides.steps_may_word(definition):
+                    self.warn(
+                        f"The wording of mail '{key}' names a step, but only "
+                        "the step mail is worded per step; left out."
+                    )
+                    continue
+                step = steps.get(step_key)
+                if step is None:
+                    self.warn(
+                        f"The wording of mail '{key}' is for a step the call "
+                        "does not have; left out."
+                    )
+                    continue
             if key in seen:
                 self.warn(
                     f"The wording of mail '{key}' is given twice; the first is kept."
@@ -848,7 +910,7 @@ class _Importer:
                 continue
             try:
                 notification_overrides.validate(
-                    definition, subject, body_text, body_html
+                    definition, subject, body_text, body_html, check_names=False
                 )
             except notification_overrides.OverrideError as error:
                 self.warn(
@@ -861,6 +923,7 @@ class _Importer:
                 call=call,
                 mail_type=mail_type,
                 variant=variant,
+                workflow_step=step,
                 subject=subject,
                 body_text=body_text,
                 body_html=body_html,
@@ -1306,7 +1369,11 @@ class _Importer:
             question_context = f"{context}.questions[{index}]"
             questions.append(
                 self._create_question(
-                    checklist, index, question_values, question_context
+                    checklist,
+                    index,
+                    question_values,
+                    question_context,
+                    [q for q, _, _ in questions],
                 )
             )
         # A dependency names an earlier or later question by its position.
@@ -1337,13 +1404,31 @@ class _Importer:
                 {context: f"The question has no option {e.args[0]!r}."}
             )
 
-    def _create_question(self, checklist, index, values, context):
+    def _create_question(self, checklist, index, values, context, earlier=()):
+        """A question of the form; ``earlier`` are the form's questions
+        created before it, among which a question of a repeating group finds
+        its group by position."""
         self._mapping(values, context)
         question = self._assign(
             checklist_models.Question(checklist=checklist), values, context
         )
         if "order" not in values:
             question.order = index
+        parent = values.get("parent")
+        if parent is not None:
+            if (
+                not isinstance(parent, int)
+                or isinstance(parent, bool)
+                or not 0 <= parent < len(earlier)
+            ):
+                raise serializers.ValidationError(
+                    {
+                        f"{context}.parent": (
+                            "Expected the position of an earlier question of this form."
+                        )
+                    }
+                )
+            question.parent = earlier[parent]
         self._validate(question, context)
         question.save()
 
@@ -1384,6 +1469,8 @@ class _Importer:
             if getattr(question, f.attname) != f.get_default()
         }
         attrs["question_type"] = question.question_type
+        attrs["checklist"] = checklist
+        attrs["parent"] = question.parent
         if not question.review_answer_value:
             # A review operator with no value to compare against triggers
             # nothing; forms made outside the admin API carry such leftovers.
@@ -1413,13 +1500,18 @@ class _Importer:
         operator = self._text(values.get("operator"), f"{context}.operator") or (
             "equals"
         )
-        required_answer_value = self._option_uuids(
-            depends_on,
-            values.get("required_answer_value"),
-            f"{context}.required_answer_value",
+        # not_empty ignores its value, so a stale option name must not fail it.
+        required_answer_value = (
+            []
+            if operator == "not_empty"
+            else self._option_uuids(
+                depends_on,
+                values.get("required_answer_value"),
+                f"{context}.required_answer_value",
+            )
         )
         try:
-            checklist_serializers.QuestionDependencySerializer().validate(
+            attrs = checklist_serializers.QuestionDependencySerializer().validate(
                 {
                     "question": question,
                     "depends_on_question": depends_on,
@@ -1432,7 +1524,7 @@ class _Importer:
         dependency = checklist_models.QuestionDependency(
             question=question,
             depends_on_question=depends_on,
-            required_answer_value=required_answer_value,
+            required_answer_value=attrs["required_answer_value"],
             operator=operator,
         )
         self._validate(dependency, context)
@@ -1627,6 +1719,8 @@ class _Importer:
             values = self.data.get(related_name)
             if values is None:
                 continue
+            if model is models.CallProposalFieldConfig:
+                values = self._current_field_names(values, related_name)
             # Some of these are seeded when the call is created.
             instance = model.objects.filter(call=call).first() or model(call=call)
             self._assign(instance, values, related_name)
@@ -1634,6 +1728,18 @@ class _Importer:
             instance.save()
             count += 1
         self.mark_imported(section, count)
+
+    def _current_field_names(self, values, context):
+        """A document exported before a configurable field was renamed names
+        its column by the former name: read it as the current one."""
+        values = dict(self._mapping(values, context))
+        prefix = models.CallProposalFieldConfig.FIELD_PREFIX
+        for old, new in PROPOSAL_FIELD_LEGACY_NAMES.items():
+            old_column, new_column = f"{prefix}{old}", f"{prefix}{new}"
+            if old_column in values:
+                value = values.pop(old_column)
+                values.setdefault(new_column, value)
+        return values
 
     def _import_role_mappings(self, call):
         # The document's mappings replace the defaults the call was seeded with.
@@ -1694,21 +1800,28 @@ _NESTED_KEYS = frozenset(
         "questions",
         "options",
         "dependencies",
+        "parent",
         _CALL_REFERENCE_CODE,
     }
 )
 
 
 @transaction.atomic
-def import_call(data, manager, user, sections=None, name=None):
+def import_call(data, manager, user, sections=None, name=None, check_portal=True):
     """Create a draft call under ``manager`` from an exported document.
 
     Returns ``(call, imported_sections, warnings)``. Any validation error rolls
     back everything created so far. That includes document files: the media
     storage keeps them as database rows, inside the same transaction.
+
+    ``check_portal`` adds the warnings about this portal rather than the
+    document, such as a required field no applicant can fill in yet; a check
+    of the document alone leaves them out.
     """
     if not isinstance(data, dict):
         raise serializers.ValidationError({"call_data": "Expected a mapping."})
-    importer = _Importer(data, manager, user, sections, name=name)
+    importer = _Importer(
+        data, manager, user, sections, name=name, check_portal=check_portal
+    )
     call = importer.run()
     return call, importer.imported, importer.warnings

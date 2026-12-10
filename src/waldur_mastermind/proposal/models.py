@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import os
 import secrets
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -21,7 +22,7 @@ from django.utils.translation import ngettext
 from model_utils import FieldTracker
 from model_utils.models import TimeStampedModel
 from model_utils.tracker import FieldInstanceTracker
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import ErrorDetail, ValidationError
 
 import waldur_core.media.mixins
 from waldur_core.checklist import enums as checklist_enums
@@ -32,6 +33,7 @@ from waldur_core.core import models as core_models
 from waldur_core.core.enums import ReviewStates
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.logging.mixins import LoggableMixin
+from waldur_core.media import validators as media_validators
 from waldur_core.permissions.enums import (
     SYSTEM_ROLE_SCOPES,
     TYPE_MAP,
@@ -151,11 +153,23 @@ MISSING_PROPOSAL_MANAGER_MESSAGE = _(
 )
 
 
+# The code a refusal for unanswered compliance questions carries, for a
+# client to tell it from the others and show the questions themselves.
+UNANSWERED_COMPLIANCE_CODE = "unanswered_compliance_questions"
+
+
 def unanswered_compliance_message(count):
-    return _(
-        "Answer the required questions of the compliance checklist: "
-        "%(count)s unanswered."
-    ) % {"count": count}
+    """Why the compliance checklist holds the submission back. It counts the
+    questions; which ones they are is given apart, as structured data, for a
+    client to show each at its place on the form."""
+    return ErrorDetail(
+        _(
+            "Answer the required questions of the compliance checklist: "
+            "%(count)s unanswered."
+        )
+        % {"count": count},
+        code=UNANSWERED_COMPLIANCE_CODE,
+    )
 
 
 def supporting_documents_shortfall_message(required, attached):
@@ -166,6 +180,31 @@ def supporting_documents_shortfall_message(required, attached):
         "%(attached)d attached.",
         required,
     ) % {"required": required, "attached": attached}
+
+
+def disallowed_supporting_documents_message(names, formats):
+    return _(
+        "This call accepts supporting documents only as %(formats)s; remove %(files)s."
+    ) % {
+        "formats": media_validators.document_format_labels(formats),
+        "files": ", ".join(names),
+    }
+
+
+def supporting_document_format_message(formats):
+    """Why an upload in a format the call does not accept is refused."""
+    return _("This call accepts supporting documents only as %(formats)s.") % {
+        "formats": media_validators.document_format_labels(formats)
+    }
+
+
+def disguised_supporting_document_message(file_format):
+    """Why a file named as an accepted format but holding another is refused.
+    The upload it answers names the file already."""
+    return _(
+        "This file is not a valid %(format)s file: its content doesn't match "
+        "its extension."
+    ) % {"format": media_validators.document_format_labels([file_format])}
 
 
 ROUND_STEPS_NEED_CUTOFF_MESSAGE = (
@@ -996,7 +1035,7 @@ class CallProposalFieldConfig(TimeStampedModel, core_models.UuidMixin):
         choices=ProposalFieldStates.CHOICES,
         default=ProposalFieldStates.OPTIONAL,
     )
-    field_science_sub_domain = models.CharField(
+    field_science_fields = models.CharField(
         max_length=10,
         choices=ProposalFieldStates.CHOICES,
         default=ProposalFieldStates.OPTIONAL,
@@ -1015,9 +1054,33 @@ class CallProposalFieldConfig(TimeStampedModel, core_models.UuidMixin):
             "when it is optional or hidden."
         ),
     )
+    supporting_documentation_types = models.JSONField(
+        default=list,
+        blank=True,
+        validators=[media_validators.validate_document_formats],
+        help_text=(
+            "The document formats a supporting document may have: pdf, png, "
+            "jpeg, doc, docx, odt. Empty accepts all of them."
+        ),
+    )
 
     def __str__(self):
         return f"Proposal field config for {self.call}"
+
+    def clean_fields(self, exclude=None):
+        # A blank JSON value skips the field's validators, and None is blank;
+        # the column is not null, so it is refused here rather than on save.
+        if (
+            not exclude or "supporting_documentation_types" not in exclude
+        ) and self.supporting_documentation_types is None:
+            raise DjangoValidationError(
+                {
+                    "supporting_documentation_types": _(
+                        "A list of document formats is expected."
+                    )
+                }
+            )
+        super().clean_fields(exclude=exclude)
 
     @classmethod
     def field_names(cls) -> list[str]:
@@ -1035,8 +1098,14 @@ class CallProposalFieldConfig(TimeStampedModel, core_models.UuidMixin):
         applied only when a call is created. Anything neither required nor
         hidden is optional.
         """
-        required = set(constance_config.DEFAULT_PROPOSAL_REQUIRED_FIELDS or [])
-        hidden = set(constance_config.DEFAULT_PROPOSAL_HIDDEN_FIELDS or [])
+        required = {
+            enums.canonical_proposal_field(name)
+            for name in constance_config.DEFAULT_PROPOSAL_REQUIRED_FIELDS or []
+        }
+        hidden = {
+            enums.canonical_proposal_field(name)
+            for name in constance_config.DEFAULT_PROPOSAL_HIDDEN_FIELDS or []
+        }
         states = {}
         for field_name in cls.field_names():
             if field_name in hidden:
@@ -1079,6 +1148,15 @@ class CallProposalFieldConfig(TimeStampedModel, core_models.UuidMixin):
         if config is not None:
             return config.minimum_supporting_documents
         return cls._meta.get_field("minimum_supporting_documents").default
+
+    @classmethod
+    def supporting_documentation_types_for_call(cls, call) -> list[str]:
+        """The document formats the call restricts supporting documents to;
+        empty when it accepts every format."""
+        config = getattr(call, "proposal_field_config", None)
+        if config is not None:
+            return list(config.supporting_documentation_types or [])
+        return []
 
     @classmethod
     def minimum_supporting_documents_for_call(cls, call) -> int:
@@ -1230,6 +1308,10 @@ class CallNotificationOverride(TimeStampedModel, core_models.UuidMixin):
     for where one notification reaches several (the applicant, the call
     team); see ``notification_overrides.MAIL_TYPES``. The bodies are
     rendered in a sandbox with the same context the recipient's mail has.
+
+    ``workflow_step`` words a step mail for that step only: the step's
+    wording is sent in place of the call's, which still words the mail of
+    every other step.
     """
 
     class Permissions:
@@ -1242,6 +1324,14 @@ class CallNotificationOverride(TimeStampedModel, core_models.UuidMixin):
     )
     mail_type = models.CharField(max_length=64)
     variant = models.CharField(max_length=32, blank=True, default="")
+    workflow_step = models.ForeignKey(
+        "CallWorkflowStep",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="notification_overrides",
+        help_text="The step whose mail this words; empty for every step of the call.",
+    )
     subject = models.TextField()
     body_text = models.TextField()
     body_html = models.TextField(blank=True, default="")
@@ -1259,12 +1349,19 @@ class CallNotificationOverride(TimeStampedModel, core_models.UuidMixin):
         constraints = [
             models.UniqueConstraint(
                 fields=["call", "mail_type", "variant"],
+                condition=models.Q(workflow_step__isnull=True),
                 name="proposal_unique_call_notification_override",
+            ),
+            models.UniqueConstraint(
+                fields=["call", "mail_type", "variant", "workflow_step"],
+                condition=models.Q(workflow_step__isnull=False),
+                name="proposal_unique_step_notification_override",
             ),
         ]
 
     def __str__(self):
-        return f"{self.call.name} — {self.mail_type}:{self.variant}"
+        step = f" @{self.workflow_step.key}" if self.workflow_step_id else ""
+        return f"{self.call.name} — {self.mail_type}:{self.variant}{step}"
 
 
 class CallPanel(
@@ -1273,8 +1370,8 @@ class CallPanel(
 ):
     """A panel of a call, such as a Domain Panel covering some research domains.
 
-    Proposals are routed to a panel by their science sub-domain when their
-    evaluation starts (``panels.route``); evaluator roles eligible from
+    Proposals are routed to a panel by the sub-domain of their primary science
+    field (``science_fields.primary``) when their evaluation starts (``panels.route``); evaluator roles eligible from
     ``panel:chair`` or ``panel:member`` are then held by the chair or the
     members of the proposal's panel. Membership grants nothing by itself:
     every member must hold the panel member role on the call, and one who
@@ -4052,6 +4149,13 @@ def can_submit_annotations():
         "_call_has_resource_templates": call_has_resource_templates_expression(),
         "_minimum_supporting_documents": minimum_supporting_documents_expression(),
         "_supporting_documents_count": supporting_documents_count_expression(),
+        # NULL for a call without a config row, which has the defaults.
+        "_science_fields_state": models.F(
+            "round__call__proposal_field_config__field_science_fields"
+        ),
+        "_supporting_documentation_types": models.F(
+            "round__call__proposal_field_config__supporting_documentation_types"
+        ),
     }
 
 
@@ -4336,14 +4440,6 @@ class Proposal(
 
     resources = models.ManyToManyField(RequestedOffering, through="RequestedResource")
     allocation_comment = models.CharField(blank=True, max_length=150, null=True)
-    science_sub_domain = models.ForeignKey(
-        "structure.ScienceSubDomain",
-        verbose_name=_("science sub-domain"),
-        blank=True,
-        null=True,
-        on_delete=models.SET_NULL,
-        related_name="proposals",
-    )
 
     panel = models.ForeignKey(
         CallPanel,
@@ -4352,8 +4448,8 @@ class Proposal(
         on_delete=models.PROTECT,
         related_name="proposals",
         help_text=(
-            "The call panel evaluating the proposal. Set from its science "
-            "sub-domain when evaluation starts; changed by those managing the "
+            "The call panel evaluating the proposal. Set from its primary "
+            "science field when evaluation starts; changed by those managing the "
             "call and the completer of its panel assignment step. Never shown "
             "to the applicant team."
         ),
@@ -4688,11 +4784,76 @@ class Proposal(
             return None
         return required, attached
 
+    def disallowed_supporting_documents(self) -> list[str]:
+        """Names of the attached supporting documents whose format the call
+        does not accept, after a call restricted the formats.
+
+        Reads the ``can_submit_annotations`` when the queryset carries them:
+        only a call that restricts formats costs a query for the documents.
+        """
+        if hasattr(self, "_supporting_documentation_types"):
+            formats = self._supporting_documentation_types or []
+        else:
+            formats = CallProposalFieldConfig.supporting_documentation_types_for_call(
+                self.round.call
+            )
+        if not formats:
+            return []
+        names = (
+            self.proposaldocumentation_set.exclude(file="")
+            .exclude(file__isnull=True)
+            .values_list("file", flat=True)
+        )
+        return sorted(
+            os.path.basename(name)
+            for name in names
+            if media_validators.document_format(name) not in formats
+        )
+
     def supporting_documents_error(self):
+        disallowed = self.disallowed_supporting_documents()
+        if disallowed:
+            return disallowed_supporting_documents_message(
+                disallowed,
+                CallProposalFieldConfig.supporting_documentation_types_for_call(
+                    self.round.call
+                ),
+            )
         shortfall = self.supporting_documents_shortfall()
         if shortfall is None:
             return None
         return supporting_documents_shortfall_message(*shortfall)
+
+    def science_fields_error(self, state=None):
+        """Why the science fields cannot be submitted, or None.
+
+        Fields the applicant was asked for must total 100% once any is given,
+        whether they are required or not: a draft may be saved half filled
+        in, a submission may not. ``state`` is the field's state in the call;
+        without it, the ``can_submit_annotations`` value or the call's config
+        is read. The rows are read through ``science_fields.prefetch()`` when
+        the queryset carries it.
+        """
+        if state is None:
+            state = getattr(self, "_science_fields_state", None)
+        if state is None:
+            state = CallProposalFieldConfig.get_states_for_call(self.round.call)[
+                "science_fields"
+            ]
+        if state == ProposalFieldStates.HIDDEN:
+            return None
+        shares = [row.share for row in self.science_fields.all()]
+        if not shares:
+            if state == ProposalFieldStates.REQUIRED:
+                return _("Science fields are required.")
+            return None
+        total = sum(shares)
+        if total != enums.SCIENCE_FIELDS_FULL_SHARE:
+            return _(
+                "The shares of the science fields total %(total)s%%; "
+                "they must total 100%%."
+            ) % {"total": total}
+        return None
 
     def has_proposal_manager(self) -> bool:
         annotated = getattr(self, "_has_proposal_manager", None)
@@ -4711,6 +4872,9 @@ class Proposal(
         compliance checklist. ``run_registered_checks=False`` leaves out the
         checks other apps registered (``submission_checks``), which changes to
         a post-award run do not consult.
+
+        A refusal for unanswered compliance questions is an ``ErrorDetail``
+        whose code is ``UNANSWERED_COMPLIANCE_CODE``.
         """
         if self.round.call.state != CallStates.ACTIVE:
             return False, CALL_NOT_ACTIVE_MESSAGE
@@ -4718,6 +4882,10 @@ class Proposal(
         documents_error = self.supporting_documents_error()
         if documents_error:
             return False, documents_error
+
+        science_error = self.science_fields_error()
+        if science_error:
+            return False, science_error
 
         # Before amounts: fixing amounts or a purchase order on a request the
         # template rules refuse anyway would be wasted work.
@@ -4803,6 +4971,11 @@ class Proposal(
                     "%(offerings)s."
                 ) % {"offerings": ", ".join(missing_orders)}
 
+        if ChangeRequestParts.field("science_fields") in parts:
+            science_error = self.science_fields_error()
+            if science_error:
+                return False, science_error
+
         if ChangeRequestParts.TEAM in parts and not self.has_proposal_manager():
             return False, MISSING_PROPOSAL_MANAGER_MESSAGE
 
@@ -4838,15 +5011,31 @@ class Proposal(
             return duration_options_message(allowed)
         return None
 
+    def _unanswered_compliance_question_ids(self) -> set[int]:
+        checklist = self.round.call.compliance_checklist
+        if not checklist:
+            return set()
+        completion = self.get_checklist_completion_for(checklist)
+        answers = completion.get_latest_answers() if completion else {}
+        return checklist.get_progress(answers).unanswered_required_question_ids
+
     def unanswered_compliance_questions(self) -> int:
         """How many required questions of the call's compliance checklist the
         proposal has left unanswered, counting only those shown for its answers."""
-        checklist = self.round.call.compliance_checklist
-        if not checklist:
-            return 0
-        completion = self.get_checklist_completion_for(checklist)
-        answers = completion.get_latest_answers() if completion else {}
-        return len(checklist.get_progress(answers).unanswered_required_question_ids)
+        return len(self._unanswered_compliance_question_ids())
+
+    def unanswered_compliance_question_list(self) -> list:
+        """The required questions of the call's compliance checklist the
+        proposal has left unanswered, in the form's order. A question its
+        dependencies hide for the proposal's answers is never among them."""
+        ids = self._unanswered_compliance_question_ids()
+        if not ids:
+            return []
+        return list(
+            self.round.call.compliance_checklist.questions.filter(id__in=ids).order_by(
+                "order", "id"
+            )
+        )
 
     def save(self, *args, **kwargs):
         if not self.slug:
@@ -4915,6 +5104,51 @@ class Proposal(
             .count()
         )
         return existing_count + 1
+
+
+class ProposalScienceField(TimeStampedModel):
+    """One research field of a proposal: a science sub-domain and its share.
+
+    A proposal names up to ``science_fields.MAX_FIELDS`` of them, in the
+    applicant's order. Their shares are whole percentages that total 100 once
+    the proposal is submitted; the largest one -- the first listed on a tie --
+    is the primary field, whose sub-domain routes the proposal to a panel
+    (``science_fields.primary``).
+    """
+
+    proposal = models.ForeignKey(
+        Proposal, on_delete=models.CASCADE, related_name="science_fields"
+    )
+    # Deleting a sub-domain from the taxonomy drops the field, as clearing the
+    # proposal's single sub-domain used to.
+    sub_domain = models.ForeignKey(
+        "structure.ScienceSubDomain",
+        on_delete=models.CASCADE,
+        related_name="+",
+    )
+    share = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(100)],
+        help_text="Share of the proposal in this field, in whole percent.",
+    )
+    order = models.PositiveSmallIntegerField(
+        default=0, help_text="Position of the field in the proposal's list."
+    )
+
+    class Meta:
+        ordering = ["order", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["proposal", "sub_domain"],
+                name="proposal_science_field_unique_sub_domain",
+            ),
+            models.CheckConstraint(
+                condition=Q(share__gte=1) & Q(share__lte=100),
+                name="proposal_science_field_share_range",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.sub_domain} {self.share}%"
 
 
 class RequestedResource(

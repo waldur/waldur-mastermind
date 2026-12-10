@@ -123,21 +123,79 @@ CertificateValidator = FileTypeValidator(
 )
 
 
-# Document uploads, matching the file types homeport's upload dialogs offer.
-# Deliberately excludes SVG, an image format that can carry script.
-DocumentValidator = FileTypeValidator(
-    allowed_types=[
-        "application/pdf",
-        "image/jpeg",
-        "image/png",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "application/msword",
+# Document uploads, matching the file types homeport's upload dialogs offer:
+# format -> (media types, extensions). Deliberately excludes SVG, an image
+# format that can carry script.
+DOCUMENT_FORMATS = {
+    "pdf": (("application/pdf",), (".pdf",)),
+    "png": (("image/png",), (".png",)),
+    "jpeg": (("image/jpeg",), (".jpg", ".jpeg")),
+    "doc": (
         # libmagic reports some .doc files by their OLE container type.
-        "application/x-ole-storage",
-        "application/vnd.oasis.opendocument.text",
-    ],
-    allowed_extensions=[".pdf", ".jpg", ".jpeg", ".png", ".docx", ".doc", ".odt"],
+        ("application/msword", "application/x-ole-storage"),
+        (".doc",),
+    ),
+    "docx": (
+        ("application/vnd.openxmlformats-officedocument.wordprocessingml.document",),
+        (".docx",),
+    ),
+    "odt": (("application/vnd.oasis.opendocument.text",), (".odt",)),
+}
+
+DOCUMENT_FORMAT_CHOICES = (
+    ("pdf", "PDF"),
+    ("png", "PNG"),
+    ("jpeg", "JPG/JPEG"),
+    ("doc", "DOC"),
+    ("docx", "DOCX"),
+    ("odt", "ODT"),
 )
+
+
+def document_validator(formats=None) -> FileTypeValidator:
+    """A validator accepting documents of ``formats``, or of every format in
+    ``DOCUMENT_FORMATS`` when none are given."""
+    formats = formats or list(DOCUMENT_FORMATS)
+    types, extensions = [], []
+    for name in formats:
+        format_types, format_extensions = DOCUMENT_FORMATS[name]
+        types.extend(format_types)
+        extensions.extend(format_extensions)
+    return FileTypeValidator(allowed_types=types, allowed_extensions=extensions)
+
+
+def document_format(file_name) -> str | None:
+    """The ``DOCUMENT_FORMATS`` key a file name's extension belongs to."""
+    extension = os.path.splitext(str(file_name or "").lower())[1]
+    for name, (_types, extensions) in DOCUMENT_FORMATS.items():
+        if extension in extensions:
+            return name
+    return None
+
+
+def document_format_labels(formats) -> str:
+    """``formats`` as their ``DOCUMENT_FORMAT_CHOICES`` labels, for people."""
+    labels = dict(DOCUMENT_FORMAT_CHOICES)
+    return ", ".join(labels[name] for name in formats if name in labels)
+
+
+def validate_document_formats(value):
+    """A list of distinct ``DOCUMENT_FORMATS`` keys."""
+    if not isinstance(value, (list, tuple)):
+        raise ValidationError(_("A list of document formats is expected."))
+    if not all(isinstance(name, str) for name in value):
+        raise ValidationError(_("Each document format must be a string."))
+    unknown = [name for name in value if name not in DOCUMENT_FORMATS]
+    if unknown:
+        raise ValidationError(
+            _("Unknown document formats: %(formats)s.")
+            % {"formats": ", ".join(str(name) for name in unknown)}
+        )
+    if len(set(value)) != len(value):
+        raise ValidationError(_("Each document format may be listed once."))
+
+
+DocumentValidator = document_validator()
 
 
 def parse_email_list(value) -> list[str]:

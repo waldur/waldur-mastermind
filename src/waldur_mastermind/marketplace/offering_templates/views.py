@@ -1,7 +1,4 @@
-import contextlib
-
 from django.apps import apps
-from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema
@@ -11,15 +8,15 @@ from rest_framework.decorators import action
 
 from waldur_core.core import access
 from waldur_core.core import views as core_views
-from waldur_core.core.middleware import skip_side_effects
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission, permission_factory
 from waldur_core.structure import permissions as structure_permissions
 from waldur_mastermind.marketplace import offering_templates
+from waldur_mastermind.marketplace.catalog import exporting as catalog_exporting
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
-from waldur_mastermind.marketplace.catalog import views as catalog_views
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     normalize_offering_type,
@@ -29,11 +26,7 @@ from waldur_mastermind.marketplace.site_agent.serializers import (
     OfferingConfigurationFindingSerializer,
 )
 
-from . import filters, models, serializers
-
-
-class _DryRunRollback(Exception):
-    pass
+from . import filters, models, serializers, services
 
 
 class OfferingTemplateViewSet(core_views.ActionsViewSet):
@@ -146,14 +139,6 @@ class OfferingTemplateViewSet(core_views.ActionsViewSet):
 
     versions_permissions = [structure_permissions.is_staff]
 
-    def _importer(self):
-        """The view import_offering runs in: an offering created from a
-        template is imported, from the template's filled-in document, as any
-        other. Its import methods read nothing of the view but the request."""
-        return catalog_views.BaseProviderOfferingViewSet(
-            request=self.request, kwargs={}, format_kwarg=None, action="import_offering"
-        )
-
     @extend_schema(
         summary="Create an offering from the template",
         description=(
@@ -248,34 +233,19 @@ class OfferingTemplateViewSet(core_views.ActionsViewSet):
                     ).data
                 }
             )
-        offering_uuid = None
-        # A dry run's rows are rolled back, but not what is sent on as they
-        # are written, such as event log records: it sends nothing.
-        side_effects = skip_side_effects() if dry_run else contextlib.nullcontext()
-        try:
-            with side_effects, transaction.atomic():
-                offering, _created, _sections, warnings = (
-                    self._importer()._import_document(
-                        filled,
-                        {"customer": customer, "category": data["category"]},
-                        request.user,
-                    )
-                )
-                offering.template = template
-                offering.template_version = template.version
-                offering.template_parameters = values
-                offering.save(
-                    update_fields=[
-                        "template",
-                        "template_version",
-                        "template_parameters",
-                    ]
-                )
-                offering_uuid = offering.uuid
-                if dry_run:
-                    raise _DryRunRollback
-        except _DryRunRollback:
-            offering_uuid = None
+        # A dry run's rows are rolled back, and nothing is sent on as they are
+        # written, such as event log records.
+        created = services.create_offering_from_template(
+            template=template,
+            document=filled,
+            parameters=values,
+            customer=customer,
+            category=data["category"],
+            actor=catalog_services.OfferingActor.from_request(request),
+            dry_run=dry_run,
+        )
+        offering_uuid = created.offering_uuid
+        warnings = created.warnings
 
         # The agent configuration is shown as an export shows it: to who may
         # see the organization's integration settings.
@@ -378,7 +348,7 @@ class ProviderOfferingTemplatesMixin:
                 _("Offering templates support these offering types: %s.")
                 % ", ".join(offering_templates.OFFERING_TYPES)
             )
-        export_data = self._build_offering_export_data(
+        export_data = catalog_exporting.export_offering_document(
             offering,
             {
                 "include_secret_options": False,
@@ -386,6 +356,7 @@ class ProviderOfferingTemplatesMixin:
                 "include_files": False,
                 "include_organization_groups": False,
             },
+            request=request,
         )
         template = serializers.OfferingTemplateSerializer(
             data={
@@ -439,7 +410,9 @@ class ProviderOfferingTemplatesMixin:
                     "its template was deleted."
                 )
             )
-        actual = self._build_offering_export_data(offering, TEMPLATE_DIFF_EXPORT)
+        actual = catalog_exporting.export_offering_document(
+            offering, TEMPLATE_DIFF_EXPORT, request=request
+        )
         values = offering.template_parameters or {}
         # Who may not see the template now sees no comparison with it.
         latest_visible = template.is_published or has_staff_access(request)

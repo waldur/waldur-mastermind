@@ -905,12 +905,10 @@ def bulk_fetch_customer_credits(visibility_map, customer_ids):
     }
 
 
-def bill_resource_lifecycle_event(
-    sender, event: resource_events.ResourceLifecycleEvent, **kwargs
-):
+def bill_resource_lifecycle_event(event: resource_events.ResourceLifecycleEvent):
     """Bill what happened to a resource, as ``resources.lifecycle`` decided it.
 
-    Runs inside the transaction of the resource's save: if billing fails, so
+    Subscribed in the transaction of the resource's save: if billing fails, so
     does the change it bills. A resource still being created is not billed for
     a plan or limit change: it is billed from its activation, at what it has
     then. A plan or limit change on a terminated resource is not billed either,

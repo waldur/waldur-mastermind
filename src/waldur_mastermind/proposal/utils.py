@@ -29,15 +29,16 @@ from waldur_mastermind.common.serializers import (
 )
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.catalog.options import k8s_sites, network_options
 from waldur_mastermind.marketplace.enums import OrderStates
-from waldur_mastermind.marketplace.orderability import error_text as _error_text
-from waldur_mastermind.marketplace.orderability import (
+from waldur_mastermind.marketplace.orders import services as orders_services
+from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.orders.queries import error_text as _error_text
+from waldur_mastermind.marketplace.orders.queries import (
     order_problem,
     validate_orderable_limits,
 )
-from waldur_mastermind.marketplace.orders import services as orders_services
-from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import option_references
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.matrix_chat import matrix_client
@@ -423,7 +424,7 @@ def resolve_order_author(proposal: proposal_models.Proposal, project):
     Waldur addresses its order mail to -- neither of which a robot can be.
 
     It grants nothing: the orders are still carried out with system authority
-    (``orders_utils.get_order_processing_user``), and reading the ticket
+    (``marketplace_utils.get_order_processing_user``), and reading the ticket
     in Waldur still needs a role on the project.
 
     A configured choice has to land on somebody who can actually be reached,
@@ -598,7 +599,7 @@ def provision_problem(awarded: proposal_models.AwardedResource) -> str:
 
     Allocation creates its resources and orders directly rather than through
     the order endpoint, so it holds the item to the rules for a new resource
-    in ``marketplace.orderability.order_problem``: the offering still takes
+    in ``marketplace.orders.queries.order_problem``: the offering still takes
     orders, its provider is neither blocked nor archived, the plan is not
     archived and the limits fit the offering's components. The provider may
     have changed any of these since the call took the offering in.
@@ -805,7 +806,7 @@ def decided_on_entry(proposal) -> bool:
 def offerings_fulfilled_unattended(call) -> list[catalog_models.Offering]:
     """The call's accepted offerings on which an order placed by an
     allocation would be fulfilled with no person at the provider acting on
-    it (``orders_utils.offering_orders_need_provider_action``).
+    it (``marketplace_utils.offering_orders_need_provider_action``).
 
     An automatic decision's allocation approves its orders on the consumer
     side as the system robot (``allocate_proposal``), so the orders are
@@ -1599,12 +1600,15 @@ def duplicate_call(
             source
         )
         config_model = proposal_models.CallProposalFieldConfig
-        defaults: dict[str, str | int] = {
+        defaults: dict[str, str | int | list[str]] = {
             config_model.column_for(field_name): state
             for field_name, state in source_states.items()
         }
         defaults["minimum_supporting_documents"] = (
             config_model.configured_minimum_supporting_documents(source)
+        )
+        defaults["supporting_documentation_types"] = (
+            config_model.supporting_documentation_types_for_call(source)
         )
         config_model.objects.update_or_create(call=new_call, defaults=defaults)
 
@@ -1625,7 +1629,39 @@ def duplicate_call(
         src_config.call = new_call
         src_config.save()
 
+    _copy_notification_overrides(
+        source, new_call, created_by, with_steps=opts["copy_workflow_steps"]
+    )
+
     return new_call
+
+
+def _copy_notification_overrides(source, new_call, created_by, with_steps) -> None:
+    """The source call's own wording of its mail, as export and import carry
+    it: the call's always, a step's only with the steps -- a copy without
+    them has the default steps, which the wording was not written for."""
+    steps = (
+        {step.key: step for step in new_call.workflow_steps.all()}  # type: ignore
+        if with_steps
+        else {}
+    )
+    for src in source.notification_overrides.select_related("workflow_step"):  # type: ignore
+        step = None
+        if src.workflow_step_id:
+            step = steps.get(src.workflow_step.key)
+            if step is None:
+                continue
+        proposal_models.CallNotificationOverride.objects.create(
+            call=new_call,
+            mail_type=src.mail_type,
+            variant=src.variant,
+            workflow_step=step,
+            subject=src.subject,
+            body_text=src.body_text,
+            body_html=src.body_html,
+            enabled=src.enabled,
+            updated_by=created_by,
+        )
 
 
 def _bulk_round_interval_months(validated_data: dict) -> int:
@@ -1833,6 +1869,8 @@ def normalize_option_values(attributes, offering):
         values = validate_options(options, attributes, optional=True)
     except serializers.ValidationError as e:
         raise serializers.ValidationError({"attributes": e.detail})
+    # Nothing to pick from: the order placed on award would refuse it.
+    values = catalog_services.without_unpublished_release(offering, values)
     # Such a cluster is checked against the project ordering it, which a
     # request does not have yet: its VPCs, or the sites its organization can
     # order.

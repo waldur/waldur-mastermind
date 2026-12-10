@@ -12,7 +12,7 @@
     <p>The step "{{ step_name }}" of the round "{{ round_name }}" of the call "{{ call_name }}" has been opened for the round. You are asked for one round report covering the {{ proposals_count }} proposal{{ proposals_count|pluralize }} you hold this step for.</p>
     {% endif %}
 
-    {% if due_at %}<p>The report is due on {{ due_at }}.</p>{% endif %}
+    {% if due_at %}<p>The report is due on {{ due_at|datetime_tz }}.</p>{% endif %}
 
     <p>You can write and submit the report here: <a href="{{ report_url }}">{{ report_url }}</a></p>
 

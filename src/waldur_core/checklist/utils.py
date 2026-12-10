@@ -1,6 +1,10 @@
 import datetime
+import re
+import uuid
 from collections.abc import Callable
 from typing import TYPE_CHECKING
+
+from django.utils.translation import gettext_lazy as _
 
 from waldur_core.core import utils as core_utils
 from waldur_mastermind.common.utils import parse_date
@@ -23,6 +27,38 @@ SELECT_QUESTION_TYPES = frozenset(
 # ValidationError when its questions must not change; the checklist app cannot
 # know those rules without importing the apps that use it.
 CHECKLIST_EDIT_GUARDS: list[Callable[["Checklist"], None]] = []
+
+
+# E.164: a plus sign, then a country code that does not start with zero and
+# the rest of the number, 8 to 15 digits in all.
+E164_PHONE_NUMBER = re.compile(r"\+[1-9][0-9]{7,14}")
+PHONE_NUMBER_SEPARATORS = re.compile(r"[\s\-./()]")
+PHONE_NUMBER_FORMAT_HINT = _(
+    "Enter the phone number in international format: a plus sign, the country "
+    "code and the number, for example +3725551234."
+)
+
+
+def normalize_phone_number(value: str) -> str:
+    """``value`` without spaces, dashes, dots, slashes and brackets, with a
+    leading international ``00`` written as ``+``."""
+    compact = PHONE_NUMBER_SEPARATORS.sub("", value.strip())
+    if compact.startswith("00"):
+        compact = "+" + compact[2:]
+    return compact
+
+
+def is_valid_phone_number(value) -> bool:
+    """Whether ``value`` is a phone number in E.164 form."""
+    return isinstance(value, str) and bool(E164_PHONE_NUMBER.fullmatch(value))
+
+
+def uuid_hex_or_none(value) -> str | None:
+    """``value`` as a UUID in hex, or None when it is not one."""
+    try:
+        return uuid.UUID(str(value)).hex
+    except (TypeError, ValueError, AttributeError):
+        return None
 
 
 def validate_checklist_editable(checklist: "Checklist") -> None:
@@ -94,8 +130,9 @@ def is_valid_operator_for_question_type(question_type, operator):
             enums.QuestionTypes.MULTIPLE_FILES,
             enums.QuestionTypes.COUNTRY,
         ],
+        "not_empty": [choice[0] for choice in enums.QuestionTypes.CHOICES],
     }
-    if question_type in valid_operators[operator]:
+    if question_type in valid_operators.get(operator, ()):
         return True
 
     return False
@@ -288,6 +325,12 @@ def is_valid_answer(
     if question_type == enums.QuestionTypes.MULTIPLE_FILES:
         return isinstance(answer_data, list)
 
+    # Rows of cells; Question.group_answer_errors checks the cells.
+    if question_type == enums.QuestionTypes.REPEATING_GROUP:
+        return isinstance(answer_data, list) and all(
+            isinstance(row, dict) for row in answer_data
+        )
+
     return _is_valid_trigger_value(answer_data, question_type)
 
 
@@ -308,10 +351,22 @@ def _answer_items(user_answer):
     return user_answer if isinstance(user_answer, list) else [user_answer]
 
 
+def _is_empty_answer(user_answer) -> bool:
+    """A blank text, an empty selection or file list; ``False`` and ``0`` are answers."""
+    if isinstance(user_answer, str):
+        return not user_answer.strip()
+    if isinstance(user_answer, list | dict):
+        return not user_answer
+    return user_answer is None
+
+
 def apply_operator(user_answer: any, required_value: any, operator: str) -> bool:
     """Core comparison engine that applies operators between user answers and required values for dependency evaluation and review triggering."""
     if user_answer is None:
         return False
+
+    if operator == "not_empty":
+        return not _is_empty_answer(user_answer)
 
     # Handle date comparison - convert string dates to date objects for comparison
     if isinstance(required_value, str) and isinstance(user_answer, datetime.date):
