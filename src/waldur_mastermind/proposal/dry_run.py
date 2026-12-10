@@ -1391,6 +1391,9 @@ def example_answer(question):
         return f"example@{EXAMPLE_DOMAIN}"
     if kind == QuestionTypes.URL:
         return f"https://{EXAMPLE_DOMAIN}/"
+    if kind == QuestionTypes.PHONE_NUMBER:
+        # A number reserved for fiction, in the E.164 form answers are kept in.
+        return "+15555550100"
     return PLACEHOLDER_TEXT
 
 

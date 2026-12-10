@@ -392,27 +392,45 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
     def normalize_answer(self, answer_data):
         """The answer as it is stored.
 
+        A phone number that can be written in E.164 form is stored in it; one
+        that cannot is kept as it is sent, for validation to refuse unless it
+        is the answer already stored.
+
         A repeating group's rows are keyed by their questions' UUIDs in hex,
         cells left empty are dropped, and so are rows left empty; a group with
-        no rows left has no answer. Other answers are stored as they are sent.
+        no rows left has no answer. Its cells are normalized as answers to
+        their own questions. Other answers are stored as they are sent.
         """
+        if self.question_type == enums.QuestionTypes.PHONE_NUMBER:
+            if isinstance(answer_data, str):
+                normalized = utils.normalize_phone_number(answer_data)
+                if utils.is_valid_phone_number(normalized):
+                    return normalized
+            return answer_data
         if not self.is_repeating_group or not isinstance(answer_data, list):
             return answer_data
+        children = {child.uuid.hex: child for child in self.get_children()}
         rows = []
         for row in answer_data:
             if not isinstance(row, dict):
                 rows.append(row)  # refused by validation
                 continue
-            cells = {
-                utils.uuid_hex_or_none(key) or key: value
-                for key, value in row.items()
-                if value not in (None, "", [])
-            }
+            cells = {}
+            for key, value in row.items():
+                if value in (None, "", []):
+                    continue
+                key_hex = utils.uuid_hex_or_none(key)
+                child = children.get(key_hex)
+                cells[key_hex or key] = (
+                    child.normalize_answer(value) if child is not None else value
+                )
             if cells:
                 rows.append(cells)
         return rows or None
 
-    def group_answer_errors(self, answer_data) -> list[str]:
+    def group_answer_errors(
+        self, answer_data, stored=None, check_phone_format=True
+    ) -> list[str]:
         """What keeps a repeating group's rows from being saved, as messages.
 
         A row names only the group's questions, by UUID, and gives each a
@@ -421,6 +439,12 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         there may be fewer rows than ``min_items``: a draft holds rows still
         being filled in, and ``is_group_answer_complete`` tells when they are
         done.
+
+        ``stored`` is the group's answer already saved: a phone number cell
+        that keeps a value it holds for the same question is checked as an
+        unchanged answer (see ``is_valid_answer``). With
+        ``check_phone_format`` false, phone numbers are not held to E.164
+        form at all.
         """
         if not isinstance(answer_data, list):
             return [_("The answer must be a list of rows.")]
@@ -429,6 +453,21 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                 _("At most %(count)s rows are allowed.") % {"count": self.max_items}
             ]
         children = {child.uuid.hex: child for child in self.get_children()}
+        # Only phone numbers are let through unchanged, so only their stored
+        # values are looked up, in a set per question to keep this linear.
+        stored_phones: dict[str, set[str]] = {
+            key: set()
+            for key, child in children.items()
+            if child.question_type == enums.QuestionTypes.PHONE_NUMBER
+        }
+        if stored_phones and isinstance(stored, list):
+            for row in stored:
+                if not isinstance(row, dict):
+                    continue
+                for key, value in row.items():
+                    values = stored_phones.get(utils.uuid_hex_or_none(key))
+                    if values is not None and isinstance(value, str):
+                        values.add(value)
         errors = []
         for number, row in enumerate(answer_data, start=1):
             if not isinstance(row, dict):
@@ -443,20 +482,42 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                         _("Row %(row)s answers a question that is not in the group.")
                         % {"row": number}
                     )
-                elif value not in (None, "", []) and not child.is_valid_answer(value):
+                elif value in (None, "", []):
+                    continue
+                elif not child.is_valid_answer(
+                    value,
+                    previous=value
+                    if isinstance(value, str)
+                    and (
+                        not check_phone_format
+                        or value in stored_phones.get(child.uuid.hex, ())
+                    )
+                    else None,
+                ):
                     errors.append(
                         _(
                             "Row %(row)s: %(value)r is not a valid answer to “%(question)s”."
                         )
                         % {"row": number, "value": value, "question": child.description}
+                        + (
+                            " " + str(utils.PHONE_NUMBER_FORMAT_HINT)
+                            if child.question_type == enums.QuestionTypes.PHONE_NUMBER
+                            else ""
+                        )
                     )
         return errors
 
     def is_group_answer_complete(self, answer_data) -> bool:
         """Whether a repeating group is fully answered: its rows can be saved,
         there are at least ``min_items`` of them, and at least one, and every
-        row answers each required question of the group."""
-        if not answer_data or self.group_answer_errors(answer_data):
+        row answers each required question of the group.
+
+        Phone numbers are not held to E.164 form here: the rows are already
+        stored, and an answer saved before the format was checked is still an
+        answer."""
+        if not answer_data or self.group_answer_errors(
+            answer_data, check_phone_format=False
+        ):
             return False
         if self.min_items is not None and len(answer_data) < self.min_items:
             return False
@@ -500,17 +561,36 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         return "\n".join(lines)
 
     def is_valid_answer(
-        self, answer_data: list[str] | str | int | float | bool | datetime.date | None
+        self,
+        answer_data: list[str] | str | int | float | bool | datetime.date | None,
+        previous=None,
     ) -> bool:
+        """Whether ``answer_data`` may be saved as the answer to this question.
+
+        ``previous`` is the answer already stored. A phone number must be in
+        E.164 form unless it is that stored answer unchanged, so that answers
+        saved before phone numbers were checked can be sent again as they are.
+        A blank one is no number at all and is not checked, as before.
+        """
         if self.required and answer_data is None:
             return False
 
         if self.is_repeating_group:
-            return answer_data is None or not self.group_answer_errors(answer_data)
+            return answer_data is None or not self.group_answer_errors(
+                answer_data, previous
+            )
 
         # First check basic type validation
         if not utils.is_valid_answer(answer_data, self.question_type):
             return False
+
+        if (
+            self.question_type == enums.QuestionTypes.PHONE_NUMBER
+            and isinstance(answer_data, str)
+            and answer_data.strip()
+            and answer_data != previous
+        ):
+            return utils.is_valid_phone_number(answer_data)
 
         # Additional validation for NUMBER, YEAR, and RATING types with min/max constraints
         if (
