@@ -30,13 +30,21 @@ from waldur_core.structure.models import (
     UserAgreement,
 )
 from waldur_core.users.models import GroupInvitation, Invitation, PermissionRequest
+from waldur_mastermind.demo_presets import media
 from waldur_mastermind.demo_presets.management.commands.import_structure import (
     CALL_WORKFLOW_STEP_FIELDS,
+)
+from waldur_mastermind.feedback.models import (
+    FeedbackAudienceRule,
+    FeedbackCollector,
+    FeedbackReport,
 )
 from waldur_mastermind.invoices.models import (
     CustomerCredit,
     Invoice,
     InvoiceItem,
+    Payment,
+    PaymentProfile,
     ProjectCredit,
 )
 from waldur_mastermind.marketplace.accounts.models import (
@@ -52,8 +60,11 @@ from waldur_mastermind.marketplace.catalog.models import (
     CategoryGroup,
     Offering,
     OfferingComponent,
+    OfferingFile,
+    OfferingGroup,
     Plan,
     PlanComponent,
+    Screenshot,
     ServiceProvider,
 )
 from waldur_mastermind.marketplace.maintenance.models import (
@@ -91,6 +102,7 @@ from waldur_mastermind.proposal.models import (
     Call,
     CallAssignmentConfiguration,
     CallCOIConfiguration,
+    CallDocument,
     CallManagingOrganisation,
     CallOfferingComponent,
     CallPanel,
@@ -105,6 +117,7 @@ from waldur_mastermind.proposal.models import (
     MatchingConfiguration,
     Proposal,
     ProposalChangeRequest,
+    ProposalDocumentation,
     ProposalProjectRoleMapping,
     ProposalRoleAssignment,
     ProposalRun,
@@ -161,16 +174,26 @@ class Command(BaseCommand):
 
     This command exports a complete Waldur system structure including:
     - Users, Customers, Service Providers, Projects
-    - Marketplace: Categories, Offerings, Plans, Components, Resources, Orders
+    - Marketplace: Categories, Offering Groups, Offerings with their Screenshots
+      and Files, Plans, Components, Resources, Orders
     - Permissions: Roles, User Roles, Role Permissions
     - Accounts: Project/Customer Service Accounts, Course Accounts
-    - Billing: Invoices, Invoice Items, Component Usages, Resource Plan Periods
+    - Billing: Invoices, Invoice Items, Component Usages, Resource Plan Periods,
+      Payment Profiles, Payments
+    - Feedback: Collectors and their audience rules, Reports
     - Checklists: Categories, Checklists, Questions, Completions, Answers
     - System: Authentication Tokens, Offering Users
     - User Management: Invitations, Group Invitations, Permission Requests
 
     The exported JSON file can be used for backup, migration, analysis, or import
     using the import_structure command. All UUIDs and relationships are preserved.
+
+    Uploaded files and images the exported rows reference (file fields,
+    checklist file answers, /api/media/ links in text) are carried too: the JSON
+    lists them, and their content is written beside it, in a folder named after
+    the output with .media for its extension (structure.json -> structure.media),
+    one file per distinct content named by its SHA-256. Keep the folder with the
+    JSON. --no-media leaves the content out; rows still name their files.
 
     Usage:
         waldur export_structure -o structure.json
@@ -195,6 +218,20 @@ class Command(BaseCommand):
             "--verbose",
             action="store_true",
             help="Enable verbose logging output",
+        )
+        parser.add_argument(
+            "--media-dir",
+            dest="media_dir",
+            help=(
+                "Where to write the content of the files the export references, "
+                "one file per distinct content named by its SHA-256. Defaults "
+                "to the output path with .media for its extension."
+            ),
+        )
+        parser.add_argument(
+            "--no-media",
+            action="store_true",
+            help="Leave uploaded files and images out of the export.",
         )
         parser.add_argument(
             "--include-events",
@@ -265,7 +302,14 @@ class Command(BaseCommand):
                 "category_groups", self.export_category_groups
             ),
             "categories": self.log_export_step("categories", self.export_categories),
+            "offering_groups": self.log_export_step(
+                "offering_groups", self.export_offering_groups
+            ),
             "offerings": self.log_export_step("offerings", self.export_offerings),
+            "screenshots": self.log_export_step("screenshots", self.export_screenshots),
+            "offering_files": self.log_export_step(
+                "offering_files", self.export_offering_files
+            ),
             "roles": self.log_export_step("roles", self.export_roles),
             "user_roles": self.log_export_step("user_roles", self.export_user_roles),
             "role_permissions": self.log_export_step(
@@ -299,6 +343,10 @@ class Command(BaseCommand):
             "invoice_items": self.log_export_step(
                 "invoice_items", self.export_invoice_items
             ),
+            "payment_profiles": self.log_export_step(
+                "payment_profiles", self.export_payment_profiles
+            ),
+            "payments": self.log_export_step("payments", self.export_payments),
             "offering_users": self.log_export_step(
                 "offering_users", self.export_offering_users
             ),
@@ -344,6 +392,15 @@ class Command(BaseCommand):
                 "project_credits", self.export_project_credits
             ),
             # User agreements
+            "feedback_collectors": self.log_export_step(
+                "feedback_collectors", self.export_feedback_collectors
+            ),
+            "feedback_audience_rules": self.log_export_step(
+                "feedback_audience_rules", self.export_feedback_audience_rules
+            ),
+            "feedback_reports": self.log_export_step(
+                "feedback_reports", self.export_feedback_reports
+            ),
             "user_agreements": self.log_export_step(
                 "user_agreements", self.export_user_agreements
             ),
@@ -371,6 +428,9 @@ class Command(BaseCommand):
                 "call_managing_organisations", self.export_call_managing_organisations
             ),
             "calls": self.log_export_step("calls", self.export_calls),
+            "call_documents": self.log_export_step(
+                "call_documents", self.export_call_documents
+            ),
             "call_proposal_roles": self.log_export_step(
                 "call_proposal_roles", self.export_call_proposal_roles
             ),
@@ -409,6 +469,9 @@ class Command(BaseCommand):
                 "call_panel_chairs", self.export_call_panel_chairs
             ),
             "proposals": self.log_export_step("proposals", self.export_proposals),
+            "proposal_documentation": self.log_export_step(
+                "proposal_documentation", self.export_proposal_documentation
+            ),
             "proposal_runs": self.log_export_step(
                 "proposal_runs", self.export_proposal_runs
             ),
@@ -535,6 +598,15 @@ class Command(BaseCommand):
 
         if include_events:
             data["events"] = self.log_export_step("events", self.export_events)
+
+        # File fields are written as their storage names even without the
+        # content, so an import reports a missing file instead of making one up.
+        media.add_file_names(data)
+        if not options.get("no_media"):
+            media_dir = options.get("media_dir") or media.media_dir_for(output_path)
+            data["media_files"] = self.log_export_step(
+                "media_files", lambda: self.export_media_files(data, media_dir)
+            )
 
         export_elapsed = time.time() - export_start_time
         self.logger.info(f"Data export completed in {export_elapsed:.2f}s")
@@ -892,6 +964,8 @@ class Command(BaseCommand):
             # Add parent offering reference if it exists
             if offering.parent:
                 offering_data["parent_uuid"] = offering.parent.uuid.hex
+
+            offering_data["offering_group_uuid"] = _uuid(offering.offering_group)
 
             # Add project reference if it exists
             if offering.project:
@@ -2466,6 +2540,210 @@ class Command(BaseCommand):
                 }
             )
         return rounds
+
+    def export_offering_groups(self):
+        """Export offering groups. Their icons are carried with the rest of
+        the export's media."""
+        return [
+            {
+                "uuid": group.uuid.hex,
+                "customer_uuid": group.customer.uuid.hex,
+                "title": group.title,
+                "description": group.description,
+                "created": _iso(group.created),
+            }
+            for group in OfferingGroup.objects.select_related("customer").order_by(
+                "created", "id"
+            )
+        ]
+
+    def export_screenshots(self):
+        """Export offerings' screenshots, with their images and thumbnails."""
+        return [
+            {
+                "uuid": screenshot.uuid.hex,
+                "offering_uuid": screenshot.offering.uuid.hex,
+                "name": screenshot.name,
+                "description": screenshot.description,
+                "backend_id": screenshot.backend_id,
+                "created": _iso(screenshot.created),
+            }
+            for screenshot in Screenshot.objects.select_related("offering").order_by(
+                "created", "id"
+            )
+        ]
+
+    def export_offering_files(self):
+        """Export the files attached to offerings."""
+        return [
+            {
+                "uuid": offering_file.uuid.hex,
+                "offering_uuid": offering_file.offering.uuid.hex,
+                "name": offering_file.name,
+                "created": _iso(offering_file.created),
+            }
+            for offering_file in OfferingFile.objects.select_related(
+                "offering"
+            ).order_by("created", "id")
+        ]
+
+    def export_payment_profiles(self):
+        """Export organizations' payment profiles."""
+        return [
+            {
+                "uuid": profile.uuid.hex,
+                "organization_uuid": profile.organization.uuid.hex,
+                "name": profile.name,
+                "payment_type": profile.payment_type,
+                "attributes": profile.attributes,
+                "is_active": profile.is_active,
+            }
+            for profile in PaymentProfile.objects.select_related(
+                "organization"
+            ).order_by("id")
+        ]
+
+    def export_payments(self):
+        """Export payments, with their proof of payment."""
+        return [
+            {
+                "uuid": payment.uuid.hex,
+                "profile_uuid": payment.profile.uuid.hex,
+                "invoice_uuid": _uuid(payment.invoice),
+                "sum": str(payment.sum),
+                "date_of_payment": _iso(payment.date_of_payment),
+                "created": _iso(payment.created),
+            }
+            for payment in Payment.objects.select_related(
+                "profile", "invoice"
+            ).order_by("created", "id")
+        ]
+
+    def export_feedback_collectors(self):
+        """Export the feedback collectors."""
+        return [
+            {
+                "uuid": collector.uuid.hex,
+                "name": collector.name,
+                "description": collector.description,
+                "intro": collector.intro,
+                "is_active": collector.is_active,
+                "starts_at": _iso(collector.starts_at),
+                "ends_at": _iso(collector.ends_at),
+                "allow_screenshots": collector.allow_screenshots,
+                "show_launcher": collector.show_launcher,
+                "priority": collector.priority,
+                "created": _iso(collector.created),
+            }
+            for collector in FeedbackCollector.objects.order_by("created", "id")
+        ]
+
+    def export_feedback_audience_rules(self):
+        """Export the rules that pick who a feedback collector asks.
+
+        A rule of a survey is left out with the surveys: without its rules
+        an exported collector would ask everyone."""
+        return [
+            {
+                "uuid": rule.uuid.hex,
+                "collector_uuid": rule.collector.uuid.hex,
+                "user_affiliations": rule.user_affiliations,
+                "user_email_patterns": rule.user_email_patterns,
+                "user_identity_sources": rule.user_identity_sources,
+                "user_nationalities": rule.user_nationalities,
+                "user_organization_types": rule.user_organization_types,
+                "user_assurance_levels": rule.user_assurance_levels,
+                "user_kinds": rule.user_kinds,
+                "user_claims": rule.user_claims,
+                "role_uuids": sorted(role.uuid.hex for role in rule.roles.all()),
+                "customer_uuids": sorted(
+                    customer.uuid.hex for customer in rule.customers.all()
+                ),
+                "offering_uuids": sorted(
+                    offering.uuid.hex for offering in rule.offerings.all()
+                ),
+                "user_uuids": sorted(user.uuid.hex for user in rule.users.all()),
+            }
+            for rule in FeedbackAudienceRule.objects.filter(collector__isnull=False)
+            .select_related("collector")
+            .prefetch_related("roles", "customers", "offerings", "users")
+            .order_by("id")
+        ]
+
+    def export_feedback_reports(self):
+        """Export feedback reports, with their screenshots.
+
+        The support issue a report was escalated to is left out: support
+        issues are not exported."""
+        return [
+            {
+                "uuid": report.uuid.hex,
+                "user_uuid": report.user.uuid.hex,
+                "collector_uuid": _uuid(report.collector),
+                "organization_names": report.organization_names,
+                "organization_uuids": report.organization_uuids,
+                "sentiment": report.sentiment,
+                "comment": report.comment,
+                "context": report.context,
+                "backend_version": report.backend_version,
+                "state": report.state,
+                "assignee_uuid": _uuid(report.assignee),
+                "tags": report.tags,
+                "internal_note": report.internal_note,
+                "duplicate_of_uuid": _uuid(report.duplicate_of),
+                "resolution_message": report.resolution_message,
+                "closed_at": _iso(report.closed_at),
+                "created": _iso(report.created),
+            }
+            for report in FeedbackReport.objects.select_related(
+                "user", "collector", "assignee", "duplicate_of"
+            ).order_by("created", "id")
+        ]
+
+    def export_call_documents(self):
+        """Export the documents attached to calls. Their files are carried
+        with the rest of the export's media (see ``export_media_files``)."""
+        return [
+            {
+                "uuid": document.uuid.hex,
+                "call_uuid": document.call.uuid.hex,
+                "description": document.description,
+                "created": _iso(document.created),
+            }
+            for document in CallDocument.objects.select_related("call").order_by(
+                "created", "id"
+            )
+        ]
+
+    def export_proposal_documentation(self):
+        """Export the supporting documents attached to proposals."""
+        return [
+            {
+                "uuid": document.uuid.hex,
+                "proposal_uuid": document.proposal.uuid.hex,
+                "uploaded_by_uuid": _uuid(document.uploaded_by),
+                "created": _iso(document.created),
+            }
+            for document in ProposalDocumentation.objects.select_related(
+                "proposal", "uploaded_by"
+            ).order_by("created", "id")
+        ]
+
+    def export_media_files(self, data, media_dir):
+        """Carry the files the exported rows reference.
+
+        The files the rows reference (by file field, checklist answer or
+        markdown link) are listed, and their content is written into
+        ``media_dir``. A reference whose file this portal no longer has is
+        reported: on import it would read as empty."""
+        refs = media.references_in(data)
+        entries = media.export_media(refs, media_dir)
+        for missing in refs.missing():
+            self.stdout.write(
+                self.style.WARNING(f"  ! referenced file not stored: {missing}")
+            )
+        self.stdout.write(f"  File content written to {media_dir}")
+        return entries
 
     def export_proposals(self):
         """Export proposal data."""

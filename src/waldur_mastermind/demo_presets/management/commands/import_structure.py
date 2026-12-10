@@ -52,9 +52,14 @@ from waldur_core.structure.models import (
     UserAgreement,
 )
 from waldur_core.users.models import GroupInvitation, Invitation, PermissionRequest
-from waldur_mastermind.demo_presets import settings_reset
+from waldur_mastermind.demo_presets import media, settings_reset
 from waldur_mastermind.demo_presets.management.commands.cleanup_structure import (
     ROLES_RESTART_WARNING,
+)
+from waldur_mastermind.feedback.models import (
+    FeedbackAudienceRule,
+    FeedbackCollector,
+    FeedbackReport,
 )
 from waldur_mastermind.invoices import ledger, lots
 from waldur_mastermind.invoices.models import (
@@ -64,6 +69,8 @@ from waldur_mastermind.invoices.models import (
     CustomerCredit,
     Invoice,
     InvoiceItem,
+    Payment,
+    PaymentProfile,
     ProjectCredit,
 )
 from waldur_mastermind.marketplace.accounts.models import (
@@ -81,8 +88,11 @@ from waldur_mastermind.marketplace.catalog.models import (
     Offering,
     OfferingAccessEndpoint,
     OfferingComponent,
+    OfferingFile,
+    OfferingGroup,
     Plan,
     PlanComponent,
+    Screenshot,
     ServiceProvider,
 )
 from waldur_mastermind.marketplace.enums import (
@@ -174,6 +184,7 @@ from waldur_mastermind.proposal.models import (
     MatchingConfiguration,
     Proposal,
     ProposalChangeRequest,
+    ProposalDocumentation,
     ProposalProjectRoleMapping,
     ProposalRoleAssignment,
     ProposalRun,
@@ -306,16 +317,26 @@ class Command(BaseCommand):
 
     This command imports a complete Waldur system structure including:
     - Users, Customers, Service Providers, Projects
-    - Marketplace: Categories, Offerings, Plans, Components, Resources, Orders
+    - Marketplace: Categories, Offering Groups, Offerings with their Screenshots
+      and Files, Plans, Components, Resources, Orders
     - Permissions: Roles, User Roles, Role Permissions
     - Accounts: Project/Customer Service Accounts, Course Accounts
-    - Billing: Invoices, Invoice Items, Component Usages, Resource Plan Periods
+    - Billing: Invoices, Invoice Items, Component Usages, Resource Plan Periods,
+      Payment Profiles, Payments
+    - Feedback: Collectors and their audience rules, Reports
     - Checklists: Categories, Checklists, Questions, Completions, Answers
     - System: Authentication Tokens, Offering Users
     - User Management: Invitations, Group Invitations, Permission Requests
 
     The import maintains dependency order and uses transaction isolation for safety.
     RabbitMQ messages are automatically disabled during import to prevent billing issues.
+
+    Uploaded files are read from the folder export_structure wrote beside the
+    JSON (--media-dir to point elsewhere) and stored with their uuid, name, type
+    and content as exported. A file whose content does not match its SHA-256,
+    size or type, or an SVG with a script, is refused and reported, never
+    changed. A row naming a file that is neither in the export nor stored is
+    reported, not given an empty file.
 
     Usage:
         waldur import_structure -i structure.json
@@ -619,6 +640,35 @@ class Command(BaseCommand):
                 "errors": 0,
             },
             "call_documents": {
+                "created": 0,
+                "updated": 0,
+                "skipped": 0,
+                "errors": 0,
+            },
+            "proposal_documentation": {
+                "created": 0,
+                "updated": 0,
+                "skipped": 0,
+                "errors": 0,
+            },
+            **{
+                section: {"created": 0, "updated": 0, "skipped": 0, "errors": 0}
+                for section in (
+                    "offering_groups",
+                    "screenshots",
+                    "offering_files",
+                    "payment_profiles",
+                    "payments",
+                    "feedback_collectors",
+                    "feedback_audience_rules",
+                    "feedback_reports",
+                )
+            },
+            # The files of the export, and the rows pointed at them ("updated")
+            # or pointing at a file neither the export nor the portal holds
+            # ("errors").
+            "media_files": {"created": 0, "updated": 0, "skipped": 0, "errors": 0},
+            "media_references": {
                 "created": 0,
                 "updated": 0,
                 "skipped": 0,
@@ -962,6 +1012,14 @@ class Command(BaseCommand):
             required=True,
         )
         parser.add_argument(
+            "--media-dir",
+            dest="media_dir",
+            help=(
+                "Where the content of the export's files is. Defaults to the "
+                "input path with .media for its extension."
+            ),
+        )
+        parser.add_argument(
             "--update",
             action="store_true",
             help="Update existing objects instead of skipping them.",
@@ -1000,6 +1058,8 @@ class Command(BaseCommand):
 
     def handle(self, **options):
         input_path = options["input"]
+        self.media_dir = options.get("media_dir") or media.media_dir_for(input_path)
+        self.accepted_media = media.References()
         self.update_existing = options["update"]
         self.dry_run = options["dry_run"]
         skip_users = options["skip_users"]
@@ -1079,6 +1139,12 @@ class Command(BaseCommand):
         # rest of the load (and the running API) sees the right flags.
         self._safe_import(
             "features", lambda: self.import_features(data.get("features", []))
+        )
+
+        # Files first: every row that points at one may then find it.
+        self._safe_import(
+            "media_files",
+            lambda: self.import_media_files(data.get("media_files", [])),
         )
 
         # Science domains have no dependencies; calls created from a
@@ -1195,7 +1261,18 @@ class Command(BaseCommand):
         )
 
         self._safe_import(
+            "offering_groups",
+            lambda: self.import_offering_groups(data.get("offering_groups", [])),
+        )
+        self._safe_import(
             "offerings", lambda: self.import_offerings(data.get("offerings", []))
+        )
+        self._safe_import(
+            "screenshots", lambda: self.import_screenshots(data.get("screenshots", []))
+        )
+        self._safe_import(
+            "offering_files",
+            lambda: self.import_offering_files(data.get("offering_files", [])),
         )
         self._safe_import(
             "offering_endpoints",
@@ -1515,6 +1592,12 @@ class Command(BaseCommand):
             lambda: self.import_proposals(data.get("proposals", [])),
         )
         self._safe_import(
+            "proposal_documentation",
+            lambda: self.import_proposal_documentation(
+                data.get("proposal_documentation", [])
+            ),
+        )
+        self._safe_import(
             "requested_resources",
             lambda: self.import_requested_resources(
                 data.get("requested_resources", [])
@@ -1696,6 +1779,13 @@ class Command(BaseCommand):
             "invoice_items",
             lambda: self.import_invoice_items(data.get("invoice_items", [])),
         )
+        self._safe_import(
+            "payment_profiles",
+            lambda: self.import_payment_profiles(data.get("payment_profiles", [])),
+        )
+        self._safe_import(
+            "payments", lambda: self.import_payments(data.get("payments", []))
+        )
 
         # Affiliate program (depends on customers, credits and invoices).
         self._safe_import(
@@ -1806,10 +1896,35 @@ class Command(BaseCommand):
             lambda: self.import_constance_settings(data.get("constance_settings", {})),
         )
 
+        # Feedback: collectors, who they ask, and what people sent
+        self._safe_import(
+            "feedback_collectors",
+            lambda: self.import_feedback_collectors(
+                data.get("feedback_collectors", [])
+            ),
+        )
+        self._safe_import(
+            "feedback_audience_rules",
+            lambda: self.import_feedback_audience_rules(
+                data.get("feedback_audience_rules", [])
+            ),
+        )
+        self._safe_import(
+            "feedback_reports",
+            lambda: self.import_feedback_reports(data.get("feedback_reports", [])),
+        )
+
         # Import user agreements (terms of service, privacy policy)
         self._safe_import(
             "user_agreements",
             lambda: self.import_user_agreements(data.get("user_agreements", [])),
+        )
+
+        # Every row is in: point their file fields at the files, and report
+        # each reference no file answers.
+        self._safe_import(
+            "media_references",
+            lambda: self.link_media_files(data, skip_users),
         )
 
         # Re-apply authored resource state flags LAST. Importing usages and
@@ -3660,6 +3775,14 @@ class Command(BaseCommand):
                     "project": project,
                     "compliance_checklist": compliance_checklist,
                 }
+                if "offering_group_uuid" in offering_data:
+                    defaults["offering_group"] = (
+                        OfferingGroup.objects.filter(
+                            uuid=offering_data["offering_group_uuid"]
+                        ).first()
+                        if offering_data["offering_group_uuid"]
+                        else None
+                    )
                 defaults = catalog_services.normalize_offering_options(defaults)
 
                 if defaults["type"] == SITE_AGENT_OFFERING:
@@ -9281,20 +9404,25 @@ class Command(BaseCommand):
         if created and not self.dry_run:
             model.objects.filter(**lookup).update(created=created)
 
-    def _upsert(self, section, model, uuid, defaults, entry):
+    def _upsert(self, section, model, uuid, defaults, entry, quiet=False):
         """Create or, with update_existing, update the ``model`` row ``uuid``,
-        giving it the ``created`` time of its ``entry``."""
+        giving it the ``created`` time of its ``entry``. A ``quiet`` create
+        skips the row's save signals. Returns whether the row was (or, in a
+        dry run, would be) written."""
         existing = model.objects.filter(uuid=uuid).exists()
         if existing and not self.update_existing:
             self.stats[section]["skipped"] += 1
-            return
+            return False
         if not self.dry_run:
             if existing:
                 model.objects.filter(uuid=uuid).update(**defaults)
+            elif quiet:
+                model.objects.bulk_create([model(uuid=uuid, **defaults)])
             else:
                 model.objects.create(uuid=uuid, **defaults)
             self._keep_created(model, entry, uuid=uuid)
         self.stats[section]["updated" if existing else "created"] += 1
+        return True
 
     def import_call_offering_components(self, components_data):
         """What a proposal may request of each component of a call offering."""
@@ -9879,9 +10007,345 @@ class Command(BaseCommand):
                 )
                 stats["errors"] += 1
 
+    def import_media_files(self, entries):
+        """Store the export's files with their uuid, name, type and content
+        as exported, or refuse each that does not check out."""
+        if not entries:
+            return
+        self.stdout.write(f"Importing media files from {self.media_dir}...")
+        result = media.import_media(
+            entries,
+            self.media_dir,
+            update=self.update_existing,
+            dry_run=self.dry_run,
+        )
+        stats = self.stats["media_files"]
+        stats["created"] += result.created
+        stats["updated"] += result.updated
+        stats["skipped"] += result.skipped
+        stats["errors"] += len(result.errors)
+        self.accepted_media.names |= result.accepted.names
+        self.accepted_media.uuids |= result.accepted.uuids
+        for error in result.errors:
+            self.stdout.write(self.style.WARNING(f"Refused file {error}"))
+
+    def link_media_files(self, data, skip_users):
+        """Point imported rows' file fields at the files the import stored
+        (or found stored) as the export describes them, and report each
+        reference (file field, checklist answer, markdown link) no such file
+        answers: it reads as empty, or as another file of this portal."""
+        stats = self.stats["media_references"]
+        if not self.dry_run:
+            stats["updated"] += media.restore_file_names(
+                data,
+                self.accepted_media,
+                update=self.update_existing,
+                skip={"users"} if skip_users else (),
+            )
+        missing = media.unanswered(media.references_in(data), self.accepted_media)
+        stats["errors"] += len(missing)
+        for reference in missing:
+            self.stdout.write(
+                self.style.WARNING(f"No file from the export for reference {reference}")
+            )
+
+    def _import_plain_rows(self, section, model, rows, build, quiet=False):
+        """Upsert each of ``rows`` as a ``model`` row, with the defaults
+        ``build(row)`` gives, and return the rows written. ``build`` raises
+        ValueError naming why a row cannot be imported (a missing parent,
+        say); that row is skipped. Each row has its own savepoint: a database
+        error in one would otherwise abort the section's transaction, and
+        every row after it, without a word."""
+        written = []
+        if not rows:
+            return written
+        self.stdout.write(f"Importing {section.replace('_', ' ')}...")
+        for row in rows:
+            try:
+                if not row.get("uuid"):
+                    raise ValueError("no uuid")
+                with transaction.atomic():
+                    if self._upsert(
+                        section, model, row["uuid"], build(row), row, quiet
+                    ):
+                        written.append(row)
+            except Exception as e:
+                self.stdout.write(
+                    self.style.WARNING(f"Skipping {section} {row.get('uuid')}: {e}")
+                )
+                self.stats[section]["errors"] += 1
+        return written
+
+    @staticmethod
+    def _row_of(model, uuid, what, manager=None):
+        """The ``model`` row ``uuid``, or ValueError naming the ``what``."""
+        row = (manager or model.objects).filter(uuid=uuid).first() if uuid else None
+        if row is None:
+            raise ValueError(f"{what} {uuid} not found")
+        return row
+
+    @staticmethod
+    def _optional_row(model, uuid, manager=None):
+        return (manager or model.objects).filter(uuid=uuid).first() if uuid else None
+
+    def import_offering_groups(self, rows):
+        """Import offering groups. Icons are linked once every row is in."""
+        self._import_plain_rows(
+            "offering_groups",
+            OfferingGroup,
+            rows,
+            lambda row: {
+                "customer": self._row_of(
+                    Customer, row.get("customer_uuid"), "customer"
+                ),
+                "title": row.get("title", ""),
+                "description": row.get("description", ""),
+            },
+        )
+
+    def import_screenshots(self, rows):
+        """Import offerings' screenshots. They are written without their save
+        signals, which would make a new thumbnail in place of the exported
+        one."""
+        self._import_plain_rows(
+            "screenshots",
+            Screenshot,
+            rows,
+            lambda row: {
+                "offering": self._row_of(
+                    Offering, row.get("offering_uuid"), "offering"
+                ),
+                "name": row.get("name", ""),
+                "description": row.get("description", ""),
+                "backend_id": row.get("backend_id", ""),
+            },
+            quiet=True,
+        )
+
+    def import_offering_files(self, rows):
+        """Import the files attached to offerings."""
+        self._import_plain_rows(
+            "offering_files",
+            OfferingFile,
+            rows,
+            lambda row: {
+                "offering": self._row_of(
+                    Offering, row.get("offering_uuid"), "offering"
+                ),
+                "name": row.get("name", ""),
+            },
+        )
+
+    def import_payment_profiles(self, rows):
+        """Import organizations' payment profiles."""
+        self._import_plain_rows(
+            "payment_profiles",
+            PaymentProfile,
+            rows,
+            lambda row: {
+                "organization": self._row_of(
+                    Customer, row.get("organization_uuid"), "organization"
+                ),
+                "name": row.get("name", ""),
+                "payment_type": row.get("payment_type"),
+                "attributes": row.get("attributes", {}),
+                "is_active": row.get("is_active", True),
+            },
+        )
+
+    def import_payments(self, rows):
+        """Import payments. Proofs of payment are linked once every row is in."""
+        self._import_plain_rows(
+            "payments",
+            Payment,
+            rows,
+            lambda row: {
+                "profile": self._row_of(
+                    PaymentProfile, row.get("profile_uuid"), "payment profile"
+                ),
+                "invoice": self._optional_row(Invoice, row.get("invoice_uuid")),
+                "sum": Decimal(row.get("sum") or 0),
+                "date_of_payment": self._parse_date(row.get("date_of_payment")),
+            },
+        )
+
+    def import_feedback_collectors(self, rows):
+        """Import the feedback collectors."""
+        self._import_plain_rows(
+            "feedback_collectors",
+            FeedbackCollector,
+            rows,
+            lambda row: {
+                "name": row.get("name", ""),
+                "description": row.get("description", ""),
+                "intro": row.get("intro", ""),
+                "is_active": row.get("is_active", True),
+                "starts_at": self._parse_datetime(row.get("starts_at")),
+                "ends_at": self._parse_datetime(row.get("ends_at")),
+                "allow_screenshots": row.get("allow_screenshots", True),
+                "show_launcher": row.get("show_launcher", False),
+                "priority": row.get("priority", 0),
+            },
+        )
+
+    AUDIENCE_RULE_RELATIONS = (
+        ("roles", Role, "role_uuids", None),
+        ("customers", Customer, "customer_uuids", None),
+        ("offerings", Offering, "offering_uuids", None),
+        ("users", User, "user_uuids", "all_objects"),
+    )
+
+    def _audience_rule_relations(self, row):
+        """The roles, organizations, offerings and users a rule names, or
+        ValueError if one is not here. A rule with fewer of them is not a
+        narrower rule but a wider one: an empty list matches everybody."""
+        relations = {}
+        for relation, model, key, manager in self.AUDIENCE_RULE_RELATIONS:
+            if key not in row:
+                continue
+            wanted = {str(uuid).replace("-", "").lower() for uuid in row[key]}
+            found = list(getattr(model, manager or "objects").filter(uuid__in=wanted))
+            absent = wanted - {item.uuid.hex for item in found}
+            if absent:
+                raise ValueError(
+                    f"{relation} {', '.join(sorted(absent))} not found; "
+                    "without them the rule would ask more people"
+                )
+            relations[relation] = found
+        return relations
+
+    def import_feedback_audience_rules(self, rows):
+        """Import who each feedback collector asks, with the roles,
+        organizations, offerings and users a rule names. A rule naming one
+        that is not here is refused. A rule left out narrows a collector: a
+        collector with no rules asks nobody."""
+        match_fields = (
+            "user_affiliations",
+            "user_email_patterns",
+            "user_identity_sources",
+            "user_nationalities",
+            "user_organization_types",
+            "user_assurance_levels",
+            "user_kinds",
+            "user_claims",
+        )
+        relations = {}
+
+        def build(row):
+            relations[row["uuid"]] = self._audience_rule_relations(row)
+            return {
+                "collector": self._row_of(
+                    FeedbackCollector, row.get("collector_uuid"), "collector"
+                ),
+                **{name: row[name] for name in match_fields if name in row},
+            }
+
+        written = self._import_plain_rows(
+            "feedback_audience_rules", FeedbackAudienceRule, rows, build
+        )
+        if self.dry_run:
+            return
+        for row in written:
+            rule = FeedbackAudienceRule.objects.get(uuid=row["uuid"])
+            for relation, items in relations[row["uuid"]].items():
+                getattr(rule, relation).set(items)
+
+    def import_feedback_reports(self, rows):
+        """Import feedback reports. Screenshots are linked once every row is
+        in; a report marked as a duplicate is pointed at the other report
+        once both are."""
+        written = self._import_plain_rows(
+            "feedback_reports",
+            FeedbackReport,
+            rows,
+            lambda row: {
+                "user": self._row_of(
+                    User, row.get("user_uuid"), "user", User.all_objects
+                ),
+                "collector": self._optional_row(
+                    FeedbackCollector, row.get("collector_uuid")
+                ),
+                "organization_names": row.get("organization_names", []),
+                "organization_uuids": row.get("organization_uuids", []),
+                "sentiment": row.get("sentiment"),
+                "comment": row.get("comment", ""),
+                "context": row.get("context", {}),
+                "backend_version": row.get("backend_version", ""),
+                "state": row.get("state", FeedbackReport.States.NEW),
+                "assignee": self._optional_row(
+                    User, row.get("assignee_uuid"), User.all_objects
+                ),
+                "tags": row.get("tags", []),
+                "internal_note": row.get("internal_note", ""),
+                "resolution_message": row.get("resolution_message", ""),
+                "closed_at": self._parse_datetime(row.get("closed_at")),
+            },
+        )
+        if self.dry_run:
+            return
+        for row in written:
+            if not row.get("duplicate_of_uuid"):
+                continue
+            original = FeedbackReport.objects.filter(
+                uuid=row["duplicate_of_uuid"]
+            ).first()
+            if original is None:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Feedback report {row['uuid']}: the report it "
+                        f"duplicates, {row['duplicate_of_uuid']}, is not here"
+                    )
+                )
+                continue
+            FeedbackReport.objects.filter(uuid=row["uuid"]).update(
+                duplicate_of=original
+            )
+
+    def import_proposal_documentation(self, documents_data):
+        """Import the supporting documents of proposals. Their files are
+        linked once every row is in (``link_media_files``)."""
+        if not documents_data:
+            return
+        self.stdout.write("Importing proposal documentation...")
+        for item in documents_data:
+            try:
+                uuid = item.get("uuid")
+                proposal = Proposal.objects.filter(
+                    uuid=item.get("proposal_uuid")
+                ).first()
+                if not uuid or not proposal:
+                    self.stdout.write(
+                        self.style.WARNING(
+                            f"Skipping proposal document {uuid}: "
+                            f"proposal {item.get('proposal_uuid')} not found"
+                        )
+                    )
+                    self.stats["proposal_documentation"]["errors"] += 1
+                    continue
+                uploaded_by = (
+                    User.all_objects.filter(uuid=item["uploaded_by_uuid"]).first()
+                    if item.get("uploaded_by_uuid")
+                    else None
+                )
+                self._upsert(
+                    "proposal_documentation",
+                    ProposalDocumentation,
+                    uuid,
+                    {"proposal": proposal, "uploaded_by": uploaded_by},
+                    item,
+                )
+            except Exception as e:
+                self.stdout.write(
+                    self.style.ERROR(f"Error importing proposal document: {e}")
+                )
+                self.stats["proposal_documentation"]["errors"] += 1
+
     def import_call_documents(self, documents_data):
-        """Import documentation files attached to calls, seeding a placeholder
-        file so the document (and the public-call Documents tab) is shown."""
+        """Import documentation files attached to calls.
+
+        A document whose entry names its file gets it once every row is in
+        (``link_media_files``). One without (a preset's) is given a
+        placeholder file, so the public call's Documents tab shows it."""
         from django.core.files.base import ContentFile
 
         self.stdout.write("Importing call documents...")
@@ -9915,7 +10379,7 @@ class Command(BaseCommand):
                         "description": item.get("description", ""),
                     },
                 )
-                if not document.file:
+                if not document.file and "file" not in item:
                     content = item.get(
                         "content",
                         f"{item.get('description') or 'Call document'}\n\n"

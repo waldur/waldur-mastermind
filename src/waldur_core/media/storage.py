@@ -17,6 +17,14 @@ def remove_scripts(svg_string: str):
     return str(soup)
 
 
+def has_scripts(svg: bytes | str) -> bool:
+    """Whether ``svg`` holds an element that ``remove_scripts`` drops.
+
+    Unlike ``remove_scripts`` it leaves the file as it is: an import checks a
+    file with it without writing the file out again."""
+    return BeautifulSoup(svg, "xml").find("script") is not None
+
+
 class DatabaseFile(files.File):
     def close(self):
         pass
