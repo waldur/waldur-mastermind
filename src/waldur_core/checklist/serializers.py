@@ -1,3 +1,4 @@
+from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
@@ -901,16 +902,46 @@ class AnswerSubmitSerializer(serializers.Serializer):
         answer_data = question.normalize_answer(answer_data)
         attrs["answer_data"] = answer_data
 
+        # An answer saved before a stricter check was added may be sent again
+        # unchanged; only a new or changed answer is held to it.
+        previous = None
+        if answer_data is not None and (
+            question.is_repeating_group
+            or question.question_type == enums.QuestionTypes.PHONE_NUMBER
+        ):
+            stored = list(
+                completion.answers.filter(question=question).values_list(
+                    "answer_data", flat=True
+                )
+            )
+            if question.is_repeating_group:
+                previous = [
+                    row for rows in stored if isinstance(rows, list) for row in rows
+                ]
+            elif answer_data in stored:
+                previous = answer_data
+
         # A repeating group says which row and question are wrong.
         if answer_data is not None and question.is_repeating_group:
-            errors = question.group_answer_errors(answer_data)
+            errors = question.group_answer_errors(answer_data, previous)
             if errors:
                 raise serializers.ValidationError(
                     [f"{question.description}: {error}" for error in errors]
                 )
 
         # Validate answer data for question type (skip validation for null values - they indicate removal)
-        if answer_data is not None and not question.is_valid_answer(answer_data):
+        if answer_data is not None and not question.is_valid_answer(
+            answer_data, previous
+        ):
+            if question.question_type == enums.QuestionTypes.PHONE_NUMBER:
+                raise serializers.ValidationError(
+                    _(
+                        "'%(answer)s' is not a valid answer to the question '%(question)s'."
+                    )
+                    % {"answer": answer_data, "question": question}
+                    + " "
+                    + str(utils.PHONE_NUMBER_FORMAT_HINT)
+                )
             raise serializers.ValidationError(
                 f"Answer value '{answer_data}' is not valid for the question '{question}' (type: {question.question_type})."
             )
