@@ -301,6 +301,46 @@ sit on their panel again once given the next round, and count for no round
 they were not given. On a call whose team is named on the call, revoking the
 panel member role still takes its holder off the call's panels.
 
+### Expert contracts
+
+An office that may give experts access to a round's proposals only once
+their contract is fully signed keeps the contracts in the call:
+`/api/proposal-expert-contracts/`, written by those who may change the
+call's configuration (`CALL.UPDATE` on the call or its managing
+organisation). A contract names the expert, the call and a round (null for
+the whole call), and carries `signed_on` (empty until fully signed),
+`reference` and `notes`. Each expert has one per round, and one for the whole
+call; each round's are separate, since an expert of one cut-off may apply in
+the next.
+
+- `is_signed` and `has_access` (the expert holds a panel member's or a
+  reviewer's role where the contract covers) are filterable, so
+  `is_signed=true&has_access=false` lists who may now be given access.
+- `uncontracted/?call_uuid=…[&round_uuid=…]` lists the panel members' and
+  reviewers' roles held without a signed contract covering them: granted
+  before the call asked for contracts, or whose contract was unsigned since.
+  Nothing is revoked on its own.
+
+With `requires_expert_contract` on the call (off by default):
+
+- A panel member's or a reviewer's role on a round, or on the call, is
+  granted only to someone with a signed contract for that round or for the
+  whole call; on the call itself, only for the whole call. Through the API,
+  an invitation's acceptance or a permission request alike. Call managers
+  and offering managers (technical reviewers) need none.
+- An evaluator role on a proposal, such as a rapporteur's, needs a signed
+  contract for the proposal's round. The panel chair a step would assign is
+  not assigned without one, and the step says why.
+- Copying a round's team leaves out who has no contract for the target round
+  (`skipped` in the response). Moving the call's team to its rounds, or back,
+  is refused while anyone in it has no contract for where it goes, naming
+  them; moving it to no round is never refused.
+- An accepted reviewer pool invitation gives its reviewer role once the
+  contract is recorded as signed.
+
+Contracts travel with exports and imports; duplicating a call keeps the
+setting but not the contracts, which are for the source call's rounds.
+
 ### What a panel member reads
 
 A call's `panel_reads` says which proposals a panel member reads as the panel:

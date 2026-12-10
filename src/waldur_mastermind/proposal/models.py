@@ -636,6 +636,14 @@ class Call(
             "before any round has begun evaluation."
         ),
     )
+    requires_expert_contract = models.BooleanField(
+        default=False,
+        help_text=(
+            "A panel member or reviewer role, or an evaluator role on a "
+            "proposal, is granted only to someone whose expert contract for "
+            "the round -- or for the whole call -- is recorded as signed."
+        ),
+    )
     panel_reads = models.CharField(
         max_length=10,
         choices=PanelReads.CHOICES,
@@ -1437,6 +1445,75 @@ class CallNotificationOverride(TimeStampedModel, core_models.UuidMixin):
     def __str__(self):
         step = f" @{self.workflow_step.key}" if self.workflow_step_id else ""
         return f"{self.call.name} — {self.mail_type}:{self.variant}{step}"
+
+
+class ExpertContract(TimeStampedModel, core_models.UuidMixin):
+    """An expert's contract for evaluating a call's proposals: for one of its
+    rounds (a cut-off), or for the whole call when ``round`` is empty.
+
+    Recorded by the call's managers when the contract is sent and dated when
+    it is fully signed. On a call that ``requires_expert_contract``, the
+    expert's roles on the round, and evaluator roles on its proposals, are
+    granted only once it is (``expert_contracts.check_signed``). Each round
+    has its own contracts: an expert of one cut-off may be an applicant in the
+    next, and a chair may change between them.
+    """
+
+    class Permissions:
+        customer_path = "call__manager__customer"
+
+    call = models.ForeignKey(
+        "Call", on_delete=models.CASCADE, related_name="expert_contracts"
+    )
+    round = models.ForeignKey(
+        "Round",
+        on_delete=models.CASCADE,
+        related_name="expert_contracts",
+        null=True,
+        blank=True,
+        help_text="The round it covers; empty for every round of the call.",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="expert_contracts",
+    )
+    signed_on = models.DateField(
+        null=True,
+        blank=True,
+        help_text="When the contract was fully signed; empty while it is not.",
+    )
+    reference = models.CharField(max_length=255, blank=True)
+    notes = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+
+    class Meta:
+        ordering = ["call", "round", "user", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["call", "round", "user"],
+                condition=models.Q(round__isnull=False),
+                name="proposal_expert_contract_round_unique",
+            ),
+            models.UniqueConstraint(
+                fields=["call", "user"],
+                condition=models.Q(round__isnull=True),
+                name="proposal_expert_contract_call_unique",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.user} for {self.round or self.call}"
+
+    @property
+    def is_signed(self) -> bool:
+        return self.signed_on is not None
 
 
 class CallPanel(

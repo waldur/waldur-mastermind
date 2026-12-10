@@ -43,7 +43,7 @@ from waldur_core.permissions.utils import (
 from waldur_core.users import log as invitation_log
 from waldur_core.users.enums import InvitationState
 from waldur_core.users.models import GroupInvitation, Invitation
-from waldur_mastermind.proposal import models
+from waldur_mastermind.proposal import expert_contracts, models
 from waldur_mastermind.proposal.enums import (
     PanelReads,
     ReviewerPoolInvitationStatuses,
@@ -440,6 +440,56 @@ def guard_team_scope(
         raise serializers.ValidationError(message)
 
 
+def guard_expert_contract(
+    scope, role, acting_user, change, user=None, email=None, invitation=None
+):
+    """On a call that requires an expert contract, a panel member's or a
+    reviewer's role is granted only to someone whose contract for the round,
+    or for the whole call, is signed. An invitation is checked when it is
+    accepted, once the user is known; changing a grant's expiry or revoking
+    it is always possible."""
+    if change not in (RoleChange.GRANT, RoleChange.ACCEPT) or user is None:
+        return
+    if isinstance(scope, models.Round):
+        call, call_round = scope.call, scope
+    elif isinstance(scope, models.Call):
+        call, call_round = scope, None
+    else:
+        return
+    if not call.requires_expert_contract or not team_permissions_of(role):
+        return
+    expert_contracts.check_signed(user, call, call_round)
+
+
+def uncontracted(call, call_round=None):
+    """The team grants of ``call`` -- of ``call_round`` only, when given --
+    whose holder has no signed contract covering where they were granted:
+    granted before the call required contracts, or whose contract was
+    unsigned or removed since."""
+    call_ct, round_ct = _content_types()
+    if call_round is None:
+        scope_q = _on_call_q(call.pk)
+    else:
+        scope_q = Q(content_type=call_ct, object_id=call.pk) | Q(
+            content_type=round_ct, object_id=call_round.pk
+        )
+    rounds = {r.pk: r for r in call.round_set.all()}
+    signed = {}
+    missing = []
+    for grant in _team_grants(scope_q).order_by("user__first_name", "pk"):
+        where = (
+            rounds.get(grant.object_id)
+            if grant.content_type_id == round_ct.pk
+            else None
+        )
+        key = where.pk if where else None
+        if key not in signed:
+            signed[key] = expert_contracts.signed_user_ids(call, where)
+        if grant.user_id not in signed[key]:
+            missing.append(grant)
+    return missing
+
+
 def team_scope_locked(call) -> bool:
     """Whether a round of ``call`` has begun evaluation: past its cut-off, or
     with a proposal whose workflow has started."""
@@ -749,7 +799,8 @@ def copy_team(source, target, acting_user=None):
     there, keeping those ``target`` has, and its panel chair seats where
     ``target`` names none. A role is copied only where it could be granted:
     not to a reviewer refused review work or to a user the round's
-    restrictions turn away, say.
+    restrictions turn away, or an expert
+    without a signed contract for ``target`` on a call requiring one.
 
     Returns how many grants were made and ``(user, role, reason)`` of those
     skipped."""

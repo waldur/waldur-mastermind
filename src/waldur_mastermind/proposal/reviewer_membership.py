@@ -33,7 +33,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole, RoundRole
 from waldur_core.permissions.models import UserRole
 from waldur_core.structure.permissions import _get_customer
-from waldur_mastermind.proposal import call_team, models
+from waldur_mastermind.proposal import call_team, expert_contracts, models
 from waldur_mastermind.proposal.enums import (
     AssignmentBatchStatuses,
     AssignmentItemStatuses,
@@ -116,12 +116,40 @@ def grant_role_on_acceptance(sender, instance, created=False, **kwargs):
     scope, role = _role_scope(instance)
     if user is None or scope.has_user(user, role):
         return
+    # Accepted, but without a signed contract the role waits for it
+    # (``grant_on_signed_contract``).
+    if expert_contracts.refusal(user, instance.call, instance.round):
+        return
     scope.add_user_or_skip(
         user,
         role,
         created_by=instance.overridden_by or instance.invited_by,
         reason="Accepted the call's reviewer pool invitation.",
     )
+
+
+def grant_on_signed_contract(contract):
+    """Give the reviewer role that waited for ``contract`` to be signed: on
+    each pool ``contract`` covers -- its round's, or every one of the call's
+    for a contract for the whole call -- that its expert has accepted."""
+    if not contract.is_signed:
+        return
+    entries = models.CallReviewerPool.objects.filter(
+        Q(reviewer__user=contract.user) | Q(invited_user=contract.user),
+        call=contract.call,
+        invitation_status=ReviewerPoolInvitationStatuses.ACCEPTED,
+    )
+    if contract.round_id:
+        entries = entries.filter(round_id=contract.round_id)
+    for entry in entries.select_related("call", "round"):
+        scope, role = _role_scope(entry)
+        if not scope.has_user(contract.user, role):
+            scope.add_user_or_skip(
+                contract.user,
+                role,
+                created_by=contract.created_by,
+                reason="Accepted the call's reviewer pool invitation; contract signed.",
+            )
 
 
 def join_pool_on_role_grant(sender, instance, current_user=None, **kwargs):

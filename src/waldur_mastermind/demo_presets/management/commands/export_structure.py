@@ -119,6 +119,7 @@ from waldur_mastermind.proposal.models import (
     CallWorkflowStep,
     COIDisclosureForm,
     ConflictOfInterest,
+    ExpertContract,
     ExpertiseCategory,
     MatchingConfiguration,
     Proposal,
@@ -471,6 +472,9 @@ class Command(BaseCommand):
             ),
             "round_steps": self.log_export_step("round_steps", self.export_round_steps),
             "call_panels": self.log_export_step("call_panels", self.export_call_panels),
+            "expert_contracts": self.log_export_step(
+                "expert_contracts", self.export_expert_contracts
+            ),
             "call_panel_chairs": self.log_export_step(
                 "call_panel_chairs", self.export_call_panel_chairs
             ),
@@ -2109,6 +2113,7 @@ class Command(BaseCommand):
                     "reviewer_identity_visible_to_submitters": call.reviewer_identity_visible_to_submitters,
                     "reviews_visible_to_submitters": call.reviews_visible_to_submitters,
                     "team_scope": call.team_scope,
+                    "requires_expert_contract": call.requires_expert_contract,
                     "panel_reads": call.panel_reads,
                     "fixed_duration_in_days": call.fixed_duration_in_days,
                     "allowed_duration_months": call.allowed_duration_months,
@@ -2389,6 +2394,28 @@ class Command(BaseCommand):
                 }
             )
         return rows
+
+    def export_expert_contracts(self):
+        """Export experts' contracts: for a round of a call, or the whole
+        call, and when each was fully signed."""
+        return [
+            {
+                "uuid": contract.uuid.hex,
+                "call_uuid": contract.call.uuid.hex,
+                "round_uuid": _uuid(contract.round),
+                "user_uuid": contract.user.uuid.hex,
+                "signed_on": contract.signed_on.isoformat()
+                if contract.signed_on
+                else None,
+                "reference": contract.reference,
+                "notes": contract.notes,
+                "created_by_uuid": _uuid(contract.created_by),
+                "created": _iso(contract.created),
+            }
+            for contract in ExpertContract.objects.select_related(
+                "call", "round", "user", "created_by"
+            ).order_by("call_id", "round_id", "id")
+        ]
 
     def export_call_panel_chairs(self):
         """Export each call's panel chair and vice-chair, while they still

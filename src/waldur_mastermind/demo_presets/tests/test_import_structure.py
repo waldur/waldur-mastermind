@@ -101,6 +101,7 @@ from waldur_mastermind.proposal.models import (
     CallWorkflowStep,
     COIDisclosureForm,
     ConflictOfInterest,
+    ExpertContract,
     ExpertiseCategory,
     MatchingConfiguration,
     Proposal,
@@ -5422,6 +5423,34 @@ class CallConfigurationRoundTripTest(TestCase):
         self.call.refresh_from_db()
         self.assertEqual(self.call.team_scope, TeamScopes.ROUND)
         self.assertEqual(self.call.panel_reads, PanelReads.OWN_PANEL)
+
+    def test_export_then_import_keeps_expert_contracts(self):
+        Call.objects.filter(pk=self.call.pk).update(requires_expert_contract=True)
+        call_round = proposal_factories.RoundFactory(call=self.call)
+        expert = structure_factories.UserFactory()
+        signed = ExpertContract.objects.create(
+            call=self.call,
+            round=call_round,
+            user=expert,
+            signed_on=datetime.date(2026, 12, 1),
+            reference="EHPC-2026-123",
+        )
+        ExpertContract.objects.create(call=self.call, user=expert)
+        call_command("export_structure", "-o", self.export_path, stdout=StringIO())
+        ExpertContract.objects.all().delete()
+        Call.objects.filter(pk=self.call.pk).update(requires_expert_contract=False)
+        call_command(
+            "import_structure", "-i", self.export_path, "--update", stdout=StringIO()
+        )
+        self.call.refresh_from_db()
+        self.assertTrue(self.call.requires_expert_contract)
+        restored = ExpertContract.objects.get(uuid=signed.uuid)
+        self.assertEqual(
+            (restored.round, restored.user, restored.signed_on, restored.reference),
+            (call_round, expert, datetime.date(2026, 12, 1), "EHPC-2026-123"),
+        )
+        unsigned = ExpertContract.objects.get(round__isnull=True)
+        self.assertIsNone(unsigned.signed_on)
 
 
 class AwardedResourcesRoundTripTest(TestCase):

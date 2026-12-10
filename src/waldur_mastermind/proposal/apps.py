@@ -135,6 +135,8 @@ class ProposalConfig(AppConfig):
         register_role_change_guard(handlers.guard_call_reviewer_grant)
         # A call's panel members and reviewers are named where its team is.
         register_role_change_guard(call_team.guard_team_scope)
+        # On a call that requires it, only under a signed expert contract.
+        register_role_change_guard(call_team.guard_expert_contract)
         # A call manager reads the projects the call allocated, and in them
         # only the resources the allocation provisioned.
         register_read_only_project_provider(managers.get_call_managed_project_ids)
