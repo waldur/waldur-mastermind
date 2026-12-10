@@ -911,6 +911,65 @@ class CallTransferFormsTest(test.APITestCase):
             ["GPU"],
         )
 
+    def test_rule_from_a_question_of_a_group_travels(self):
+        group = self._add_repeating_group()
+        kind = group.get_children()[1]
+        # On a question placed after the group, so it is created later.
+        gpus = checklist_factories.QuestionFactory(
+            checklist=self.form,
+            order=10,
+            description="Uses GPUs",
+            question_type=QuestionTypes.BOOLEAN,
+            operator="",
+        )
+        checklist_factories.QuestionDependencyFactory(
+            question=kind,
+            depends_on_question=gpus,
+            required_answer_value=True,
+            operator="equals",
+        )
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        names = [q["description"] for q in questions]
+        self.assertGreater(names.index("Uses GPUs"), names.index("Kind"))
+        self.assertEqual(
+            questions[names.index("Kind")]["dependencies"],
+            [
+                {
+                    "depends_on": names.index("Uses GPUs"),
+                    "operator": "equals",
+                    "required_answer_value": True,
+                }
+            ],
+        )
+
+        new_call = self.imported_call(exported)
+        form = new_call.workflow_steps.get(key="administrative_check").checklist
+        imported_kind = form.questions.get(description="Kind")
+        self.assertEqual(imported_kind.parent.description, "Codes")
+        dependency = imported_kind.dependencies.get()
+        self.assertEqual(
+            dependency.depends_on_question, form.questions.get(description="Uses GPUs")
+        )
+        self.assertEqual(
+            (dependency.operator, dependency.required_answer_value), ("equals", True)
+        )
+
+    def test_rule_between_questions_of_a_group_is_refused(self):
+        self._add_repeating_group()
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        names = [q["description"] for q in questions]
+        questions[names.index("Kind")]["dependencies"] = [
+            {"depends_on": names.index("Code name"), "operator": "not_empty"}
+        ]
+        response = self.import_(exported)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(
+            f"checklists[0].questions[{names.index('Kind')}].dependencies[0]",
+            response.data,
+        )
+
     def test_question_of_a_group_must_name_an_earlier_group(self):
         self._add_repeating_group()
         for parent in (99, 0):
