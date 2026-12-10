@@ -65,9 +65,13 @@ from waldur_mastermind.policy.models import (
 from waldur_mastermind.policy.tests import factories as policy_factories
 from waldur_mastermind.proposal import call_templates, contributions
 from waldur_mastermind.proposal.enums import (
+    COIStatuses,
     COITypes,
     ContributorSources,
     ProposalDisclosureLevels,
+    ReviewerBidChoices,
+    ReviewerPoolInvitationStatuses,
+    ReviewerStandings,
     StepContributionStatuses,
     StepKinds,
     WorkflowStepInstanceStatuses,
@@ -85,8 +89,13 @@ from waldur_mastermind.proposal.models import (
     CallProposalRole,
     CallResourcePool,
     CallResourceTemplate,
+    CallReviewerPool,
     CallTemplate,
     CallWorkflowStep,
+    COIDisclosureForm,
+    ConflictOfInterest,
+    ExpertiseCategory,
+    MatchingConfiguration,
     Proposal,
     ProposalChangeRequest,
     ProposalRoleAssignment,
@@ -95,6 +104,12 @@ from waldur_mastermind.proposal.models import (
     RequestedOffering,
     RequestedResource,
     Review,
+    ReviewerAffiliation,
+    ReviewerBid,
+    ReviewerExpertise,
+    ReviewerProfile,
+    ReviewerProposalAffinity,
+    ReviewerPublication,
     ReviewerSuggestion,
     Round,
     RoundStep,
@@ -7117,10 +7132,8 @@ class ImportProposalHistoryTest(TestCase):
         self.assertTrue(all(before.values()))
 
         path = self._export()
-        # Reviewer profiles and pools are not exported, so a cleanup would
-        # take the reviewers with it: only these rows are dropped.
-        AssignmentBatch.objects.all().delete()
-        ReviewerSuggestion.objects.all().delete()
+        call_command("cleanup_structure", stdout=StringIO())
+        self.assertFalse(AssignmentBatch.objects.exists())
         call_command("import_structure", "-i", path, stdout=StringIO())
 
         self.assertEqual(self._created_times(self.ASSIGNMENT_MODELS), before)
@@ -7159,6 +7172,245 @@ class ImportProposalHistoryTest(TestCase):
             },
             {name: [time + a_day for time in times] for name, times in before.items()},
         )
+
+
+class ReviewerSideRoundTripTest(TestCase):
+    """A call's reviewers survive an export into an empty deployment: their
+    profiles and standing, the call's pool and how each invitation was
+    answered, the conflicts of interest recorded and the matching data, and
+    with the pool the assignment batches that hang off it."""
+
+    # Fields the export leaves behind: credentials for the reviewer's ORCID
+    # account, and the time of the last save.
+    NOT_EXPORTED = {
+        "id",
+        "modified",
+        "orcid_access_token",
+        "orcid_refresh_token",
+        "orcid_last_sync",
+    }
+    MODELS = (
+        ExpertiseCategory,
+        ReviewerProfile,
+        ReviewerAffiliation,
+        ReviewerExpertise,
+        ReviewerPublication,
+        MatchingConfiguration,
+        CallReviewerPool,
+        ConflictOfInterest,
+        COIDisclosureForm,
+        ReviewerProposalAffinity,
+        ReviewerBid,
+        AssignmentBatch,
+        AssignmentItem,
+    )
+    PAST = datetime.datetime(2024, 3, 1, 9, 0, tzinfo=datetime.UTC)
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        manager = proposal_factories.CallManagingOrganisationFactory()
+        self.call, _, _ = call_templates.import_template("extreme_scale", manager, None)
+        self.proposal = proposal_factories.ProposalFactory(
+            round=proposal_factories.RoundFactory(call=self.call), state="in_review"
+        )
+        self.staff = structure_factories.UserFactory(is_staff=True)
+        self.call_manager = structure_factories.UserFactory()
+
+        parent = proposal_factories.ExpertiseCategoryFactory()
+        child = proposal_factories.ExpertiseCategoryFactory(parent=parent, level=1)
+        self.profile = proposal_factories.ReviewerProfileFactory(
+            is_published=True,
+            published_at=self.PAST,
+            alternative_names=["A. Reviewer"],
+            orcid_access_token="secret",
+        )
+        proposal_factories.ReviewerAffiliationFactory(
+            reviewer_profile=self.profile,
+            organization=structure_factories.CustomerFactory(),
+        )
+        proposal_factories.ReviewerExpertiseFactory(
+            reviewer_profile=self.profile, expertise_category=child
+        )
+        proposal_factories.ReviewerPublicationFactory(
+            reviewer_profile=self.profile, coauthors=["B. Author"]
+        )
+        # Suspended by the operator, and has left since.
+        self.former = proposal_factories.ReviewerProfileFactory(
+            standing=ReviewerStandings.SUSPENDED,
+            standing_reason="Missed three deadlines.",
+            standing_changed_by=self.staff,
+            standing_changed_at=self.PAST,
+        )
+
+        proposal_factories.MatchingConfigurationFactory(call=self.call)
+        self.accepted = proposal_factories.CallReviewerPoolFactory(
+            call=self.call,
+            reviewer=self.profile,
+            invited_by=self.call_manager,
+            response_date=self.PAST,
+            override_reason="Accepted by phone.",
+            overridden_by=self.call_manager,
+            overridden_at=self.PAST,
+        )
+        proposal_factories.CallReviewerPoolFactory(
+            call=self.call,
+            reviewer=self.former,
+            invited_by=self.call_manager,
+            invitation_status=ReviewerPoolInvitationStatuses.DECLINED,
+            decline_reason="No time.",
+        )
+        proposal_factories.CallReviewerPoolFactory(
+            call=self.call,
+            reviewer=None,
+            invited_email="newcomer@example.com",
+            invitation_status=ReviewerPoolInvitationStatuses.PENDING,
+        )
+        proposal_factories.ConflictOfInterestFactory(
+            reviewer=self.former,
+            proposal=self.proposal,
+            conflicting_user=self.former.user,
+            status=COIStatuses.DISMISSED,
+            reviewed_by=self.call_manager,
+            reviewed_at=self.PAST,
+            review_notes="Different department.",
+        )
+        proposal_factories.COIDisclosureFormFactory(
+            reviewer=self.profile,
+            call=self.call,
+            certified=True,
+            certification_date=self.PAST,
+        )
+        ReviewerProposalAffinity.objects.create(
+            call=self.call,
+            reviewer=self.profile,
+            proposal=self.proposal,
+            affinity_score=0.7,
+            keyword_score=0.5,
+            text_score=0.9,
+        )
+        ReviewerBid.objects.create(
+            call=self.call,
+            reviewer=self.profile,
+            proposal=self.proposal,
+            bid=ReviewerBidChoices.EAGER,
+            comment="My field.",
+        )
+        batch = proposal_factories.AssignmentBatchFactory(
+            call=self.call, reviewer_pool_entry=self.accepted
+        )
+        proposal_factories.AssignmentItemFactory(batch=batch, proposal=self.proposal)
+
+        User.objects.filter(pk=self.former.user.pk).update(is_active=False)
+        # Times the models stamp themselves on save, long before the import.
+        for hours, model in enumerate(self.MODELS):
+            model.objects.update(
+                created=self.PAST - datetime.timedelta(days=30, hours=hours)
+            )
+        CallReviewerPool.objects.update(invited_at=self.PAST)
+        ConflictOfInterest.objects.update(detected_at=self.PAST)
+        ReviewerBid.objects.update(submitted_at=self.PAST, modified_at=self.PAST)
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def _rows(self):
+        """Every exported field of every row, related rows named by uuid; a
+        call's workflow steps round-trip by key, so by key."""
+
+        def value(row, field):
+            if field.is_relation:
+                related = getattr(row, field.name)
+                if related is None:
+                    return None
+                if isinstance(related, CallWorkflowStep):
+                    return related.key
+                return related.uuid.hex
+            return getattr(row, field.attname)
+
+        return {
+            model.__name__: sorted(
+                (
+                    {
+                        field.name: value(row, field)
+                        for field in model._meta.concrete_fields
+                        if field.name not in self.NOT_EXPORTED
+                    }
+                    for row in model.objects.all()
+                ),
+                key=lambda row: row["uuid"].hex,
+            )
+            for model in self.MODELS
+        }
+
+    def _reviewer_roles(self):
+        """The call's reviewer roles; the call is a new row after a round trip."""
+        call = Call.objects.get(uuid=self.call.uuid)
+        return list(
+            UserRole.objects.filter(
+                role__name=RoleEnum.CALL_REVIEWER,
+                content_type=ContentType.objects.get_for_model(Call),
+                object_id=call.pk,
+            ).values_list("uuid", "user__uuid", "is_active")
+        )
+
+    def _round_trip(self):
+        path = os.path.join(self.temp_dir, "export.json")
+        call_command("export_structure", "-o", path, stdout=StringIO())
+        call_command("cleanup_structure", stdout=StringIO())
+        self.assertFalse(ReviewerProfile.objects.exists())
+        output = StringIO()
+        call_command("import_structure", "-i", path, stdout=output)
+        return output.getvalue()
+
+    def test_the_reviewer_side_comes_back_as_it_was(self):
+        before = self._rows()
+        self.assertTrue(all(before.values()))
+
+        output = self._round_trip()
+
+        self.assertNotIn("Failed", output)
+        self.assertNotIn("Skipping", output)
+        # The call is a new row, so rows that name it are compared by uuid.
+        self.assertEqual(self._rows(), before)
+
+    def test_the_orcid_credentials_stay_behind(self):
+        self._round_trip()
+
+        profile = ReviewerProfile.objects.get(uuid=self.profile.uuid)
+        self.assertEqual(profile.orcid_access_token, "")
+        self.assertEqual(profile.orcid_id, self.profile.orcid_id)
+
+    def test_an_accepted_reviewer_keeps_the_reviewer_role_they_had(self):
+        before = self._reviewer_roles()
+        self.assertEqual(len(before), 1)
+
+        self._round_trip()
+
+        self.assertEqual(self._reviewer_roles(), before)
+
+    def test_an_accepted_reviewer_without_a_role_in_the_file_is_given_it(self):
+        path = os.path.join(self.temp_dir, "export.json")
+        call_command("export_structure", "-o", path, stdout=StringIO())
+        with open(path) as f:
+            data = json.load(f)
+        reviewer_role_uuids = {
+            role_uuid.hex for role_uuid, _, _ in self._reviewer_roles()
+        }
+        data["user_roles"] = [
+            row for row in data["user_roles"] if row["uuid"] not in reviewer_role_uuids
+        ]
+        with open(path, "w") as f:
+            json.dump(data, f)
+        call_command("cleanup_structure", stdout=StringIO())
+
+        call_command("import_structure", "-i", path, stdout=StringIO())
+
+        # Given anew, to the reviewer who accepted and not to the one who
+        # declined.
+        ((role_uuid, user_uuid, is_active),) = self._reviewer_roles()
+        self.assertNotIn(role_uuid.hex, reviewer_role_uuids)
+        self.assertEqual(user_uuid, self.profile.user.uuid)
+        self.assertTrue(is_active)
 
 
 class CallPanelsRoundTripTest(TestCase):
