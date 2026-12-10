@@ -1,11 +1,13 @@
 import re
 from datetime import timedelta
 
+from ddt import data, ddt
 from django.conf import settings
 from django.test import SimpleTestCase
 from django.utils import timezone
 from rest_framework import status, test
 
+from waldur_core.configuration import config
 from waldur_core.configuration.registry import secret_keys
 from waldur_core.configuration.secrets import (
     is_constance_secret,
@@ -174,6 +176,55 @@ def _create_pat(user, scopes):
     )
     pat._plaintext_token = full_token
     return pat
+
+
+@ddt
+class ResourceEndingEmailRemindersSettingTest(test.APITestCase):
+    """Held to the same rules as an offering's resource_expiration_reminders."""
+
+    def setUp(self):
+        self.url = "/api/override-settings/"
+        self.client.force_login(UserFactory(is_staff=True))
+
+    def _save(self, value):
+        return self.client.post(
+            self.url, {"RESOURCE_ENDING_EMAIL_REMINDERS": value}, format="json"
+        )
+
+    def test_staff_can_set_the_schedule(self):
+        response = self._save(["60", "30"])
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(config.RESOURCE_ENDING_EMAIL_REMINDERS, [60, 30])
+
+    def test_empty_schedule_is_allowed(self):
+        response = self._save([])
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(config.RESOURCE_ENDING_EMAIL_REMINDERS, [])
+
+    @data(
+        ["60", "soon"],
+        ["0"],
+        ["-5"],
+        ["3651"],
+        ["1.5"],
+        [str(n) for n in range(11, 0, -1)],
+    )
+    def test_invalid_schedule_is_rejected(self, value):
+        response = self._save(value)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("RESOURCE_ENDING_EMAIL_REMINDERS", response.data)
+        self.assertEqual(config.RESOURCE_ENDING_EMAIL_REMINDERS, [7, 1])
+
+    def test_non_staff_cannot_set_the_schedule(self):
+        self.client.force_login(UserFactory())
+
+        response = self._save(["60", "30"])
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(config.RESOURCE_ENDING_EMAIL_REMINDERS, [7, 1])
 
 
 class ConstanceSecretHelpersTest(SimpleTestCase):

@@ -53,6 +53,30 @@ class SettingAdminTest(TestCase):
                 posted[name] = value
         return posted
 
+    def test_an_invalid_resource_ending_schedule_is_not_saved(self):
+        url = reverse("admin:configuration_setting_changelist")
+        for value in ("60, soon", "0", "3651", ", ".join(map(str, range(11, 0, -1)))):
+            posted = self.posted_page(url)
+            posted["RESOURCE_ENDING_EMAIL_REMINDERS"] = value
+
+            response = self.client.post(url, posted)
+
+            self.assertIn(
+                "RESOURCE_ENDING_EMAIL_REMINDERS",
+                response.context["form"].errors,
+                value,
+            )
+            self.assertEqual(config.RESOURCE_ENDING_EMAIL_REMINDERS, [7, 1])
+
+    def test_a_resource_ending_schedule_is_saved_as_days(self):
+        url = reverse("admin:configuration_setting_changelist")
+        posted = self.posted_page(url)
+        posted["RESOURCE_ENDING_EMAIL_REMINDERS"] = "60, 30"
+
+        self.client.post(url, posted)
+
+        self.assertEqual(config.RESOURCE_ENDING_EMAIL_REMINDERS, [60, 30])
+
     def test_a_locked_setting_is_read_only(self):
         self.lock("SITE_NAME", "Portal")
         url = reverse("admin:configuration_setting_changelist")

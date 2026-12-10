@@ -26,7 +26,10 @@ from rest_framework import exceptions as rf_exceptions
 from waldur_core.configuration import config
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core import utils as core_utils
-from waldur_core.core.validators import is_potentially_dangerous_regex
+from waldur_core.core.validators import (
+    is_potentially_dangerous_regex,
+    parse_expiration_reminders,
+)
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.media import downscale
@@ -98,29 +101,13 @@ def create_offering_components(offering, custom_components=None):
             )
 
 
-# Ten years. Dates far enough ahead overflow the calendar.
-MAX_EXPIRATION_REMINDER_DAYS = 3650
-
-# Each day on the schedule sends every project member a mail per resource.
-MAX_EXPIRATION_REMINDERS = 10
-
-
 def get_offering_expiration_reminders(plugin_options) -> list[int]:
-    """Days before a resource's end date on which an offering with these plugin
-    options reminds its users, longest first. Days over the limit are left out.
-    Empty when resource_expiration_reminders is unset, invalid or longer than
-    MAX_EXPIRATION_REMINDERS: the dashboard and the reminder email fall back to
-    their own defaults."""
-    reminders = (plugin_options or {}).get("resource_expiration_reminders")
-    if not reminders or not isinstance(reminders, list):
-        return []
-    if len(reminders) > MAX_EXPIRATION_REMINDERS:
-        return []
-    try:
-        days = [int(r) for r in reminders]
-    except (TypeError, ValueError):
-        return []
-    return sorted((d for d in days if d <= MAX_EXPIRATION_REMINDER_DAYS), reverse=True)
+    """The offering's resource_expiration_reminders, read by
+    parse_expiration_reminders. Empty when unset or invalid: the dashboard and
+    the reminder email then fall back to their own defaults."""
+    return parse_expiration_reminders(
+        (plugin_options or {}).get("resource_expiration_reminders")
+    )
 
 
 def get_offering_costs(invoice_items):
