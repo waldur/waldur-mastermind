@@ -13,6 +13,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission, permission_factory
 from waldur_core.structure import permissions as structure_permissions
 from waldur_mastermind.marketplace import offering_templates
+from waldur_mastermind.marketplace.catalog import exporting as catalog_exporting
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import services as catalog_services
@@ -347,7 +348,7 @@ class ProviderOfferingTemplatesMixin:
                 _("Offering templates support these offering types: %s.")
                 % ", ".join(offering_templates.OFFERING_TYPES)
             )
-        export_data = self._build_offering_export_data(
+        export_data = catalog_exporting.export_offering_document(
             offering,
             {
                 "include_secret_options": False,
@@ -355,6 +356,7 @@ class ProviderOfferingTemplatesMixin:
                 "include_files": False,
                 "include_organization_groups": False,
             },
+            request=request,
         )
         template = serializers.OfferingTemplateSerializer(
             data={
@@ -408,7 +410,9 @@ class ProviderOfferingTemplatesMixin:
                     "its template was deleted."
                 )
             )
-        actual = self._build_offering_export_data(offering, TEMPLATE_DIFF_EXPORT)
+        actual = catalog_exporting.export_offering_document(
+            offering, TEMPLATE_DIFF_EXPORT, request=request
+        )
         values = offering.template_parameters or {}
         # Who may not see the template now sees no comparison with it.
         latest_visible = template.is_published or has_staff_access(request)
