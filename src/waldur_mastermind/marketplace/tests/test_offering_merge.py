@@ -859,9 +859,13 @@ class ProcessBillingSkipSideEffectsTest(TestCase):
 
     @mock.patch("waldur_mastermind.invoices.handlers.MarketplaceBillingService")
     def test_plan_change_is_billed_otherwise(self, billing):
+        old_plan_id = self.resource.plan_id
+        old_limits = dict(self.resource.limits or {})
         self.resource.plan = self.plans["large"]
         self.resource.save()
-        billing.handle_plan_change.assert_called_once_with(self.resource)
+        billing.handle_plan_change.assert_called_once_with(
+            self.resource, old_plan_id=old_plan_id, old_limits=old_limits
+        )
 
 
 def invoice_for(customer, months_ago, state):

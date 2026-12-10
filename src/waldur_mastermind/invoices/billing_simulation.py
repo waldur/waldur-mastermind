@@ -518,6 +518,13 @@ def _simulate(customer, changes, month) -> Simulation:
             continue
         resources[resource.pk] = resource
     switched, added, removed = set(), set(), set()
+    # As stored, before any change: a resize ahead of a switch is not what the
+    # switch replaces.
+    stored = {
+        pk: (resource.plan_id, dict(resource.limits or {}))
+        for pk, resource in resources.items()
+    }
+    before_switch = {}
     added_uuids = []
     for change in changes:
         if change.action == ADD:
@@ -544,13 +551,21 @@ def _simulate(customer, changes, month) -> Simulation:
             not_estimated += _unpriced_limit_changes(resource, change.limits)
             resource.limits = {**(resource.limits or {}), **change.limits}
         elif change.action == SWITCH:
+            before_switch.setdefault(
+                resource.pk,
+                stored.get(
+                    resource.pk, (resource.plan_id, dict(resource.limits or {}))
+                ),
+            )
             resource.plan = change.plan
             switched.add(resource.pk)
 
     one_off_items, order_items = [], []
     if not in_current_month:
         # The orders are placed today: they bill the current month.
-        one_off_items, order_items, rows = _bill_orders(resources, added, switched)
+        one_off_items, order_items, rows = _bill_orders(
+            resources, added, switched, before_switch
+        )
         not_estimated += rows
         _close_current_month(customer)
 
@@ -906,7 +921,9 @@ def _is_one_off(item) -> bool:
     )
 
 
-def _bill_orders(resources, added, switched) -> tuple[list, list, list[dict]]:
+def _bill_orders(
+    resources, added, switched, before_switch
+) -> tuple[list, list, list[dict]]:
     """Bill the orders of the additions and plan switches into the current
     month as the orders themselves will: the current month's campaigns and
     prices apply to their one-off fees. Returns the one-off items, every item
@@ -921,7 +938,10 @@ def _bill_orders(resources, added, switched) -> tuple[list, list, list[dict]]:
     for pk in sorted(added):
         MarketplaceBillingService.handle_resource_creation(resources[pk])
     for pk in sorted(switched):
-        MarketplaceBillingService.handle_plan_change(resources[pk])
+        old_plan_id, old_limits = before_switch[pk]
+        MarketplaceBillingService.handle_plan_change(
+            resources[pk], old_plan_id=old_plan_id, old_limits=old_limits
+        )
     billed = list(
         items.exclude(pk__in=before)
         .select_related(
