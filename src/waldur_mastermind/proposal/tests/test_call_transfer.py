@@ -383,12 +383,31 @@ class CallTransferTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(models.Call.objects.count(), calls_before)
 
+    def test_an_error_on_no_field_is_named_as_such(self):
+        exported = self.export().data["export_data"]
+        # A second template of the same name breaks (call, name).
+        index, offering = next(
+            (index, offering)
+            for index, offering in enumerate(exported["requested_offerings"])
+            if offering["resource_templates"]
+        )
+        templates = offering["resource_templates"]
+        templates.append(dict(templates[0]))
+        response = self.import_(exported)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(
+            "non_field_errors",
+            response.data[
+                f"requested_offerings[{index}].resource_templates[{len(templates) - 1}]"
+            ],
+        )
+
     def test_missing_required_field_is_rejected(self):
         exported = self.export().data["export_data"]
         del exported["rounds"][0]["start_time"]
         response = self.import_(exported)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("rounds[0]", response.data)
+        self.assertIn("start_time", response.data["rounds[0]"])
 
     @data(
         ("compliance_checklist", "Export control"),

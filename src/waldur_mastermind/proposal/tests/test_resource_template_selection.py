@@ -1,6 +1,7 @@
 import datetime
 from unittest import mock
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
@@ -249,7 +250,7 @@ class ResourceTemplateSelectionTestCase(APITestCase):
             ResourceTemplateSelectionModes.SINGLE
         )
 
-        with self.assertRaises(ValidationError):
+        with self.assertRaises(DjangoValidationError):
             self.call.clean()
 
     def test_create_rechecks_draft_state_under_lock(self):

@@ -26,13 +26,14 @@ import uuid
 from collections import Counter
 
 from django.contrib.contenttypes.models import ContentType
-from django.core.exceptions import ObjectDoesNotExist
+from django.core.exceptions import NON_FIELD_ERRORS, ObjectDoesNotExist
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models import Prefetch, Q
 from django.utils.translation import gettext
 from rest_framework import serializers
+from rest_framework.settings import api_settings
 
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
@@ -678,7 +679,18 @@ class _Importer:
             instance.validate_unique(exclude=identity)
             instance.validate_constraints(exclude=identity)
         except DjangoValidationError as e:
-            raise serializers.ValidationError({context: e.messages})
+            # Keyed by field where the model names one.
+            messages = (
+                {
+                    api_settings.NON_FIELD_ERRORS_KEY
+                    if field == NON_FIELD_ERRORS
+                    else field: field_messages
+                    for field, field_messages in e.message_dict.items()
+                }
+                if hasattr(e, "error_dict")
+                else e.messages
+            )
+            raise serializers.ValidationError({context: messages})
         except serializers.ValidationError as e:
             # Some proposal models raise DRF's ValidationError from clean().
             raise serializers.ValidationError({context: e.detail})
