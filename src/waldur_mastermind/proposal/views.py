@@ -62,7 +62,7 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions import models as permissions_models
 from waldur_core.permissions import utils as permissions_utils
-from waldur_core.permissions.enums import PermissionEnum, RoleEnum
+from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole, ProposalRole
 from waldur_core.permissions.utils import permission_factory
 from waldur_core.permissions.views import UserRoleMixin
@@ -6931,7 +6931,7 @@ class ProposalViewSet(
             return True
         if proposal.round.call_id in get_connected_calls(
             user, CallRole.MANAGER
-        ) or call_team.holds(user, proposal.round, RoleEnum.CALL_PANEL_MEMBER):
+        ) or call_team.reads_as_panel(user, proposal):
             return True
         # A reviewer -- with or without the call's reviewer role, which is the
         # pool and grants nothing by itself -- evaluates the proposals they

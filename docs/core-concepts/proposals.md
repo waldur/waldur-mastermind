@@ -301,6 +301,23 @@ sit on their panel again once given the next round, and count for no round
 they were not given. On a call whose team is named on the call, revoking the
 panel member role still takes its holder off the call's panels.
 
+### What a panel member reads
+
+A call's `panel_reads` says which proposals a panel member reads as the panel:
+
+- `all` (default): every submitted proposal of the rounds they sit for.
+- `own_panel`: only the submitted proposals routed to a panel they sit on or
+  chair (`Proposal.panel`). Whoever holds the panel chair or vice-chair seat
+  of the round, or of the call on a call whose team is the call's, still reads
+  every proposal of the round: the panel of panels, such as the Super Panel of
+  Regular Access. A proposal not routed to any panel is read by the seats and
+  the call's managers only, as is the round's ranking and its meeting notes.
+
+Sitting on a panel opens nothing by itself: only someone holding the panel
+member role for the proposal's round counts. The same rule decides who acts
+on a step through the panel member role, who is mailed about it, and who
+sees the proposal's applicant team.
+
 ### Panels
 
 A call may route its proposals to panels (`CallPanel`: `key`, `name`,

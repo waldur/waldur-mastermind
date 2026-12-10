@@ -45,6 +45,7 @@ from waldur_core.users.enums import InvitationState
 from waldur_core.users.models import GroupInvitation, Invitation
 from waldur_mastermind.proposal import models
 from waldur_mastermind.proposal.enums import (
+    PanelReads,
     ReviewerPoolInvitationStatuses,
     RoundLifecycleStates,
     TeamScopes,
@@ -317,6 +318,92 @@ def proposals_q(user, role_name, prefix=""):
     """Proposals of the rounds ``user`` holds ``role_name`` for, as a ``Q``
     on a proposal path ``prefix`` (``"proposal__"``, say)."""
     return Q(**{f"{prefix}round__in": round_ids(user, role_name)})
+
+
+def _panel_seat_q(user, prefix=""):
+    """Proposals of the rounds whose panel chair or vice-chair seat ``user``
+    holds: the round's, or the call's on a call whose team is the call's."""
+    return (
+        Q(**{f"{prefix}round__panel_chair": user})
+        | Q(**{f"{prefix}round__panel_vice_chair": user})
+        | Q(**{f"{prefix}round__call__panel_chair": user})
+        | Q(**{f"{prefix}round__call__panel_vice_chair": user})
+    )
+
+
+def _own_panel_ids(user):
+    return (
+        models.CallPanel.objects.filter(Q(members=user) | Q(chair=user))
+        .order_by()
+        .values("pk")
+    )
+
+
+def panel_proposals_q(user, prefix=""):
+    """Proposals ``user`` reads as a panel member, as a ``Q`` on a proposal
+    path ``prefix``: those of the rounds they hold the panel member role
+    for, narrowed on a call that keeps its panels to their own proposals
+    (``Call.panel_reads``) to those routed to a panel they sit on or chair,
+    unless they hold a panel chair seat of the round. Drafts and conflicts
+    of interest are the caller's to leave out."""
+    return proposals_q(user, RoleEnum.CALL_PANEL_MEMBER, prefix) & (
+        Q(**{f"{prefix}round__call__panel_reads": PanelReads.ALL})
+        | Q(**{f"{prefix}panel__in": _own_panel_ids(user)})
+        | _panel_seat_q(user, prefix)
+    )
+
+
+def reads_as_panel(user, proposal) -> bool:
+    """Whether ``user`` reads ``proposal`` as a panel member: one proposal
+    of ``panel_proposals_q``."""
+    if user is None or user.is_anonymous:
+        return False
+    call_round = proposal.round
+    if not holds(user, call_round, RoleEnum.CALL_PANEL_MEMBER):
+        return False
+    call = call_round.call
+    if call.panel_reads == PanelReads.ALL:
+        return True
+    if user.pk in chair_ids(call, call_round):
+        return True
+    panel = proposal.panel
+    return panel is not None and (
+        panel.chair_id == user.pk or panel.members.filter(pk=user.pk).exists()
+    )
+
+
+def panel_readers(users, proposal):
+    """``users`` but those who do not read ``proposal`` as the panel
+    (``reads_as_panel``), for a queryset of its round's panel members."""
+    call_round = proposal.round
+    call = call_round.call
+    if call.panel_reads == PanelReads.ALL:
+        return users
+    ids = chair_ids(call, call_round)
+    panel = proposal.panel
+    if panel is not None:
+        ids |= {panel.chair_id} - {None}
+        ids |= set(panel.members.values_list("pk", flat=True))
+    return users.filter(id__in=ids)
+
+
+def panel_round_ids(user):
+    """Ids of the rounds ``user`` reads as the panel as a whole (their
+    ranking and meeting notes): those they hold the panel member role for,
+    on a call whose panel members read every proposal, and those whose
+    panel chair seat they hold."""
+    return (
+        models.Round.objects.filter(id__in=round_ids(user, RoleEnum.CALL_PANEL_MEMBER))
+        .filter(
+            Q(call__panel_reads=PanelReads.ALL)
+            | Q(panel_chair=user)
+            | Q(panel_vice_chair=user)
+            | Q(call__panel_chair=user)
+            | Q(call__panel_vice_chair=user)
+        )
+        .order_by()
+        .values("pk")
+    )
 
 
 def chair_ids(call, round=None) -> set[int]:

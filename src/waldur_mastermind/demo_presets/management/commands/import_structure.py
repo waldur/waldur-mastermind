@@ -156,6 +156,7 @@ from waldur_mastermind.proposal.enums import (
     DEFAULT_CALL_STEPS_MAP,
     ChangeRequestParts,
     ContributorSources,
+    PanelReads,
     ProposalDisclosureLevels,
     ProposalRunStates,
     ReviewerStandings,
@@ -9079,6 +9080,7 @@ class Command(BaseCommand):
                     # Before the call's roles (``user_roles``): where its
                     # team is named decides which of them it may hold.
                     "team_scope": call_data.get("team_scope", TeamScopes.CALL),
+                    "panel_reads": call_data.get("panel_reads", PanelReads.ALL),
                     "fixed_duration_in_days": call_data.get("fixed_duration_in_days"),
                     "allowed_duration_months": call_data.get("allowed_duration_months")
                     or [],

@@ -1038,6 +1038,24 @@ class TeamScopes:
     )
 
 
+class PanelReads:
+    """Which proposals a call's panel member reads as the panel.
+
+    ``all``: every submitted proposal of the rounds they sit for.
+    ``own_panel``: those routed to a panel they sit on or chair; whoever
+    holds the panel chair or vice-chair seat of the round (or of the call)
+    still reads every one, as the panel of panels.
+    """
+
+    ALL = "all"
+    OWN_PANEL = "own_panel"
+
+    CHOICES = (
+        (ALL, "Every submitted proposal of the round"),
+        (OWN_PANEL, "The proposals of their own panel"),
+    )
+
+
 class UndecidedAtRoundCompletion:
     """What completing a round does with proposals still without a decision.
 

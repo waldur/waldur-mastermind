@@ -187,6 +187,10 @@ def _responsible_role_users(call_step, proposal=None):
     users = call_team.role_holders(
         call, role_name, proposal.round if proposal is not None else None
     )
+    if proposal is not None and role_name == RoleEnum.CALL_PANEL_MEMBER:
+        # Only their own panel's, on a call keeping its panels to their own
+        # proposals (``permissions.holds_call_role_on_proposal``).
+        users = call_team.panel_readers(users, proposal)
     if proposal is not None and role_name != RoleEnum.CALL_MANAGER:
         # A conflict of interest with the proposal keeps a call role's
         # holder off it (``permissions.holds_call_role_on_proposal``).

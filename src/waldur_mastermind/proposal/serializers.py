@@ -4123,6 +4123,7 @@ class ProtectedCallSerializer(PublicCallSerializer):
             "panel_vice_chair_name",
             "team_scope",
             "team_rounds",
+            "panel_reads",
             "proposal_slug_template",
             "project_description_template",
             "user_email_patterns",

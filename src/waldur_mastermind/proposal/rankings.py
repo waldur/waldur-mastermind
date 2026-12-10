@@ -32,7 +32,7 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions, serializers
 
 from waldur_core.permissions import models as permissions_models
-from waldur_core.permissions.enums import PermissionEnum, RoleEnum
+from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import get_scope_ids, has_permission_on_any_source
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_mastermind.proposal import (
@@ -177,7 +177,9 @@ def readable_rounds(user):
     if not user.is_support:
         rounds = rounds.filter(
             Q(call_id__in=_managed_call_ids(user))
-            | Q(id__in=call_team.round_ids(user, RoleEnum.CALL_PANEL_MEMBER))
+            # The panel, as a whole: not a member kept to their own
+            # panel's proposals (``Call.panel_reads``) without a chair seat.
+            | Q(id__in=call_team.panel_round_ids(user))
             # A results reader, once the round's results are out.
             | Q(
                 call_id__in=managers.get_results_readable_calls(user),
