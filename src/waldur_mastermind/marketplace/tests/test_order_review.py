@@ -382,6 +382,75 @@ class OrderApproveByProviderTest(test.APITransactionTestCase):
         order.refresh_from_db()
         self.assertEqual(order.resource.state, ResourceStates.OK)
 
+    @freeze_time("2020-01-02")
+    def test_provider_cannot_approve_creation_in_expired_project(self):
+        self.project.end_date = datetime.date(2020, 1, 1)
+        self.project.save()
+        offering = factories.OfferingFactory(
+            customer=self.fixture.customer, type=BASIC_OFFERING
+        )
+        order = factories.OrderFactory(
+            offering=offering,
+            project=self.project,
+            created_by=self.manager,
+            state=OrderStates.PENDING_PROVIDER,
+        )
+
+        response = self.approve_order(self.fixture.owner, order)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        order.refresh_from_db()
+        self.assertEqual(order.state, OrderStates.PENDING_PROVIDER)
+        order.resource.refresh_from_db()
+        self.assertEqual(order.resource.state, ResourceStates.CREATING)
+
+    @freeze_time("2020-01-02")
+    def test_provider_cannot_approve_creation_of_expired_resource(self):
+        offering = factories.OfferingFactory(
+            customer=self.fixture.customer, type=BASIC_OFFERING
+        )
+        order = factories.OrderFactory(
+            offering=offering,
+            project=self.project,
+            created_by=self.manager,
+            state=OrderStates.PENDING_PROVIDER,
+        )
+        order.resource.end_date = datetime.date(2020, 1, 1)
+        order.resource.save()
+
+        response = self.approve_order(self.fixture.owner, order)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        order.refresh_from_db()
+        self.assertEqual(order.state, OrderStates.PENDING_PROVIDER)
+
+    @freeze_time("2020-01-02")
+    def test_provider_can_approve_termination_in_expired_project(self):
+        # The end-date sweeps place these; refusing them would strand the
+        # resource the guard exists to let go of.
+        self.project.end_date = datetime.date(2020, 1, 1)
+        self.project.save()
+        offering = factories.OfferingFactory(
+            customer=self.fixture.customer, type=BASIC_OFFERING
+        )
+        resource = factories.ResourceFactory(
+            offering=offering, project=self.project, state=ResourceStates.OK
+        )
+        order = factories.OrderFactory(
+            offering=offering,
+            project=self.project,
+            created_by=self.manager,
+            type=OrderTypes.TERMINATE,
+            resource=resource,
+            state=OrderStates.PENDING_PROVIDER,
+        )
+
+        response = self.approve_order(self.fixture.owner, order)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        order.resource.refresh_from_db()
+        self.assertEqual(order.resource.state, ResourceStates.TERMINATED)
+
     def approve_order(self, user, order):
         self.client.force_authenticate(user)
         url = factories.OrderFactory.get_url(order, "approve_by_provider")

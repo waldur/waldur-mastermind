@@ -3,6 +3,7 @@ import logging
 from celery import shared_task
 from django.db import transaction
 from django.utils import timezone
+from rest_framework import serializers
 
 from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
@@ -287,6 +288,16 @@ def process_pending_start_date_orders():
                 actor=orders_utils.get_order_processing_user(order, system_robot),
                 dispatch=True,
                 from_states=(OrderStates.PENDING_START_DATE,),
+                refuse_expired_creation=True,
+            )
+        except serializers.ValidationError:
+            # A creation whose end date passed before its start date came:
+            # the end-date sweep cancels it instead of it being provisioned.
+            logger.info(
+                "Order %s (%s) is past its resource end date; leaving it to "
+                "the end-date sweep.",
+                order,
+                order.id,
             )
         except IncorrectStateException:
             # Canceled, rejected or started by someone else since the query

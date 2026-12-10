@@ -28,6 +28,7 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import order_checks
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import log as resources_log
@@ -70,6 +71,85 @@ def _ready_for_scheduled_termination_filter() -> Q:
         order__type=OrderTypes.TERMINATE,
         order__state=OrderStates.PENDING_CONSUMER,
     )
+
+
+# A creation still waiting for somebody: nothing exists at the provider yet.
+# OrderStates.PENDING_STATES is not used because it includes EXECUTING, which
+# is left out here: the provider is building the resource, and once it is OK
+# the sweep terminates it like any other.
+_UNPROVISIONED_ORDER_STATES = (
+    OrderStates.PENDING_CONSUMER,
+    OrderStates.PENDING_PROVIDER,
+    OrderStates.PENDING_PROJECT,
+    OrderStates.PENDING_START_DATE,
+)
+
+
+def _unprovisioned_orders(resources):
+    """Pending creation orders of ``resources`` still CREATING.
+
+    Restore is left out: it keeps the end date the resource was terminated
+    for, and cancelling it would leave no way to bring such a resource back.
+    """
+    return orders_models.Order.objects.filter(
+        resource__in=resources,
+        resource__state=ResourceStates.CREATING,
+        type=OrderTypes.CREATE,
+        state__in=_UNPROVISIONED_ORDER_STATES,
+    ).select_related(
+        "resource",
+        "resource__offering",
+        "resource__project",
+        "resource__project__customer",
+    )
+
+
+def _cancel_unprovisioned_orders(orders, effective_end, today, comment):
+    """Cancel the orders whose resource ended before it was provisioned.
+
+    The end-date sweeps terminate OK and ERRED resources only, and a terminate
+    order is refused for a CREATING one, so a creation still awaiting approval
+    when its end date passed was left pending for good: it held the expired
+    project open, and a provider could still approve it. Cancelling is the
+    termination here: a cancelled creation leaves the resource TERMINATED
+    (``update_resource_state_on_order_rejection_error_or_cancellation``), and
+    there is nothing at the provider to remove.
+
+    ``effective_end`` is the date the sweep terminates on, grace included, so a
+    creation is kept as long as a running resource would be kept.
+
+    An order that cannot be cancelled is logged and skipped, so one failure
+    does not hold back the rest of the sweep; the next run retries it.
+    """
+    for order in orders:
+        end = effective_end(order.resource)
+        if not end or end > today:
+            continue
+        try:
+            with transaction.atomic():
+                locked, _resource = order_checks.lock_resource_then_order(order)
+                # Approved or withdrawn since it was read: an executing order
+                # is the provider's to finish.
+                if locked.state not in _UNPROVISIONED_ORDER_STATES:
+                    continue
+                orders_services.cancel_order(order=locked, termination_comment=comment)
+        except Exception:
+            logger.exception(
+                "Unable to cancel %s order %s of resource %s past its end date %s.",
+                order.get_type_display(),
+                order.uuid.hex,
+                order.resource.uuid.hex,
+                end,
+            )
+            continue
+        logger.info(
+            "Cancelled %s order %s of resource %s: its end date passed on %s "
+            "before it was provisioned.",
+            order.get_type_display(),
+            order.uuid.hex,
+            order.resource.uuid.hex,
+            end,
+        )
 
 
 def _pause_before_scheduled_termination(resources, pause=None):
@@ -210,6 +290,17 @@ def terminate_resources_if_project_end_date_has_been_reached():
                 terminating,
                 termination_comment=comment,
             )
+
+        # Child offerings are included, unlike the termination above: a
+        # pending creation does not go away with its parent, and provider
+        # approval refuses it, so without this it would hold the project open.
+        _cancel_unprovisioned_orders(
+            _unprovisioned_orders(resources),
+            resources_models.Resource.project_effective_end,
+            today,
+            f"Project end date for this offering has been reached on {today} "
+            "before the resource was provisioned.",
+        )
 
 
 @shared_task(
@@ -503,6 +594,14 @@ def terminate_expired_resources():
     end date as a hard stop.
     """
     today = timezone.localdate()
+    _cancel_unprovisioned_orders(
+        _unprovisioned_orders(
+            resources_models.Resource.objects.filter(end_date__lte=today)
+        ),
+        resources_models.Resource.resource_effective_end,
+        today,
+        f"Resource expired on {today} before it was provisioned.",
+    )
     candidates = (
         resources_models.Resource.objects.filter(
             _ready_for_scheduled_termination_filter(),

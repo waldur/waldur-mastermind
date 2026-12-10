@@ -25,6 +25,9 @@ from waldur_mastermind.marketplace.orders import order_approval, order_checks
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.orders.services.execution import (
+    check_creation_end_date_not_reached,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -267,13 +270,14 @@ def approve_by_provider(
     """Approve a ``PENDING_PROVIDER`` order under a row lock, validating and
     applying any provider-supplied attributes."""
     with transaction.atomic():
-        locked, _resource = order_checks.lock_resource_then_order(
+        locked, locked_resource = order_checks.lock_resource_then_order(
             order, ("project", "offering", "plan", "resource")
         )
         if locked.state != OrderStates.PENDING_PROVIDER:
             raise IncorrectStateException(
                 _("Order is no longer pending provider review.")
             )
+        check_creation_end_date_not_reached(locked, locked_resource)
 
         order_checks.apply_provider_approval_attributes(locked, provider_attributes)
         locked.review_by_provider(reviewer)

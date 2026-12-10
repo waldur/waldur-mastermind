@@ -9,8 +9,10 @@ from collections.abc import Collection
 from typing import Any
 
 from django.db import transaction
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django_fsm import TransitionNotAllowed
+from rest_framework import serializers
 
 from waldur_core.core import events as domain_events
 from waldur_core.core.enums import CoreStates
@@ -35,6 +37,36 @@ from waldur_mastermind.marketplace.resources import models as resources_models
 logger = logging.getLogger(__name__)
 
 
+def check_creation_end_date_not_reached(
+    order: orders_models.Order,
+    resource: resources_models.Resource | None,
+) -> None:
+    """Refuse to provision a resource whose end date has already passed.
+
+    Called under the ``lock_resource_then_order`` lock by every command that
+    takes a creation out of pending review: ``approve_by_provider``, and
+    ``start_order_execution`` for the site agent's ``set_state_executing`` and
+    the start-date release. The consumer side
+    refuses through ``check_project_end_date``, which cannot be used here: it
+    would also refuse the terminate orders the end-date sweeps place in expired
+    projects, which a provider has to approve. So only creation is checked,
+    against the date the sweeps terminate on, which is also when they cancel
+    the order. Restore keeps the end date the resource was terminated for, so
+    it is not refused.
+    """
+    if order.type != OrderTypes.CREATE or resource is None:
+        return
+    end = resource.effective_end_date
+    if end and end <= timezone.localdate():
+        raise serializers.ValidationError(
+            _(
+                "The end date of this resource or its project passed on "
+                "%(date)s, so it can no longer be provisioned."
+            )
+            % {"date": end}
+        )
+
+
 def start_order_execution(
     *,
     order: orders_models.Order,
@@ -42,6 +74,7 @@ def start_order_execution(
     dispatch: bool = False,
     update_resource_state: bool = False,
     from_states: Collection[int] | None = None,
+    refuse_expired_creation: bool = False,
 ) -> orders_models.Order:
     """Transition an order to ``EXECUTING`` (locking Resource then Order) and
     optionally queue processor execution.
@@ -49,6 +82,12 @@ def start_order_execution(
     ``from_states`` narrows the states the order may start from, re-checked
     under the lock; an order outside them, or one the transition does not
     allow, is refused with ``IncorrectStateException``.
+
+    ``refuse_expired_creation`` refuses, with ``ValidationError``, a creation
+    whose resource end date has passed (``check_creation_end_date_not_reached``).
+    It is for callers that release a creation from pending review. Callers that
+    only mirror a state reached elsewhere, such as a remote order already
+    executing, leave it off.
     """
     with transaction.atomic():
         locked, locked_resource = order_checks.lock_resource_then_order(order)
@@ -61,6 +100,8 @@ def start_order_execution(
                 _("Order in state %(state)s cannot start executing.")
                 % {"state": getattr(locked, "get_state_display")()}
             )
+        if refuse_expired_creation:
+            check_creation_end_date_not_reached(locked, locked_resource)
         locked.save(update_fields=["state"])
 
         if update_resource_state and locked_resource is not None:
