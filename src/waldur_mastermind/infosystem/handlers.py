@@ -1,4 +1,3 @@
-from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import ValidationError
 
@@ -13,14 +12,14 @@ from waldur_core.permissions.utils import (
     get_update_permission,
     has_permission,
 )
-from waldur_core.structure import models as structure_models
+from waldur_mastermind.marketplace.resources import events as resource_events
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import bindings, enums, gating, models
 
 
 def _has_work(resource_id, customer_id) -> bool:
-    """Whether a save of this resource can change any binding: it holds one,
+    """Whether a change of this resource can change any binding: it holds one,
     or a component of its organisation selects resources."""
     return (
         models.Binding.objects.filter(
@@ -34,32 +33,35 @@ def _has_work(resource_id, customer_id) -> bool:
     )
 
 
-def update_bindings_on_resource_save(sender, instance, created=False, **kwargs):
-    """Bind a resource its components select, and end the bindings it no
-    longer fits, once the save that changed it has committed. Resources are
-    saved constantly, so nothing is scheduled unless the feature is on and
-    the save can matter."""
+#: The resource events after which a resource may be bound to another
+#: component, or no longer to its own: what a selector reads (state, plan,
+#: project, name) changed. A resource that errs before it is ever in service,
+#: and one imported or changed without these events, waits for the periodic
+#: re-evaluation (``tasks.reevaluate_bindings``).
+BINDING_EVENTS = (
+    resource_events.ResourceActivated
+    | resource_events.ResourceTerminated
+    | resource_events.ResourcePlanChanged
+    | resource_events.ResourceMoved
+    | resource_events.ResourceRenamed
+)
+
+
+def update_bindings_on_resource_change(event):
+    """Subscribed on commit to ``BINDING_EVENTS``: bind a resource its
+    components select, and end the bindings it no longer fits. Resources
+    change constantly, so nothing is done unless the feature is on and the
+    change can matter."""
     if get_skip_side_effects() or not gating.is_on_for_anyone(enums.FEATURE):
         return
-    customer_id = (
-        structure_models.Project.all_objects.filter(pk=instance.project_id)
-        .values_list("customer_id", flat=True)
+    resource = (
+        resources_models.Resource.objects.filter(pk=event.resource.pk)
+        .select_related("project", "offering", "plan")
         .first()
     )
-    if customer_id is None or not _has_work(instance.pk, customer_id):
+    if resource is None or not _has_work(resource.pk, resource.project.customer_id):
         return
-    resource_id = instance.pk
-
-    def update():
-        resource = (
-            resources_models.Resource.objects.filter(pk=resource_id)
-            .select_related("project", "offering", "plan")
-            .first()
-        )
-        if resource is not None:
-            bindings.sync_resource(resource)
-
-    transaction.on_commit(update)
+    bindings.sync_resource(resource)
 
 
 def retire_environments_of_moved_project(
@@ -79,10 +81,6 @@ def retire_environments_of_moved_project(
         bindings.sync_environment(environment)
     if gating.is_on_for_anyone(enums.FEATURE):
         bindings.sync_project_resources(project)
-
-
-def end_bindings_on_resource_delete(sender, instance, **kwargs):
-    bindings.end_bindings_of_deleted_resource(instance)
 
 
 def revoke_roles_on_environment_deletion(sender, instance, **kwargs):

@@ -364,7 +364,7 @@ def _edges(environment, components) -> list[availability_module.Edge]:
 
 def analyse(environment: models.InfosystemEnvironment, user=None) -> dict:
     sites: dict = {}
-    live = models.Binding.objects.filter(unbound_at__isnull=True).select_related(
+    live = models.Binding.objects.filter(models.live_bindings()).select_related(
         *_related("resource__offering"), "resource__plan"
     )
     components = list(

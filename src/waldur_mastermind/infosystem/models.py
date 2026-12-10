@@ -326,6 +326,17 @@ class Component(
         return f"{self.environment} / {self.name}"
 
 
+def live_bindings(prefix: str = "") -> Q:
+    """The bindings that stand now, through the relation ``prefix`` (such as
+    ``"bindings__"``): not ended, and their resource still exists. Deleting a
+    resource clears the binding's foreign key without ending it; the periodic
+    re-evaluation (``bindings.sync_environment``) ends it, and until then it
+    counts as live nowhere."""
+    return Q(
+        **{f"{prefix}unbound_at__isnull": True, f"{prefix}resource__isnull": False}
+    )
+
+
 class Binding(core_models.UuidMixin, models.Model):
     """One resource, or one object inside a resource, behind a component for
     a period of time. A recreated resource ends one binding and starts
@@ -381,7 +392,8 @@ class Binding(core_models.UuidMixin, models.Model):
 
     @property
     def is_live(self):
-        return self.unbound_at is None
+        """As ``live_bindings`` tells."""
+        return self.unbound_at is None and self.resource_id is not None
 
 
 class OfferingSite(models.Model):
