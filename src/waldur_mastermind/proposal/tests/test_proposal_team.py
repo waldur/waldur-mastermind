@@ -113,6 +113,8 @@ class SubmissionNeedsManagerTest(ProposalTeamMixin, test.APITestCase):
             {
                 "can_submit": False,
                 "error": str(models.MISSING_PROPOSAL_MANAGER_MESSAGE),
+                "code": None,
+                "unanswered_questions": None,
             },
         )
 

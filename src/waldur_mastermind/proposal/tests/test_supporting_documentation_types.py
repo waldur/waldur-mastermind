@@ -150,14 +150,30 @@ class SubmitTest(test.APITestCase):
             "This call accepts supporting documents only as PDF; remove budget.docx."
         )
         self.assertIn(message, response.data)
-        self.assertEqual(verdict, {"can_submit": False, "error": message})
+        self.assertEqual(
+            verdict,
+            {
+                "can_submit": False,
+                "error": message,
+                "code": None,
+                "unanswered_questions": None,
+            },
+        )
         self.proposal.refresh_from_db()
         self.assertEqual(self.proposal.state, ProposalStates.DRAFT)
 
     def test_a_document_in_an_accepted_format_submits(self, _notify):
         restrict(self.call, ["pdf", "docx"])
 
-        self.assertEqual(self.can_submit(), {"can_submit": True, "error": None})
+        self.assertEqual(
+            self.can_submit(),
+            {
+                "can_submit": True,
+                "error": None,
+                "code": None,
+                "unanswered_questions": None,
+            },
+        )
         response = self.submit()
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
@@ -172,7 +188,15 @@ class SubmitTest(test.APITestCase):
         restrict(self.call, ["docx"])
 
         self.assertEqual(self.proposal.disallowed_supporting_documents(), [])
-        self.assertEqual(self.can_submit(), {"can_submit": True, "error": None})
+        self.assertEqual(
+            self.can_submit(),
+            {
+                "can_submit": True,
+                "error": None,
+                "code": None,
+                "unanswered_questions": None,
+            },
+        )
 
     def test_a_proposal_list_reports_the_refusal(self, _notify):
         restrict(self.call, ["pdf"])

@@ -188,7 +188,15 @@ class SubmitVerdictTest(test.APITestCase):
             factories.ProposalFactory.get_url(self.proposal, "submit")
         )
 
-        self.assertEqual(detail, {"can_submit": False, "error": message})
+        self.assertEqual(
+            detail,
+            {
+                "can_submit": False,
+                "error": message,
+                "code": None,
+                "unanswered_questions": None,
+            },
+        )
         self.assertEqual(listed, detail)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn(message, str(response.data))
@@ -198,7 +206,15 @@ class SubmitVerdictTest(test.APITestCase):
 
         detail, listed = self.verdicts()
 
-        self.assertEqual(detail, {"can_submit": True, "error": None})
+        self.assertEqual(
+            detail,
+            {
+                "can_submit": True,
+                "error": None,
+                "code": None,
+                "unanswered_questions": None,
+            },
+        )
         self.assertEqual(listed, detail)
 
 

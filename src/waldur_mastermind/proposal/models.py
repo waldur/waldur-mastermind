@@ -22,7 +22,7 @@ from django.utils.translation import ngettext
 from model_utils import FieldTracker
 from model_utils.models import TimeStampedModel
 from model_utils.tracker import FieldInstanceTracker
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import ErrorDetail, ValidationError
 
 import waldur_core.media.mixins
 from waldur_core.checklist import enums as checklist_enums
@@ -153,11 +153,23 @@ MISSING_PROPOSAL_MANAGER_MESSAGE = _(
 )
 
 
+# The code a refusal for unanswered compliance questions carries, for a
+# client to tell it from the others and show the questions themselves.
+UNANSWERED_COMPLIANCE_CODE = "unanswered_compliance_questions"
+
+
 def unanswered_compliance_message(count):
-    return _(
-        "Answer the required questions of the compliance checklist: "
-        "%(count)s unanswered."
-    ) % {"count": count}
+    """Why the compliance checklist holds the submission back. It counts the
+    questions; which ones they are is given apart, as structured data, for a
+    client to show each at its place on the form."""
+    return ErrorDetail(
+        _(
+            "Answer the required questions of the compliance checklist: "
+            "%(count)s unanswered."
+        )
+        % {"count": count},
+        code=UNANSWERED_COMPLIANCE_CODE,
+    )
 
 
 def supporting_documents_shortfall_message(required, attached):
@@ -4860,6 +4872,9 @@ class Proposal(
         compliance checklist. ``run_registered_checks=False`` leaves out the
         checks other apps registered (``submission_checks``), which changes to
         a post-award run do not consult.
+
+        A refusal for unanswered compliance questions is an ``ErrorDetail``
+        whose code is ``UNANSWERED_COMPLIANCE_CODE``.
         """
         if self.round.call.state != CallStates.ACTIVE:
             return False, CALL_NOT_ACTIVE_MESSAGE
@@ -4996,15 +5011,31 @@ class Proposal(
             return duration_options_message(allowed)
         return None
 
+    def _unanswered_compliance_question_ids(self) -> set[int]:
+        checklist = self.round.call.compliance_checklist
+        if not checklist:
+            return set()
+        completion = self.get_checklist_completion_for(checklist)
+        answers = completion.get_latest_answers() if completion else {}
+        return checklist.get_progress(answers).unanswered_required_question_ids
+
     def unanswered_compliance_questions(self) -> int:
         """How many required questions of the call's compliance checklist the
         proposal has left unanswered, counting only those shown for its answers."""
-        checklist = self.round.call.compliance_checklist
-        if not checklist:
-            return 0
-        completion = self.get_checklist_completion_for(checklist)
-        answers = completion.get_latest_answers() if completion else {}
-        return len(checklist.get_progress(answers).unanswered_required_question_ids)
+        return len(self._unanswered_compliance_question_ids())
+
+    def unanswered_compliance_question_list(self) -> list:
+        """The required questions of the call's compliance checklist the
+        proposal has left unanswered, in the form's order. A question its
+        dependencies hide for the proposal's answers is never among them."""
+        ids = self._unanswered_compliance_question_ids()
+        if not ids:
+            return []
+        return list(
+            self.round.call.compliance_checklist.questions.filter(id__in=ids).order_by(
+                "order", "id"
+            )
+        )
 
     def save(self, *args, **kwargs):
         if not self.slug:

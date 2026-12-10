@@ -5657,9 +5657,39 @@ class ProposalWithdrawSerializer(serializers.Serializer):
     reason = serializers.CharField(required=False, allow_blank=True, max_length=2000)
 
 
+class UnansweredComplianceQuestionSerializer(serializers.Serializer):
+    uuid = serializers.UUIDField()
+    description = serializers.CharField()
+
+
+def unanswered_compliance_question_data(questions):
+    return [
+        {"uuid": question.uuid.hex, "description": question.description}
+        for question in questions
+    ]
+
+
 class ProposalCanSubmitResponseSerializer(serializers.Serializer):
     can_submit = serializers.BooleanField()
     error = serializers.CharField(allow_null=True)
+    code = serializers.CharField(
+        allow_null=True,
+        help_text=(
+            "What holds the submission back, for a client to tell the refusals "
+            "apart: 'unanswered_compliance_questions', or null where the "
+            "refusal has no code yet."
+        ),
+    )
+    unanswered_questions = UnansweredComplianceQuestionSerializer(
+        many=True,
+        allow_null=True,
+        help_text=(
+            "With the code 'unanswered_compliance_questions', the required "
+            "compliance questions left unanswered, in the form's order. Null "
+            "otherwise, and for a viewer who may not read the proposal's "
+            "checklist: which questions show depends on the answers."
+        ),
+    )
 
 
 class ProposalChangeRequestSerializer(serializers.ModelSerializer):
@@ -6290,7 +6320,27 @@ class ProposalSerializer(
             can_submit, error = obj.can_submit(run_registered_checks=False)
         else:
             can_submit, error = obj.can_submit()
-        return {"can_submit": can_submit, "error": error}
+        code = getattr(error, "code", None)
+        unanswered = None
+        if code == models.UNANSWERED_COMPLIANCE_CODE and self._reads_checklist(obj):
+            unanswered = unanswered_compliance_question_data(
+                obj.unanswered_compliance_question_list()
+            )
+        return {
+            "can_submit": can_submit,
+            "error": error,
+            "code": code,
+            "unanswered_questions": unanswered,
+        }
+
+    def _reads_checklist(self, obj):
+        """Whether the viewer may read the proposal's compliance answers: the
+        questions shown depend on them, so naming the unanswered ones tells
+        what was answered."""
+        request = self.context.get("request")
+        return bool(request) and proposal_permissions.reads_proposal_checklist(
+            request, obj
+        )
 
     def _pending_changes(self, obj):
         """The open requests for changes to the applicant on ``obj``, read
