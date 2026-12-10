@@ -16,7 +16,7 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from waldur_core.checklist.models import Answer, ChecklistCompletion
+from waldur_core.checklist.models import Answer, ChecklistCompletion, QuestionDependency
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.core.models import User
 from waldur_core.logging.enums import EventType
@@ -7544,3 +7544,70 @@ class CallPanelsRoundTripTest(TestCase):
         call_command("import_structure", "-i", export_path, stdout=StringIO())
 
         self.assertEqual(self._snapshot(), before)
+
+
+class QuestionDependencyValidationTest(TestCase):
+    """The import stores only the dependencies the API would: one it would
+    refuse breaks every replay of the call (its mail, dry run, scenarios)."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.temp_dir, "structure.json")
+        checklist = checklist_factories.ChecklistFactory()
+        self.question = checklist_factories.QuestionFactory(checklist=checklist)
+        self.yes_no = checklist_factories.QuestionFactory(
+            checklist=checklist, question_type="boolean"
+        )
+        self.text = checklist_factories.QuestionFactory(
+            checklist=checklist, question_type="text_input"
+        )
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir)
+
+    def _import(self, depends_on, operator, value):
+        dependency_uuid = uuid.uuid4().hex
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "question_dependencies": [
+                        {
+                            "uuid": dependency_uuid,
+                            "question_uuid": self.question.uuid.hex,
+                            "depends_on_question_uuid": depends_on.uuid.hex,
+                            "operator": operator,
+                            "required_answer_value": value,
+                        }
+                    ]
+                },
+                f,
+            )
+        output = StringIO()
+        call_command("import_structure", "-i", self.path, stdout=output)
+        return (
+            QuestionDependency.objects.filter(uuid=dependency_uuid).first(),
+            output.getvalue(),
+        )
+
+    def test_an_operator_the_question_does_not_take_is_refused(self):
+        dependency, output = self._import(self.yes_no, "in", [False])
+
+        self.assertIsNone(dependency)
+        self.assertIn("is not valid for the question", output)
+
+    def test_a_text_question_takes_contains_not_in(self):
+        dependency, output = self._import(self.text, "in", ["Other"])
+
+        self.assertIsNone(dependency)
+        self.assertIn("Invalid operator 'in'", output)
+
+    def test_a_valid_dependency_is_stored(self):
+        dependency, _ = self._import(self.yes_no, "equals", False)
+
+        self.assertEqual(dependency.depends_on_question, self.yes_no)
+        self.assertIs(dependency.required_answer_value, False)
+
+    def test_not_empty_stores_no_value(self):
+        dependency, _ = self._import(self.text, "not_empty", None)
+
+        self.assertEqual(dependency.required_answer_value, [])

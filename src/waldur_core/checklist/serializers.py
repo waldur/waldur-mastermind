@@ -129,6 +129,39 @@ def group_dependency_error(parent_id, checklist_id, depends_on_question):
     return None
 
 
+def dependency_error(question, depends_on_question, operator, required_answer_value):
+    """Why ``question`` cannot depend on ``depends_on_question`` with
+    ``operator`` and ``required_answer_value``, or None when it can.
+
+    Every writer of a dependency asks it, so the API and an import store
+    only what the other can read back.
+    """
+    error = group_dependency_error(
+        question.parent_id, question.checklist_id, depends_on_question
+    )
+    if error:
+        return error
+    if models.QuestionDependency.is_circular(question, depends_on_question):
+        return "Question cannot depend on itself"
+    question_type = depends_on_question.question_type
+    if operator != "not_empty":
+        if required_answer_value is None:
+            return (
+                "A required answer value is needed unless the operator is 'not_empty'."
+            )
+        if not utils.is_valid_condition_value(required_answer_value, question_type):
+            return (
+                f"Required answer value '{required_answer_value}' is not valid for "
+                f"the question '{depends_on_question}' (type: {question_type})."
+            )
+    if not utils.is_valid_operator_for_question_type(question_type, operator):
+        return (
+            f"Invalid operator '{operator}' for the question "
+            f"'{depends_on_question}' (type: {question_type})."
+        )
+    return None
+
+
 class QuestionDependencySerializer(
     core_serializers.AugmentedSerializerMixin, serializers.HyperlinkedModelSerializer
 ):
@@ -157,37 +190,14 @@ class QuestionDependencySerializer(
         required_answer_value = attrs.get("required_answer_value")
         operator = attrs.get("operator")
 
-        error = group_dependency_error(
-            question.parent_id, question.checklist_id, depends_on_question
+        error = dependency_error(
+            question, depends_on_question, operator, required_answer_value
         )
         if error:
             raise serializers.ValidationError(error)
-
-        # Check for circular dependencies
-        if models.QuestionDependency.is_circular(question, depends_on_question):
-            raise serializers.ValidationError("Question cannot depend on itself")
-
         if operator == "not_empty":
             # The column is not nullable; the value means nothing here.
             attrs["required_answer_value"] = []
-        elif required_answer_value is None:
-            raise serializers.ValidationError(
-                "A required answer value is needed unless the operator is 'not_empty'."
-            )
-        elif not utils.is_valid_condition_value(
-            required_answer_value, depends_on_question.question_type
-        ):
-            raise serializers.ValidationError(
-                f"Required answer value '{required_answer_value}' is not valid for the question '{depends_on_question}' (type: {depends_on_question.question_type})."
-            )
-
-        # Validate operator
-        if not utils.is_valid_operator_for_question_type(
-            depends_on_question.question_type, operator
-        ):
-            raise serializers.ValidationError(
-                f"Invalid operator '{operator}' for the question '{depends_on_question}' (type: {depends_on_question.question_type})."
-            )
 
         return attrs
 
