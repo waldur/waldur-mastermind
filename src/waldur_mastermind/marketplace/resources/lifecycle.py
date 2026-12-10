@@ -28,8 +28,8 @@ NOT_YET_IN_SERVICE = (ResourceStates.CREATING,)
 MAYBE_IN_SERVICE = (ResourceStates.ERRED, ResourceStates.TERMINATED)
 
 
-#: The fields whose change a lifecycle event announces.
-ANNOUNCED_FIELDS = ("state", "plan_id", "limits")
+#: The fields whose change an event of a save announces.
+ANNOUNCED_FIELDS = ("state", "plan_id", "limits", "name")
 
 
 def _written_change(resource: "Resource", written_fields, field, *names) -> bool:
@@ -39,8 +39,8 @@ def _written_change(resource: "Resource", written_fields, field, *names) -> bool
 
 
 def may_announce(resource: "Resource", update_fields: Iterable[str] | None) -> bool:
-    """Whether this save of ``resource`` may send lifecycle events: it is not
-    the one that creates it, and it writes a changed state, plan or limits.
+    """Whether this save of ``resource`` may send events: it is not the one
+    that creates it, and it writes a changed state, plan, limits or name.
 
     ``Resource.save`` opens a transaction only then: a save that announces
     nothing keeps what a receiver of its own signals records before raising,
@@ -59,9 +59,10 @@ def may_announce(resource: "Resource", update_fields: Iterable[str] | None) -> b
 
 def classify(
     resource: "Resource", update_fields: Iterable[str] | None = None
-) -> list[events.ResourceLifecycleEvent]:
+) -> list[events.ResourceSaveEvent]:
     """The moments one save of an existing ``resource`` was, in the order
-    receivers get them: activation, termination, plan change, limits change.
+    receivers get them: activation, termination, plan change, limits change,
+    rename.
 
     Read from the tracker during the save (``post_save``), before it resets.
     A field the save does not write has not changed, whatever the instance
@@ -73,7 +74,7 @@ def classify(
     def changed(field, *names):
         return _written_change(resource, written_fields, field, *names)
 
-    found: list[events.ResourceLifecycleEvent] = []
+    found: list[events.ResourceSaveEvent] = []
     previous_state = tracker.previous("state")
     if changed("state") and previous_state is not None:
         if _went_into_service(resource, previous_state):
@@ -109,6 +110,12 @@ def classify(
         found.append(
             events.ResourceLimitsChanged(
                 resource=resource, old_limits=dict(tracker.previous("limits") or {})
+            )
+        )
+    if changed("name"):
+        found.append(
+            events.ResourceRenamed(
+                resource=resource, old_name=tracker.previous("name") or ""
             )
         )
     return found

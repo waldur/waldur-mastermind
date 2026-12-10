@@ -1,10 +1,10 @@
 """What happened to a resource.
 
-The lifecycle events are decided once when the resource is saved:
-``resources.lifecycle.classify`` tells, for one save of a ``Resource``, which
-of these moments it was, and ``Resource.save`` publishes each
-(``waldur_core.core.events``) inside the transaction of the save. The others
-are published by the resource command that did it: ``ResourceMoved`` by
+The lifecycle events, and ``ResourceRenamed``, are decided once when the
+resource is saved: ``resources.lifecycle.classify`` tells, for one save of a
+``Resource``, which of these moments it was, and ``Resource.save`` publishes
+each (``waldur_core.core.events``) inside the transaction of the save. The
+others are published by the resource command that did it: ``ResourceMoved`` by
 ``move_resource``, ``ResourceGracePeriodChanged`` when the grace period signal
 is logged (``resources.utils``).
 
@@ -61,6 +61,20 @@ class ResourceLimitsChanged:
 ResourceLifecycleEvent = (
     ResourceActivated | ResourceTerminated | ResourcePlanChanged | ResourceLimitsChanged
 )
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class ResourceRenamed:
+    """The resource's name changed. Not a lifecycle event: nothing billed or
+    kept in plan periods depends on the name, so the subscribers of
+    ``ResourceLifecycleEvent`` do not get it."""
+
+    resource: "Resource"
+    old_name: str
+
+
+#: What one save of a resource may announce (``resources.lifecycle.classify``).
+ResourceSaveEvent = ResourceLifecycleEvent | ResourceRenamed
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
