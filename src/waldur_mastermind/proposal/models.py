@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import os
 import secrets
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -32,6 +33,7 @@ from waldur_core.core import models as core_models
 from waldur_core.core.enums import ReviewStates
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.logging.mixins import LoggableMixin
+from waldur_core.media import validators as media_validators
 from waldur_core.permissions.enums import (
     SYSTEM_ROLE_SCOPES,
     TYPE_MAP,
@@ -166,6 +168,31 @@ def supporting_documents_shortfall_message(required, attached):
         "%(attached)d attached.",
         required,
     ) % {"required": required, "attached": attached}
+
+
+def disallowed_supporting_documents_message(names, formats):
+    return _(
+        "This call accepts supporting documents only as %(formats)s; remove %(files)s."
+    ) % {
+        "formats": media_validators.document_format_labels(formats),
+        "files": ", ".join(names),
+    }
+
+
+def supporting_document_format_message(formats):
+    """Why an upload in a format the call does not accept is refused."""
+    return _("This call accepts supporting documents only as %(formats)s.") % {
+        "formats": media_validators.document_format_labels(formats)
+    }
+
+
+def disguised_supporting_document_message(file_format):
+    """Why a file named as an accepted format but holding another is refused.
+    The upload it answers names the file already."""
+    return _(
+        "This file is not a valid %(format)s file: its content doesn't match "
+        "its extension."
+    ) % {"format": media_validators.document_format_labels([file_format])}
 
 
 ROUND_STEPS_NEED_CUTOFF_MESSAGE = (
@@ -1015,9 +1042,33 @@ class CallProposalFieldConfig(TimeStampedModel, core_models.UuidMixin):
             "when it is optional or hidden."
         ),
     )
+    supporting_documentation_types = models.JSONField(
+        default=list,
+        blank=True,
+        validators=[media_validators.validate_document_formats],
+        help_text=(
+            "The document formats a supporting document may have: pdf, png, "
+            "jpeg, doc, docx, odt. Empty accepts all of them."
+        ),
+    )
 
     def __str__(self):
         return f"Proposal field config for {self.call}"
+
+    def clean_fields(self, exclude=None):
+        # A blank JSON value skips the field's validators, and None is blank;
+        # the column is not null, so it is refused here rather than on save.
+        if (
+            not exclude or "supporting_documentation_types" not in exclude
+        ) and self.supporting_documentation_types is None:
+            raise DjangoValidationError(
+                {
+                    "supporting_documentation_types": _(
+                        "A list of document formats is expected."
+                    )
+                }
+            )
+        super().clean_fields(exclude=exclude)
 
     @classmethod
     def field_names(cls) -> list[str]:
@@ -1085,6 +1136,15 @@ class CallProposalFieldConfig(TimeStampedModel, core_models.UuidMixin):
         if config is not None:
             return config.minimum_supporting_documents
         return cls._meta.get_field("minimum_supporting_documents").default
+
+    @classmethod
+    def supporting_documentation_types_for_call(cls, call) -> list[str]:
+        """The document formats the call restricts supporting documents to;
+        empty when it accepts every format."""
+        config = getattr(call, "proposal_field_config", None)
+        if config is not None:
+            return list(config.supporting_documentation_types or [])
+        return []
 
     @classmethod
     def minimum_supporting_documents_for_call(cls, call) -> int:
@@ -4081,6 +4141,9 @@ def can_submit_annotations():
         "_science_fields_state": models.F(
             "round__call__proposal_field_config__field_science_fields"
         ),
+        "_supporting_documentation_types": models.F(
+            "round__call__proposal_field_config__supporting_documentation_types"
+        ),
     }
 
 
@@ -4709,7 +4772,41 @@ class Proposal(
             return None
         return required, attached
 
+    def disallowed_supporting_documents(self) -> list[str]:
+        """Names of the attached supporting documents whose format the call
+        does not accept, after a call restricted the formats.
+
+        Reads the ``can_submit_annotations`` when the queryset carries them:
+        only a call that restricts formats costs a query for the documents.
+        """
+        if hasattr(self, "_supporting_documentation_types"):
+            formats = self._supporting_documentation_types or []
+        else:
+            formats = CallProposalFieldConfig.supporting_documentation_types_for_call(
+                self.round.call
+            )
+        if not formats:
+            return []
+        names = (
+            self.proposaldocumentation_set.exclude(file="")
+            .exclude(file__isnull=True)
+            .values_list("file", flat=True)
+        )
+        return sorted(
+            os.path.basename(name)
+            for name in names
+            if media_validators.document_format(name) not in formats
+        )
+
     def supporting_documents_error(self):
+        disallowed = self.disallowed_supporting_documents()
+        if disallowed:
+            return disallowed_supporting_documents_message(
+                disallowed,
+                CallProposalFieldConfig.supporting_documentation_types_for_call(
+                    self.round.call
+                ),
+            )
         shortfall = self.supporting_documents_shortfall()
         if shortfall is None:
             return None

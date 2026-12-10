@@ -162,12 +162,18 @@ field, refuse a proposal whose required fields are empty.
   with a message naming both numbers, and its `can_submit` reports the same
   message, so the form can show what is missing. The minimum is ignored while
   the field is optional or hidden.
+- **Accepted document formats.** `supporting_documentation_types` restricts
+  supporting documents to some of the formats accepted everywhere (`pdf`,
+  `png`, `jpeg`, `doc`, `docx`, `odt`); empty, the default, accepts them all.
+  An upload in another format is refused, and so is submitting a proposal that
+  holds one, with `can_submit` naming the files to remove.
 - **Tightening is locked once the call has proposals.** A field cannot be made
-  required, and the minimum cannot be raised, while the call has proposals:
+  required, the minimum cannot be raised, and the accepted formats cannot
+  narrow, while the call has proposals:
   drafts that were complete would stop being submittable without anyone
   telling their applicants. Loosening is always allowed. Duplicate the call to
   run a stricter round; duplication and call export and import both carry the
-  field configuration, minimum included.
+  field configuration, minimum and formats included.
 
 ### Review States
 

@@ -35,7 +35,13 @@ from waldur_core.core.models import DESCRIPTION_LENGTH
 from waldur_core.core.validators import get_project_name_regex_error
 from waldur_core.core.yaml_utils import load_document
 from waldur_core.media import models as media_models
-from waldur_core.media.validators import DocumentValidator, ImageValidator
+from waldur_core.media.validators import (
+    DOCUMENT_FORMAT_CHOICES,
+    DocumentValidator,
+    ImageValidator,
+    document_format,
+    document_validator,
+)
 from waldur_core.permissions import enums as permissions_enums
 from waldur_core.permissions import utils as permissions_utils
 from waldur_core.permissions.models import Role
@@ -2055,16 +2061,30 @@ class ProposalBudgetSerializer(serializers.Serializer):
 
 class CallProposalFieldConfigSerializer(serializers.ModelSerializer):
     """The per-call Project details field states, as a flat map of field -> state,
-    and how many supporting documents the call requires while that field is
-    required."""
+    how many supporting documents the call requires while that field is
+    required, and the formats it accepts them in."""
+
+    supporting_documentation_types = serializers.ListField(
+        child=serializers.ChoiceField(choices=DOCUMENT_FORMAT_CHOICES),
+        required=False,
+        help_text=(
+            "The document formats a supporting document may have. Empty "
+            "accepts every format."
+        ),
+    )
 
     class Meta:
         model = models.CallProposalFieldConfig
         fields = [
             models.CallProposalFieldConfig.column_for(field_name)
             for field_name in models.CallProposalFieldConfig.field_names()
-        ] + ["minimum_supporting_documents"]
+        ] + ["minimum_supporting_documents", "supporting_documentation_types"]
         extra_kwargs = {field: {"required": False} for field in fields}
+
+    def validate_supporting_documentation_types(self, value):
+        # Stored in the order of the choices, once each.
+        chosen = set(value)
+        return [name for name, _label in DOCUMENT_FORMAT_CHOICES if name in chosen]
 
 
 class ProposalFieldMetadataSerializer(serializers.Serializer):
@@ -4427,6 +4447,23 @@ class ProtectedCallSerializer(PublicCallSerializer):
                 "being submittable. Duplicate the call to run a stricter round."
                 % {"current": current_minimum, "minimum": minimum}
             )
+
+        # Nor may the accepted formats narrow: a draft could hold a document
+        # in a format dropped from the list. Empty accepts every format.
+        formats = value.get("supporting_documentation_types")
+        current_formats = (
+            models.CallProposalFieldConfig.supporting_documentation_types_for_call(call)
+        )
+        if formats and (
+            not current_formats or not set(formats) >= set(current_formats)
+        ):
+            raise serializers.ValidationError(
+                _(
+                    "This call already has proposals, which may hold documents "
+                    "in the formats you removed. Formats can be added but not "
+                    "removed; to accept fewer formats, duplicate the call."
+                )
+            )
         return value
 
     def validate_compliance_checklist(self, value):
@@ -5187,6 +5224,25 @@ class ProposalDocumentationSerializer(serializers.ModelSerializer):
         proposal = self.context.get("proposal")
         if proposal is None:
             return upload
+        formats = (
+            models.CallProposalFieldConfig.supporting_documentation_types_for_call(
+                proposal.round.call
+            )
+        )
+        if formats:
+            try:
+                document_validator(formats)(upload)
+            except DjangoValidationError as error:
+                # Named as an accepted format, but its content is another:
+                # saying which formats are accepted would not explain it.
+                named_format = document_format(upload.name)
+                if error.code == "invalid_type" and named_format in formats:
+                    raise serializers.ValidationError(
+                        models.disguised_supporting_document_message(named_format)
+                    )
+                raise serializers.ValidationError(
+                    models.supporting_document_format_message(formats)
+                )
         # Hashed in chunks from the start, whatever an earlier validator left
         # the position at, and rewound for the storage that saves it.
         upload.seek(0)

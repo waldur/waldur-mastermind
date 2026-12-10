@@ -1600,12 +1600,15 @@ def duplicate_call(
             source
         )
         config_model = proposal_models.CallProposalFieldConfig
-        defaults: dict[str, str | int] = {
+        defaults: dict[str, str | int | list[str]] = {
             config_model.column_for(field_name): state
             for field_name, state in source_states.items()
         }
         defaults["minimum_supporting_documents"] = (
             config_model.configured_minimum_supporting_documents(source)
+        )
+        defaults["supporting_documentation_types"] = (
+            config_model.supporting_documentation_types_for_call(source)
         )
         config_model.objects.update_or_create(call=new_call, defaults=defaults)
 
