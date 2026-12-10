@@ -524,10 +524,19 @@ def validate_panel_unused(panel):
 def validate_compliance_answered(proposal):
     """A call's compliance checklist is part of the application: its
     required questions are answered before the proposal is submitted."""
-    unanswered = proposal.unanswered_compliance_questions()
+    unanswered = proposal.unanswered_compliance_question_list()
     if unanswered:
+        # Structured, for a client to show each question at its place: only
+        # who manages the proposal submits it, and reads its checklist.
         raise exceptions.ValidationError(
-            models.unanswered_compliance_message(unanswered)
+            {
+                "compliance_checklist": [
+                    models.unanswered_compliance_message(len(unanswered))
+                ],
+                "unanswered_questions": serializers.unanswered_compliance_question_data(
+                    unanswered
+                ),
+            }
         )
 
 

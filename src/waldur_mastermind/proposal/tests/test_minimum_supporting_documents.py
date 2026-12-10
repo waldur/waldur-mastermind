@@ -69,7 +69,15 @@ class SubmitTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         message = "This call requires at least 3 supporting documents; 2 attached."
         self.assertIn(message, response.data)
-        self.assertEqual(verdict, {"can_submit": False, "error": message})
+        self.assertEqual(
+            verdict,
+            {
+                "can_submit": False,
+                "error": message,
+                "code": None,
+                "unanswered_questions": None,
+            },
+        )
         self.proposal.refresh_from_db()
         self.assertEqual(self.proposal.state, ProposalStates.DRAFT)
 
@@ -77,7 +85,15 @@ class SubmitTest(test.APITestCase):
         configure(self.call, minimum=3)
         attach_documents(self.proposal, 3)
 
-        self.assertEqual(self.can_submit(), {"can_submit": True, "error": None})
+        self.assertEqual(
+            self.can_submit(),
+            {
+                "can_submit": True,
+                "error": None,
+                "code": None,
+                "unanswered_questions": None,
+            },
+        )
         response = self.submit()
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
@@ -107,7 +123,15 @@ class SubmitTest(test.APITestCase):
     def test_minimum_is_ignored_unless_required(self, state, _notify):
         configure(self.call, state=state, minimum=5)
 
-        self.assertEqual(self.can_submit(), {"can_submit": True, "error": None})
+        self.assertEqual(
+            self.can_submit(),
+            {
+                "can_submit": True,
+                "error": None,
+                "code": None,
+                "unanswered_questions": None,
+            },
+        )
         response = self.submit()
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
@@ -197,6 +221,8 @@ class ResubmitChangesTest(ChangeRequestBase):
                 "can_submit": False,
                 "error": "This call requires at least 2 supporting documents; "
                 "0 attached.",
+                "code": None,
+                "unanswered_questions": None,
             },
         )
 

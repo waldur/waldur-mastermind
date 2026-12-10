@@ -616,6 +616,102 @@ class ProposalSubmissionWithComplianceTest(
             views.validate_compliance_answered(self.fixture.proposal)
         self.assertIn("compliance checklist", str(raised.exception))
 
+    def _refused_questions(self):
+        with self.assertRaises(exceptions.ValidationError) as raised:
+            views.validate_compliance_answered(self.fixture.proposal)
+        return raised.exception.detail
+
+    def test_refusal_counts_the_questions_and_carries_a_code(self):
+        _, error = self.fixture.proposal.can_submit()
+        self.assertEqual(
+            error,
+            "Answer the required questions of the compliance checklist: 2 unanswered.",
+        )
+        self.assertEqual(error.code, proposal_models.UNANSWERED_COMPLIANCE_CODE)
+
+        detail = self._refused_questions()
+        self.assertEqual(detail["compliance_checklist"], [error])
+        self.assertEqual(
+            detail["compliance_checklist"][0].code,
+            proposal_models.UNANSWERED_COMPLIANCE_CODE,
+        )
+
+    def test_refusal_lists_the_unanswered_required_questions(self):
+        self._create_checklist_answer(
+            completion=self.fixture.proposal.checklist_completion,
+            question=self.required_question,
+            user=self.fixture.proposal_creator,
+            answer_data=True,
+        )
+
+        self.assertEqual(
+            self._refused_questions()["unanswered_questions"],
+            [
+                {
+                    "uuid": self.review_trigger_question.uuid.hex,
+                    "description": self.review_trigger_question.description,
+                }
+            ],
+        )
+
+    def test_refusal_lists_questions_in_form_order(self):
+        self.assertEqual(
+            [
+                question["uuid"]
+                for question in self._refused_questions()["unanswered_questions"]
+            ],
+            [
+                self.required_question.uuid.hex,
+                self.review_trigger_question.uuid.hex,
+            ],
+        )
+
+    def test_refusal_lists_every_question_however_many(self):
+        for number in range(12):
+            checklist_factories.QuestionFactory(
+                checklist=self.compliance_checklist,
+                description=f"Extra required question {number:02d}",
+                question_type=checklist_enums.QuestionTypes.TEXT_INPUT,
+                required=True,
+                order=10 + number,
+            )
+
+        detail = self._refused_questions()
+        self.assertEqual(len(detail["unanswered_questions"]), 14)
+        self.assertIn("14 unanswered", str(detail["compliance_checklist"][0]))
+
+    def test_refusal_never_lists_a_hidden_question(self):
+        hidden = checklist_factories.QuestionFactory(
+            checklist=self.compliance_checklist,
+            description="Name the ethics board that approved the research",
+            question_type=checklist_enums.QuestionTypes.TEXT_INPUT,
+            required=True,
+            order=4,
+        )
+        checklist_factories.QuestionDependencyFactory(
+            question=hidden,
+            depends_on_question=self.required_question,
+            required_answer_value=True,
+            operator="equals",
+        )
+
+        def listed():
+            return {
+                question["uuid"]
+                for question in self._refused_questions()["unanswered_questions"]
+            }
+
+        self.assertNotIn(hidden.uuid.hex, listed())
+
+        # Shown once the answer it depends on is given, and listed then.
+        self._create_checklist_answer(
+            completion=self.fixture.proposal.checklist_completion,
+            question=self.required_question,
+            user=self.fixture.proposal_creator,
+            answer_data=True,
+        )
+        self.assertIn(hidden.uuid.hex, listed())
+
     def test_can_submit_with_completed_compliance(self):
         self._complete_compliance_checklist()
 
