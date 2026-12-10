@@ -905,6 +905,7 @@ Run type checkings:
         src/waldur_mastermind/marketplace/resources/lifecycle.py \
         src/waldur_mastermind/marketplace/catalog/exporting.py \
         src/waldur_mastermind/marketplace/catalog/services/ \
+        src/waldur_mastermind/marketplace/catalog/offering_checks.py \
         src/waldur_mastermind/marketplace/offering_templates/services.py \
         src/waldur_mastermind/marketplace/catalog/events.py
     - |

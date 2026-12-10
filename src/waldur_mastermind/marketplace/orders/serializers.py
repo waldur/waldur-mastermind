@@ -19,7 +19,7 @@ from waldur_mastermind.marketplace import (
     order_callback,
     plugins,
 )
-from waldur_mastermind.marketplace.catalog.utils import validate_attributes
+from waldur_mastermind.marketplace.catalog import offering_checks
 from waldur_mastermind.marketplace.enums import (
     OrderFlowChoices,
     OrderStates,
@@ -166,7 +166,7 @@ class OrderUpdateSerializer(BaseOrderSerializer):
         protected_fields = ()
 
     def validate_attributes(self, attributes):
-        validate_attributes(attributes, self.instance.offering.category)
+        offering_checks.clean_attributes(attributes, self.instance.offering.category)
         return attributes
 
     def validate(self, attrs):

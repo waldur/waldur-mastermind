@@ -96,8 +96,8 @@ from waldur_core.structure import utils as structure_utils
 from waldur_core.user_actions.models import UserAction
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import offering_checks
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
-from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderTypes,
@@ -1293,7 +1293,7 @@ def set_endpoints(
     """Replace ``resource``'s access endpoints with ``endpoints``, each a
     ``name`` and a ``url`` in a domain the offering allows."""
     for endpoint in endpoints:
-        catalog_utils.validate_endpoint_domain(resource.offering, endpoint["url"])
+        offering_checks.check_endpoint_domain(resource.offering, endpoint["url"])
     with transaction.atomic():
         # Two replacements interleaving their deletes and creates would leave
         # the endpoints of both.

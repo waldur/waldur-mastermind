@@ -535,6 +535,13 @@ adapters in one step without scanning multi-thousand-line modules:
   upstream events and signals.
 - `permissions.py`: declarative permission predicates (`@access.describes` and
   `permission_factory` checks).
+- `<aggregate>_checks.py` (`orders/order_checks.py`,
+  `catalog/offering_checks.py`): the rules one aggregate keeps. Commands call
+  them inside their lock and transaction; a serializer or a view's
+  `*_validators` may call them for an early refusal, never as the only guard.
+  They check and clean, and may read rows and lock them; they never save a
+  row, call a state transition, publish an event or register `on_commit`. Not
+  a bare `checks.py`: that name is Django's system checks.
 - `views/` (or `views.py`), `serializers/` (or `serializers.py`), `filters.py`:
   thin DRF and OpenAPI HTTP adapters that validate input, delegate mutations to
   `services.py`, and serialize output.
@@ -554,6 +561,21 @@ adapters in one step without scanning multi-thousand-line modules:
   (approving, rejecting and creating orders), `resources` (terminating a
   resource, its end date, its team), `maintenance` and `site_agent`. Only
   checks several domains share go into the kernel `permissions`.
+- **Domain checks** go in the `<aggregate>_checks.py` of the aggregate whose
+  rule it is, whoever triggers it; a term of the glossary keeps its own module
+  (`catalog.limits`, `catalog.spending_periods`, `catalog.releases`), which
+  the checks call. A function's verb says what it does:
+
+  | Prefix | Does | Lives in |
+  |---|---|---|
+  | `check_*` | raises `ValidationError` | `*_checks`, glossary modules |
+  | `clean_*` | returns the value normalised, may raise | `*_checks` |
+  | `*_problem` | returns the refusal or `None`, never raises | `queries`, `*_checks` |
+  | `may_*`, `check_*_permission` | decides who may act | `permissions.py` |
+  | `validate_*`, `validate()` | DRF field and object hooks, `Model.clean` | `serializers`, `models` |
+
+  `marketplace/tests/test_check_placement.py` refuses a module-level rule in
+  `views.py`, `utils.py`, `services` or `serializers.py`.
 - **Component limits**: the rules an offering sets on its components
   (precision, bounds, derived limits, increase-only components) are
   `catalog.limits`; checking a resource's limits against its allocation,

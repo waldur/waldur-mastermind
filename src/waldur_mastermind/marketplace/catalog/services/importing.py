@@ -1,7 +1,7 @@
 """Offering import: an exported offering document, or a filled-in offering
 template, written as an offering with its components, plans and the rest.
 
-``import_offering_document`` is the command; ``check_import_size`` bounds a
+``import_offering_document`` is the command; ``catalog.offering_checks.check_import_size`` bounds a
 document before it is imported. Each section has its importer, and the
 offering itself is imported in steps: its target organization, category and
 row, its options and their checks, then the save. Values are converted to
@@ -25,16 +25,15 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
 
 from waldur_core.core import validators as core_validators
-from waldur_core.core import yaml_utils
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog import (
     agent_configuration as agent_configuration_policy,
 )
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import offering_checks, spending_periods
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
-from waldur_mastermind.marketplace.catalog import spending_periods
 from waldur_mastermind.marketplace.catalog.options import (
     display_limits,
     k8s_sites,
@@ -57,36 +56,6 @@ logger = logging.getLogger(__name__)
 
 def _import_error(path, message):
     return rf_exceptions.ValidationError({path: [message]})
-
-
-# What an import may hold besides the content of its screenshots and files,
-# which an export embeds and an import writes to media storage, not to JSON
-# columns. An export is tens of kilobytes without them.
-OFFERING_IMPORT_MAX_BYTES = 1024 * 1024
-
-
-# The base64 content of each item of these sections.
-IMPORT_ATTACHMENT_FIELDS = {"screenshots": "image_content", "files": "file_content"}
-
-
-def check_import_size(import_data):
-    measured = dict(import_data)
-    for section, field in IMPORT_ATTACHMENT_FIELDS.items():
-        items = measured.get(section)
-        if isinstance(items, list):
-            measured[section] = [
-                {key: value for key, value in item.items() if key != field}
-                if isinstance(item, dict)
-                else item
-                for item in items
-            ]
-    if yaml_utils.json_size(measured) > OFFERING_IMPORT_MAX_BYTES:
-        raise rf_exceptions.ValidationError(
-            yaml_utils.too_large_message(
-                "offering document, without the content of its screenshots and files,",
-                OFFERING_IMPORT_MAX_BYTES,
-            )
-        )
 
 
 def _import_mapping(value, path):
@@ -207,14 +176,14 @@ def _import_plugin_options(offering, import_data, params, actor, warnings):
         if existing and not has_staff_access(actor.request):
             # An import replaces plugin_options as a whole, so leaving a
             # staff-only option out would clear it; keep the current value.
-            for key in catalog_serializers.STAFF_ONLY_PLUGIN_OPTIONS:
+            for key in offering_checks.STAFF_ONLY_PLUGIN_OPTIONS:
                 if key in existing.plugin_options and key not in plugin_options:
                     plugin_options[key] = existing.plugin_options[key]
-        catalog_serializers.validate_staff_only_plugin_options(
+        offering_checks.check_staff_only_plugin_options(
             actor.request, existing, plugin_options, replace=True
         )
-        catalog_serializers.validate_uses_robot_accounts(existing, plugin_options)
-        catalog_serializers.validate_api_key_options(existing, plugin_options)
+        offering_checks.check_uses_robot_accounts(existing, plugin_options)
+        offering_checks.check_api_key_options(existing, plugin_options)
         offering.plugin_options = plugin_options
 
     if agent_configuration is not None:

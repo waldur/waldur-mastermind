@@ -183,6 +183,7 @@ Standard internal package anatomy across marketplace contexts:
 - `queries.py`: non-trivial selectors and downstream `Protocol` port implementations
 - `events.py` & `handlers.py`: context domain events and subscribers to upstream events
 - `permissions.py`: declarative permission predicates
+- `<aggregate>_checks.py` (`order_checks.py`, `offering_checks.py`): the rules one aggregate keeps, called by its commands; `check_*` raises, `clean_*` normalises, `*_problem` returns the refusal
 - `views/`, `serializers/`, `filters.py`: thin DRF/OpenAPI HTTP adapters
 
 Keep `CONTEXT.md` symbols accurate when renaming/moving functions — both

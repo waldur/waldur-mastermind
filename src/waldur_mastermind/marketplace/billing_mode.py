@@ -227,7 +227,7 @@ BILLING_MIXED = "mixed"
 BILLING_FIXED = "fixed"
 
 
-def check_plan_billing_mode(
+def plan_billing_mode_problem(
     offering: catalog_models.Offering,
     mode: str | None,
     plan: catalog_models.Plan | None = None,

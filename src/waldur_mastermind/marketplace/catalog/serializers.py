@@ -123,6 +123,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 
 # The smallest price step, used to render prices with a fixed number of places.
 from waldur_mastermind.marketplace.catalog import (
+    offering_checks,
     offering_resources,
     spending_periods,
 )
@@ -145,7 +146,6 @@ from waldur_mastermind.marketplace.catalog.options import (
 from waldur_mastermind.marketplace.catalog.utils import (
     MAX_EXPIRATION_REMINDER_DAYS,
     MAX_EXPIRATION_REMINDERS,
-    validate_attributes,
 )
 from waldur_mastermind.marketplace.enums import (
     DEPLOYMENT_MODE_MANAGED,
@@ -204,276 +204,6 @@ class ValidateOnlySerializerMixin:
         raise NotImplementedError(
             f"{type(self).__name__} only validates; {self.written_by} writes."
         )
-
-
-def validate_auto_approve_for_roles_is_staff_only(request, instance, plugin_options):
-    """Reject a request not acting as staff setting or changing
-    auto_approve_for_roles. The consumer-approval skip it grants is a
-    staff-controlled policy, so it is locked at both creation and update,
-    regardless of who edits the offering."""
-    if has_staff_access(request) or "auto_approve_for_roles" not in plugin_options:
-        return
-    old_value = (
-        instance.plugin_options.get("auto_approve_for_roles", []) if instance else []
-    )
-    if old_value != plugin_options["auto_approve_for_roles"]:
-        raise rf_exceptions.ValidationError(
-            {"plugin_options": _("Only staff can change the auto-approval roles.")}
-        )
-
-
-def validate_release_options(instance, plugin_options, offering_type=None):
-    """Releases can be turned on only where the offering's integration carries
-    a release change out (``PluginSpec.release_refusal``). An offering that has
-    them on already is not checked again, so its other options stay editable."""
-    if not plugin_options or not plugin_options.get("releases_enabled"):
-        return
-    if instance is not None and (instance.plugin_options or {}).get("releases_enabled"):
-        return
-    offering = instance or catalog_models.Offering(type=offering_type or "")
-    reason = plugins.manager.get_release_refusal(offering)
-    if reason:
-        raise rf_exceptions.ValidationError(
-            {"plugin_options": {"releases_enabled": [reason]}}
-        )
-
-
-def validate_uses_robot_accounts(instance, plugin_options):
-    """Robot-account mode and automatic offering users are alternative models.
-
-    ``uses_robot_accounts`` tells an integrator to provision per-resource robot
-    accounts instead of offering users. It does not gate ``RobotAccount``
-    creation: an offering that uses offering users can still have robot accounts
-    (for example a Lexis/HEAppE link) without this flag.
-    """
-    if not plugin_options:
-        return
-    merged = dict((instance.plugin_options or {}) if instance else {})
-    merged.update(plugin_options)
-    if merged.get("uses_robot_accounts") and merged.get(
-        "service_provider_can_create_offering_user"
-    ):
-        raise rf_exceptions.ValidationError(
-            {
-                "plugin_options": _(
-                    "uses_robot_accounts cannot be combined with "
-                    "service_provider_can_create_offering_user."
-                )
-            }
-        )
-
-
-# Options that only mean something with enable_api_key_provisioning, with the
-# value an offering that does not set them has.
-API_KEY_MANAGEMENT_OPTIONS = {
-    "api_key_limits": True,
-    "api_key_daily_usage": False,
-}
-
-
-def validate_api_key_options(instance, plugin_options):
-    """Per-key limits and per-key daily usage are part of key management.
-
-    Turning either on needs ``enable_api_key_provisioning``. One already on is
-    left as it is, so key management can be switched off on its own and back on
-    with the same settings: nothing reads them while it is off.
-    """
-    if not plugin_options:
-        return
-    stored = dict((instance.plugin_options or {}) if instance else {})
-    if {**stored, **plugin_options}.get("enable_api_key_provisioning"):
-        return
-    turned_on = [
-        name
-        for name, default in API_KEY_MANAGEMENT_OPTIONS.items()
-        if plugin_options.get(name) is True and stored.get(name, default) is not True
-    ]
-    if turned_on:
-        raise rf_exceptions.ValidationError(
-            {
-                "plugin_options": _("%s needs enable_api_key_provisioning.")
-                % ", ".join(turned_on)
-            }
-        )
-
-
-def validate_disable_grace_period_is_staff_only(
-    request, instance, plugin_options, replace=False
-):
-    """Reject a request not acting as staff setting or changing the grace period.
-
-    ``grace_period_days`` and the legacy ``disable_grace_period`` override the
-    organization and project grace period. That is a staff-controlled policy,
-    locked at both creation and update, regardless of who edits the offering.
-
-    The length the offering resolves is compared, not the raw keys: writing
-    ``grace_period_days`` also removes the legacy flag, so a null that matches
-    an absent key can still turn the setting off. ``replace`` is for an import,
-    which stores the sent options as they are.
-    """
-    if has_staff_access(request):
-        return
-    if (
-        "disable_grace_period" not in plugin_options
-        and "grace_period_days" not in plugin_options
-    ):
-        return
-    stored = (instance.plugin_options or {}) if instance else {}
-    if replace:
-        after = dict(plugin_options)
-    else:
-        after = {**stored, **plugin_options}
-        if "grace_period_days" in plugin_options:
-            after.pop("disable_grace_period", None)
-    before_days = catalog_models.Offering.grace_period_days_from(stored)
-    if catalog_models.Offering.grace_period_days_from(after) != before_days:
-        raise rf_exceptions.ValidationError(
-            {"plugin_options": _("Only staff can change the grace-period setting.")}
-        )
-
-
-def validate_include_purchase_orders_in_operator_report_is_staff_only(
-    request, instance, plugin_options
-):
-    """The operator report mails purchase orders to the addresses staff set, so
-    only staff decide which offerings' purchase orders go there."""
-    key = "include_purchase_orders_in_operator_report"
-    if has_staff_access(request) or key not in plugin_options:
-        return
-    old_value = instance.plugin_options.get(key, False) if instance else False
-    if old_value != plugin_options[key]:
-        raise rf_exceptions.ValidationError(
-            {
-                "plugin_options": _(
-                    "Only staff can change whether purchase orders go to the "
-                    "operator report."
-                )
-            }
-        )
-
-
-def validate_disabled_resource_actions_is_staff_only(request, instance, plugin_options):
-    """Reject a request not acting as staff setting or changing
-    disabled_resource_actions. Which resource actions an offering withholds from
-    its users is a staff-controlled policy, so it is locked at both creation and
-    update. Unset and empty both mean no action is disabled."""
-    key = "disabled_resource_actions"
-    if has_staff_access(request) or key not in plugin_options:
-        return
-    old_value = instance.plugin_options.get(key) if instance else None
-    if (old_value or []) != (plugin_options[key] or []):
-        raise rf_exceptions.ValidationError(
-            {"plugin_options": _("Only staff can change list of disabled actions.")}
-        )
-
-
-# Plugin options only staff may set or change. validate_staff_only_plugin_options
-# checks each of them, and an import over an offering keeps the stored value of
-# any it leaves out, rather than clearing it.
-STAFF_ONLY_PLUGIN_OPTIONS = (
-    "disabled_resource_actions",
-    "auto_approve_for_roles",
-    "disable_grace_period",
-    "grace_period_days",
-    "resource_expiration_reminders",
-    "include_purchase_orders_in_operator_report",
-    "limit_decrease_policy",
-)
-
-
-def validate_staff_only_plugin_options(
-    request, instance, plugin_options, replace=False
-):
-    """Every plugin option only staff may set or change, checked together so
-    that offering create, update_integration and import cannot drift apart.
-    ``replace`` is for an import, whose plugin_options replace the stored ones."""
-    validate_disabled_resource_actions_is_staff_only(request, instance, plugin_options)
-    validate_auto_approve_for_roles_is_staff_only(request, instance, plugin_options)
-    validate_disable_grace_period_is_staff_only(
-        request, instance, plugin_options, replace=replace
-    )
-    validate_expiration_reminders_is_staff_only(request, instance, plugin_options)
-    validate_include_purchase_orders_in_operator_report_is_staff_only(
-        request, instance, plugin_options
-    )
-    validate_limit_decrease_policy_is_staff_only(request, instance, plugin_options)
-
-
-def validate_expiration_reminders_is_staff_only(request, instance, plugin_options):
-    """Reject a request not acting as staff setting or changing
-    resource_expiration_reminders. The schedule decides how often the offering's
-    users get mail, so only staff may set it. Unset and empty both mean the
-    default schedule."""
-    key = "resource_expiration_reminders"
-    if has_staff_access(request) or key not in plugin_options:
-        return
-    old_value = instance.plugin_options.get(key) if instance else None
-    if (old_value or []) != (plugin_options[key] or []):
-        raise rf_exceptions.ValidationError(
-            {"plugin_options": _("Only staff can change the expiration reminders.")}
-        )
-
-
-def validate_limit_decrease_policy_is_staff_only(request, instance, plugin_options):
-    """Reject a request not acting as staff setting or changing
-    limit_decrease_policy. Whether a lowered prepaid limit is credited or moves
-    the end date decides what the provider refunds, so only staff may set it."""
-    key = "limit_decrease_policy"
-    if has_staff_access(request) or key not in plugin_options:
-        return
-    old_value = instance.plugin_options.get(key) if instance else None
-    if (old_value or None) != (plugin_options[key] or None):
-        raise rf_exceptions.ValidationError(
-            {
-                "plugin_options": _(
-                    "Only staff can change what a lowered prepaid limit does."
-                )
-            }
-        )
-
-
-def validate_role_names(value, scope_models, scopes_label):
-    """Reject any name that is not an active role scoped to one of scope_models.
-
-    A role name is only meaningful where the option resolves it, so each option
-    passes the models it resolves names on and a label naming them in the error.
-    """
-    if not value:
-        return value
-    content_types = [ContentType.objects.get_for_model(model) for model in scope_models]
-    existing = set(
-        permission_models.Role.objects.filter(
-            name__in=value,
-            is_active=True,
-            content_type__in=content_types,
-        ).values_list("name", flat=True)
-    )
-    invalid = [name for name in value if name not in existing]
-    if invalid:
-        raise rf_exceptions.ValidationError(
-            _("The following are not valid %(scopes)s roles: %(names)s")
-            % {"scopes": scopes_label, "names": ", ".join(invalid)}
-        )
-    return value
-
-
-def validate_project_or_customer_role_names(value):
-    """Shared by the restricted_to_roles / auto_approve_for_roles options."""
-    return validate_role_names(
-        value,
-        [structure_models.Project, structure_models.Customer],
-        _("project or organization"),
-    )
-
-
-def validate_provider_role_names(value):
-    """Used by the order_notification_roles option, whose names are resolved on
-    the provider organization and on the offering itself."""
-    return validate_role_names(
-        value,
-        [structure_models.Customer, catalog_models.Offering],
-        _("organization or offering"),
-    )
 
 
 class ExpirationRemindersField(serializers.ListField):
@@ -904,10 +634,10 @@ class LifecyclePluginOptionsSerializer(serializers.Serializer):
         return value
 
     def validate_restricted_to_roles(self, value):
-        return validate_project_or_customer_role_names(value)
+        return offering_checks.clean_project_or_customer_role_names(value)
 
     def validate_auto_approve_for_roles(self, value):
-        return validate_project_or_customer_role_names(value)
+        return offering_checks.clean_project_or_customer_role_names(value)
 
     def validate_scim_login_nodes(self, value):
         """Store bare, lowercased hostnames. A colon would split the SCIM URN."""
@@ -1925,7 +1655,7 @@ class OrderNotificationSecretOptionsSerializer(serializers.Serializer):
     )
 
     def validate_order_notification_roles(self, value):
-        return validate_provider_role_names(value)
+        return offering_checks.clean_provider_role_names(value)
 
 
 class GenericSecretOptionsSerializer(serializers.Serializer):
@@ -5954,12 +5684,16 @@ class OfferingCreateSerializer(
         self._validate_derived_options(attrs)
         self._validate_k8s_sites(attrs)
 
-        validate_staff_only_plugin_options(
+        offering_checks.check_staff_only_plugin_options(
             self.context["request"], self.instance, attrs.get("plugin_options", {})
         )
-        validate_uses_robot_accounts(self.instance, attrs.get("plugin_options", {}))
-        validate_api_key_options(self.instance, attrs.get("plugin_options", {}))
-        validate_release_options(
+        offering_checks.check_uses_robot_accounts(
+            self.instance, attrs.get("plugin_options", {})
+        )
+        offering_checks.check_api_key_options(
+            self.instance, attrs.get("plugin_options", {})
+        )
+        offering_checks.check_release_options(
             self.instance,
             attrs.get("plugin_options", {}),
             attrs.get("type", getattr(self.instance, "type", None)),
@@ -6076,7 +5810,7 @@ class OfferingCreateSerializer(
         if attributes is None:
             attributes = dict()
 
-        validate_attributes(attributes, category)
+        offering_checks.clean_attributes(attributes, category)
 
     def _validate_customer(self, attrs):
         customer = attrs.get("customer")
@@ -6266,7 +6000,7 @@ class OfferingTypeUpdateSerializer(
 
     def validate(self, attrs):
         if self.instance is not None:
-            catalog_utils.validate_offering_type_swap(self.instance)
+            offering_checks.check_offering_type_swap(self.instance)
         return attrs
 
 
@@ -6364,12 +6098,18 @@ class OfferingIntegrationUpdateSerializer(
 
     def validate(self, attrs):
         request = self.context["request"]
-        validate_staff_only_plugin_options(
+        offering_checks.check_staff_only_plugin_options(
             request, self.instance, attrs.get("plugin_options", {})
         )
-        validate_uses_robot_accounts(self.instance, attrs.get("plugin_options", {}))
-        validate_api_key_options(self.instance, attrs.get("plugin_options", {}))
-        validate_release_options(self.instance, attrs.get("plugin_options", {}))
+        offering_checks.check_uses_robot_accounts(
+            self.instance, attrs.get("plugin_options", {})
+        )
+        offering_checks.check_api_key_options(
+            self.instance, attrs.get("plugin_options", {})
+        )
+        offering_checks.check_release_options(
+            self.instance, attrs.get("plugin_options", {})
+        )
         if "agent_configuration" in attrs:
             agent_configuration_policy.get().validate(
                 self.instance.type,
@@ -6873,7 +6613,7 @@ class OfferingBackendIdRulesUpdateSerializer(
         fields = ("backend_id_rules",)
 
     def validate_backend_id_rules(self, value):
-        catalog_utils.validate_backend_id_rules(value)
+        offering_checks.check_backend_id_rules(value)
         return value
 
 

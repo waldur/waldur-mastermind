@@ -34,7 +34,7 @@ the offering's settings
     remaining setting writes only its columns under the lock:
     ``update_offering_location``, ``update_offering_category``,
     ``change_offering_type`` (basic and site-agent only,
-    ``catalog.utils.validate_offering_type_swap``),
+    ``catalog.offering_checks.check_offering_type_swap``),
     ``set_offering_compliance_checklist``, ``update_offering_backend_id_rules``,
     ``set_offering_backend_metadata``, ``update_offering_attributes`` (with a
     revision), ``set_offering_image`` and ``remove_offering_image``,
@@ -64,7 +64,7 @@ the offering's settings
 ``importing`` -- offering import
     ``import_offering_document`` writes an exported offering document, or a
     filled-in offering template, as a draft offering with the sections the
-    import parameters name, in one transaction; ``check_import_size`` bounds
+    import parameters name, in one transaction; ``catalog.offering_checks.check_import_size`` bounds
     the document first.
 ``_common``
     ``OfferingActor`` and the offering row lock the others share.
@@ -116,9 +116,7 @@ from waldur_mastermind.marketplace.catalog.services.configuration import (  # no
     without_unpublished_release,
 )
 from waldur_mastermind.marketplace.catalog.services.importing import (  # noqa: F401
-    OFFERING_IMPORT_MAX_BYTES,
     OfferingImport,
-    check_import_size,
     import_offering_document,
 )
 from waldur_mastermind.marketplace.catalog.services.offerings import (  # noqa: F401
@@ -140,6 +138,4 @@ from waldur_mastermind.marketplace.catalog.services.plans import (  # noqa: F401
     update_plan_discounts,
     update_plan_prices,
     update_plan_quotas,
-    validate_plan_billing_mode,
-    validate_plan_unit_in_use,
 )

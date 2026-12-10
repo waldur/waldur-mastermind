@@ -87,6 +87,7 @@ from waldur_mastermind.marketplace import (
 )
 from waldur_mastermind.marketplace.catalog import (
     detail_loaders,
+    offering_checks,
     offering_lint,
     offering_resources,
 )
@@ -100,10 +101,6 @@ from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.options import (
     k8s_sites,
-)
-from waldur_mastermind.marketplace.catalog.utils import (
-    validate_attributes,
-    validate_endpoint_domain,
 )
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
@@ -596,32 +593,6 @@ class TagViewSet(PublicViewsetMixin, core_views.ActionsViewSet):
         "list": [PUBLIC_CATALOG_ACCESS],
         "retrieve": [PUBLIC_CATALOG_ACCESS],
     }
-
-
-def validate_offering_update(offering):
-    if offering.state == OfferingStates.ARCHIVED:
-        raise rf_exceptions.ValidationError(
-            _("It is not possible to update archived offering.")
-        )
-
-
-def validate_offering_owns_components(offering):
-    # The API and ordering resolve a child offering's components from its
-    # parent, so one written onto the child would never be shown or used.
-    if not catalog_utils.offering_owns_pricing(offering):
-        raise rf_exceptions.ValidationError(
-            _(
-                "This offering is a child offering, so its components belong "
-                "to the parent."
-            )
-        )
-
-
-def validate_offering_has_plans(offering):
-    if not catalog_models.offering_has_plans(offering):
-        raise rf_exceptions.ValidationError(
-            _("Offering does not have any billing plans.")
-        )
 
 
 @extend_schema_view(
@@ -1158,15 +1129,15 @@ class BaseProviderOfferingViewSet(
 
     # Each validator list is built independently on purpose. Previously these
     # were created via chained assignment and `activate_validators += [...]`,
-    # whose in-place mutation leaked validate_offering_has_plans into the
+    # whose in-place mutation leaked offering_checks.check_offering_has_plans into the
     # pause/archive/destroy/make_unavailable lists too — so e.g. deleting a
     # plan-less draft offering wrongly failed with "Offering does not have any
     # billing plans". Only activate and unpause require plans.
     activate_validators = [
         structure_utils.check_customer_blocked_or_archived,
-        validate_offering_has_plans,
+        offering_checks.check_offering_has_plans,
     ]
-    unpause_validators = [validate_offering_has_plans]
+    unpause_validators = [offering_checks.check_offering_has_plans]
     pause_validators = [structure_utils.check_customer_blocked_or_archived]
     archive_validators = [structure_utils.check_customer_blocked_or_archived]
     destroy_validators = [structure_utils.check_customer_blocked_or_archived]
@@ -1175,7 +1146,7 @@ class BaseProviderOfferingViewSet(
     update_permissions = [catalog_permissions.can_update_offering]
 
     update_validators = [
-        validate_offering_update,
+        offering_checks.check_offering_editable,
         structure_utils.check_customer_blocked_or_archived,
     ]
 
@@ -1196,7 +1167,7 @@ class BaseProviderOfferingViewSet(
         offering: catalog_models.Offering = self.get_object()
         if not isinstance(request.data, dict):
             raise rf_exceptions.ValidationError("Dictionary is expected.")
-        validate_attributes(request.data, offering.category)
+        offering_checks.clean_attributes(request.data, offering.category)
         catalog_services.update_offering_attributes(
             offering=offering, attributes=request.data, user=request.user
         )
@@ -1445,7 +1416,7 @@ class BaseProviderOfferingViewSet(
         )
 
     set_offering_group_permissions = [catalog_permissions.can_update_offering]
-    set_offering_group_validators = [validate_offering_update]
+    set_offering_group_validators = [offering_checks.check_offering_editable]
     set_offering_group_serializer_class = (
         catalog_serializers.OfferingGroupAssignSerializer
     )
@@ -1865,7 +1836,7 @@ class BaseProviderOfferingViewSet(
         serializer.is_valid(raise_exception=True)
 
         url = serializer.validated_data["url"]
-        validate_endpoint_domain(offering, url)
+        offering_checks.check_endpoint_domain(offering, url)
 
         endpoint = catalog_models.OfferingAccessEndpoint.objects.create(
             offering=offering,
@@ -1905,7 +1876,7 @@ class BaseProviderOfferingViewSet(
 
         if "url" in serializer.validated_data:
             url = serializer.validated_data["url"]
-            validate_endpoint_domain(offering, url)
+            offering_checks.check_endpoint_domain(offering, url)
             endpoint.url = url
         if "name" in serializer.validated_data:
             endpoint.name = serializer.validated_data["name"]
@@ -2049,7 +2020,7 @@ class BaseProviderOfferingViewSet(
     ]
     update_offering_component_validators = [
         *update_validators,
-        validate_offering_owns_components,
+        offering_checks.check_offering_owns_components,
     ]
 
     @extend_schema(
@@ -2091,7 +2062,7 @@ class BaseProviderOfferingViewSet(
     ]
     remove_offering_component_validators = [
         *update_validators,
-        validate_offering_owns_components,
+        offering_checks.check_offering_owns_components,
     ]
 
     @extend_schema(
@@ -2122,7 +2093,7 @@ class BaseProviderOfferingViewSet(
     ]
     switch_billing_mode_validators = [
         *update_validators,
-        validate_offering_owns_components,
+        offering_checks.check_offering_owns_components,
     ]
 
     @extend_schema(
@@ -2156,7 +2127,7 @@ class BaseProviderOfferingViewSet(
     ]
     create_offering_component_validators = [
         *update_validators,
-        validate_offering_owns_components,
+        offering_checks.check_offering_owns_components,
     ]
 
     @extend_schema(
@@ -2523,7 +2494,7 @@ class BaseProviderOfferingViewSet(
         # Anchors and aliases are refused: they would expand on save.
         try:
             import_data = yaml_utils.load_document(params["offering_data"])
-            catalog_services.check_import_size(import_data)
+            offering_checks.check_import_size(import_data)
         except rf_exceptions.ValidationError as e:
             raise rf_exceptions.ValidationError({"offering_data": e.detail})
 
@@ -3053,15 +3024,6 @@ def can_manage_plan(plan):
         )
 
 
-def validate_plan_pricing_is_owned(plan):
-    if not catalog_utils.offering_owns_pricing(plan.offering):
-        raise rf_exceptions.ValidationError(
-            _(
-                "This offering is a child offering, so its pricing belongs to the parent."
-            )
-        )
-
-
 @extend_schema_view(
     list=extend_schema(
         summary="List provider plans",
@@ -3150,7 +3112,10 @@ class BaseProviderPlanViewSet(
         return Response(status=status.HTTP_200_OK)
 
     update_prices_permissions = update_permissions
-    update_prices_validators = [can_manage_plan, validate_plan_pricing_is_owned]
+    update_prices_validators = [
+        can_manage_plan,
+        offering_checks.check_plan_pricing_is_owned,
+    ]
 
     @extend_schema(
         summary="Update plan component quotas",
@@ -3171,7 +3136,10 @@ class BaseProviderPlanViewSet(
         return Response(status=status.HTTP_200_OK)
 
     update_quotas_permissions = update_permissions
-    update_quotas_validators = [can_manage_plan, validate_plan_pricing_is_owned]
+    update_quotas_validators = [
+        can_manage_plan,
+        offering_checks.check_plan_pricing_is_owned,
+    ]
 
     @extend_schema(
         summary="Update plan component discounts",
@@ -3210,7 +3178,10 @@ class BaseProviderPlanViewSet(
         return Response(status=status.HTTP_200_OK)
 
     update_discounts_permissions = update_permissions
-    update_discounts_validators = [can_manage_plan, validate_plan_pricing_is_owned]
+    update_discounts_validators = [
+        can_manage_plan,
+        offering_checks.check_plan_pricing_is_owned,
+    ]
 
     archive_permissions = [
         permission_factory(

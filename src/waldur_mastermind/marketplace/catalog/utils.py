@@ -2,10 +2,8 @@ import datetime
 import logging
 import os
 import re
-from urllib.parse import urlparse
 
 from django import forms
-from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage as storage
 from django.db.models import (
@@ -23,7 +21,6 @@ from django.db.models import (
 from django.db.models.fields import FloatField
 from django.db.models.functions import Coalesce
 from django.db.models.functions.math import Ceil
-from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
 
 from waldur_core.configuration import config
@@ -40,15 +37,11 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import (
     get_organization_groups,
 )
-from waldur_mastermind.marketplace import attribute_types, managers, plugins
+from waldur_mastermind.marketplace import managers, plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import offering_resources
 from waldur_mastermind.marketplace.catalog.limits import (
     validate_component_precision_is_supported,
-)
-from waldur_mastermind.marketplace.enums import (
-    SWAPPABLE_OFFERING_TYPES,
-    normalize_offering_type,
 )
 
 logger = logging.getLogger(__name__)
@@ -75,46 +68,6 @@ def create_screenshot_thumbnail(screenshot):
         extension = downscale.guess_image_extension(thumbnail)
         name = f"{os.path.splitext(name)[0]}.{extension}"
     screenshot.thumbnail.save(name, ContentFile(thumbnail), save=True)
-
-
-def validate_attributes(attributes, category):
-    category_attributes = catalog_models.Attribute.objects.filter(
-        section__category=category
-    )
-
-    required_attributes = category_attributes.filter(required=True).values_list(
-        "key", flat=True
-    )
-
-    missing_attributes = set(required_attributes) - set(attributes.keys())
-    if missing_attributes:
-        raise rf_exceptions.ValidationError(
-            {
-                "attributes": _(
-                    "These attributes are required: %s"
-                    % ", ".join(sorted(missing_attributes))
-                )
-            }
-        )
-
-    for attribute in category_attributes:
-        value = attributes.get(attribute.key)
-        if value is None:
-            # Use default attribute value if it is defined
-            if attribute.default is not None:
-                attributes[attribute.key] = attribute.default
-            continue
-
-        validator = attribute_types.get_attribute_type(attribute.type)
-        if not validator:
-            continue
-
-        try:
-            validator.validate(
-                value, list(attribute.options.values_list("key", flat=True))
-            )
-        except ValidationError as e:
-            raise rf_exceptions.ValidationError({attribute.key: e.message})
 
 
 def create_offering_components(offering, custom_components=None):
@@ -304,106 +257,6 @@ def can_update_offering_in_any_scope(
     )
 
 
-VALID_UNIQUENESS_SCOPES = {
-    "offering",
-    "offering_group",
-    "service_provider",
-    "service_provider_category",
-}
-
-
-def validate_offering_type_swap(offering) -> None:
-    """Refuse to change the type of an offering whose type is not swappable.
-
-    Basic and site-agent offerings share one data shape, so either can become
-    the other; any other type keeps its own.
-    """
-    if normalize_offering_type(offering.type) not in SWAPPABLE_OFFERING_TYPES:
-        raise rf_exceptions.ValidationError(
-            _(
-                "Offering type can only be changed when the current type is one of: %(types)s."
-            )
-            % {"types": ", ".join(sorted(SWAPPABLE_OFFERING_TYPES))}
-        )
-
-
-def validate_backend_id_rules(rules):
-    """Validate the JSON structure of backend_id_rules. Raises rest_framework ValidationError."""
-    if not isinstance(rules, dict):
-        raise rf_exceptions.ValidationError(
-            {"backend_id_rules": "Must be a JSON object."}
-        )
-
-    allowed_keys = {"format", "uniqueness"}
-    unknown_keys = set(rules.keys()) - allowed_keys
-    if unknown_keys:
-        raise rf_exceptions.ValidationError(
-            {"backend_id_rules": f"Unknown keys: {', '.join(sorted(unknown_keys))}"}
-        )
-
-    if "format" in rules:
-        fmt = rules["format"]
-        if not isinstance(fmt, dict):
-            raise rf_exceptions.ValidationError(
-                {"backend_id_rules": "format must be a JSON object."}
-            )
-        fmt_allowed = {"regex", "description"}
-        fmt_unknown = set(fmt.keys()) - fmt_allowed
-        if fmt_unknown:
-            raise rf_exceptions.ValidationError(
-                {
-                    "backend_id_rules": f"Unknown keys in format: {', '.join(sorted(fmt_unknown))}"
-                }
-            )
-        regex = fmt.get("regex")
-        if regex is not None:
-            if not isinstance(regex, str):
-                raise rf_exceptions.ValidationError(
-                    {"backend_id_rules": "format.regex must be a string."}
-                )
-            if is_potentially_dangerous_regex(regex):
-                raise rf_exceptions.ValidationError(
-                    {
-                        "backend_id_rules": "format.regex is potentially dangerous (too long or contains nested/adjacent quantifiers)."
-                    }
-                )
-            try:
-                re.compile(regex)
-            except re.error as e:
-                raise rf_exceptions.ValidationError(
-                    {
-                        "backend_id_rules": f"format.regex is not a valid regular expression: {e}"
-                    }
-                )
-
-    if "uniqueness" in rules:
-        uniq = rules["uniqueness"]
-        if not isinstance(uniq, dict):
-            raise rf_exceptions.ValidationError(
-                {"backend_id_rules": "uniqueness must be a JSON object."}
-            )
-        uniq_allowed = {"scope", "include_terminated"}
-        uniq_unknown = set(uniq.keys()) - uniq_allowed
-        if uniq_unknown:
-            raise rf_exceptions.ValidationError(
-                {
-                    "backend_id_rules": f"Unknown keys in uniqueness: {', '.join(sorted(uniq_unknown))}"
-                }
-            )
-        scope = uniq.get("scope")
-        if scope is not None and scope not in VALID_UNIQUENESS_SCOPES:
-            raise rf_exceptions.ValidationError(
-                {
-                    "backend_id_rules": f"uniqueness.scope must be one of: {', '.join(sorted(VALID_UNIQUENESS_SCOPES))}"
-                }
-            )
-        include_terminated = uniq.get("include_terminated")
-        if include_terminated is not None and not isinstance(include_terminated, bool):
-            raise rf_exceptions.ValidationError(
-                {"backend_id_rules": "uniqueness.include_terminated must be a boolean."}
-            )
-
-
 def validate_backend_id_format(backend_id, offering):
     """Check backend_id against the offering's format regex. Raises ValidationError if invalid."""
     rules = offering.backend_id_rules or {}
@@ -556,38 +409,6 @@ def annotate_scope_resource(queryset):
     matches a scopeless resource, since NULL is not equal to NULL in SQL.
     """
     return offering_resources.get().annotate_scope_resource(queryset)
-
-
-def validate_endpoint_domain(offering: catalog_models.Offering, url: str) -> None:
-    """Refuse an endpoint URL outside the service provider's allowed domains.
-
-    Applies to an offering's endpoints and to a resource's alike: HomePort sends
-    a revealed API key to a resource's endpoint, so it is held to the same list.
-    """
-    try:
-        service_provider = offering.customer.serviceprovider
-    except catalog_models.ServiceProvider.DoesNotExist:
-        return
-
-    allowed_domains = service_provider.allowed_domains
-    if not allowed_domains:
-        return
-
-    hostname = (urlparse(url).hostname or "").lower()
-    for domain in allowed_domains:
-        if hostname == domain.lower() or hostname.endswith("." + domain.lower()):
-            return
-
-    raise rf_exceptions.ValidationError(
-        _(
-            "Endpoint URL domain '%(hostname)s' is not in the list of allowed domains "
-            "for this service provider. Allowed domains: %(domains)s."
-        )
-        % {
-            "hostname": hostname,
-            "domains": ", ".join(allowed_domains),
-        }
-    )
 
 
 def collapse_child_offerings(offerings, value):

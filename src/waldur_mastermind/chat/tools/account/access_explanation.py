@@ -69,9 +69,9 @@ from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.marketplace import permissions as marketplace_permissions
 from waldur_mastermind.marketplace import provider_offerings, service_providers
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import offering_checks
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
-from waldur_mastermind.marketplace.catalog import views as catalog_views
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderStates,
@@ -780,7 +780,7 @@ VALIDATOR_CODES: dict[Callable, Blocker] = {
     structure_utils.project_is_empty: Blocker.PROJECT_NOT_EMPTY,
     structure_utils.check_project_end_date: Blocker.PROJECT_EXPIRED,
     resources_permissions.validate_resource_terminate_state: Blocker.RESOURCE_STATE,
-    catalog_views.validate_offering_update: Blocker.OFFERING_ARCHIVED,
+    offering_checks.check_offering_editable: Blocker.OFFERING_ARCHIVED,
 }
 
 
