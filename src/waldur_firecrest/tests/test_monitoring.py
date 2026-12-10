@@ -9,6 +9,7 @@ from rest_framework import status
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.chart_spec import ChartSpecSerializer
+from waldur_core.core.tests.helpers import assert_uses_bundled_font
 from waldur_firecrest import monitoring, pdf
 
 from .test_workspace_api import API_URL, SYSTEM, HpcWorkspaceTestBase, firecrest_job
@@ -195,6 +196,7 @@ class JobPerformanceTest(HpcWorkspaceTestBase):
         )
         for expected in ("Job 86", "GPU use", "IDLE SHARE", "Host memory", "Partition"):
             self.assertIn(expected, text)
+        assert_uses_bundled_font(self, response.content)
 
     @responses.activate
     def test_pdf_report_without_monitor_keeps_accounting(self):

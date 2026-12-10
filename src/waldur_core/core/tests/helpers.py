@@ -1,10 +1,12 @@
 import contextlib
 import copy
 import importlib.resources
+import io
 import json
 from datetime import timedelta
 
 import psycopg
+import pypdf
 from django.conf import settings
 from django.db import DEFAULT_DB_ALIAS, connections
 from django.test.utils import override_settings
@@ -118,3 +120,20 @@ def lost_default_connection(noticed=True):
             wrapper.connection.close()
         wrapper.connection = saved
         lost.close()
+
+
+def assert_uses_bundled_font(testcase, content: bytes):
+    """Every font in the PDF is the bundled Source Sans 3.
+
+    Typst neither fails nor warns when a font directory is missing or a family
+    is unknown: it prints in a fallback font, so only the PDF tells.
+    """
+    reader = pypdf.PdfReader(io.BytesIO(content))
+    fonts = {
+        str(font["/BaseFont"])
+        for page in reader.pages
+        for font in page["/Resources"]["/Font"].values()
+    }
+    testcase.assertTrue(fonts)
+    for font in fonts:
+        testcase.assertIn("SourceSans3", font)

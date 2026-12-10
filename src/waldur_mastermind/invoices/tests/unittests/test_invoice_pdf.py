@@ -9,6 +9,7 @@ from django.test import TestCase, override_settings
 from freezegun import freeze_time
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import assert_uses_bundled_font
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.invoices import models, tasks, utils
@@ -90,6 +91,10 @@ class InvoicePdfTest(TestCase):
                 "discount_of_item": item.uuid.hex,
             },
         )
+
+    def test_pdf_uses_the_bundled_font(self):
+        self.add_item("Compute", "1", "10")
+        assert_uses_bundled_font(self, utils.create_invoice_pdf(self.invoice))
 
     def test_data_contains_invoice_parties_items_and_totals(self):
         self.add_item("Compute", "30", "1234.5")
