@@ -39,6 +39,7 @@ from waldur_mastermind.marketplace.catalog.options import derived_limits
 from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
+from waldur_mastermind.marketplace.orders import queries as order_queries
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
 from waldur_mastermind.marketplace.orders import utils as orders_utils
@@ -382,7 +383,7 @@ def check_reallocation(
                 name=target_resource.name,
             )
 
-        if orders_utils.check_pending_order_exists(target_resource):
+        if order_queries.has_pending_order(target_resource):
             error_validation(
                 "Target resource %(name)s has pending orders.",
                 name=target_resource.name,
@@ -435,7 +436,7 @@ def check_reallocation_source(source_resource):
     if source_resource.state != ResourceStates.OK:
         error_validation("Source resource must be in OK state to reallocate limits.")
 
-    if orders_utils.check_pending_order_exists(source_resource):
+    if order_queries.has_pending_order(source_resource):
         error_validation(
             "Source resource has pending orders. Cannot reallocate limits."
         )

@@ -24,6 +24,12 @@ that write its resource, so a command holding the order alone would wait on the
 resource while settlement, holding the resource, waits on the order.
 """
 
+from waldur_mastermind.marketplace.orders.order_checks import (  # noqa: F401
+    CheckedNewOrder,
+    CheckedOrderEdit,
+    OrderCheckSkip,
+    PendingOrderEdit,
+)
 from waldur_mastermind.marketplace.orders.previews import Preview  # noqa: F401
 from waldur_mastermind.marketplace.orders.services.execution import (  # noqa: F401
     cancel_executing_order,
@@ -35,31 +41,21 @@ from waldur_mastermind.marketplace.orders.services.execution import (  # noqa: F
 )
 from waldur_mastermind.marketplace.orders.services.placement import (  # noqa: F401
     ORDER_REFUSALS,
-    CheckedNewOrder,
-    CheckedOrderEdit,
     EndDate,
     OrderActor,
-    OrderCheckSkip,
     OrderDraft,
     OrderStage,
-    PendingOrderEdit,
     build_new_resource,
     build_order,
-    check_availability,
-    check_new_order,
-    check_order,
-    check_pending_order_edit,
-    check_quotas,
-    confirm_offering_consent,
     draft_order,
-    offering_requires_start_date,
     order_preview,
     place_order,
     preview_new_order,
     record_executed_order,
+    record_offering_consent,
     refusal_text,
+    run_order_checks,
     update_pending_order,
-    validate_prepaid_duration_against_component,
 )
 from waldur_mastermind.marketplace.orders.services.review import (  # noqa: F401
     UNSET,

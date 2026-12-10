@@ -6,7 +6,7 @@ from waldur_mastermind.marketplace.enums import (
     RANCHER_OFFERING,
     OrderStates,
 )
-from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.orders import order_checks
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace_openstack import STORAGE_MODE_DYNAMIC
 from waldur_mastermind.marketplace_rancher.const import DEPLOYMENT_MODE_MANAGED
@@ -91,7 +91,9 @@ class ClusterTenantLimitsTest(test.APITestCase):
             }
         )
         with self.assertRaises(ValidationError) as context:
-            orders_utils.validate_order(self.order, Request(self.fixture.staff))
+            order_checks.check_offering_type_rules(
+                self.order, Request(self.fixture.staff)
+            )
 
         details = str(context.exception.detail)
 
@@ -105,7 +107,9 @@ class ClusterTenantLimitsTest(test.APITestCase):
             }
         )
         with self.assertRaises(ValidationError) as context:
-            orders_utils.validate_order(self.order, Request(self.fixture.staff))
+            order_checks.check_offering_type_rules(
+                self.order, Request(self.fixture.staff)
+            )
 
         details = str(context.exception.detail)
         self.assertIn("The requested total ram limit", details)
@@ -118,7 +122,9 @@ class ClusterTenantLimitsTest(test.APITestCase):
             }
         )
         with self.assertRaises(ValidationError) as context:
-            orders_utils.validate_order(self.order, Request(self.fixture.staff))
+            order_checks.check_offering_type_rules(
+                self.order, Request(self.fixture.staff)
+            )
 
         details = str(context.exception.detail)
         self.assertIn("The requested total storage limit", details)
@@ -138,7 +144,9 @@ class ClusterTenantLimitsTest(test.APITestCase):
         self.openstack_offering.save()
 
         with self.assertRaises(ValidationError) as context:
-            orders_utils.validate_order(self.order, Request(self.fixture.staff))
+            order_checks.check_offering_type_rules(
+                self.order, Request(self.fixture.staff)
+            )
 
         details = str(context.exception.detail)
         self.assertIn("The requested total storage limit", details)

@@ -19,7 +19,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.orders import resource_changes
+from waldur_mastermind.marketplace.orders import order_checks, resource_changes
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders.processors import CreateResourceProcessor
@@ -189,7 +189,7 @@ class PreviewNewOrderTest(ServiceTestMixin, rf_test.APITestCase):
         self.assertIsNotNone(draft.order.cost)
 
     def test_quotas_are_checked_unless_skipped(self):
-        with mock.patch.object(placement, "check_quotas") as check_quotas:
+        with mock.patch.object(order_checks, "check_quotas") as check_quotas:
             draft = self.draft(
                 skip=OrderCheckSkip.DECIDED_ELSEWHERE & ~OrderCheckSkip.QUOTAS
             )
@@ -200,7 +200,7 @@ class PreviewNewOrderTest(ServiceTestMixin, rf_test.APITestCase):
     def test_an_order_form_checked_by_the_caller_is_not_checked_again(self):
         checked = CheckedNewOrder({"name": "checked"}, None)
 
-        with mock.patch.object(placement, "check_new_order") as check:
+        with mock.patch.object(order_checks, "clean_new_order") as check:
             draft = self.draft(checked=checked)
 
         check.assert_not_called()
@@ -255,7 +255,7 @@ class CloudCheckProcessor(CreateResourceProcessor):
 
 
 # The stages, and the steps only placing takes, in the order they are called.
-STAGES = ("check_new_order", "build_new_resource", "check_order", "check_quotas")
+STAGES = ("clean_new_order", "build_new_resource", "run_order_checks", "check_quotas")
 PLACING_ONLY = ("lock_offering_for_unique_options", "lock_release")
 
 
@@ -274,7 +274,10 @@ class OneSequenceOfStagesTest(ServiceTestMixin, rf_test.APITestCase):
 
             return mock.patch.object(target, name, side_effect=record)
 
-        patches = [recording(placement, name) for name in STAGES]
+        patches = [
+            recording(order_checks if hasattr(order_checks, name) else placement, name)
+            for name in STAGES
+        ]
         patches += [
             recording(placement.orders_unique_options, PLACING_ONLY[0]),
             recording(placement.catalog_releases, PLACING_ONLY[1]),
@@ -309,7 +312,7 @@ class OneSequenceOfStagesTest(ServiceTestMixin, rf_test.APITestCase):
         self.assertEqual([c for c in placed if c not in PLACING_ONLY], list(STAGES))
         self.assertEqual(
             placed,
-            ["check_new_order", *PLACING_ONLY, *STAGES[1:]],
+            ["clean_new_order", *PLACING_ONLY, *STAGES[1:]],
         )
 
     def test_placing_and_drafting_on_a_resource_run_the_same_stages(self):
@@ -330,7 +333,7 @@ class OneSequenceOfStagesTest(ServiceTestMixin, rf_test.APITestCase):
             )
         )
 
-        self.assertEqual(drafted, ["check_order"])
+        self.assertEqual(drafted, ["run_order_checks"])
         self.assertEqual(placed, drafted)
 
     def test_a_draft_raises_what_placing_would(self):
@@ -507,6 +510,6 @@ class QuotaCheckContextTest(ServiceTestMixin, rf_test.APITestCase):
         with mock.patch.object(
             plugins.manager, "get_processor", return_value=Processor
         ):
-            orders_services.check_quotas(order, OrderActor.from_request(request))
+            order_checks.check_quotas(order, OrderActor.from_request(request))
 
         self.assertIs(seen[0]["view"], view)

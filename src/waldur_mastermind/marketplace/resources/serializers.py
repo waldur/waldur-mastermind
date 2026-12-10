@@ -90,8 +90,8 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.managers import OfferingQuerySet
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
+from waldur_mastermind.marketplace.orders import queries as order_queries
 from waldur_mastermind.marketplace.orders.serializers import OrderDetailsSerializer
-from waldur_mastermind.marketplace.orders.utils import check_pending_order_exists
 from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
 )
@@ -1279,7 +1279,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         except ValidationError:
             return False
 
-        return not check_pending_order_exists(resource)
+        return not order_queries.has_pending_order(resource)
 
     def get_username(self, resource) -> str | None:
         page = self._page(resource)

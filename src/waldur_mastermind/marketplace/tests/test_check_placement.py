@@ -2,13 +2,11 @@
 
 See "Where code goes" in docs/guides/modularization.md. A rule of an
 aggregate is ``<aggregate>_checks.py`` (``orders/order_checks.py``,
-``catalog/offering_checks.py``); HTTP adapters, ``utils`` and the commands
-call it rather than define it. A ``*_checks`` module checks and cleans: it
-never saves a row, calls a state transition, publishes an event or registers
-an ``on_commit`` callback.
-
-Each list of sites not yet moved shrinks as the move goes on and is never
-added to.
+``resources/resource_checks.py``, ``catalog/offering_checks.py``); HTTP
+adapters, ``utils``, ``permissions`` and the commands call it rather than
+define it. A ``*_checks`` module checks and cleans: it never saves a row,
+calls a state transition, publishes an event or registers an ``on_commit``
+callback.
 """
 
 from __future__ import annotations
@@ -28,35 +26,6 @@ CHECK_PREFIXES = ("check_", "validate_", "ensure_")
 # permissions.py check_*_permission predicates; only a module-level validate_
 # there is a domain rule.
 VALIDATE_ONLY_PREFIXES = ("validate_",)
-
-# Rules still to move to orders/order_checks.py, an Order's.
-NOT_YET_MOVED = {
-    ("orders/services/execution.py", "check_creation_end_date_not_reached"),
-    ("orders/services/placement.py", "check_availability"),
-    ("orders/services/placement.py", "check_new_order"),
-    ("orders/services/placement.py", "check_order"),
-    ("orders/services/placement.py", "check_pending_order_edit"),
-    ("orders/services/placement.py", "check_quotas"),
-    ("orders/services/placement.py", "validate_prepaid_duration_against_component"),
-    ("orders/permissions.py", "validate_plan_access"),
-    ("orders/permissions.py", "validate_private_offering"),
-    ("orders/permissions.py", "validate_public_offering"),
-    ("orders/utils.py", "check_pending_order_exists"),
-    ("orders/utils.py", "validate_order"),
-    ("orders/utils.py", "validate_unique_order_values"),
-}
-
-# Writes still in a *_checks module, to move to the commands that settle
-# an order (orders.services.execution) or record a consent.
-WRITES_NOT_YET_MOVED = {
-    ("orders/order_checks.py", "_apply_limit_change"),
-    ("orders/order_checks.py", "_apply_plan_switch"),
-    ("orders/order_checks.py", "apply_provider_approval_attributes"),
-    ("orders/order_checks.py", "confirm_offering_consent"),
-    ("orders/order_checks.py", "resource_erred_on_backend"),
-    ("orders/order_checks.py", "resource_recovered_on_backend"),
-    ("orders/order_checks.py", "settle_failed_resource_state"),
-}
 
 # A check that saves on purpose, inside a transaction it always rolls back:
 # the processor's own serializer is the quota check.
@@ -150,33 +119,27 @@ def write_sites() -> set[tuple[str, str]]:
 
 class CheckPlacementTest(SimpleTestCase):
     def test_rules_live_in_a_checks_module(self):
-        new = sorted(rule_sites() - NOT_YET_MOVED)
+        found = sorted(rule_sites())
         self.assertEqual(
-            new,
+            found,
             [],
             "Move these rules to their aggregate's *_checks module and name "
             "them check_*/clean_* (docs/guides/modularization.md):\n"
-            + "\n".join(f"  {path}: {name}" for path, name in new),
-        )
-
-    def test_moved_rules_leave_the_list(self):
-        stale = sorted(NOT_YET_MOVED - rule_sites())
-        self.assertEqual(
-            stale, [], "These sites are gone; drop them from NOT_YET_MOVED."
+            + "\n".join(f"  {path}: {name}" for path, name in found),
         )
 
     def test_checks_modules_do_not_write(self):
-        new = sorted(write_sites() - WRITES_NOT_YET_MOVED - ROLLED_BACK)
+        found = sorted(write_sites() - ROLLED_BACK)
         self.assertEqual(
-            new,
+            found,
             [],
             "A *_checks module only checks; move the write, transition or "
             "event of these functions to the command that calls them:\n"
-            + "\n".join(f"  {path}: {name}" for path, name in new),
+            + "\n".join(f"  {path}: {name}" for path, name in found),
         )
 
-    def test_moved_writes_leave_the_list(self):
-        stale = sorted(WRITES_NOT_YET_MOVED - write_sites())
+    def test_rolled_back_checks_still_write(self):
+        stale = sorted(ROLLED_BACK - write_sites())
         self.assertEqual(
-            stale, [], "These sites are gone; drop them from WRITES_NOT_YET_MOVED."
+            stale, [], "These checks no longer write; drop them from ROLLED_BACK."
         )

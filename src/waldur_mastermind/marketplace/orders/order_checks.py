@@ -1,16 +1,23 @@
-"""Validation, cleaning and resource-application rules for marketplace orders.
+"""Rules an ``Order`` must keep.
 
-Pure and option-locking helpers called by ``orders.services`` before an
-``Order`` row is constructed, edited, approved by the provider, or settled.
-Nothing here constructs an ``Order`` or transitions ``Order.state``.
+``orders.services`` calls these inside its lock and transaction before an
+``Order`` row is built, edited or approved by the provider; the order
+serializers may call them too, for an early refusal, but never as the only
+guard. A function here checks (``check_*``, raises ``ValidationError``) or
+cleans (``clean_*``, returns the normalised value), and may read rows and lock
+them (``lock_*``); it never saves a row, calls a state transition, logs an
+event or registers an ``on_commit`` callback, which ``orders.services.settlement``
+does. The one exception is ``check_quotas``, whose save is always rolled back.
 """
 
 from __future__ import annotations
 
 import copy
+import dataclasses
 import datetime
+import enum
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from dateutil.relativedelta import relativedelta
 from django.contrib.contenttypes.models import ContentType
@@ -20,14 +27,11 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError as DRFValidationError
-from rest_framework.fields import get_error_detail
 
 from waldur_core.configuration import config
 from waldur_core.core.exceptions import IncorrectStateException
-from waldur_core.core.models import NAME_LENGTH, User
+from waldur_core.core.models import NAME_LENGTH
 from waldur_core.core.permissions import has_support_access
-from waldur_core.logging import event_logger
-from waldur_core.logging.enums import EventType
 from waldur_core.permissions import models as permission_models
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import utils as structure_utils
@@ -39,7 +43,7 @@ from waldur_mastermind.common.serializers import (
     strip_non_input_options,
     validate_options,
 )
-from waldur_mastermind.marketplace import billing_mode, model_lists, plugins
+from waldur_mastermind.marketplace import model_lists, plugins
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
@@ -52,7 +56,6 @@ from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderStates,
     OrderTypes,
-    ResourceStates,
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
@@ -62,24 +65,61 @@ from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders.option_changes import clean_option_change
 from waldur_mastermind.marketplace.orders.previews import Preview
 from waldur_mastermind.marketplace.orders.processors import CreateResourceProcessor
-from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import option_references
-from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources.limits import validate_limits
 from waldur_mastermind.marketplace.usage import spending_limits as usage_spending_limits
-from waldur_mastermind.marketplace.utils import parse_date
 
 if TYPE_CHECKING:
-    from waldur_mastermind.marketplace.orders.services import (
-        OrderActor,
-        OrderCheckSkip,
-    )
+    from waldur_mastermind.marketplace.orders.services import OrderActor
 
 logger = logging.getLogger(__name__)
 
 
-def validate_prepaid_duration_against_component(
+class OrderCheckSkip(enum.Flag):
+    """Checks a caller of ``place_order`` has settled elsewhere."""
+
+    NONE = 0
+    AVAILABILITY = enum.auto()
+    OFFERING_ACCESS = enum.auto()
+    TERMS_OF_SERVICE = enum.auto()
+    PROJECT_POLICY = enum.auto()
+    ORDER_FORM = enum.auto()
+    OFFERING_TYPE = enum.auto()
+    QUOTAS = enum.auto()
+    LIMIT_INCREASE_ONLY = enum.auto()
+
+    DECIDED_ELSEWHERE = (
+        AVAILABILITY
+        | OFFERING_ACCESS
+        | TERMS_OF_SERVICE
+        | PROJECT_POLICY
+        | ORDER_FORM
+        | OFFERING_TYPE
+        | QUOTAS
+        | LIMIT_INCREASE_ONLY
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class CheckedNewOrder:
+    attributes: dict[str, Any]
+    spending_limits: dict[str, Any] | None
+
+
+@dataclasses.dataclass(frozen=True)
+class CheckedOrderEdit:
+    changes: dict[str, Any]
+    secrets: dict[str, Any] | None
+
+
+class PendingOrderEdit(TypedDict, total=False):
+    attributes: dict[str, Any]
+    limits: dict[str, Any]
+    start_date: datetime.date | None
+
+
+def check_prepaid_duration(
     duration_in_months: int, component: Any, field_name: str
 ) -> None:
     """Validate duration against a single component's min/max/step constraints."""
@@ -132,7 +172,7 @@ def validate_prepaid_duration_against_component(
 # --------------------------------------------------------------------------
 
 
-def check_new_order_values(
+def clean_new_order(
     *,
     project: structure_models.Project,
     offering: catalog_models.Offering,
@@ -142,11 +182,12 @@ def check_new_order_values(
     spending_limits: dict[str, Any] | None,
     start_date: datetime.date | None,
     accepting_terms_of_service: bool,
-    skip: OrderCheckSkip,
-    skip_cls: type[OrderCheckSkip],
-) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    skip: OrderCheckSkip = OrderCheckSkip.NONE,
+) -> CheckedNewOrder:
+    """The order form values and spending limits of a new resource, checked
+    against its project, offering and plan, with its release settled."""
     options = (offering.options or {}).get("options")
-    if not skip & skip_cls.ORDER_FORM:
+    if not skip & OrderCheckSkip.ORDER_FORM:
         attributes = k8s_sites.check_k8s_clusters(options, attributes, project)
         attributes = option_references.check_resource_references(
             options,
@@ -155,21 +196,21 @@ def check_new_order_values(
             provider=offering.customer,
             user=actor.user,
         )
-    if not skip & skip_cls.AVAILABILITY:
+    if not skip & OrderCheckSkip.AVAILABILITY:
         refusal = plugins.manager.get_order_refusal(offering)
         if refusal:
             raise serializers.ValidationError({"offering": refusal})
-    if not skip & skip_cls.ORDER_FORM:
+    if not skip & OrderCheckSkip.ORDER_FORM:
         _check_resource_name(attributes)
-    if not skip & skip_cls.TERMS_OF_SERVICE:
+    if not skip & OrderCheckSkip.TERMS_OF_SERVICE:
         _check_terms_of_service(actor, offering, accepting_terms_of_service)
-    if not skip & skip_cls.AVAILABILITY and project.is_removed:
+    if not skip & OrderCheckSkip.AVAILABILITY and project.is_removed:
         raise serializers.ValidationError(
             _("Cannot create orders for terminated projects.")
         )
-    if not skip & skip_cls.PROJECT_POLICY:
+    if not skip & OrderCheckSkip.PROJECT_POLICY:
         _check_project_policy(project, offering, attributes)
-    if not skip & skip_cls.ORDER_FORM:
+    if not skip & OrderCheckSkip.ORDER_FORM:
         if offering.shared and not plan:
             raise serializers.ValidationError(
                 {"plan": _("Plan is required when creating resources.")}
@@ -184,8 +225,12 @@ def check_new_order_values(
         if prepaid_components.exists():
             _check_prepaid_term(attributes, prepaid_components, start_date)
         _check_start_date(project, offering, start_date)
-    orders_utils.validate_unique_order_values(offering, attributes)
-    return attributes, spending_limits
+    check_unique_order_values(offering, attributes)
+    # A caller that settled the order form elsewhere may leave the release out.
+    release_version = catalog_releases.release_of(attributes)
+    if release_version or not skip & OrderCheckSkip.ORDER_FORM:
+        attributes = catalog_releases.with_new_order_release(offering, attributes)
+    return CheckedNewOrder(attributes, spending_limits)
 
 
 def offering_requires_start_date(offering: catalog_models.Offering) -> bool:
@@ -406,9 +451,7 @@ def _check_prepaid_term(
         duration_field = "attributes.end_date"
 
     for component in prepaid_components:
-        validate_prepaid_duration_against_component(
-            duration_in_months, component, duration_field
-        )
+        check_prepaid_duration(duration_in_months, component, duration_field)
 
 
 def _check_start_date(
@@ -451,40 +494,44 @@ def _check_start_date(
 # --------------------------------------------------------------------------
 
 
-def check_placed_order(
+def check_order_access(
     order: orders_models.Order,
     actor: OrderActor,
     *,
-    accepting_terms_of_service: bool,
-    checks_limits: bool,
     skip: OrderCheckSkip,
-    skip_cls: type[OrderCheckSkip],
-    preview: Preview | None = None,
 ) -> None:
-    if not skip & skip_cls.AVAILABILITY:
+    """The organization, project and offering take the order, and the
+    project's organization may order the offering and its plan."""
+    if not skip & OrderCheckSkip.AVAILABILITY:
         check_availability(order)
-    if not skip & skip_cls.OFFERING_ACCESS:
+    if not skip & OrderCheckSkip.OFFERING_ACCESS:
         plan = order_queries.new_plan(order)
         if plan is not None:
-            orders_permissions.validate_plan_access(plan, order.project, actor.request)
+            orders_permissions.check_plan_permission(plan, order.project, actor.request)
         if order.offering.shared:
-            orders_permissions.validate_public_offering(
+            orders_permissions.check_public_offering_permission(
                 order.offering, order.project, actor.request
             )
         elif order.type != OrderTypes.TERMINATE:
-            orders_permissions.validate_private_offering(
+            orders_permissions.check_private_offering_permission(
                 order.offering, order.project, actor.request
             )
-    if not skip & skip_cls.TERMS_OF_SERVICE and (
-        config.ENFORCE_USER_CONSENT_FOR_OFFERINGS
-    ):
-        confirm_offering_consent(
-            order, actor, accepting_terms_of_service, preview=preview
-        )
-    if not skip & skip_cls.OFFERING_TYPE:
-        orders_utils.validate_order(order, actor.request, preview=preview)
+
+
+def check_order_rules(
+    order: orders_models.Order,
+    actor: OrderActor,
+    *,
+    checks_limits: bool,
+    skip: OrderCheckSkip,
+    preview: Preview | None = None,
+) -> None:
+    """The offering type's own validation of the order, and the
+    increase-only limits of an update order."""
+    if not skip & OrderCheckSkip.OFFERING_TYPE:
+        check_offering_type_rules(order, actor.request, preview=preview)
     if (
-        not skip & skip_cls.LIMIT_INCREASE_ONLY
+        not skip & OrderCheckSkip.LIMIT_INCREASE_ONLY
         and order.type == OrderTypes.UPDATE
         and checks_limits
         and order.resource is not None
@@ -510,47 +557,10 @@ def check_availability(order: orders_models.Order) -> None:
         structure_utils.check_project_end_date(order.project)
         if order.offering.state not in order_queries.ORDERABLE_OFFERING_STATES:
             raise serializers.ValidationError(_("Offering is not available."))
-    if orders_utils.check_pending_order_exists(order.resource):
+    if order_queries.has_pending_order(order.resource):
         raise serializers.ValidationError(
             _("Pending order for resource already exists.")
         )
-
-
-def confirm_offering_consent(
-    order: orders_models.Order,
-    actor: OrderActor,
-    accepting_terms_of_service: bool,
-    preview: Preview | None = None,
-) -> None:
-    """Record the consent of a user who accepts the terms with the order (a
-    remote offering pushes only consenting users). Only where the provider
-    creates offering users is every order refused without it."""
-    offering = order.offering
-    if has_support_access(actor.request):
-        return
-    if not offering.has_terms_of_service():
-        return
-    if offering.check_user_consent(actor.user):
-        return
-    if not accepting_terms_of_service:
-        if offering.plugin_options.get(
-            "service_provider_can_create_offering_user", False
-        ):
-            raise serializers.ValidationError(
-                _("You must accept Terms of Service before creating orders.")
-            )
-        return
-    if preview is not None:
-        # A preview records no consent; the order placed for real does.
-        return
-    active_tos = offering.terms_of_service_configs.filter(is_active=True).first()
-    version = active_tos.version if active_tos else ""
-    # A revoked consent is given again, as in UserOfferingConsentCreateSerializer.
-    catalog_models.UserOfferingConsent.objects.update_or_create(
-        user=actor.user,
-        offering=offering,
-        defaults={"version": version, "revocation_date": None},
-    )
 
 
 def check_quotas(
@@ -598,8 +608,11 @@ def clean_pending_order_edit(
     *,
     order: orders_models.Order,
     actor: OrderActor,
-    changes: dict[str, Any],
-) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    edit: PendingOrderEdit,
+) -> CheckedOrderEdit:
+    """The changes ``actor`` asks of a pending ``order``, checked as the
+    order was placed, and the secrets submitted with them."""
+    changes: dict[str, Any] = dict(edit)
     secrets = None
     if (
         "start_date" in changes
@@ -634,7 +647,7 @@ def clean_pending_order_edit(
     _check_limits_editable(order, changes)
     _check_pending_limit_increase_only(order, actor, changes)
     _check_as_placed(order, actor, changes)
-    return changes, secrets
+    return CheckedOrderEdit(changes=changes, secrets=secrets)
 
 
 def _clean_edited_attributes(order, actor, options, attributes):
@@ -809,13 +822,13 @@ def _check_as_placed(order, actor, changes) -> None:
     edited = copy.copy(order)
     edited.attributes = changes.get("attributes", order.attributes)
     edited.limits = changes.get("limits", order.limits)
-    orders_utils.validate_order(edited, actor.request)
+    check_offering_type_rules(edited, actor.request)
 
 
 def check_pending_unique_options(order: orders_models.Order, attributes) -> None:
     if order.type != OrderTypes.CREATE:
         return
-    orders_utils.validate_unique_order_values(
+    check_unique_order_values(
         order.offering,
         attributes,
         exclude_resource=order.resource,
@@ -824,7 +837,7 @@ def check_pending_unique_options(order: orders_models.Order, attributes) -> None
 
 
 # --------------------------------------------------------------------------
-# Provider-approval attribute checks & application
+# Provider-approval attribute checks
 # --------------------------------------------------------------------------
 
 
@@ -873,11 +886,11 @@ def clean_submitted_provider_attributes(
         if cleared and not release:
             attributes[catalog_releases.RELEASE_ATTRIBUTE] = ""
         catalog_releases.lock_release(order.offering, release)
-        _validate_unique_provider_create_values(order, attributes)
+        _check_unique_provider_create_values(order, attributes)
     return network_options.strip_secrets(order.offering, attributes)
 
 
-def _validate_unique_provider_create_values(
+def _check_unique_provider_create_values(
     order: orders_models.Order, attributes: dict[str, Any]
 ) -> None:
     current = order.attributes or {}
@@ -889,7 +902,7 @@ def _validate_unique_provider_create_values(
         (order.offering.options or {}).get("options"),
         (order.offering.resource_options or {}).get("options"),
     )
-    orders_utils.validate_unique_order_values(
+    check_unique_order_values(
         order.offering,
         {**current, **attributes},
         keys=changed,
@@ -898,77 +911,7 @@ def _validate_unique_provider_create_values(
     )
 
 
-def apply_provider_approval_attributes(
-    order: orders_models.Order, provider_attributes: dict[str, Any] | None
-) -> None:
-    """Validate and persist provider attributes, clusters, references and
-    derived limits on a locked ``PENDING_PROVIDER`` order."""
-    attributes: dict[str, Any] | None = None
-    if provider_attributes:
-        if not isinstance(provider_attributes, dict):
-            raise serializers.ValidationError(
-                {"attributes": _("Expected an object of attributes.")}
-            )
-        try:
-            attributes = clean_submitted_provider_attributes(order, provider_attributes)
-        except DRFValidationError as exc:
-            # These checks ran as the approval serializer's validate_attributes
-            # before #1490, and DRF reported them under "attributes"; callers
-            # (Homeport, site agents) read them there.
-            raise DRFValidationError({"attributes": exc.detail})
-        except django_exceptions.ValidationError as exc:
-            raise DRFValidationError({"attributes": get_error_detail(exc)})
-
-    if order.type == OrderTypes.CREATE:
-        attributes = _check_create_clusters_and_references_on_approval(
-            order, attributes
-        )
-
-    if not attributes:
-        return
-
-    order.attributes.update(
-        orders_utils.keep_renewal_order_attributes(order, attributes)
-    )
-    update_fields = ["attributes"]
-    if order.type == OrderTypes.CREATE:
-        limits = catalog_limits.apply_derived_limits(
-            order.limits or {},
-            order.offering,
-            order.attributes,
-            plan=order.plan,
-        )
-        if limits != (order.limits or {}):
-            validate_limits(limits, order.offering, is_creation=True, plan=order.plan)
-            order.limits = limits
-            order.init_cost()
-            update_fields += ["limits", "cost"]
-        orders_utils.copy_order_options_to_resource(order)
-        orders_utils.copy_order_attributes_to_resource(order)
-    elif (
-        order.type == OrderTypes.UPDATE
-        and "old_limits" in order.attributes
-        and order.attributes.get("new_options")
-        and order.resource
-    ):
-        limits = validate_limits(
-            order.limits or {},
-            order.offering,
-            order.resource,
-            plan=order.plan,
-            attributes=catalog_limits.derived_limit_inputs(
-                order.resource, order.attributes["new_options"]
-            ),
-            fallback=order.resource.limits,
-        )
-        if limits != (order.limits or {}):
-            order.limits = limits
-            order.init_cost()
-            update_fields += ["limits", "cost", "old_cost"]
-    order.save(update_fields=update_fields)
-
-
-def _check_create_clusters_and_references_on_approval(
+def clean_references_on_approval(
     order: orders_models.Order, attributes: dict[str, Any] | None
 ) -> dict[str, Any] | None:
     options = (order.offering.options or {}).get("options")
@@ -996,375 +939,8 @@ def _check_create_clusters_and_references_on_approval(
 
 
 # --------------------------------------------------------------------------
-# Resource application helpers for unified UPDATE order settlement
+# Row locks
 # --------------------------------------------------------------------------
-
-
-def apply_new_options(
-    resource: resources_models.Resource, new_options: dict[str, Any]
-) -> None:
-    """Merge an order's new option values into the resource's options."""
-    current_options = dict(resource.options or {})
-    current_options.update(new_options)
-    resource_options = (resource.offering.resource_options or {}).get("options")
-    if resource_options:
-        current_options = strip_hidden_options(resource_options, current_options)
-    setattr(resource, "options", current_options)
-
-
-def prepare_resource_for_update_completion(
-    resource: resources_models.Resource,
-    order: orders_models.Order,
-    actor: User | None = None,
-) -> tuple[bool, list[dict[str, Any]] | None]:
-    """Mutate ``resource`` in memory with ``order``'s options, end_date, plan,
-    limits and renewal history entry, scheduling change emails on commit.
-
-    Returns ``(limits_changed, renewal_history)`` so the caller can save the
-    resource, invoke renewal billing, and update the final billed cost on the
-    renewal history entry.
-    """
-    email_context: dict[str, Any] = {
-        "resource_name": resource.name,
-        "support_email": config.SITE_EMAIL,
-        "support_phone": config.SITE_PHONE,
-        "order_user": order.created_by.get_full_name() if order.created_by else "",
-    }
-    plan_changed = bool(order.plan and resource.plan != order.plan)
-    limits_changed = bool(order.limits and resource.limits != order.limits)
-    is_renewal = order.attributes.get("action") == "renew"
-
-    new_options = order.attributes.get("new_options")
-    if new_options:
-        apply_new_options(resource, new_options)
-        logger.info(
-            "Updated options for resource %s (UUID: %s) from order %s",
-            resource.name,
-            resource.uuid.hex,
-            order.uuid.hex,
-        )
-
-    new_end_date = (
-        None
-        if order.is_quoted_limit_change
-        else parse_date(order.attributes.get("new_end_date"))
-    )
-    if new_end_date and resource.end_date != new_end_date:
-        resource.end_date = new_end_date
-        resource.end_date_requested_by = (
-            actor or order.consumer_reviewed_by or order.created_by
-        )
-        logger.info(
-            "Updated end date for resource %s (UUID: %s) to %s from order %s",
-            resource.name,
-            resource.uuid.hex,
-            new_end_date,
-            order.uuid.hex,
-        )
-
-    if plan_changed and order.plan is not None:
-        _apply_plan_switch(resource, order.plan, email_context)
-
-    if limits_changed:
-        _apply_limit_change(resource, order, email_context)
-
-    if plan_changed or limits_changed:
-        resource.init_cost()
-
-    renewal_history: list[dict[str, Any]] | None = None
-    if is_renewal:
-        renewal_history = list(resource.attributes.get("renewal_history", []))
-        renewal_history.append(
-            {
-                "date": timezone.now().isoformat(),
-                "type": "renewal",
-                "order_uuid": order.uuid.hex,
-                "old_limits": order.attributes.get("old_limits"),
-                "new_limits": resource.limits,
-                "old_end_date": order.attributes.get("old_end_date"),
-                "new_end_date": order.attributes.get("new_end_date"),
-                "cost": float(order.cost) if order.cost is not None else None,
-            }
-        )
-        resource.attributes["renewal_history"] = renewal_history
-    elif limits_changed:
-        order.forget_quoted_end_date()
-
-    return limits_changed, renewal_history
-
-
-def _apply_plan_switch(
-    resource: resources_models.Resource,
-    new_plan: catalog_models.Plan,
-    email_context: dict[str, Any],
-) -> None:
-    old_plan = resource.plan
-    old_billing = billing_mode.describe_plan_billing(old_plan)
-    new_billing = billing_mode.describe_plan_billing(new_plan)
-    plan_ctx = {
-        **email_context,
-        "resource_old_plan": old_plan.name if old_plan else "",
-        "resource_plan": new_plan.name,
-        "billing_consequence": billing_mode.describe_switch_consequence(
-            old_billing, new_billing
-        ),
-    }
-    resource.plan = new_plan
-    if old_plan is not None:
-        resources_log.log_resource_plan_switched(
-            resource, old_plan, new_plan, old_billing or "", new_billing or ""
-        )
-    resource_uuid = resource.uuid
-    transaction.on_commit(
-        lambda: resources_tasks.notify_about_resource_change.delay(
-            "marketplace_resource_update_succeeded",
-            plan_ctx,
-            resource_uuid,
-        )
-    )
-
-
-def _apply_limit_change(
-    resource: resources_models.Resource,
-    order: orders_models.Order,
-    email_context: dict[str, Any],
-) -> None:
-    components_map = order.offering.get_limit_components(order.plan or resource.plan)
-    limits_ctx = {
-        **email_context,
-        "resource_old_limits": orders_utils.format_limits_list(
-            components_map, resource.limits
-        ),
-        "resource_limits": orders_utils.format_limits_list(
-            components_map, order.limits
-        ),
-    }
-    resource.limits = order.limits
-    resource_uuid = resource.uuid
-    transaction.on_commit(
-        lambda: resources_tasks.notify_about_resource_change.delay(
-            "marketplace_resource_update_limits_succeeded",
-            limits_ctx,
-            resource_uuid,
-        )
-    )
-
-
-# --------------------------------------------------------------------------
-# Settlement resource state, audit events and in-memory synchronization
-# --------------------------------------------------------------------------
-
-_ORDER_SYNC_FIELDS = (
-    "state",
-    "completed_at",
-    "approved_at",
-    "output",
-    "output_updated_at",
-    "error_message",
-    "error_traceback",
-    "error_updated_at",
-    "consumer_reviewed_by",
-    "consumer_reviewed_at",
-    "provider_reviewed_by",
-    "provider_reviewed_at",
-    "consumer_rejection_comment",
-    "provider_rejection_comment",
-    "termination_comment",
-    "provider_message",
-    "provider_message_url",
-    "provider_message_attachment",
-    "provider_message_updated_at",
-    "consumer_message",
-    "consumer_message_attachment",
-    "consumer_message_updated_at",
-    "auto_approved_by_rule",
-    "auto_approved_by_customer_rule",
-    "auto_approved_cost_limit_snapshot",
-    "attributes",
-    "limits",
-    "cost",
-    "old_cost",
-)
-
-_RESOURCE_SYNC_FIELDS = (
-    "state",
-    "plan",
-    "limits",
-    "options",
-    "attributes",
-    "cost",
-    "end_date",
-    "end_date_requested_by",
-    "error_message",
-    "error_traceback",
-)
-
-
-def sync_order_in_memory(
-    caller_order: orders_models.Order | None, locked_order: orders_models.Order | None
-) -> None:
-    if (
-        caller_order is None
-        or locked_order is None
-        or caller_order is locked_order
-        or caller_order.pk != locked_order.pk
-    ):
-        return
-    for field in _ORDER_SYNC_FIELDS:
-        setattr(caller_order, field, getattr(locked_order, field))
-    caller_order.tracker.set_saved_fields()
-
-
-def sync_resource_in_memory(
-    caller_resource: resources_models.Resource | None,
-    locked_resource: resources_models.Resource | None,
-) -> None:
-    if (
-        caller_resource is None
-        or locked_resource is None
-        or caller_resource is locked_resource
-        or caller_resource.pk != locked_resource.pk
-    ):
-        return
-    for field in _RESOURCE_SYNC_FIELDS:
-        setattr(caller_resource, field, getattr(locked_resource, field))
-    caller_resource.tracker.set_saved_fields()
-
-
-_FAILURE_EVENTS = {
-    OrderTypes.CREATE: (
-        EventType.MARKETPLACE_RESOURCE_CREATE_FAILED,
-        "Resource {resource_name} creation has failed.",
-    ),
-    OrderTypes.RESTORE: (
-        EventType.MARKETPLACE_RESOURCE_CREATE_FAILED,
-        "Resource {resource_name} restoration has failed.",
-    ),
-    OrderTypes.UPDATE: (
-        EventType.MARKETPLACE_RESOURCE_UPDATE_FAILED,
-        "Resource {resource_name} update has failed.",
-    ),
-    OrderTypes.TERMINATE: (
-        EventType.MARKETPLACE_RESOURCE_TERMINATE_FAILED,
-        "Resource {resource_name} deletion has failed.",
-    ),
-}
-
-_CANCELED_EVENTS = {
-    OrderTypes.CREATE: (
-        EventType.MARKETPLACE_RESOURCE_CREATE_CANCELED,
-        "Resource {resource_name} creation has been canceled.",
-        "info",
-    ),
-    OrderTypes.RESTORE: (
-        EventType.MARKETPLACE_RESOURCE_CREATE_CANCELED,
-        "Resource {resource_name} restoration has been canceled.",
-        "info",
-    ),
-    OrderTypes.UPDATE: (
-        EventType.MARKETPLACE_RESOURCE_UPDATE_CANCELED,
-        "Resource {resource_name} update has canceled.",
-        "error",
-    ),
-    OrderTypes.TERMINATE: (
-        EventType.MARKETPLACE_RESOURCE_TERMINATE_CANCELED,
-        "Resource {resource_name} terminate has canceled.",
-        "error",
-    ),
-}
-
-
-def settle_failed_resource_state(
-    resource: resources_models.Resource,
-    resolved_type: int,
-    *,
-    terminate_never_provisioned: bool,
-    force_erred: bool,
-) -> None:
-    if force_erred:
-        if resource.state != ResourceStates.ERRED:
-            resource.set_state_erred()
-            resource.save(update_fields=["state"])
-        return
-    if resolved_type == OrderTypes.TERMINATE:
-        if resource.state not in (ResourceStates.OK, ResourceStates.TERMINATED):
-            resource.set_state_ok()
-            resource.save(update_fields=["state"])
-        return
-    if terminate_never_provisioned and resource.state == ResourceStates.TERMINATED:
-        return
-    if resource.state != ResourceStates.ERRED:
-        resource.set_state_erred()
-        resource.save(update_fields=["state"])
-
-
-def emit_failure_event(
-    resource: resources_models.Resource,
-    resolved_type: int,
-    *,
-    reason: str | None = None,
-    limit_update: bool = False,
-) -> None:
-    if limit_update:
-        event_logger.emit(
-            "Updating limits of resource {resource_name} has failed.",
-            event_type=EventType.MARKETPLACE_RESOURCE_UPDATE_LIMITS_FAILED,
-            event_context={"resource": resource},
-            scopes=resources_log.get_resource_scopes(resource),
-        )
-        return
-    event_info = _FAILURE_EVENTS.get(resolved_type)
-    if not event_info:
-        return
-    event_type, message = event_info
-    context: dict[str, Any] = {"resource": resource}
-    if reason:
-        message = f"{message.rstrip('.')}: {{error_message}}"
-        context["error_message"] = reason
-    event_logger.emit(
-        message,
-        event_type=event_type,
-        event_context=context,
-        scopes=resources_log.get_resource_scopes(resource),
-        level="error",
-    )
-
-
-def emit_canceled_event(
-    resource: resources_models.Resource, resolved_type: int
-) -> None:
-    event_info = _CANCELED_EVENTS.get(resolved_type)
-    if not event_info:
-        return
-    event_type, message, level = event_info
-    emit_kwargs: dict[str, Any] = {
-        "event_type": event_type,
-        "event_context": {"resource": resource},
-        "scopes": resources_log.get_resource_scopes(resource),
-    }
-    if level != "info":
-        emit_kwargs["level"] = level
-    event_logger.emit(message, **emit_kwargs)
-
-
-def resource_erred_on_backend(resource: resources_models.Resource) -> None:
-    if resource.state == ResourceStates.ERRED:
-        return
-    resource.set_state_erred()
-    resource.save(update_fields=["state"])
-    event_logger.emit(
-        "Resource {resource_name} got error on backend.",
-        event_type=EventType.MARKETPLACE_RESOURCE_ERRED_ON_BACKEND,
-        event_context={"resource": resource},
-        scopes=resources_log.get_resource_scopes(resource),
-    )
-
-
-def resource_recovered_on_backend(resource: resources_models.Resource) -> None:
-    if resource.state != ResourceStates.ERRED:
-        return
-    resource.set_state_ok()
-    resource.save(update_fields=["state"])
 
 
 def lock_resource_then_order(
@@ -1498,3 +1074,93 @@ def flatten_refusal_text(detail: Any, prefix: str = "") -> str:
             yield f"{cur_prefix}{item}"
 
     return "; ".join(flatten(detail, prefix))
+
+
+# --------------------------------------------------------------------------
+# The offering type's rules and unique order values
+# --------------------------------------------------------------------------
+
+
+def check_offering_type_rules(order, request, preview=None):
+    """Run the offering type's own validation of ``order``; ``preview`` is
+    the ``orders.previews.Preview`` when the order is only previewed."""
+    processor = orders_utils.get_order_processor(order)
+    if processor:
+        try:
+            processor(order, preview=preview).validate_order(request)
+        except NotImplementedError:
+            # It is okay if validation is not implemented yet
+            pass
+
+
+def check_unique_order_values(
+    offering, attributes, keys=None, exclude_resource=None, exclude_order=None
+):
+    """Check the values of a create order against the offering's unique options.
+
+    The order form values are checked against unique order options. The ones
+    that also name a resource option are copied to the resource's options (see
+    copy_order_options_to_resource), so they are checked against unique
+    resource options too. `keys` limits the check to those option names, for
+    callers that change only some values.
+    """
+    attributes = attributes or {}
+    options = (offering.options or {}).get("options")
+    resource_options = (offering.resource_options or {}).get("options") or {}
+    copied = strip_hidden_options(
+        resource_options,
+        {key: attributes[key] for key in resource_options if key in attributes},
+    )
+    if keys is not None:
+        attributes = {key: value for key, value in attributes.items() if key in keys}
+        copied = {key: value for key, value in copied.items() if key in keys}
+    orders_unique_options.validate_unique_options(
+        offering,
+        options,
+        attributes,
+        "attributes",
+        exclude_resource=exclude_resource,
+        exclude_order=exclude_order,
+    )
+    orders_unique_options.validate_unique_options(
+        offering,
+        resource_options,
+        copied,
+        "options",
+        exclude_resource=exclude_resource,
+    )
+
+
+# --------------------------------------------------------------------------
+# A creation taken out of review
+# --------------------------------------------------------------------------
+
+
+def check_creation_end_date_not_reached(
+    order: orders_models.Order,
+    resource: resources_models.Resource | None,
+) -> None:
+    """Refuse to provision a resource whose end date has already passed.
+
+    Called under the ``lock_resource_then_order`` lock by every command that
+    takes a creation out of pending review: ``approve_by_provider``, and
+    ``start_order_execution`` for the site agent's ``set_state_executing`` and
+    the start-date release. The consumer side
+    refuses through ``check_project_end_date``, which cannot be used here: it
+    would also refuse the terminate orders the end-date sweeps place in expired
+    projects, which a provider has to approve. So only creation is checked,
+    against the date the sweeps terminate on, which is also when they cancel
+    the order. Restore keeps the end date the resource was terminated for, so
+    it is not refused.
+    """
+    if order.type != OrderTypes.CREATE or resource is None:
+        return
+    end = resource.effective_end_date
+    if end and end <= timezone.localdate():
+        raise serializers.ValidationError(
+            _(
+                "The end date of this resource or its project passed on "
+                "%(date)s, so it can no longer be provisioned."
+            )
+            % {"date": end}
+        )
