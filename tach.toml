@@ -1535,6 +1535,7 @@ expose = [
     "agent_configuration(\\..*)?",
     "detail_loaders(\\..*)?",
     "services(\\..*)?",
+    "exporting(\\..*)?",
     "events(\\..*)?",
 ]
 

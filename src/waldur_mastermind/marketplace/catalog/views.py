@@ -1,4 +1,3 @@
-import base64
 import logging
 
 import reversion
@@ -86,12 +85,10 @@ from waldur_mastermind.marketplace import (
     plugins,
 )
 from waldur_mastermind.marketplace.catalog import (
-    agent_configuration as agent_configuration_policy,
-)
-from waldur_mastermind.marketplace.catalog import (
     detail_loaders,
     offering_resources,
 )
+from waldur_mastermind.marketplace.catalog import exporting as catalog_exporting
 from waldur_mastermind.marketplace.catalog import filters as catalog_filters
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
@@ -623,11 +620,6 @@ def validate_offering_has_plans(offering):
         raise rf_exceptions.ValidationError(
             _("Offering does not have any billing plans.")
         )
-
-
-def _export_decimal(value):
-    """A decimal component field as the export writes numbers: a float, or None."""
-    return float(value) if value is not None else None
 
 
 @extend_schema_view(
@@ -2395,8 +2387,10 @@ class BaseProviderOfferingViewSet(
         params = serializer.validated_data
 
         # Build export data based on parameters
-        export_data = self._build_offering_export_data(offering, params)
-        exported_components = self._get_exported_components_list(offering, params)
+        export_data = catalog_exporting.export_offering_document(
+            offering, params, request=request
+        )
+        exported_components = catalog_exporting.exported_parts(offering, params)
 
         response_data = {
             "offering_uuid": offering.uuid,
@@ -2410,291 +2404,6 @@ class BaseProviderOfferingViewSet(
             catalog_serializers.OfferingExportResponseSerializer(response_data).data,
             status=status.HTTP_200_OK,
         )
-
-    def _build_offering_export_data(self, offering, params):
-        """Build export data based on configuration parameters."""
-        # Start with core offering data
-        export_data = {
-            "offering": {
-                "name": offering.name,
-                "description": offering.description,
-                "full_description": offering.full_description,
-                "vendor_details": offering.vendor_details,
-                "getting_started": offering.getting_started,
-                "integration_guide": offering.integration_guide,
-                "type": offering.type,
-                "shared": offering.shared,
-                "billable": offering.billable,
-                "state": offering.get_state_display(),
-                "category_name": offering.category.title if offering.category else None,
-                "country": offering.country,
-                "latitude": float(offering.latitude) if offering.latitude else None,
-                "longitude": float(offering.longitude) if offering.longitude else None,
-                "access_url": offering.access_url,
-                "paused_reason": offering.paused_reason,
-            }
-        }
-
-        # Not in an export: imported elsewhere, it would name the same backend
-        # as this offering.
-        if params.get("include_backend_id", False):
-            export_data["offering"]["backend_id"] = offering.backend_id
-
-        # Conditionally add offering fields based on parameters
-        if params.get("include_attributes", True):
-            export_data["offering"]["attributes"] = offering.attributes
-
-        if params.get("include_options", True):
-            export_data["offering"]["options"] = offering.options
-
-        if params.get("include_resource_options", True):
-            export_data["resource_options"] = offering.resource_options
-
-        if params.get("include_plugin_options", True):
-            export_data["plugin_options"] = offering.plugin_options
-            exported = agent_configuration_policy.get().export(self.request, offering)
-            if exported is not None:
-                export_data["agent_configuration"] = exported
-
-        if params.get("include_secret_options", False):
-            export_data["secret_options"] = offering.secret_options
-
-        # Add related entities based on parameters
-        if params.get("include_components", True):
-            export_data["components"] = self._export_offering_components(offering)
-
-        if params.get("include_plans", True):
-            export_data["plans"] = self._export_offering_plans(offering)
-
-        if params.get("include_screenshots", True):
-            export_data["screenshots"] = self._export_offering_screenshots(offering)
-
-        if params.get("include_files", True):
-            export_data["files"] = self._export_offering_files(offering)
-
-        if params.get("include_endpoints", True):
-            export_data["endpoints"] = self._export_offering_endpoints(offering)
-
-        if params.get("include_organization_groups", True):
-            export_data["organization_groups"] = self._export_organization_groups(
-                offering
-            )
-
-        if params.get("include_terms_of_service", True):
-            export_data["terms_of_service"] = self._export_terms_of_service(offering)
-
-        return export_data
-
-    def _export_offering_components(self, offering):
-        """Export offering components."""
-        components = []
-        for component in offering.components.all():
-            components.append(
-                {
-                    "type": component.type,
-                    "name": component.name,
-                    "description": component.description,
-                    "billing_type": component.billing_type,
-                    "measured_unit": component.measured_unit,
-                    "unit_factor": float(component.unit_factor)
-                    if component.unit_factor
-                    else None,
-                    "limit_period": component.limit_period,
-                    "limit_amount": component.limit_amount,
-                    "limit_increase_only": component.limit_increase_only,
-                    "article_code": component.article_code,
-                    "backend_id": component.backend_id,
-                    "min_value": _export_decimal(component.min_value),
-                    "max_value": _export_decimal(component.max_value),
-                    "max_available_limit": _export_decimal(
-                        component.max_available_limit
-                    ),
-                    "default_limit": _export_decimal(component.default_limit),
-                    "spending_limit_periods": component.spending_limit_periods or {},
-                }
-            )
-        return components
-
-    def _export_offering_plans(self, offering):
-        """Export offering plans."""
-        plans = []
-        for plan in offering.plans.all():
-            plan_data = {
-                "name": plan.name,
-                "description": plan.description,
-                "unit_price": float(plan.unit_price) if plan.unit_price else 0,
-                "unit": plan.unit,
-                "archived": plan.archived,
-                "max_amount": plan.max_amount,
-                "article_code": plan.article_code,
-                "backend_id": plan.backend_id,
-                "components": [],
-            }
-
-            # Add plan components
-            for plan_component in plan.components.all():
-                plan_data["components"].append(
-                    {
-                        "component_type": plan_component.component.type
-                        if plan_component.component
-                        else None,
-                        "amount": plan_component.amount,
-                        "price": float(plan_component.price)
-                        if plan_component.price is not None
-                        else 0,
-                        "future_price": float(plan_component.future_price)
-                        if plan_component.future_price is not None
-                        else None,
-                    }
-                )
-
-            plans.append(plan_data)
-        return plans
-
-    def _export_offering_screenshots(self, offering):
-        """Export offering screenshots."""
-        screenshots = []
-        for screenshot in offering.screenshots.all():
-            screenshot_data = {
-                "name": screenshot.name,
-                "description": screenshot.description,
-            }
-
-            # Include base64 encoded image content
-            if screenshot.image:
-                try:
-                    with screenshot.image.open("rb") as image_file:
-                        image_content = image_file.read()
-                        screenshot_data["image_content"] = base64.b64encode(
-                            image_content
-                        ).decode("utf-8")
-                        screenshot_data["image_filename"] = screenshot.image.name.split(
-                            "/"
-                        )[-1]
-                        # Try to determine content type from file extension
-                        if screenshot.image.name.lower().endswith(".png"):
-                            screenshot_data["content_type"] = "image/png"
-                        elif screenshot.image.name.lower().endswith((".jpg", ".jpeg")):
-                            screenshot_data["content_type"] = "image/jpeg"
-                        elif screenshot.image.name.lower().endswith(".gif"):
-                            screenshot_data["content_type"] = "image/gif"
-                        elif screenshot.image.name.lower().endswith(".svg"):
-                            screenshot_data["content_type"] = "image/svg+xml"
-                        elif screenshot.image.name.lower().endswith(".webp"):
-                            screenshot_data["content_type"] = "image/webp"
-                        else:
-                            screenshot_data["content_type"] = "image/png"  # Default
-                except Exception:
-                    # If file access fails, fall back to URL
-                    screenshot_data["image_url"] = screenshot.image.url
-
-            screenshots.append(screenshot_data)
-        return screenshots
-
-    def _export_offering_files(self, offering):
-        """Export offering files."""
-        files = []
-        for file_obj in offering.files.all():
-            file_data = {
-                "name": file_obj.name,
-            }
-
-            # Include base64 encoded file content
-            if file_obj.file:
-                try:
-                    with file_obj.file.open("rb") as file_content:
-                        content = file_content.read()
-                        file_data["file_content"] = base64.b64encode(content).decode(
-                            "utf-8"
-                        )
-                        file_data["filename"] = file_obj.file.name.split("/")[-1]
-                        # Try to determine content type from file extension
-                        filename_lower = file_obj.file.name.lower()
-                        if filename_lower.endswith(".pdf"):
-                            file_data["content_type"] = "application/pdf"
-                        elif filename_lower.endswith((".txt", ".md")):
-                            file_data["content_type"] = "text/plain"
-                        elif filename_lower.endswith(".json"):
-                            file_data["content_type"] = "application/json"
-                        elif filename_lower.endswith((".yml", ".yaml")):
-                            file_data["content_type"] = "application/x-yaml"
-                        else:
-                            file_data["content_type"] = (
-                                "application/octet-stream"  # Default binary
-                            )
-                except Exception:
-                    # If file access fails, fall back to URL
-                    file_data["file_url"] = file_obj.file.url
-
-            files.append(file_data)
-        return files
-
-    def _export_offering_endpoints(self, offering):
-        """Export offering access endpoints."""
-        endpoints = []
-        for endpoint in offering.endpoints.all():
-            endpoints.append(
-                {
-                    "name": endpoint.name,
-                    "url": endpoint.url,
-                }
-            )
-        return endpoints
-
-    def _export_organization_groups(self, offering):
-        """Export organization groups associations."""
-        groups = []
-        for group in offering.organization_groups.all():
-            groups.append(
-                {
-                    "name": group.name,
-                    "parent_name": group.parent.name if group.parent else None,
-                }
-            )
-        return groups
-
-    def _export_terms_of_service(self, offering):
-        """Export terms of service configurations."""
-        terms_configs = []
-        for terms_config in offering.terms_of_service_configs.all():
-            terms_configs.append(
-                {
-                    "terms_of_service": terms_config.terms_of_service,
-                    "terms_of_service_link": terms_config.terms_of_service_link,
-                    "version": terms_config.version,
-                    "is_active": terms_config.is_active,
-                    "requires_reconsent": terms_config.requires_reconsent,
-                    "grace_period_days": terms_config.grace_period_days,
-                }
-            )
-        return terms_configs
-
-    def _get_exported_components_list(self, offering, params):
-        """Get list of exported component names."""
-        exported_components = []
-
-        if params.get("include_components", True):
-            exported_components.extend([c.type for c in offering.components.all()])
-
-        if params.get("include_plans", True):
-            exported_components.append("plans")
-
-        if params.get("include_screenshots", True):
-            exported_components.append("screenshots")
-
-        if params.get("include_files", True):
-            exported_components.append("files")
-
-        if params.get("include_endpoints", True):
-            exported_components.append("endpoints")
-
-        if params.get("include_organization_groups", True):
-            exported_components.append("organization_groups")
-
-        if params.get("include_terms_of_service", True):
-            exported_components.append("terms_of_service")
-
-        return exported_components
 
     export_offering_serializer_class = (
         catalog_serializers.OfferingExportParametersSerializer
