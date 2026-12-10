@@ -368,6 +368,7 @@ path = "waldur_mastermind.marketplace_remote"
 layer = "integrations"
 depends_on = [
     "waldur_auth_social",
+    "waldur_core.configuration",
     "waldur_core.logging",
     "waldur_core.media",
     "waldur_core.permissions",

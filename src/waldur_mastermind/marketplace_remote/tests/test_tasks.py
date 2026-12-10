@@ -15,6 +15,7 @@ from freezegun import freeze_time
 from waldur_api_client.models.offering_user import OfferingUser
 
 from waldur_auth_social.const import ProviderChoices
+from waldur_core.configuration.testing import override_config
 from waldur_core.core import models as core_models
 from waldur_core.core.enums import ReviewStates
 from waldur_core.core.utils import format_text, serialize_instance
@@ -362,6 +363,207 @@ class SyncRemoteProjectPermissionsTest(testcases.TransactionTestCase):
                 "role": RoleEnum.PROJECT_ADMIN.value,
             },
         )
+
+    def add_terms_of_service(self, offering):
+        models.OfferingTermsOfService.objects.create(
+            offering=offering, terms_of_service="Terms", version="1.0", is_active=True
+        )
+
+    def make_eduteams_manager(self, *consented_offerings):
+        # The role is granted before the user comes from eduTEAMS, so
+        # granting it pushes nothing; only the periodic sync under test does.
+        manager = self.fixture.manager
+        for offering in consented_offerings:
+            models.UserOfferingConsent.objects.create(
+                user=manager, offering=offering, version="1.0"
+            )
+        manager.registration_method = ProviderChoices.EDUTEAMS
+        manager.save()
+        return manager
+
+    def make_remote_offering_in_project(self, api_url):
+        offering = factories.OfferingFactory(
+            type=REMOTE_OFFERING,
+            secret_options={
+                "api_url": api_url,
+                "token": uuid.uuid4().hex,
+                "customer_uuid": self.remote_customer_uuid,
+            },
+        )
+        resource = factories.ResourceFactory(
+            project=self.fixture.project, offering=offering
+        )
+        resource.state = ResourceStates.OK
+        resource.save()
+        return offering
+
+    @override_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=True)
+    def test_user_without_consent_is_not_pushed_while_consent_is_enforced(self):
+        self.add_terms_of_service(self.resource.offering)
+        self.make_eduteams_manager()
+        self.mock_project_exists(exists=True)
+        self.mock_user_creation()
+        self.mock_permissions()
+        create_permission_mock = self.mock_create_permission()
+
+        tasks.sync_remote_project_permissions()
+
+        self.assertFalse(create_permission_mock.called)
+
+    @override_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=True)
+    def test_project_is_not_created_if_no_user_has_consent(self):
+        self.add_terms_of_service(self.resource.offering)
+        self.make_eduteams_manager()
+        self.mock_project_exists(exists=False)
+        create_project_mock = self.mock_project_creation()
+
+        tasks.sync_remote_project_permissions()
+
+        self.assertFalse(create_project_mock.called)
+
+    @override_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=True)
+    def test_user_with_consent_is_pushed_while_consent_is_enforced(self):
+        self.add_terms_of_service(self.resource.offering)
+        self.make_eduteams_manager(self.resource.offering)
+        self.mock_project_exists(exists=True)
+        self.mock_user_creation()
+        self.mock_permissions()
+        create_permission_mock = self.mock_create_permission()
+
+        tasks.sync_remote_project_permissions()
+
+        self.assertEqual(
+            get_request_data(create_permission_mock),
+            {
+                "user": self.remote_user_uuid,
+                "role": RoleEnum.PROJECT_MANAGER.value,
+                "expiration_time": None,
+            },
+        )
+
+    @override_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=False)
+    def test_user_without_consent_is_pushed_while_consent_is_not_enforced(self):
+        self.add_terms_of_service(self.resource.offering)
+        self.make_eduteams_manager()
+        self.mock_project_exists(exists=True)
+        self.mock_user_creation()
+        self.mock_permissions()
+        create_permission_mock = self.mock_create_permission()
+
+        tasks.sync_remote_project_permissions()
+
+        self.assertTrue(create_permission_mock.called)
+
+    @override_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=True)
+    def test_user_without_consent_is_pushed_if_offering_has_no_terms(self):
+        self.make_eduteams_manager()
+        self.mock_project_exists(exists=True)
+        self.mock_user_creation()
+        self.mock_permissions()
+        create_permission_mock = self.mock_create_permission()
+
+        tasks.sync_remote_project_permissions()
+
+        self.assertTrue(create_permission_mock.called)
+
+    @override_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=True)
+    def test_user_without_consent_is_removed_from_remote_project(self):
+        # Users pushed before the gate was turned on, or whose consent was
+        # revoked since, are withdrawn by the next run.
+        self.add_terms_of_service(self.resource.offering)
+        manager = self.make_eduteams_manager()
+        self.mock_project_exists(exists=True)
+        self.mock_user_creation()
+        self.mock_permissions(
+            permissions=[
+                {
+                    "expiration_time": None,
+                    "role_name": RoleEnum.PROJECT_MANAGER.value,
+                    "user_username": manager.username,
+                    "user_uuid": self.remote_user_uuid,
+                }
+            ]
+        )
+        create_permission_mock = self.mock_create_permission()
+        delete_mock = self.mock_delete_permission()
+
+        tasks.sync_remote_project_permissions()
+
+        self.assertFalse(create_permission_mock.called)
+        self.assertEqual(
+            get_request_data(delete_mock),
+            {
+                "user": self.remote_user_uuid,
+                "role": RoleEnum.PROJECT_MANAGER.value,
+            },
+        )
+
+    @override_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=True)
+    def test_order_time_push_sends_only_users_with_consent(self):
+        # The push RemoteCreateResourceProcessor runs once the remote order
+        # is placed: the ordering user's consent is recorded with the order.
+        offering = self.resource.offering
+        self.add_terms_of_service(offering)
+        self.make_eduteams_manager(offering)
+        member = self.fixture.member
+        member.registration_method = ProviderChoices.EDUTEAMS
+        member.save()
+        self.mock_user_creation()
+        self.mock_permissions()
+        create_permission_mock = self.mock_create_permission()
+
+        utils.push_project_users(
+            offering, self.fixture.project, self.remote_project_uuid
+        )
+
+        self.assertEqual(create_permission_mock.call_count, 1)
+        self.assertEqual(
+            get_request_data(create_permission_mock)["role"],
+            RoleEnum.PROJECT_MANAGER.value,
+        )
+
+    @override_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=True)
+    def test_consent_to_every_offering_sharing_the_remote_project_is_required(self):
+        # Both offerings reach the same remote Waldur, so they share one remote
+        # project: a consent to one of them alone must not get the user in by
+        # one offering and out by the other.
+        offering = self.resource.offering
+        other_offering = self.make_remote_offering_in_project(f"{self.api_url}/")
+        self.add_terms_of_service(offering)
+        self.add_terms_of_service(other_offering)
+        manager = self.make_eduteams_manager(offering)
+        project = self.fixture.project
+
+        self.assertEqual(utils.collect_local_permissions(offering, project), {})
+        self.assertEqual(utils.collect_local_permissions(other_offering, project), {})
+
+        models.UserOfferingConsent.objects.create(
+            user=manager, offering=other_offering, version="1.0"
+        )
+
+        self.assertIn(
+            manager.username, utils.collect_local_permissions(offering, project)
+        )
+        self.assertIn(
+            manager.username,
+            utils.collect_local_permissions(other_offering, project),
+        )
+
+    @override_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=True)
+    def test_consent_to_offering_of_another_remote_waldur_is_not_required(self):
+        offering = self.resource.offering
+        other_offering = self.make_remote_offering_in_project(
+            "https://other.example.com"
+        )
+        self.add_terms_of_service(offering)
+        self.add_terms_of_service(other_offering)
+        manager = self.make_eduteams_manager(offering)
+        project = self.fixture.project
+
+        self.assertIn(
+            manager.username, utils.collect_local_permissions(offering, project)
+        )
+        self.assertEqual(utils.collect_local_permissions(other_offering, project), {})
 
 
 class UpdateRemoteProjectPermissionsTest(testcases.TransactionTestCase):
