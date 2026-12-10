@@ -1299,6 +1299,115 @@ class ResourceEndDateTest(test.APITestCase):
         )
         self.assertEqual(order.created_by, self.system_robot)
 
+    def _grant_owners_terminate(self):
+        CustomerRole.OWNER.add_permission(PermissionEnum.TERMINATE_RESOURCE)
+        self.addCleanup(
+            CustomerRole.OWNER.delete_permission, PermissionEnum.TERMINATE_RESOURCE
+        )
+
+    def test_terminate_resource_when_end_date_requested_by_is_the_provider(self):
+        # Regression: a provider owner who set or approved the end date holds
+        # TERMINATE_RESOURCE through offering.customer, but the termination
+        # looks the resource up among those they see as a consumer, so ordering
+        # it as them is refused with HTTP 404 on every run. The robot takes over.
+        self._grant_owners_terminate()
+        self.resource.end_date_requested_by = self.fixture.offering_owner
+        self.resource.save()
+
+        with freeze_time("2020-01-01"):
+            resources_tasks.terminate_expired_resources()
+
+        order = models.Order.objects.get(
+            resource=self.fixture.resource, type=OrderTypes.TERMINATE
+        )
+        self.assertEqual(order.created_by, self.system_robot)
+        self.assertFalse(order.placed_automatically)
+
+    def test_terminate_resource_when_project_end_date_requested_by_is_the_provider(
+        self,
+    ):
+        self._grant_owners_terminate()
+        self.resource.project.end_date_requested_by = self.fixture.offering_owner
+        self.resource.project.save()
+
+        with freeze_time("2020-01-01"):
+            resources_tasks.terminate_expired_resources()
+
+        order = models.Order.objects.get(
+            resource=self.fixture.resource, type=OrderTypes.TERMINATE
+        )
+        self.assertEqual(order.created_by, self.system_robot)
+
+    def test_provider_requester_is_skipped_for_the_project_requester(self):
+        # The provider on the resource is skipped, not the rest of the chain:
+        # the project's requester, who may still terminate it, places the order.
+        self._grant_owners_terminate()
+        ProjectRole.ADMIN.add_permission(PermissionEnum.TERMINATE_RESOURCE)
+        self.addCleanup(
+            ProjectRole.ADMIN.delete_permission, PermissionEnum.TERMINATE_RESOURCE
+        )
+        self.resource.end_date_requested_by = self.fixture.offering_owner
+        self.resource.save()
+        self.resource.project.end_date_requested_by = self.fixture.admin
+        self.resource.project.save()
+
+        with freeze_time("2020-01-01"):
+            resources_tasks.terminate_expired_resources()
+
+        order = models.Order.objects.get(
+            resource=self.fixture.resource, type=OrderTypes.TERMINATE
+        )
+        self.assertEqual(order.created_by, self.fixture.admin)
+        self.assertFalse(order.placed_automatically)
+
+    def test_provider_requester_leaves_the_order_to_the_creation_order_author(self):
+        # Skipping the provider leads to the automatic termination, which names
+        # the contact a call-granted resource's creation order was placed for.
+        self._grant_owners_terminate()
+        contact = structure_factories.UserFactory()
+        self.fixture.order.created_by = contact
+        self.fixture.order.placed_automatically = True
+        self.fixture.order.save(update_fields=["created_by", "placed_automatically"])
+        self.resource.end_date_requested_by = self.fixture.offering_owner
+        self.resource.save()
+
+        with freeze_time("2020-01-01"):
+            resources_tasks.terminate_expired_resources()
+
+        order = models.Order.objects.get(
+            resource=self.fixture.resource, type=OrderTypes.TERMINATE
+        )
+        self.assertEqual(order.created_by, contact)
+        self.assertTrue(order.placed_automatically)
+
+    @override_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=True)
+    def test_requester_refused_by_terms_of_service_leaves_it_to_the_robot(self):
+        # A requester who may terminate the resource but is refused by the
+        # order's own checks would be refused on every run: the robot orders it.
+        ProjectRole.ADMIN.add_permission(PermissionEnum.TERMINATE_RESOURCE)
+        self.addCleanup(
+            ProjectRole.ADMIN.delete_permission, PermissionEnum.TERMINATE_RESOURCE
+        )
+        offering = self.resource.offering
+        offering.plugin_options = {
+            **(offering.plugin_options or {}),
+            "service_provider_can_create_offering_user": True,
+        }
+        offering.save()
+        models.OfferingTermsOfService.objects.create(
+            offering=offering, terms_of_service="ToS", version="1.0", is_active=True
+        )
+        self.resource.end_date_requested_by = self.fixture.admin
+        self.resource.save()
+
+        with freeze_time("2020-01-01"):
+            resources_tasks.terminate_expired_resources()
+
+        order = models.Order.objects.get(
+            resource=self.fixture.resource, type=OrderTypes.TERMINATE
+        )
+        self.assertEqual(order.created_by, self.system_robot)
+
     def test_requester_who_may_still_terminate_stays_the_author(self):
         ProjectRole.ADMIN.add_permission(PermissionEnum.TERMINATE_RESOURCE)
         self.resource.end_date_requested_by = self.fixture.admin
