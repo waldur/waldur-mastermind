@@ -9,8 +9,12 @@ class DROperationFilter(django_filters.FilterSet):
     environment_uuid = core_filters.RelatedUUIDFilter(
         view_name="infosystem-environment-detail", field_name="environment__uuid"
     )
-    state = django_filters.MultipleChoiceFilter(choices=enums.DRStates.CHOICES)
-    operation = django_filters.MultipleChoiceFilter(choices=enums.DROperations.CHOICES)
+    state = django_filters.MultipleChoiceFilter(
+        choices=enums.DRStates.CHOICES, distinct=False
+    )
+    operation = django_filters.MultipleChoiceFilter(
+        choices=enums.DROperations.CHOICES, distinct=False
+    )
 
     class Meta:
         model = models.DROperation
@@ -42,7 +46,7 @@ class DRValidationRunFilter(django_filters.FilterSet):
         view_name="customer-detail", field_name="environment__customer__uuid"
     )
     verdict = django_filters.MultipleChoiceFilter(
-        choices=enums.DRValidationVerdicts.CHOICES
+        choices=enums.DRValidationVerdicts.CHOICES, distinct=False
     )
     finished_after = django_filters.IsoDateTimeFilter(
         field_name="finished_at", lookup_expr="gte"
@@ -71,9 +75,11 @@ class DRGateFilter(django_filters.FilterSet):
         view_name="infosystem-environment-detail",
         field_name="policy__environment__uuid",
     )
-    kind = django_filters.MultipleChoiceFilter(choices=enums.DRGateKinds.CHOICES)
+    kind = django_filters.MultipleChoiceFilter(
+        choices=enums.DRGateKinds.CHOICES, distinct=False
+    )
     operation = django_filters.MultipleChoiceFilter(
-        choices=enums.DRGateOperations.CHOICES
+        choices=enums.DRGateOperations.CHOICES, distinct=False
     )
 
     class Meta:

@@ -229,11 +229,15 @@ class InfosystemEnvironmentFilter(django_filters.FilterSet):
             "resource of the project bound to one of their components now."
         ),
     )
-    state = django_filters.MultipleChoiceFilter(choices=enums.InfosystemStates.CHOICES)
+    state = django_filters.MultipleChoiceFilter(
+        choices=enums.InfosystemStates.CHOICES, distinct=False
+    )
     infosystem_uuid = core_filters.RelatedUUIDFilter(
         view_name="infosystem-detail", field_name="infosystem__uuid"
     )
-    kind = django_filters.MultipleChoiceFilter(choices=enums.EnvironmentKinds.CHOICES)
+    kind = django_filters.MultipleChoiceFilter(
+        choices=enums.EnvironmentKinds.CHOICES, distinct=False
+    )
     o = django_filters.OrderingFilter(
         fields=("name", "created", "modified", ("infosystem__name", "infosystem_name"))
     )
@@ -255,8 +259,12 @@ class ComponentFilter(django_filters.FilterSet):
     environment_uuid = core_filters.RelatedUUIDFilter(
         view_name="infosystem-environment-detail", field_name="environment__uuid"
     )
-    kind = django_filters.MultipleChoiceFilter(choices=enums.ComponentKinds.CHOICES)
-    role = django_filters.MultipleChoiceFilter(choices=enums.ComponentRoles.CHOICES)
+    kind = django_filters.MultipleChoiceFilter(
+        choices=enums.ComponentKinds.CHOICES, distinct=False
+    )
+    role = django_filters.MultipleChoiceFilter(
+        choices=enums.ComponentRoles.CHOICES, distinct=False
+    )
 
     class Meta:
         model = models.Component
