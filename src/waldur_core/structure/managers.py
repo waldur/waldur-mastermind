@@ -222,6 +222,110 @@ def get_read_only_only_project_ids(user, project_ids=None) -> set:
     return granted - set(otherwise_visible)
 
 
+def _projects_with_visible(user, open_levels) -> QuerySet[int]:
+    """Ids of the projects the user holds a role on whose organization's
+    project_billing_visibility is one of ``open_levels``, or ``managers`` with
+    the user a manager or administrator of the project."""
+    visibility = structure_models.ProjectBillingVisibility
+    managed = get_connected_projects(
+        user, list(structure_models.PROJECT_BILLING_MANAGER_ROLES)
+    )
+    return (
+        structure_models.Project.objects.filter(
+            models.Q(
+                customer__project_billing_visibility__in=open_levels,
+                id__in=get_connected_projects(user),
+            )
+            | models.Q(
+                customer__project_billing_visibility=visibility.MANAGERS,
+                id__in=managed,
+            )
+        )
+        .order_by()
+        .values_list("id", flat=True)
+    )
+
+
+def get_projects_with_visible_billing(user) -> QuerySet[int]:
+    """Ids of the projects whose costs ``user`` sees through a role on the
+    project itself, as each organization's ``project_billing_visibility``
+    allows. Roles on the organization are not considered here: callers check
+    them on their own terms."""
+    return _projects_with_visible(user, [structure_models.ProjectBillingVisibility.ALL])
+
+
+def get_projects_with_visible_credit(user) -> QuerySet[int]:
+    """Ids of the projects whose credit ``user`` sees through a role on the
+    project itself. Credit stays open to every project role unless the
+    organization shows project billing to managers only: hiding costs from a
+    project (``none``) never hid its credit."""
+    visibility = structure_models.ProjectBillingVisibility
+    return _projects_with_visible(user, [visibility.ALL, visibility.NONE])
+
+
+def project_billing_q(user, path: str = "project") -> models.Q:
+    """``Q`` letting project roles reach rows whose project is at ``path`` as
+    far as the organization shows them the project's costs. For
+    ``Permissions.build_query``."""
+    return models.Q(**{f"{path}__in": get_projects_with_visible_billing(user)})
+
+
+def project_credit_q(user, path: str = "project") -> models.Q:
+    """As :func:`project_billing_q`, for a project's credit."""
+    return models.Q(**{f"{path}__in": get_projects_with_visible_credit(user)})
+
+
+def _billing_concealment_candidates(user, project_ids, levels):
+    """Of ``project_ids``, the projects of organizations at one of ``levels``
+    on which ``user`` holds no organization role. Staff and support see every
+    project's costs."""
+    if not user or not user.is_authenticated or user.is_staff or user.is_support:
+        return None
+    return (
+        structure_models.Project.objects.filter(
+            id__in=project_ids, customer__project_billing_visibility__in=levels
+        )
+        .exclude(customer__in=get_connected_customers(user))
+        .order_by()
+    )
+
+
+def get_billing_concealed_project_ids(user, project_ids) -> set:
+    """Subset of ``project_ids`` whose costs are kept from ``user``: projects
+    of organizations that do not show costs to everyone in the project, which
+    the user reaches without a project role that the organization's
+    ``project_billing_visibility`` covers and without an organization role.
+    That includes users who reach the project only through a resource."""
+    visibility = structure_models.ProjectBillingVisibility
+    candidates = _billing_concealment_candidates(
+        user, project_ids, [visibility.MANAGERS, visibility.NONE]
+    )
+    if candidates is None:
+        return set()
+    return set(
+        candidates.exclude(id__in=get_projects_with_visible_billing(user)).values_list(
+            "id", flat=True
+        )
+    )
+
+
+def get_credit_concealed_project_ids(user, project_ids) -> set:
+    """Subset of ``project_ids`` whose credit is kept from ``user``: projects
+    of organizations that show billing to managers only, which the user
+    reaches without being their manager or administrator and without an
+    organization role."""
+    candidates = _billing_concealment_candidates(
+        user, project_ids, [structure_models.ProjectBillingVisibility.MANAGERS]
+    )
+    if candidates is None:
+        return set()
+    return set(
+        candidates.exclude(id__in=get_projects_with_visible_credit(user)).values_list(
+            "id", flat=True
+        )
+    )
+
+
 def _get_resource_role_project_ids_qs(user):
     """Lazy QuerySet of structure Project IDs reachable via the user's
     Resource / ResourceProject UserRoles.

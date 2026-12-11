@@ -191,8 +191,8 @@ class ExplainInvoiceCompensationsTool(BaseTool):
 
         # Scope through access.scope rather than filtering by
         # project alone: InvoiceItem is customer-role scoped, plus project
-        # roles for their own project when the customer opts in via
-        # display_billing_info_in_projects. Staff/support see everything.
+        # roles for their own project as far as the customer's
+        # project_billing_visibility allows. Staff/support see everything.
         items_qs = (
             access.scope(InvoiceItem.objects.all())
             .filter(project=project)

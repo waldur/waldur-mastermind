@@ -415,6 +415,14 @@ def granted_resource_counts(user, project_ids) -> tuple[dict, dict]:
     return structure_hooks.get_granted_resource_counts(project_ids, granted_q)
 
 
+# The project's cost figures the billing and invoices apps add to
+# ProjectSerializer, each with the projects it is kept from.
+FINANCIAL_FIELD_CONCEALERS = {
+    "billing_price_estimate": managers.get_billing_concealed_project_ids,
+    "project_credit": managers.get_credit_concealed_project_ids,
+}
+
+
 class ProjectListSerializer(serializers.ListSerializer):
     def to_representation(self, data):
         project_ids = [item.id for item in data]
@@ -462,6 +470,13 @@ class ProjectListSerializer(serializers.ListSerializer):
 
         self.context["bulk_data"] = bulk_data
         self.context["read_only_only_project_ids"] = read_only_only
+        # Who of a project's own users sees its costs and credit is the
+        # organization's choice (project_billing_visibility).
+        self.context["concealed_financial_fields"] = {
+            field: concealer(user, project_ids)
+            for field, concealer in FINANCIAL_FIELD_CONCEALERS.items()
+            if not requested_fields or field in requested_fields
+        }
         return super().to_representation(data)
 
     def _bulk_fetch_project_metadata(self, project_ids):
@@ -551,6 +566,14 @@ class ProjectSerializer(
 
     resources_count = serializers.SerializerMethodField(
         help_text="Number of active resources in this project"
+    )
+    customer_display_billing_info_in_projects = serializers.BooleanField(
+        source="customer.display_billing_info_in_projects",
+        read_only=True,
+        help_text=(
+            "Deprecated: use customer_project_billing_visibility. True when "
+            "some of the project's own users see its costs."
+        ),
     )
     project_metadata = serializers.SerializerMethodField(
         help_text=(
@@ -679,6 +702,7 @@ class ProjectSerializer(
             "customer_abbreviation",
             "description",
             "customer_display_billing_info_in_projects",
+            "customer_project_billing_visibility",
             "created",
             "type",
             "type_name",
@@ -748,7 +772,7 @@ class ProjectSerializer(
                 "native_name",
                 "abbreviation",
                 "slug",
-                "display_billing_info_in_projects",
+                "project_billing_visibility",
             ),
             "type": ("name", "uuid"),
         }
@@ -1008,6 +1032,18 @@ class ProjectSerializer(
         user = getattr(request, "user", None)
         if not is_list:
             hidden = managers.get_read_only_only_project_ids(user, [instance.id])
+        # The organization may keep a project's costs and credit from its
+        # own users, or from all of them but managers.
+        concealed = self.context.get("concealed_financial_fields")
+        for field, concealer in FINANCIAL_FIELD_CONCEALERS.items():
+            if field not in data:
+                continue
+            if is_list:
+                concealed_ids = (concealed or {}).get(field, set())
+            else:
+                concealed_ids = concealer(user, [instance.id])
+            if instance.id in concealed_ids:
+                data.pop(field)
         if instance.id not in hidden:
             return data
         for field in self.FINANCIAL_FIELDS:
@@ -1383,6 +1419,15 @@ class CustomerSerializer(
             "role on its service provider. Such a row carries only identity fields."
         )
     )
+    display_billing_info_in_projects = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Deprecated: use project_billing_visibility. True when some of a "
+            "project's own users see its costs. Writing false hides them from "
+            "everyone in the project; writing true shows them to everyone "
+            "unless they are already shown to managers."
+        ),
+    )
     project_metadata_checklist = serializers.SlugRelatedField(
         slug_field="uuid",
         queryset=Checklist.objects.filter(
@@ -1437,6 +1482,7 @@ class CustomerSerializer(
             "blocked",
             "archived",
             "display_billing_info_in_projects",
+            "project_billing_visibility",
             "default_tax_percent",
             "is_private_person",
             "vat_code_verified",
@@ -1471,6 +1517,7 @@ class CustomerSerializer(
             "blocked",
             "archived",
             "display_billing_info_in_projects",
+            "project_billing_visibility",
             "sponsor_number",
             "max_service_accounts",
             "project_metadata_checklist",
@@ -1648,6 +1695,7 @@ class CustomerSerializer(
         return queryset
 
     def validate(self, attrs):
+        self._translate_display_billing_info_in_projects(attrs)
         country = attrs.get("country")
         vat_code = attrs.get("vat_code")
 
@@ -1663,6 +1711,21 @@ class CustomerSerializer(
         if config.VAT_TAXATION_ENABLED:
             self._verify_vat_code(attrs)
         return attrs
+
+    def _translate_display_billing_info_in_projects(self, attrs):
+        """Map the deprecated on/off flag onto project_billing_visibility,
+        which wins when a request sends both."""
+        display = attrs.pop("display_billing_info_in_projects", None)
+        if display is None or "project_billing_visibility" in attrs:
+            return
+        visibility = models.ProjectBillingVisibility
+        if not display:
+            attrs["project_billing_visibility"] = visibility.NONE
+        elif (
+            self.instance is None
+            or self.instance.project_billing_visibility == visibility.NONE
+        ):
+            attrs["project_billing_visibility"] = visibility.ALL
 
     def _verify_vat_code(self, attrs):
         """EU VAT numbers zero-rate invoices, so VIES must confirm them."""

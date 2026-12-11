@@ -123,6 +123,11 @@ SPECTACULAR_SETTINGS = {
     "COMPONENT_SPLIT_REQUEST": True,
     "SCHEMA_PATH_PREFIX": "/api/",
     "ENUM_NAME_OVERRIDES": {
+        # Who of a project's users sees its costs: on the organization and,
+        # as customer_project_billing_visibility, on its projects.
+        "ProjectBillingVisibilityEnum": (
+            "waldur_core.structure.models.ProjectBillingVisibility"
+        ),
         # A feature flag's scope, in the flag metadata and a user's flags.
         "FeatureScopeEnum": list(FEATURE_SCOPES),
         # A micro-app setting's mode, on the setting and a user's apps.
