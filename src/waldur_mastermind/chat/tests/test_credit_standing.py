@@ -148,7 +148,7 @@ class CreditStandingTest(CreditToolsBase):
             self.fund(500)
             invoice = factories.InvoiceFactory(customer=self.customer)
             self.bill(invoice, 300)
-            self.customer.display_billing_info_in_projects = False
+            self.customer.project_billing_visibility = "none"
             self.customer.save()
             owner = self.explain(self.fixture.owner)
             member = self.explain(self.fixture.member)

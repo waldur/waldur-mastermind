@@ -2651,8 +2651,12 @@ class Command(BaseCommand):
                     "access_subnets": customer_data.get("access_subnets", ""),
                     "notification_emails": customer_data.get("notification_emails", ""),
                     "invoice_emails": customer_data.get("invoice_emails", ""),
-                    "display_billing_info_in_projects": customer_data.get(
-                        "display_billing_info_in_projects", True
+                    # Older exports carry only the on/off flag.
+                    "project_billing_visibility": customer_data.get(
+                        "project_billing_visibility",
+                        "all"
+                        if customer_data.get("display_billing_info_in_projects", True)
+                        else "none",
                     ),
                     "grace_period_days": customer_data.get("grace_period_days"),
                     "allow_project_invitations_before_start": customer_data.get(

@@ -145,7 +145,7 @@ class ChartCostsTest(TestCase):
             self.assertEqual(Decimal(endpoint[key]), Decimal(str(row[key])), key)
 
     def test_project_member_sees_project_when_organization_shares_billing(self):
-        self.customer.display_billing_info_in_projects = True
+        self.customer.project_billing_visibility = "all"
         self.customer.save()
         self._item(self.this_month, "25")
 
@@ -160,7 +160,7 @@ class ChartCostsTest(TestCase):
         )
 
     def test_project_member_refused_when_organization_hides_billing(self):
-        self.customer.display_billing_info_in_projects = False
+        self.customer.project_billing_visibility = "none"
         self.customer.save()
 
         result = self.tool.execute(
@@ -171,7 +171,7 @@ class ChartCostsTest(TestCase):
         self.assertNotIn("ui_component", result)
 
     def test_project_member_refused_for_organization(self):
-        self.customer.display_billing_info_in_projects = True
+        self.customer.project_billing_visibility = "all"
         self.customer.save()
 
         result = self.tool.execute(

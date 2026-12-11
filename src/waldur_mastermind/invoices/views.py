@@ -39,6 +39,7 @@ from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure.managers import (
     filter_queryset_for_user,
     get_connected_customers_by_permission,
+    get_projects_with_visible_billing,
 )
 from waldur_core.structure.permissions import IsStaffOrSupportUser
 from waldur_mastermind.common.utils import quantize_price
@@ -1387,9 +1388,9 @@ class CustomerCreditViewSet(core_views.ActionsViewSet):
 def can_view_project_costs(request, view, obj=None, **kwargs):
     """Who may see a project's costs month by month: whoever sees the
     organization's accounting (staff, support, owners, CUSTOMER.VIEW_ACCOUNTING),
-    and the project's own roles while the organization displays billing info
-    in projects, as they then see the project's invoice items
-    (`filter_project_invoice_items`)."""
+    and the project's own roles as far as the organization's
+    project_billing_visibility allows, as they then see the project's invoice
+    items (`project_billing_q`)."""
     if not obj:
         return
     user = request.user
@@ -1401,7 +1402,7 @@ def can_view_project_costs(request, view, obj=None, **kwargs):
             user, customer, has_staff_access(request)
         )
         or has_permission(request, PermissionEnum.VIEW_CUSTOMER_ACCOUNTING, customer)
-        or (customer.display_billing_info_in_projects and project.has_user(user))
+        or get_projects_with_visible_billing(user).filter(id=project.id).exists()
     ):
         return
     raise exceptions.PermissionDenied()
