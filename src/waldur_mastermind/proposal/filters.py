@@ -117,10 +117,29 @@ class CallFilter(django_filters.FilterSet):
     offerings_provider_uuid = core_filters.RelatedUUIDFilter(
         view_name="customer-detail", method="filter_offerings_provider_uuid"
     )
+    query = django_filters.CharFilter(
+        method="filter_query",
+        label="Part of the call's name, its slug or one of its rounds' slugs",
+    )
 
     class Meta:
         model = models.Call
         fields = []
+
+    def filter_query(self, queryset, name, value):
+        value = value.strip()
+        if not value or searches_its_own(self.request):
+            return queryset
+        # A round's name is built from its dates, so its slug is what can be
+        # matched; through a subquery, as a join would list a call once per
+        # matching round.
+        return queryset.filter(
+            Q(name__icontains=value)
+            | Q(slug__icontains=value)
+            | Exists(
+                models.Round.objects.filter(call=OuterRef("pk"), slug__icontains=value)
+            )
+        )
 
     def filter_customer_keyword(self, queryset, name, value):
         return queryset.filter(
@@ -218,6 +237,14 @@ def proposals_with_known_panel(queryset, user):
     return queryset.filter(pk__in=known)
 
 
+def searches_its_own(request) -> bool:
+    """Whether the request is for one object, whose actions may read ``query``
+    as a search of their own (a proposal's role or reviewer candidates):
+    the list's ``query`` must not narrow the object they look up."""
+    view = getattr(request, "parser_context", {}).get("view")
+    return bool(getattr(view, "detail", False))
+
+
 def reviews_with_known_reviewer(queryset, user):
     """The reviews whose author ``user`` may know (``ReviewerVisibility``):
     not a blind review's to a fellow evaluator, nor any to the applicant side
@@ -227,11 +254,10 @@ def reviews_with_known_reviewer(queryset, user):
     if user.is_staff or user.is_support:
         return queryset
     visibility = serializers.ReviewerVisibility(user)
-    known = [
-        review.pk
-        for review in queryset.select_related("proposal__round__call")
-        if visibility.reveals_reviewer(review)
-    ]
+    reviews = list(queryset.select_related("proposal__round__call"))
+    # The applicant side in one query; the call team is asked once per call.
+    visibility.know_applicant_teams({review.proposal_id for review in reviews})
+    known = [review.pk for review in reviews if visibility.reveals_reviewer(review)]
     return queryset.filter(pk__in=known)
 
 
@@ -282,6 +308,11 @@ class ProposalFilter(django_filters.FilterSet):
         field_name="current_step__step", label="Current workflow step"
     )
     name = django_filters.CharFilter(lookup_expr="icontains")
+    # The ID is matched in part: proposals are referred to by it, often by
+    # its tail alone ("202611-010").
+    query = django_filters.CharFilter(
+        method="filter_query", label="Part of the proposal's name or of its ID"
+    )
     call_uuid = core_filters.RelatedUUIDFilter(
         view_name="proposal-public-call-detail", field_name="round__call__uuid"
     )
@@ -360,6 +391,12 @@ class ProposalFilter(django_filters.FilterSet):
             "slug",
         )
     )
+
+    def filter_query(self, queryset, name, value):
+        value = value.strip()
+        if not value or searches_its_own(self.request):
+            return queryset
+        return queryset.filter(Q(name__icontains=value) | Q(slug__icontains=value))
 
     def filter_created_by_uuid(self, queryset, name, value):
         """Proposals created by the given user, among those whose author the
@@ -653,6 +690,11 @@ class ProposalRoleAssignmentFilter(django_filters.FilterSet):
         fields = []
 
 
+# A shorter query would put nearly every review through the check of who may
+# know its reviewer.
+REVIEWER_NAME_MIN_LENGTH = 3
+
+
 class ReviewFilter(django_filters.FilterSet):
     proposal = core_filters.URLFilter(
         view_name="proposal-proposal-detail", field_name="proposal__uuid"
@@ -662,6 +704,13 @@ class ReviewFilter(django_filters.FilterSet):
     )
     proposal_name = django_filters.CharFilter(
         field_name="proposal__name", lookup_expr="icontains"
+    )
+    query = django_filters.CharFilter(
+        method="filter_query",
+        label=(
+            "Part of the proposal's name or ID, or, from three characters, of "
+            "the reviewer's name where the user may know who wrote the review"
+        ),
     )
     organization_uuid = core_filters.RelatedUUIDFilter(
         view_name="customer-detail",
@@ -710,6 +759,28 @@ class ReviewFilter(django_filters.FilterSet):
         # Also narrows to in-review reviews, whatever the state filter says.
         # NumberFilter yields a Decimal, which timedelta does not accept.
         return queryset.due_within(int(value))
+
+    def filter_query(self, queryset, name, value):
+        value = value.strip()
+        if not value or searches_its_own(self.request):
+            return queryset
+        by_proposal = Q(proposal__name__icontains=value) | Q(
+            proposal__slug__icontains=value
+        )
+        if len(value) < REVIEWER_NAME_MIN_LENGTH:
+            return queryset.filter(by_proposal)
+        # Matching on the reviewer's name tells who wrote a review, so it
+        # counts only where the user may know that, as for reviewer_uuid. That
+        # check runs per call, and per review for a blind one outside the call
+        # team, so it is given only the reviews no other match already lists,
+        # and only for a query long enough to name someone.
+        by_reviewer = queryset.exclude(by_proposal).filter(
+            Q(reviewer__first_name__icontains=value)
+            | Q(reviewer__last_name__icontains=value)
+            | Q(reviewer__query_field__icontains=core_utils.normalize_unicode(value))
+        )
+        known = reviews_with_known_reviewer(by_reviewer, self.request.user)
+        return queryset.filter(by_proposal | Q(pk__in=known.values("pk")))
 
     def filter_reviewer_uuid(self, queryset, name, value):
         return reviews_with_known_reviewer(
