@@ -801,27 +801,8 @@ class OfferingUserSerializer(
                 self.instance.offering
             )
 
-            # Get serializer field names to keep
-            exposed_serializer_fields = {
-                self.USER_ATTRIBUTE_FIELD_MAP[attr]
-                for attr in exposed_attributes
-                if attr in self.USER_ATTRIBUTE_FIELD_MAP
-            }
-            # Include extra fields linked to exposed attributes
-            for attr in exposed_attributes:
-                extra = self.USER_ATTRIBUTE_EXTRA_FIELDS.get(attr)
-                if extra:
-                    exposed_serializer_fields.update(extra)
-
-            # Remove user attribute fields that are not exposed
-            all_user_attribute_fields = set(self.USER_ATTRIBUTE_FIELD_MAP.values())
-            for extra in self.USER_ATTRIBUTE_EXTRA_FIELDS.values():
-                all_user_attribute_fields.update(extra)
-            fields_to_remove = all_user_attribute_fields - exposed_serializer_fields
-
-            for field_name in fields_to_remove:
-                if field_name in fields:
-                    del fields[field_name]
+            for field_name in self._hidden_attribute_fields(exposed_attributes):
+                fields.pop(field_name, None)
 
         return fields
 
@@ -874,29 +855,17 @@ class OfferingUserSerializer(
         # Get exposed attributes for this specific offering (cached per request)
         exposed_attributes = self._get_exposed_attributes_cached(instance.offering)
 
-        # Get serializer field names that should be exposed
-        exposed_serializer_fields = {
-            self.USER_ATTRIBUTE_FIELD_MAP[attr]
-            for attr in exposed_attributes
-            if attr in self.USER_ATTRIBUTE_FIELD_MAP
-        }
-        # Include extra fields linked to exposed attributes
-        for attr in exposed_attributes:
-            extra = self.USER_ATTRIBUTE_EXTRA_FIELDS.get(attr)
-            if extra:
-                exposed_serializer_fields.update(extra)
-
-        # Remove non-exposed user attribute fields from the output
-        all_user_attribute_fields = set(self.USER_ATTRIBUTE_FIELD_MAP.values())
-        for extra in self.USER_ATTRIBUTE_EXTRA_FIELDS.values():
-            all_user_attribute_fields.update(extra)
-        fields_to_remove = all_user_attribute_fields - exposed_serializer_fields
-
-        for field_name in fields_to_remove:
-            if field_name in data:
-                del data[field_name]
+        for field_name in self._hidden_attribute_fields(exposed_attributes):
+            data.pop(field_name, None)
 
         return data
+
+    def _hidden_attribute_fields(self, exposed_attributes) -> set[str]:
+        return catalog_models.OfferingUserAttributeConfig.hidden_serializer_fields(
+            exposed_attributes,
+            self.USER_ATTRIBUTE_FIELD_MAP,
+            self.USER_ATTRIBUTE_EXTRA_FIELDS,
+        )
 
     def create(self, validated_data):
         request = self.context["request"]
