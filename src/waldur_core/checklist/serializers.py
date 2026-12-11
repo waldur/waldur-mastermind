@@ -330,6 +330,7 @@ class QuestionSerializer(
             "allowed_mime_types",
             "max_file_size_mb",
             "max_files_count",
+            "max_pdf_pages",
             "min_files_count",
             "min_selections",
             "max_selections",
@@ -523,6 +524,7 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "allowed_mime_types",
             "max_file_size_mb",
             "max_files_count",
+            "max_pdf_pages",
             "min_files_count",
             "min_selections",
             "max_selections",
@@ -555,6 +557,7 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "allowed_mime_types",
             "max_file_size_mb",
             "max_files_count",
+            "max_pdf_pages",
             "min_files_count",
             "min_selections",
             "max_selections",
@@ -895,6 +898,7 @@ class QuestionAdminSerializer(QuestionSerializer):
         validate_repeating_group(attrs, self.instance)
         validate_display_only(attrs, self.instance)
         validate_section(attrs, self.instance)
+        validate_pdf_page_limit(attrs, self.instance)
         validate_count_limits(attrs, self.instance)
         validate_column_rules(attrs, self.instance)
 
@@ -924,6 +928,40 @@ def _effective(attrs, instance, field, default=None):
     if field in attrs:
         return attrs[field]
     return getattr(instance, field) if instance is not None else default
+
+
+PDF_MIME_TYPE = "application/pdf"
+
+
+def validate_pdf_page_limit(attrs, instance=None):
+    """A page limit is set only on a FILE or MULTIPLE_FILES question that
+    accepts PDF files alone: it restricts extensions or MIME types, and to
+    ``.pdf`` and ``application/pdf`` only."""
+    max_pdf_pages = _effective(attrs, instance, "max_pdf_pages")
+    if max_pdf_pages is None:
+        return
+    if max_pdf_pages < 1:
+        raise serializers.ValidationError("max_pdf_pages must be at least 1.")
+    question_type = _effective(attrs, instance, "question_type")
+    if question_type not in (
+        enums.QuestionTypes.FILE,
+        enums.QuestionTypes.MULTIPLE_FILES,
+    ):
+        raise serializers.ValidationError(
+            "max_pdf_pages can only be set for FILE or MULTIPLE_FILES type questions."
+        )
+    file_types = _effective(attrs, instance, "allowed_file_types") or []
+    mime_types = _effective(attrs, instance, "allowed_mime_types") or []
+    if (
+        not (file_types or mime_types)
+        or any(str(file_type).lower() != ".pdf" for file_type in file_types)
+        or any(mime_type != PDF_MIME_TYPE for mime_type in mime_types)
+    ):
+        raise serializers.ValidationError(
+            "max_pdf_pages can only be set for a question that accepts PDF files "
+            "alone: allowed_file_types ['.pdf'] or allowed_mime_types "
+            "['application/pdf']."
+        )
 
 
 def validate_count_limits(attrs, instance=None):
@@ -1392,6 +1430,24 @@ class AnswerSubmitSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     [f"{question.description}: {error}" for error in errors]
                 )
+        elif answer_data is not None and question.question_type in (
+            enums.QuestionTypes.FILE,
+            enums.QuestionTypes.MULTIPLE_FILES,
+        ):
+            # The answer holds the files' content: name the file and the
+            # reason instead of repeating it. Each file is read once.
+            if not utils.is_valid_answer(answer_data, question.question_type):
+                raise serializers.ValidationError(
+                    f"{question.description}: "
+                    + str(_("The answer is not a valid file answer."))
+                )
+            # The count first: it reads no file, while the file checks
+            # decode each one and may count its pages in a child process.
+            error = question.answer_limit_error(
+                answer_data
+            ) or question.file_answer_error(answer_data)
+            if error:
+                raise serializers.ValidationError(f"{question.description}: {error}")
         elif answer_data is not None and not question.is_valid_answer(
             answer_data, previous
         ):
@@ -1478,25 +1534,31 @@ class AnswerSubmitSerializer(serializers.Serializer):
             )
 
     def _refuse_files_from_elsewhere(self, question, completion, answer_data):
-        """Refuse an already-stored file that this completion's answers do not hold.
+        """Refuse an already-stored file that this question's answers in the
+        completion do not hold.
 
-        A file entry without content is kept as it is sent, and whoever wrote
-        an answer naming a file may download it. A file uploaded elsewhere is
-        therefore refused: only one already in this completion may be sent
-        again, which is what a client resaving the answers it loaded does.
+        A file entry without content is kept as it is sent, unchecked, and
+        whoever wrote an answer naming a file may download it. A file uploaded
+        elsewhere -- another completion, or another question with other
+        limits -- is therefore refused: only one this question already holds
+        may be sent again, which is what a client resaving the answers it
+        loaded does.
         """
         sent = stored_file_ids(question, answer_data)
         if not sent:
             return
+        # Only this question's own answers: a file held by another question
+        # was checked against that question's types, size and page limit,
+        # not this one's.
         held = set()
-        for data in completion.answers.filter(
-            question__question_type__in=FILE_QUESTION_TYPES
-        ).values_list("answer_data", flat=True):
+        for data in completion.answers.filter(question=question).values_list(
+            "answer_data", flat=True
+        ):
             held |= stored_file_ids(None, data)
         if sent - held:
             raise serializers.ValidationError(
                 f"Answer to the question '{question}' names a stored file that "
-                "was not uploaded to this checklist. Upload the file instead."
+                "was not uploaded to this question. Upload the file instead."
             )
 
 

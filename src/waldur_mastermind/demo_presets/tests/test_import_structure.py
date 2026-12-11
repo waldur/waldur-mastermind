@@ -7819,3 +7819,22 @@ class QuestionSectionTest(TestCase):
             ],
             [("First", None), ("Team", None), ("Lead", "Team"), ("Last", None)],
         )
+
+    def test_page_limit_round_trips_with_the_file_restrictions(self):
+        plan = checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            question_type="file",
+            allowed_file_types=[".pdf"],
+            allowed_mime_types=["application/pdf"],
+            max_file_size_mb=5,
+            max_pdf_pages=3,
+        )
+        call_command("export_structure", "-o", self.path, stdout=StringIO())
+        self.checklist.questions.all().delete()
+        with open(self.path, encoding="utf-8") as f:
+            self._import(*json.load(f)["questions"])
+        imported = Question.objects.get(uuid=plan.uuid)
+        self.assertEqual(imported.max_pdf_pages, 3)
+        self.assertEqual(imported.allowed_file_types, [".pdf"])
+        self.assertEqual(imported.allowed_mime_types, ["application/pdf"])
+        self.assertEqual(imported.max_file_size_mb, 5)
