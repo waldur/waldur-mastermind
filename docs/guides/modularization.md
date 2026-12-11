@@ -379,6 +379,14 @@ the vendor:
   username policy follows the directory. The `waldur.users.E001` check fails
   when the directory app is installed but did not register it.
 
+A question that only one domain asks of an app above the marketplace is a
+`Slot` in that domain, typed with a `Protocol` and frozen dataclasses, not a
+kernel hook: the domain lists it in its own `SLOTS`, and `marketplace.checks.SLOTS`
+adds those to the kernel's for `waldur.marketplace.E001`.
+`catalog.options.k8s_sites.site_infrastructure` (a site's flavors and a VPC's
+networks for the Kubernetes site checks) is answered by
+`marketplace_openstack.k8s_site_infrastructure`.
+
 **Domain events.** The upstream domain publishes a frozen dataclass with
 `waldur_core.core.events.publish(event)`, and the downstream one subscribes in
 `ready()` in one of two tiers:

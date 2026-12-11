@@ -41,33 +41,6 @@ def components_filter(offering, qs):
     return qs
 
 
-def _get_service_settings_flavors(service_settings):
-    from waldur_openstack import models as openstack_models
-
-    return openstack_models.Flavor.objects.filter(settings=service_settings)
-
-
-def _get_tenant_networks(tenant):
-    from waldur_openstack import models as openstack_models
-
-    if not isinstance(tenant, openstack_models.Tenant):
-        return []
-    networks = openstack_models.Network.objects.filter(
-        tenant=tenant, is_external=False
-    ).prefetch_related("subnets")
-    return [
-        {
-            "uuid": network.uuid.hex,
-            "name": network.name,
-            "subnets": [
-                {"uuid": subnet.uuid.hex, "name": subnet.name, "cidr": subnet.cidr}
-                for subnet in network.subnets.all()
-            ],
-        }
-        for network in networks
-    ]
-
-
 class MarketplaceOpenStackConfig(AppConfig):
     name = "waldur_mastermind.marketplace_openstack"
     verbose_name = "Marketplace OpenStack"
@@ -75,7 +48,6 @@ class MarketplaceOpenStackConfig(AppConfig):
     def ready(self):
         from waldur_core.quotas import models as quota_models
         from waldur_core.structure import signals as structure_signals
-        from waldur_mastermind.marketplace import hooks as marketplace_hooks
         from waldur_mastermind.marketplace.catalog import models as catalog_models
         from waldur_mastermind.marketplace.orders import models as orders_models
         from waldur_mastermind.marketplace.plugins import PluginSpec, manager
@@ -98,6 +70,7 @@ class MarketplaceOpenStackConfig(AppConfig):
             chat_tools,  # noqa: F401 registers VM chat tools
             handlers,
             importers,
+            k8s_site_infrastructure,
             processors,
             utils,
         )
@@ -107,10 +80,7 @@ class MarketplaceOpenStackConfig(AppConfig):
         # Instance and volume metrics are read from Nova, not reported.
         metrics_ingest.RESERVED_KEYS.update(INSTANCE_METRIC_KEYS + VOLUME_METRIC_KEYS)
 
-        marketplace_hooks.service_settings_flavors_provider.register(
-            _get_service_settings_flavors
-        )
-        marketplace_hooks.tenant_networks_provider.register(_get_tenant_networks)
+        k8s_site_infrastructure.register()
 
         signals.post_save.connect(
             handlers.create_offering_from_tenant,
