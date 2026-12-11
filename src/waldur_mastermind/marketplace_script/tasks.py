@@ -165,8 +165,10 @@ def resource_options_have_been_changed(resource_id, options_old):
     for opt in options.get("environ", []):
         if isinstance(opt, dict):
             environment.update({opt["name"]: opt["value"]})
-    environment["RESOURCE_OPTIONS_OLD"] = options_old
-    environment["RESOURCE_OPTIONS"] = resource.options
+    # Encoded like the serializer values above: a raw dict would reach the
+    # script as a Python repr, which json.loads() cannot read.
+    environment["RESOURCE_OPTIONS_OLD"] = json.dumps(options_old)
+    environment["RESOURCE_OPTIONS"] = json.dumps(resource.options)
 
     language = options["language"]
     image = config.DOCKER_IMAGES.get(language)["image"]
