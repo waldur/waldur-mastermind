@@ -54,7 +54,11 @@ from waldur_core.structure.models import (
     UserAgreement,
 )
 from waldur_core.users.models import GroupInvitation, Invitation, PermissionRequest
-from waldur_mastermind.demo_presets import media, settings_reset
+from waldur_mastermind.demo_presets import (
+    infosystem_sections,
+    media,
+    settings_reset,
+)
 from waldur_mastermind.demo_presets.management.commands.cleanup_structure import (
     ROLES_RESTART_WARNING,
 )
@@ -317,7 +321,7 @@ def _current_part_names(parts):
     ]
 
 
-class Command(BaseCommand):
+class Command(infosystem_sections.InfosystemSections, BaseCommand):
     help = """
     Import comprehensive Waldur structure data from JSON format.
 
@@ -1009,6 +1013,13 @@ class Command(BaseCommand):
                 "errors": 0,
             },
         }
+        for section in infosystem_sections.SECTIONS:
+            self.stats[section] = {
+                "created": 0,
+                "updated": 0,
+                "skipped": 0,
+                "errors": 0,
+            }
         self.dry_run = False
         self.update_existing = False
         self.complete_workflow_calls = set()
@@ -1458,6 +1469,9 @@ class Command(BaseCommand):
 
         # Import orders (depends on resources, projects, users, plans)
         self._safe_import("orders", lambda: self.import_orders(data.get("orders", [])))
+
+        # Infosystems, after the resources their components bind to.
+        self.import_infosystem_sections(data)
 
         if not skip_roles:
             self._safe_import("roles", lambda: self.import_roles(data.get("roles", [])))

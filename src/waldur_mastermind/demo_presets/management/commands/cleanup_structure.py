@@ -200,6 +200,10 @@ class Command(BaseCommand):
             "software_versions": {"deleted": 0, "errors": 0},
             "software_packages": {"deleted": 0, "errors": 0},
             "software_catalogs": {"deleted": 0, "errors": 0},
+            # Infosystem stats
+            "infosystems": {"deleted": 0, "errors": 0},
+            "offering_sites": {"deleted": 0, "errors": 0},
+            "offering_promises": {"deleted": 0, "errors": 0},
             # OpenStack backend model stats
             "openstack_volumes": {"deleted": 0, "errors": 0},
             "openstack_instances": {"deleted": 0, "errors": 0},
@@ -515,6 +519,11 @@ class Command(BaseCommand):
             ("orders", "marketplace_order"),
             # Component usages
             ("component_usages", "marketplace_componentusage"),
+            # Infosystems; their bindings and the offerings' sites and
+            # promises go with them by CASCADE.
+            ("infosystems", "infosystem_infosystem"),
+            ("offering_sites", "infosystem_offeringsite"),
+            ("offering_promises", "infosystem_offeringpromise"),
             # OpenStack backend models (before resources, reverse dependency order)
             ("openstack_volumes", "openstack_volume"),
             ("openstack_instances", "openstack_instance"),
