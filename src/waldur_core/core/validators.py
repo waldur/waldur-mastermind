@@ -122,9 +122,12 @@ class BackendURLValidator(URLValidator):
     # defined. Overriding host_re on a subclass does not change that compiled
     # expression, so the expression is rebuilt here. __init__ compiles it
     # case-insensitively, which is what Django does.
+    # A backslash is refused anywhere: browsers read it as "/", so in
+    # https://evil.com\@example.com they open evil.com while urlparse, and the
+    # allowed-domains check built on it, see example.com.
     regex = (
         r"^(?:[a-z0-9.+-]*)://"
-        r"(?:[^\s:@/]+(?::[^\s:@/]*)?@)?"
+        r"(?:[^\s:@/\\]+(?::[^\s:@/\\]*)?@)?"
         # ipv4_re matches a real address such as 10.0.0.1. The lookahead then
         # rejects any other host of only digits and dots. Hex names are not
         # part of that pattern, so 0x7f000001 stays a hostname.
@@ -137,7 +140,7 @@ class BackendURLValidator(URLValidator):
         + host_re
         + ")"
         r"(?::[0-9]{1,5})?"
-        r"(?:[/?#][^\s]*)?"
+        r"(?:[/?#][^\s\\]*)?"
         r"\Z"
     )
 

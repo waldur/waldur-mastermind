@@ -1262,7 +1262,7 @@ def set_endpoints(
     """Replace ``resource``'s access endpoints with ``endpoints``, each a
     ``name`` and a ``url`` in a domain the offering allows."""
     for endpoint in endpoints:
-        offering_checks.check_endpoint_domain(resource.offering, endpoint["url"])
+        offering_checks.check_endpoint_url(resource.offering, endpoint["url"])
     with transaction.atomic():
         # Two replacements interleaving their deletes and creates would leave
         # the endpoints of both.

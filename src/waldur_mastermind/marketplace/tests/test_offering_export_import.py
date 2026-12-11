@@ -323,6 +323,34 @@ class OfferingExportImportTestCase(test.APITestCase):
         self.assertIn("plans", response.data["imported_components"])
         self.assertIn("endpoints", response.data["imported_components"])
 
+    def test_import_refuses_endpoint_outside_the_allowed_domains(self):
+        self.client.force_authenticate(self.user)
+        service_provider = models.ServiceProvider.objects.get(customer=self.customer)
+        service_provider.allowed_domains = ["provider.example"]
+        service_provider.save()
+        import_data = {
+            "offering": {
+                "name": "Imported Endpoint Offering",
+                "type": "TEST_TYPE",
+                "category_name": self.category.title,
+            },
+            "endpoints": [{"name": "API", "url": "https://attacker.example/"}],
+        }
+        response = self.client.post(
+            reverse("marketplace-provider-offering-import-offering"),
+            {
+                "customer": self.customer.uuid.hex,
+                "category": self.category.title,
+                "import_endpoints": True,
+                "offering_data": yaml.safe_dump(import_data),
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("endpoints[0].url", str(response.data))
+        self.assertFalse(
+            models.Offering.objects.filter(name="Imported Endpoint Offering").exists()
+        )
+
     def test_import_offering_updates_existing_offering(self):
         """Test importing offering updates existing offering when overwrite is enabled."""
         self.client.force_authenticate(self.user)
