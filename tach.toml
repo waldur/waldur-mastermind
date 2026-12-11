@@ -503,7 +503,6 @@ depends_on = [
     "waldur_mastermind.marketplace.billing_mode",
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.enums",
-    "waldur_mastermind.marketplace.hooks",
     "waldur_mastermind.marketplace.orders",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace_openstack",
@@ -536,7 +535,6 @@ depends_on = [
     "waldur_core.configuration",
     "waldur_core.structure",
     "waldur_mastermind.marketplace.catalog",
-    "waldur_mastermind.marketplace.hooks",
     "waldur_mastermind.marketplace.shared",
 ]
 
