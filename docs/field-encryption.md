@@ -76,6 +76,11 @@ A value is encrypted when its key is:
 - for `secret_options` only, a small set of named exceptions carrying no such suffix —
   currently only `argocd_k8s_kubeconfig` (a Rancher kubeconfig that embeds cluster
   credentials), listed in `waldur_mastermind.marketplace.secret_options`.
+- for `secret_options` only, `environ`: a Script offering's list of environment
+  variables, where providers put the tokens their scripts use. The whole list,
+  names included, is encrypted as one token over its JSON form, so key rotation
+  treats it like any other value. Migration `marketplace/0347` encrypts the lists
+  stored before.
 
 Sensitivity is decided by **key name alone**, not the offering type: encryption and
 decryption must agree on the key set, and the read path (`from_db_value`) cannot see
@@ -85,7 +90,9 @@ it does not occur, is harmless.
 Everything else stays plaintext, including endpoint URLs (`api_url`, `backend_url`,
 `vault_host`, …), usernames, identifiers (`client_id`, `tenant_id`,
 `subscription_id`), the public OpenStack TLS certificate
-(`openstack_api_tls_certificate`), and Script hooks.
+(`openstack_api_tls_certificate`), and the Script hooks (`create`, `update`,
+`pull`, `terminate`, `resource_options_handler`), which are code; a script reads
+its credentials from `environ`.
 
 **Adding a credential option.** Name it `*_password`, `*_token` or `*_secret` and it is
 encrypted with no further work. If it must carry another name, add it to

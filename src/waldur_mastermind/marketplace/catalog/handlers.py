@@ -3,7 +3,6 @@ from decimal import Decimal
 from django.db import transaction
 
 from waldur_core.configuration import config
-from waldur_core.core import encryption
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions import models as permission_models
@@ -21,7 +20,7 @@ from waldur_mastermind.marketplace.catalog.models import (
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
 )
-from waldur_mastermind.marketplace.secret_options import is_sensitive_key
+from waldur_mastermind.marketplace.secret_options import encrypt_secret_options
 
 
 def create_screenshot_thumbnail(sender, instance: Screenshot, created=False, **kwargs):
@@ -86,9 +85,7 @@ def encrypt_secret_options_on_raw_save(sender, instance, raw=False, **kwargs):
             .values_list("secret_options", flat=True)
             .first()
         ) or {}
-    instance.secret_options = encryption.encrypt_dict_values(
-        data, is_sensitive_key, skip_encrypted=True
-    )
+    instance.secret_options = encrypt_secret_options(data, skip_encrypted=True)
 
 
 def update_category_offerings_count(sender, **kwargs):
