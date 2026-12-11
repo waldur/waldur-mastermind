@@ -241,7 +241,7 @@ run_unit_tests:
   # It MUST be kept in sync with the 'services' block in the main .gitlab-ci.yml's
   # '.Unit test runner' template to ensure consistent test environments.
   services:
-    - name: "registry.hpc.ut.ee/mirror/library/postgres:15-alpine"
+    - name: "registry.hpc.ut.ee/mirror/library/postgres:16-alpine"
       alias: postgres
       command:
         - "postgres"

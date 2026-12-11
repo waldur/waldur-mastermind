@@ -6,7 +6,9 @@ run: no row, no mail, no task, no cache entry, no request out.
 """
 
 import copy
+import datetime
 import json
+import os
 import re
 from datetime import timedelta
 from unittest import mock
@@ -16,7 +18,7 @@ import pytest
 from django.core import mail
 from django.core.cache import cache
 from django.db import InternalError, connection, transaction
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 from rest_framework import status, test
 
@@ -85,6 +87,190 @@ COUNTED = (
 
 def row_counts():
     return {model.__name__: model.objects.count() for model in COUNTED}
+
+
+# -- the templates a sweep runs ------------------------------------------------
+#
+# A sweep over the shipped templates is one test per template, so each fails
+# on its own and the tests spread over the shards. A sweep that checks the
+# engine, not the templates, runs every night only the templates that
+# together carry every step feature the templates use; the others take turns,
+# each once a week. DRY_RUN_TEMPLATES=all runs every template.
+
+# What a template's steps may differ in: values, and options that are on.
+STEP_VALUES = (
+    "kind",
+    "completer",
+    "contributor_source",
+    "on_negative",
+    "transition_mode",
+    "phase",
+)
+STEP_OPTIONS = (
+    "allows_change_requests",
+    "allows_conditional_acceptance",
+    "applicant_visible",
+    "assigns_roles",
+    "blind_review",
+    "checklist",
+    "collects_reviewer_suggestions",
+    "completer_proposal_role",
+    "contributors_lead_only",
+    "decides_automatically",
+    "delegable_to",
+    "include_award_response",
+    "input_steps",
+    "is_allocation_decision",
+    "parallel_with_previous",
+    "per_requested_offering",
+    "release_to_applicant",
+    "requires_coi_confirmation",
+    "round_scoped",
+    "run_condition",
+)
+ROTATION_DAYS = 7
+
+
+def template_features(document):
+    """The step features ``document`` uses, and where its proposal roles'
+    holders come from and whether it has panels."""
+    features = {("panels", bool(document.get("panels")))}
+    for role in document.get("proposal_roles") or []:
+        features.add(("proposal_role_from", role.get("eligible_from")))
+    for step in document["workflow_steps"]:
+        features.update((key, step.get(key)) for key in STEP_VALUES)
+        features.update((key, True) for key in STEP_OPTIONS if step.get(key))
+    return features
+
+
+def covering_templates(features):
+    """Templates that together carry every feature of ``features`` (template
+    name -> its features): greedily, the one adding the most first."""
+    left = set().union(*features.values())
+    chosen = []
+    while left:
+        best = max(sorted(features), key=lambda name: len(features[name] & left))
+        chosen.append(best)
+        left -= features[best]
+    return chosen
+
+
+def templates_tonight(names, features, today):
+    """The templates a nightly sweep of the engine runs on ``today``: the
+    covering ones, and of the others those whose turn it is."""
+    if os.environ.get("DRY_RUN_TEMPLATES") == "all":
+        return set(names)
+    covering = covering_templates(features)
+    others = [name for name in names if name not in covering]
+    turn = today.toordinal() % ROTATION_DAYS
+    return set(covering) | {
+        name for index, name in enumerate(others) if index % ROTATION_DAYS == turn
+    }
+
+
+TEMPLATE_NAMES = call_templates.names()
+TONIGHT = templates_tonight(
+    TEMPLATE_NAMES,
+    {name: template_features(call_templates.load(name)) for name in TEMPLATE_NAMES},
+    datetime.date.today(),
+)
+
+
+def for_each_template(rotating):
+    """Mark a test method ``(self, name, number)`` to be made one test per
+    template by ``per_template``. ``rotating``: run only tonight's
+    templates."""
+
+    def mark(method):
+        method.for_each_template = rotating
+        return method
+
+    return mark
+
+
+def per_template(cls):
+    """Replace each method marked by ``for_each_template`` with one test per
+    template, ``<method>__<template>``. ``number`` is the template's place
+    among all of them."""
+    for attribute, method in list(vars(cls).items()):
+        rotating = getattr(method, "for_each_template", None)
+        if rotating is None:
+            continue
+        delattr(cls, attribute)
+        for number, name in enumerate(TEMPLATE_NAMES):
+
+            def test(self, method=method, name=name, number=number, rotating=rotating):
+                if rotating and name not in TONIGHT:
+                    self.skipTest(
+                        f"{name} takes its turn on another day; "
+                        "DRY_RUN_TEMPLATES=all runs it."
+                    )
+                method(self, name, number)
+
+            test.__name__ = test.__qualname__ = f"{attribute}__{name}"
+            test.__doc__ = method.__doc__
+            setattr(cls, test.__name__, test)
+    return cls
+
+
+class TemplateSelectionTest(SimpleTestCase):
+    def setUp(self):
+        self.features = {
+            name: template_features(call_templates.load(name))
+            for name in TEMPLATE_NAMES
+        }
+
+    def test_the_covering_templates_carry_every_feature(self):
+        covering = covering_templates(self.features)
+        self.assertEqual(
+            set().union(*(self.features[name] for name in covering)),
+            set().union(*self.features.values()),
+        )
+        self.assertLess(len(covering), len(TEMPLATE_NAMES))
+
+    def test_every_template_runs_within_a_week(self):
+        week = [
+            templates_tonight(
+                TEMPLATE_NAMES,
+                self.features,
+                datetime.date(2026, 12, 7) + timedelta(days=day),
+            )
+            for day in range(ROTATION_DAYS)
+        ]
+        self.assertEqual(set().union(*week), set(TEMPLATE_NAMES))
+        covering = set(covering_templates(self.features))
+        for name in set(TEMPLATE_NAMES) - covering:
+            self.assertEqual(sum(name in tonight for tonight in week), 1, name)
+
+    def test_a_rotating_test_runs_only_tonight_s_templates(self):
+        ran = []
+
+        class Sweeps(SimpleTestCase):
+            @for_each_template(rotating=True)
+            def test_rotating(self, name, number):
+                ran.append(("rotating", name))
+
+            @for_each_template(rotating=False)
+            def test_every(self, name, number):
+                ran.append(("every", name))
+
+        per_template(Sweeps)
+        tonight, other = TEMPLATE_NAMES[0], TEMPLATE_NAMES[1]
+        with mock.patch(f"{__name__}.TONIGHT", {tonight}):
+            for kind in ("rotating", "every"):
+                for name in (tonight, other):
+                    result = Sweeps(f"test_{kind}__{name}").run()
+                    self.assertTrue(result.wasSuccessful())
+        self.assertEqual(
+            ran, [("rotating", tonight), ("every", tonight), ("every", other)]
+        )
+
+    def test_all_runs_every_template(self):
+        with mock.patch.dict(os.environ, {"DRY_RUN_TEMPLATES": "all"}):
+            tonight = templates_tonight(
+                TEMPLATE_NAMES, self.features, datetime.date(2026, 12, 7)
+            )
+        self.assertEqual(tonight, set(TEMPLATE_NAMES))
 
 
 # The happy paths walked so far, by template, number of offerings and the
@@ -267,46 +453,47 @@ class PermissionTest(DryRunMixin, test.APITestCase):
 
 
 @pytest.mark.nightly
+@per_template
 class TemplatePathTest(DryRunMixin, test.APITestCase):
-    def test_every_template_walks_to_an_award(self):
-        for name in call_templates.names():
-            with self.subTest(template=name):
-                call = self.import_template(name)
-                _, data = self.walk(call)
-                self.assertEqual(data["proposal_state"], ProposalStates.ACCEPTED)
-                self.assertIn("allocation", self.kinds(data))
-                self.assertIn("decided", self.kinds(data))
-                self.assertTrue(data["messages"])
+    @for_each_template(rotating=False)
+    def test_every_template_walks_to_an_award(self, name, number):
+        """Each template's happy path ends in an award: a check of the
+        template, so every one runs every night."""
+        call = self.import_template(name)
+        _, data = self.walk(call)
+        self.assertEqual(data["proposal_state"], ProposalStates.ACCEPTED)
+        self.assertIn("allocation", self.kinds(data))
+        self.assertIn("decided", self.kinds(data))
+        self.assertTrue(data["messages"])
 
-    def test_replaying_a_prefix_is_stopping_there(self):
+    @for_each_template(rotating=True)
+    def test_replaying_a_prefix_is_stopping_there(self, name, number):
         """A prefix of a template's path replays as the path's start, and the
         same request gives the same result."""
-        for name in call_templates.names():
-            with self.subTest(template=name):
-                call = self.import_template(name)
-                actions, full = self.walk(call)
+        call = self.import_template(name)
+        actions, full = self.walk(call)
 
-                def seen(data, upto):
-                    return (
-                        [
-                            {k: v for k, v in entry.items() if k != "index"}
-                            for entry in data["log"]
-                            if entry["action"] is None or entry["action"] < upto
-                        ],
-                        [
-                            (m["subject"], m["audience"], m["day"])
-                            for m in data["messages"]
-                            if m["action"] is None or m["action"] < upto
-                        ],
-                    )
+        def seen(data, upto):
+            return (
+                [
+                    {k: v for k, v in entry.items() if k != "index"}
+                    for entry in data["log"]
+                    if entry["action"] is None or entry["action"] < upto
+                ],
+                [
+                    (m["subject"], m["audience"], m["day"])
+                    for m in data["messages"]
+                    if m["action"] is None or m["action"] < upto
+                ],
+            )
 
-                for upto in range(len(actions)):
-                    prefix = self.ok(call, actions[:upto])
-                    self.assertEqual(seen(prefix, upto), seen(full, upto))
-                    # Each request replays from scratch: the same path, the
-                    # same result.
-                    again = self.ok(call, actions[:upto])
-                    self.assertEqual(again["steps"], prefix["steps"])
+        for upto in range(len(actions)):
+            prefix = self.ok(call, actions[:upto])
+            self.assertEqual(seen(prefix, upto), seen(full, upto))
+            # Each request replays from scratch: the same path, the
+            # same result.
+            again = self.ok(call, actions[:upto])
+            self.assertEqual(again["steps"], prefix["steps"])
 
     def test_view_as_at_stops_the_replay(self):
         call = self.import_template("ai_factory_large_scale")
@@ -1147,6 +1334,7 @@ def by_step(responses):
 
 
 @pytest.mark.nightly
+@per_template
 class ViewAsEqualityTest(DryRunMixin, test.APITestCase):
     maxDiff = None
     """What a preview shows is what a real holder of the role reads.
@@ -1181,44 +1369,44 @@ class ViewAsEqualityTest(DryRunMixin, test.APITestCase):
             reads[key] = {"status": response.status_code, "data": data}
         return reads
 
-    def test_previews_equal_real_reads(self):
-        for number, name in enumerate(call_templates.names()):
-            call = self.import_template(name)
-            actions, _ = self.walk(call)
-            description = self.client.get(
-                factories.CallFactory.get_protected_url(call, "workflow-description")
-            ).data
-            roles = [a["key"] for a in description["actors"] if a["key"] != "system"]
-            cuts = sorted({len(actions) // 2, len(actions)})
-            # Each role is read at one of the cuts, and which one turns with
-            # the template: every template is read halfway and at the end,
-            # and every role at both over the templates, for half the replays
-            # of reading every role at every cut.
-            for index, role in enumerate(roles):
-                upto = cuts[(index + number) % len(cuts)]
-                with self.subTest(template=name, actions=upto, role=role):
-                    preview = self.ok(call, actions[:upto], view_as={"role": role})[
-                        "view_as"
-                    ]["responses"]
-                    sid = transaction.savepoint()
-                    try:
-                        real = self.real_reads(call, actions[:upto], role)
-                    finally:
-                        transaction.savepoint_rollback(sid)
-                    preview, real = by_step(preview), by_step(real)
-                    self.assertEqual(set(preview), set(real))
-                    # The real holder signed in holds a token; a preview
-                    # carries none.
-                    self.assertFalse(
-                        [n for n in preview["me"]["data"] if n.startswith("token")]
+    @for_each_template(rotating=True)
+    def test_previews_equal_real_reads(self, name, number):
+        call = self.import_template(name)
+        actions, _ = self.walk(call)
+        description = self.client.get(
+            factories.CallFactory.get_protected_url(call, "workflow-description")
+        ).data
+        roles = [a["key"] for a in description["actors"] if a["key"] != "system"]
+        cuts = sorted({len(actions) // 2, len(actions)})
+        # Each role is read at one of the cuts, and which one turns with
+        # the template: every template is read halfway and at the end,
+        # and every role at both over the templates, for half the replays
+        # of reading every role at every cut.
+        for index, role in enumerate(roles):
+            upto = cuts[(index + number) % len(cuts)]
+            with self.subTest(template=name, actions=upto, role=role):
+                preview = self.ok(call, actions[:upto], view_as={"role": role})[
+                    "view_as"
+                ]["responses"]
+                sid = transaction.savepoint()
+                try:
+                    real = self.real_reads(call, actions[:upto], role)
+                finally:
+                    transaction.savepoint_rollback(sid)
+                preview, real = by_step(preview), by_step(real)
+                self.assertEqual(set(preview), set(real))
+                # The real holder signed in holds a token; a preview
+                # carries none.
+                self.assertFalse(
+                    [n for n in preview["me"]["data"] if n.startswith("token")]
+                )
+                for field in list(real["me"]["data"]):
+                    if field.startswith("token"):
+                        real["me"]["data"].pop(field)
+                for key in real:
+                    self.assertEqual(
+                        normalised(preview[key]), normalised(real[key]), key
                     )
-                    for field in list(real["me"]["data"]):
-                        if field.startswith("token"):
-                            real["me"]["data"].pop(field)
-                    for key in real:
-                        self.assertEqual(
-                            normalised(preview[key]), normalised(real[key]), key
-                        )
 
 
 class LaterFeaturesTest(DryRunMixin, test.APITestCase):

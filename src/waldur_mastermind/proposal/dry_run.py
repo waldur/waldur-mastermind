@@ -2485,6 +2485,29 @@ def _lock(call):
         raise DryRunBusy()
 
 
+def _disarm_transaction_timer():
+    """Stop the transaction timer ``_lock`` armed, once its savepoint is
+    gone, when the run sat inside a longer transaction.
+
+    PostgreSQL 17 restores ``transaction_timeout`` when the savepoint rolls
+    back, but leaves its timer running: it fires later, and ends the session
+    if a later run has set the timeout again by then. A later ``SET`` does
+    not restart it either. Applying the restored value once more stops the
+    timer, and keeps a timeout the deployment sets itself. A run that was
+    the whole transaction needs nothing: its end stops the timer."""
+    if (
+        connection.vendor != "postgresql"
+        or not connection.in_atomic_block
+        or connection.pg_version < TRANSACTION_TIMEOUT_SINCE
+    ):
+        return
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT set_config('transaction_timeout', "
+            "current_setting('transaction_timeout'), true)"
+        )
+
+
 def run(call, data, origin=None):
     """Replay ``data``'s path on a synthetic proposal of ``call`` and return
     what happened. Nothing survives the call: the transaction is always
@@ -2498,6 +2521,7 @@ def run(call, data, origin=None):
     deadline = time.monotonic() + TIMEOUT_SECONDS
     result = {}
     cached_roles = set(Role.objects._cache)
+    stopped = False
     try:
         with transaction.atomic():
             _lock(call)
@@ -2506,11 +2530,14 @@ def run(call, data, origin=None):
     except _Rollback:
         pass
     except DATABASE_STOPS as error:
+        stopped = True
         if any(reason in str(error) for reason in TIMEOUT_REASONS):
             raise DryRunTimeout() from error
         raise
     finally:
         forget_rolled_back_roles(cached_roles)
+        if not stopped:
+            _disarm_transaction_timer()
     return result
 
 
@@ -2522,6 +2549,7 @@ def with_sample_proposal(call, build):
     deadline = time.monotonic() + TIMEOUT_SECONDS
     result = None
     cached_roles = set(Role.objects._cache)
+    stopped = False
     try:
         with transaction.atomic():
             _lock(call)
@@ -2538,11 +2566,14 @@ def with_sample_proposal(call, build):
     except _Rollback:
         pass
     except DATABASE_STOPS as error:
+        stopped = True
         if any(reason in str(error) for reason in TIMEOUT_REASONS):
             raise DryRunTimeout() from error
         raise
     finally:
         forget_rolled_back_roles(cached_roles)
+        if not stopped:
+            _disarm_transaction_timer()
     return result
 
 
@@ -2616,6 +2647,7 @@ def preview(proposal, view_as, origin=None):
     deadline = time.monotonic() + TIMEOUT_SECONDS
     result = None
     cached_roles = set(Role.objects._cache)
+    stopped = False
     try:
         with transaction.atomic():
             _lock(call)
@@ -2631,11 +2663,14 @@ def preview(proposal, view_as, origin=None):
     except _Rollback:
         pass
     except DATABASE_STOPS as error:
+        stopped = True
         if any(reason in str(error) for reason in TIMEOUT_REASONS):
             raise DryRunTimeout() from error
         raise
     finally:
         forget_rolled_back_roles(cached_roles)
+        if not stopped:
+            _disarm_transaction_timer()
     return result
 
 
