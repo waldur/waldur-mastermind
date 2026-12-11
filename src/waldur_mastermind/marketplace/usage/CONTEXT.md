@@ -22,7 +22,7 @@ Metering records how much of each component a resource or offering user has cons
 - **Metering & spending-limit services/helpers**:
   - `usage.daily_usage`: `has_daily_usage`, `record`, `derive_month`
   - `usage.spending_limits`: `capped_components`, `validate_resource_limits`, `period_usage`, `get_status`, `reached_limits`, `resumes_at`, `describe`
-  - `usage.utils`: `import_current_usages`, `load_current_period_usages`, `get_current_period_usage`, `get_effective_component_limit`, `is_usage_over_component_limit`, `get_info_about_missing_usage_reports`, `get_invoice_item_for_component_usage`
+  - `usage.utils`: `import_current_usages`, `load_current_period_usages`, `get_current_period_usage`, `get_effective_component_limit`, `is_usage_over_limit_component_limit`
   - `usage.tasks`: `evaluate_usage_limit_restriction_task`, `re_evaluate_usage_limit_restrictions`, `lift_reset_spending_limit_restrictions`, `sync_component_usage_summaries`, `refresh_component_usage_summary`
 - **Viewsets & composed mixins**:
   - `usage.views`: `ComponentUsageViewSet`, `ComponentUserUsageViewSet`, `ComponentUserUsageLimitViewSet`, `ComponentUsageMonthlyViewSet`, `CategoryComponentUsageViewSet`, `MarketplaceCustomerUsageViewSet`, `MarketplaceProjectUsageViewSet`, `MarketplaceAPIViewSet`

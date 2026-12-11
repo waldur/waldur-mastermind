@@ -8,12 +8,10 @@ from __future__ import annotations
 import logging
 from decimal import Decimal
 
-from waldur_core.core.models import User
 from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
-from waldur_mastermind.marketplace.orders import services as _orders_services
 
 logger = logging.getLogger(__name__)
 
@@ -116,15 +114,3 @@ def evaluate_auto_approval(
     """
     rule, _monthly = _eligible_rule(order)
     return rule
-
-
-def confirm_pending_terminate_order(
-    order: orders_models.Order, reviewer: User
-) -> orders_models.Order:
-    return _orders_services.confirm_pending_terminate_order(
-        order=order, reviewer=reviewer
-    )
-
-
-def try_apply_auto_approval(order_pk: int) -> bool:
-    return _orders_services.try_apply_auto_approval(order_pk)

@@ -1,4 +1,3 @@
-import logging
 from datetime import timedelta
 from typing import Any
 
@@ -37,7 +36,6 @@ from .enums import OrderStates, ResourceStates
 from .orders.permissions import user_can_approve_order_as_consumer
 
 User = get_user_model()
-logger = logging.getLogger(__name__)
 
 
 class PendingOrderProvider(BaseActionProvider):

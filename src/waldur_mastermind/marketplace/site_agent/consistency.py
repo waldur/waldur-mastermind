@@ -85,7 +85,6 @@ RULES = (
 
 BACKEND_ID_PATH = "offering.backend_id"
 SETTINGS_PATH = "agent_configuration.backend_settings"
-CLUSTER_NAME_PATH = f"{SETTINGS_PATH}.cluster_name"
 
 
 def finding(rule: str, severity: str, field: str, message: str) -> dict[str, str]:

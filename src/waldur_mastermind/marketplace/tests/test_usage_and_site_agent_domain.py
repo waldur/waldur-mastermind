@@ -1,9 +1,6 @@
 from django.test import SimpleTestCase
 
 from waldur_mastermind.marketplace import (
-    handlers as marketplace_handlers,
-)
-from waldur_mastermind.marketplace import (
     models as marketplace_models,
 )
 from waldur_mastermind.marketplace import (
@@ -19,9 +16,6 @@ from waldur_mastermind.marketplace.site_agent import (
     models as site_agent_models,
 )
 from waldur_mastermind.marketplace.usage import daily_usage
-from waldur_mastermind.marketplace.usage import (
-    handlers as usage_handlers,
-)
 from waldur_mastermind.marketplace.usage import (
     models as usage_models,
 )
@@ -64,10 +58,6 @@ class UsageAndSiteAgentDomainTest(SimpleTestCase):
         self.assertIsNotNone(consistency.check_offering)
 
     def test_filters_serializers_views_handlers_and_tasks_reexported(self):
-        self.assertIs(
-            marketplace_handlers.sync_current_usages_from_component_usage,
-            usage_handlers.sync_current_usages_from_component_usage,
-        )
         self.assertIs(
             marketplace_tasks.calculate_usage_for_current_month,
             usage_tasks.calculate_usage_for_current_month,

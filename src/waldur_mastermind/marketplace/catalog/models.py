@@ -1,4 +1,3 @@
-import logging
 from collections.abc import Callable
 from datetime import timedelta
 from decimal import Decimal
@@ -59,8 +58,6 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.pricing import periods as pricing_periods
 from waldur_mastermind.marketplace.secret_options import SecretOptionsField
-
-logger = logging.getLogger(__name__)
 
 
 def _order_target_models():

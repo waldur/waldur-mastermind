@@ -6,7 +6,7 @@ from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import test
 
-from waldur_mastermind.marketplace import handlers, models, tasks
+from waldur_mastermind.marketplace import models, tasks
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     LimitPeriods,
@@ -16,6 +16,7 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.resources.serializers import ResourceSerializer
 from waldur_mastermind.marketplace.tests import factories
+from waldur_mastermind.marketplace.usage import handlers as usage_handlers
 from waldur_mastermind.marketplace.usage import utils as usage_utils
 from waldur_mastermind.marketplace.usage.utils import (
     evaluate_usage_limit_restriction,
@@ -592,7 +593,7 @@ class UsageLimitRestrictionWiringTest(test.APITestCase):
                 side_effect=lambda fn: fn(),
             ),
         ):
-            handlers.evaluate_usage_limit_on_usage_report(
+            usage_handlers.evaluate_usage_limit_on_usage_report(
                 sender=models.ComponentUsage, instance=usage, created=True
             )
 
@@ -606,7 +607,7 @@ class UsageLimitRestrictionWiringTest(test.APITestCase):
             "waldur_mastermind.marketplace.tasks."
             "evaluate_usage_limit_restriction_task.delay"
         ) as mock_delay:
-            handlers.evaluate_usage_limit_on_usage_report(
+            usage_handlers.evaluate_usage_limit_on_usage_report(
                 sender=models.ComponentUsage, instance=usage, created=True
             )
 
@@ -622,7 +623,7 @@ class UsageLimitRestrictionWiringTest(test.APITestCase):
             "waldur_mastermind.marketplace.tasks."
             "evaluate_usage_limit_restriction_task.delay"
         ) as mock_delay:
-            handlers.evaluate_usage_limit_on_usage_report(
+            usage_handlers.evaluate_usage_limit_on_usage_report(
                 sender=models.ComponentUsage, instance=usage, created=True
             )
 
@@ -642,7 +643,7 @@ class UsageLimitRestrictionWiringTest(test.APITestCase):
                 side_effect=lambda fn: fn(),
             ),
         ):
-            handlers.evaluate_usage_limit_on_component_change(
+            usage_handlers.evaluate_usage_limit_on_component_change(
                 sender=models.OfferingComponent, instance=component, created=False
             )
 
@@ -766,7 +767,7 @@ class UsageLimitRestrictionResourceLimitWiringTest(test.APITestCase):
                 side_effect=lambda fn: fn(),
             ),
         ):
-            handlers.evaluate_usage_limit_on_usage_report(
+            usage_handlers.evaluate_usage_limit_on_usage_report(
                 sender=models.ComponentUsage, instance=usage, created=True
             )
 
@@ -788,7 +789,7 @@ class UsageLimitRestrictionResourceLimitWiringTest(test.APITestCase):
                 side_effect=lambda fn: fn(),
             ),
         ):
-            handlers.evaluate_usage_limit_on_usage_report(
+            usage_handlers.evaluate_usage_limit_on_usage_report(
                 sender=models.ComponentUsage, instance=usage, created=True
             )
 
@@ -803,7 +804,7 @@ class UsageLimitRestrictionResourceLimitWiringTest(test.APITestCase):
             "waldur_mastermind.marketplace.tasks."
             "evaluate_usage_limit_restriction_task.delay"
         ) as mock_delay:
-            handlers.evaluate_usage_limit_on_usage_report(
+            usage_handlers.evaluate_usage_limit_on_usage_report(
                 sender=models.ComponentUsage, instance=usage, created=True
             )
 
@@ -825,7 +826,7 @@ class UsageLimitRestrictionResourceLimitWiringTest(test.APITestCase):
                 side_effect=lambda fn: fn(),
             ),
         ):
-            handlers.evaluate_usage_limit_on_resource_limit_change(
+            usage_handlers.evaluate_usage_limit_on_resource_limit_change(
                 sender=models.Resource, instance=resource, created=False
             )
 
@@ -839,7 +840,7 @@ class UsageLimitRestrictionResourceLimitWiringTest(test.APITestCase):
             "waldur_mastermind.marketplace.tasks."
             "evaluate_usage_limit_restriction_task.delay"
         ) as mock_delay:
-            handlers.evaluate_usage_limit_on_resource_limit_change(
+            usage_handlers.evaluate_usage_limit_on_resource_limit_change(
                 sender=models.Resource, instance=resource, created=False
             )
 

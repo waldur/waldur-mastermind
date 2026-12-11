@@ -30,7 +30,6 @@ from requests.adapters import HTTPAdapter
 
 from . import signer
 
-S3_NS = "{http://s3.amazonaws.com/doc/2006-03-01/}"
 XSI_TYPE = "{http://www.w3.org/2001/XMLSchema-instance}type"
 # Methods retried once on a dropped connection or a 500/503: they change
 # nothing, or change it the same way twice.
