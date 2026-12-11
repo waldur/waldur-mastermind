@@ -3535,7 +3535,16 @@ class CustomerProjectMetadataComplianceOverviewViewSet(
 
 
 @extend_schema(
-    parameters=[CUSTOMER_UUID_PARAMETER],
+    parameters=[
+        CUSTOMER_UUID_PARAMETER,
+        OpenApiParameter(
+            name="query",
+            type=OpenApiTypes.STR,
+            location=OpenApiParameter.QUERY,
+            description="Filter projects by name (case-insensitive substring).",
+            required=False,
+        ),
+    ],
     summary="Get detailed project metadata compliance",
     description="Provides detailed compliance status for all projects within a customer, including individual answers and completion status.",
 )
@@ -3569,7 +3578,13 @@ class CustomerProjectMetadataComplianceDetailsViewSet(
         # Check if customer has project metadata checklist configured
         if not customer.project_metadata_checklist:
             return models.Project.objects.none()
-        return models.Project.objects.filter(customer=customer).order_by("name")
+        projects = models.Project.objects.filter(customer=customer)
+        # The summary counters in list() stay organization-wide; only the
+        # project rows follow the table's search.
+        query = self.request.query_params.get("query")
+        if query:
+            projects = projects.filter(name__icontains=query)
+        return projects.order_by("name")
 
     def list(self, request, customer_uuid=None):
         """Get detailed project compliance information."""

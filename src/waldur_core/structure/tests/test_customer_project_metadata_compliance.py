@@ -185,6 +185,34 @@ class CustomerProjectMetadataComplianceAPITest(test.APITestCase):
             "No project metadata checklist configured", response.data["detail"]
         )
 
+    def test_project_details_query_filters_projects_by_name(self):
+        """The by-project table's search box sends ?query=; it must narrow the rows."""
+        self.fixture.project.name = "Climate model"
+        self.fixture.project.save()
+        self.project2.name = "Climate archive"
+        self.project2.save()
+        self.project3.name = "Genome assembly"
+        self.project3.save()
+        self.client.force_authenticate(user=self.staff)
+
+        def search(query):
+            response = self.client.get(
+                self._get_project_details_url(), {"query": query}
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            return response
+
+        response = search("CLIMATE")
+        self.assertEqual(
+            {item["project_name"] for item in response.data["project_details"]},
+            {"Climate archive", "Climate model"},
+        )
+        self.assertEqual(response["X-Result-Count"], "2")
+        # The summary still describes the whole organization.
+        self.assertEqual(response.data["total_projects"], 3)
+
+        self.assertEqual(search("no-such-project").data["project_details"], [])
+
     def test_project_details_with_completions(self):
         """Test project_details with detailed project information."""
         # Create completions for some projects
