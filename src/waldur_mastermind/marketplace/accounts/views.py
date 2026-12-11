@@ -3198,7 +3198,16 @@ class ServiceProviderAccountsMixin:
                 many=True
             )
         },
-        parameters=[SERVICE_PROVIDER_UUID],
+        parameters=[
+            SERVICE_PROVIDER_UUID,
+            OpenApiParameter(
+                name="name",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                description="Filter by offering name or compliance checklist name (case-insensitive substring).",
+                required=False,
+            ),
+        ],
         methods=["GET"],
     ),
     offering_users=extend_schema(
@@ -3313,6 +3322,14 @@ class ServiceProviderComplianceViewSet(rf_viewsets.GenericViewSet):
             .annotate(total_users=Count("offeringuser", distinct=True))
             .order_by("name")  # Ensure consistent ordering
         )
+
+        # The table shows the checklist name, not the offering's, so a search
+        # matches either.
+        name = request.query_params.get("name")
+        if name:
+            base_queryset = base_queryset.filter(
+                Q(name__icontains=name) | Q(compliance_checklist__name__icontains=name)
+            )
 
         # Apply pagination to the QuerySet BEFORE processing
         paginated_offerings = self.paginate_queryset(base_queryset)

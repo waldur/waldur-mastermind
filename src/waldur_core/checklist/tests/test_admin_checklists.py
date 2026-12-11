@@ -291,27 +291,29 @@ class ChecklistFilterTest(test.APITestCase):
 
     @data("staff")
     def test_filter_combination_with_other_fields(self, user):
-        """Test that checklist_type filter works in combination with other query parameters."""
+        """checklist_type and name both apply when sent together."""
         user = getattr(self.fixture, user)
         self.client.force_authenticate(user)
+        # Same type as project_checklist, but its name does not match.
+        factories.ChecklistFactory(
+            name="Security audit",
+            checklist_type=enums.ChecklistTypes.PROJECT_COMPLIANCE,
+        )
 
-        # Test filtering by type and searching by name
         response = self.client.get(
             self.url,
             {
                 "checklist_type": enums.ChecklistTypes.PROJECT_COMPLIANCE,
-                "search": "Project",  # Assuming search is supported
+                # Also matches metadata_checklist, which has another type.
+                "name": "project",
             },
         )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        response_data = response.json()
-
-        # All results should be project compliance type
-        for item in response_data:
-            self.assertEqual(
-                item["checklist_type"], enums.ChecklistTypes.PROJECT_COMPLIANCE
-            )
+        self.assertEqual(
+            [item["name"] for item in response.json()],
+            [self.project_checklist.name],
+        )
 
 
 class ChecklistNameFilterTest(test.APITestCase):
