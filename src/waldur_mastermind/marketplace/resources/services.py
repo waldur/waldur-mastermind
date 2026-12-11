@@ -92,14 +92,12 @@ from waldur_core.core.enums import ReviewStates
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.models import User
 from waldur_core.structure import models as structure_models
-from waldur_core.structure import utils as structure_utils
 from waldur_core.user_actions.models import UserAction
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import offering_checks
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.enums import (
-    OfferingStates,
     OrderTypes,
     ResourceStates,
 )
@@ -111,8 +109,7 @@ from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import limits as resources_limits
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.marketplace.resources import option_secrets
-from waldur_mastermind.marketplace.resources import permissions as resources_permissions
+from waldur_mastermind.marketplace.resources import option_secrets, resource_checks
 from waldur_mastermind.marketplace.resources import releases as resources_releases
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
@@ -206,7 +203,7 @@ def approve_limit_change_request(
         if not orders_permissions.may_lower_increase_only_limits(
             actor.request, resource
         ):
-            resources_utils.validate_requested_limit_increase_only(
+            resource_checks.check_requested_limit_increase_only(
                 resource, requested_limits
             )
 
@@ -312,12 +309,6 @@ def cancel_end_date_change_request(
 # Order-backed commands
 
 
-def ensure_operations_allowed(resource: resources_models.Resource) -> None:
-    """Refuse any change to a resource of an unavailable offering."""
-    if resource.offering.state == OfferingStates.UNAVAILABLE:
-        raise ValidationError(_("Offering is unavailable."))
-
-
 def _order_fields(
     actor: orders_services.OrderActor,
     *,
@@ -369,7 +360,7 @@ def place_resource_order(
     project, offering and resource. A command calls this under its resource
     lock; the actions not yet moved here call it directly.
     """
-    ensure_operations_allowed(resource)
+    resource_checks.check_operations_allowed(resource)
     return orders_services.place_order(
         project=resource.project,
         offering=resource.offering,
@@ -400,7 +391,7 @@ def draft_resource_order(
 
     Given a ``preview``, the order is only previewed (see ``orders.previews``).
     """
-    ensure_operations_allowed(resource)
+    resource_checks.check_operations_allowed(resource)
     return orders_services.draft_order(
         resource=resource,
         preview=preview,
@@ -436,26 +427,6 @@ _OK_OR_ERRED = core_validators.StateValidator(ResourceStates.OK, ResourceStates.
 _TERMINATED = core_validators.StateValidator(ResourceStates.TERMINATED)
 
 
-def check_pending_termination(
-    *,
-    resource: resources_models.Resource,
-    actor: orders_services.OrderActor,
-    pending_order: orders_models.Order,
-) -> None:
-    """Raise unless ``actor`` may confirm ``pending_order``, the termination
-    of ``resource`` waiting for consumer approval.
-
-    Confirming approves the pending order, so the caller is checked as
-    ``approve_by_consumer`` checks it.
-    """
-    if not orders_permissions.user_can_approve_order_as_consumer(
-        actor.request, pending_order
-    ):
-        raise ValidationError(_("Pending order for resource already exists."))
-    ensure_operations_allowed(resource)
-    structure_utils.check_customer_blocked_or_archived(pending_order.project.customer)
-
-
 def request_termination(
     *,
     resource: resources_models.Resource,
@@ -472,12 +443,10 @@ def request_termination(
     termination sweeps pass it.
     """
     with transaction.atomic():
-        resource = _lock_resource(
-            resource, resources_permissions.validate_resource_terminate_state
-        )
+        resource = _lock_resource(resource, resource_checks.check_terminate_state)
         pending_order = orders_utils.get_pending_consumer_terminate_order(resource)
         if pending_order:
-            check_pending_termination(
+            resource_checks.check_pending_termination(
                 resource=resource, actor=actor, pending_order=pending_order
             )
             return orders_services.confirm_pending_terminate_order(
@@ -712,7 +681,7 @@ def reallocate_limits(
         target_resources = {
             uuid: locked[resource.pk] for uuid, resource in target_resources.items()
         }
-        resources_utils.validate_reallocation(
+        resource_checks.check_reallocation(
             source,
             limits,
             targets,
@@ -778,7 +747,7 @@ def _lock_for_options_change(
         raise IncorrectStateException(
             _("There's a pending order for changing resource options.")
         )
-    resources_utils.validate_unique_option_changes(
+    resource_checks.check_unique_option_changes(
         resource, {name: options[name] for name in submitted if name in options}
     )
     return resource
@@ -1174,7 +1143,7 @@ def set_end_date(
     """Write ``end_date`` onto ``resource`` and record ``actor`` as who set it.
 
     ``check_bounds`` re-checks a set date against the resource and its
-    offering under the lock (``validate_end_date_for_resource``); the
+    offering under the lock (``resource_checks.clean_end_date_for_resource``); the
     deprecated provider and staff actions have bounds of their own and leave
     it off. Only the end date and who set it are written, so nothing a
     concurrent request changed is undone. When a new date is set, the owners
@@ -1187,7 +1156,7 @@ def set_end_date(
         schedules_termination = False
         if not isinstance(end_date, _Unchanged):
             if end_date and check_bounds:
-                resources_utils.validate_end_date_for_resource(resource, end_date)
+                resource_checks.clean_end_date_for_resource(resource, end_date)
             schedules_termination = bool(end_date) and end_date != resource.end_date
             resource.end_date = end_date
             update_fields.append("end_date")

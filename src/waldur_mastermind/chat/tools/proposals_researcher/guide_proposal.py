@@ -166,10 +166,21 @@ class GuideProposalTool(BaseTool):
                 Question.objects.filter(
                     checklist_id=call.compliance_checklist_id, parent__isnull=True
                 )
-                .order_by("order")
+                .order_by("order", "id")
+                .select_related("section")
                 .prefetch_related("children")
             )
             for q in questions:
+                if q.is_display_only:
+                    # Headings and instructions give the questions around them
+                    # context; they are not questions themselves.
+                    checklist_questions.append(
+                        {
+                            "layout": q.question_type,
+                            "text": q.description[:500] if q.description else "",
+                        }
+                    )
+                    continue
                 entry = {
                     "question": q.description[:200] if q.description else "",
                     "type": q.get_question_type_display()
@@ -177,6 +188,8 @@ class GuideProposalTool(BaseTool):
                     else q.question_type,
                     "required": q.required,
                 }
+                if q.section_id is not None:
+                    entry["section"] = q.section.description[:200]
                 if q.is_repeating_group:
                     entry["row_questions"] = [
                         child.description[:200] for child in q.get_children()
@@ -212,9 +225,10 @@ class GuideProposalTool(BaseTool):
 
         # Render directive in the result summary — LLM weights tool
         # results higher than usage_instructions for "what to do next".
+        question_count = sum("question" in entry for entry in checklist_questions)
         summary = (
             f"Guidance for call '{call.name}': {len(round_info)} rounds, "
-            f"{len(resources)} resource types, {len(checklist_questions)} "
+            f"{len(resources)} resource types, {question_count} "
             "compliance questions. Close your reply with one inline "
             "markdown link: `[View call](url)` using the call's `url` "
             "field verbatim."

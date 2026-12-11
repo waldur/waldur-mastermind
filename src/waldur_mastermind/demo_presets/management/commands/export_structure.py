@@ -21,6 +21,7 @@ from waldur_core.checklist.models import (
 from waldur_core.core.models import User
 from waldur_core.logging.enums import EVENT_GROUP_MAPPING, EventGroup, EventType
 from waldur_core.logging.models import Event, Feed
+from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.models import Role, RolePermission, UserRole
 from waldur_core.structure.models import (
     Customer,
@@ -93,7 +94,12 @@ from waldur_mastermind.policy.models import (
     ProjectEstimatedCostPolicy,
     SlurmPeriodicUsagePolicy,
 )
-from waldur_mastermind.proposal import contributions, proposal_roles, review_scale
+from waldur_mastermind.proposal import (
+    call_team,
+    contributions,
+    proposal_roles,
+    review_scale,
+)
 from waldur_mastermind.proposal import panels as proposal_panels
 from waldur_mastermind.proposal.models import (
     AssignmentBatch,
@@ -113,6 +119,7 @@ from waldur_mastermind.proposal.models import (
     CallWorkflowStep,
     COIDisclosureForm,
     ConflictOfInterest,
+    ExpertContract,
     ExpertiseCategory,
     MatchingConfiguration,
     Proposal,
@@ -465,6 +472,9 @@ class Command(BaseCommand):
             ),
             "round_steps": self.log_export_step("round_steps", self.export_round_steps),
             "call_panels": self.log_export_step("call_panels", self.export_call_panels),
+            "expert_contracts": self.log_export_step(
+                "expert_contracts", self.export_expert_contracts
+            ),
             "call_panel_chairs": self.log_export_step(
                 "call_panel_chairs", self.export_call_panel_chairs
             ),
@@ -1685,9 +1695,15 @@ class Command(BaseCommand):
     def export_questions(self):
         """Export question data."""
         questions = []
-        # A repeating group comes before its questions, which name it.
-        for question in Question.objects.select_related("checklist", "parent").order_by(
-            "checklist", F("parent").asc(nulls_first=True), "order"
+        # A repeating group comes before its questions, which name it. The id
+        # keeps questions of the same order in their places.
+        for question in Question.objects.select_related(
+            "checklist", "parent", "section"
+        ).order_by(
+            "checklist",
+            F("parent").asc(nulls_first=True),
+            "order",
+            "id",
         ):
             questions.append(
                 {
@@ -1707,6 +1723,11 @@ class Command(BaseCommand):
                     else None,
                     "min_items": question.min_items,
                     "max_items": question.max_items,
+                    "column_totals": question.column_totals,
+                    "unique_columns": question.unique_columns,
+                    "section_uuid": question.section.uuid.hex
+                    if question.section
+                    else None,
                 }
             )
         return questions
@@ -2093,6 +2114,9 @@ class Command(BaseCommand):
                     "external_url": call.external_url,
                     "reviewer_identity_visible_to_submitters": call.reviewer_identity_visible_to_submitters,
                     "reviews_visible_to_submitters": call.reviews_visible_to_submitters,
+                    "team_scope": call.team_scope,
+                    "requires_expert_contract": call.requires_expert_contract,
+                    "panel_reads": call.panel_reads,
                     "fixed_duration_in_days": call.fixed_duration_in_days,
                     "allowed_duration_months": call.allowed_duration_months,
                     "review_score_min": str(call.review_score_min),
@@ -2373,6 +2397,28 @@ class Command(BaseCommand):
             )
         return rows
 
+    def export_expert_contracts(self):
+        """Export experts' contracts: for a round of a call, or the whole
+        call, and when each was fully signed."""
+        return [
+            {
+                "uuid": contract.uuid.hex,
+                "call_uuid": contract.call.uuid.hex,
+                "round_uuid": _uuid(contract.round),
+                "user_uuid": contract.user.uuid.hex,
+                "signed_on": contract.signed_on.isoformat()
+                if contract.signed_on
+                else None,
+                "reference": contract.reference,
+                "notes": contract.notes,
+                "created_by_uuid": _uuid(contract.created_by),
+                "created": _iso(contract.created),
+            }
+            for contract in ExpertContract.objects.select_related(
+                "call", "round", "user", "created_by"
+            ).order_by("call_id", "round_id", "id")
+        ]
+
     def export_call_panel_chairs(self):
         """Export each call's panel chair and vice-chair, while they still
         hold the call's panel member role."""
@@ -2393,6 +2439,32 @@ class Command(BaseCommand):
                 rows.append(
                     {
                         "call_uuid": call.uuid.hex,
+                        **{key: _uuid(user) for key, user in seats.items() if user},
+                    }
+                )
+        # A round's own seats, on a call whose team is per round, while they
+        # still hold the panel member role for the round.
+        for call_round in (
+            Round.objects.filter(
+                Q(panel_chair__isnull=False) | Q(panel_vice_chair__isnull=False)
+            )
+            .select_related("call")
+            .order_by("id")
+        ):
+            members = call_team.holders(call_round, RoleEnum.CALL_PANEL_MEMBER)
+            seats = {
+                key: members.filter(pk=user_id).first()
+                for key, user_id in (
+                    ("chair_uuid", call_round.panel_chair_id),
+                    ("vice_chair_uuid", call_round.panel_vice_chair_id),
+                )
+                if user_id
+            }
+            if any(seats.values()):
+                rows.append(
+                    {
+                        "call_uuid": call_round.call.uuid.hex,
+                        "round_uuid": call_round.uuid.hex,
                         **{key: _uuid(user) for key, user in seats.items() if user},
                     }
                 )
@@ -3211,6 +3283,9 @@ class Command(BaseCommand):
             {
                 "uuid": entry.uuid.hex,
                 "call_uuid": entry.call.uuid.hex,
+                # The round whose pool it is, on a call whose team is per
+                # round; none for the call's.
+                "round_uuid": _uuid(entry.round),
                 "reviewer_uuid": _uuid(entry.reviewer),
                 "invited_email": entry.invited_email,
                 "invited_user_uuid": _uuid(entry.invited_user),
@@ -3230,7 +3305,12 @@ class Command(BaseCommand):
                 "created": _iso(entry.created),
             }
             for entry in CallReviewerPool.objects.select_related(
-                "call", "reviewer", "invited_user", "invited_by", "overridden_by"
+                "call",
+                "round",
+                "reviewer",
+                "invited_user",
+                "invited_by",
+                "overridden_by",
             ).order_by("created", "id")
         ]
 

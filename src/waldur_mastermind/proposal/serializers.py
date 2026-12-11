@@ -63,9 +63,7 @@ from waldur_mastermind.marketplace.catalog.serializers import (
 from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes
 from waldur_mastermind.marketplace.managers import filter_orders_for_user
 from waldur_mastermind.marketplace.orders import models as orders_models
-from waldur_mastermind.marketplace.orders.services import (
-    validate_prepaid_duration_against_component,
-)
+from waldur_mastermind.marketplace.orders import order_checks
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.shared.fields import LimitValueField
 from waldur_mastermind.matrix_chat import managers as matrix_managers
@@ -130,6 +128,7 @@ from waldur_mastermind.proposal.enums import (
     RoundStatuses,
     StepContributionStatuses,
     StepKinds,
+    TeamScopes,
     WorkflowPhases,
     WorkflowStepInstanceStatuses,
     WorkflowStepOutcomes,
@@ -139,6 +138,7 @@ from . import (
     allocation_names,
     assignments,
     budgets,
+    call_team,
     contributions,
     enums,
     models,
@@ -1009,7 +1009,9 @@ class ProposalReviewSerializer(
             reviewer = attrs["reviewer"]
             proposal = attrs["proposal"]
 
-            if reviewer not in proposal.round.call.reviewers:
+            if not call_team.holds(
+                reviewer, proposal.round, permissions_enums.RoleEnum.CALL_REVIEWER
+            ):
                 raise serializers.ValidationError(
                     {"reviewer": _("User is not reviewer.")}
                 )
@@ -2774,9 +2776,7 @@ def _validate_prepaid_duration(
             {PREPAID_DURATION_FIELD: _("This offering is not sold by the month.")}
         )
     for component in prepaid_components:
-        validate_prepaid_duration_against_component(
-            months, component, PREPAID_DURATION_FIELD
-        )
+        order_checks.check_prepaid_duration(months, component, PREPAID_DURATION_FIELD)
 
     if proposal_round is None:
         # A call-level check, as for a template: the cap depends on the round.
@@ -3897,6 +3897,30 @@ class ProtectedCallSerializer(PublicCallSerializer):
             "are held."
         ),
     )
+    team_scope = serializers.ChoiceField(
+        choices=TeamScopes.CHOICES,
+        required=False,
+        help_text=(
+            "Where the call's panel members and reviewers are named: on the "
+            "call, the same for every round, or on each round, its own. "
+            "Changing it to per round moves them to the rounds named in "
+            "team_rounds only, and to no round when none is named: access to a "
+            "round's proposals is given round by round. Changing it back to the "
+            "call gathers every round's team on the call. Cannot be changed "
+            "once a round has begun evaluation, nor set to per round while the "
+            "call has no round."
+        ),
+    )
+    team_rounds = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        write_only=True,
+        help_text=(
+            "With team_scope changed to per round: the UUIDs of the call's "
+            "rounds that get the call's panel members, reviewers, reviewer "
+            "pool and panel chair seats. The other rounds start with no team."
+        ),
+    )
     # The queryset is narrowed to the call's own people in get_fields(); what
     # stands here is only the schema's view of the field.
     order_author_user = serializers.SlugRelatedField(
@@ -4093,6 +4117,10 @@ class ProtectedCallSerializer(PublicCallSerializer):
             "panel_vice_chair",
             "panel_vice_chair_uuid",
             "panel_vice_chair_name",
+            "team_scope",
+            "team_rounds",
+            "requires_expert_contract",
+            "panel_reads",
             "proposal_slug_template",
             "project_description_template",
             "user_email_patterns",
@@ -4173,6 +4201,7 @@ class ProtectedCallSerializer(PublicCallSerializer):
         self._validate_chairs(attrs)
         self._validate_duration_policy(attrs)
         self._validate_review_scale(attrs)
+        self._validate_team_rounds(attrs)
         if attrs.get("compliance_checklist") is not None:
             refuse_form_of_another_organisation(
                 attrs["compliance_checklist"],
@@ -4180,6 +4209,33 @@ class ProtectedCallSerializer(PublicCallSerializer):
                 "compliance_checklist",
             )
         return attrs
+
+    def _validate_team_rounds(self, attrs):
+        """``team_rounds`` names rounds of the call, and only on a change of
+        its team to per round; it becomes the rounds themselves."""
+        if "team_rounds" not in attrs:
+            return
+        call = self.instance
+        uuids = attrs["team_rounds"]
+        if not (
+            isinstance(call, models.Call)
+            and attrs.get("team_scope") == TeamScopes.ROUND
+            and call.team_scope != TeamScopes.ROUND
+        ):
+            raise serializers.ValidationError(
+                {
+                    "team_rounds": _(
+                        "Rounds are named only when the call's team changes "
+                        "to per round."
+                    )
+                }
+            )
+        rounds = list(call.round_set.filter(uuid__in=uuids))
+        if len(rounds) != len(set(uuids)):
+            raise serializers.ValidationError(
+                {"team_rounds": _("Each round must be a round of this call.")}
+            )
+        attrs["team_rounds"] = rounds
 
     def validate_applicant_cc_roles(self, value):
         # The list the call holds may name a role since renamed or removed.
@@ -4269,6 +4325,14 @@ class ProtectedCallSerializer(PublicCallSerializer):
             raise serializers.ValidationError(models.ROUND_STEPS_NEED_CUTOFF_MESSAGE)
         return value
 
+    def validate_team_scope(self, value):
+        call = self.instance
+        if isinstance(call, models.Call) and value != call.team_scope:
+            refusal = call_team.team_scope_refusal(call, value)
+            if refusal:
+                raise serializers.ValidationError(refusal)
+        return value
+
     def validate_publish_results(self, value):
         """Refuse a switch while decisions wait for publication.
 
@@ -4348,6 +4412,14 @@ class ProtectedCallSerializer(PublicCallSerializer):
         # managing organisation, so no field-level check is needed here.
         if user is None:
             return None
+        if call_team.is_per_round(self.instance):
+            raise serializers.ValidationError(
+                _(
+                    "The call names a team per round: set the panel %(seat)s on "
+                    "each round."
+                )
+                % {"seat": label}
+            )
         conflict = self.instance.panel_seat_conflict(field, user.pk)
         if conflict:
             raise serializers.ValidationError(conflict)
@@ -4640,7 +4712,16 @@ class ProtectedCallSerializer(PublicCallSerializer):
         field_config_data = validated_data.pop("proposal_field_config", None)
         has_eligibility = "reviewer_eligibility" in validated_data
         eligibility_data = validated_data.pop("reviewer_eligibility", None)
+        team_scope = validated_data.pop("team_scope", None)
+        team_rounds = validated_data.pop("team_rounds", None)
         call = super().update(instance, validated_data)
+        if team_scope is not None and team_scope != call.team_scope:
+            call = call_team.set_team_scope(
+                call,
+                team_scope,
+                self.context["request"].user,
+                rounds=team_rounds,
+            )
         if has_eligibility:
             self._apply_reviewer_eligibility(call, eligibility_data)
         if field_config_data:
@@ -4830,11 +4911,29 @@ class ProtectedRoundSerializer(
             "leaves out what the viewer may not see, this counts every one."
         )
     )
+    # The round's own panel chair and vice-chair, on a call whose team is per
+    # round; set through the round's set_panel_chairs action.
+    panel_chair_uuid = serializers.UUIDField(
+        source="panel_chair.uuid", read_only=True, format="hex", allow_null=True
+    )
+    panel_chair_name = serializers.CharField(
+        source="panel_chair.full_name", read_only=True, allow_null=True
+    )
+    panel_vice_chair_uuid = serializers.UUIDField(
+        source="panel_vice_chair.uuid", read_only=True, format="hex", allow_null=True
+    )
+    panel_vice_chair_name = serializers.CharField(
+        source="panel_vice_chair.full_name", read_only=True, allow_null=True
+    )
 
     class Meta(NestedRoundSerializer.Meta):
         fields = NestedRoundSerializer.Meta.fields + [
             "url",
             "proposals",
+            "panel_chair_uuid",
+            "panel_chair_name",
+            "panel_vice_chair_uuid",
+            "panel_vice_chair_name",
             "results_published_by_name",
             "held_decisions_count",
             "has_proposals",
@@ -7671,7 +7770,7 @@ class CallComplianceOverviewSerializer(serializers.Serializer):
             "uuid": str(call.compliance_checklist.uuid),
             "name": call.compliance_checklist.name,
             "description": call.compliance_checklist.description,
-            "total_questions": call.compliance_checklist.questions.count(),
+            "total_questions": call.compliance_checklist.answerable_questions().count(),
             "required_questions": call.compliance_checklist.questions.filter(
                 required=True
             ).count(),
@@ -7736,7 +7835,8 @@ class AvailableChecklistSerializer(serializers.Serializer):
 
     @extend_schema_field(serializers.IntegerField())
     def get_questions_count(self, obj):
-        return obj.questions.count()
+        # The view prefetches the questions.
+        return sum(not question.is_display_only for question in obj.questions.all())
 
 
 class CallComplianceReviewSerializer(serializers.Serializer):
@@ -8650,6 +8750,19 @@ class CallReviewerPoolSerializer(
     )
     call_name = serializers.ReadOnlyField(source="call.name")
     call_uuid = serializers.UUIDField(source="call.uuid", read_only=True)
+    round_uuid = serializers.UUIDField(
+        source="round.uuid",
+        read_only=True,
+        allow_null=True,
+        format="hex",
+        help_text=(
+            "The round the reviewer is invited for, on a call whose team is "
+            "per round; null for every round."
+        ),
+    )
+    round_name = serializers.CharField(
+        source="round.name", read_only=True, allow_null=True
+    )
     invited_by_name = serializers.ReadOnlyField(source="invited_by.full_name")
     invited_user_name = serializers.ReadOnlyField(source="invited_user.full_name")
     # The deadline is applied here rather than waiting for the expiry task,
@@ -8872,6 +8985,8 @@ class CallReviewerPoolSerializer(
             "call",
             "call_uuid",
             "call_name",
+            "round_uuid",
+            "round_name",
             "reviewer",
             "reviewer_uuid",
             "reviewer_user_uuid",
@@ -8954,7 +9069,33 @@ class CallReviewerPoolUpdateSerializer(serializers.Serializer):
 INVITATION_MESSAGE_MAX_LENGTH = 2000
 
 
-class ReviewerInvitationSerializer(serializers.Serializer):
+class PoolRoundSerializerMixin(serializers.Serializer):
+    """The round of a pool invitation: on a call whose team is per round,
+    every invitation is for one of its rounds; otherwise for the call."""
+
+    round = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=models.Round.objects.all(),
+        required=False,
+        allow_null=True,
+        help_text=(
+            "The round the reviewers are invited for, on a call whose team is "
+            "per round. Left out on a call whose team is the same for every "
+            "round."
+        ),
+    )
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        attrs["round"] = call_team.pool_round(self.context["call"], attrs.get("round"))
+        return attrs
+
+
+class PoolRoundSerializer(PoolRoundSerializerMixin):
+    pass
+
+
+class ReviewerInvitationSerializer(PoolRoundSerializerMixin):
     """Serializer for inviting reviewers to a call."""
 
     reviewer_uuids = serializers.ListField(
@@ -8992,7 +9133,7 @@ class ReviewerInvitationResponseSerializer(serializers.Serializer):
         return attrs
 
 
-class EmailInvitationSerializer(serializers.Serializer):
+class EmailInvitationSerializer(PoolRoundSerializerMixin):
     """Serializer for inviting a reviewer by email address."""
 
     email = serializers.EmailField(help_text="Email address to send the invitation to")
@@ -11020,6 +11161,129 @@ class CallProposalRoleSerializer(
                     }
                 )
         return attrs
+
+
+class ExpertContractSerializer(serializers.ModelSerializer):
+    """An expert's contract for a call's round, or for the whole call."""
+
+    uuid = serializers.UUIDField(read_only=True, format="hex")
+    call = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=models.Call.objects.all()
+    )
+    call_name = serializers.ReadOnlyField(source="call.name")
+    round = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=models.Round.objects.all(),
+        required=False,
+        allow_null=True,
+        help_text="The round it covers; null for every round of the call.",
+    )
+    round_name = serializers.ReadOnlyField(source="round.name", allow_null=True)
+    user = serializers.SlugRelatedField(
+        slug_field="uuid", queryset=core_models.User.objects.all()
+    )
+    user_full_name = serializers.ReadOnlyField(source="user.full_name")
+    user_email = serializers.ReadOnlyField(source="user.email")
+    is_signed = serializers.BooleanField(read_only=True)
+    has_access = serializers.BooleanField(
+        read_only=True,
+        help_text=(
+            "The expert holds a panel member's or a reviewer's role where "
+            "the contract covers."
+        ),
+    )
+    created_by_full_name = serializers.ReadOnlyField(
+        source="created_by.full_name", allow_null=True
+    )
+
+    class Meta:
+        model = models.ExpertContract
+        fields = [
+            "uuid",
+            "call",
+            "call_name",
+            "round",
+            "round_name",
+            "user",
+            "user_full_name",
+            "user_email",
+            "signed_on",
+            "reference",
+            "notes",
+            "is_signed",
+            "has_access",
+            "created_by_full_name",
+            "created",
+            "modified",
+        ]
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if self.instance is not None:
+            # Who and what it covers are the contract; a new one is recorded
+            # for another expert or round.
+            for field in ("call", "round", "user"):
+                if field in attrs and attrs[field] != getattr(self.instance, field):
+                    raise serializers.ValidationError(
+                        {field: _("A contract's expert and coverage do not change.")}
+                    )
+            return attrs
+        call = attrs["call"]
+        if not permissions_utils.has_permission_on_any_source(
+            self.context["request"],
+            permissions_enums.PermissionEnum.UPDATE_CALL,
+            call,
+            proposal_permissions.CALL_PERMISSION_SOURCES,
+        ):
+            raise PermissionDenied()
+        if call.state == CallStates.ARCHIVED:
+            raise serializers.ValidationError(_("Cannot modify an archived call."))
+        call_round = attrs.get("round")
+        if call_round is not None and call_round.call_id != call.id:
+            raise serializers.ValidationError(
+                {"round": _("The round belongs to another call.")}
+            )
+        if models.ExpertContract.objects.filter(
+            call=call, round=call_round, user=attrs["user"]
+        ).exists():
+            raise serializers.ValidationError(
+                _("The expert already has a contract recorded for this.")
+            )
+        return attrs
+
+    def create(self, validated_data):
+        validated_data["created_by"] = self.context["request"].user
+        return super().create(validated_data)
+
+
+class UncontractedGrantSerializer(serializers.Serializer):
+    """A panel member's or a reviewer's role held without a signed contract."""
+
+    user_uuid = serializers.UUIDField(source="user.uuid", format="hex")
+    user_full_name = serializers.CharField(source="user.full_name")
+    user_email = serializers.CharField(source="user.email")
+    role_name = serializers.CharField(source="role.name")
+    round_uuid = serializers.SerializerMethodField()
+    round_name = serializers.SerializerMethodField()
+
+    def _round(self, grant):
+        scope = grant.scope
+        return scope if isinstance(scope, models.Round) else None
+
+    @extend_schema_field(serializers.UUIDField(format="hex", allow_null=True))
+    def get_round_uuid(self, grant):
+        call_round = self._round(grant)
+        return call_round.uuid.hex if call_round else None
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_round_name(self, grant):
+        call_round = self._round(grant)
+        return call_round.name if call_round else None
+
+
+class UncontractedQuerySerializer(serializers.Serializer):
+    call_uuid = serializers.UUIDField()
+    round_uuid = serializers.UUIDField(required=False)
 
 
 class ProposalRoleAssignmentSerializer(serializers.ModelSerializer):
@@ -17365,4 +17629,105 @@ class DecidableWorkflowStepSerializer(serializers.Serializer):
     proposal_uuids = serializers.ListField(
         child=serializers.UUIDField(format="hex"),
         help_text="The selected proposals standing on the step.",
+    )
+
+
+class RoundPanelChairsSerializer(serializers.Serializer):
+    """The panel chair and vice-chair of a round, on a call whose team is per
+    round. Each is one of the round's panel members; a field left out keeps
+    its seat, null empties it."""
+
+    panel_chair = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=core_models.User.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    panel_vice_chair = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=core_models.User.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+
+    def validate(self, attrs):
+        call_round = self.context["round"]
+        if not call_team.is_per_round(call_round.call):
+            raise serializers.ValidationError(
+                _(
+                    "The call names one team for every round: set the panel "
+                    "chair on the call."
+                )
+            )
+        members = call_team.holders_on(
+            call_round, permissions_enums.RoleEnum.CALL_PANEL_MEMBER
+        )
+        for field, label in (
+            ("panel_chair", "chair"),
+            ("panel_vice_chair", "vice-chair"),
+        ):
+            user = attrs.get(field)
+            if user is not None and not members.filter(pk=user.pk).exists():
+                raise serializers.ValidationError(
+                    {
+                        field: _(
+                            "The panel %(seat)s must hold the panel member role "
+                            "on this round."
+                        )
+                        % {"seat": label}
+                    }
+                )
+        chair = attrs.get("panel_chair", call_round.panel_chair)
+        vice_chair = attrs.get("panel_vice_chair", call_round.panel_vice_chair)
+        if chair is not None and vice_chair is not None and chair.pk == vice_chair.pk:
+            raise serializers.ValidationError(
+                {
+                    "panel_vice_chair": _(
+                        "The vice-chair cannot be the panel chair as well."
+                    )
+                }
+            )
+        return attrs
+
+
+class RoundTeamCopySerializer(serializers.Serializer):
+    source_round = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=models.Round.objects.all(),
+        help_text="The round of the same call whose team is copied.",
+    )
+
+    def validate_source_round(self, source):
+        call_round = self.context["round"]
+        if source.call_id != call_round.call_id or source.pk == call_round.pk:
+            raise serializers.ValidationError(
+                _("Copy the team of another round of the same call.")
+            )
+        return source
+
+    def validate(self, attrs):
+        if not call_team.is_per_round(self.context["round"].call):
+            raise serializers.ValidationError(
+                _("The call names one team for every round: there is none to copy.")
+            )
+        return attrs
+
+
+class RoundTeamCopySkippedSerializer(serializers.Serializer):
+    user_uuid = serializers.UUIDField(source="user.uuid")
+    user_full_name = serializers.CharField(source="user.full_name")
+    role_name = serializers.CharField(source="role.name")
+    reason = serializers.CharField(help_text="Why the role was not copied.")
+
+
+class RoundTeamCopyResultSerializer(serializers.Serializer):
+    granted = serializers.IntegerField(
+        help_text="How many roles were granted on the round."
+    )
+    skipped = RoundTeamCopySkippedSerializer(
+        many=True,
+        help_text=(
+            "The roles of the other round's team not granted on the round, as "
+            "granting them there would be refused."
+        ),
     )

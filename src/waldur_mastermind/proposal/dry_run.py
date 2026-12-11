@@ -53,6 +53,7 @@ Features add their actions to ``ACTION_HANDLERS`` and their step fields to
 """
 
 import contextlib
+import decimal
 import json
 import logging
 import time
@@ -82,6 +83,7 @@ from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.enums import BillingTypes
 from waldur_mastermind.proposal import (
     budgets,
+    call_team,
     call_transfer,
     change_requests,
     contributions,
@@ -326,6 +328,10 @@ class _Run:
         # The real call is only read: the run works on a copy of it.
         self.real_call = call
         self.call = None
+        # The synthetic stand-in of each real person holding a role, and
+        # how many stand-ins hold each role.
+        self.stand_ins = {}
+        self.held = {}
         self.data = data
         self.deadline = deadline
         self.collector = Collector(self)
@@ -514,52 +520,73 @@ class _Run:
             raise DryRunError(
                 f"The call's configuration cannot be replayed: {error.detail}"
             )
+        self.copy_holders(real, call)
+        models.Call.objects.filter(pk=call.pk).update(
+            state=real.state,
+            # Where the team is named: on the call, or on each round.
+            team_scope=real.team_scope,
+            panel_chair_id=self.stand_in(real.panel_chair_id),
+            panel_vice_chair_id=self.stand_in(real.panel_vice_chair_id),
+        )
+        call.refresh_from_db()
+        return call
+
+    def copy_holders(self, real, copy):
+        """Each person holding a role on ``real``, a call or a round, holds
+        it on ``copy`` through a synthetic stand-in: the same one for the
+        same person, and no more of them for a role than a step may ask
+        for."""
         holders = UserRole.objects.filter(
-            content_type=ContentType.objects.get_for_model(models.Call),
+            content_type=ContentType.objects.get_for_model(real),
             object_id=real.pk,
             is_active=True,
         ).select_related("role")
-        stand_ins = {}
-        held = {}
         rows = []
         for holder in holders.order_by("role_id", "id"):
-            if holder.user_id in stand_ins:
-                user = stand_ins[holder.user_id]
+            if holder.user_id in self.stand_ins:
+                user = self.stand_ins[holder.user_id]
             else:
-                count = held.get(holder.role_id, 0)
+                count = self.held.get(holder.role_id, 0)
                 if count >= MAX_PEOPLE_PER_STEP:
                     continue
-                held[holder.role_id] = count + 1
+                self.held[holder.role_id] = count + 1
                 user = self.person(
                     holder.role.name.split(".")[-1].replace("_", " ").lower()
                 )
-                stand_ins[holder.user_id] = user
+                self.stand_ins[holder.user_id] = user
             rows.append(
                 UserRole(
                     user=user,
                     role_id=holder.role_id,
                     content_type_id=holder.content_type_id,
-                    object_id=call.pk,
+                    object_id=copy.pk,
                     is_active=True,
                     expiration_time=holder.expiration_time,
                 )
             )
         UserRole.objects.bulk_create(rows)
 
-        def stand_in(user_id):
-            if user_id is None:
-                return None
-            if user_id not in stand_ins:
-                stand_ins[user_id] = self.person("panel member")
-            return stand_ins[user_id].pk
+    def stand_in(self, user_id):
+        """The id of the stand-in of the real user ``user_id`` seated in a
+        panel chair, or None for an empty seat."""
+        if user_id is None:
+            return None
+        if user_id not in self.stand_ins:
+            self.stand_ins[user_id] = self.person("panel member")
+        return self.stand_ins[user_id].pk
 
-        models.Call.objects.filter(pk=call.pk).update(
-            state=real.state,
-            panel_chair_id=stand_in(real.panel_chair_id),
-            panel_vice_chair_id=stand_in(real.panel_vice_chair_id),
+    def copy_round_team(self, latest):
+        """On a call whose team is per round, the team of the real call's
+        latest round -- its panel members, reviewers and panel chair seats --
+        is the synthetic round's, through the same stand-ins."""
+        if latest is None or not call_team.is_per_round(self.real_call):
+            return
+        self.copy_holders(latest, self.round)
+        models.Round.objects.filter(pk=self.round.pk).update(
+            panel_chair_id=self.stand_in(latest.panel_chair_id),
+            panel_vice_chair_id=self.stand_in(latest.panel_vice_chair_id),
         )
-        call.refresh_from_db()
-        return call
+        self.round.refresh_from_db()
 
     def copy_requested(self, real):
         """The copy's request of ``real``'s offering, accepted as there."""
@@ -624,6 +651,7 @@ class _Run:
             if latest
             else "",
         )
+        self.copy_round_team(latest)
         self.applicant = self.person("applicant", single=True)
         self.proposal = models.Proposal.objects.create(
             round=self.round,
@@ -1163,9 +1191,11 @@ class _Run:
                 "question_id", flat=True
             )
         )
-        for question in checklist.questions.filter(
-            required=True, parent__isnull=True
-        ).exclude(id__in=answered):
+        for question in (
+            checklist.questions.filter(required=True, parent__isnull=True)
+            .exclude(id__in=answered)
+            .exclude(question_type__in=QuestionTypes.DISPLAY_ONLY_TYPES)
+        ):
             checklist_models.Answer.objects.create(
                 completion=completion,
                 question=question,
@@ -1362,15 +1392,76 @@ def _number(value, default):
     return int(value) if value.is_integer() else value
 
 
+def _example_rows(group):
+    """Placeholder rows of a repeating group, as many as it needs, that keep
+    its rules across rows: a number column with a total shares it out between
+    the rows, and a column whose answers must differ varies from row to row
+    as far as its type allows."""
+    count = max(1, group.min_items or 0)
+    children = group.get_children()
+    rows = [
+        {child.uuid.hex: example_answer(child) for child in children}
+        for _ in range(count)
+    ]
+    totals, unique = group.column_rules()
+    totalled = set()
+    for child, maximum, _exact in totals:
+        totalled.add(child.pk)
+        # Shares in the ratio 1 : 2 : ... : n, so that they differ from row to
+        # row too; the first row takes what rounding leaves over.
+        weights = range(1, count + 1)
+        cent = decimal.Decimal("0.01")
+        shares = [
+            (maximum * weight / sum(weights)).quantize(cent, decimal.ROUND_DOWN)
+            for weight in weights
+        ]
+        shares[0] += maximum - sum(shares)
+        for row, share in zip(rows, shares):
+            row[child.uuid.hex] = _number(share, 0)
+    for child in unique:
+        if child.pk in totalled:
+            continue
+        for number, row in enumerate(rows):
+            if number:
+                row[child.uuid.hex] = _varied(child, row[child.uuid.hex], number)
+    return rows
+
+
+def _varied(question, value, number):
+    """``value``, a placeholder answer to ``question``, made the ``number``th
+    different one."""
+    kind = question.question_type
+    if kind in (QuestionTypes.SINGLE_SELECT, QuestionTypes.MULTI_SELECT):
+        options = list(question.question_options.order_by("order", "id"))
+        if number < len(options):
+            option = options[number].uuid.hex
+            return [option] if kind == QuestionTypes.MULTI_SELECT else option
+        return value
+    if kind in (QuestionTypes.NUMBER, QuestionTypes.YEAR):
+        # Down from the highest allowed, or up from the placeholder.
+        step = -number if question.max_value is not None else number
+        return _number(decimal.Decimal(str(value)) + step, 0)
+    if kind == QuestionTypes.DATE:
+        return (timezone.localdate() - timedelta(days=number)).isoformat()
+    if kind == QuestionTypes.EMAIL:
+        return f"example{number}@{EXAMPLE_DOMAIN}"
+    if kind == QuestionTypes.URL:
+        return f"https://{EXAMPLE_DOMAIN}/{number}"
+    if kind == QuestionTypes.PHONE_NUMBER:
+        return f"+155555501{number:02d}"
+    if isinstance(value, str):
+        return f"{value} {number + 1}"
+    return value
+
+
 def example_answer(question):
     """A placeholder answer of the question's type: the highest a rating
     allows, so a score gate reads it as a pass."""
     kind = question.question_type
+    if kind in QuestionTypes.DISPLAY_ONLY_TYPES:
+        return None
     if kind == QuestionTypes.REPEATING_GROUP:
-        row = {
-            child.uuid.hex: example_answer(child) for child in question.get_children()
-        }
-        return [row] * max(1, question.min_items or 0)
+        return _example_rows(question)
     if kind == QuestionTypes.BOOLEAN:
         return True
     if kind in (QuestionTypes.NUMBER, QuestionTypes.YEAR):

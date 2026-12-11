@@ -202,7 +202,7 @@ class PrepareOrderTest(OrderPreviewBase):
 
         projects = self.project.customer.projects.count()
         with mock.patch(
-            "waldur_mastermind.marketplace.orders.services.placement.check_order",
+            "waldur_mastermind.marketplace.orders.services.placement.run_order_checks",
             side_effect=writes,
         ):
             data = self.execute(self.fixture.owner)["data"]

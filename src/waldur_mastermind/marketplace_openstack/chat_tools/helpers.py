@@ -201,7 +201,7 @@ def get_offering(user, project: Project, offering_uuid: str = None) -> Offering:
         offering = all_offerings[0]
 
     # Shared offerings may be restricted by organization groups.
-    # Staff users bypass this check (matches validate_public_offering logic).
+    # Staff users bypass this check (matches check_public_offering_permission logic).
     if offering.shared and not user.is_staff:
         if offering.organization_groups.exists():
             if not customer.organization_groups.filter(

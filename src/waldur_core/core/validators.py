@@ -575,3 +575,61 @@ def matches_access_email_pattern(patterns, email) -> bool:
         except re.error as e:
             logger.warning("Invalid regex pattern '%s': %s", pattern, e)
     return False
+
+
+# Ten years. Dates far enough ahead overflow the calendar.
+MAX_EXPIRATION_REMINDER_DAYS = 3650
+
+# Each day on a reminder schedule sends every project member a mail per resource.
+MAX_EXPIRATION_REMINDERS = 10
+
+
+def parse_expiration_reminders(reminders) -> list[int]:
+    """Days before a resource's end date in a stored reminder schedule, longest
+    first. Days over MAX_EXPIRATION_REMINDER_DAYS are left out. Empty when the
+    schedule is unset, not a list, holds a non-integer or is longer than
+    MAX_EXPIRATION_REMINDERS: the caller falls back to its own default.
+
+    Lenient on purpose: it reads values stored without validation (a deployment
+    settings file, a remote offering) and must never break the reader."""
+    if not reminders or not isinstance(reminders, list):
+        return []
+    if len(reminders) > MAX_EXPIRATION_REMINDERS:
+        return []
+    try:
+        days = [int(r) for r in reminders]
+    except (TypeError, ValueError):
+        return []
+    return sorted((d for d in days if d <= MAX_EXPIRATION_REMINDER_DAYS), reverse=True)
+
+
+def validate_expiration_reminders(value) -> list[int]:
+    """Validates a new reminder schedule as the offering's
+    resource_expiration_reminders option does: whole days from 1 to
+    MAX_EXPIRATION_REMINDER_DAYS, at most MAX_EXPIRATION_REMINDERS of them.
+    Returns the days as integers; an empty schedule is allowed."""
+    if not value:
+        return []
+    if not isinstance(value, list):
+        raise ValidationError(_("Reminder days must be a list."))
+    if len(value) > MAX_EXPIRATION_REMINDERS:
+        raise ValidationError(
+            _("At most %(limit)s reminder days are allowed."),
+            params={"limit": MAX_EXPIRATION_REMINDERS},
+        )
+    days = []
+    for item in value:
+        try:
+            day = int(str(item).strip())
+        except (TypeError, ValueError):
+            raise ValidationError(
+                _("'%(value)s' is not a whole number of days."),
+                params={"value": item},
+            )
+        if not 1 <= day <= MAX_EXPIRATION_REMINDER_DAYS:
+            raise ValidationError(
+                _("Reminder days must be between 1 and %(limit)s."),
+                params={"limit": MAX_EXPIRATION_REMINDER_DAYS},
+            )
+        days.append(day)
+    return days

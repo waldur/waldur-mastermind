@@ -18,6 +18,7 @@ import decimal
 import functools
 
 from waldur_core.checklist import models as checklist_models
+from waldur_core.checklist.enums import QuestionTypes
 from waldur_mastermind.proposal import models
 from waldur_mastermind.proposal import workflow_description as wd
 
@@ -201,10 +202,19 @@ def _with_form_defaults(values, kind):
     return merged
 
 
+def _text_at(texts, position):
+    if isinstance(position, int) and not isinstance(position, bool):
+        if 0 <= position < len(texts):
+            return texts[position]
+    return position
+
+
 def _normalise_form(form):
     form = _with_form_defaults(form, "form")
+    exported = form.get("questions") or []
+    texts = [q.get("description") if isinstance(q, dict) else None for q in exported]
     questions = []
-    for question in form.get("questions") or []:
+    for question in exported:
         if not isinstance(question, dict):
             continue
         question = _with_form_defaults(question, "question")
@@ -217,6 +227,22 @@ def _normalise_form(form):
             )
         ]
         question["dependencies"] = list(question.get("dependencies") or [])
+        # A section by its text: its position moves with every question added
+        # above it.
+        section = question.get("section")
+        if isinstance(section, int) and 0 <= section < len(texts):
+            question["section"] = texts[section]
+        # A repeating group's rules name its questions by position too.
+        question["column_totals"] = [
+            {**rule, "question": _text_at(texts, rule.get("question"))}
+            if isinstance(rule, dict)
+            else rule
+            for rule in question.get("column_totals") or []
+        ]
+        question["unique_columns"] = [
+            _text_at(texts, position)
+            for position in question.get("unique_columns") or []
+        ]
         questions.append(question)
     form["questions"] = questions
     return form
@@ -421,6 +447,25 @@ def _entities(old, new, order=None, ignored=frozenset()):
     return result
 
 
+def _questions_by_text(questions):
+    """Questions keyed by their text. A title, instructions or section adds its
+    type, as a section is easily named like a question; repeats are numbered."""
+    keyed = {}
+    for question in questions or []:
+        text = question.get("description")
+        if text is None:
+            continue
+        kind = question.get("question_type")
+        if kind in QuestionTypes.DISPLAY_ONLY_TYPES:
+            text = f"{text} ({kind})"
+        key, repeat = text, 1
+        while key in keyed:
+            repeat += 1
+            key = f"{text} ({repeat})"
+        keyed[key] = question
+    return keyed
+
+
 def _form_changes(old, new):
     result = []
     for name in dict.fromkeys([*new, *old]):
@@ -432,8 +477,8 @@ def _form_changes(old, new):
             continue
         a, b = old[name], new[name]
         fields = _flat(a, b, frozenset({"name", "questions"}))
-        questions_a = _keyed(a.get("questions"), "description")
-        questions_b = _keyed(b.get("questions"), "description")
+        questions_a = _questions_by_text(a.get("questions"))
+        questions_b = _questions_by_text(b.get("questions"))
         fields.extend(
             _keyed_changes(
                 "questions",

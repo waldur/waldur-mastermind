@@ -445,7 +445,13 @@ def import_assignments(
             if not email:
                 result["reason"] = _("The row names no reviewer_email.")
                 continue
-            entries = entries_by_email.get(email, [])
+            # Of the pool of the proposal's round, on a call whose team is
+            # per round.
+            entries = [
+                entry
+                for entry in entries_by_email.get(email, [])
+                if entry.round_id in (None, proposal.round_id)
+            ]
             if not entries:
                 result["reason"] = _(
                     "No accepted reviewer of the call's pool has this email."

@@ -13,6 +13,7 @@ from unittest import mock
 
 import psycopg
 import pytest
+from django.contrib.contenttypes.models import ContentType
 from django.core import mail
 from django.core.cache import cache
 from django.db import InternalError, connection, transaction
@@ -25,7 +26,7 @@ from waldur_core.core import utils as core_utils
 from waldur_core.core.models import User
 from waldur_core.logging.models import Event, Feed
 from waldur_core.permissions.enums import RoleEnum
-from waldur_core.permissions.fixtures import OfferingRole
+from waldur_core.permissions.fixtures import OfferingRole, RoundRole
 from waldur_core.permissions.models import UserRole
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.tests import factories as structure_factories
@@ -45,6 +46,7 @@ from waldur_mastermind.proposal.enums import (
     NotificationRuleTriggers,
     ProposalStates,
     RequestedOfferingStates,
+    TeamScopes,
 )
 from waldur_mastermind.proposal.tests import factories, fixtures
 
@@ -1365,6 +1367,55 @@ class LaterFeaturesTest(DryRunMixin, test.APITestCase):
         self.assertEqual(
             sorted((entry["scope"], entry["remaining"]) for entry in entries),
             [("call", 1000), ("round", 300)],
+        )
+
+    def test_a_per_round_team_is_the_synthetic_rounds(self):
+        call = self.import_template("ai_factory_fast_lane", offerings=1)
+        models.Call.objects.filter(pk=call.pk).update(team_scope=TeamScopes.ROUND)
+        call.refresh_from_db()
+        factories.RoundFactory(call=call)
+        latest = factories.RoundFactory(call=call)
+        chair = structure_factories.UserFactory()
+        latest.add_user(chair, RoundRole.PANEL_MEMBER)
+        latest.add_user(structure_factories.UserFactory(), RoundRole.PANEL_MEMBER)
+        latest.add_user(structure_factories.UserFactory(), RoundRole.REVIEWER)
+        models.Round.objects.filter(pk=latest.pk).update(panel_chair=chair)
+        seen = {}
+        submit = dry_run._Run.submit
+
+        def capture(run):
+            seen["team_scope"] = run.call.team_scope
+            seen["roles"] = sorted(
+                UserRole.objects.filter(
+                    content_type=ContentType.objects.get_for_model(models.Round),
+                    object_id=run.round.pk,
+                    is_active=True,
+                ).values_list("role__name", "user__username")
+            )
+            seen["chair"] = run.round.panel_chair
+            submit(run)
+
+        with mock.patch.object(
+            dry_run._Run, "submit", autospec=True, side_effect=capture
+        ):
+            self.ok(call)
+        self.assertEqual(seen["team_scope"], TeamScopes.ROUND)
+        self.assertEqual(
+            [name for name, _ in seen["roles"]],
+            [
+                RoleEnum.ROUND_PANEL_MEMBER,
+                RoleEnum.ROUND_PANEL_MEMBER,
+                RoleEnum.ROUND_REVIEWER,
+            ],
+        )
+        # Stand-ins, never the real people.
+        self.assertTrue(
+            all(username.startswith("dry-run-") for _, username in seen["roles"])
+        )
+        self.assertTrue(seen["chair"].username.startswith("dry-run-"))
+        self.assertIn(
+            seen["chair"].username,
+            [username for name, username in seen["roles"]],
         )
 
     def test_a_soft_budget_is_overridden_with_a_reason(self):

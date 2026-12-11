@@ -11,7 +11,9 @@ This module is the one place that reads ``Proposal.panel`` and a panel's
 people: ``panel_of`` and ``chair_of`` answer "which panel, and whose chair"
 for anything grouping a proposal's work by panel. Panel membership never
 widens access: who sits on a panel is always narrowed to who holds the panel
-member role on the call now.
+member role now, and for a proposal to who holds it for the proposal's round
+(``team``): when the call's team is per round, a round's panel is the
+members who sit for that round.
 """
 
 import logging
@@ -22,8 +24,7 @@ from rest_framework import serializers
 
 from waldur_core.core.models import User
 from waldur_core.permissions.enums import RoleEnum
-from waldur_core.permissions.utils import get_users
-from waldur_mastermind.proposal import models, science_fields
+from waldur_mastermind.proposal import call_team, models, science_fields
 from waldur_mastermind.proposal.enums import (
     ProposalRoleEligibility,
     ProposalStates,
@@ -45,24 +46,28 @@ def is_panel_based(role) -> bool:
 # -- reading ------------------------------------------------------------------
 
 
-def call_panel_members(call):
-    """The call's panel members now: the only people a panel counts."""
-    return get_users(call, role_name=RoleEnum.CALL_PANEL_MEMBER).filter(is_active=True)
+def call_panel_members(call, round=None):
+    """The call's panel members now, for ``round`` when given: the only
+    people a panel counts."""
+    return call_team.role_holders(call, RoleEnum.CALL_PANEL_MEMBER, round).filter(
+        is_active=True
+    )
 
 
-def members_of(panel):
-    """The panel's members who still hold the call's panel member role."""
-    return call_panel_members(panel.call).filter(
+def members_of(panel, round=None):
+    """The panel's members who still hold the panel member role, for
+    ``round`` when given."""
+    return call_panel_members(panel.call, round).filter(
         id__in=panel.members.values_list("id", flat=True)
     )
 
 
-def chair_of_panel(panel):
-    """The panel's chair while they still hold the call's panel member role,
-    else None."""
+def chair_of_panel(panel, round=None):
+    """The panel's chair while they still hold the panel member role, for
+    ``round`` when given, else None."""
     if panel is None or panel.chair_id is None:
         return None
-    return call_panel_members(panel.call).filter(pk=panel.chair_id).first()
+    return call_panel_members(panel.call, round).filter(pk=panel.chair_id).first()
 
 
 def panel_of(proposal):
@@ -73,12 +78,12 @@ def panel_of(proposal):
 def chair_of(proposal):
     """The chair of ``proposal``'s panel, or None.
 
-    The chair as the panel names them, provided they still hold the call's
-    panel member role. Whether they may act on this proposal -- a conflict
-    of interest, the applicant team -- is the caller's to check, as for any
-    evaluator.
+    The chair as the panel names them, provided they still hold the panel
+    member role for the proposal's round. Whether they may act on this
+    proposal -- a conflict of interest, the applicant team -- is the
+    caller's to check, as for any evaluator.
     """
-    return chair_of_panel(panel_of(proposal))
+    return chair_of_panel(panel_of(proposal), proposal.round)
 
 
 def eligible_users(role, proposal=None):
@@ -91,8 +96,8 @@ def eligible_users(role, proposal=None):
     if role.eligible_from == ProposalRoleEligibility.PANEL_CHAIR:
         if panel.chair_id is None:
             return User.objects.none()
-        return call_panel_members(panel.call).filter(pk=panel.chair_id)
-    return members_of(panel)
+        return call_panel_members(panel.call, proposal.round).filter(pk=panel.chair_id)
+    return members_of(panel, proposal.round)
 
 
 def smallest_panel(call, eligibility):

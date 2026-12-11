@@ -92,7 +92,11 @@ class ChecklistAdminView(core_views.ActionsViewSet):
     @action(detail=True, methods=["get"])
     def questions(self, request, uuid=None):
         checklist = self.get_object()
-        questions = checklist.questions.all().order_by("order")
+        questions = (
+            checklist.questions.all()
+            .order_by("order", "id")
+            .select_related("section", "parent")
+        )
 
         page = self.paginate_queryset(questions)
         if page is not None:
@@ -108,7 +112,11 @@ class ChecklistAdminView(core_views.ActionsViewSet):
 
 
 class QuestionsAdminView(ChecklistEditGuardMixin, core_views.ActionsViewSet):
-    queryset = models.Question.objects.all().order_by("-checklist__created", "order")
+    queryset = (
+        models.Question.objects.all()
+        .order_by("-checklist__created", "order", "id")
+        .select_related("section", "parent")
+    )
     serializer_class = serializers.QuestionAdminSerializer
     filter_backends = [
         DjangoFilterBackend,

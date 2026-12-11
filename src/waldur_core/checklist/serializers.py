@@ -1,3 +1,4 @@
+import math
 from types import SimpleNamespace
 
 from django.db.models import prefetch_related_objects
@@ -15,7 +16,9 @@ from . import enums, models, utils
 class ChecklistSerializer(
     core_serializers.AugmentedSerializerMixin, serializers.HyperlinkedModelSerializer
 ):
-    questions_count = serializers.IntegerField(source="questions.count", read_only=True)
+    questions_count = serializers.IntegerField(
+        source="answerable_questions.count", read_only=True
+    )
     customer = serializers.SlugRelatedField(
         source="organization",
         slug_field="uuid",
@@ -68,6 +71,19 @@ class ChecklistSerializer(
                     f"'{value}' type checklist already exists. "
                     f"Please either update the existing checklist or remove to create a new one."
                 )
+
+        if (
+            self.instance
+            and value not in enums.ChecklistTypes.CALL_FORM_TYPES
+            and self.instance.questions.filter(
+                question_type__in=enums.QuestionTypes.DISPLAY_ONLY_TYPES
+            ).exists()
+        ):
+            raise serializers.ValidationError(
+                "The checklist has titles, instructions or sections, which can "
+                "only be used in the forms of a call: delete them before "
+                "changing its type."
+            )
 
         return value
 
@@ -141,8 +157,19 @@ def dependency_error(question, depends_on_question, operator, required_answer_va
     )
     if error:
         return error
+    if depends_on_question.is_display_only:
+        return (
+            "A title, instructions or section takes no answer, so no "
+            "question can depend on it."
+        )
+    if question.is_section and depends_on_question.section_id == question.pk:
+        return "A section cannot depend on a question inside it."
     if models.QuestionDependency.is_circular(question, depends_on_question):
         return "Question cannot depend on itself"
+    # Only a loop through a section: forms that loop otherwise exist, and
+    # refusing them here would stop their calls from being copied.
+    if depends_on_question.is_shown_only_with(question, through_section=True):
+        return "The question would depend on itself through a section."
     question_type = depends_on_question.question_type
     if operator != "not_empty":
         if required_answer_value is None:
@@ -221,10 +248,38 @@ class QuestionDependencySerializer(
         }
 
 
+class ColumnTotalSerializer(serializers.Serializer):
+    question = serializers.CharField(
+        help_text="UUID of a NUMBER question of the repeating group."
+    )
+    max = serializers.FloatField(
+        min_value=0, help_text="Most the rows may add up to in the column."
+    )
+    exact = serializers.BooleanField(
+        default=False,
+        help_text=(
+            "The rows must add up to max exactly for the group to count as "
+            "answered; a draft may fall short."
+        ),
+    )
+
+
+COLUMN_TOTALS_HELP = "Limits on the sum of a number column of a REPEATING_GROUP."
+UNIQUE_COLUMNS_HELP = (
+    "UUIDs of questions of a REPEATING_GROUP whose answers must differ from row to row."
+)
+
+
 class QuestionSerializer(
     core_serializers.AugmentedSerializerMixin, serializers.HyperlinkedModelSerializer
 ):
     review_answer_value = AnyJSONField(required=False)
+    column_totals = ColumnTotalSerializer(
+        many=True, required=False, help_text=COLUMN_TOTALS_HELP
+    )
+    unique_columns = serializers.ListField(
+        child=serializers.CharField(), required=False, help_text=UNIQUE_COLUMNS_HELP
+    )
     allowed_file_types = serializers.ListField(
         child=serializers.CharField(), required=False
     )
@@ -242,6 +297,16 @@ class QuestionSerializer(
             "per row in the group's answer."
         ),
     )
+    section = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=models.Question.objects.all(),
+        required=False,
+        allow_null=True,
+        help_text=(
+            "SECTION type question the question is shown under. Hiding the "
+            "section hides it."
+        ),
+    )
 
     class Meta:
         model = models.Question
@@ -254,8 +319,11 @@ class QuestionSerializer(
             "question_type",
             "order",
             "parent",
+            "section",
             "min_items",
             "max_items",
+            "column_totals",
+            "unique_columns",
             "min_value",
             "max_value",
             "allowed_file_types",
@@ -400,6 +468,13 @@ class RepeatingGroupChildSerializer(DependenciesInfoMixin, serializers.ModelSeri
 class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSerializer):
     """Generic serializer for questions with existing answer context (basic view - no review logic)."""
 
+    column_totals = ColumnTotalSerializer(
+        many=True, read_only=True, help_text=COLUMN_TOTALS_HELP
+    )
+    unique_columns = serializers.ListField(
+        child=serializers.CharField(), read_only=True, help_text=UNIQUE_COLUMNS_HELP
+    )
+
     existing_answer = serializers.SerializerMethodField()
     question_options = serializers.SerializerMethodField()
     user_guidance = serializers.SerializerMethodField()
@@ -412,6 +487,12 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "The questions of a repeating group, one column each. "
             "Empty for any other question."
         ),
+    )
+    section = serializers.SlugRelatedField(
+        slug_field="uuid",
+        read_only=True,
+        allow_null=True,
+        help_text="SECTION type question the question is shown under.",
     )
 
     class Meta:
@@ -427,7 +508,10 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "question_options",
             "min_items",
             "max_items",
+            "column_totals",
+            "unique_columns",
             "children",
+            "section",
             "min_value",
             "max_value",
             "allowed_file_types",
@@ -453,7 +537,10 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "question_options",
             "min_items",
             "max_items",
+            "column_totals",
+            "unique_columns",
             "children",
+            "section",
             "min_value",
             "max_value",
             "allowed_file_types",
@@ -795,6 +882,9 @@ class QuestionAdminSerializer(QuestionSerializer):
             )
 
         validate_repeating_group(attrs, self.instance)
+        validate_display_only(attrs, self.instance)
+        validate_section(attrs, self.instance)
+        validate_column_rules(attrs, self.instance)
 
         return attrs
 
@@ -819,6 +909,108 @@ def _effective(attrs, instance, field, default=None):
     if field in attrs:
         return attrs[field]
     return getattr(instance, field) if instance is not None else default
+
+
+def validate_column_rules(attrs, instance=None, children=None):
+    """The rules a repeating group holds its rows to across rows.
+
+    ``column_totals`` limits the sum of a number question of the group, and
+    ``unique_columns`` names questions of the group whose answers differ from
+    row to row; both name the group's own questions by UUID, so they are set
+    once the questions exist. ``children`` are the group's questions, by
+    default those stored. The UUIDs are stored in hex.
+    """
+    question_type = _effective(attrs, instance, "question_type")
+    totals = attrs.get("column_totals")
+    unique = attrs.get("unique_columns")
+    if question_type != enums.QuestionTypes.REPEATING_GROUP:
+        if _effective(attrs, instance, "column_totals") or _effective(
+            attrs, instance, "unique_columns"
+        ):
+            raise serializers.ValidationError(
+                "column_totals and unique_columns can only be set for "
+                "REPEATING_GROUP type questions."
+            )
+        return
+    if totals is None and unique is None:
+        return
+    if children is None:
+        children = list(instance.children.all()) if instance is not None else []
+    by_uuid = {child.uuid.hex: child for child in children}
+
+    def child_of_group(reference, field):
+        child = by_uuid.get(utils.uuid_hex_or_none(reference))
+        if child is None:
+            raise serializers.ValidationError(
+                f"{field} names {reference!r}, which is not a question of this "
+                "repeating group."
+                + ("" if by_uuid else " Create the group's questions first.")
+            )
+        return child
+
+    if totals is not None:
+        if not isinstance(totals, list):
+            raise serializers.ValidationError(
+                "column_totals must be a list of {question, max, exact} objects."
+            )
+        normalized = []
+        for rule in totals:
+            if not isinstance(rule, dict) or set(rule) - {"question", "max", "exact"}:
+                raise serializers.ValidationError(
+                    "Each column total is an object with 'question', 'max' and, "
+                    "optionally, 'exact'."
+                )
+            child = child_of_group(rule.get("question"), "column_totals")
+            if child.question_type != enums.QuestionTypes.NUMBER:
+                raise serializers.ValidationError(
+                    f"A column total needs a NUMBER question; “{child.description}” "
+                    f"is {child.question_type}."
+                )
+            if child.min_value is None or child.min_value < 0:
+                # A negative cell would take back what another row adds.
+                raise serializers.ValidationError(
+                    f"A column total needs a question whose answers are at least "
+                    f"0: set min_value of “{child.description}” first."
+                )
+            maximum = rule.get("max")
+            try:
+                finite = math.isfinite(maximum)
+            except (TypeError, OverflowError):
+                finite = False
+            if isinstance(maximum, bool) or not finite or maximum < 0:
+                raise serializers.ValidationError(
+                    "A column total's 'max' must be a number of at least 0."
+                )
+            exact = rule.get("exact", False)
+            if not isinstance(exact, bool):
+                raise serializers.ValidationError(
+                    "A column total's 'exact' must be true or false."
+                )
+            if any(r["question"] == child.uuid.hex for r in normalized):
+                raise serializers.ValidationError(
+                    f"“{child.description}” has more than one column total."
+                )
+            normalized.append(
+                {"question": child.uuid.hex, "max": maximum, "exact": exact}
+            )
+        attrs["column_totals"] = normalized
+
+    if unique is not None:
+        if not isinstance(unique, list):
+            raise serializers.ValidationError(
+                "unique_columns must be a list of question UUIDs."
+            )
+        normalized = []
+        for reference in unique:
+            child = child_of_group(reference, "unique_columns")
+            if child.question_type not in models.UNIQUE_COLUMN_TYPES:
+                raise serializers.ValidationError(
+                    f"Answers to “{child.description}” ({child.question_type}) "
+                    "cannot be held to differ from row to row."
+                )
+            if child.uuid.hex not in normalized:
+                normalized.append(child.uuid.hex)
+        attrs["unique_columns"] = normalized
 
 
 def validate_repeating_group(attrs, instance=None):
@@ -913,6 +1105,115 @@ def validate_repeating_group(attrs, instance=None):
             )
 
 
+def _holds_answer_value(value) -> bool:
+    # False and 0 are answers a trigger can match, so they count as set.
+    return value not in (None, [], "")
+
+
+def validate_display_only(attrs, instance=None):
+    """A title, instructions or section is shown, never answered: it is not
+    required, triggers no review, shows no guidance for an answer, and no
+    question depends on it. Only the forms of a call have them."""
+    if _effective(attrs, instance, "question_type") not in (
+        enums.QuestionTypes.DISPLAY_ONLY_TYPES
+    ):
+        return
+    checklist = _effective(attrs, instance, "checklist")
+    if (
+        checklist is not None
+        and checklist.checklist_type not in enums.ChecklistTypes.CALL_FORM_TYPES
+    ):
+        raise serializers.ValidationError(
+            "A title, instructions or section can only be used in the forms of "
+            "a call: a proposal compliance or workflow step checklist."
+        )
+    if _effective(attrs, instance, "required"):
+        raise serializers.ValidationError(
+            "A title, instructions or section takes no answer, so it cannot "
+            "be required."
+        )
+    if _holds_answer_value(
+        _effective(attrs, instance, "review_answer_value")
+    ) or _effective(attrs, instance, "always_requires_review"):
+        raise serializers.ValidationError(
+            "A title, instructions or section takes no answer, so it cannot "
+            "trigger a review."
+        )
+    if _effective(attrs, instance, "always_show_guidance", True) is False or (
+        _holds_answer_value(_effective(attrs, instance, "guidance_answer_value"))
+    ):
+        raise serializers.ValidationError(
+            "A title, instructions or section takes no answer, so its guidance "
+            "cannot depend on one."
+        )
+    if instance is None or instance.is_display_only:
+        return
+    if instance.dependent_questions.exists():
+        raise serializers.ValidationError(
+            "Other questions depend on this question's answer: remove those "
+            "conditions before making it a title, instructions or section."
+        )
+    if instance.answer_set.exists():
+        raise serializers.ValidationError(
+            "The question has answers, so it cannot become a title, "
+            "instructions or section."
+        )
+
+
+def validate_section(attrs, instance=None):
+    """The rules a section and its questions keep.
+
+    A section holds top-level questions of its own checklist, one level deep.
+    A repeating group may be in a section; its own questions follow it there.
+    """
+    question_type = _effective(attrs, instance, "question_type")
+    section = _effective(attrs, instance, "section")
+    section_type = enums.QuestionTypes.SECTION
+
+    if (
+        instance is not None
+        and instance.is_section
+        and instance.section_questions.exists()
+    ):
+        if question_type != section_type:
+            raise serializers.ValidationError(
+                "The section holds questions: move or delete them before "
+                "changing its type."
+            )
+        if _effective(attrs, instance, "checklist").pk != instance.checklist_id:
+            raise serializers.ValidationError(
+                "The section holds questions: move or delete them before "
+                "moving it to another checklist."
+            )
+    if section is None:
+        return
+    if section.question_type != section_type:
+        raise serializers.ValidationError(
+            "A question can only be placed in a SECTION type question."
+        )
+    if instance is not None and section.pk == instance.pk:
+        raise serializers.ValidationError("A section cannot contain itself.")
+    if question_type == section_type:
+        raise serializers.ValidationError(
+            "A section cannot be placed inside another section."
+        )
+    checklist = _effective(attrs, instance, "checklist")
+    if checklist is not None and section.checklist_id != checklist.pk:
+        raise serializers.ValidationError(
+            "A question and its section must belong to the same checklist."
+        )
+    if _effective(attrs, instance, "parent") is not None:
+        raise serializers.ValidationError(
+            "A question inside a repeating group is shown in its group's "
+            "section: place the group in the section instead."
+        )
+    if instance is not None and section.is_shown_only_with(instance):
+        raise serializers.ValidationError(
+            "The section depends on this question's answer, so the question "
+            "cannot be inside it."
+        )
+
+
 FILE_QUESTION_TYPES = (enums.QuestionTypes.FILE, enums.QuestionTypes.MULTIPLE_FILES)
 
 
@@ -968,6 +1269,12 @@ class AnswerSubmitSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 f"Question {question_uuid} belongs to a repeating group: "
                 "answer it in a row of the group's answer."
+            )
+
+        if question.is_display_only:
+            raise serializers.ValidationError(
+                f"Question {question_uuid} is a title, instructions or section "
+                "and takes no answer."
             )
 
         if question.is_repeating_group:

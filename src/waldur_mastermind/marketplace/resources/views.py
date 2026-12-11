@@ -107,6 +107,7 @@ from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import (
     option_secret_serializers,
     option_secrets,
+    resource_checks,
 )
 from waldur_mastermind.marketplace.resources import permissions as resources_permissions
 from waldur_mastermind.marketplace.resources import (
@@ -277,7 +278,7 @@ class BaseResourceViewSet(
     def ensure_resource_operations_allowed(
         self, resource: resources_models.Resource
     ) -> None:
-        resources_services.ensure_operations_allowed(resource)
+        resource_checks.check_operations_allowed(resource)
 
     def get_object(self):
         resource = super().get_object()
@@ -489,7 +490,7 @@ class BaseResourceViewSet(
         Confirming approves the pending order, so the request is checked as
         approve_by_consumer checks it.
         """
-        resources_services.check_pending_termination(
+        resource_checks.check_pending_termination(
             resource=resource,
             actor=orders_services.OrderActor.from_request(request),
             pending_order=pending_order,
@@ -532,7 +533,7 @@ class BaseResourceViewSet(
 
     terminate_permissions = [resources_permissions.user_can_terminate_resource]
 
-    terminate_validators = [resources_permissions.validate_resource_terminate_state]
+    terminate_validators = [resource_checks.check_terminate_state]
 
     @extend_schema(
         summary="List resource plan periods",
@@ -761,7 +762,7 @@ class BaseResourceViewSet(
     def _set_end_date(self, request, is_staff_action):
         resource: resources_models.Resource = self.get_object()
         if not is_staff_action:
-            check_end_date_change_for_prepaid(resource, request)
+            resource_checks.check_end_date_change_for_prepaid(resource, request)
         serializer = resources_serializers.ResourceEndDateByProviderSerializer(
             data=request.data, instance=resource, context={"request": request}
         )
@@ -805,7 +806,7 @@ class BaseResourceViewSet(
 
     def _set_end_date_v2(self, request, template):
         resource: resources_models.Resource = self.get_object()
-        check_end_date_change_for_prepaid(resource, request)
+        resource_checks.check_end_date_change_for_prepaid(resource, request)
 
         serializer = resources_serializers.ResourceEndDateSerializer(
             data=request.data, instance=resource, context={"request": request}
@@ -1056,24 +1057,6 @@ def reveal_option_secret(view, request, by_customer):
     # The body carries a live secret; no cache may retain it.
     response["Cache-Control"] = "no-store"
     return response
-
-
-def check_prepaid_resource(resource):
-    if not resource.offering.components.filter(is_prepaid=True).exists():
-        raise ValidationError(_("This action is only available for prepaid resources."))
-
-
-def check_end_date_change_for_prepaid(resource, request):
-    """For prepaid resources, only staff can manually change the end date."""
-    if resource.offering.components.filter(
-        is_prepaid=True
-    ).exists() and not has_staff_access(request):
-        raise ValidationError(
-            _(
-                "Only staff can manually change the termination date of a prepaid resource. "
-                "Use the renewal action to extend the subscription period."
-            )
-        )
 
 
 @extend_schema_view(
@@ -1811,7 +1794,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
 
     renew_validators = [
         core_validators.StateValidator(ResourceStates.OK, ResourceStates.ERRED),
-        check_prepaid_resource,
+        resource_checks.check_resource_is_prepaid,
     ]
 
     @extend_schema(
@@ -2082,7 +2065,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         new_backend_id = serializer.validated_data["backend_id"]
-        resources_utils.validate_backend_id(
+        resource_checks.check_backend_id(
             new_backend_id, resource.offering, exclude_resource=resource
         )
         old_backend_id = resource.backend_id
@@ -3035,17 +3018,6 @@ def user_can_approve_resource_limit_change_request(
     raise PermissionDenied()
 
 
-def check_order_creation_permission_for_limit_change_request(
-    request, view, obj: resources_models.ResourceLimitChangeRequest | None = None
-):
-    """Approving a request submits a marketplace order on the requester's
-    behalf, so the approver needs order creation rights as well. Rejecting
-    creates nothing and is deliberately not gated on this."""
-    if not obj:
-        return
-    orders_permissions.check_order_creation_permission(request, view, obj.resource)
-
-
 def _is_change_request_author(message):
     """A check that passes the request's author alone."""
 
@@ -3109,7 +3081,7 @@ class ResourceLimitChangeRequestViewSet(EagerLoadMixin, core_views.ActionsViewSe
     reject_permissions = [user_can_approve_resource_limit_change_request]
 
     approve_permissions = reject_permissions + [
-        check_order_creation_permission_for_limit_change_request
+        resources_permissions.check_order_creation_permission_for_limit_change_request
     ]
 
     @extend_schema(
@@ -3449,7 +3421,7 @@ class ProviderOfferingResourcesMixin:
             raise rf_exceptions.ValidationError(
                 "Current offering plugin does not support resource import"
             )
-        resources_utils.validate_backend_id(backend_id, offering)
+        resource_checks.check_backend_id(backend_id, offering)
 
         marketplace_resource = plugins.manager.import_resource(
             offering, plan, project, backend_id, additional_details
@@ -3778,7 +3750,7 @@ class ProviderOfferingResourcesMixin:
             # Check format if rules are configured
             if rules.get("format", {}).get("regex"):
                 try:
-                    catalog_utils.validate_backend_id_format(backend_id, offering)
+                    resource_checks.check_backend_id_format(backend_id, offering)
                     is_valid_format = True
                 except rf_exceptions.ValidationError as e:
                     is_valid_format = False
@@ -3790,7 +3762,7 @@ class ProviderOfferingResourcesMixin:
             if uniqueness_scope:
                 is_unique = True
                 try:
-                    resources_utils.validate_backend_id_uniqueness(backend_id, offering)
+                    resource_checks.check_backend_id_unique(backend_id, offering)
                 except rf_exceptions.ValidationError as e:
                     is_unique = False
                     errors.extend(self._extract_validation_errors(e))

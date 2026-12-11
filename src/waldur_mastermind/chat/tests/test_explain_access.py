@@ -315,7 +315,7 @@ class DeniedTest(World):
         self.assertIn("offering_not_available", self.codes(result))
         self.assertEqual(result["data"]["checked_on"]["uuid"], self.project.uuid.hex)
 
-        # Staff may order it anyway (validate_private_offering).
+        # Staff may order it anyway (check_private_offering_permission).
         staff = self.ask(
             self.staff,
             self.staff,

@@ -158,6 +158,74 @@ class DiffTest(SimpleTestCase):
             kinds, {"target_decision_days": "behaviour", "description": "cosmetic"}
         )
 
+    def form_fields(self, old, new):
+        """The changes of a form between two lists of its questions."""
+        changes = workflow_diff.diff(
+            *(
+                {**document(), "checklists": [{"name": "Form", "questions": questions}]}
+                for questions in (old, new)
+            )
+        )
+        return [
+            (field["field"], field["old"], field["new"])
+            for form in changes["forms"]
+            for field in form["fields"]
+        ]
+
+    def test_question_added_above_a_section_changes_no_other(self):
+        def questions(section):
+            return [
+                {"description": "Team", "question_type": "section"},
+                {"description": "Lead", "section": section},
+            ]
+
+        added = {"description": "Summary"}
+        self.assertEqual(
+            self.form_fields(questions(0), [added, *questions(1)]),
+            [("questions", None, "Summary")],
+        )
+
+    def test_question_moved_to_another_section_names_both(self):
+        def questions(section):
+            return [
+                {"description": "Team", "question_type": "section"},
+                {"description": "Budget", "question_type": "section"},
+                {"description": "Lead", "section": section},
+            ]
+
+        self.assertEqual(
+            self.form_fields(questions(0), questions(1)),
+            [("questions[Lead].section", "Team", "Budget")],
+        )
+
+    def test_section_named_like_a_question_is_compared_on_its_own(self):
+        def questions(operator):
+            return [
+                {
+                    "description": "Budget",
+                    "question_type": "section",
+                    "dependency_logic_operator": operator,
+                },
+                {"description": "Budget", "question_type": "number"},
+            ]
+
+        self.assertEqual(
+            self.form_fields(questions("and"), questions("or")),
+            [("questions[Budget (section)].dependency_logic_operator", "and", "or")],
+        )
+
+    def test_questions_of_the_same_text_are_compared_one_by_one(self):
+        def questions(required):
+            return [
+                {"description": "Comments", "required": required},
+                {"description": "Comments"},
+            ]
+
+        self.assertEqual(
+            self.form_fields(questions(False), questions(True)),
+            [("questions[Comments].required", False, True)],
+        )
+
 
 class TemplateVersionTest(test.APITestCase):
     def setUp(self):

@@ -32,6 +32,7 @@ from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.utils import get_users
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.proposal import (
+    call_team,
     call_transfer,
     coi_declarations,
     models,
@@ -278,11 +279,13 @@ def live_context(call) -> LiveContext:
         }
         for r in call.round_set.order_by("start_time", "id")
     ]
+    # A panel member's or a reviewer's, as many as the round with the fewest
+    # has: every round of a call whose team is per round needs its own.
     holders = {
         CALL_MANAGER: get_users(call, role_name=RoleEnum.CALL_MANAGER).count(),
-        PANEL_MEMBER: get_users(call, role_name=RoleEnum.CALL_PANEL_MEMBER).count(),
-        REVIEWER: get_users(call, role_name=RoleEnum.CALL_REVIEWER).count(),
-        PANEL_CHAIR: len({call.panel_chair_id, call.panel_vice_chair_id} - {None}),
+        PANEL_MEMBER: call_team.fewest_holders(call, RoleEnum.CALL_PANEL_MEMBER)[1],
+        REVIEWER: call_team.fewest_holders(call, RoleEnum.CALL_REVIEWER)[1],
+        PANEL_CHAIR: call_team.fewest_chairs(call)[1],
     }
     offering_ids = list(
         call.requestedoffering_set.exclude(

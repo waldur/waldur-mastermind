@@ -143,10 +143,6 @@ from waldur_mastermind.marketplace.catalog.options import (
     option_order,
     resource_references,
 )
-from waldur_mastermind.marketplace.catalog.utils import (
-    MAX_EXPIRATION_REMINDER_DAYS,
-    MAX_EXPIRATION_REMINDERS,
-)
 from waldur_mastermind.marketplace.enums import (
     DEPLOYMENT_MODE_MANAGED,
     DEPLOYMENT_MODE_SELF_MANAGED,
@@ -211,7 +207,7 @@ class ExpirationRemindersField(serializers.ListField):
     back with unrelated changes, and a stored schedule may predate this check."""
 
     child = serializers.IntegerField(
-        min_value=1, max_value=MAX_EXPIRATION_REMINDER_DAYS
+        min_value=1, max_value=core_validators.MAX_EXPIRATION_REMINDER_DAYS
     )
 
     def run_validation(self, data=serializers.empty):
@@ -239,11 +235,12 @@ class LifecyclePluginOptionsSerializer(serializers.Serializer):
 
     resource_expiration_reminders = ExpirationRemindersField(
         required=False,
-        max_length=MAX_EXPIRATION_REMINDERS,
+        max_length=core_validators.MAX_EXPIRATION_REMINDERS,
         allow_empty=True,
         help_text="Days before a resource's end date on which its users are "
         "reminded, by email and on the dashboard. When empty or unset, the email "
-        "goes out 7 days and 1 day before the end, and the dashboard follows "
+        "follows RESOURCE_ENDING_EMAIL_REMINDERS, and goes out 7 days and 1 day "
+        "before the end when that is empty too; the dashboard follows "
         "USER_ACTIONS_DEFAULT_EXPIRATION_REMINDERS. Only staff can change it.",
     )
 

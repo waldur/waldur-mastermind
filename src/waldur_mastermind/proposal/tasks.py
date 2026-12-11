@@ -24,6 +24,7 @@ from waldur_mastermind.proposal import (
     activity,
     archive,
     bulk_decisions,
+    call_team,
     change_requests,
     contributions,
     mail_capture,
@@ -1264,7 +1265,7 @@ def notify_reviewer_on_round_start():
             "call_url": call_url,
         }
 
-        reviewers = round.call.reviewers
+        reviewers = call_team.holders(round, RoleEnum.CALL_REVIEWER)
 
         if not reviewers.exists():
             # No reviewers - continue

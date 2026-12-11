@@ -139,10 +139,57 @@ class MarketplaceBillingService:
         cls._terminate(resource)
 
     @classmethod
-    def handle_plan_change(cls, resource: resources_models.Resource):
-        """Handles billing adjustments when a resource's plan is changed."""
-        cls._terminate(resource)
-        cls._register(resource, order_type=OrderTypes.UPDATE)
+    @transaction.atomic
+    def handle_plan_change(
+        cls,
+        resource: resources_models.Resource,
+        *,
+        old_plan_id: int | None,
+        old_limits: dict,
+    ):
+        """Handles billing adjustments when a resource's plan is changed.
+
+        ``old_plan_id`` and ``old_limits`` are what the resource had before
+        the save that switched the plan (``ResourcePlanChanged``).
+        """
+        now = timezone.now()
+        month_start = core_utils.month_start(now)
+        invoice, created = cls.get_or_create_invoice(
+            resource.project.customer, month_start, billed_by_caller=resource
+        )
+        if (
+            created
+            and old_plan_id is not None
+            and resource.state not in NOT_BILLED_BY_A_NEW_INVOICE
+        ):
+            # The switch below ends the old plan now.
+            cls._bill_as_before(
+                resource,
+                invoice,
+                now,
+                limits=old_limits,
+                plan=catalog_models.Plan.objects.get(pk=old_plan_id),
+            )
+        cls._terminate(resource, now)
+        cls._register(resource, now, order_type=OrderTypes.UPDATE)
+
+    @classmethod
+    def _bill_as_before(cls, resource, invoice, now, *, limits, plan=None):
+        """Bill ``resource`` into the month's ``invoice`` it has just created,
+        as the monthly invoice would have billed it: from the 1st, on the plan
+        and limits the save replaces. Billed as it now stands, the month before
+        the change would be charged at the new plan and limits too."""
+        # A read-only stand-in: nothing saves it.
+        baseline = copy.copy(resource)
+        if plan is not None:
+            baseline.plan = plan
+        baseline.limits = dict(limits or {})
+        cls._process_resource(
+            baseline,
+            invoice=invoice,
+            start=core_utils.month_start(now),
+            end=core_utils.month_end(now),
+        )
 
     @classmethod
     @transaction.atomic
@@ -164,18 +211,8 @@ class MarketplaceBillingService:
             resource.project.customer, month_start, billed_by_caller=resource
         )
         if created and resource.state not in NOT_BILLED_BY_A_NEW_INVOICE:
-            # Billed as the monthly invoice would have billed it, at the limits
-            # this save replaces: the change itself is billed below, from now.
-            # Billed at the new limits, the month before the change would be
-            # charged at them too. A read-only stand-in: nothing below saves it.
-            baseline = copy.copy(resource)
-            baseline.limits = dict(old_limits)
-            cls._process_resource(
-                baseline,
-                invoice=invoice,
-                start=month_start,
-                end=core_utils.month_end(today),
-            )
+            # The change itself is billed below, from now.
+            cls._bill_as_before(resource, invoice, today, limits=old_limits)
         # Still needed to tell a renewal save apart below.
         last_update_order = (
             orders_models.Order.objects.filter(

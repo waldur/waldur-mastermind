@@ -30,6 +30,7 @@ from rest_framework import exceptions
 from waldur_core.configuration import config
 from waldur_core.core.models import User
 from waldur_mastermind.proposal import (
+    call_team,
     contributions,
     models,
     proposal_roles,
@@ -561,7 +562,10 @@ def _flag(proposal, candidates, resolve_emails=True):
     )
     team = proposal_roles.applicant_team_user_ids(proposal)
     pool = reviewer_pool.PoolIndex(
-        proposal.round.call, users, [c.invitation_email for c in candidates]
+        proposal.round.call,
+        users,
+        [c.invitation_email for c in candidates],
+        call_team.pool_round_of(proposal),
     )
     for candidate in candidates:
         user = candidate.user
@@ -690,7 +694,7 @@ def _link(candidate, entry, invited_by, now, every_row=False):
     return len(rows)
 
 
-def _invite_one(call, candidate, invited_by, now):
+def _invite_one(call, candidate, invited_by, now, call_round=None):
     Outcomes = InvitationOutcomes
     linked = candidate.pool_entry
     entry = linked or candidate.pool_match
@@ -746,7 +750,9 @@ def _invite_one(call, candidate, invited_by, now):
             candidate, Outcomes.REFUSED, "The user has no e-mail address."
         )
     try:
-        entry = reviewer_pool.invite_by_email(call, email, invited_by)
+        entry = reviewer_pool.invite_by_email(
+            call, email, invited_by, call_round=call_round
+        )
     except exceptions.ValidationError as exc:
         # Not in good standing, or outside the call's reviewer eligibility.
         return InvitationResult(
@@ -782,8 +788,10 @@ def invite(proposal, suggestion_uuids, invited_by):
             proposal, _named_candidates(proposal, suggestion_uuids, True)
         )
         now = timezone.now()
+        call_round = call_team.pool_round_of(proposal)
         return [
-            _invite_one(call, candidate, invited_by, now) for candidate in candidates
+            _invite_one(call, candidate, invited_by, now, call_round)
+            for candidate in candidates
         ]
 
 

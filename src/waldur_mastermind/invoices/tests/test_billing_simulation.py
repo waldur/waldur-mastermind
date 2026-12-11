@@ -369,6 +369,48 @@ class ChangeTest(SimulationTestBase):
         self.assertEqual(estimate.monthly_difference, Decimal("-46.50"))
         self.assertEqual(estimate.changed.monthly_total, 0)
 
+    def test_a_switch_after_a_resize_replaces_the_stored_limits(self):
+        plan = self.make_plan(
+            [
+                {
+                    "type": "cores",
+                    "billing_type": BillingTypes.LIMIT,
+                    "limit_period": LimitPeriods.MONTH,
+                    "price": "10",
+                }
+            ]
+        )
+        bigger = self.make_plan(
+            [
+                {
+                    "type": "cores",
+                    "billing_type": BillingTypes.LIMIT,
+                    "limit_period": LimitPeriods.MONTH,
+                    "price": "20",
+                }
+            ],
+            offering=plan.offering,
+        )
+        with freeze_time("2026-11-20"):
+            vm = self.activate(plan, limits={"cores": 4})
+        with (
+            freeze_time("2026-12-10"),
+            mock.patch.object(
+                billing_simulation.MarketplaceBillingService, "handle_plan_change"
+            ) as handle_plan_change,
+        ):
+            billing_simulation.estimate(
+                self.customer,
+                [
+                    Change("resize", resource=vm, limits={"cores": 8}),
+                    Change("switch", resource=vm, plan=bigger),
+                ],
+                JANUARY,
+            )
+        handle_plan_change.assert_called_once_with(
+            mock.ANY, old_plan_id=plan.pk, old_limits={"cores": 4}
+        )
+
     def test_switch_bills_switch_fee(self):
         def apply():
             self.db.refresh_from_db()

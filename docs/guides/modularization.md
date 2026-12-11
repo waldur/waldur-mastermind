@@ -303,6 +303,10 @@ follow three boundary rules when interacting with marketplace contexts:
 - **Upstream `models` are Published Language for reads**: downstream apps may
   import marketplace domain `models` and `enums` to filter, join and annotate
   `QuerySet`s downward (`PUBLIC_SURFACE` in `scripts/marketplace_metrics.py`).
+- **Upstream rules are called, not copied**: a downstream serializer that
+  refuses what a marketplace command would refuse calls the aggregate's
+  `*_checks` module (`orders.order_checks`, `resources.resource_checks`,
+  `catalog.offering_checks`), which is public as `services` is.
 - **State changes go exclusively through upstream `services`**: downstream apps
   do not construct `Order` rows or mutate `Order`, `Resource` and `Offering`
   fields directly; they invoke `orders.services` (placement, review, execution
@@ -536,7 +540,7 @@ adapters in one step without scanning multi-thousand-line modules:
 - `permissions.py`: declarative permission predicates (`@access.describes` and
   `permission_factory` checks).
 - `<aggregate>_checks.py` (`orders/order_checks.py`,
-  `catalog/offering_checks.py`): the rules one aggregate keeps. Commands call
+  `resources/resource_checks.py`, `catalog/offering_checks.py`): the rules one aggregate keeps. Commands call
   them inside their lock and transaction; a serializer or a view's
   `*_validators` may call them for an early refusal, never as the only guard.
   They check and clean, and may read rows and lock them; they never save a
@@ -575,7 +579,8 @@ adapters in one step without scanning multi-thousand-line modules:
   | `validate_*`, `validate()` | DRF field and object hooks, `Model.clean` | `serializers`, `models` |
 
   `marketplace/tests/test_check_placement.py` refuses a module-level rule in
-  `views.py`, `utils.py`, `services` or `serializers.py`.
+  `views.py`, `utils.py` or `services`, and a module-level `validate_*` in
+  `serializers.py` or `permissions.py`.
 - **Component limits**: the rules an offering sets on its components
   (precision, bounds, derived limits, increase-only components) are
   `catalog.limits`; checking a resource's limits against its allocation,

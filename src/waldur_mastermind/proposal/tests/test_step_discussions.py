@@ -18,7 +18,12 @@ from rest_framework import status, test
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.tests.test_access_coverage import unexplained_routes
 from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.fixtures import CallRole, OfferingRole, ProposalRole
+from waldur_core.permissions.fixtures import (
+    CallRole,
+    OfferingRole,
+    ProposalRole,
+    RoundRole,
+)
 from waldur_core.permissions.tests.test_pat_list_filtering import (
     _auth_header,
     _create_pat,
@@ -47,6 +52,7 @@ from waldur_mastermind.proposal.enums import (
     ResponsibleRoles,
     StepContributionStatuses,
     StepKinds,
+    TeamScopes,
     WorkflowPhases,
     WorkflowStepInstanceStatuses,
 )
@@ -1209,6 +1215,18 @@ class ReactivatedUserTest(DiscussionTestBase):
         ):
             matrix_tasks.restore_matrix_access(self.bob.uuid.hex)
         sync.assert_called_once_with(str(room.uuid))
+
+    def test_a_round_panel_members_discussions_are_named(self):
+        models.Call.objects.filter(pk=self.call.pk).update(team_scope=TeamScopes.ROUND)
+        self.assessment.discussion_panel_members = True
+        self.assessment.save(update_fields=["discussion_panel_members"])
+        carol = structure_factories.UserFactory()
+        self.round.add_user(carol, RoundRole.PANEL_MEMBER)
+        discussion = self.open_discussion()
+        self.assertIn(carol.pk, step_discussions.participant_ids(discussion))
+        self.assertEqual(
+            step_discussions.discussion_ids_for_user(carol), [discussion.pk]
+        )
 
     def test_closed_discussions_are_not_named(self):
         discussion = self.open_discussion()

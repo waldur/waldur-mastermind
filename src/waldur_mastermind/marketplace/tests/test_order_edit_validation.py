@@ -29,7 +29,7 @@ from waldur_mastermind.marketplace.tests.test_derived_limits import (
     DerivedLimitsOrderMixin,
 )
 
-CHECK = "waldur_mastermind.marketplace.orders.utils.validate_order"
+CHECK = "waldur_mastermind.marketplace.orders.order_checks.check_offering_type_rules"
 
 
 class OrderEditTest(test.APITestCase):

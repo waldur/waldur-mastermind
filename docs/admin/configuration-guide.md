@@ -1489,6 +1489,14 @@ Enable reminders to owners about resources of shared offerings that have not gen
 
 Email each invoice to the organization's invoice recipients once it is finalized at month end. Invoices with a zero total are not sent; a failed send is retried hourly for a week after finalization.
 
+#### RESOURCE_ENDING_EMAIL_REMINDERS
+
+**Type:** list_field
+
+**Default value:** [7, 1]
+
+Days before a resource's end date on which its project users are emailed that it is ending, for offerings without their own resource_expiration_reminders. An offering's own schedule wins over this setting; when both are empty or invalid, the email goes out 7 days and 1 day before the end. Whole days from 1 to 3650, at most 10 of them. The dashboard does not follow this setting: it uses USER_ACTIONS_DEFAULT_EXPIRATION_REMINDERS.
+
 ### Offerings & orders
 
 #### THUMBNAIL_SIZE
@@ -2652,6 +2660,14 @@ Maximum API token lifetime, in minutes, that a non-staff user can choose. 0 mean
 **Default value:** 300
 
 How long, in seconds, a re-authentication grant stays usable. Users confirm their identity again, with their password or a passkey, before changing their email, their API token lifetime, their passkeys or their personal access tokens; the grant this returns is good for one such change within this time.
+
+#### REAUTHENTICATION_REVEAL_REUSE_SECONDS
+
+**Type:** int
+
+**Default value:** 600
+
+How long, in seconds from its first use, a re-authentication grant for revealing a resource API key or an offering user's initial password keeps revealing secrets of the same kind, so that a user who reloads the inference playground or reveals a second key is not asked to confirm their identity again. Each reveal is still logged. 0 makes those grants single-use, like every other. A change applies to grants used from then on; one already in use keeps the window its first use set.
 
 #### PASSWORD_FAILURES_PER_ADDRESS_LIMIT
 

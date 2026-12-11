@@ -496,6 +496,17 @@ CONSTANCE_CONFIG = {
         "Default marketplace offering card style.",
         "choice_field",
     ),
+    "RESOURCE_ENDING_EMAIL_REMINDERS": (
+        [7, 1],
+        "Days before a resource's end date on which its project users are emailed "
+        "that it is ending, for offerings without their own "
+        "resource_expiration_reminders. An offering's own schedule wins over this "
+        "setting; when both are empty or invalid, the email goes out 7 days and "
+        "1 day before the end. Whole days from 1 to 3650, at most 10 of them. "
+        "The dashboard does not follow this setting: it uses "
+        "USER_ACTIONS_DEFAULT_EXPIRATION_REMINDERS.",
+        "list_field",
+    ),
     "ENABLE_STALE_RESOURCE_NOTIFICATIONS": (
         False,
         "Enable reminders to owners about resources of shared offerings that have not generated any cost for the last 3 months.",
@@ -2285,6 +2296,7 @@ CONSTANCE_CONFIG_FIELDSETS = {
         "DISABLE_SENDING_NOTIFICATIONS_ABOUT_RESOURCE_UPDATE",
         "ENABLE_STALE_RESOURCE_NOTIFICATIONS",
         "SEND_INVOICES_ON_FINALIZATION",
+        "RESOURCE_ENDING_EMAIL_REMINDERS",
     ),
     "Offerings & orders": (
         "THUMBNAIL_SIZE",

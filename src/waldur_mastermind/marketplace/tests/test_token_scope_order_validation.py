@@ -120,7 +120,7 @@ class OrderValidationTokenScopeMixin:
 
 @enabled
 class OrganizationGroupTokenScopeTest(OrderValidationTokenScopeMixin, test.APITestCase):
-    """`validate_public_offering`: the offering is limited to organization
+    """`check_public_offering_permission`: the offering is limited to organization
     groups the consumer is not in. Only staff override it."""
 
     def make_offering(self):
@@ -131,7 +131,7 @@ class OrganizationGroupTokenScopeTest(OrderValidationTokenScopeMixin, test.APITe
 
 @enabled
 class PrivateOfferingTokenScopeTest(OrderValidationTokenScopeMixin, test.APITestCase):
-    """`validate_private_offering`: a private offering of another organization.
+    """`check_private_offering_permission`: a private offering of another organization.
     Only staff override it."""
 
     def make_offering(self):

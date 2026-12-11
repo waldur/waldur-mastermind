@@ -52,6 +52,7 @@ from waldur_mastermind.marketplace.orders import permissions as orders_permissio
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.resources import permissions as resources_permissions
+from waldur_mastermind.marketplace.resources import resource_checks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.resources import views as resources_views
 from waldur_mastermind.marketplace.tests import factories
@@ -2120,10 +2121,10 @@ class ResourceUpdateLimitsIncreaseOnlyTest(test.APITestCase):
         targets = [{"resource_uuid": target.uuid, "allocated_limits": {"storage": 20}}]
 
         with self.assertRaises(rf_exceptions.ValidationError):
-            resources_utils.validate_reallocation(
+            resource_checks.check_reallocation(
                 self.resource, {"storage": 20}, targets, {target.uuid: target}
             )
-        resources_utils.validate_reallocation(
+        resource_checks.check_reallocation(
             self.resource,
             {"storage": 20},
             targets,

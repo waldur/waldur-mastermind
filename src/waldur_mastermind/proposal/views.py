@@ -90,12 +90,14 @@ from waldur_mastermind.proposal import (
     assignments,
     budgets,
     bulk_decisions,
+    call_team,
     call_templates,
     call_transfer,
     change_requests,
     coi_detection,
     contributions,
     dry_run,
+    expert_contracts,
     exports,
     filters,
     models,
@@ -112,6 +114,7 @@ from waldur_mastermind.proposal import (
     provider_calls,
     rankings,
     reports,
+    reviewer_membership,
     reviewer_pool,
     reviewer_registry,
     reviewer_standing,
@@ -578,8 +581,9 @@ def validate_submitted_changes(proposal, parts):
     submission_checks.validate(proposal, parts=parts)
 
 
-def reviewers_with_email_invitation(call, reviewers):
-    """IDs of the reviewers already invited to the call by email.
+def reviewers_with_email_invitation(call, reviewers, call_round=None):
+    """IDs of the reviewers already invited to the call by email, or to
+    ``call_round``'s pool.
 
     An email invitation has no reviewer until it is accepted, so the
     (call, reviewer) lookup misses it. Inviting the same person again would
@@ -588,7 +592,7 @@ def reviewers_with_email_invitation(call, reviewers):
     """
     email_invitations = list(
         models.CallReviewerPool.objects.filter(
-            call=call, reviewer__isnull=True
+            call=call, round=call_round, reviewer__isnull=True
         ).values_list("invited_user_id", "invited_email")
     )
     if not email_invitations:
@@ -4752,10 +4756,26 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         call = self.get_object()
 
         if request.method == "GET":
+            pool = models.CallReviewerPool.objects.filter(call=call)
+            round_uuid = request.query_params.get("round_uuid")
+            if round_uuid:
+                # A round's pool: its own entries and those of every round.
+                try:
+                    round_uuid = uuid_module.UUID(round_uuid).hex
+                except ValueError:
+                    round_uuid = None
+                call_round = (
+                    models.Round.objects.filter(call=call, uuid=round_uuid).first()
+                    if round_uuid
+                    else None
+                )
+                if call_round is None:
+                    raise exceptions.ValidationError(
+                        {"round_uuid": "The round is not one of this call's."}
+                    )
+                pool = pool.covering(call_round)
             pool_members = list(
-                models.CallReviewerPool.objects.filter(call=call)
-                .with_open_assignments()
-                .select_related(
+                pool.with_open_assignments().select_related(
                     "reviewer",
                     "reviewer__user",
                     "invited_by",
@@ -4775,8 +4795,11 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             return response.Response(serializer.data)
 
         # POST - invite reviewers
-        serializer = serializers.ReviewerInvitationSerializer(data=request.data)
+        serializer = serializers.ReviewerInvitationSerializer(
+            data=request.data, context={"call": call}
+        )
         serializer.is_valid(raise_exception=True)
+        call_round = serializer.validated_data["round"]
 
         reviewer_uuids = serializer.validated_data["reviewer_uuids"]
         max_assignments = serializer.validated_data.get("max_assignments", 5)
@@ -4803,7 +4826,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                     ]
                 }
             )
-        email_invited_ids = reviewers_with_email_invitation(call, reviewers)
+        email_invited_ids = reviewers_with_email_invitation(call, reviewers, call_round)
 
         created_memberships = []
         expires_at = models.CallReviewerPool.get_invitation_expires_at(call)
@@ -4815,6 +4838,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
 
                 membership, created = models.CallReviewerPool.objects.get_or_create(
                     call=call,
+                    round=call_round,
                     reviewer=reviewer,
                     defaults={
                         "invited_by": request.user,
@@ -4920,7 +4944,9 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         """Invite a reviewer by email address."""
         call = self.get_object()
 
-        serializer = serializers.EmailInvitationSerializer(data=request.data)
+        serializer = serializers.EmailInvitationSerializer(
+            data=request.data, context={"call": call}
+        )
         serializer.is_valid(raise_exception=True)
         email = serializer.validated_data["email"]
         max_assignments = serializer.validated_data["max_assignments"]
@@ -4933,6 +4959,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 request.user,
                 max_assignments=max_assignments,
                 invitation_message=invitation_message,
+                call_round=serializer.validated_data["round"],
             )
         except reviewer_pool.AlreadyInPool as exc:
             return response.Response(
@@ -5039,14 +5066,22 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
     ]
 
     @extend_schema(
-        description="Send invitations to all confirmed suggestions.",
-        request=None,
+        description=(
+            "Send invitations to all confirmed suggestions: to the round named, "
+            "on a call whose team is per round."
+        ),
+        request=serializers.PoolRoundSerializer,
         responses={200: serializers.SendInvitationsResponseSerializer},
     )
     @decorators.action(detail=True, methods=["post"], url_path="send-invitations")
     def send_invitations(self, request, uuid=None):
         """Send invitations to all confirmed suggestions."""
         call = self.get_object()
+        round_serializer = serializers.PoolRoundSerializer(
+            data=request.data, context={"call": call}
+        )
+        round_serializer.is_valid(raise_exception=True)
+        call_round = round_serializer.validated_data["round"]
 
         with transaction.atomic():
             # Lock the suggestions so a repeated request waits and then finds
@@ -5070,11 +5105,12 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             existing_pool_reviewer_ids = set(
                 models.CallReviewerPool.objects.filter(
                     call=call,
+                    round=call_round,
                     reviewer_id__in=[s.reviewer_id for s in confirmed_suggestions],
                 ).values_list("reviewer_id", flat=True)
             )
             existing_pool_reviewer_ids |= reviewers_with_email_invitation(
-                call, [s.reviewer for s in confirmed_suggestions]
+                call, [s.reviewer for s in confirmed_suggestions], call_round
             )
 
             # Prepare bulk operations
@@ -5101,6 +5137,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 invitations_to_create.append(
                     models.CallReviewerPool(
                         call=call,
+                        round=call_round,
                         reviewer=suggestion.reviewer,
                         invited_by=request.user,
                         invitation_status=ReviewerPoolInvitationStatuses.PENDING,
@@ -5687,10 +5724,6 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 limit = min(limit, max_proposals_per_reviewer)
             return open_assignments[entry.id] < limit
 
-        pool_entries_by_reviewer = {
-            entry.reviewer_id: entry for entry in pool_entries_list
-        }
-
         # Prefetch all COI records for setting on items later
         # Build lookup: (reviewer_id, proposal_id) -> list of COI objects
         all_coi_records = models.ConflictOfInterest.objects.filter(
@@ -5731,11 +5764,13 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 )
                 continue
 
-            # Filter eligible pool entries using prefetched data
+            # Filter eligible pool entries using prefetched data: of the
+            # pool of the proposal's round, on a call whose team is per round.
             eligible_entries = [
                 entry
                 for entry in pool_entries_list
-                if entry.reviewer_id not in blocking_reviewer_ids
+                if entry.round_id in (None, proposal.round_id)
+                and entry.reviewer_id not in blocking_reviewer_ids
                 and entry.id not in existing_pool_entry_ids
                 and entry.reviewer.user_id not in reviewing_user_ids
             ]
@@ -5751,6 +5786,8 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 continue
 
             eligible_reviewer_ids = {e.reviewer_id for e in eligible_entries}
+            # A reviewer has one entry for the proposal's round.
+            pool_entries_by_reviewer = {e.reviewer_id: e for e in eligible_entries}
 
             # Get affinity scores from prefetched data, filtered to eligible
             # reviewers who match the proposal closely enough
@@ -6000,6 +6037,22 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                         "be assigned to reviewers: %(names)s."
                     )
                     % {"names": ", ".join(out_of_evaluation)}
+                }
+            )
+        # A reviewer of one round's pool reviews that round's proposals alone.
+        other_round = sorted(
+            proposal.name
+            for proposal in proposals
+            if pool_entry.round_id not in (None, proposal.round_id)
+        )
+        if other_round:
+            raise exceptions.ValidationError(
+                {
+                    "proposal_uuids": _(
+                        "The reviewer is in the pool of another round than "
+                        "these proposals': %(names)s."
+                    )
+                    % {"names": ", ".join(other_round)}
                 }
             )
 
@@ -6878,11 +6931,9 @@ class ProposalViewSet(
             return True
         if super().can_view_scope_team(user, proposal):
             return True
-        call_id = proposal.round.call_id
-        if any(
-            call_id in get_connected_calls(user, role)
-            for role in (CallRole.MANAGER, CallRole.PANEL_MEMBER)
-        ):
+        if proposal.round.call_id in get_connected_calls(
+            user, CallRole.MANAGER
+        ) or call_team.reads_as_panel(user, proposal):
             return True
         # A reviewer -- with or without the call's reviewer role, which is the
         # pool and grants nothing by itself -- evaluates the proposals they
@@ -10461,7 +10512,9 @@ class ProposalViewSet(
             "completion": {
                 "uuid": None,
                 "is_completed": not required,
-                "completion_percentage": 0 if questions else 100,
+                "completion_percentage": (
+                    0 if any(not q.is_display_only for q in questions) else 100
+                ),
                 "unanswered_required_questions": [
                     {
                         "uuid": str(question.uuid),
@@ -11182,11 +11235,13 @@ class ReviewViewSet(FacetsMixin, ActionsViewSet):
         with transaction.atomic():
             # A reviewer in the call's pool may not be given reviews above
             # their assignment limit; the pool entry is locked so concurrent
-            # assignments are counted one at a time.
+            # assignments are counted one at a time. On a call whose team is
+            # per round, the entry of the proposal's round.
             pool_entry = (
                 models.CallReviewerPool.objects.select_for_update(of=("self",))
                 .filter(
                     call=proposal.round.call,
+                    round=call_team.pool_round_of(proposal),
                     reviewer__user=serializer.validated_data["reviewer"],
                 )
                 .first()
@@ -11910,13 +11965,119 @@ class OfferingDemandViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         return offering_demand.demand(self.request.user, groups=groups, **uuids)
 
 
-class RoundViewSet(ReadOnlyActionsViewSet):
+class RoundViewSet(UserRoleMixin, ReadOnlyActionsViewSet):
     lookup_field = "uuid"
     serializer_class = serializers.CallRoundSerializer
     filterset_class = []
     filter_backends = (DjangoFilterBackend,)
     # Looks the round up as retrieve does and lists who reviews in it.
     access_filtered_actions = ("reviewers",)
+    # The round's team -- its panel members and reviewers, on a call whose
+    # team is per round -- is run by whoever runs the call's team: checked
+    # in UserRoleMutateSerializer.validate against the round, the call
+    # (get_role_management_parents) and the organisation.
+    add_user_permissions = []
+    update_user_permissions = []
+    delete_user_permissions = []
+    permission_classes = proposal_permissions.ARCHIVED_CALL_READ_ONLY
+    archived_call_write_actions = (
+        "add_user",
+        "update_user",
+        "delete_user",
+        "set_panel_chairs",
+        "copy_team",
+    )
+
+    def get_role_management_parents(self, scope):
+        return [scope.call, scope.call.manager]
+
+    def can_view_scope_team(self, user, call_round):
+        # Whoever sees the call's team sees each of its rounds' too.
+        if super().can_view_scope_team(user, call_round):
+            return True
+        return ProtectedCallViewSet().can_view_scope_team(user, call_round.call)
+
+    @extend_schema(
+        summary="Set the round's panel chair and vice-chair",
+        description=(
+            "On a call whose team is per round: who of the round's panel "
+            "members chairs its panel, and who deputises. A field left out "
+            "keeps its seat; null empties it."
+        ),
+        request=serializers.RoundPanelChairsSerializer,
+        responses={status.HTTP_200_OK: serializers.ProtectedRoundSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def set_panel_chairs(self, request, uuid=None):
+        call_round = self.get_object()
+        with transaction.atomic():
+            call_round = models.Round.objects.select_for_update().get(pk=call_round.pk)
+            serializer = serializers.RoundPanelChairsSerializer(
+                data=request.data, context={"round": call_round}
+            )
+            serializer.is_valid(raise_exception=True)
+            for field, user in serializer.validated_data.items():
+                setattr(call_round, field, user)
+            call_round.save(update_fields=["panel_chair", "panel_vice_chair"])
+            transaction.on_commit(
+                lambda: step_discussions.resync_call_chairs(call_round.call_id)
+            )
+        return response.Response(
+            serializers.ProtectedRoundSerializer(
+                call_round, context=self.get_serializer_context()
+            ).data
+        )
+
+    set_panel_chairs_permissions = [
+        permission_factory(PermissionEnum.UPDATE_CALL, ["call", "call.manager"])
+    ]
+
+    @extend_schema(
+        summary="Copy another round's team to the round",
+        description=(
+            "On a call whose team is per round: grant the round the panel "
+            "members and reviewers of another round of the call, keeping "
+            "those it has, and that round's panel chair and vice-chair where "
+            "the round names none."
+        ),
+        request=serializers.RoundTeamCopySerializer,
+        responses={status.HTTP_200_OK: serializers.RoundTeamCopyResultSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def copy_team(self, request, uuid=None):
+        call_round = self.get_object()
+        serializer = serializers.RoundTeamCopySerializer(
+            data=request.data, context={"round": call_round}
+        )
+        serializer.is_valid(raise_exception=True)
+        seats = (call_round.panel_chair_id, call_round.panel_vice_chair_id)
+        granted, skipped = call_team.copy_team(
+            serializer.validated_data["source_round"], call_round, request.user
+        )
+        call_round.refresh_from_db(fields=["panel_chair", "panel_vice_chair"])
+        # The copied chairs moderate the round's discussions, as when set.
+        if (call_round.panel_chair_id, call_round.panel_vice_chair_id) != seats:
+            transaction.on_commit(
+                lambda: step_discussions.resync_call_chairs(call_round.call_id)
+            )
+        return response.Response(
+            serializers.RoundTeamCopyResultSerializer(
+                {
+                    "granted": granted,
+                    "skipped": [
+                        {"user": user, "role": role, "reason": reason}
+                        for user, role, reason in skipped
+                    ],
+                }
+            ).data
+        )
+
+    copy_team_permissions = [
+        permission_factory(
+            PermissionEnum.CREATE_CALL_PERMISSION,
+            ["call", "call.manager", "call.manager.customer"],
+        )
+    ]
     access_declarations = {
         "dashboard_deadlines": [
             access.owned(
@@ -12144,6 +12305,109 @@ class CallWorkflowStepNotificationRuleViewSet(ActionsViewSet):
         if self.action in ("list", "retrieve"):
             return [rf_permissions.IsAuthenticated()]
         return super().get_permissions()
+
+
+class ExpertContractViewSet(ActionsViewSet):
+    """Experts' contracts for evaluating a call's proposals, kept by the
+    call's managers: for one round (a cut-off) or the whole call, dated when
+    fully signed. On a call that ``requires_expert_contract`` a panel
+    member's, a reviewer's or an evaluator role is granted only under a
+    signed one."""
+
+    lookup_field = "uuid"
+    serializer_class = serializers.ExpertContractSerializer
+    filterset_class = filters.ExpertContractFilter
+    filter_backends = (DjangoFilterBackend,)
+    permission_classes = [
+        rf_permissions.IsAuthenticated,
+        proposal_permissions.CanUpdateCallPermission,
+        proposal_permissions.ArchivedCallIsReadOnly,
+    ]
+
+    access_declarations = {
+        "create": [
+            access.custom(
+                "The serializer requires CALL.UPDATE on the call named in the "
+                "request or on its managing organisation."
+            )
+        ],
+        "uncontracted": [
+            access.custom(
+                "CALL.UPDATE on the call named in the query or on its managing "
+                "organisation, checked in the action."
+            )
+        ],
+    }
+
+    @access.shows(
+        "Users with the staff or support flag see every contract; others the "
+        "contracts of the calls whose configuration they may change, and "
+        "their own."
+    )
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):
+            return models.ExpertContract.objects.none()
+        queryset = expert_contracts.with_access(
+            models.ExpertContract.objects.select_related(
+                "call", "round", "user", "created_by"
+            )
+        ).order_by("round__start_time", "user__first_name", "user__last_name")
+        user = self.request.user
+        if user.is_staff or user.is_support:
+            return queryset
+        return queryset.filter(
+            Q(call_id__in=proposal_permissions.configurable_call_ids(user))
+            | Q(user=user)
+        )
+
+    def get_permissions(self):
+        # Writes need CALL.UPDATE on the contract's call (object-level, and
+        # the serializer on create); reads are narrowed by get_queryset.
+        if self.action in ("list", "retrieve", "uncontracted"):
+            return [rf_permissions.IsAuthenticated()]
+        return super().get_permissions()
+
+    def _save(self, serializer):
+        contract = serializer.save()
+        # A reviewer role that waited for the signature is given now.
+        reviewer_membership.grant_on_signed_contract(contract)
+        # Answered as listed, with whether the expert has access yet.
+        serializer.instance = self.get_queryset().get(pk=contract.pk)
+
+    perform_create = perform_update = _save
+
+    @extend_schema(
+        summary="Roles held without a signed expert contract",
+        description=(
+            "The panel members' and reviewers' roles of a call -- or of one of "
+            "its rounds -- whose holder has no signed contract covering where "
+            "they hold it: granted before the call required contracts, or "
+            "whose contract was unsigned or removed since."
+        ),
+        parameters=[serializers.UncontractedQuerySerializer],
+        responses={200: serializers.UncontractedGrantSerializer(many=True)},
+    )
+    @decorators.action(detail=False, methods=["get"])
+    def uncontracted(self, request):
+        query = serializers.UncontractedQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        call = get_object_or_404(models.Call, uuid=query.validated_data["call_uuid"])
+        if not permissions_utils.has_permission_on_any_source(
+            request,
+            PermissionEnum.UPDATE_CALL,
+            call,
+            proposal_permissions.CALL_PERMISSION_SOURCES,
+        ):
+            raise exceptions.PermissionDenied()
+        call_round = None
+        if "round_uuid" in query.validated_data:
+            call_round = get_object_or_404(
+                models.Round, uuid=query.validated_data["round_uuid"], call=call
+            )
+        grants = call_team.uncontracted(call, call_round)
+        return response.Response(
+            serializers.UncontractedGrantSerializer(grants, many=True).data
+        )
 
 
 class ProposalRoleAssignmentViewSet(ReadOnlyActionsViewSet):
@@ -13327,11 +13591,14 @@ class InvitationAcceptanceMixin:
             raise exceptions.PermissionDenied(
                 _("This invitation was sent to another reviewer.")
             )
-        # The same person may also have been invited by profile; binding this
-        # row too would violate unique_call_reviewer
+        # The same person may also have been invited by profile to the same
+        # pool, the call's or the round's; binding this row too would violate
+        # unique_call_reviewer or unique_round_reviewer
         if (
             models.CallReviewerPool.objects.filter(
-                call=invitation.call, reviewer=profile
+                call_id=invitation.call_id,
+                round_id=invitation.round_id,
+                reviewer=profile,
             )
             .exclude(pk=invitation.pk)
             .exists()
@@ -14068,9 +14335,12 @@ def is_eligible_bid_reviewer(request, view, obj: models.ReviewerBid | None = Non
         raise exceptions.PermissionDenied(
             _("Only the reviewer who placed a bid may change or withdraw it.")
         )
+    # The pool covering the proposal's round: the call's, or the round's
+    # on a call whose team is per round.
     if (
         not models.CallReviewerPool.objects.eligible()
-        .filter(call=obj.call, reviewer=obj.reviewer)
+        .covering(obj.proposal.round)
+        .filter(reviewer=obj.reviewer)
         .exists()
     ):
         raise exceptions.PermissionDenied(
@@ -14190,13 +14460,12 @@ class ReviewerBidViewSet(ActionsViewSet):
             raise exceptions.ValidationError(
                 _("Could not determine the call for this proposal.")
             )
-        # Check if reviewer is in the pool for this call
+        # Check if reviewer is in the pool for this call, or for the
+        # proposal's round on a call whose team is per round
         if (
             not models.CallReviewerPool.objects.eligible()
-            .filter(
-                call=call,
-                reviewer=profile,
-            )
+            .covering(proposal.round)
+            .filter(reviewer=profile)
             .exists()
         ):
             raise exceptions.ValidationError(
@@ -14254,10 +14523,12 @@ class ReviewerBidViewSet(ActionsViewSet):
                     errors.append(f"No call for proposal {bid_data['proposal_uuid']}")
                     continue
                 # As for a single bid: only an accepted pool member of the call,
-                # in good standing, bids on its proposals.
+                # or of the proposal's round, in good standing, bids on its
+                # proposals.
                 if (
                     not models.CallReviewerPool.objects.eligible()
-                    .filter(call=call, reviewer=profile)
+                    .covering(proposal.round)
+                    .filter(reviewer=profile)
                     .exists()
                 ):
                     errors.append(
@@ -15023,6 +15294,9 @@ class AssignmentItemViewSet(ActionsViewSet):
         pool_entries = (
             models.CallReviewerPool.objects.eligible()
             .filter(call=call)
+            # Of the pool of the proposal's round, on a call whose team is
+            # per round.
+            .covering(proposal.round)
             .exclude(id__in=existing_reviewers)
             .exclude(id__in=declined_reviewers)
             .with_open_assignments()
@@ -15095,9 +15369,10 @@ class AssignmentItemViewSet(ActionsViewSet):
         manager_notes = serializer.validated_data.get("manager_notes", "")
 
         try:
-            new_pool_entry = models.CallReviewerPool.objects.eligible().get(
-                uuid=pool_entry_uuid,
-                call=item.batch.call,
+            new_pool_entry = (
+                models.CallReviewerPool.objects.eligible()
+                .covering(item.proposal.round)
+                .get(uuid=pool_entry_uuid, call=item.batch.call)
             )
         except models.CallReviewerPool.DoesNotExist:
             return response.Response(

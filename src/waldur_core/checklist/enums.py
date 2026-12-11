@@ -22,6 +22,9 @@ class ChecklistTypes:
         (FEEDBACK, _("Feedback survey")),
     ]
 
+    # The forms of a call, the only ones that show layout elements.
+    CALL_FORM_TYPES = (PROPOSAL_COMPLIANCE, WORKFLOW_STEP)
+
 
 class QuestionTypes:
     BOOLEAN = "boolean"
@@ -43,6 +46,9 @@ class QuestionTypes:
     LIKERT = "likert"
     RICH_TEXT = "rich_text"
     REPEATING_GROUP = "repeating_group"
+    TITLE = "title"
+    INSTRUCTIONS = "instructions"
+    SECTION = "section"
 
     CHOICES = [
         (BOOLEAN, _("Yes/No/N/A")),
@@ -64,7 +70,14 @@ class QuestionTypes:
         (LIKERT, _("Likert scale")),
         (RICH_TEXT, _("Rich text")),
         (REPEATING_GROUP, _("Repeating group")),
+        (TITLE, _("Title")),
+        (INSTRUCTIONS, _("Instructions")),
+        (SECTION, _("Section")),
     ]
+
+    # Shown in the form but never answered: their text is the description.
+    # They are never required or counted, and no condition depends on them.
+    DISPLAY_ONLY_TYPES = (TITLE, INSTRUCTIONS, SECTION)
 
     # The types a question inside a repeating group may take: a plain value per
     # row. Files would need storing and access checks per cell, and ratings and

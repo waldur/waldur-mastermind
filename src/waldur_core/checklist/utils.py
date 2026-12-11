@@ -290,6 +290,9 @@ def is_valid_answer(
     question_type: str,
 ) -> bool:
     """Validates user-submitted answers, ensuring strings for text inputs and proper formats for other types."""
+    if question_type in enums.QuestionTypes.DISPLAY_ONLY_TYPES:
+        return False
+
     if isinstance(answer_data, str) and question_type in [
         enums.QuestionTypes.TEXT_INPUT,
         enums.QuestionTypes.TEXT_AREA,
@@ -403,7 +406,8 @@ def visible_question_ids(questions, answers) -> set:
 
     A dependency is met when its answer satisfies the condition and the
     question it depends on is itself shown, so hiding a question also hides
-    those that depend on it, whatever answer it kept. Each question's
+    those that depend on it, whatever answer it kept. A section hidden by its
+    own conditions hides the questions in it. Each question's
     ``dependencies`` should be prefetched.
     """
     by_id = {question.id: question for question in questions}
@@ -428,13 +432,19 @@ def visible_question_ids(questions, answers) -> set:
             visible[question.id] = False  # a dependency cycle hides its questions
             dependencies = question.dependencies.all()
             if not dependencies:
-                visible[question.id] = True
+                shown = True
             elif (
                 question.dependency_logic_operator == enums.DependencyLogicOperators.OR
             ):
-                visible[question.id] = any(map(dependency_met, dependencies))
+                shown = any(map(dependency_met, dependencies))
             else:
-                visible[question.id] = all(map(dependency_met, dependencies))
+                shown = all(map(dependency_met, dependencies))
+            section = by_id.get(question.section_id)
+            if shown and section is not None:
+                shown = is_visible(section)
+            # Recorded only now, so a loop through the section reads it hidden
+            # whichever question is checked first.
+            visible[question.id] = shown
         return visible[question.id]
 
     return {question.id for question in questions if is_visible(question)}

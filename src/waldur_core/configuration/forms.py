@@ -15,7 +15,10 @@ from waldur_core.configuration.models import (
     locked_message,
     setting_value_differs,
 )
-from waldur_core.core.validators import collect_access_email_pattern_errors
+from waldur_core.core.validators import (
+    collect_access_email_pattern_errors,
+    validate_expiration_reminders,
+)
 from waldur_core.media.utils import process_brand_image
 from waldur_core.media.validators import validate_notification_emails
 
@@ -156,6 +159,14 @@ class SettingsForm(forms.Form):
         return validate_notification_emails(
             self.cleaned_data["VERSION_UPDATE_NOTIFICATION_EMAILS"]
         )
+
+    def clean_RESOURCE_ENDING_EMAIL_REMINDERS(self):
+        # Mirrors ConstanceSettingsSerializer. A locked value is the
+        # deployment's and is not saved from here, so it is not checked.
+        value = self.cleaned_data["RESOURCE_ENDING_EMAIL_REMINDERS"]
+        if "RESOURCE_ENDING_EMAIL_REMINDERS" in self.locked:
+            return value
+        return validate_expiration_reminders(value)
 
     def clean_OPERATOR_REPORT_EMAILS(self):
         # Mirrors ConstanceSettingsSerializer.

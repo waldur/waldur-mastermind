@@ -4,7 +4,10 @@ import pytest
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.permissions import global_scope
-from waldur_core.permissions.enums import TEAM_VIEW_PERMISSIONS
+from waldur_core.permissions.enums import (
+    ROLE_DEFINING_PERMISSIONS,
+    TEAM_VIEW_PERMISSIONS,
+)
 from waldur_core.permissions.models import RoleManager
 
 
@@ -68,7 +71,8 @@ def _system_roles_view_team(monkeypatch):
     # every deployment. Tests never run import_roles (CI even skips the
     # migrations), so system roles are created bare by get_system_role and
     # every team-listing test would otherwise have to grant it by hand. Mirror
-    # the deployment here; a test that needs the permission absent deletes it.
+    # the deployment here, with the permissions that say what a role is for
+    # (ROLE_DEFINING_PERMISSIONS); a test that needs one absent deletes it.
     original = RoleManager.get_system_role
 
     def get_system_role(self, name, content_type):
@@ -80,6 +84,8 @@ def _system_roles_view_team(monkeypatch):
                 (role.content_type.app_label, role.content_type.model)
             )
             if permission is not None:
+                role.add_permission(permission)
+            for permission in ROLE_DEFINING_PERMISSIONS.get(role.name, ()):
                 role.add_permission(permission)
         return role
 

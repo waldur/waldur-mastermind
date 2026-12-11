@@ -90,6 +90,11 @@ def register_in(router):
         basename="proposal-role-assignment",
     )
     router.register(
+        r"proposal-expert-contracts",
+        views.ExpertContractViewSet,
+        basename="proposal-expert-contract",
+    )
+    router.register(
         r"call-workflow-step-notification-rules",
         views.CallWorkflowStepNotificationRuleViewSet,
         basename="call-workflow-step-notification-rule",

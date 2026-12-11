@@ -27,7 +27,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
-from waldur_mastermind.marketplace.orders import order_flow_description
+from waldur_mastermind.marketplace.orders import order_checks, order_flow_description
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import option_secrets
@@ -171,7 +171,7 @@ class OrderUpdateSerializer(BaseOrderSerializer):
 
     def validate(self, attrs):
         # Checked against the order as it was placed; update() writes it.
-        self.checked_edit = orders_services.check_pending_order_edit(
+        self.checked_edit = order_checks.clean_pending_order_edit(
             order=self.instance,
             actor=orders_services.OrderActor.from_request(self.context["request"]),
             edit=attrs,
@@ -719,11 +719,11 @@ class OrderCreateSerializer(
         return project
 
     def validate(self, attrs):
-        """The checks of ``orders.services.check_new_order``: against the
+        """The checks of ``orders.order_checks.clean_new_order``: against the
         project, the offering and the caller, before the resource exists.
         ``create()`` places the order they passed."""
         attrs = super().validate(attrs)
-        self.checked_order = orders_services.check_new_order(
+        self.checked_order = order_checks.clean_new_order(
             project=attrs["project"],
             offering=attrs["offering"],
             actor=orders_services.OrderActor.from_request(self.context["request"]),

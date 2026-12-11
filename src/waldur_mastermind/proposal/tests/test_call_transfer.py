@@ -989,6 +989,102 @@ class CallTransferFormsTest(test.APITestCase):
             response.data,
         )
 
+    def _add_column_rules(self):
+        group = self._add_repeating_group()
+        code, kind = group.get_children()
+        share = checklist_factories.QuestionFactory(
+            checklist=self.form,
+            parent=group,
+            order=2,
+            description="Share",
+            question_type=QuestionTypes.NUMBER,
+            min_value=0,
+            operator="",
+        )
+        group.column_totals = [{"question": share.uuid.hex, "max": 100, "exact": True}]
+        group.unique_columns = [kind.uuid.hex, code.uuid.hex]
+        group.save()
+        return group
+
+    def test_rules_across_rows_travel_by_position(self):
+        self._add_column_rules()
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        names = [q["description"] for q in questions]
+        group_entry = questions[names.index("Codes")]
+        self.assertEqual(
+            group_entry["column_totals"],
+            [{"question": names.index("Share"), "max": 100, "exact": True}],
+        )
+        self.assertEqual(
+            group_entry["unique_columns"],
+            [names.index("Kind"), names.index("Code name")],
+        )
+
+        new_call = self.imported_call(exported)
+        form = new_call.workflow_steps.get(key="administrative_check").checklist
+        group = form.questions.get(description="Codes")
+        self.assertEqual(
+            group.column_totals,
+            [
+                {
+                    "question": form.questions.get(description="Share").uuid.hex,
+                    "max": 100,
+                    "exact": True,
+                }
+            ],
+        )
+        self.assertEqual(
+            group.unique_columns,
+            [
+                form.questions.get(description="Kind").uuid.hex,
+                form.questions.get(description="Code name").uuid.hex,
+            ],
+        )
+
+    def test_a_rule_that_no_longer_holds_is_not_exported(self):
+        group = self._add_column_rules()
+        share = group.get_children()[2]
+        share.question_type = QuestionTypes.TEXT_INPUT
+        share.min_value = None
+        share.save()
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        names = [q["description"] for q in questions]
+        group_entry = questions[names.index("Codes")]
+        self.assertNotIn("column_totals", group_entry)
+        self.assertEqual(len(group_entry["unique_columns"]), 2)
+        self.assertNotIn("unique_columns", questions[names.index("Kind")])
+        self.imported_call(exported)
+
+    def test_a_huge_total_in_a_document_is_refused(self):
+        self._add_column_rules()
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        names = [q["description"] for q in questions]
+        questions[names.index("Codes")]["column_totals"][0]["max"] = 10**400
+        response = self.import_(exported)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_rule_across_rows_must_name_a_question_of_the_group(self):
+        self._add_column_rules()
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        names = [q["description"] for q in questions]
+        group_position = names.index("Codes")
+        for field, value in (
+            ("unique_columns", [group_position]),
+            ("unique_columns", [99]),
+            ("column_totals", [{"question": names.index("Kind"), "max": 1}]),
+        ):
+            with self.subTest(field=field, value=value):
+                document = self.export()
+                document["checklists"][0]["questions"][group_position][field] = value
+                response = self.import_(document)
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+                )
+
     def test_question_of_a_group_must_name_an_earlier_group(self):
         self._add_repeating_group()
         for parent in (99, 0):
@@ -1001,3 +1097,109 @@ class CallTransferFormsTest(test.APITestCase):
                 self.assertEqual(
                     response.status_code, status.HTTP_400_BAD_REQUEST, response.data
                 )
+
+    def _add_section(self):
+        # The section comes after the question it holds, so an import must
+        # place the question once every question of the form exists.
+        section = checklist_factories.QuestionFactory(
+            checklist=self.form,
+            order=7,
+            description="Team",
+            question_type=QuestionTypes.SECTION,
+            operator="",
+        )
+        checklist_factories.QuestionFactory(
+            checklist=self.form,
+            order=6,
+            description="Lead",
+            question_type=QuestionTypes.TEXT_INPUT,
+            operator="",
+            required=True,
+            section=section,
+        )
+        checklist_factories.QuestionFactory(
+            checklist=self.form,
+            order=0,
+            description="Panel report",
+            question_type=QuestionTypes.TITLE,
+            operator="",
+        )
+        checklist_factories.QuestionDependencyFactory(
+            question=section,
+            depends_on_question=self.verdict,
+            required_answer_value=[self.options[0].uuid.hex],
+            operator="in",
+        )
+        return section
+
+    def test_layout_elements_and_sections_travel_with_the_form(self):
+        self._add_section()
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        names = [q["description"] for q in questions]
+        lead = questions[names.index("Lead")]
+        self.assertEqual(lead["section"], names.index("Team"))
+        self.assertNotIn("section", questions[names.index("Team")])
+
+        new_call = self.imported_call(exported)
+        form = new_call.workflow_steps.get(key="administrative_check").checklist
+        section = form.questions.get(description="Team")
+        self.assertEqual(section.question_type, QuestionTypes.SECTION)
+        self.assertEqual(
+            [q.description for q in section.section_questions.all()], ["Lead"]
+        )
+        self.assertEqual(
+            form.questions.get(description="Panel report").question_type,
+            QuestionTypes.TITLE,
+        )
+        [dependency] = section.dependencies.all()
+        self.assertEqual(dependency.depends_on_question.description, "Verdict")
+
+    def test_section_of_another_form_is_left_out_of_the_export(self):
+        self._add_section()
+        # Saved directly: the admin API keeps a question and its section together.
+        stray = checklist_factories.QuestionFactory(
+            question_type=QuestionTypes.SECTION, operator=""
+        )
+        self.form.questions.filter(description="Lead").update(section=stray)
+        questions = self.export()["checklists"][0]["questions"]
+        lead = next(q for q in questions if q["description"] == "Lead")
+        self.assertNotIn("section", lead)
+
+    def test_question_must_name_a_section_of_the_form(self):
+        self._add_section()
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        names = [q["description"] for q in questions]
+        for section in (99, names.index("Verdict"), True):
+            with self.subTest(section=section):
+                questions[names.index("Lead")]["section"] = section
+                response = self.import_(exported)
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+                )
+
+    def test_condition_looping_through_a_section_is_refused(self):
+        self._add_section()
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        names = [q["description"] for q in questions]
+        # Team is shown for a Verdict; a Verdict shown only once Lead, inside
+        # Team, has an answer would wait on itself.
+        questions[names.index("Verdict")]["dependencies"] = [
+            {"depends_on": names.index("Lead"), "operator": "not_empty"}
+        ]
+        response = self.import_(exported)
+        self.assertEqual(
+            response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+        )
+        self.assertIn("depend on itself", str(response.data))
+
+    def test_required_layout_element_is_refused(self):
+        self._add_section()
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        title = next(q for q in questions if q["question_type"] == "title")
+        title["required"] = True
+        response = self.import_(exported)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)

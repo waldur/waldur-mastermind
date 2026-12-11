@@ -9,10 +9,8 @@ from collections.abc import Collection
 from typing import Any
 
 from django.db import transaction
-from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django_fsm import TransitionNotAllowed
-from rest_framework import serializers
 
 from waldur_core.core import events as domain_events
 from waldur_core.core.enums import CoreStates
@@ -31,40 +29,11 @@ from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_checks
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.orders.services import settlement
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 logger = logging.getLogger(__name__)
-
-
-def check_creation_end_date_not_reached(
-    order: orders_models.Order,
-    resource: resources_models.Resource | None,
-) -> None:
-    """Refuse to provision a resource whose end date has already passed.
-
-    Called under the ``lock_resource_then_order`` lock by every command that
-    takes a creation out of pending review: ``approve_by_provider``, and
-    ``start_order_execution`` for the site agent's ``set_state_executing`` and
-    the start-date release. The consumer side
-    refuses through ``check_project_end_date``, which cannot be used here: it
-    would also refuse the terminate orders the end-date sweeps place in expired
-    projects, which a provider has to approve. So only creation is checked,
-    against the date the sweeps terminate on, which is also when they cancel
-    the order. Restore keeps the end date the resource was terminated for, so
-    it is not refused.
-    """
-    if order.type != OrderTypes.CREATE or resource is None:
-        return
-    end = resource.effective_end_date
-    if end and end <= timezone.localdate():
-        raise serializers.ValidationError(
-            _(
-                "The end date of this resource or its project passed on "
-                "%(date)s, so it can no longer be provisioned."
-            )
-            % {"date": end}
-        )
 
 
 def start_order_execution(
@@ -84,7 +53,7 @@ def start_order_execution(
     allow, is refused with ``IncorrectStateException``.
 
     ``refuse_expired_creation`` refuses, with ``ValidationError``, a creation
-    whose resource end date has passed (``check_creation_end_date_not_reached``).
+    whose resource end date has passed (``order_checks.check_creation_end_date_not_reached``).
     It is for callers that release a creation from pending review. Callers that
     only mirror a state reached elsewhere, such as a remote order already
     executing, leave it off.
@@ -101,7 +70,7 @@ def start_order_execution(
                 % {"state": getattr(locked, "get_state_display")()}
             )
         if refuse_expired_creation:
-            check_creation_end_date_not_reached(locked, locked_resource)
+            order_checks.check_creation_end_date_not_reached(locked, locked_resource)
         locked.save(update_fields=["state"])
 
         if update_resource_state and locked_resource is not None:
@@ -111,13 +80,13 @@ def start_order_execution(
             elif locked.type == OrderTypes.TERMINATE:
                 locked_resource.set_state_terminating()
                 locked_resource.save(update_fields=["state"])
-            order_checks.sync_resource_in_memory(order.resource, locked_resource)
+            settlement.sync_resource_in_memory(order.resource, locked_resource)
 
         if dispatch:
             orders_tasks.process_order_on_commit(
                 locked, actor or orders_utils.get_order_processing_user(locked)
             )
-        order_checks.sync_order_in_memory(order, locked)
+        settlement.sync_order_in_memory(order, locked)
     return locked
 
 
@@ -156,8 +125,8 @@ def complete_order(
         else:
             raise ValueError(f"Unsupported order type: {resolved_type}")
 
-        order_checks.sync_resource_in_memory(caller_resource, resource)
-        order_checks.sync_order_in_memory(caller_order, settled)
+        settlement.sync_resource_in_memory(caller_resource, resource)
+        settlement.sync_order_in_memory(caller_order, settled)
         return settled
 
 
@@ -243,7 +212,7 @@ def _complete_update_order(
     renewal_history: list[dict[str, Any]] | None = None
     if order is not None:
         limits_changed, renewal_history = (
-            order_checks.prepare_resource_for_update_completion(resource, order, actor)
+            settlement.prepare_resource_for_update_completion(resource, order, actor)
         )
 
     resource.save()
@@ -334,13 +303,13 @@ def fail_order(
             resource.refresh_from_db(fields=["state"])
 
         if not limit_update:
-            order_checks.settle_failed_resource_state(
+            settlement.settle_failed_resource_state(
                 resource,
                 resolved_type,
                 terminate_never_provisioned=terminate_never_provisioned,
                 force_erred=mark_completed or resource_erred,
             )
-        order_checks.emit_failure_event(
+        settlement.emit_failure_event(
             resource,
             resolved_type,
             reason=(order.error_message if order else error_message)
@@ -348,8 +317,8 @@ def fail_order(
             else None,
             limit_update=limit_update,
         )
-        order_checks.sync_resource_in_memory(caller_resource, resource)
-        order_checks.sync_order_in_memory(caller_order, order)
+        settlement.sync_resource_in_memory(caller_resource, resource)
+        settlement.sync_order_in_memory(caller_order, order)
         return order
 
 
@@ -423,9 +392,9 @@ def cancel_executing_order(
             resource.set_state_ok()
             resource.save(update_fields=["state"])
 
-        order_checks.emit_canceled_event(resource, resolved_type)
-        order_checks.sync_resource_in_memory(caller_resource, resource)
-        order_checks.sync_order_in_memory(caller_order, order)
+        settlement.emit_canceled_event(resource, resolved_type)
+        settlement.sync_resource_in_memory(caller_resource, resource)
+        settlement.sync_order_in_memory(caller_order, order)
         return order
 
 
@@ -465,6 +434,6 @@ def sync_resource_state(instance: Any, resource: resources_models.Resource) -> N
     ):
         fail_order(order_or_resource=resource, order_type=OrderTypes.TERMINATE)
     elif transition_pair == (CoreStates.OK, CoreStates.ERRED):
-        order_checks.resource_erred_on_backend(resource)
+        settlement.resource_erred_on_backend(resource)
     elif transition_pair == (CoreStates.ERRED, CoreStates.OK):
-        order_checks.resource_recovered_on_backend(resource)
+        settlement.resource_recovered_on_backend(resource)

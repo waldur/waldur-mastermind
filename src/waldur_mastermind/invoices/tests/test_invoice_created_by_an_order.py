@@ -81,8 +81,8 @@ class InvoiceCreatedByAnOrderTest(PrepaidScenarioMixin, test.APITestCase):
         )
 
     def test_a_plan_switch_creating_the_invoice_charges_only_its_resource(self):
-        # Today a plan switch reaches _register after _terminate has created
-        # the invoice; this checks _register itself creating it.
+        # A plan switch creates the invoice before it reaches _register; this
+        # checks _register itself creating it.
         with freeze_time("2026-11-26"):
             self._make_resource(60, END, keep_purchase=True)
         self._add_component(BillingTypes.ON_PLAN_SWITCH, "switch", "50")
@@ -272,3 +272,107 @@ class LimitChangeCreatingTheInvoiceTest(test.APITestCase):
                 resource.plan = plan
                 resource.save()
                 self.assertEqual(self._all_items(resource), before)
+
+
+class PlanSwitchCreatingTheInvoiceTest(test.APITestCase):
+    """A plan switch that creates the month's invoice bills the resource as if
+    the monthly invoice had been there: the old plan and limits until the
+    switch, the new ones from it."""
+
+    MOMENT = datetime.datetime(2026, 12, 15, 12, tzinfo=datetime.UTC)
+
+    def _plan(self, offering, cpu_price, support_price):
+        plan = factories.PlanFactory(
+            offering=offering, unit=models.Plan.Units.PER_MONTH, unit_price=0
+        )
+        factories.PlanComponentFactory(
+            plan=plan, component=self.cpu, price=Decimal(cpu_price)
+        )
+        factories.PlanComponentFactory(
+            plan=plan, component=self.support, price=Decimal(support_price), amount=1
+        )
+        return plan
+
+    def _setup(self):
+        offering = factories.OfferingFactory(
+            type=BASIC_OFFERING, state=OfferingStates.ACTIVE
+        )
+        self.cpu = factories.OfferingComponentFactory(
+            offering=offering,
+            billing_type=BillingTypes.LIMIT,
+            limit_period=LimitPeriods.MONTH,
+            type="cpu",
+        )
+        self.support = factories.OfferingComponentFactory(
+            offering=offering, billing_type=BillingTypes.FIXED, type="support"
+        )
+        self.old_plan = self._plan(offering, "31", "31")
+        self.new_plan = self._plan(offering, "62", "93")
+        project = offering.customer.projects.create(name="project")
+        with freeze_time("2026-11-10"):
+            resource, other = (
+                factories.ResourceFactory(
+                    offering=offering,
+                    plan=self.old_plan,
+                    project=project,
+                    limits={"cpu": 10},
+                )
+                for _ in range(2)
+            )
+            for each in (resource, other):
+                each.set_state_ok()
+                each.save()
+        return resource, other
+
+    def _items(self, resource):
+        return sorted(
+            (
+                item.plan_component.plan_id == self.new_plan.pk,
+                item.plan_component.component.type,
+                item.start,
+                item.end,
+                item.total,
+            )
+            for item in invoices_models.InvoiceItem.objects.filter(
+                resource=resource,
+                invoice__year=self.MOMENT.year,
+                invoice__month=self.MOMENT.month,
+            )
+        )
+
+    def _switch_and_bill(self, monthly_invoice_first, limits, update_fields=None):
+        resource, other = self._setup()
+        if monthly_invoice_first:
+            month_start = core_utils.month_start(self.MOMENT)
+            with freeze_time(month_start):
+                MarketplaceBillingService.get_or_create_invoice(
+                    resource.project.customer, month_start
+                )
+        with freeze_time(self.MOMENT):
+            resource.refresh_from_db()
+            resource.plan = self.new_plan
+            resource.limits = limits
+            resource.save(update_fields=update_fields)
+        return self._items(resource), self._items(other)
+
+    def _check(self, limits, expected, update_fields=None):
+        by_monthly_task = self._switch_and_bill(True, limits, update_fields)
+        by_the_switch = self._switch_and_bill(False, limits, update_fields)
+        self.assertEqual(by_the_switch, by_monthly_task)
+        self.assertEqual(sum(item[-1] for item in by_the_switch[0]), expected)
+
+    def test_a_plan_switch(self):
+        # A monthly limit is charged in full on each plan; the support is
+        # prorated. Old plan until the 15th, 12:00: 10 cpu x 31 + 0.49 x 31
+        # support. New plan from then: 10 cpu x 62 + 0.55 x 93 support.
+        self._check({"cpu": 10}, Decimal("996.34"))
+
+    def test_a_plan_switch_with_a_limit_change(self):
+        # The old plan at the old 10 cpu, as above; the new one at 60 cpu:
+        # 310 + 15.19 + 60 x 62 + 51.15.
+        self._check({"cpu": 60}, Decimal("4096.34"))
+
+    def test_limits_the_save_does_not_write_are_not_the_old_ones(self):
+        # The instance holds 60 cpu but the save writes only the plan: the
+        # old plan is billed at the stored 10 cpu.
+        self._check({"cpu": 60}, Decimal("4096.34"), update_fields=["plan"])

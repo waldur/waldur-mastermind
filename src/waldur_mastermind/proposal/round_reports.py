@@ -18,8 +18,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Count, F, Q
 
-from waldur_core.permissions.utils import get_users
-from waldur_mastermind.proposal import models, proposal_roles
+from waldur_mastermind.proposal import call_team, models, proposal_roles
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (
     ContributorSources,
@@ -75,7 +74,7 @@ def report_authors(instance):
             return []
         return [
             user
-            for user in get_users(call, role_name=role_name)
+            for user in call_team.role_holders(call, role_name, proposal.round)
             if user.pk not in team
             and proposal_permissions.holds_call_role_on_proposal(
                 user, proposal, role_name

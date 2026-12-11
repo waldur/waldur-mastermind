@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
+from waldur_core.core import validators as core_validators
 from waldur_core.core.enums import ReviewStates
 from waldur_core.core.models import User
 from waldur_core.logging import event_logger
@@ -680,26 +681,44 @@ def notification_about_project_ending():
     resources_utils.notification_about_project_ending(date_7)
 
 
-# Days before the end that offerings without resource_expiration_reminders use.
+# Days before the end the email uses when neither the offering's
+# resource_expiration_reminders nor RESOURCE_ENDING_EMAIL_REMINDERS names any.
 # The grace-disabled project-end rule below keeps its own 7 and 1 days.
-DEFAULT_RESOURCE_ENDING_REMINDERS = (7, 1)
+FALLBACK_RESOURCE_ENDING_REMINDERS = (7, 1)
 
 
-def _resource_ending_reminder_days(plugin_options) -> tuple[int, ...]:
-    """The offering's reminder days for the email: only days before the end, so
-    a zero or negative entry never mails on or after it."""
-    days = tuple(
-        n
-        for n in catalog_utils.get_offering_expiration_reminders(plugin_options)
-        if n > 0
+def _days_before_the_end(days) -> tuple[int, ...]:
+    """Only days before the end, so a zero or negative entry never mails on or
+    after it."""
+    return tuple(n for n in days if n > 0)
+
+
+def _default_resource_ending_reminder_days() -> tuple[int, ...]:
+    """The deployment's schedule for offerings without their own, read through
+    the same rules as an offering's, since a value stored by a deployment file
+    or override_settings has not been validated."""
+    days = _days_before_the_end(
+        core_validators.parse_expiration_reminders(
+            config.RESOURCE_ENDING_EMAIL_REMINDERS
+        )
     )
-    return days or DEFAULT_RESOURCE_ENDING_REMINDERS
+    return days or FALLBACK_RESOURCE_ENDING_REMINDERS
+
+
+def _resource_ending_reminder_days(plugin_options, default) -> tuple[int, ...]:
+    """The offering's reminder days for the email, or ``default`` when it names
+    none."""
+    days = _days_before_the_end(
+        catalog_utils.get_offering_expiration_reminders(plugin_options)
+    )
+    return days or default
 
 
 @shared_task(name=task_name("notification_about_resource_ending"))
 def notification_about_resource_ending():
     """Send notifications about resources ending, on the days the offering's
-    resource_expiration_reminders names (7 and 1 by default).
+    resource_expiration_reminders names, else RESOURCE_ENDING_EMAIL_REMINDERS
+    (7 and 1 by default).
 
     "Ending" is the resource's effective end date — the earliest of its own end
     date and the project-driven termination date. Resources whose offering
@@ -716,6 +735,8 @@ def notification_about_resource_ending():
     today = timezone.localdate()
     date_1 = today + datetime.timedelta(days=1)
     date_7 = today + datetime.timedelta(days=7)
+    # Read on every run, so a change to the setting applies on the next one.
+    default_days = _default_resource_ending_reminder_days()
 
     def dates(days, shift=0):
         return [today + datetime.timedelta(days=n - shift) for n in days]
@@ -726,11 +747,11 @@ def notification_about_resource_ending():
     for offering_id, plugin_options in catalog_models.Offering.objects.filter(
         plugin_options__has_key="resource_expiration_reminders"
     ).values_list("id", "plugin_options"):
-        days = _resource_ending_reminder_days(plugin_options)
-        if days != DEFAULT_RESOURCE_ENDING_REMINDERS:
+        days = _resource_ending_reminder_days(plugin_options, default_days)
+        if days != default_days:
             schedules[days].append(offering_id)
     custom_offering_ids = [i for ids in schedules.values() for i in ids]
-    own_end_query = Q(end_date__in=dates(DEFAULT_RESOURCE_ENDING_REMINDERS)) & ~Q(
+    own_end_query = Q(end_date__in=dates(default_days)) & ~Q(
         offering_id__in=custom_offering_ids
     )
     for days, offering_ids in schedules.items():
@@ -745,7 +766,7 @@ def notification_about_resource_ending():
         if not grace_days:
             continue
         graced_offering_ids.append(offering.id)
-        own_days = _resource_ending_reminder_days(offering.plugin_options)
+        own_days = _resource_ending_reminder_days(offering.plugin_options, default_days)
         graced_query |= Q(
             offering_id=offering.id, end_date__in=dates(own_days, grace_days)
         ) | Q(
@@ -777,7 +798,9 @@ def notification_about_resource_ending():
     for resource in candidate_resources:
         effective_end_date = resource.effective_end_date
         own_dates = dates(
-            _resource_ending_reminder_days(resource.offering.plugin_options)
+            _resource_ending_reminder_days(
+                resource.offering.plugin_options, default_days
+            )
         )
         if resource.offering_id in graced_offering_ids:
             own_ending = (

@@ -16,13 +16,18 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from waldur_core.checklist.models import Answer, ChecklistCompletion, QuestionDependency
+from waldur_core.checklist.models import (
+    Answer,
+    ChecklistCompletion,
+    Question,
+    QuestionDependency,
+)
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.core.models import User
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event, Feed
 from waldur_core.permissions.enums import RoleEnum
-from waldur_core.permissions.fixtures import CallRole, ProposalRole
+from waldur_core.permissions.fixtures import CallRole, ProposalRole, RoundRole
 from waldur_core.permissions.models import Role, RolePermission, UserRole
 from waldur_core.structure.enums import ProjectKind
 from waldur_core.structure.models import Customer, Project
@@ -68,12 +73,14 @@ from waldur_mastermind.proposal.enums import (
     COIStatuses,
     COITypes,
     ContributorSources,
+    PanelReads,
     ProposalDisclosureLevels,
     ReviewerBidChoices,
     ReviewerPoolInvitationStatuses,
     ReviewerStandings,
     StepContributionStatuses,
     StepKinds,
+    TeamScopes,
     WorkflowStepInstanceStatuses,
 )
 from waldur_mastermind.proposal.models import (
@@ -94,6 +101,7 @@ from waldur_mastermind.proposal.models import (
     CallWorkflowStep,
     COIDisclosureForm,
     ConflictOfInterest,
+    ExpertContract,
     ExpertiseCategory,
     MatchingConfiguration,
     Proposal,
@@ -1082,6 +1090,28 @@ class ImportStructureCommandTest(TestCase):
         # Verify project not created
         self.assertEqual(Project.available_objects.count(), 0)
         self.assertIn("customer", output.lower())
+
+    def test_a_call_role_on_a_round_is_refused(self):
+        """A per-cut-off team is named with the round roles: a call role
+        given on a round would be a grant nothing reads."""
+        user = structure_factories.UserFactory()
+        call_round = proposal_factories.RoundFactory()
+        self._create_test_json(
+            {
+                "user_roles": [
+                    {
+                        "uuid": uuid.uuid4().hex,
+                        "user_uuid": user.uuid.hex,
+                        "role_name": CallRole.PANEL_MEMBER.name,
+                        "scope_type": "proposal.round",
+                        "scope_uuid": call_round.uuid.hex,
+                    }
+                ]
+            }
+        )
+        output = self._call_import_command("-i", self.test_file_path)
+        self.assertIn("is granted on a call, not on a round", output)
+        self.assertFalse(UserRole.objects.filter(user=user).exists())
 
     def test_invalid_content_type_skips_role(self):
         """Test that roles with invalid content types are skipped."""
@@ -5373,6 +5403,55 @@ class CallConfigurationRoundTripTest(TestCase):
             expected_assignment,
         )
 
+    def test_export_then_import_keeps_where_the_team_is_named(self):
+        Call.objects.filter(pk=self.call.pk).update(
+            team_scope=TeamScopes.ROUND, panel_reads=PanelReads.OWN_PANEL
+        )
+        call_command("export_structure", "-o", self.export_path, stdout=StringIO())
+        with open(self.export_path, encoding="utf-8") as f:
+            exported = json.load(f)
+        [row] = [c for c in exported["calls"] if c["uuid"] == self.call.uuid.hex]
+        self.assertEqual(row["team_scope"], TeamScopes.ROUND)
+        self.assertEqual(row["panel_reads"], PanelReads.OWN_PANEL)
+
+        Call.objects.filter(pk=self.call.pk).update(
+            team_scope=TeamScopes.CALL, panel_reads=PanelReads.ALL
+        )
+        call_command(
+            "import_structure", "-i", self.export_path, "--update", stdout=StringIO()
+        )
+        self.call.refresh_from_db()
+        self.assertEqual(self.call.team_scope, TeamScopes.ROUND)
+        self.assertEqual(self.call.panel_reads, PanelReads.OWN_PANEL)
+
+    def test_export_then_import_keeps_expert_contracts(self):
+        Call.objects.filter(pk=self.call.pk).update(requires_expert_contract=True)
+        call_round = proposal_factories.RoundFactory(call=self.call)
+        expert = structure_factories.UserFactory()
+        signed = ExpertContract.objects.create(
+            call=self.call,
+            round=call_round,
+            user=expert,
+            signed_on=datetime.date(2026, 12, 1),
+            reference="EHPC-2026-123",
+        )
+        ExpertContract.objects.create(call=self.call, user=expert)
+        call_command("export_structure", "-o", self.export_path, stdout=StringIO())
+        ExpertContract.objects.all().delete()
+        Call.objects.filter(pk=self.call.pk).update(requires_expert_contract=False)
+        call_command(
+            "import_structure", "-i", self.export_path, "--update", stdout=StringIO()
+        )
+        self.call.refresh_from_db()
+        self.assertTrue(self.call.requires_expert_contract)
+        restored = ExpertContract.objects.get(uuid=signed.uuid)
+        self.assertEqual(
+            (restored.round, restored.user, restored.signed_on, restored.reference),
+            (call_round, expert, datetime.date(2026, 12, 1), "EHPC-2026-123"),
+        )
+        unsigned = ExpertContract.objects.get(round__isnull=True)
+        self.assertIsNone(unsigned.signed_on)
+
 
 class AwardedResourcesRoundTripTest(TestCase):
     """What an allocation decision awards travels with the proposal."""
@@ -7373,6 +7452,42 @@ class ReviewerSideRoundTripTest(TestCase):
         # The call is a new row, so rows that name it are compared by uuid.
         self.assertEqual(self._rows(), before)
 
+    def test_a_rounds_pool_and_panel_seats_come_back(self):
+        """On a call whose team is per round, each round's pool entries and
+        panel chair seats come back on that round."""
+        Call.objects.filter(pk=self.call.pk).update(team_scope=TeamScopes.ROUND)
+        call_round = self.proposal.round
+        entry = proposal_factories.CallReviewerPoolFactory(
+            call=self.call,
+            round=call_round,
+            reviewer=proposal_factories.ReviewerProfileFactory(),
+            invited_by=self.call_manager,
+        )
+        CallReviewerPool.objects.filter(pk=entry.pk).update(
+            created=self.PAST, invited_at=self.PAST
+        )
+        chair, vice = (structure_factories.UserFactory() for _ in range(2))
+        for user in (chair, vice):
+            call_round.add_user(user, RoundRole.PANEL_MEMBER)
+        Round.objects.filter(pk=call_round.pk).update(
+            panel_chair=chair, panel_vice_chair=vice
+        )
+        before = self._rows()
+
+        output = self._round_trip()
+
+        self.assertNotIn("Failed", output)
+        self.assertNotIn("Skipping", output)
+        self.assertEqual(self._rows(), before)
+        self.assertEqual(
+            CallReviewerPool.objects.get(uuid=entry.uuid).round.uuid, call_round.uuid
+        )
+        imported = Round.objects.get(uuid=call_round.uuid)
+        self.assertEqual(
+            (imported.panel_chair.uuid, imported.panel_vice_chair.uuid),
+            (chair.uuid, vice.uuid),
+        )
+
     def test_the_orcid_credentials_stay_behind(self):
         self._round_trip()
 
@@ -7611,3 +7726,96 @@ class QuestionDependencyValidationTest(TestCase):
         dependency, _ = self._import(self.text, "not_empty", None)
 
         self.assertEqual(dependency.required_answer_value, [])
+
+
+class QuestionSectionTest(TestCase):
+    """The import places a question in its section wherever the file lists it,
+    and an exported form comes back in the order it had."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.temp_dir)
+        self.path = os.path.join(self.temp_dir, "structure.json")
+        self.checklist = checklist_factories.ChecklistFactory(
+            checklist_type="proposal_compliance"
+        )
+
+    def _import(self, *questions, **options):
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump({"questions": questions}, f)
+        output = StringIO()
+        call_command("import_structure", "-i", self.path, stdout=output, **options)
+        return output.getvalue()
+
+    def _row(self, description, question_type="text_input", section=None, **values):
+        return {
+            "uuid": uuid.uuid4().hex,
+            "checklist_uuid": self.checklist.uuid.hex,
+            "description": description,
+            "question_type": question_type,
+            "section_uuid": section and section["uuid"],
+            **values,
+        }
+
+    def _section_of(self, row):
+        return Question.objects.get(uuid=row["uuid"]).section
+
+    def test_question_listed_before_its_section_is_placed_in_it(self):
+        team = self._row("Team", "section")
+        lead = self._row("Lead", section=team)
+        self._import(lead, team)
+        self.assertEqual(self._section_of(lead).description, "Team")
+
+    def test_missing_section_is_reported(self):
+        other = checklist_factories.QuestionFactory(question_type="section")
+        plain = self._row("Plain")
+        for section in (
+            {"uuid": uuid.uuid4().hex},
+            {"uuid": "not a uuid"},
+            {"uuid": other.uuid.hex},
+            plain,
+        ):
+            with self.subTest(section=section):
+                lead = self._row("Lead", section=section)
+                output = self._import(plain, lead)
+                self.assertIsNone(self._section_of(lead))
+                self.assertIn(
+                    f"Question {lead['uuid']} is left outside a section", output
+                )
+
+    def test_existing_question_moves_only_when_updating(self):
+        team, budget = self._row("Team", "section"), self._row("Budget", "section")
+        lead = self._row("Lead", section=team)
+        self._import(team, budget, lead)
+        moved = {**lead, "section_uuid": budget["uuid"]}
+        self._import(moved)
+        self.assertEqual(self._section_of(lead).description, "Team")
+        self._import(moved, update=True)
+        self.assertEqual(self._section_of(lead).description, "Budget")
+        self._import({**lead, "section_uuid": None}, update=True)
+        self.assertIsNone(self._section_of(lead))
+
+    def test_questions_of_the_same_order_keep_their_places(self):
+        def question(description, **values):
+            return checklist_factories.QuestionFactory(
+                checklist=self.checklist, description=description, order=0, **values
+            )
+
+        question("First")
+        section = question("Team", question_type="section")
+        question("Lead", section=section)
+        question("Last")
+        call_command("export_structure", "-o", self.path, stdout=StringIO())
+        self.checklist.questions.all().delete()
+        with open(self.path, encoding="utf-8") as f:
+            self._import(*json.load(f)["questions"])
+        self.assertEqual(
+            [
+                (
+                    question.description,
+                    question.section and question.section.description,
+                )
+                for question in self.checklist.get_questions()
+            ],
+            [("First", None), ("Team", None), ("Lead", "Team"), ("Last", None)],
+        )

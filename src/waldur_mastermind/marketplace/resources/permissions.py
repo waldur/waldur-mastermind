@@ -5,7 +5,6 @@ from rest_framework import exceptions
 
 from waldur_core.configuration import config
 from waldur_core.core import access
-from waldur_core.core import exceptions as core_exceptions
 from waldur_core.core.permissions import has_staff_access, has_support_access
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import (
@@ -13,10 +12,7 @@ from waldur_core.permissions.utils import (
     permission_factory,
 )
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.enums import (
-    ResourceStates,
-)
-from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 
@@ -70,30 +66,6 @@ user_can_terminate_resource = permission_factory(
     PermissionEnum.TERMINATE_RESOURCE,
     resources_utils.TERMINATE_RESOURCE_SOURCES,
 )
-
-
-def validate_resource_terminate_state(resource: resources_models.Resource) -> None:
-    """Allow terminate on OK/ERRED resources and on TERMINATING with pending approval."""
-    if resource.state in (ResourceStates.OK, ResourceStates.ERRED):
-        return
-    if (
-        resource.state == ResourceStates.TERMINATING
-        and orders_utils.get_pending_consumer_terminate_order(resource)
-    ):
-        return
-
-    states_names = dict(ResourceStates.CHOICES)
-    ok_or_erred = ", ".join(
-        str(states_names[state]) for state in (ResourceStates.OK, ResourceStates.ERRED)
-    )
-    terminating_pending = str(states_names[ResourceStates.TERMINATING])
-    raise core_exceptions.IncorrectStateException(
-        _(
-            "Valid states for operation: %(ok_or_erred)s, or %(terminating)s "
-            "when a termination order is pending consumer approval."
-        )
-        % {"ok_or_erred": ok_or_erred, "terminating": terminating_pending}
-    )
 
 
 @access.describes(
@@ -241,3 +213,14 @@ def check_tos_consent_permission(request, view, obj=None):
             f"Your Terms of Service consent for '{offering.name}' has expired. "
             f"Please accept the updated Terms of Service (version {active_tos.version}) "
         )
+
+
+def check_order_creation_permission_for_limit_change_request(
+    request, view, obj: resources_models.ResourceLimitChangeRequest | None = None
+):
+    """Approving a request submits a marketplace order on the requester's
+    behalf, so the approver needs order creation rights as well. Rejecting
+    creates nothing and is deliberately not gated on this."""
+    if not obj:
+        return
+    orders_permissions.check_order_creation_permission(request, view, obj.resource)

@@ -23,8 +23,8 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import resource_checks
 from waldur_mastermind.marketplace.resources import services as resources_services
-from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace.tests import utils as test_utils
 from waldur_mastermind.marketplace.tests.test_order_crud import BaseOrderCreateTest
@@ -822,7 +822,7 @@ class ResourceDerivedLimitsUpdateTest(DerivedLimitsOrderMixin, test.APITestCase)
 
     def test_derived_limit_cannot_be_reallocated(self):
         with self.assertRaises(ValidationError) as context:
-            resources_utils.validate_reallocation(
+            resource_checks.check_reallocation(
                 self.resource,
                 {"backup": 10},
                 [{"resource_uuid": "0" * 32, "allocated_limits": {"backup": 10}}],

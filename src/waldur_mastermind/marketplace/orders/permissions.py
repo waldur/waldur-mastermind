@@ -36,7 +36,7 @@ from waldur_mastermind.marketplace.permissions import (
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 
-def validate_public_offering(
+def check_public_offering_permission(
     offering: catalog_models.Offering, project: structure_models.Project, request
 ):
     """The project's organization may order the public ``offering``."""
@@ -72,7 +72,7 @@ def may_order_in_project(request, project: structure_models.Project) -> bool:
     )
 
 
-def validate_plan_access(
+def check_plan_permission(
     plan: catalog_models.Plan, project: structure_models.Project, request
 ):
     """The project's organization may order on ``plan``, by its organization
@@ -90,7 +90,7 @@ def validate_plan_access(
     )
 
 
-def validate_private_offering(
+def check_private_offering_permission(
     offering: catalog_models.Offering, project: structure_models.Project, request
 ):
     """The project's organization may order the private ``offering``."""

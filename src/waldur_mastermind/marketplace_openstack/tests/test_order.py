@@ -24,7 +24,7 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
 )
 from waldur_mastermind.marketplace.orders import utils as orders_utils
-from waldur_mastermind.marketplace.orders.utils import validate_order
+from waldur_mastermind.marketplace.orders.order_checks import check_offering_type_rules
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace_openstack import handlers
 from waldur_mastermind.marketplace_openstack.processors import InstanceDeleteProcessor
@@ -843,7 +843,7 @@ class InstancePreFlightCheckTest(test.APITestCase):
         order, request = self._build_order()
 
         with self.assertRaises(rf_serializers.ValidationError):
-            validate_order(order, request)
+            check_offering_type_rules(order, request)
 
         mock_backend.return_value.get_allocation_candidates.assert_called_once_with(
             resources={"VCPU": 2, "MEMORY_MB": 2048}
@@ -857,7 +857,7 @@ class InstancePreFlightCheckTest(test.APITestCase):
         }
         order, request = self._build_order()
 
-        validate_order(order, request)
+        check_offering_type_rules(order, request)
 
         mock_backend.return_value.get_allocation_candidates.assert_called_once()
 
@@ -871,7 +871,7 @@ class InstancePreFlightCheckTest(test.APITestCase):
         with self.assertLogs(
             "waldur_mastermind.marketplace_openstack.processors", level="WARNING"
         ) as logs:
-            validate_order(order, request)
+            check_offering_type_rules(order, request)
 
         self.assertTrue(
             any("Placement is unavailable" in message for message in logs.output)
@@ -881,7 +881,7 @@ class InstancePreFlightCheckTest(test.APITestCase):
     def test_check_is_skipped_when_option_disabled(self, mock_backend):
         order, request = self._build_order(pre_flight_check_enabled=False)
 
-        validate_order(order, request)
+        check_offering_type_rules(order, request)
 
         mock_backend.return_value.get_allocation_candidates.assert_not_called()
 
@@ -909,7 +909,7 @@ class InstanceDeleteTest(test.APITestCase):
         url = marketplace_factories.OrderFactory.get_url(self.order, "terminate")
         request = test.APIRequestFactory().post(url)
         request.user = self.fixture.user
-        validate_order(self.order, request)
+        check_offering_type_rules(self.order, request)
 
     def test_deletion_is_scheduled(self):
         self.trigger_deletion()
@@ -1069,7 +1069,7 @@ class InstanceDeleteTest(test.APITestCase):
         url = marketplace_factories.OrderFactory.get_url(self.order, "terminate")
         request = test.APIRequestFactory().post(url)
         request.user = self.fixture.user
-        validate_order(self.order, request)
+        check_offering_type_rules(self.order, request)
 
 
 class VolumeCreateTest(test.APITestCase):

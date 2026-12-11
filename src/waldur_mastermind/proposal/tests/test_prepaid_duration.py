@@ -113,7 +113,7 @@ class PrepaidDurationTest(PrepaidFixture, test.APITestCase):
     def test_review_outlasting_the_period_still_grants_it_in_full(self):
         # The stored date is absolute and computed when the request was
         # drafted. A proposal reviewed for longer than the period it asked for
-        # carries a date in the past, which validate_end_date rejects; the
+        # carries a date in the past, which resource_checks.clean_end_date rejects; the
         # length is what must survive.
         requested_resource = self._request(
             (datetime.date.today() - datetime.timedelta(days=30)).isoformat()

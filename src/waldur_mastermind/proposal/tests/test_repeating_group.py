@@ -237,3 +237,25 @@ class RepeatingGroupDisplayTest(test.APITestCase):
         answer = dry_run.example_answer(self.group)
         self.assertEqual(len(answer), 2)
         self.assertEqual(set(answer[0]), {self.name.uuid.hex, self.kind.uuid.hex})
+
+    def test_dry_run_rows_keep_the_rules_across_rows(self):
+        share = checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            parent=self.group,
+            description="Share",
+            question_type=checklist_enums.QuestionTypes.NUMBER,
+            min_value=0,
+            operator="",
+            order=3,
+        )
+        self.group.min_items = 3
+        self.group.column_totals = [
+            {"question": share.uuid.hex, "max": 100, "exact": True}
+        ]
+        # The totalled column must differ from row to row as well.
+        self.group.unique_columns = [self.name.uuid.hex, share.uuid.hex]
+        self.group.save()
+        answer = dry_run.example_answer(self.group)
+        self.assertEqual(len(answer), 3)
+        self.assertEqual(self.group.column_rule_errors(answer), [])
+        self.assertEqual(self.group.column_total_shortfalls(answer), [])

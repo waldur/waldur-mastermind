@@ -41,6 +41,7 @@ from waldur_mastermind.marketplace.managers import (
 )
 from waldur_mastermind.proposal import (
     archive,
+    call_team,
     change_requests,
     coi_declarations,
     contributions,
@@ -265,8 +266,9 @@ class Standing:
         # Every offering the user holds a role on: its managers, and those
         # its part of a step can be handed to.
         self.offering_team_ids = set(contributions.offering_ids_with_role_of(user))
-        # Call id -> the call roles held on it, by name and by template name,
-        # as ``get_users(call, role_name=...)`` matches them.
+        # Call id -> the call roles held on it or on one of its rounds, by
+        # name and by template name, as ``get_users(call, role_name=...)``
+        # matches them.
         self.call_roles: dict[int, set[str]] = {}
         for call_id, name, template in permissions_models.UserRole.objects.filter(
             user=user,
@@ -275,6 +277,30 @@ class Standing:
         ).values_list("object_id", "role__name", "role__template__name"):
             held = self.call_roles.setdefault(call_id, set())
             held.update(filter(None, (name, template)))
+        round_grants = permissions_models.UserRole.objects.filter(
+            user=user,
+            is_active=True,
+            content_type=ContentType.objects.get_for_model(models.Round),
+        ).values_list("object_id", "role__name", "role__template__name")
+        call_of_round = dict(
+            models.Round.objects.filter(
+                pk__in=[round_id for round_id, _, _ in round_grants]
+            ).values_list("pk", "call_id")
+        )
+        for round_id, name, template in round_grants:
+            if round_id in call_of_round:
+                held = self.call_roles.setdefault(call_of_round[round_id], set())
+                held.update(filter(None, (name, template)))
+        # A panel member's or a reviewer's: the rounds and calls they hold
+        # the role for (``call_team``).
+        self.team_round_ids = {
+            name: set(call_team.round_ids(user, name).values_list("pk", flat=True))
+            for name in call_team.TEAM_PERMISSIONS
+        }
+        self.team_call_ids = {
+            name: set(call_team.call_ids(user, name).values_list("pk", flat=True))
+            for name in call_team.TEAM_PERMISSIONS
+        }
         # Managing organisations whose calls the user drives as organiser.
         self.organiser_ids = set(
             _role_scope_ids(
@@ -311,6 +337,10 @@ class Standing:
         # their place.
         self.staffed_offering_ids: set[int] = set()
         self.held_call_roles: dict[int, set[str]] = {}
+        # Team role -> the rounds somebody holds it for.
+        self.staffed_team_rounds: dict[str, set[int]] = {
+            name: set() for name in call_team.TEAM_PERMISSIONS
+        }
         self._offerings: dict[int, catalog_models.Offering] = {}
 
     def offering(self, offering_id):
@@ -335,6 +365,10 @@ class Standing:
     # --- per call ------------------------------------------------------------
 
     def holds_call_role(self, call, role_name) -> bool:
+        """Whether the user holds ``role_name`` on ``call``: a panel
+        member's or a reviewer's, on the call or one of its rounds."""
+        if call_team.is_team_role(role_name):
+            return call.pk in self.team_call_ids[role_name]
         return role_name in self.call_roles.get(call.pk, ())
 
     def manages_call_workflow(self, call) -> bool:
@@ -397,6 +431,8 @@ class Standing:
                 object_id__in=call_ids,
             ).values_list("object_id", "role__name", "role__template__name"):
                 self.held_call_roles[call_id].update(filter(None, (name, template)))
+            for name, staffed in self.staffed_team_rounds.items():
+                staffed.update(call_team.staffed_round_ids(call_ids, name))
 
     def on_team(self, proposal) -> bool:
         return proposal.pk in self.team_proposal_ids
@@ -404,7 +440,10 @@ class Standing:
     def holds_call_role_on(self, proposal, call, role_name) -> bool:
         """``permissions.holds_call_role_on_proposal``, but for a reviewer's
         work on the proposal, which the caller checks."""
-        if not self.holds_call_role(call, role_name):
+        if call_team.is_team_role(role_name):
+            if proposal.round_id not in self.team_round_ids[role_name]:
+                return False
+        elif not self.holds_call_role(call, role_name):
             return False
         return (
             role_name == RoleEnum.CALL_MANAGER
@@ -414,9 +453,8 @@ class Standing:
     def chairs_panel_for(self, proposal, call) -> bool:
         """``permissions.chairs_panel_for``, but for the applicant team,
         which the caller checks."""
-        return self.user.pk in (
-            call.panel_chair_id,
-            call.panel_vice_chair_id,
+        return self.user.pk in call_team.chair_ids(
+            call, proposal.round
         ) and self.holds_call_role_on(proposal, call, RoleEnum.CALL_PANEL_MEMBER)
 
     def acts_for_applicant(self, proposal) -> bool:
@@ -656,9 +694,12 @@ class StepWork:
         """
         completer = self.call_step.completer
         if completer == ResponsibleRoles.PANEL_CHAIR:
-            seated = self.call.panel_chair_id or self.call.panel_vice_chair_id
+            seated = call_team.chair_ids(self.call, self.proposal.round)
             return "" if seated else completer
         role_name = proposal_permissions.RESPONSIBLE_ROLE_TO_CALL_ROLE.get(completer)
+        if call_team.is_team_role(role_name):
+            staffed = self.standing.staffed_team_rounds[role_name]
+            return "" if self.proposal.round_id in staffed else completer
         if completer != ResponsibleRoles.CALL_MANAGER and role_name:
             held = self.standing.held_call_roles.get(self.call.pk, set())
             return "" if role_name in held else completer
