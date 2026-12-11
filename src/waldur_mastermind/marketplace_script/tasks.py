@@ -53,7 +53,7 @@ def pull_resource(resource_id):
         key.upper(): json.dumps(value) if isinstance(value, dict | list) else str(value)
         for key, value in dict(serializer.data).items()
     }
-    # ORDER_UUID is required for k8s job naming; use resource UUID for pull operations
+    # Scripts receive ORDER_UUID as for an order; a pull has none, so the run gets one
     environment["ORDER_UUID"] = f"{resource.uuid}-{uuid.uuid4().hex[:8]}"
     for opt in options.get("environ", []):
         if isinstance(opt, dict):
@@ -163,7 +163,7 @@ def resource_options_have_been_changed(resource_id, options_old):
         key.upper(): json.dumps(value) if isinstance(value, dict | list) else str(value)
         for key, value in dict(serializer.data).items()
     }
-    # ORDER_UUID is required for k8s job naming; use resource UUID for options handler
+    # Scripts receive ORDER_UUID as for an order; an options change has none
     environment["ORDER_UUID"] = f"{resource.uuid}-{uuid.uuid4().hex[:8]}"
     for opt in options.get("environ", []):
         if isinstance(opt, dict):

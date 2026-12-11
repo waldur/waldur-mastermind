@@ -148,6 +148,16 @@ def construct_k8s_job_spec(image, command, volume_name, config_map_name, environ
     script_volume_mount = k8s.client.V1VolumeMount(
         name=volume_name, mount_path="/work/script", sub_path="script"
     )
+    # Service providers run code of their choosing here. Requests and limits
+    # sit on the container: pod-level resources are a recent field that
+    # clusters older than its introduction drop. runAsNonRoot is not set,
+    # since the built-in images run as root and the ansible one needs a
+    # writable home.
+    limits = {"cpu": "500m", "memory": "512Mi"}
+    # Without a limit a script can fill the node's disk with files or logs.
+    # Kubernetes takes the request to be the limit when only the limit is set.
+    if config.K8S_JOB_EPHEMERAL_STORAGE_LIMIT:
+        limits["ephemeral-storage"] = config.K8S_JOB_EPHEMERAL_STORAGE_LIMIT
     container = k8s.client.V1Container(
         name="runner",
         image=image,
@@ -155,6 +165,15 @@ def construct_k8s_job_spec(image, command, volume_name, config_map_name, environ
         volume_mounts=[script_volume_mount],
         working_dir="/work",
         env=env,
+        resources=k8s.client.V1ResourceRequirements(
+            requests={"cpu": "100m", "memory": "256Mi"},
+            limits=limits,
+        ),
+        security_context=k8s.client.V1SecurityContext(
+            allow_privilege_escalation=False,
+            capabilities=k8s.client.V1Capabilities(drop=["ALL"]),
+            seccomp_profile=k8s.client.V1SeccompProfile(type="RuntimeDefault"),
+        ),
     )
     template = k8s.client.V1PodTemplateSpec(
         metadata=k8s.client.V1ObjectMeta(
@@ -164,10 +183,11 @@ def construct_k8s_job_spec(image, command, volume_name, config_map_name, environ
             restart_policy="Never",
             containers=[container],
             volumes=[script_volume],
-            resources=k8s.client.V1ResourceRequirements(
-                requests={"cpu": "100m", "memory": "256Mi"},
-                limits={"cpu": "500m", "memory": "512Mi"},
-            ),
+            # The script has no business with the Kubernetes API, and the
+            # namespace's default service account may carry rights to it.
+            automount_service_account_token=False,
+            # Nor with the addresses of the namespace's other Services.
+            enable_service_links=False,
         ),
     )
     spec = k8s.client.V1JobSpec(
@@ -184,9 +204,13 @@ def execute_script_in_k8s(image, command, src, dry_run=False, **kwargs):
     from the K8S_CONFIG_PATH setting
     """
     env = kwargs["environment"]
-    job_name = f"job-{env['ORDER_UUID']}"
-    config_map_name = f"script-{env['ORDER_UUID']}"
-    volume_name = f"volume-{env['ORDER_UUID']}"
+    # Named per run, not after ORDER_UUID: a provider can set that variable
+    # through environ and so name the objects of another run, which this
+    # run's cleanup would then delete.
+    run_id = os.urandom(16).hex()
+    job_name = f"job-{run_id}"
+    config_map_name = f"script-{run_id}"
+    volume_name = f"volume-{run_id}"
 
     k8s_backend = kubernetes_backend.KubernetesBackend(
         kubeconfig_file_path=config.K8S_CONFIG_PATH
