@@ -1,5 +1,8 @@
 import base64
 import datetime
+import decimal
+import math
+import unicodedata
 import uuid
 from typing import NamedTuple
 
@@ -16,6 +19,56 @@ from waldur_core.media import models as media_models
 from waldur_core.media import utils as media_utils
 
 from . import enums, utils
+
+# Question types a repeating group's answers may be told to differ in: those
+# whose answers compare as values.
+UNIQUE_COLUMN_TYPES = frozenset(
+    {
+        enums.QuestionTypes.SINGLE_SELECT,
+        enums.QuestionTypes.MULTI_SELECT,
+        enums.QuestionTypes.TEXT_INPUT,
+        enums.QuestionTypes.NUMBER,
+        enums.QuestionTypes.DATE,
+        enums.QuestionTypes.YEAR,
+        enums.QuestionTypes.EMAIL,
+        enums.QuestionTypes.URL,
+        enums.QuestionTypes.COUNTRY,
+        enums.QuestionTypes.PHONE_NUMBER,
+    }
+)
+
+
+def _format_decimal(value: decimal.Decimal) -> str:
+    """A number as a person writes it: 140, not 140.0000; a very large or
+    small one in scientific notation."""
+    value = value.normalize()
+    if value and not -6 <= value.adjusted() <= 15:
+        return format(value, ".6g")
+    return format(value, "f")
+
+
+def _comparable(question, value):
+    """``value`` as an answer to ``question`` that compares equal to the
+    same answer written differently: options by their UUIDs in hex, a number
+    by its value, a date by the day it names, text without case, Unicode
+    variants or runs of spaces."""
+    kind = question.question_type
+    if kind in utils.SELECT_QUESTION_TYPES:
+        values = value if isinstance(value, list) else [value]
+        return frozenset(utils.uuid_hex_or_none(v) or str(v) for v in values)
+    if kind in (enums.QuestionTypes.NUMBER, enums.QuestionTypes.YEAR):
+        try:
+            return decimal.Decimal(str(value))
+        except decimal.DecimalException:
+            return str(value)
+    if kind == enums.QuestionTypes.DATE and isinstance(value, str):
+        try:
+            return utils.parse_date(value)
+        except (ValueError, OverflowError, TypeError):
+            return value
+    if isinstance(value, str):
+        return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+    return str(value)
 
 
 class CompletionProgress(NamedTuple):
@@ -217,6 +270,25 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         null=True,
         blank=True,
         help_text=_("Most rows a REPEATING_GROUP answer may have."),
+    )
+    column_totals = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=_(
+            "Limits on the sum of a number column of a REPEATING_GROUP, as "
+            "objects {question: <UUID of a number question of the group>, "
+            "max: <number>, exact: <bool>}. The rows may add up to at most "
+            "max; with exact, the group counts as answered only when they add "
+            "up to max exactly."
+        ),
+    )
+    unique_columns = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=_(
+            "UUIDs of questions of a REPEATING_GROUP whose answers must differ "
+            "from row to row."
+        ),
     )
     question_type = models.CharField(
         max_length=20,
@@ -610,7 +682,127 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                             else ""
                         )
                     )
+        if not errors:
+            errors.extend(self.column_rule_errors(answer_data, hidden))
         return errors
+
+    def column_rules(self, hidden=frozenset()):
+        """The group's column totals as ``(question, max, exact)`` and its
+        unique columns as questions, leaving out rules on a question that is
+        no longer a fitting question of the group or that is hidden."""
+        if not self.column_totals and not self.unique_columns:
+            return [], []
+        children = {
+            child.uuid.hex: child
+            for child in self.get_children()
+            if child.id not in hidden
+        }
+        totals = []
+        for rule in self.column_totals or []:
+            if not isinstance(rule, dict):
+                continue
+            child = children.get(utils.uuid_hex_or_none(rule.get("question")))
+            if child is None or child.question_type != enums.QuestionTypes.NUMBER:
+                continue
+            try:
+                maximum = decimal.Decimal(str(rule.get("max")))
+            except decimal.DecimalException:
+                continue
+            if not maximum.is_finite():
+                continue
+            totals.append((child, maximum, bool(rule.get("exact"))))
+        unique = []
+        for key in self.unique_columns or []:
+            child = children.get(utils.uuid_hex_or_none(key))
+            if child is not None and child.question_type in UNIQUE_COLUMN_TYPES:
+                unique.append(child)
+        return totals, unique
+
+    @staticmethod
+    def _column_cells(answer_data, child):
+        """The cells of ``child``'s column, as ``(row number, value)``, leaving
+        out rows that do not answer it."""
+        for number, row in enumerate(answer_data, start=1):
+            if not isinstance(row, dict):
+                continue
+            for key, value in row.items():
+                if utils.uuid_hex_or_none(key) == child.uuid.hex and value not in (
+                    None,
+                    "",
+                    [],
+                ):
+                    yield number, value
+
+    def column_total(self, answer_data, child) -> decimal.Decimal:
+        """The sum of ``child``'s number column over the rows."""
+        total = decimal.Decimal(0)
+        for _row, value in self._column_cells(answer_data, child):
+            if isinstance(value, bool):
+                continue  # refused as a cell of the wrong type
+            try:
+                number = decimal.Decimal(str(value))
+                if number.is_finite():
+                    total += number
+            except decimal.DecimalException:
+                continue  # refused as a cell of the wrong type
+        return total
+
+    def column_rule_errors(self, answer_data, hidden=frozenset()) -> list[str]:
+        """What breaks the group's rules across rows, as messages naming the
+        column: a number column adding up to more than its total, or the same
+        answer in two rows of a unique column. A total that must be met
+        exactly may fall short here; ``is_group_answer_complete`` holds the
+        group to it."""
+        if not isinstance(answer_data, list):
+            return []
+        totals, unique = self.column_rules(hidden)
+        errors = []
+        for child, maximum, _exact in totals:
+            total = self.column_total(answer_data, child)
+            if total > maximum:
+                errors.append(
+                    _(
+                        "“%(question)s” adds up to %(total)s over the rows; "
+                        "at most %(max)s is allowed."
+                    )
+                    % {
+                        "question": child.description,
+                        "total": _format_decimal(total),
+                        "max": _format_decimal(maximum),
+                    }
+                )
+        for child in unique:
+            seen = {}
+            for number, value in self._column_cells(answer_data, child):
+                key = _comparable(child, value)
+                if key in seen:
+                    errors.append(
+                        _(
+                            "“%(question)s” has the same answer in rows "
+                            "%(first)s and %(row)s; each row needs a different one."
+                        )
+                        % {
+                            "question": child.description,
+                            "first": seen[key],
+                            "row": number,
+                        }
+                    )
+                    break
+                seen[key] = number
+        return errors
+
+    def column_total_shortfalls(self, answer_data, hidden=frozenset()):
+        """The exact totals the rows do not meet, as ``(question, total,
+        required)``."""
+        totals, _unique = self.column_rules(hidden)
+        shortfalls = []
+        for child, maximum, exact in totals:
+            if not exact:
+                continue
+            total = self.column_total(answer_data, child)
+            if total != maximum:
+                shortfalls.append((child, total, maximum))
+        return shortfalls
 
     def is_group_answer_complete(self, answer_data, hidden=frozenset()) -> bool:
         """Whether a repeating group is fully answered: its rows can be saved,
@@ -627,6 +819,8 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         ):
             return False
         if self.min_items is not None and len(answer_data) < self.min_items:
+            return False
+        if self.column_total_shortfalls(answer_data, hidden):
             return False
         required = [
             child.uuid.hex
@@ -715,11 +909,17 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             # String values should be handled by the basic type validation first
             # Convert string numbers to float for validation
             try:
+                if isinstance(answer_data, bool):
+                    return False
                 if isinstance(answer_data, str):
                     numeric_value = float(answer_data)
                 elif isinstance(answer_data, int | float):
                     numeric_value = float(answer_data)
                 else:
+                    return False
+                # NaN passes any range, and neither it nor infinity is a number
+                # anyone answers.
+                if not math.isfinite(numeric_value):
                     return False
 
                 # Check minimum value

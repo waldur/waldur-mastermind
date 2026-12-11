@@ -6981,6 +6981,8 @@ class Command(BaseCommand):
                     else None,
                     "min_items": question_data.get("min_items"),
                     "max_items": question_data.get("max_items"),
+                    "column_totals": question_data.get("column_totals") or [],
+                    "unique_columns": question_data.get("unique_columns") or [],
                     # Set once every question exists, see below.
                     "section": None,
                 }

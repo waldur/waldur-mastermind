@@ -15,6 +15,21 @@ def _recompute_completions(checklist_id):
     )
 
 
+# The fields of a question that decide whether a completion is complete:
+# whether it must be answered, when it is shown, and which rows count as an
+# answer.
+COMPLETION_FIELDS = (
+    "required",
+    "dependency_logic_operator",
+    "section_id",
+    "question_type",
+    "min_items",
+    "max_items",
+    "column_totals",
+    "unique_columns",
+)
+
+
 def remember_question_visibility_fields(sender, instance, raw=False, **kwargs):
     """Keep the fields completion depends on, to tell on save whether they changed."""
     if raw or not instance.pk:
@@ -22,9 +37,7 @@ def remember_question_visibility_fields(sender, instance, raw=False, **kwargs):
         return
     instance._previous_completion_fields = (
         models.Question.objects.filter(pk=instance.pk)
-        .values_list(
-            "required", "dependency_logic_operator", "section_id", "question_type"
-        )
+        .values_list(*COMPLETION_FIELDS)
         .first()
     )
 
@@ -33,17 +46,13 @@ def recompute_completions_on_question_change(
     sender, instance, created=False, raw=False, **kwargs
 ):
     """A question that becomes required, whose dependencies combine
-    differently, that moves between sections or that changes type changes
-    which completions are complete."""
+    differently, that moves between sections, that changes type or whose
+    rows are held to other rules (``COMPLETION_FIELDS``) changes which
+    completions are complete."""
     if raw:
         return
     previous = getattr(instance, "_previous_completion_fields", None)
-    current = (
-        instance.required,
-        instance.dependency_logic_operator,
-        instance.section_id,
-        instance.question_type,
-    )
+    current = tuple(getattr(instance, field) for field in COMPLETION_FIELDS)
     if (created and instance.required) or (previous and previous != current):
         _recompute_completions(instance.checklist_id)
 

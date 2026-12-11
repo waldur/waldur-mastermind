@@ -1719,6 +1719,8 @@ class Command(BaseCommand):
                     else None,
                     "min_items": question.min_items,
                     "max_items": question.max_items,
+                    "column_totals": question.column_totals,
+                    "unique_columns": question.unique_columns,
                     "section_uuid": question.section.uuid.hex
                     if question.section
                     else None,

@@ -53,6 +53,7 @@ Features add their actions to ``ACTION_HANDLERS`` and their step fields to
 """
 
 import contextlib
+import decimal
 import json
 import logging
 import time
@@ -1391,6 +1392,68 @@ def _number(value, default):
     return int(value) if value.is_integer() else value
 
 
+def _example_rows(group):
+    """Placeholder rows of a repeating group, as many as it needs, that keep
+    its rules across rows: a number column with a total shares it out between
+    the rows, and a column whose answers must differ varies from row to row
+    as far as its type allows."""
+    count = max(1, group.min_items or 0)
+    children = group.get_children()
+    rows = [
+        {child.uuid.hex: example_answer(child) for child in children}
+        for _ in range(count)
+    ]
+    totals, unique = group.column_rules()
+    totalled = set()
+    for child, maximum, _exact in totals:
+        totalled.add(child.pk)
+        # Shares in the ratio 1 : 2 : ... : n, so that they differ from row to
+        # row too; the first row takes what rounding leaves over.
+        weights = range(1, count + 1)
+        cent = decimal.Decimal("0.01")
+        shares = [
+            (maximum * weight / sum(weights)).quantize(cent, decimal.ROUND_DOWN)
+            for weight in weights
+        ]
+        shares[0] += maximum - sum(shares)
+        for row, share in zip(rows, shares):
+            row[child.uuid.hex] = _number(share, 0)
+    for child in unique:
+        if child.pk in totalled:
+            continue
+        for number, row in enumerate(rows):
+            if number:
+                row[child.uuid.hex] = _varied(child, row[child.uuid.hex], number)
+    return rows
+
+
+def _varied(question, value, number):
+    """``value``, a placeholder answer to ``question``, made the ``number``th
+    different one."""
+    kind = question.question_type
+    if kind in (QuestionTypes.SINGLE_SELECT, QuestionTypes.MULTI_SELECT):
+        options = list(question.question_options.order_by("order", "id"))
+        if number < len(options):
+            option = options[number].uuid.hex
+            return [option] if kind == QuestionTypes.MULTI_SELECT else option
+        return value
+    if kind in (QuestionTypes.NUMBER, QuestionTypes.YEAR):
+        # Down from the highest allowed, or up from the placeholder.
+        step = -number if question.max_value is not None else number
+        return _number(decimal.Decimal(str(value)) + step, 0)
+    if kind == QuestionTypes.DATE:
+        return (timezone.localdate() - timedelta(days=number)).isoformat()
+    if kind == QuestionTypes.EMAIL:
+        return f"example{number}@{EXAMPLE_DOMAIN}"
+    if kind == QuestionTypes.URL:
+        return f"https://{EXAMPLE_DOMAIN}/{number}"
+    if kind == QuestionTypes.PHONE_NUMBER:
+        return f"+155555501{number:02d}"
+    if isinstance(value, str):
+        return f"{value} {number + 1}"
+    return value
+
+
 def example_answer(question):
     """A placeholder answer of the question's type: the highest a rating
     allows, so a score gate reads it as a pass."""
@@ -1398,10 +1461,7 @@ def example_answer(question):
     if kind in QuestionTypes.DISPLAY_ONLY_TYPES:
         return None
     if kind == QuestionTypes.REPEATING_GROUP:
-        row = {
-            child.uuid.hex: example_answer(child) for child in question.get_children()
-        }
-        return [row] * max(1, question.min_items or 0)
+        return _example_rows(question)
     if kind == QuestionTypes.BOOLEAN:
         return True
     if kind in (QuestionTypes.NUMBER, QuestionTypes.YEAR):
