@@ -6,6 +6,7 @@ from . import enums, models
 
 
 class ChecklistFilter(django_filters.FilterSet):
+    name = django_filters.CharFilter(lookup_expr="icontains")
     checklist_type = django_filters.ChoiceFilter(
         field_name="checklist_type",
         choices=enums.ChecklistTypes.CHOICES,
