@@ -39,9 +39,14 @@ class ExecuteScriptInK8sCleanupTest(TestCase):
                 environment=environment,
             )
 
+        job_name = mock_backend.create_k8s_job.call_args.args[0]
+        config_map_name = mock_backend.create_k8s_config_map.call_args.args[0]
+        # Named per run, not after the ORDER_UUID a provider can set.
+        self.assertNotIn("test-order-uuid", job_name)
+        self.assertNotIn("test-order-uuid", config_map_name)
         mock_backend.delete_job_from_k8s.assert_called_once_with(
-            "job-test-order-uuid-abc12345", "test-namespace"
+            job_name, "test-namespace"
         )
         mock_backend.delete_config_map_from_k8s.assert_called_once_with(
-            "script-test-order-uuid-abc12345", "test-namespace"
+            config_map_name, "test-namespace"
         )

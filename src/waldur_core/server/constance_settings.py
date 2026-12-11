@@ -586,6 +586,12 @@ CONSTANCE_CONFIG = {
         30 * 60,
         "Timeout for execution of one Kubernetes job in seconds",
     ),
+    "K8S_JOB_EPHEMERAL_STORAGE_LIMIT": (
+        "1Gi",
+        "Local disk a script Job may use: its writable layer, logs and scratch "
+        "files, as a Kubernetes quantity such as 1Gi. The kubelet evicts a pod "
+        "that exceeds it, and the order fails. Empty means no limit.",
+    ),
     "ENABLE_STRICT_CHECK_ACCEPTING_INVITATION": (
         False,
         "If true, the email of the user accepting an invitation must match the "
@@ -2334,6 +2340,7 @@ CONSTANCE_CONFIG_FIELDSETS = {
         "K8S_NAMESPACE",
         "K8S_CONFIG_PATH",
         "K8S_JOB_TIMEOUT",
+        "K8S_JOB_EPHEMERAL_STORAGE_LIMIT",
     ),
     "Notifications": (
         "COMMON_FOOTER_TEXT",
