@@ -10280,34 +10280,34 @@ class ProposalViewSet(
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Validate input data
-        submit_serializer = checklist_serializers.AnswerSubmitSerializer(
-            data=request.data,
-            many=True,
-            context={"completion": completion, "request": request},
-        )
-        submit_serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            completion.lock()
+            submit_serializer = checklist_serializers.AnswerSubmitSerializer(
+                data=request.data,
+                many=True,
+                context={"completion": completion, "request": request},
+            )
+            submit_serializer.is_valid(raise_exception=True)
 
-        # Process each answer
-        for answer_data in submit_serializer.validated_data:
-            question = answer_data["question"]
-            answer_value = answer_data["answer_data"]
+            for answer_data in submit_serializer.validated_data:
+                question = answer_data["question"]
+                answer_value = answer_data["answer_data"]
 
-            if answer_value is None:
-                # Remove answer (hard delete)
-                checklist_models.Answer.objects.filter(
-                    completion=completion,
-                    question=question,
-                    user=request.user,
-                ).delete()
-            else:
-                # Create or update answer using direct foreign key
-                checklist_models.Answer.objects.update_or_create(
-                    completion=completion,
-                    question=question,
-                    user=request.user,
-                    defaults={"answer_data": answer_value},
-                )
+                if answer_value is None:
+                    # Remove answer (hard delete)
+                    checklist_models.Answer.objects.filter(
+                        completion=completion,
+                        question=question,
+                        user=request.user,
+                    ).delete()
+                else:
+                    # Create or update answer using direct foreign key
+                    checklist_models.Answer.objects.update_or_create(
+                        completion=completion,
+                        question=question,
+                        user=request.user,
+                        defaults={"answer_data": answer_value},
+                    )
 
         # Update completion status to reflect any changes from additions/removals
         completion.update_completion_status()

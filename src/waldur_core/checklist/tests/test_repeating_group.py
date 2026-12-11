@@ -1,3 +1,5 @@
+from unittest import mock
+
 from ddt import data, ddt
 from django.db import connection
 from django.test import TestCase
@@ -9,6 +11,7 @@ from waldur_core.checklist.tests import factories
 from waldur_core.checklist.tests.test_integration_viewsets import (
     MockUserChecklistViewSet,
 )
+from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 
 GROUP = enums.QuestionTypes.REPEATING_GROUP
@@ -643,6 +646,240 @@ class TopLevelRuleSubmitTest(TopLevelRuleMixin, TestCase):
             [(self.parallel, parallel), (self.group, [self.row(cores=0)])]
         )
         self.assertEqual(is_valid, valid)
+
+    def stored_while_hidden(self, rows, **group_fields):
+        for field, value in group_fields.items():
+            setattr(self.group, field, value)
+        self.group.save()
+        self.answer(self.parallel, False)
+        return self.answer(self.group, rows).user
+
+    def test_showing_a_column_checks_the_rows_stored_while_it_was_hidden(self):
+        self.stored_while_hidden([self.row(cores=0)])
+        serializer, is_valid = self.submit([(self.parallel, True)])
+        self.assertFalse(is_valid)
+        # The answer that shows the column carries the message.
+        self.assertIn("Cores", str(serializer.errors[0]))
+        self.assertIn("Row 1", str(serializer.errors[0]))
+
+    @data(
+        {"unique_columns": True},
+        {"column_totals": True},
+    )
+    def test_showing_a_column_checks_its_rules_across_rows(self, rule):
+        fields = (
+            {"unique_columns": [self.cores.uuid.hex]}
+            if "unique_columns" in rule
+            else {"column_totals": [{"question": self.cores.uuid.hex, "max": 3}]}
+        )
+        self.stored_while_hidden([self.row(cores=2), self.row(cores=2)], **fields)
+        serializer, is_valid = self.submit([(self.parallel, True)])
+        self.assertFalse(is_valid)
+        self.assertIn("Cores", str(serializer.errors[0]))
+
+    def test_showing_a_column_checks_its_selection_limit(self):
+        tools = factories.QuestionFactory(
+            checklist=self.checklist,
+            parent=self.group,
+            description="Tools",
+            question_type=enums.QuestionTypes.MULTI_SELECT,
+            max_selections=1,
+            operator="",
+            order=4,
+        )
+        options = [
+            factories.QuestionOptionFactory(question=tools, label=label)
+            for label in ("MPI", "CUDA")
+        ]
+        factories.QuestionDependencyFactory(
+            question=tools,
+            depends_on_question=self.parallel,
+            required_answer_value=True,
+            operator="equals",
+        )
+        row = self.row(cores=2)
+        row[tools.uuid.hex] = [option.uuid.hex for option in options]
+        self.stored_while_hidden([row])
+        serializer, is_valid = self.submit([(self.parallel, True)])
+        self.assertFalse(is_valid)
+        self.assertIn("Tools", str(serializer.errors[0]))
+
+    @data(
+        [{"cores": 2}],  # corrected rows
+        None,  # no rows
+    )
+    def test_rows_sent_with_the_answer_that_shows_the_column_stand(self, rows):
+        # No rows deletes the sender's own.
+        owner = self.stored_while_hidden([self.row(cores=0)])
+        if rows is not None:
+            rows = [self.row(**row) for row in rows]
+        serializer, is_valid = self.submit(
+            [(self.parallel, True), (self.group, rows)], user=owner
+        )
+        self.assertTrue(is_valid, serializer.errors)
+
+    def test_clearing_rows_that_are_not_ones_own_does_not_hide_them(self):
+        # No answer deletes only the sender's rows: another user's stand,
+        # and are checked in the column shown.
+        self.stored_while_hidden([self.row(cores=0)])
+        sender = structure_factories.UserFactory()
+        serializer, is_valid = self.submit(
+            [(self.parallel, True), (self.group, None)], user=sender
+        )
+        self.assertFalse(is_valid)
+        # The rows stand unchanged: the answer that shows the column is wrong.
+        self.assertEqual(list(serializer.errors), [0])
+        self.assertIn("Cores", str(serializer.errors[0]))
+
+    def test_rows_of_another_user_that_come_back_are_checked(self):
+        self.stored_while_hidden([self.row(cores=0)])
+        self.answer(self.parallel, True)
+        sender = self.answer(self.group, [self.row(cores=2)]).user
+        serializer, is_valid = self.submit([(self.group, None)], user=sender)
+        self.assertFalse(is_valid)
+        self.assertIn("someone else", str(serializer.errors[0]))
+        self.assertIn("Cores", str(serializer.errors[0]))
+
+    def test_no_answer_that_shows_the_column_checks_the_rows(self):
+        # Deleting the sender's "no" leaves another user's "yes" standing.
+        self.answer(self.parallel, True)
+        sender = self.answer(self.parallel, False).user
+        self.answer(self.group, [self.row(cores=0)])
+        serializer, is_valid = self.submit([(self.parallel, None)], user=sender)
+        self.assertFalse(is_valid)
+        self.assertIn("Cores", str(serializer.errors[0]))
+
+    def test_the_message_goes_on_an_answer_the_column_depends_on_through_others(
+        self,
+    ):
+        hpc = factories.QuestionFactory(
+            checklist=self.checklist,
+            question_type=enums.QuestionTypes.BOOLEAN,
+            operator="",
+            order=0,
+        )
+        factories.QuestionDependencyFactory(
+            question=self.parallel,
+            depends_on_question=hpc,
+            required_answer_value=True,
+            operator="equals",
+        )
+        other = factories.QuestionFactory(
+            checklist=self.checklist,
+            question_type=enums.QuestionTypes.TEXT_INPUT,
+            operator="",
+            order=5,
+        )
+        self.answer(hpc, False)
+        self.answer(self.parallel, True)
+        self.answer(self.group, [self.row(cores=0)])
+        serializer, is_valid = self.submit([(other, "x"), (hpc, True)])
+        self.assertFalse(is_valid)
+        self.assertEqual(list(serializer.errors), [1])
+
+    def test_rows_of_a_hidden_group_are_checked_when_the_group_is_shown(self):
+        software = factories.QuestionFactory(
+            checklist=self.checklist,
+            question_type=enums.QuestionTypes.BOOLEAN,
+            operator="",
+            order=0,
+        )
+        factories.QuestionDependencyFactory(
+            question=self.group,
+            depends_on_question=software,
+            required_answer_value=True,
+            operator="equals",
+        )
+        self.answer(software, False)
+        self.stored_while_hidden([self.row(cores=0)])
+        # Showing the column while the group is hidden shows nothing yet.
+        serializer, is_valid = self.submit([(self.parallel, True)])
+        self.assertTrue(is_valid, serializer.errors)
+        self.answer(self.parallel, True)
+        serializer, is_valid = self.submit([(software, True)])
+        self.assertFalse(is_valid)
+        self.assertIn("Cores", str(serializer.errors[0]))
+
+    def test_errors_the_shown_column_does_not_add_are_not_reported(self):
+        self.stored_while_hidden(
+            [self.row(cores=2), self.row(cores=3), self.row(cores=4)]
+        )
+        self.group.max_items = 2
+        self.group.save()
+        serializer, is_valid = self.submit([(self.parallel, True)])
+        self.assertTrue(is_valid, serializer.errors)
+
+    def test_too_many_rows_do_not_hide_what_the_shown_column_adds(self):
+        # An admin lowered max_items after the rows were saved: the range of
+        # the column shown is still checked.
+        self.stored_while_hidden(
+            [self.row(cores=0), self.row(cores=2), self.row(cores=3)]
+        )
+        self.group.max_items = 2
+        self.group.save()
+        serializer, is_valid = self.submit([(self.parallel, True)])
+        self.assertFalse(is_valid)
+        self.assertIn("Cores", str(serializer.errors[0]))
+        self.assertNotIn("At most", str(serializer.errors[0]))
+
+    def test_a_stale_cell_does_not_hide_a_duplicate_in_a_shown_column(self):
+        rows = [self.row(cores=2), self.row(code="gromacs", cores=2)]
+        rows[0]["0" * 32] = "a question since deleted"
+        self.stored_while_hidden(rows, unique_columns=[self.cores.uuid.hex])
+        serializer, is_valid = self.submit([(self.parallel, True)])
+        self.assertFalse(is_valid)
+        self.assertIn("same answer", str(serializer.errors[0]))
+
+    def test_an_answer_no_question_depends_on_reads_no_groups(self):
+        self.stored_while_hidden([self.row(cores=0)])
+        other = factories.QuestionFactory(
+            checklist=self.checklist,
+            question_type=enums.QuestionTypes.TEXT_INPUT,
+            operator="",
+            order=5,
+        )
+        with mock.patch.object(
+            models.Checklist, "get_visibility_questions"
+        ) as get_visibility_questions:
+            serializer, is_valid = self.submit([(other, "unrelated")])
+        self.assertTrue(is_valid, serializer.errors)
+        get_visibility_questions.assert_not_called()
+
+    def test_valid_rows_stored_while_hidden_let_the_column_be_shown(self):
+        self.stored_while_hidden([self.row(cores=2)])
+        serializer, is_valid = self.submit([(self.parallel, True)])
+        self.assertTrue(is_valid, serializer.errors)
+
+    def test_hiding_a_column_keeps_its_cells_unchecked(self):
+        self.answer(self.parallel, True)
+        self.answer(self.group, [self.row(cores=0)])
+        serializer, is_valid = self.submit([(self.parallel, False)])
+        self.assertTrue(is_valid, serializer.errors)
+
+    def test_an_answer_that_shows_nothing_does_not_check_the_rows(self):
+        self.stored_while_hidden([self.row(cores=0)])
+        other = factories.QuestionFactory(
+            checklist=self.checklist,
+            question_type=enums.QuestionTypes.TEXT_INPUT,
+            operator="",
+            order=5,
+        )
+        serializer, is_valid = self.submit([(other, "unrelated")])
+        self.assertTrue(is_valid, serializer.errors)
+
+    def test_the_message_goes_on_the_answer_the_column_depends_on(self):
+        self.stored_while_hidden([self.row(cores=0)])
+        other = factories.QuestionFactory(
+            checklist=self.checklist,
+            question_type=enums.QuestionTypes.TEXT_INPUT,
+            operator="",
+            order=5,
+        )
+        serializer, is_valid = self.submit([(other, "first"), (self.parallel, True)])
+        self.assertFalse(is_valid)
+        # Errors are keyed by the index of the answer sent.
+        self.assertEqual(list(serializer.errors), [1])
+        self.assertIn("Cores", str(serializer.errors[1]))
 
     def test_single_answer_is_judged_by_the_stored_answers(self):
         self.answer(self.parallel, False)

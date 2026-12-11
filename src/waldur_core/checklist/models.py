@@ -711,7 +711,12 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         return rows or None
 
     def group_answer_errors(
-        self, answer_data, stored=None, check_phone_format=True, hidden=frozenset()
+        self,
+        answer_data,
+        stored=None,
+        check_phone_format=True,
+        hidden=frozenset(),
+        every_error=False,
     ) -> list[str]:
         """What keeps a repeating group's rows from being saved, as messages.
 
@@ -730,10 +735,15 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
 
         The cells of ``hidden``, ids of the group's questions hidden for the
         answers (``hidden_children_ids``), are kept as they are, unchecked.
+
+        Too many rows, or a broken row, stops the check there unless
+        ``every_error`` asks for all of them: the cells and the rules across
+        rows are then checked whatever else is wrong.
         """
         if not isinstance(answer_data, list):
             return [_("The answer must be a list of rows.")]
-        if self.max_items is not None and len(answer_data) > self.max_items:
+        too_many = self.max_items is not None and len(answer_data) > self.max_items
+        if too_many and not every_error:
             return [
                 _("At most %(count)s rows are allowed.") % {"count": self.max_items}
             ]
@@ -810,8 +820,13 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                             else ""
                         )
                     )
-        if not errors:
+        if not errors or every_error:
             errors.extend(self.column_rule_errors(answer_data, hidden))
+        if too_many:
+            errors.insert(
+                0,
+                _("At most %(count)s rows are allowed.") % {"count": self.max_items},
+            )
         return errors
 
     def column_rules(self, hidden=frozenset()):
@@ -1606,6 +1621,17 @@ class ChecklistCompletion(
 
     def __str__(self):
         return f"{self.scope} - {self.checklist.name}"
+
+    def lock(self):
+        """Hold the completion's row until the transaction ends, so answers
+        sent at the same time are judged one after another: each is checked
+        against what the other saved. Call it inside ``transaction.atomic``
+        before validating the answers."""
+        list(
+            ChecklistCompletion.objects.select_for_update()
+            .filter(pk=self.pk)
+            .values_list("pk", flat=True)
+        )
 
     def get_latest_answers(self, user=None) -> dict[int, "Answer"]:
         """Map question id to the answer that stands for it: its latest row.

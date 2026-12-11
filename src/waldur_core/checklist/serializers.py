@@ -1474,18 +1474,16 @@ class AnswerSubmitSerializer(serializers.Serializer):
             self._refuse_files_from_elsewhere(question, completion, answer_data)
             self._refuse_repeated_files(question, answer_data)
 
+        errors = self._rows_broken_by_shown_columns(completion).get(question.id)
+        if errors:
+            raise serializers.ValidationError(errors)
+
         attrs["question"] = question
         return attrs
 
-    def _answers_shown_with(self, completion):
-        """The answers that decide which questions are shown, as visibility
-        reads them: those stored, with the answers sent in the same request in
-        their place. A question of a repeating group that an answer sent with
-        the rows shows or hides is judged by that answer."""
-        key = ("_answers_shown_with", completion.pk)
-        if key in self.context:
-            return self.context[key]
-        answers = dict(completion.get_latest_answers()) if completion.pk else {}
+    def _sent_answers(self):
+        """The answers of the request, as question UUID (hex) to answer, in
+        the order they are sent."""
         if isinstance(self.parent, serializers.ListSerializer):
             sent = getattr(self.parent, "initial_data", [])
         else:
@@ -1496,9 +1494,185 @@ class AnswerSubmitSerializer(serializers.Serializer):
             if isinstance(item, dict)
         }
         sent_values.pop(None, None)
+        return sent_values
+
+    def _rows_broken_by_shown_columns(self, completion):
+        """Messages on stored repeating-group rows that the request lets
+        stand unchecked, by the id of the sent question they are reported on.
+
+        The cells of a column that the checklist's answers hide are kept
+        unchecked (``Question.group_answer_errors``), and so are all of a
+        hidden group's. Once the request shows such a column, or the group,
+        the rows already stored are held to its rules. They are refused on
+        the sent answer that shows them, one the column depends on even
+        through other questions, else the first answer sent. Sending the
+        group's corrected rows in the same request lets it through.
+
+        A group sent with no answer deletes only the sender's rows: if
+        another user's rows then stand, they are checked in every column
+        shown, and refused on that answer.
+
+        Only what the columns now shown add is reported: an error the rows
+        have with every column hidden (a stale question, more rows than
+        allowed) is not this request's doing. A phone number is not held to
+        E.164 form here, as rows sent again unchanged are not.
+        """
+        key = ("_rows_broken_by_shown_columns", completion.pk)
+        if key in self.context:
+            return self.context[key]
+        broken = {}
+        self.context[key] = broken
+        if not completion.pk:
+            return broken
+        sent_values = self._sent_answers()
+        position = {uuid_hex: index for index, uuid_hex in enumerate(sent_values)}
+        sent = sorted(
+            completion.checklist.questions.filter(
+                parent__isnull=True, uuid__in=list(sent_values)
+            ).prefetch_related("children"),
+            key=lambda question: position[question.uuid.hex],
+        )
+        if not sent:
+            return broken
+        sent_with_rows, cleared = set(), set()
+        for question in sent:
+            if question.is_repeating_group:
+                value = question.normalize_answer(sent_values[question.uuid.hex])
+                (cleared if value is None else sent_with_rows).add(question.id)
+        if not cleared and not (
+            models.QuestionDependency.objects.filter(
+                question__checklist_id=completion.checklist_id,
+                depends_on_question_id__in=[question.id for question in sent],
+            ).exists()
+        ):
+            # No answer sent decides what is shown.
+            return broken
+
+        groups = (
+            completion.checklist.questions.filter(
+                parent__isnull=True, question_type=enums.QuestionTypes.REPEATING_GROUP
+            )
+            .exclude(id__in=sent_with_rows)
+            .prefetch_related("children__dependencies", "children__question_options")
+        )
+        if not groups:
+            return broken
+        stored = self._stored_answers(completion)
+        answers = self._answers_shown_with(completion)
+        questions = list(completion.checklist.get_visibility_questions())
+        by_id = {question.id: question for question in questions}
+        visible_before = utils.visible_question_ids(questions, stored)
+        visible_after = utils.visible_question_ids(questions, answers)
+
+        def hidden_columns(group, children, shown_answers, visible):
+            if group.id not in visible:
+                return {child.id for child in children}
+            return group.hidden_children_ids(shown_answers, questions)
+
+        def deciding(question_ids):
+            """The questions whose answers show ``question_ids``, through
+            dependencies and sections."""
+            seen, stack = set(), list(question_ids)
+            while stack:
+                question_id = stack.pop()
+                if question_id in seen:
+                    continue
+                seen.add(question_id)
+                question = by_id.get(question_id)
+                if question is not None:
+                    stack.extend(
+                        dependency.depends_on_question_id
+                        for dependency in question.dependencies.all()
+                    )
+                    if question.section_id:
+                        stack.append(question.section_id)
+            return seen
+
+        for group in groups:
+            standing = answers.get(group.id)
+            rows = getattr(standing, "answer_data", None)
+            if not rows or group.id not in visible_after:
+                continue
+            children = group.get_children()
+            every_column = {child.id for child in children}
+            hidden_after = hidden_columns(group, children, answers, visible_after)
+            before = stored.get(group.id)
+            if group.id in cleared and getattr(before, "pk", None) != getattr(
+                standing, "pk", None
+            ):
+                check_hidden = hidden_after
+                target = group.id
+                lead = _(
+                    "%(group)s: without your rows, rows saved by someone else "
+                    "stand, and they do not meet the rules of the questions "
+                    "shown. Keep your rows, or send corrected ones."
+                )
+            else:
+                shown = (
+                    hidden_columns(group, children, stored, visible_before)
+                    - hidden_after
+                )
+                if not shown:
+                    continue
+                check_hidden = every_column - shown
+                depends = deciding(
+                    [group.id]
+                    + [
+                        dependency.depends_on_question_id
+                        for child in children
+                        if child.id in shown
+                        for dependency in child.dependencies.all()
+                    ]
+                )
+                target = next(
+                    (question.id for question in sent if question.id in depends),
+                    sent[0].id,
+                )
+                lead = _(
+                    "%(group)s: the rows saved do not meet the rules of the "
+                    "questions this change shows. Correct the rows, or remove "
+                    "them, together with this change."
+                )
+            # Every error, so one the rows already had, which a respondent
+            # cannot have made, hides none of those the columns shown add.
+            baseline = group.group_answer_errors(
+                rows, rows, hidden=every_column, every_error=True
+            )
+            errors = [
+                error
+                for error in group.group_answer_errors(
+                    rows, rows, hidden=check_hidden, every_error=True
+                )
+                if error not in baseline
+            ]
+            if errors:
+                broken.setdefault(target, []).extend(
+                    [lead % {"group": group.description}, *map(str, errors)]
+                )
+        return broken
+
+    def _stored_answers(self, completion):
+        """The latest stored answer to each question, read once per request."""
+        key = ("_stored_answers", completion.pk)
+        if key not in self.context:
+            self.context[key] = (
+                dict(completion.get_latest_answers()) if completion.pk else {}
+            )
+        return self.context[key]
+
+    def _answers_shown_with(self, completion):
+        """The answers that decide which questions are shown, as visibility
+        reads them: those stored, with the answers sent in the same request in
+        their place. A question of a repeating group that an answer sent with
+        the rows shows or hides is judged by that answer."""
+        key = ("_answers_shown_with", completion.pk)
+        if key in self.context:
+            return self.context[key]
+        answers = dict(self._stored_answers(completion))
+        sent_values = self._sent_answers()
         for question in completion.checklist.questions.filter(
             parent__isnull=True, uuid__in=list(sent_values)
-        ):
+        ).prefetch_related("children"):
             value = question.normalize_answer(sent_values[question.uuid.hex])
             if value is None:
                 # Saving no answer deletes the sender's own: another user's
