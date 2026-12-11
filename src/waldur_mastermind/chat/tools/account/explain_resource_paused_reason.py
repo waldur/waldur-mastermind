@@ -12,8 +12,9 @@ unavailable, in priority order:
      the primary cause).
 
 Reads the structured ``Resource.attributes._policy_attribution.paused``
-blob the production policy code writes via
-``policy/policy_actions.py::_save_resource_with_reversion``.
+entry. Policies write one naming the policy
+(``policy/resource_flags.py::save_flag_changes``); staff write one with
+``source == "staff"`` (``marketplace/resources/services.py::set_paused``).
 """
 
 from __future__ import annotations
@@ -33,6 +34,9 @@ from waldur_mastermind.chat.tools.output_schemas import BOOLEAN, STRING, nullabl
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.invoices.models import InvoiceItem
 from waldur_mastermind.marketplace.enums import ResourceStates
+from waldur_mastermind.marketplace.resources.services import (
+    STAFF_ATTRIBUTION_SOURCE,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -243,11 +247,17 @@ class ExplainResourcePausedReasonTool(BaseTool):
             )
         primary_cause = "manual"
         policy_details: dict = {}
+        set_by_staff = bool(
+            attribution and attribution.get("source") == STAFF_ATTRIBUTION_SOURCE
+        )
 
         if resource.paused_by_grace_period:
             # Set only by the grace-period lifecycle; any attribution blob is
             # left over from an earlier policy write.
             primary_cause = "project_grace_period"
+        elif set_by_staff:
+            # Staff set it with set_paused; that entry replaced any policy one.
+            primary_cause = "manual"
         elif attribution and attribution.get("policy_class"):
             klass = attribution.get("policy_class", "")
             if klass == "ProjectEstimatedCostPolicy":
@@ -303,6 +313,8 @@ class ExplainResourcePausedReasonTool(BaseTool):
                 "project end date lifts this pause, unless a usage limit or a "
                 "policy still requires the resource to stay paused."
             )
+        elif set_by_staff:
+            summary = f"{resource.name} was paused manually by staff{timestamp_part}."
         elif primary_cause == "manual":
             summary = (
                 f"{resource.name} is paused but no policy attribution is "

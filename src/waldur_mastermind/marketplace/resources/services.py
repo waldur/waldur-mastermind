@@ -977,21 +977,58 @@ def set_slug(
     return True
 
 
+# The ``source`` of an ``attributes._policy_attribution`` entry staff wrote with
+# ``set_paused`` / ``set_downscaled``. It names no policy, so a policy that does
+# not cover the resource leaves the flag
+# (``SlurmPeriodicUsagePolicy.may_lift_uncovered``).
+STAFF_ATTRIBUTION_SOURCE = "staff"
+
+
+def _record_staff_flag(
+    resource: resources_models.Resource, field: str, value: bool, actor: User
+) -> None:
+    """Record in ``resource.attributes`` that staff set or lifted ``field``.
+
+    Setting it writes a staff entry, replacing any earlier one -- a policy
+    entry left from a pause the policy has since lifted, say. Lifting it drops
+    the entry: nobody holds the flag any more. The caller saves ``attributes``
+    with the flag.
+    """
+    attributes = dict(resource.attributes or {})
+    attribution = dict(attributes.get("_policy_attribution") or {})
+    if value:
+        attribution[field] = {
+            "source": STAFF_ATTRIBUTION_SOURCE,
+            "user_uuid": actor.uuid.hex,
+            "timestamp": timezone.now().isoformat(),
+        }
+    else:
+        attribution.pop(field, None)
+    attributes["_policy_attribution"] = attribution
+    resource.attributes = attributes
+
+
 def _set_flag(
     resource: resources_models.Resource,
     field: str,
     value: bool,
     actor: User,
     label: str,
+    attributed: bool = False,
 ) -> bool:
+    """Set ``field``; with ``attributed``, record staff as having set it."""
     with transaction.atomic():
         resource = _lock_resource(resource, _any_state)
         old = getattr(resource, field)
         if value == old:
             return False
         setattr(resource, field, value)
+        update_fields = [field]
+        if attributed:
+            _record_staff_flag(resource, field, value, actor)
+            update_fields.append("attributes")
         with reversion.create_revision():
-            resource.save(update_fields=[field])
+            resource.save(update_fields=update_fields)
             reversion.set_user(actor)
             reversion.set_comment(f"{label} changed from {old} to {value}")
     logger.info(
@@ -1008,8 +1045,13 @@ def _set_flag(
 def set_downscaled(
     *, resource: resources_models.Resource, downscaled: bool, actor: User
 ) -> bool:
-    """Set ``resource``'s downscaled flag; whether it changed."""
-    return _set_flag(resource, "downscaled", downscaled, actor, "Downscaled")
+    """Set ``resource``'s downscaled flag; whether it changed.
+
+    Staff are recorded as having set it (see ``_record_staff_flag``).
+    """
+    return _set_flag(
+        resource, "downscaled", downscaled, actor, "Downscaled", attributed=True
+    )
 
 
 def set_restrict_member_access(
@@ -1028,7 +1070,8 @@ def set_paused(
 
     The pause is taken over from the project grace period either way: a pause
     set here is not lifted when the end date is extended, and unpausing during
-    the grace period lasts until the next grace-period run.
+    the grace period lasts until the next grace-period run. Staff are recorded
+    as having set it (see ``_record_staff_flag``), a taken-over pause included.
     """
     with transaction.atomic():
         resource = _lock_resource(resource, _any_state)
@@ -1038,8 +1081,11 @@ def set_paused(
             return False
         resource.paused = paused
         resource.paused_by_grace_period = False
+        _record_staff_flag(resource, "paused", paused, actor)
         with reversion.create_revision():
-            resource.save(update_fields=["paused", "paused_by_grace_period"])
+            resource.save(
+                update_fields=["paused", "paused_by_grace_period", "attributes"]
+            )
             reversion.set_user(actor)
             reversion.set_comment(
                 f"Paused changed from {old} to {paused}"
