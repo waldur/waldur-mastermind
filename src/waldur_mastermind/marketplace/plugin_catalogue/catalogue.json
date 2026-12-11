@@ -1,5 +1,5 @@
 {
-  "agent_version": "1.0.8rc19",
+  "agent_version": "1.0.8",
   "catalogue_version": 1,
   "offering_secret_fields": [
     "oidc_client_secret",
@@ -297,7 +297,7 @@
         "title": "AzureBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": null,
@@ -310,7 +310,7 @@
       "sensitive_component_settings": [],
       "sensitive_settings": [],
       "settings_schema": null,
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": null,
@@ -772,7 +772,7 @@
         "title": "CephS3BackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": null,
@@ -1234,7 +1234,7 @@
         "title": "CephS3BackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": null,
@@ -1505,7 +1505,7 @@
         "title": "CSCSDWDIBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": null,
@@ -1776,7 +1776,7 @@
         "title": "CSCSDWDIBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": null,
@@ -2033,7 +2033,7 @@
         "title": "CSCSDWDIStorageBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": {
@@ -2355,7 +2355,7 @@
         "title": "DigitalOceanBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": {
@@ -2574,7 +2574,7 @@
         "title": "EnvoyAIGatewayBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": {
@@ -2746,7 +2746,536 @@
         "title": "EnvoyUsageBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
+    },
+    {
+      "component_schema": null,
+      "name": "gitlab-merge-request",
+      "package": "waldur-site-agent-gitlab-pipeline",
+      "roles": [
+        "order_processing",
+        "membership_sync",
+        "reporting"
+      ],
+      "secret_settings": [
+        "gitlab_token"
+      ],
+      "sensitive_component_settings": [],
+      "sensitive_settings": [
+        "branch_prefix",
+        "files",
+        "files[].content",
+        "files[].path",
+        "gitlab_url",
+        "operations",
+        "outputs.artifact_path",
+        "outputs.endpoints[].url",
+        "params",
+        "path_prefix",
+        "project",
+        "resource_id",
+        "target_branch",
+        "verify_tls"
+      ],
+      "settings_schema": {
+        "$defs": {
+          "EndpointSpec": {
+            "additionalProperties": false,
+            "description": "An access endpoint shown on the Waldur resource, rendered from the pipeline outputs.",
+            "properties": {
+              "name": {
+                "description": "Template for the endpoint name",
+                "minLength": 1,
+                "title": "Name",
+                "type": "string"
+              },
+              "url": {
+                "description": "Template for the endpoint URL",
+                "minLength": 1,
+                "sensitive": true,
+                "title": "Url",
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "url"
+            ],
+            "title": "EndpointSpec",
+            "type": "object"
+          },
+          "FileSpec": {
+            "additionalProperties": false,
+            "description": "A file of the resource in the repository, written on create and update.",
+            "properties": {
+              "content": {
+                "description": "Template for the whole content of the file",
+                "sensitive": true,
+                "title": "Content",
+                "type": "string"
+              },
+              "path": {
+                "description": "Template for the path in the repository; must be under path_prefix",
+                "minLength": 1,
+                "sensitive": true,
+                "title": "Path",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "content"
+            ],
+            "title": "FileSpec",
+            "type": "object"
+          },
+          "MergeRequestSpec": {
+            "additionalProperties": false,
+            "description": "The merge request one Waldur operation opens.",
+            "properties": {
+              "commit_message": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Template for the commit message; the title when unset",
+                "title": "Commit Message"
+              },
+              "description": {
+                "default": "",
+                "description": "Template for the merge request description",
+                "title": "Description",
+                "type": "string"
+              },
+              "labels": {
+                "description": "Labels set on the merge request",
+                "items": {
+                  "type": "string"
+                },
+                "title": "Labels",
+                "type": "array"
+              },
+              "title": {
+                "description": "Template for the merge request title",
+                "minLength": 1,
+                "title": "Title",
+                "type": "string"
+              }
+            },
+            "required": [
+              "title"
+            ],
+            "title": "MergeRequestSpec",
+            "type": "object"
+          },
+          "OutputsSpec": {
+            "additionalProperties": false,
+            "description": "Results a pipeline job publishes as an artifact, written back to the Waldur resource.",
+            "properties": {
+              "artifact_path": {
+                "description": "Template for the path of the file inside the job's artifacts, such as outputs/{{ resource_id }}.json when one job publishes every resource's results",
+                "minLength": 1,
+                "sensitive": true,
+                "title": "Artifact Path",
+                "type": "string"
+              },
+              "endpoints": {
+                "description": "Access endpoints rendered from ``outputs``",
+                "items": {
+                  "$ref": "#/$defs/EndpointSpec"
+                },
+                "title": "Endpoints",
+                "type": "array"
+              },
+              "format": {
+                "default": "json",
+                "description": "Format of the file",
+                "enum": [
+                  "json",
+                  "dotenv"
+                ],
+                "title": "Format",
+                "type": "string"
+              },
+              "job": {
+                "description": "Name of the job: in the triggered pipeline, or for merge requests in the deployment pipeline",
+                "minLength": 1,
+                "title": "Job",
+                "type": "string"
+              }
+            },
+            "required": [
+              "job",
+              "artifact_path"
+            ],
+            "title": "OutputsSpec",
+            "type": "object"
+          },
+          "ParamSpec": {
+            "additionalProperties": false,
+            "description": "A named value computed from the order; other templates use it as ``params.<name>``.",
+            "properties": {
+              "allow_decrease": {
+                "default": true,
+                "description": "For an int: whether an update may lower the value. The value before the update is computed from the resource, so a param read only from `order` is not checked",
+                "title": "Allow Decrease",
+                "type": "boolean"
+              },
+              "frozen": {
+                "default": false,
+                "description": "Compute once at creation and store on the resource; later orders reuse the stored value, so renaming the resource or its customer cannot retarget the infrastructure",
+                "title": "Frozen",
+                "type": "boolean"
+              },
+              "pattern": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Regular expression the value must match in full",
+                "title": "Pattern"
+              },
+              "required": {
+                "default": false,
+                "description": "Reject the order when the value is missing or empty; otherwise it is null",
+                "title": "Required",
+                "type": "boolean"
+              },
+              "reserved": {
+                "description": "Values that are refused (compared case-insensitively)",
+                "items": {
+                  "type": "string"
+                },
+                "title": "Reserved",
+                "type": "array"
+              },
+              "type": {
+                "default": "str",
+                "description": "Type the rendered text is converted to",
+                "enum": [
+                  "str",
+                  "int",
+                  "bool",
+                  "json"
+                ],
+                "title": "Type",
+                "type": "string"
+              },
+              "value": {
+                "description": "Template for the value",
+                "minLength": 1,
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "title": "ParamSpec",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "description": "Settings for the ``gitlab-merge-request`` backend.",
+        "properties": {
+          "allocation_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Prefix for resource (allocation) backend ids",
+            "title": "Allocation Prefix"
+          },
+          "backend_id_max_retries": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Attempts to find a unique backend id (default 50)",
+            "title": "Backend Id Max Retries"
+          },
+          "branch_prefix": {
+            "default": "waldur/",
+            "description": "Branches are named <prefix><resource UUID>/<order UUID>",
+            "minLength": 1,
+            "sensitive": true,
+            "title": "Branch Prefix",
+            "type": "string"
+          },
+          "check_all_offerings": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Check backend id uniqueness against every offering, not only this one",
+            "title": "Check All Offerings"
+          },
+          "check_backend_id_uniqueness": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Check a new backend id against the offering's history",
+            "title": "Check Backend Id Uniqueness"
+          },
+          "customer_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Prefix for customer-level backend ids",
+            "title": "Customer Prefix"
+          },
+          "default_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Account new user associations are created under",
+            "title": "Default Account"
+          },
+          "deployment_timeout_minutes": {
+            "default": 240,
+            "description": "Err an order when no deployment pipeline containing the change has succeeded this long after the merge, the retry or the start of the pipeline it waits for",
+            "exclusiveMinimum": 0,
+            "title": "Deployment Timeout Minutes",
+            "type": "integer"
+          },
+          "files": {
+            "description": "The resource's own files: written on create and update, deleted on terminate. Build their paths from the backend ID or frozen params, so they do not move",
+            "items": {
+              "$ref": "#/$defs/FileSpec"
+            },
+            "minItems": 1,
+            "sensitive": true,
+            "title": "Files",
+            "type": "array"
+          },
+          "gitlab_token": {
+            "description": "Access token with api scope and a role that may push branches and open merge requests (Developer); starting deployment pipelines on retry needs more",
+            "minLength": 1,
+            "secret": true,
+            "title": "Gitlab Token",
+            "type": "string"
+          },
+          "gitlab_token_type": {
+            "default": "private",
+            "description": "'private' sends PRIVATE-TOKEN, 'oauth' sends Authorization: Bearer",
+            "enum": [
+              "private",
+              "oauth"
+            ],
+            "title": "Gitlab Token Type",
+            "type": "string"
+          },
+          "gitlab_url": {
+            "description": "GitLab base URL, e.g. https://gitlab.example.com",
+            "minLength": 1,
+            "sensitive": true,
+            "title": "Gitlab Url",
+            "type": "string"
+          },
+          "merge_timeout_minutes": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Close a merge request still open after this long and err its order; a retry restarts the clock. Unset: wait",
+            "title": "Merge Timeout Minutes"
+          },
+          "operations": {
+            "additionalProperties": {
+              "$ref": "#/$defs/MergeRequestSpec"
+            },
+            "description": "Merge request per Waldur operation; 'create' is required",
+            "propertyNames": {
+              "enum": [
+                "create",
+                "update",
+                "terminate"
+              ]
+            },
+            "sensitive": true,
+            "title": "Operations",
+            "type": "object"
+          },
+          "outputs": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/OutputsSpec"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Read results from a job artifact when a create or update succeeds"
+          },
+          "params": {
+            "additionalProperties": {
+              "$ref": "#/$defs/ParamSpec"
+            },
+            "description": "Named values computed from the order, in order of declaration",
+            "sensitive": true,
+            "title": "Params",
+            "type": "object"
+          },
+          "path_prefix": {
+            "description": "Directory every rendered file path must be under, e.g. clusters/; the agent never writes outside it",
+            "minLength": 1,
+            "sensitive": true,
+            "title": "Path Prefix",
+            "type": "string"
+          },
+          "periodic_limits": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Periodic limits subscription (event mode)",
+            "title": "Periodic Limits"
+          },
+          "project": {
+            "description": "Project path (group/name) or numeric ID",
+            "minLength": 1,
+            "sensitive": true,
+            "title": "Project",
+            "type": "string"
+          },
+          "project_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Prefix for project-level backend ids",
+            "title": "Project Prefix"
+          },
+          "request_timeout": {
+            "default": 30,
+            "description": "HTTP timeout in seconds",
+            "exclusiveMinimum": 0,
+            "title": "Request Timeout",
+            "type": "number"
+          },
+          "resource_id": {
+            "default": "{{ resource.slug }}",
+            "description": "Template for the resource's backend ID; computed once, at creation",
+            "minLength": 1,
+            "sensitive": true,
+            "title": "Resource Id",
+            "type": "string"
+          },
+          "resource_id_pattern": {
+            "default": "[A-Za-z0-9][A-Za-z0-9_./-]*",
+            "description": "Regular expression the backend ID must match in full",
+            "title": "Resource Id Pattern",
+            "type": "string"
+          },
+          "soft_delete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "On termination, keep the backend resource and only remove its users",
+            "title": "Soft Delete"
+          },
+          "start_deployment_on_retry": {
+            "default": false,
+            "description": "When an order whose deployment failed is retried, start a pipeline on target_branch instead of waiting for the next one (the token must be allowed to)",
+            "title": "Start Deployment On Retry",
+            "type": "boolean"
+          },
+          "target_branch": {
+            "default": "main",
+            "description": "Branch merge requests target and the deployment pipeline runs on",
+            "minLength": 1,
+            "sensitive": true,
+            "title": "Target Branch",
+            "type": "string"
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Verify GitLab's TLS certificate",
+            "sensitive": true,
+            "title": "Verify Tls",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "gitlab_url",
+          "gitlab_token",
+          "project",
+          "path_prefix",
+          "files",
+          "operations"
+        ],
+        "title": "GitLabMergeRequestBackendSettingsSchema",
+        "type": "object"
+      },
+      "version": "1.0.8"
     },
     {
       "component_schema": null,
@@ -2834,7 +3363,7 @@
             "description": "Results a pipeline job publishes as an artifact, written back to the Waldur resource.",
             "properties": {
               "artifact_path": {
-                "description": "Path of the file inside the job's artifacts",
+                "description": "Template for the path of the file inside the job's artifacts, such as outputs/{{ resource_id }}.json when one job publishes every resource's results",
                 "minLength": 1,
                 "sensitive": true,
                 "title": "Artifact Path",
@@ -2859,7 +3388,7 @@
                 "type": "string"
               },
               "job": {
-                "description": "Name of the job in the triggered pipeline",
+                "description": "Name of the job: in the triggered pipeline, or for merge requests in the deployment pipeline",
                 "minLength": 1,
                 "title": "Job",
                 "type": "string"
@@ -3115,7 +3644,7 @@
               }
             ],
             "default": null,
-            "description": "Read results from a job artifact when a create or update pipeline succeeds"
+            "description": "Read results from a job artifact when a create or update succeeds"
           },
           "params": {
             "additionalProperties": {
@@ -3226,7 +3755,7 @@
         "title": "GitLabPipelineBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": null,
@@ -3437,7 +3966,7 @@
         "title": "HarborBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": null,
@@ -4162,7 +4691,7 @@
         "title": "K8sUtNamespaceBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": null,
@@ -4887,7 +5416,7 @@
         "title": "K8sUtNamespaceBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": null,
@@ -5555,7 +6084,7 @@
         "title": "LdapBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": null,
@@ -5904,7 +6433,7 @@
         "title": "LdapRolesBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": {
@@ -6344,7 +6873,7 @@
         "title": "LiteLLMBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": {
@@ -6564,7 +7093,7 @@
         "title": "LiteLLMUsageBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": null,
@@ -6705,7 +7234,7 @@
         "title": "MoabBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": null,
@@ -7015,7 +7544,7 @@
         "title": "MUPBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": null,
@@ -7333,7 +7862,7 @@
         "title": "NextcloudBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": null,
@@ -7571,7 +8100,7 @@
         "title": "OkdBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": null,
@@ -8155,7 +8684,7 @@
         "title": "OpenNebulaBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": null,
@@ -8563,7 +9092,7 @@
         "title": "RancherBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": null,
@@ -8874,7 +9403,7 @@
         "title": "RancherKcCrdBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": null,
@@ -9336,7 +9865,7 @@
         "title": "CephS3BackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": {
@@ -10506,7 +11035,7 @@
         "title": "SlurmBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": {
@@ -10833,7 +11362,7 @@
         "title": "WaldurBackendSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     },
     {
       "component_schema": null,
@@ -10879,7 +11408,7 @@
         "title": "WaldurIdentityBridgeSettingsSchema",
         "type": "object"
       },
-      "version": "1.0.8rc19"
+      "version": "1.0.8"
     }
   ]
 }
