@@ -8,8 +8,11 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ReviewerChecklistMixin`](#reviewerchecklistmixin) | `waldur_core.checklist.mixins` | Mixin for ViewSets that provide checklist review functionality to reviewers |
 | [`UserChecklistMixin`](#userchecklistmixin) | `waldur_core.checklist.mixins` | Mixin for ViewSets that provide checklist functionality to end users |
 | [`DependenciesInfoMixin`](#dependenciesinfomixin) | `waldur_core.checklist.serializers` | Serves a question's ``dependencies_info``: the conditions on other questions'... |
+| [`ColumnRuleMixin`](#columnrulemixin) | `waldur_core.checklist.tests.test_column_rules` | No description available |
+| [`CountLimitMixin`](#countlimitmixin) | `waldur_core.checklist.tests.test_count_limits` | No description available |
 | [`LatestAnswerTestMixin`](#latestanswertestmixin) | `waldur_core.checklist.tests.test_latest_answers` | No description available |
 | [`LayoutMixin`](#layoutmixin) | `waldur_core.checklist.tests.test_layout_elements` | No description available |
+| [`PageCountCacheMixin`](#pagecountcachemixin) | `waldur_core.checklist.tests.test_pdf_page_limit` | Each test counts afresh: the page counts of a process are kept |
 | [`RepeatingGroupMixin`](#repeatinggroupmixin) | `waldur_core.checklist.tests.test_repeating_group` | No description available |
 | [`TopLevelRuleMixin`](#toplevelrulemixin) | `waldur_core.checklist.tests.test_repeating_group` | A group whose required "Cores" column is shown only while the top-level quest... |
 | [`ChecklistEditGuardMixin`](#checklisteditguardmixin) | `waldur_core.checklist.views` | Runs the checklist edit guards before a question, option or dependency is wri... |
@@ -196,6 +199,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`AllocationOrderFieldsMixin`](#allocationorderfieldsmixin) | `waldur_mastermind.proposal.serializers` | How the order that provisions an allocated item went |
 | [`CallNotArchivedCreateMixin`](#callnotarchivedcreatemixin) | `waldur_mastermind.proposal.serializers` | Provide the ``validate_call_not_archived`` hook used by ``ActionMethodMixin |
 | [`PoolRoundSerializerMixin`](#poolroundserializermixin) | `waldur_mastermind.proposal.serializers` | The round of a pool invitation: on a call whose team is per round, every invi... |
+| [`ReadRestrictedSerializerMixin`](#readrestrictedserializermixin) | `waldur_mastermind.proposal.serializers` | ``field`` narrows what its own list or object returns when read, and nothing ... |
 | [`_RoundStepChoiceMixin`](#_roundstepchoicemixin) | `waldur_mastermind.proposal.serializers` | Names a call step of the round's call by step_uuid or its key |
 | [`ApplicantCapacityMixin`](#applicantcapacitymixin) | `waldur_mastermind.proposal.tests.test_applicant_capacity` | No description available |
 | [`ApplicantIdentityTestMixin`](#applicantidentitytestmixin) | `waldur_mastermind.proposal.tests.test_applicant_identity_paths` | No description available |
@@ -331,6 +335,18 @@ Serves a question's ``dependencies_info``: the conditions on other
 questions' answers that show it. Declare the field as a
 ``SerializerMethodField``.
 
+### ColumnRuleMixin
+
+**Module:** `waldur_core.checklist.tests.test_column_rules`
+
+**Description:** No description available.
+
+### CountLimitMixin
+
+**Module:** `waldur_core.checklist.tests.test_count_limits`
+
+**Description:** No description available.
+
 ### LatestAnswerTestMixin
 
 **Module:** `waldur_core.checklist.tests.test_latest_answers`
@@ -342,6 +358,14 @@ questions' answers that show it. Declare the field as a
 **Module:** `waldur_core.checklist.tests.test_layout_elements`
 
 **Description:** No description available.
+
+### PageCountCacheMixin
+
+**Module:** `waldur_core.checklist.tests.test_pdf_page_limit`
+
+**Description:**
+
+Each test counts afresh: the page counts of a process are kept.
 
 ### RepeatingGroupMixin
 
@@ -2538,6 +2562,22 @@ The round of a pool invitation: on a call whose team is per round,
 every invitation is for one of its rounds; otherwise for the call.
 
 **Base classes:** `Serializer`
+
+### ReadRestrictedSerializerMixin
+
+**Module:** `waldur_mastermind.proposal.serializers`
+
+**Description:**
+
+``field`` narrows what its own list or object returns when read, and
+nothing else.
+
+Not a write: validation reads fields a narrowed write would drop (the
+review's reviewer, the proposal's round). Nor rows nested in another
+view's answer (a round's proposals, a step's reviews), which the
+request's ``field`` names the fields of that answer for.
+
+**Base classes:** `RestrictedSerializerMixin`
 
 ### _RoundStepChoiceMixin
 
