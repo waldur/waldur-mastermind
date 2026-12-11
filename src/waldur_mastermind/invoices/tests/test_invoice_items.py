@@ -808,8 +808,8 @@ class InvoiceItemProjectScopeVisibilityTest(test.APITestCase):
         return self.client.get(self.costs_url, {"project_uuid": project.uuid.hex})
 
     def hide_billing_info(self):
-        self.fixture.customer.display_billing_info_in_projects = False
-        self.fixture.customer.save(update_fields=["display_billing_info_in_projects"])
+        self.fixture.customer.project_billing_visibility = "none"
+        self.fixture.customer.save(update_fields=["project_billing_visibility"])
 
     def test_project_user_sees_costs_when_billing_info_is_displayed(self):
         for user in (self.fixture.admin, self.fixture.manager, self.fixture.member):

@@ -549,6 +549,41 @@ class TeamScopeSwitchTest(RoundTeamBase):
         self.call.refresh_from_db()
         self.assertEqual(self.call.team_scope, TeamScopes.CALL)
 
+    def locked(self):
+        self.client.force_authenticate(self.manager)
+        url = factories.CallFactory.get_protected_url(self.call)
+        detail = self.client.get(url).data["team_scope_locked"]
+        listed = {
+            row["uuid"]: row["team_scope_locked"]
+            for row in self.client.get(
+                factories.CallFactory.get_protected_list_url()
+            ).data
+        }
+        self.assertEqual(listed[self.call.uuid.hex], detail)
+        return detail
+
+    def test_the_call_says_when_its_team_scope_is_locked(self):
+        self.assertFalse(self.locked())
+        self.first.lifecycle_state = RoundLifecycleStates.EVALUATING
+        self.first.save()
+        self.assertTrue(self.locked())
+
+    def test_a_started_workflow_locks_the_team_scope(self):
+        proposal = factories.ProposalFactory(round=self.first)
+        models.ProposalWorkflowStepInstance.objects.create(
+            proposal=proposal, step=self.call.workflow_steps.first().key, order=0
+        )
+        self.assertTrue(self.locked())
+
+    def test_a_refused_move_names_the_role_as_people_read_it(self):
+        reviewer = self.suspended_reviewer()
+        self.call.add_user(reviewer, CallRole.REVIEWER)
+        response = self.switch(TeamScopes.ROUND, rounds=[self.first])
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        [refusal] = response.data["team_scope"]
+        self.assertIn("Round reviewer", refusal)
+        self.assertNotIn("ROUND.REVIEWER", refusal)
+
     def grant_on(self, scope, user, role):
         return UserRole.objects.get(
             is_active=True,

@@ -53,7 +53,7 @@ def pull_resource(resource_id):
         key.upper(): json.dumps(value) if isinstance(value, dict | list) else str(value)
         for key, value in dict(serializer.data).items()
     }
-    # ORDER_UUID is required for k8s job naming; use resource UUID for pull operations
+    # Scripts receive ORDER_UUID as for an order; a pull has none, so the run gets one
     environment["ORDER_UUID"] = f"{resource.uuid}-{uuid.uuid4().hex[:8]}"
     for opt in options.get("environ", []):
         if isinstance(opt, dict):
@@ -88,7 +88,10 @@ def pull_resource(resource_id):
                         f" usage values {new_usages}, validation errors: {usage_serializer.errors}"
                     )
             if "report" in updated_values.keys():
-                new_report = updated_values["report"]
+                # Shown to the consumer, so kept free of environ values.
+                new_report = utils.redact_data(
+                    updated_values["report"], utils.environ_secrets(options)
+                )
                 report_serializer = resources_serializers.ResourceReportSerializer(
                     data={"report": new_report}, context=context
                 )
@@ -103,7 +106,7 @@ def pull_resource(resource_id):
                         f"{new_report}, validation errors: {report_serializer.errors}"
                     )
     except Exception as e:
-        error_text = str(e)
+        error_text = utils.redact(str(e), utils.environ_secrets(options))
         values = {"state": ResourceStates.ERRED}
         if error_text:
             values["error_message"] = error_text.splitlines()[0]
@@ -160,13 +163,15 @@ def resource_options_have_been_changed(resource_id, options_old):
         key.upper(): json.dumps(value) if isinstance(value, dict | list) else str(value)
         for key, value in dict(serializer.data).items()
     }
-    # ORDER_UUID is required for k8s job naming; use resource UUID for options handler
+    # Scripts receive ORDER_UUID as for an order; an options change has none
     environment["ORDER_UUID"] = f"{resource.uuid}-{uuid.uuid4().hex[:8]}"
     for opt in options.get("environ", []):
         if isinstance(opt, dict):
             environment.update({opt["name"]: opt["value"]})
-    environment["RESOURCE_OPTIONS_OLD"] = options_old
-    environment["RESOURCE_OPTIONS"] = resource.options
+    # Encoded like the serializer values above: a raw dict would reach the
+    # script as a Python repr, which json.loads() cannot read.
+    environment["RESOURCE_OPTIONS_OLD"] = json.dumps(options_old)
+    environment["RESOURCE_OPTIONS"] = json.dumps(resource.options)
 
     language = options["language"]
     image = config.DOCKER_IMAGES.get(language)["image"]
@@ -180,7 +185,7 @@ def resource_options_have_been_changed(resource_id, options_old):
             environment=environment,
         )
     except Exception as e:
-        error_text = str(e)
+        error_text = utils.redact(str(e), utils.environ_secrets(options))
         values = {"state": ResourceStates.ERRED}
         if error_text:
             values["error_message"] = error_text.splitlines()[0]

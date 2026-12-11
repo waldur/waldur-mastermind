@@ -829,6 +829,46 @@ class RequestActionsTest(FeedbackTestMixin, test.APITestCase):
         self.assertEqual(answers.get().question, comment)
         self.assertEqual(answers.get().answer_data, "Draft text")
 
+    def test_later_judges_the_answers_kept_together(self):
+        # A "yes" that shows a group column, sent with rows that break it:
+        # judged together, the rows are left out, not the "yes".
+        checklist = self.survey.checklist
+        parallel = checklist_factories.QuestionFactory(
+            checklist=checklist,
+            question_type=checklist_enums.QuestionTypes.BOOLEAN,
+            operator="",
+        )
+        group = checklist_factories.QuestionFactory(
+            checklist=checklist,
+            question_type=checklist_enums.QuestionTypes.REPEATING_GROUP,
+            operator="",
+        )
+        cores = checklist_factories.QuestionFactory(
+            checklist=checklist,
+            parent=group,
+            question_type=checklist_enums.QuestionTypes.NUMBER,
+            min_value=1,
+            operator="",
+        )
+        checklist_factories.QuestionDependencyFactory(
+            question=cores,
+            depends_on_question=parallel,
+            required_answer_value=True,
+            operator="equals",
+        )
+        self.client.force_authenticate(self.user)
+        response = self.client.post(
+            factories.get_request_url(self.request, "later"),
+            [
+                {"question_uuid": group.uuid.hex, "answer_data": [{cores.uuid.hex: 0}]},
+                {"question_uuid": parallel.uuid.hex, "answer_data": True},
+            ],
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        answers = self.request.checklist_completion.answers
+        self.assertEqual([answer.question for answer in answers.all()], [parallel])
+
     def test_later_snoozes_prompt(self):
         self.client.force_authenticate(self.user)
         response = self.client.post(factories.get_request_url(self.request, "later"))

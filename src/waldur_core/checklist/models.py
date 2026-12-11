@@ -1,9 +1,16 @@
 import base64
+import binascii
 import datetime
 import decimal
+import hashlib
 import math
+import pathlib
+import subprocess
+import sys
+import threading
 import unicodedata
 import uuid
+from collections import OrderedDict
 from typing import NamedTuple
 
 from django.contrib.contenttypes.fields import GenericForeignKey
@@ -12,6 +19,7 @@ from django.contrib.postgres.indexes import GinIndex
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import ngettext
 from model_utils.models import TimeStampedModel
 
 from waldur_core.core import models as core_models
@@ -19,6 +27,78 @@ from waldur_core.media import models as media_models
 from waldur_core.media import utils as media_utils
 
 from . import enums, utils
+
+# A PDF is parsed in a child process (pdf_pages.py) held to these limits: a
+# small crafted file can keep a parser busy for minutes or fill memory, and
+# pypdf logs a warning for each broken object of it. The child's log output is
+# discarded.
+PDF_PAGE_COUNT_CPU_SECONDS = 3
+PDF_PAGE_COUNT_TIMEOUT_SECONDS = 10
+PDF_PAGE_COUNT_MEMORY_BYTES = 512 * 1024 * 1024
+PDF_PAGE_COUNT_MAX_STREAM_BYTES = 16 * 1024 * 1024
+PDF_PAGE_COUNT_SCRIPT = str(pathlib.Path(__file__).with_name("pdf_pages.py"))
+
+
+# Page counts of recent PDFs by their SHA-256, for this process: a file is
+# checked when its answer is validated and again when it is stored, by
+# different Question instances. Only a definite result is kept, a number of
+# pages or "locked"; a file that could not be read, perhaps because the
+# machine was busy, is read again next time.
+PDF_PAGE_COUNT_CACHE_SIZE = 256
+_pdf_page_count_cache: OrderedDict[str, str] = OrderedDict()
+_pdf_page_count_lock = threading.Lock()
+
+
+def count_pdf_pages(content: bytes, name: str) -> int:
+    """How many pages the PDF ``content`` has. A file that cannot be read as
+    a PDF within the limits above, or that needs a password to open, raises
+    ValueError naming it."""
+    key = hashlib.sha256(content).hexdigest()
+    with _pdf_page_count_lock:
+        output = _pdf_page_count_cache.get(key)
+        if output is not None:
+            _pdf_page_count_cache.move_to_end(key)
+    if output is None:
+        output = _read_pdf_pages(content)
+        if output == "locked" or output.isdigit():
+            with _pdf_page_count_lock:
+                _pdf_page_count_cache[key] = output
+                while len(_pdf_page_count_cache) > PDF_PAGE_COUNT_CACHE_SIZE:
+                    _pdf_page_count_cache.popitem(last=False)
+    if output == "locked":
+        raise ValueError(
+            _("“%(name)s” is protected by a password; upload it without one.")
+            % {"name": name}
+        )
+    if not output.isdigit():
+        raise ValueError(_("“%(name)s” could not be read as a PDF.") % {"name": name})
+    return int(output)
+
+
+def _read_pdf_pages(content: bytes) -> str:
+    """The line ``pdf_pages.py`` prints for ``content``, or an empty string
+    when it did not finish within its limits."""
+    try:
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                PDF_PAGE_COUNT_SCRIPT,
+                str(PDF_PAGE_COUNT_CPU_SECONDS),
+                str(PDF_PAGE_COUNT_MEMORY_BYTES),
+                str(PDF_PAGE_COUNT_MAX_STREAM_BYTES),
+            ],
+            input=content,
+            capture_output=True,
+            timeout=PDF_PAGE_COUNT_TIMEOUT_SECONDS,
+            check=False,
+        )
+        if result.returncode != 0:
+            return ""
+        return result.stdout.decode("ascii", "replace").strip()
+    except (subprocess.TimeoutExpired, OSError):
+        return ""
+
 
 # Question types a repeating group's answers may be told to differ in: those
 # whose answers compare as values.
@@ -152,6 +232,8 @@ class Checklist(
             .order_by("order", "id")
             .prefetch_related(
                 "dependencies",
+                # A multi-select's minimum counts only its own options.
+                "question_options",
                 "children__question_options",
                 "children__dependencies",
             )
@@ -199,11 +281,13 @@ class Checklist(
             if question.id in answers
             # A repeating group with rows still being filled in is unanswered.
             and (
-                not question.is_repeating_group
-                or question.is_group_answer_complete(
+                question.is_group_answer_complete(
                     answers[question.id].answer_data,
                     question.hidden_children_ids(answers, questions),
                 )
+                if question.is_repeating_group
+                # Below its minimum count, an answer is a draft.
+                else question.is_answer_complete(answers[question.id].answer_data)
             )
         }
         unanswered = {
@@ -406,6 +490,37 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             "If not set, no count limit is enforced."
         ),
     )
+    max_pdf_pages = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text=_(
+            "Most pages a PDF uploaded to a FILE or MULTIPLE_FILES question may "
+            "have. Only for questions that accept PDF files alone."
+        ),
+    )
+    min_files_count = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text=_(
+            "Fewest files a required MULTIPLE_FILES question needs to count as "
+            "answered. Fewer may be saved while the form is a draft."
+        ),
+    )
+
+    # Multi-select validation fields
+    min_selections = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text=_(
+            "Fewest options a required MULTI_SELECT question needs to count as "
+            "answered. Fewer may be saved while the form is a draft."
+        ),
+    )
+    max_selections = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text=_("Most options a MULTI_SELECT answer may choose."),
+    )
 
     # Likert scale validation fields
     likert_scale_length = models.PositiveSmallIntegerField(
@@ -596,7 +711,12 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         return rows or None
 
     def group_answer_errors(
-        self, answer_data, stored=None, check_phone_format=True, hidden=frozenset()
+        self,
+        answer_data,
+        stored=None,
+        check_phone_format=True,
+        hidden=frozenset(),
+        every_error=False,
     ) -> list[str]:
         """What keeps a repeating group's rows from being saved, as messages.
 
@@ -615,10 +735,15 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
 
         The cells of ``hidden``, ids of the group's questions hidden for the
         answers (``hidden_children_ids``), are kept as they are, unchecked.
+
+        Too many rows, or a broken row, stops the check there unless
+        ``every_error`` asks for all of them: the cells and the rules across
+        rows are then checked whatever else is wrong.
         """
         if not isinstance(answer_data, list):
             return [_("The answer must be a list of rows.")]
-        if self.max_items is not None and len(answer_data) > self.max_items:
+        too_many = self.max_items is not None and len(answer_data) > self.max_items
+        if too_many and not every_error:
             return [
                 _("At most %(count)s rows are allowed.") % {"count": self.max_items}
             ]
@@ -671,6 +796,19 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                         else None,
                     )
                 ):
+                    limit_error = utils.is_valid_answer(
+                        value, child.question_type
+                    ) and child.answer_limit_error(value)
+                    if limit_error:
+                        errors.append(
+                            _("Row %(row)s: “%(question)s”: %(error)s")
+                            % {
+                                "row": number,
+                                "question": child.description,
+                                "error": limit_error,
+                            }
+                        )
+                        continue
                     errors.append(
                         _(
                             "Row %(row)s: %(value)r is not a valid answer to “%(question)s”."
@@ -682,8 +820,13 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                             else ""
                         )
                     )
-        if not errors:
+        if not errors or every_error:
             errors.extend(self.column_rule_errors(answer_data, hidden))
+        if too_many:
+            errors.insert(
+                0,
+                _("At most %(count)s rows are allowed.") % {"count": self.max_items},
+            )
         return errors
 
     def column_rules(self, hidden=frozenset()):
@@ -823,15 +966,91 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         if self.column_total_shortfalls(answer_data, hidden):
             return False
         required = [
-            child.uuid.hex
+            child
             for child in self.get_children()
             if child.required and child.id not in hidden
         ]
         for row in answer_data:
             cells = {utils.uuid_hex_or_none(key): value for key, value in row.items()}
-            if any(cells.get(key) in (None, "", []) for key in required):
+            if any(
+                cells.get(child.uuid.hex) in (None, "", [])
+                or not child.is_answer_complete(cells[child.uuid.hex])
+                for child in required
+            ):
                 return False
         return True
+
+    def answer_count(self, answer_data) -> int | None:
+        """How many options a MULTI_SELECT answer chooses, or files a
+        MULTIPLE_FILES answer holds, held to a maximum; None for other
+        questions. An option written twice, in any spelling of its UUID,
+        counts once."""
+        if not isinstance(answer_data, list):
+            return None
+        if self.question_type == enums.QuestionTypes.MULTI_SELECT:
+            return len(
+                {utils.uuid_hex_or_none(value) or str(value) for value in answer_data}
+            )
+        if self.question_type == enums.QuestionTypes.MULTIPLE_FILES:
+            return len(answer_data)
+        return None
+
+    def answered_count(self, answer_data) -> int | None:
+        """How many options or files of an answer count towards a minimum:
+        the question's own options, and stored files, each once."""
+        if not isinstance(answer_data, list):
+            return None
+        if self.question_type == enums.QuestionTypes.MULTI_SELECT:
+            options = {option.uuid.hex for option in self.question_options.all()}
+            return len(
+                {utils.uuid_hex_or_none(value) for value in answer_data} & options
+            )
+        if self.question_type == enums.QuestionTypes.MULTIPLE_FILES:
+            return len(
+                {
+                    str(entry["stored_file_id"])
+                    for entry in answer_data
+                    if isinstance(entry, dict) and entry.get("stored_file_id")
+                }
+            )
+        return None
+
+    def answer_limit_error(self, answer_data) -> str | None:
+        """Why an answer chooses too many options or holds too many files to be
+        saved, as a message; None if it does not."""
+        count = self.answer_count(answer_data)
+        if count is None:
+            return None
+        if self.question_type == enums.QuestionTypes.MULTI_SELECT:
+            if self.max_selections is not None and count > self.max_selections:
+                return ngettext(
+                    "Choose at most %(count)s option.",
+                    "Choose at most %(count)s options.",
+                    self.max_selections,
+                ) % {"count": self.max_selections}
+        elif self.max_files_count and count > self.max_files_count:
+            return ngettext(
+                "Upload at most %(count)s file.",
+                "Upload at most %(count)s files.",
+                self.max_files_count,
+            ) % {"count": self.max_files_count}
+        return None
+
+    def is_answer_complete(self, answer_data) -> bool:
+        """Whether a stored answer counts as answering the question: a
+        MULTI_SELECT or MULTIPLE_FILES answer below its minimum count is kept
+        as a draft, not counted. Only the question's own options and distinct
+        stored files count."""
+        if self.question_type == enums.QuestionTypes.MULTI_SELECT:
+            minimum = self.min_selections
+        elif self.question_type == enums.QuestionTypes.MULTIPLE_FILES:
+            minimum = self.min_files_count
+        else:
+            return True
+        if minimum is None:
+            return True
+        count = self.answered_count(answer_data)
+        return count is not None and count >= minimum
 
     def iter_group_rows(self, answer_data):
         """Each row of a repeating group's answer as ``(question, value)``
@@ -890,6 +1109,9 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
 
         # First check basic type validation
         if not utils.is_valid_answer(answer_data, self.question_type):
+            return False
+
+        if self.answer_limit_error(answer_data):
             return False
 
         if (
@@ -963,25 +1185,31 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
     def _process_single_file(self, file_data, validate_only=False):
         """Process and validate a single file. Returns processed file data or raises exception if invalid."""
         if not isinstance(file_data, dict):
-            raise ValueError("File data must be a dictionary")
+            raise ValueError(_("Each file must be an object with a name and content."))
 
         # Check required fields
         required_fields = ["name", "content"]
         if not all(key in file_data for key in required_fields):
-            raise ValueError("Missing required fields: name, content")
+            raise ValueError(_("Each file needs a name and content."))
+        name = str(file_data.get("name", ""))
 
         # Validate and process base64 content
         content_str = file_data.get("content", "")
         if not content_str:
-            raise ValueError("Empty content")
+            raise ValueError(_("“%(name)s” is empty.") % {"name": name})
 
         # Decode base64 content with validation
-        file_content = base64.b64decode(content_str, validate=True)
+        try:
+            file_content = base64.b64decode(content_str, validate=True)
+        except (binascii.Error, TypeError, ValueError):
+            raise ValueError(
+                _("The content of “%(name)s” is not base64 encoded.") % {"name": name}
+            )
         actual_file_size = len(file_content)
 
         # Ensure we actually have some content
         if actual_file_size == 0:
-            raise ValueError("Empty file content after decoding")
+            raise ValueError(_("“%(name)s” is empty.") % {"name": name})
 
         # Detect MIME type from actual content for security
         import magic
@@ -996,7 +1224,10 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             )
             allowed_extensions = [ext.lower() for ext in self.allowed_file_types]
             if file_ext not in allowed_extensions:
-                raise ValueError(f"File extension {file_ext} not allowed")
+                raise ValueError(
+                    _("“%(name)s”: files of type %(type)s are not accepted here.")
+                    % {"name": name, "type": file_ext or _("(none)")}
+                )
 
         # Check MIME type if restrictions are set
         if self.allowed_mime_types:
@@ -1008,14 +1239,30 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                     for allowed in self.allowed_mime_types
                 )
                 if not wildcard_match:
-                    raise ValueError(f"MIME type {detected_mime_type} not allowed")
+                    raise ValueError(
+                        _("“%(name)s”: content of type %(type)s is not accepted here.")
+                        % {"name": name, "type": detected_mime_type}
+                    )
 
         # Check file size if limit is set
         if self.max_file_size_mb:
             max_size_bytes = self.max_file_size_mb * 1024 * 1024
             if actual_file_size > max_size_bytes:
                 raise ValueError(
-                    f"File size {actual_file_size} exceeds limit {max_size_bytes}"
+                    _("“%(name)s” is %(size)s MB; the limit is %(limit)s MB.")
+                    % {
+                        "name": name,
+                        "size": f"{actual_file_size / 1024 / 1024:.1f}",
+                        "limit": self.max_file_size_mb,
+                    }
+                )
+
+        if self.max_pdf_pages:
+            pages = count_pdf_pages(file_content, name)
+            if pages > self.max_pdf_pages:
+                raise ValueError(
+                    _("“%(name)s” has %(pages)s pages, limit %(limit)s.")
+                    % {"name": name, "pages": pages, "limit": self.max_pdf_pages}
                 )
 
         if validate_only:
@@ -1031,35 +1278,37 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
 
     def is_valid_file_answer(self, answer_data) -> bool:
         """Validate file answer data against file constraints."""
+        return self.file_answer_error(answer_data) is None
+
+    def file_answer_error(self, answer_data) -> str | None:
+        """Why a FILE or MULTIPLE_FILES answer cannot be saved, as a message
+        naming the file; None if it can."""
         if self.question_type == "file":
             if not isinstance(answer_data, dict):
-                return False
+                return _("The answer must be a file.")
             files = [answer_data]
         elif self.question_type == "multiple_files":
             if not isinstance(answer_data, list):
-                return False
+                return _("The answer must be a list of files.")
             files = answer_data
-
-            # Check max files count
-            if self.max_files_count and len(files) > self.max_files_count:
-                return False
         else:
-            return True
+            return None
 
-        # Validate each file using the helper method
-        try:
-            for file_data in files:
-                # Skip already-processed files (have stored_file_id, no raw content)
-                if (
-                    isinstance(file_data, dict)
-                    and "stored_file_id" in file_data
-                    and "content" not in file_data
-                ):
-                    continue
+        for file_data in files:
+            # Skip already-processed files (have stored_file_id, no raw content)
+            if (
+                isinstance(file_data, dict)
+                and "stored_file_id" in file_data
+                and "content" not in file_data
+            ):
+                continue
+            try:
                 self._process_single_file(file_data, validate_only=True)
-            return True
-        except Exception:
-            return False
+            except ValueError as e:
+                return str(e)
+            except Exception:
+                return _("The file could not be read.")
+        return None
 
     def process_file_answer(self, answer_data):
         """Process file answer data, extracting metadata and storing content."""
@@ -1372,6 +1621,17 @@ class ChecklistCompletion(
 
     def __str__(self):
         return f"{self.scope} - {self.checklist.name}"
+
+    def lock(self):
+        """Hold the completion's row until the transaction ends, so answers
+        sent at the same time are judged one after another: each is checked
+        against what the other saved. Call it inside ``transaction.atomic``
+        before validating the answers."""
+        list(
+            ChecklistCompletion.objects.select_for_update()
+            .filter(pk=self.pk)
+            .values_list("pk", flat=True)
+        )
 
     def get_latest_answers(self, user=None) -> dict[int, "Answer"]:
         """Map question id to the answer that stands for it: its latest row.

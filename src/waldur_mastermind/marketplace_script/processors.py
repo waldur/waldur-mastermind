@@ -6,7 +6,7 @@ from rest_framework import serializers
 
 from waldur_mastermind.marketplace import processors
 
-from .utils import ContainerExecutorMixin
+from .utils import ContainerExecutorMixin, environ_secrets, redact_data
 
 """
 It is expected that offering plugin_options field is dict with following structure:
@@ -57,7 +57,16 @@ class CreateProcessor(
                 result["backend_id"] = str(last_line[0])
                 decoded_metadata = base64.b64decode(last_line[1])
                 try:
-                    metadata_dict = json.loads(decoded_metadata)
+                    # The consumer reads both from the resource, so the
+                    # offering's environ values are kept out of them as out of
+                    # the order's output.
+                    metadata = json.loads(decoded_metadata)
+                    metadata_dict = redact_data(
+                        metadata,
+                        environ_secrets(self.order.offering.secret_options),
+                    )
+                    if metadata_dict != metadata:
+                        self._store_redacted_metadata(metadata_dict)
                     if "backend_metadata" in metadata_dict:
                         result["backend_metadata"] = metadata_dict["backend_metadata"]
 
@@ -74,11 +83,30 @@ class CreateProcessor(
                     "Unexpected structure of output", last_line
                 )
 
+    def _store_redacted_metadata(self, metadata):
+        """Re-encode the metadata of the stored output's last line: base64
+        would otherwise carry the redacted values to the consumer."""
+        lines = self.order.output.splitlines()
+        backend_id = lines[-1].split()[0]
+        encoded = base64.b64encode(json.dumps(metadata).encode()).decode()
+        lines[-1] = f"{backend_id} {encoded}"
+        self.order.output = "\n".join(lines) + "\n"
+        self.order.save(update_fields=["output"])
+
 
 class UpdateProcessor(
     ContainerExecutorMixin, processors.AbstractUpdateResourceProcessor
 ):
     hook_type = "update"
+
+    def validate_order(self, request):
+        # The mixin comes first in the MRO and does not call super(), so the
+        # base class's handling of limit updates and renewals, which stores
+        # the limits the server derives on the order, is run explicitly. Its
+        # fallback for other updates posts to a viewset, which scripts lack.
+        ContainerExecutorMixin.validate_order(self, request)
+        if self.is_update_limit_order() or self.is_renewal_order():
+            processors.AbstractUpdateResourceProcessor.validate_order(self, request)
 
     def send_request(self, user):
         self.order.resource.set_state_updating()

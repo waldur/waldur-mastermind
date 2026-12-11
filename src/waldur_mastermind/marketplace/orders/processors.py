@@ -103,11 +103,11 @@ class AbstractCreateResourceProcessor(BaseOrderProcessor):
                 url = endpoint.get("url")
                 if name is None or url is None:
                     continue
-                # The backend already holds the resource, so an endpoint
-                # outside the provider's allowed domains is dropped rather than
-                # failing the order.
+                # The backend already holds the resource, so an endpoint that
+                # is not a valid backend URL, or lies outside the provider's
+                # allowed domains, is dropped rather than failing the order.
                 try:
-                    offering_checks.check_endpoint_domain(resource.offering, url)
+                    offering_checks.check_endpoint_url(resource.offering, url)
                 except serializers.ValidationError as error:
                     logger.warning(
                         "Endpoint %s of resource %s is not stored: %s",

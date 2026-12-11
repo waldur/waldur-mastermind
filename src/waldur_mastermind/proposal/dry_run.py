@@ -1468,14 +1468,32 @@ def example_answer(question):
         return _number(question.max_value, 1)
     if kind in (QuestionTypes.RATING, QuestionTypes.LIKERT):
         return _number(question.max_value, 5)
-    if kind in (QuestionTypes.SINGLE_SELECT, QuestionTypes.MULTI_SELECT):
+    if kind == QuestionTypes.SINGLE_SELECT:
         option = question.question_options.order_by("order", "id").first()
-        value = option.uuid.hex if option is not None else ""
-        return [value] if kind == QuestionTypes.MULTI_SELECT else value
+        return option.uuid.hex if option is not None else ""
+    if kind == QuestionTypes.MULTI_SELECT:
+        # As many options as the question needs, and no more than it allows.
+        count = max(1, question.min_selections or 0)
+        if question.max_selections is not None:
+            count = min(count, question.max_selections)
+        options = question.question_options.order_by("order", "id")[:count]
+        return [option.uuid.hex for option in options] or [""]
     if kind == QuestionTypes.DATE:
         return timezone.localdate().isoformat()
     if kind == QuestionTypes.DATETIME:
         return timezone.now().isoformat()
+    if kind == QuestionTypes.MULTIPLE_FILES and question.min_files_count:
+        # Stand-ins for the files a required question needs; the dry run's
+        # answers are rolled back with it.
+        return [
+            {
+                "name": f"example-{number}.pdf",
+                "mime_type": "application/pdf",
+                "size": 0,
+                "stored_file_id": f"dry-run-{question.uuid.hex}-{number}",
+            }
+            for number in range(question.min_files_count)
+        ]
     if kind in (QuestionTypes.FILE, QuestionTypes.MULTIPLE_FILES):
         return []
     if kind == QuestionTypes.EMAIL:
@@ -2576,6 +2594,29 @@ def _lock(call):
         raise DryRunBusy()
 
 
+def _disarm_transaction_timer():
+    """Stop the transaction timer ``_lock`` armed, once its savepoint is
+    gone, when the run sat inside a longer transaction.
+
+    PostgreSQL 17 restores ``transaction_timeout`` when the savepoint rolls
+    back, but leaves its timer running: it fires later, and ends the session
+    if a later run has set the timeout again by then. A later ``SET`` does
+    not restart it either. Applying the restored value once more stops the
+    timer, and keeps a timeout the deployment sets itself. A run that was
+    the whole transaction needs nothing: its end stops the timer."""
+    if (
+        connection.vendor != "postgresql"
+        or not connection.in_atomic_block
+        or connection.pg_version < TRANSACTION_TIMEOUT_SINCE
+    ):
+        return
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT set_config('transaction_timeout', "
+            "current_setting('transaction_timeout'), true)"
+        )
+
+
 def run(call, data, origin=None):
     """Replay ``data``'s path on a synthetic proposal of ``call`` and return
     what happened. Nothing survives the call: the transaction is always
@@ -2589,6 +2630,7 @@ def run(call, data, origin=None):
     deadline = time.monotonic() + TIMEOUT_SECONDS
     result = {}
     cached_roles = set(Role.objects._cache)
+    stopped = False
     try:
         with transaction.atomic():
             _lock(call)
@@ -2597,11 +2639,14 @@ def run(call, data, origin=None):
     except _Rollback:
         pass
     except DATABASE_STOPS as error:
+        stopped = True
         if any(reason in str(error) for reason in TIMEOUT_REASONS):
             raise DryRunTimeout() from error
         raise
     finally:
         forget_rolled_back_roles(cached_roles)
+        if not stopped:
+            _disarm_transaction_timer()
     return result
 
 
@@ -2613,6 +2658,7 @@ def with_sample_proposal(call, build):
     deadline = time.monotonic() + TIMEOUT_SECONDS
     result = None
     cached_roles = set(Role.objects._cache)
+    stopped = False
     try:
         with transaction.atomic():
             _lock(call)
@@ -2629,11 +2675,14 @@ def with_sample_proposal(call, build):
     except _Rollback:
         pass
     except DATABASE_STOPS as error:
+        stopped = True
         if any(reason in str(error) for reason in TIMEOUT_REASONS):
             raise DryRunTimeout() from error
         raise
     finally:
         forget_rolled_back_roles(cached_roles)
+        if not stopped:
+            _disarm_transaction_timer()
     return result
 
 
@@ -2707,6 +2756,7 @@ def preview(proposal, view_as, origin=None):
     deadline = time.monotonic() + TIMEOUT_SECONDS
     result = None
     cached_roles = set(Role.objects._cache)
+    stopped = False
     try:
         with transaction.atomic():
             _lock(call)
@@ -2722,11 +2772,14 @@ def preview(proposal, view_as, origin=None):
     except _Rollback:
         pass
     except DATABASE_STOPS as error:
+        stopped = True
         if any(reason in str(error) for reason in TIMEOUT_REASONS):
             raise DryRunTimeout() from error
         raise
     finally:
         forget_rolled_back_roles(cached_roles)
+        if not stopped:
+            _disarm_transaction_timer()
     return result
 
 

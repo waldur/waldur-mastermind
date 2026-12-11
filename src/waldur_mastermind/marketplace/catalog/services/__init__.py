@@ -68,6 +68,10 @@ the offering's settings
     the document first.
 ``_common``
     ``OfferingActor`` and the offering row lock the others share.
+``check_endpoint_url``
+    Re-exported from ``catalog.offering_checks`` for apps that store endpoint
+    URLs themselves (a remote sync, a script's output): it refuses an invalid
+    URL or one outside the provider's allowed domains.
 
 Locks
     Each command locks the ``Offering`` row first (a plan command its
@@ -76,6 +80,9 @@ Locks
     (``orders.unique_options.lock_offering_for_unique_options``).
 """
 
+from waldur_mastermind.marketplace.catalog.offering_checks import (  # noqa: F401
+    check_endpoint_url,
+)
 from waldur_mastermind.marketplace.catalog.services._common import (  # noqa: F401
     OfferingActor,
 )

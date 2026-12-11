@@ -2472,6 +2472,33 @@ class ServiceProviderComplianceTest(test.APITestCase):
         self.assertNotIn(str(self.offering_without_checklist.uuid), offering_uuids)
         self.assertNotIn(str(offering_without_checklist_2.uuid), offering_uuids)
 
+    def test_compliance_overview_filters_by_offering_or_checklist_name(self):
+        """The table's search box sends ?name=; it must narrow the list."""
+        self.offering_with_checklist.name = "GPU partition"
+        self.offering_with_checklist.save()
+        export_control = OfferingFactory(
+            customer=self.fixture.customer,
+            name="Storage",
+            compliance_checklist=ChecklistFactory(
+                checklist_type="offering_compliance", name="Export control"
+            ),
+        )
+        self.client.force_authenticate(user=self.fixture.owner)
+        url = ServiceProviderFactory.get_compliance_url(
+            self.service_provider, "compliance-overview"
+        )
+
+        def offering_uuids(name):
+            response = self.client.get(url, {"name": name})
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+            return {item["offering_uuid"] for item in response.data}
+
+        self.assertEqual(
+            offering_uuids("gpu"), {str(self.offering_with_checklist.uuid)}
+        )
+        self.assertEqual(offering_uuids("EXPORT"), {str(export_control.uuid)})
+        self.assertEqual(offering_uuids("no-such-name"), set())
+
     def test_compliance_overview_unauthorized_user(self):
         """Test that unauthorized users cannot access compliance overview."""
         self.client.force_authenticate(user=self.user1)

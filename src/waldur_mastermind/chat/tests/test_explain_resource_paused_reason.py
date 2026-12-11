@@ -217,7 +217,7 @@ class ExplainResourcePausedReasonToolTest(TestCase):
         # The resource and its paused attribution are project-scoped, so a
         # project member may legitimately see them. current_spend is summed
         # from InvoiceItems, whose project-scope visibility is gated by the
-        # customer's display_billing_info_in_projects flag: visible by
+        # customer's project_billing_visibility: visible by
         # default, hidden once the customer opts out.
         invoices_factories.CustomerCreditFactory(
             customer=self.fixture.customer, value=Decimal("10000")
@@ -254,8 +254,8 @@ class ExplainResourcePausedReasonToolTest(TestCase):
             Decimal(result["data"]["policy_details"]["current_spend"]), Decimal("250")
         )
 
-        self.fixture.customer.display_billing_info_in_projects = False
-        self.fixture.customer.save(update_fields=["display_billing_info_in_projects"])
+        self.fixture.customer.project_billing_visibility = "none"
+        self.fixture.customer.save(update_fields=["project_billing_visibility"])
         # Once the customer opts out, the member still sees the resource +
         # cause, but the billing total no longer leaks.
         result = self.tool.execute(

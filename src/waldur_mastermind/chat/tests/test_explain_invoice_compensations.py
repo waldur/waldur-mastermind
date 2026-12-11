@@ -217,8 +217,8 @@ class ExplainInvoiceCompensationsToolTest(TestCase):
         self.assertEqual(result["type"], "success")
         self.assertIsNotNone(result["data"]["invoice_summary"])
 
-        self.fixture.customer.display_billing_info_in_projects = False
-        self.fixture.customer.save(update_fields=["display_billing_info_in_projects"])
+        self.fixture.customer.project_billing_visibility = "none"
+        self.fixture.customer.save(update_fields=["project_billing_visibility"])
         # Staff still sees the invoice summary...
         staff_result = self.tool.execute(
             AccessContext(self.fixture.staff),

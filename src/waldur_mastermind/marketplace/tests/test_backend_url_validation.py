@@ -32,6 +32,11 @@ INVALID_BACKEND_URLS = (
     "http://256.0.0.1:5000",
     "http://1.2.3",
     "http://1234",
+    # Browsers read "\" as "/", so the host they open is evil.com, while
+    # urlparse and the allowed-domains check see example.com.
+    "https://evil.com\\@example.com/",
+    "https://example.com\\evil",
+    "javascript://example.com/%0aalert(1)",
 )
 
 SERIALIZER_CASES = (

@@ -23,7 +23,10 @@ from waldur_core.permissions.pat_filtering import PATScopeListFilter
 from waldur_core.permissions.utils import holds_global_permission, permission_factory
 from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import permissions as structure_permissions
-from waldur_core.structure.managers import get_connected_customers_by_permission
+from waldur_core.structure.managers import (
+    get_billing_concealed_project_ids,
+    get_connected_customers_by_permission,
+)
 from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace.managers import (
     get_connected_offerings_by_permission,
@@ -102,6 +105,18 @@ class ProjectEstimatedCostPolicyViewSet(
     destroy_permissions = update_permissions = partial_update_permissions = [
         structure_permissions.is_owner
     ]
+
+    def get_queryset(self):
+        """A cost policy shows the project's cost and its limit, so it is
+        kept from the project's own users as far as the organization keeps
+        the project's costs from them (project_billing_visibility). Done here
+        rather than in Permissions: project_path also locates the policy's
+        project for permission checks and its price estimate."""
+        queryset = super().get_queryset()
+        concealed = get_billing_concealed_project_ids(
+            self.request.user, queryset.values("scope_id")
+        )
+        return queryset.exclude(scope_id__in=concealed)
 
     def _check_terminated_project(self, policy):
         """Check if policy scope (project) is terminated and raise error if so"""

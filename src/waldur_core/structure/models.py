@@ -691,6 +691,23 @@ def filter_customers(user):
     return structure_hooks.build_customer_permission_query(user)
 
 
+class ProjectBillingVisibility(models.TextChoices):
+    """Who among a project's own users sees its costs and credit.
+
+    Users with a role on the organization, staff and support are not
+    affected: they see the costs as their organization role allows.
+    """
+
+    NONE = "none", _("Nobody in the project")
+    MANAGERS = "managers", _("Project managers and administrators")
+    ALL = "all", _("Everyone in the project")
+
+
+# The project roles that see their project's costs when the organization shows
+# them to managers only. Organization-scoped clones of these roles count too.
+PROJECT_BILLING_MANAGER_ROLES = (RoleEnum.PROJECT_MANAGER, RoleEnum.PROJECT_ADMIN)
+
+
 class Customer(
     CustomerDetailsMixin,
     core_models.UuidMixin,
@@ -750,7 +767,15 @@ class Customer(
     vat_verified_at = models.DateTimeField(null=True, blank=True, editable=False)
     blocked = models.BooleanField(default=False)
     archived = models.BooleanField(default=False)
-    display_billing_info_in_projects = models.BooleanField(default=True)
+    project_billing_visibility = models.CharField(
+        max_length=16,
+        choices=ProjectBillingVisibility.choices,
+        default=ProjectBillingVisibility.ALL,
+        help_text=_(
+            "Who among a project's own users sees its costs and credit. "
+            "Organization roles are not affected."
+        ),
+    )
     organization_groups = models.ManyToManyField(
         to=OrganizationGroup, related_name="customers", blank=True
     )
@@ -809,6 +834,12 @@ class Customer(
         ),
     )
     objects = NetManager()
+
+    @property
+    def display_billing_info_in_projects(self) -> bool:
+        """Whether some of a project's own users see its costs. Kept for API
+        clients written before ``project_billing_visibility``."""
+        return self.project_billing_visibility != ProjectBillingVisibility.NONE
 
     class Meta:
         verbose_name = _("organization")

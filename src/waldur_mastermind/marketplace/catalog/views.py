@@ -1836,7 +1836,7 @@ class BaseProviderOfferingViewSet(
         serializer.is_valid(raise_exception=True)
 
         url = serializer.validated_data["url"]
-        offering_checks.check_endpoint_domain(offering, url)
+        offering_checks.check_endpoint_url(offering, url)
 
         endpoint = catalog_models.OfferingAccessEndpoint.objects.create(
             offering=offering,
@@ -1876,7 +1876,7 @@ class BaseProviderOfferingViewSet(
 
         if "url" in serializer.validated_data:
             url = serializer.validated_data["url"]
-            offering_checks.check_endpoint_domain(offering, url)
+            offering_checks.check_endpoint_url(offering, url)
             endpoint.url = url
         if "name" in serializer.validated_data:
             endpoint.name = serializer.validated_data["name"]
@@ -2412,6 +2412,14 @@ class BaseProviderOfferingViewSet(
         )
         serializer.is_valid(raise_exception=True)
         params = serializer.validated_data
+        # Exporting is open to whoever may update the offering, a wider set
+        # than may read its secret options; the export must not widen it. The
+        # secret options are left out rather than the export refused: the
+        # export dialog asks for them by default.
+        if params.get(
+            "include_secret_options"
+        ) and not catalog_permissions.can_see_secret_options(request, offering):
+            params = {**params, "include_secret_options": False}
 
         # Build export data based on parameters
         export_data = catalog_exporting.export_offering_document(

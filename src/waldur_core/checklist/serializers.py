@@ -330,6 +330,10 @@ class QuestionSerializer(
             "allowed_mime_types",
             "max_file_size_mb",
             "max_files_count",
+            "max_pdf_pages",
+            "min_files_count",
+            "min_selections",
+            "max_selections",
             "likert_scale_length",
             "likert_low_label",
             "likert_high_label",
@@ -458,6 +462,8 @@ class RepeatingGroupChildSerializer(DependenciesInfoMixin, serializers.ModelSeri
             "question_options",
             "min_value",
             "max_value",
+            "min_selections",
+            "max_selections",
             "rich_text_char_limit",
             "rich_text_toolbar_level",
             "dependencies_info",
@@ -518,6 +524,10 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "allowed_mime_types",
             "max_file_size_mb",
             "max_files_count",
+            "max_pdf_pages",
+            "min_files_count",
+            "min_selections",
+            "max_selections",
             "likert_scale_length",
             "likert_low_label",
             "likert_high_label",
@@ -547,6 +557,10 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "allowed_mime_types",
             "max_file_size_mb",
             "max_files_count",
+            "max_pdf_pages",
+            "min_files_count",
+            "min_selections",
+            "max_selections",
             "likert_scale_length",
             "likert_low_label",
             "likert_high_label",
@@ -884,6 +898,8 @@ class QuestionAdminSerializer(QuestionSerializer):
         validate_repeating_group(attrs, self.instance)
         validate_display_only(attrs, self.instance)
         validate_section(attrs, self.instance)
+        validate_pdf_page_limit(attrs, self.instance)
+        validate_count_limits(attrs, self.instance)
         validate_column_rules(attrs, self.instance)
 
         return attrs
@@ -901,6 +917,9 @@ class QuestionAdminSerializer(QuestionSerializer):
             "url": {
                 "lookup_field": "uuid",
             },
+            "min_selections": {"min_value": 1},
+            "max_selections": {"min_value": 1},
+            "min_files_count": {"min_value": 1},
         }
 
 
@@ -909,6 +928,105 @@ def _effective(attrs, instance, field, default=None):
     if field in attrs:
         return attrs[field]
     return getattr(instance, field) if instance is not None else default
+
+
+PDF_MIME_TYPE = "application/pdf"
+
+
+def validate_pdf_page_limit(attrs, instance=None):
+    """A page limit is set only on a FILE or MULTIPLE_FILES question that
+    accepts PDF files alone: it restricts extensions or MIME types, and to
+    ``.pdf`` and ``application/pdf`` only."""
+    max_pdf_pages = _effective(attrs, instance, "max_pdf_pages")
+    if max_pdf_pages is None:
+        return
+    if max_pdf_pages < 1:
+        raise serializers.ValidationError("max_pdf_pages must be at least 1.")
+    question_type = _effective(attrs, instance, "question_type")
+    if question_type not in (
+        enums.QuestionTypes.FILE,
+        enums.QuestionTypes.MULTIPLE_FILES,
+    ):
+        raise serializers.ValidationError(
+            "max_pdf_pages can only be set for FILE or MULTIPLE_FILES type questions."
+        )
+    file_types = _effective(attrs, instance, "allowed_file_types") or []
+    mime_types = _effective(attrs, instance, "allowed_mime_types") or []
+    if (
+        not (file_types or mime_types)
+        or any(str(file_type).lower() != ".pdf" for file_type in file_types)
+        or any(mime_type != PDF_MIME_TYPE for mime_type in mime_types)
+    ):
+        raise serializers.ValidationError(
+            "max_pdf_pages can only be set for a question that accepts PDF files "
+            "alone: allowed_file_types ['.pdf'] or allowed_mime_types "
+            "['application/pdf']."
+        )
+
+
+def validate_count_limits(attrs, instance=None):
+    """The counts a MULTI_SELECT or MULTIPLE_FILES answer is held to: a
+    minimum and maximum of options, a minimum of files. Each is set only on
+    its own question type, and a minimum is no greater than its maximum."""
+    question_type = _effective(attrs, instance, "question_type")
+    min_selections = _effective(attrs, instance, "min_selections")
+    max_selections = _effective(attrs, instance, "max_selections")
+    min_files_count = _effective(attrs, instance, "min_files_count")
+    max_files_count = _effective(attrs, instance, "max_files_count")
+
+    if question_type != enums.QuestionTypes.MULTI_SELECT and (
+        min_selections is not None or max_selections is not None
+    ):
+        raise serializers.ValidationError(
+            "min_selections and max_selections can only be set for MULTI_SELECT "
+            "type questions."
+        )
+    if (
+        question_type != enums.QuestionTypes.MULTIPLE_FILES
+        and min_files_count is not None
+    ):
+        raise serializers.ValidationError(
+            "min_files_count can only be set for MULTIPLE_FILES type questions."
+        )
+    for name, value in (
+        ("min_selections", min_selections),
+        ("max_selections", max_selections),
+        ("min_files_count", min_files_count),
+    ):
+        if value is not None and value < 1:
+            raise serializers.ValidationError(f"{name} must be at least 1.")
+    if (
+        min_selections is not None
+        and max_selections is not None
+        and min_selections > max_selections
+    ):
+        raise serializers.ValidationError(
+            "min_selections cannot be greater than max_selections."
+        )
+    if (
+        min_files_count is not None
+        and max_files_count is not None
+        and min_files_count > max_files_count
+    ):
+        raise serializers.ValidationError(
+            "min_files_count cannot be greater than max_files_count."
+        )
+    if (min_selections is not None or min_files_count is not None) and not (
+        _effective(attrs, instance, "required")
+    ):
+        # An optional question may be left unanswered, so a minimum would
+        # hold nothing: it only decides when a required one is answered.
+        raise serializers.ValidationError(
+            "min_selections and min_files_count can only be set for a required "
+            "question."
+        )
+    if min_selections is not None and instance is not None:
+        options = instance.question_options.count()
+        if options and min_selections > options:
+            raise serializers.ValidationError(
+                f"min_selections is {min_selections}, but the question has only "
+                f"{options} options."
+            )
 
 
 def validate_column_rules(attrs, instance=None, children=None):
@@ -1312,9 +1430,34 @@ class AnswerSubmitSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     [f"{question.description}: {error}" for error in errors]
                 )
+        elif answer_data is not None and question.question_type in (
+            enums.QuestionTypes.FILE,
+            enums.QuestionTypes.MULTIPLE_FILES,
+        ):
+            # The answer holds the files' content: name the file and the
+            # reason instead of repeating it. Each file is read once.
+            if not utils.is_valid_answer(answer_data, question.question_type):
+                raise serializers.ValidationError(
+                    f"{question.description}: "
+                    + str(_("The answer is not a valid file answer."))
+                )
+            # The count first: it reads no file, while the file checks
+            # decode each one and may count its pages in a child process.
+            error = question.answer_limit_error(
+                answer_data
+            ) or question.file_answer_error(answer_data)
+            if error:
+                raise serializers.ValidationError(f"{question.description}: {error}")
         elif answer_data is not None and not question.is_valid_answer(
             answer_data, previous
         ):
+            limit_error = utils.is_valid_answer(
+                answer_data, question.question_type
+            ) and question.answer_limit_error(answer_data)
+            if limit_error:
+                raise serializers.ValidationError(
+                    f"{question.description}: {limit_error}"
+                )
             if question.question_type == enums.QuestionTypes.PHONE_NUMBER:
                 raise serializers.ValidationError(
                     _(
@@ -1329,19 +1472,18 @@ class AnswerSubmitSerializer(serializers.Serializer):
             )
         if answer_data is not None:
             self._refuse_files_from_elsewhere(question, completion, answer_data)
+            self._refuse_repeated_files(question, answer_data)
+
+        errors = self._rows_broken_by_shown_columns(completion).get(question.id)
+        if errors:
+            raise serializers.ValidationError(errors)
 
         attrs["question"] = question
         return attrs
 
-    def _answers_shown_with(self, completion):
-        """The answers that decide which questions are shown, as visibility
-        reads them: those stored, with the answers sent in the same request in
-        their place. A question of a repeating group that an answer sent with
-        the rows shows or hides is judged by that answer."""
-        key = ("_answers_shown_with", completion.pk)
-        if key in self.context:
-            return self.context[key]
-        answers = dict(completion.get_latest_answers()) if completion.pk else {}
+    def _sent_answers(self):
+        """The answers of the request, as question UUID (hex) to answer, in
+        the order they are sent."""
         if isinstance(self.parent, serializers.ListSerializer):
             sent = getattr(self.parent, "initial_data", [])
         else:
@@ -1352,9 +1494,185 @@ class AnswerSubmitSerializer(serializers.Serializer):
             if isinstance(item, dict)
         }
         sent_values.pop(None, None)
+        return sent_values
+
+    def _rows_broken_by_shown_columns(self, completion):
+        """Messages on stored repeating-group rows that the request lets
+        stand unchecked, by the id of the sent question they are reported on.
+
+        The cells of a column that the checklist's answers hide are kept
+        unchecked (``Question.group_answer_errors``), and so are all of a
+        hidden group's. Once the request shows such a column, or the group,
+        the rows already stored are held to its rules. They are refused on
+        the sent answer that shows them, one the column depends on even
+        through other questions, else the first answer sent. Sending the
+        group's corrected rows in the same request lets it through.
+
+        A group sent with no answer deletes only the sender's rows: if
+        another user's rows then stand, they are checked in every column
+        shown, and refused on that answer.
+
+        Only what the columns now shown add is reported: an error the rows
+        have with every column hidden (a stale question, more rows than
+        allowed) is not this request's doing. A phone number is not held to
+        E.164 form here, as rows sent again unchanged are not.
+        """
+        key = ("_rows_broken_by_shown_columns", completion.pk)
+        if key in self.context:
+            return self.context[key]
+        broken = {}
+        self.context[key] = broken
+        if not completion.pk:
+            return broken
+        sent_values = self._sent_answers()
+        position = {uuid_hex: index for index, uuid_hex in enumerate(sent_values)}
+        sent = sorted(
+            completion.checklist.questions.filter(
+                parent__isnull=True, uuid__in=list(sent_values)
+            ).prefetch_related("children"),
+            key=lambda question: position[question.uuid.hex],
+        )
+        if not sent:
+            return broken
+        sent_with_rows, cleared = set(), set()
+        for question in sent:
+            if question.is_repeating_group:
+                value = question.normalize_answer(sent_values[question.uuid.hex])
+                (cleared if value is None else sent_with_rows).add(question.id)
+        if not cleared and not (
+            models.QuestionDependency.objects.filter(
+                question__checklist_id=completion.checklist_id,
+                depends_on_question_id__in=[question.id for question in sent],
+            ).exists()
+        ):
+            # No answer sent decides what is shown.
+            return broken
+
+        groups = (
+            completion.checklist.questions.filter(
+                parent__isnull=True, question_type=enums.QuestionTypes.REPEATING_GROUP
+            )
+            .exclude(id__in=sent_with_rows)
+            .prefetch_related("children__dependencies", "children__question_options")
+        )
+        if not groups:
+            return broken
+        stored = self._stored_answers(completion)
+        answers = self._answers_shown_with(completion)
+        questions = list(completion.checklist.get_visibility_questions())
+        by_id = {question.id: question for question in questions}
+        visible_before = utils.visible_question_ids(questions, stored)
+        visible_after = utils.visible_question_ids(questions, answers)
+
+        def hidden_columns(group, children, shown_answers, visible):
+            if group.id not in visible:
+                return {child.id for child in children}
+            return group.hidden_children_ids(shown_answers, questions)
+
+        def deciding(question_ids):
+            """The questions whose answers show ``question_ids``, through
+            dependencies and sections."""
+            seen, stack = set(), list(question_ids)
+            while stack:
+                question_id = stack.pop()
+                if question_id in seen:
+                    continue
+                seen.add(question_id)
+                question = by_id.get(question_id)
+                if question is not None:
+                    stack.extend(
+                        dependency.depends_on_question_id
+                        for dependency in question.dependencies.all()
+                    )
+                    if question.section_id:
+                        stack.append(question.section_id)
+            return seen
+
+        for group in groups:
+            standing = answers.get(group.id)
+            rows = getattr(standing, "answer_data", None)
+            if not rows or group.id not in visible_after:
+                continue
+            children = group.get_children()
+            every_column = {child.id for child in children}
+            hidden_after = hidden_columns(group, children, answers, visible_after)
+            before = stored.get(group.id)
+            if group.id in cleared and getattr(before, "pk", None) != getattr(
+                standing, "pk", None
+            ):
+                check_hidden = hidden_after
+                target = group.id
+                lead = _(
+                    "%(group)s: without your rows, rows saved by someone else "
+                    "stand, and they do not meet the rules of the questions "
+                    "shown. Keep your rows, or send corrected ones."
+                )
+            else:
+                shown = (
+                    hidden_columns(group, children, stored, visible_before)
+                    - hidden_after
+                )
+                if not shown:
+                    continue
+                check_hidden = every_column - shown
+                depends = deciding(
+                    [group.id]
+                    + [
+                        dependency.depends_on_question_id
+                        for child in children
+                        if child.id in shown
+                        for dependency in child.dependencies.all()
+                    ]
+                )
+                target = next(
+                    (question.id for question in sent if question.id in depends),
+                    sent[0].id,
+                )
+                lead = _(
+                    "%(group)s: the rows saved do not meet the rules of the "
+                    "questions this change shows. Correct the rows, or remove "
+                    "them, together with this change."
+                )
+            # Every error, so one the rows already had, which a respondent
+            # cannot have made, hides none of those the columns shown add.
+            baseline = group.group_answer_errors(
+                rows, rows, hidden=every_column, every_error=True
+            )
+            errors = [
+                error
+                for error in group.group_answer_errors(
+                    rows, rows, hidden=check_hidden, every_error=True
+                )
+                if error not in baseline
+            ]
+            if errors:
+                broken.setdefault(target, []).extend(
+                    [lead % {"group": group.description}, *map(str, errors)]
+                )
+        return broken
+
+    def _stored_answers(self, completion):
+        """The latest stored answer to each question, read once per request."""
+        key = ("_stored_answers", completion.pk)
+        if key not in self.context:
+            self.context[key] = (
+                dict(completion.get_latest_answers()) if completion.pk else {}
+            )
+        return self.context[key]
+
+    def _answers_shown_with(self, completion):
+        """The answers that decide which questions are shown, as visibility
+        reads them: those stored, with the answers sent in the same request in
+        their place. A question of a repeating group that an answer sent with
+        the rows shows or hides is judged by that answer."""
+        key = ("_answers_shown_with", completion.pk)
+        if key in self.context:
+            return self.context[key]
+        answers = dict(self._stored_answers(completion))
+        sent_values = self._sent_answers()
         for question in completion.checklist.questions.filter(
             parent__isnull=True, uuid__in=list(sent_values)
-        ):
+        ).prefetch_related("children"):
             value = question.normalize_answer(sent_values[question.uuid.hex])
             if value is None:
                 # Saving no answer deletes the sender's own: another user's
@@ -1372,26 +1690,49 @@ class AnswerSubmitSerializer(serializers.Serializer):
         self.context[key] = answers
         return answers
 
-    def _refuse_files_from_elsewhere(self, question, completion, answer_data):
-        """Refuse an already-stored file that this completion's answers do not hold.
+    @staticmethod
+    def _refuse_repeated_files(question, answer_data):
+        """Refuse a stored file named twice in one answer: it would count
+        twice towards the number of files the question needs."""
+        if not isinstance(answer_data, list):
+            return
+        ids = [
+            str(entry["stored_file_id"])
+            for entry in answer_data
+            if isinstance(entry, dict) and entry.get("stored_file_id")
+        ]
+        if len(ids) != len(set(ids)):
+            raise serializers.ValidationError(
+                f"{question.description}: "
+                + str(_("The answer names the same file more than once."))
+            )
 
-        A file entry without content is kept as it is sent, and whoever wrote
-        an answer naming a file may download it. A file uploaded elsewhere is
-        therefore refused: only one already in this completion may be sent
-        again, which is what a client resaving the answers it loaded does.
+    def _refuse_files_from_elsewhere(self, question, completion, answer_data):
+        """Refuse an already-stored file that this question's answers in the
+        completion do not hold.
+
+        A file entry without content is kept as it is sent, unchecked, and
+        whoever wrote an answer naming a file may download it. A file uploaded
+        elsewhere -- another completion, or another question with other
+        limits -- is therefore refused: only one this question already holds
+        may be sent again, which is what a client resaving the answers it
+        loaded does.
         """
         sent = stored_file_ids(question, answer_data)
         if not sent:
             return
+        # Only this question's own answers: a file held by another question
+        # was checked against that question's types, size and page limit,
+        # not this one's.
         held = set()
-        for data in completion.answers.filter(
-            question__question_type__in=FILE_QUESTION_TYPES
-        ).values_list("answer_data", flat=True):
+        for data in completion.answers.filter(question=question).values_list(
+            "answer_data", flat=True
+        ):
             held |= stored_file_ids(None, data)
         if sent - held:
             raise serializers.ValidationError(
                 f"Answer to the question '{question}' names a stored file that "
-                "was not uploaded to this checklist. Upload the file instead."
+                "was not uploaded to this question. Upload the file instead."
             )
 
 

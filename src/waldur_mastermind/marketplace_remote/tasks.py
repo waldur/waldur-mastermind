@@ -297,6 +297,18 @@ class OfferingPullTask(BackgroundPullTask):
             )
 
         for new_url in new_urls:
+            # The remote Waldur is not trusted with what HomePort renders as
+            # a link: its endpoints get the checks a local one gets.
+            try:
+                catalog_services.check_endpoint_url(local_offering, new_url)
+            except rf_exceptions.ValidationError as error:
+                logger.warning(
+                    "Endpoint %s of offering %s is not stored: %s",
+                    new_url,
+                    local_offering,
+                    error.detail,
+                )
+                continue
             catalog_models.OfferingAccessEndpoint.objects.create(
                 url=new_url,
                 name=remote_endpoints_map[new_url].name,

@@ -142,8 +142,8 @@ class ExplainProjectCreditBalanceTool(BaseTool):
 
         # Scope through access.scope to match the REST boundary:
         # ProjectCredit and InvoiceItem are readable by project roles for their
-        # own project (invoice items only when the customer opts in via
-        # display_billing_info_in_projects), while CustomerCredit stays
+        # own project as far as the customer's project_billing_visibility
+        # allows, while CustomerCredit stays
         # customer-role scoped, so a project-only member never sees the
         # organization envelope. Staff/support still see everything.
         project_credit = (

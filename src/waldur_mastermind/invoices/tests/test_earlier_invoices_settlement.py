@@ -521,7 +521,7 @@ class ProjectCreditEarlierInvoicesApiTest(SettlementTestMixin, test.APITestCase)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
     def test_project_roles_cannot_see_earlier_invoices_when_billing_is_hidden(self):
-        self.customer.display_billing_info_in_projects = False
+        self.customer.project_billing_visibility = "none"
         self.customer.save()
         self.client.force_authenticate(self.fixture.member)
 

@@ -250,14 +250,30 @@ class FeedbackRequestViewSet(UserChecklistMixin, ActionsViewSet):
         feedback_request = lock_pending(self.get_object())
         completion = feedback_request.checklist_completion
         if completion and isinstance(request.data, list):
-            # Each answer on its own, so one invalid answer doesn't lose the rest.
+            # Leave out the invalid answers, so one doesn't lose the rest.
+            # The rest are judged together, as they are saved together: an
+            # answer may decide which of another's rules apply. Dropping one
+            # may make another invalid, so this repeats until all stand.
+            kept = list(request.data)
             draft = []
-            for item in request.data:
+            while kept:
                 serializer = checklist_serializers.AnswerSubmitSerializer(
-                    data=item, context={"completion": completion, "request": request}
+                    data=kept,
+                    many=True,
+                    context={"completion": completion, "request": request},
                 )
                 if serializer.is_valid():
-                    draft.append(serializer.validated_data)
+                    draft = serializer.validated_data
+                    break
+                errors = serializer.errors
+                invalid = (
+                    {index for index, error in enumerate(errors) if error}
+                    if isinstance(errors, list)
+                    else {int(index) for index in errors if str(index).isdigit()}
+                )
+                if not invalid:
+                    break
+                kept = [item for index, item in enumerate(kept) if index not in invalid]
             self.save_answers(completion, draft, request.user)
         feedback_request.snoozed_until = timezone.now() + timezone.timedelta(
             days=feedback_request.survey.snooze_days

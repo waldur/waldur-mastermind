@@ -1,11 +1,14 @@
+from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import OpenApiExample, extend_schema
+from rest_framework import exceptions as rf_exceptions
 from rest_framework import generics, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
+from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core.views import ActionsViewSet, ReadOnlyActionsViewSet
 from waldur_core.permissions.enums import PermissionEnum
@@ -193,7 +196,7 @@ class PullMarketplaceScriptResourceView(generics.GenericAPIView):
 
     @extend_schema(
         request=marketplace_script_serializers.PullMarketplaceScriptResourceSerializer,
-        responses={202: None, 404: None},
+        responses={202: None, 404: None, 429: None},
         description="Pull a marketplace script resource.",
         summary="""This view allows a user to trigger a pull operation for a marketplace script resource.
         The user must be a service consumer and have access to the resource.
@@ -219,7 +222,21 @@ class PullMarketplaceScriptResourceView(generics.GenericAPIView):
         if not allowed_resource:
             return Response(status=status.HTTP_404_NOT_FOUND)
 
-        tasks.pull_resource.delay(allowed_resource.first().id)
+        resource = allowed_resource.first()
+        # Every pull starts a container or Job that calls the provider's
+        # backend with the provider's credentials; a consumer must not be able
+        # to start them in a loop.
+        interval = config.SCRIPT_PULL_MIN_INTERVAL
+        key = f"marketplace-script-pull:{resource.uuid.hex}"
+        if interval and not cache.add(key, True, timeout=interval):
+            raise rf_exceptions.Throttled(wait=interval)
+
+        try:
+            tasks.pull_resource.delay(resource.id)
+        except Exception:
+            # Not queued, so the next request must not be refused for it.
+            cache.delete(key)
+            raise
         return Response(
             {"detail": _("Pull operation was successfully scheduled.")},
             status=status.HTTP_202_ACCEPTED,

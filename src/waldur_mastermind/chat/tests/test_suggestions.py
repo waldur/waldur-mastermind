@@ -172,7 +172,7 @@ class ConfigurationTest(SuggestionsTestBase):
     def test_costs_need_costs_the_caller_may_see(self):
         self.assertNotIn("visualize_costs", self.offered(self.owner))
 
-        self.fixture.customer.display_billing_info_in_projects = False
+        self.fixture.customer.project_billing_visibility = "none"
         self.fixture.customer.save()
         invoices_factories.InvoiceItemFactory(
             invoice=invoices_factories.InvoiceFactory(customer=self.fixture.customer),

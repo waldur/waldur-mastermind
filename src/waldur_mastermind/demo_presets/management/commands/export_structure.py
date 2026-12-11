@@ -815,7 +815,7 @@ class Command(BaseCommand):
                     "access_subnets": customer.access_subnets,
                     "notification_emails": customer.notification_emails,
                     "invoice_emails": customer.invoice_emails,
-                    "display_billing_info_in_projects": customer.display_billing_info_in_projects,
+                    "project_billing_visibility": customer.project_billing_visibility,
                     "grace_period_days": customer.grace_period_days,
                     "allow_project_invitations_before_start": customer.allow_project_invitations_before_start,
                     "bank_name": customer.bank_name,
@@ -1718,6 +1718,15 @@ class Command(BaseCommand):
                     "dependency_logic_operator": question.dependency_logic_operator,
                     "requires_review": question.always_requires_review,
                     "max_files": question.max_files_count,
+                    "max_pdf_pages": question.max_pdf_pages,
+                    # A page limit holds only on a question that takes PDF
+                    # files alone, so the restrictions travel with it.
+                    "allowed_file_types": question.allowed_file_types,
+                    "allowed_mime_types": question.allowed_mime_types,
+                    "max_file_size_mb": question.max_file_size_mb,
+                    "min_files": question.min_files_count,
+                    "min_selections": question.min_selections,
+                    "max_selections": question.max_selections,
                     "parent_uuid": question.parent.uuid.hex
                     if question.parent
                     else None,

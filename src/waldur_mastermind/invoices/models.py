@@ -2,6 +2,7 @@ import datetime
 import decimal
 import logging
 from calendar import monthrange
+from functools import partial
 from typing import cast
 
 from dateutil.parser import parse as parse_datetime
@@ -25,7 +26,7 @@ from waldur_core.core import utils as core_utils
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.structure import models as structure_models
-from waldur_core.structure.managers import get_connected_projects
+from waldur_core.structure.managers import project_billing_q, project_credit_q
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.invoices.structures import InvoiceDetailsDict
@@ -265,15 +266,6 @@ class Invoice(
         return f"{self.customer} | {self.year}-{self.month}"
 
 
-def filter_project_invoice_items(user):
-    """Project-scope roles see invoice items of their projects as long as
-    the customer displays billing info in projects."""
-    return models.Q(
-        project__in=get_connected_projects(user),
-        invoice__customer__display_billing_info_in_projects=True,
-    )
-
-
 class InvoiceItem(
     structure_models.StructureLoggableMixin,
     core_models.UuidMixin,
@@ -299,7 +291,9 @@ class InvoiceItem(
     class Permissions:
         customer_path = "invoice__customer"
         list_permission = PermissionEnum.LIST_INVOICES
-        build_query = filter_project_invoice_items
+        # Project roles see their project's items as far as the customer's
+        # project_billing_visibility allows.
+        build_query = project_billing_q
 
     invoice = models.ForeignKey(
         on_delete=models.CASCADE, to=Invoice, related_name="items"
@@ -1069,7 +1063,9 @@ class ProjectCredit(BaseCredit):
         # which is customer- and project-visible for the same reason. Writes
         # stay owner/staff-only: they are guarded by the ViewSet's
         # update/partial_update/destroy permissions, not by this filter.
-        project_path = "project"
+        # Project roles see it as far as the organization's
+        # project_billing_visibility allows, as they do invoice items.
+        build_query = project_credit_q
 
     def __str__(self):
         return f"Project credit for {self.project.name}, value {self.value}."
@@ -1249,11 +1245,10 @@ class CreditTransaction(core_models.UuidMixin, models.Model):
     class Permissions:
         # Both balances, because a row moves exactly one of them. An
         # organization owner reads the whole ledger of their organization;
-        # project roles read their own project's drawdown, mirroring
-        # ProjectCredit itself, which they can already read so that the project
-        # dashboard has something to render.
+        # project roles read their own project's drawdown as far as they read
+        # ProjectCredit itself (project_billing_visibility).
         customer_path = ("credit__customer", "project_credit__project__customer")
-        project_path = "project_credit__project"
+        build_query = partial(project_credit_q, path="project_credit__project")
 
     class Meta:
         ordering = ["-created", "id"]

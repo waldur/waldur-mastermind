@@ -35,3 +35,17 @@ class ScriptFixture(marketplace_fixtures.MarketplaceFixture):
             "marketplace-script-dry-run-detail", kwargs={"uuid": offering.uuid.hex}
         )
         return url + "async_run/"
+
+
+def mock_docker_run(mock_docker, output=b"", exit_status=0, stderr=b""):
+    """Make the mocked Docker client run a script container that prints
+    ``output`` and exits with ``exit_status``, writing ``stderr`` on failure."""
+    container = mock_docker.DockerClient().containers.create.return_value
+    container.wait.return_value = {"StatusCode": exit_status}
+
+    def logs(stdout=True, stderr=True):
+        return output if stdout else stderr_output
+
+    stderr_output = stderr
+    container.logs.side_effect = logs
+    return container

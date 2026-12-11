@@ -1,15 +1,17 @@
+import io
 import json
 import logging
 import os
-import tempfile
+import tarfile
 from enum import Enum
 
-from docker.errors import ContainerError, DockerException
+from docker.errors import ContainerError, DockerException, ImageNotFound
 from rest_framework import serializers as rf_serializers
 
 import docker
 from waldur_core.configuration import config
 from waldur_kubernetes import backend as kubernetes_backend
+from waldur_kubernetes.exceptions import KubernetesException
 
 from . import serializers
 from .exceptions import JobFailedException
@@ -52,39 +54,81 @@ def check_docker_socket_access(docker_config):
             )
 
 
-def execute_script_in_docker(image, command, src, **kwargs):
-    remove_container = config.DOCKER_REMOVE_CONTAINER
-    check_docker_socket_access(config.DOCKER_CLIENT)
+def _script_archive(src: str) -> bytes:
+    """A tar archive holding ``src`` as /work/script, read-only."""
+    data = src.encode("utf-8")
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        work = tarfile.TarInfo("work")
+        work.type = tarfile.DIRTYPE
+        work.mode = 0o755
+        archive.addfile(work)
+        script = tarfile.TarInfo("work/script")
+        script.size = len(data)
+        script.mode = 0o444
+        archive.addfile(script, io.BytesIO(data))
+    return buffer.getvalue()
 
-    with tempfile.NamedTemporaryFile(
-        prefix="docker",
-        dir=config.DOCKER_SCRIPT_DIR,
-        mode="w+",
-    ) as docker_script:
-        docker_script.write(src)
-        docker_script.flush()
-        logger.info(f"Wrote script to {docker_script.name}")
-        client = docker.DockerClient(**config.DOCKER_CLIENT)
-        docker_volume_name = config.DOCKER_VOLUME_NAME
-        script_file_path = os.path.basename(docker_script.name)
-        return str(
-            client.containers.run(
-                image=image,
-                command=[command, script_file_path],
-                remove=remove_container,
-                stderr=True,
-                working_dir="/work",
-                volumes={
-                    docker_volume_name: {
-                        "bind": "/work",
-                        "mode": "ro",
-                    },
-                },
-                **config.DOCKER_RUN_OPTIONS,
-                **kwargs,
-            ),
-            "utf-8",
+
+# Options containers.run takes for itself rather than passing to create.
+# Script containers are created, started, read and removed by Waldur, so these
+# do not apply; auto_remove would remove the container before its output is read.
+RUN_ONLY_OPTIONS = ("remove", "detach", "stdout", "stderr", "stream", "auto_remove")
+
+
+def execute_script_in_docker(image, command, src, **kwargs):
+    """Run ``src`` in a new container of ``image`` and return its output.
+
+    The script is copied into the container before it starts, so each run
+    sees only its own script. A volume shared by all runs, as used before,
+    let one service provider's script read the scripts of every run taking
+    place at the same time, with any credentials written into them.
+    """
+    check_docker_socket_access(config.DOCKER_CLIENT)
+    client = docker.DockerClient(**config.DOCKER_CLIENT)
+    options = dict(config.DOCKER_RUN_OPTIONS)
+    dropped = [key for key in RUN_ONLY_OPTIONS if options.pop(key, None) is not None]
+    if dropped:
+        logger.warning(
+            "DOCKER_RUN_OPTIONS keys %s apply to containers.run only and are "
+            "ignored: script containers are created, started and removed by Waldur.",
+            ", ".join(dropped),
         )
+    create_kwargs = {
+        "image": image,
+        "command": [command, "script"],
+        "working_dir": "/work",
+        **options,
+        **kwargs,
+    }
+    try:
+        container = client.containers.create(**create_kwargs)
+    except ImageNotFound:
+        # containers.run pulls a missing image; create does not.
+        client.images.pull(image, platform=options.get("platform"))
+        container = client.containers.create(**create_kwargs)
+    try:
+        container.put_archive("/", _script_archive(src))
+        container.start()
+        exit_status = container.wait()["StatusCode"]
+        if exit_status != 0:
+            raise ContainerError(
+                container,
+                exit_status,
+                create_kwargs["command"],
+                image,
+                container.logs(stdout=False, stderr=True),
+            )
+        return str(container.logs(stdout=True, stderr=True), "utf-8")
+    finally:
+        if config.DOCKER_REMOVE_CONTAINER:
+            try:
+                container.remove(force=True)
+            except DockerException:
+                # Must not hide the outcome of the run itself.
+                logger.warning(
+                    "Unable to remove script container %s", container.id, exc_info=True
+                )
 
 
 def construct_k8s_job_spec(image, command, volume_name, config_map_name, environment):
@@ -104,6 +148,16 @@ def construct_k8s_job_spec(image, command, volume_name, config_map_name, environ
     script_volume_mount = k8s.client.V1VolumeMount(
         name=volume_name, mount_path="/work/script", sub_path="script"
     )
+    # Service providers run code of their choosing here. Requests and limits
+    # sit on the container: pod-level resources are a recent field that
+    # clusters older than its introduction drop. runAsNonRoot is not set,
+    # since the built-in images run as root and the ansible one needs a
+    # writable home.
+    limits = {"cpu": "500m", "memory": "512Mi"}
+    # Without a limit a script can fill the node's disk with files or logs.
+    # Kubernetes takes the request to be the limit when only the limit is set.
+    if config.K8S_JOB_EPHEMERAL_STORAGE_LIMIT:
+        limits["ephemeral-storage"] = config.K8S_JOB_EPHEMERAL_STORAGE_LIMIT
     container = k8s.client.V1Container(
         name="runner",
         image=image,
@@ -111,6 +165,15 @@ def construct_k8s_job_spec(image, command, volume_name, config_map_name, environ
         volume_mounts=[script_volume_mount],
         working_dir="/work",
         env=env,
+        resources=k8s.client.V1ResourceRequirements(
+            requests={"cpu": "100m", "memory": "256Mi"},
+            limits=limits,
+        ),
+        security_context=k8s.client.V1SecurityContext(
+            allow_privilege_escalation=False,
+            capabilities=k8s.client.V1Capabilities(drop=["ALL"]),
+            seccomp_profile=k8s.client.V1SeccompProfile(type="RuntimeDefault"),
+        ),
     )
     template = k8s.client.V1PodTemplateSpec(
         metadata=k8s.client.V1ObjectMeta(
@@ -120,10 +183,11 @@ def construct_k8s_job_spec(image, command, volume_name, config_map_name, environ
             restart_policy="Never",
             containers=[container],
             volumes=[script_volume],
-            resources=k8s.client.V1ResourceRequirements(
-                requests={"cpu": "100m", "memory": "256Mi"},
-                limits={"cpu": "500m", "memory": "512Mi"},
-            ),
+            # The script has no business with the Kubernetes API, and the
+            # namespace's default service account may carry rights to it.
+            automount_service_account_token=False,
+            # Nor with the addresses of the namespace's other Services.
+            enable_service_links=False,
         ),
     )
     spec = k8s.client.V1JobSpec(
@@ -140,9 +204,13 @@ def execute_script_in_k8s(image, command, src, dry_run=False, **kwargs):
     from the K8S_CONFIG_PATH setting
     """
     env = kwargs["environment"]
-    job_name = f"job-{env['ORDER_UUID']}"
-    config_map_name = f"script-{env['ORDER_UUID']}"
-    volume_name = f"volume-{env['ORDER_UUID']}"
+    # Named per run, not after ORDER_UUID: a provider can set that variable
+    # through environ and so name the objects of another run, which this
+    # run's cleanup would then delete.
+    run_id = os.urandom(16).hex()
+    job_name = f"job-{run_id}"
+    config_map_name = f"script-{run_id}"
+    volume_name = f"volume-{run_id}"
 
     k8s_backend = kubernetes_backend.KubernetesBackend(
         kubeconfig_file_path=config.K8S_CONFIG_PATH
@@ -185,6 +253,54 @@ def execute_script_in_k8s(image, command, src, dry_run=False, **kwargs):
     return pod_log
 
 
+REDACTED = "[redacted]"
+# Shorter values are left as they are: replacing them would mangle ordinary
+# words in the output.
+MIN_REDACTED_LENGTH = 8
+
+
+def environ_secrets(options) -> list[str]:
+    """The values of an offering's ``environ`` to keep out of what users see,
+    longest first so that a value containing another is replaced whole.
+
+    Each value is taken as the script receives it (JSON for a dict or list),
+    and also as it appears in a Docker error, which quotes the script's
+    stderr as a bytes literal with backslashes and quotes escaped.
+    """
+    values = set()
+    for opt in options.get("environ", []):
+        if not isinstance(opt, dict):
+            continue
+        value = opt.get("value", "")
+        value = json.dumps(value) if isinstance(value, dict | list) else str(value)
+        values.add(value)
+        values.add(repr(value.encode("utf-8"))[2:-1])
+    return sorted(
+        (value for value in values if len(value) >= MIN_REDACTED_LENGTH),
+        key=len,
+        reverse=True,
+    )
+
+
+def redact(text, secrets):
+    if not text:
+        return text
+    for secret in secrets:
+        text = text.replace(secret, REDACTED)
+    return text
+
+
+def redact_data(value, secrets):
+    """``redact`` applied to every string in decoded JSON data."""
+    if isinstance(value, str):
+        return redact(value, secrets)
+    if isinstance(value, dict):
+        return {key: redact_data(item, secrets) for key, item in value.items()}
+    if isinstance(value, list):
+        return [redact_data(item, secrets) for item in value]
+    return value
+
+
 def execute_script(image, command, src, dry_run=False, **kwargs):
     if config.SCRIPT_RUN_MODE == DeploymentOptions.DOCKER.value:
         return execute_script_in_docker(image, command, src, **kwargs)
@@ -225,6 +341,14 @@ class ContainerExecutorMixin:
             self.order.id,
         )
 
+        # What a script prints, and the errors its run raises, reach the
+        # consumer through the order; the offering's environ values must not.
+        # Only the stored and shown copies are redacted: the output returned
+        # for parsing stays as printed, or a backend_id that merely contains
+        # an environ value would be stored mangled. The original exceptions
+        # are not chained (``from None``) and not logged with their traceback,
+        # since both carry the unredacted text.
+        secrets = environ_secrets(options)
         try:
             environment = {
                 key: json.dumps(value) if isinstance(value, dict | list) else str(value)
@@ -238,38 +362,35 @@ class ContainerExecutorMixin:
                 environment=environment,
             )
             if dry_run:
-                return output
-            self.order.output = output
+                return redact(output, secrets)
+            self.order.output = redact(output, secrets)
             self.order.save(update_fields=["output"])
 
-        except ContainerError as exc:
-            self.order.output = str(exc)
+        except (ContainerError, JobFailedException) as exc:
+            message = redact(str(exc), secrets)
+            self.order.output = message
             self.order.save(update_fields=["output"])
-            logger.exception(
-                "Unable to execute marketplace script via Docker. "
-                "Hook type is %s. Order ID is %s.",
+            logger.error(
+                "Unable to execute marketplace script. "
+                "Hook type is %s. Order ID is %s. %s",
                 self.hook_type,
                 self.order.id,
+                message,
             )
-            raise rf_serializers.ValidationError(str(exc))
+            if isinstance(exc, JobFailedException):
+                raise JobFailedException(message) from None
+            raise rf_serializers.ValidationError(message) from None
 
-        except DockerException as exc:
-            logger.exception(
-                "Unable to execute marketplace script via Docker. "
-                "Hook type is %s. Order ID is %s.",
+        except (DockerException, ApiException, KubernetesException) as exc:
+            message = redact(str(exc), secrets)
+            logger.error(
+                "Unable to execute marketplace script. "
+                "Hook type is %s. Order ID is %s. %s",
                 self.hook_type,
                 self.order.id,
+                message,
             )
-            raise rf_serializers.ValidationError(str(exc))
-
-        except ApiException as exc:
-            logger.exception(
-                "Unable to execute marketplace script via Kubernetes. "
-                "Hook type is %s. Order ID is %s.",
-                self.hook_type,
-                self.order.id,
-            )
-            raise rf_serializers.ValidationError(str(exc))
+            raise rf_serializers.ValidationError(message) from None
 
         logger.debug(
             "Successfully executed marketplace script via Docker."
@@ -277,7 +398,7 @@ class ContainerExecutorMixin:
             self.hook_type,
             self.order.id,
         )
-        return self.order.output
+        return output
 
     def validate_order(self, request):
         options = self.order.offering.secret_options

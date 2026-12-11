@@ -28,6 +28,9 @@ from waldur_mastermind.marketplace.tests import factories
 _backfill = importlib.import_module(
     "waldur_mastermind.marketplace.migrations.0269_encrypt_existing_secret_options"
 )
+_environ_backfill = importlib.import_module(
+    "waldur_mastermind.marketplace.migrations.0347_encrypt_script_environ"
+)
 _scrub = importlib.import_module(
     "waldur_mastermind.marketplace.migrations.0270_scrub_secret_options_from_reversion"
 )
@@ -103,6 +106,75 @@ class SecretOptionsEncryptionTest(TestCase):
     def test_plaintext_value_lookup_still_works(self):
         qs = type(self.offering).objects.filter(secret_options__customer_uuid="cust-1")
         self.assertIn(self.offering, qs)
+
+
+ENVIRON = [
+    {"name": "API_TOKEN", "value": "s3kret-api"},
+    {"name": "REGION", "value": "eu-1"},
+]
+
+
+class ScriptEnvironEncryptionTest(TestCase):
+    def setUp(self):
+        self.offering = factories.OfferingFactory(
+            secret_options={"language": "python", "environ": ENVIRON}
+        )
+
+    def _fresh(self):
+        return type(self.offering).objects.get(pk=self.offering.pk)
+
+    def test_environ_is_one_token_at_rest(self):
+        raw = _raw_secret_options(self.offering)
+        self.assertTrue(encryption.is_encrypted(raw["environ"]))
+        self.assertNotIn("s3kret-api", json.dumps(raw))
+        self.assertEqual(raw["language"], "python")
+
+    def test_environ_reads_back_as_the_list(self):
+        self.assertEqual(self._fresh().secret_options["environ"], ENVIRON)
+
+    def test_unchanged_resave_is_not_a_tracked_change(self):
+        self.assertFalse(self._fresh().tracker.has_changed("secret_options"))
+
+    def test_empty_environ_is_left_as_it_is(self):
+        offering = factories.OfferingFactory(secret_options={"environ": []})
+        self.assertEqual(_raw_secret_options(offering)["environ"], [])
+
+    def test_token_shaped_environ_is_wrapped_not_decrypted(self):
+        other = encryption.encrypt_value(json.dumps(ENVIRON))
+        offering = factories.OfferingFactory(secret_options={"environ": other})
+        fresh = type(offering).objects.get(pk=offering.pk)
+        self.assertEqual(fresh.secret_options["environ"], other)
+
+    def test_plaintext_environ_stored_before_reads_as_it_is(self):
+        _set_raw_secret_options(self.offering, {"environ": ENVIRON})
+        self.assertEqual(self._fresh().secret_options["environ"], ENVIRON)
+
+    def test_bulk_update_encrypts_environ(self):
+        defaults = encryption.encrypt_defaults_for_update(
+            type(self.offering), {"secret_options": {"environ": ENVIRON}}
+        )
+        type(self.offering).objects.filter(pk=self.offering.pk).update(**defaults)
+        raw = _raw_secret_options(self.offering)
+        self.assertTrue(encryption.is_encrypted(raw["environ"]))
+        self.assertEqual(self._fresh().secret_options["environ"], ENVIRON)
+
+    def test_backfill_encrypts_plaintext_environ_and_is_idempotent(self):
+        _set_raw_secret_options(
+            self.offering, {"language": "python", "environ": ENVIRON}
+        )
+        args = (global_apps, SimpleNamespace(connection=connection))
+        _environ_backfill.encrypt_script_environ(*args)
+        first = _raw_secret_options(self.offering)
+        self.assertTrue(encryption.is_encrypted(first["environ"]))
+        self.assertEqual(first["language"], "python")
+        _environ_backfill.encrypt_script_environ(*args)
+        self.assertEqual(_raw_secret_options(self.offering), first)
+        self.assertEqual(self._fresh().secret_options["environ"], ENVIRON)
+
+    def test_reverse_backfill_restores_the_plaintext_list(self):
+        args = (global_apps, SimpleNamespace(connection=connection))
+        _environ_backfill.decrypt_script_environ(*args)
+        self.assertEqual(_raw_secret_options(self.offering)["environ"], ENVIRON)
 
 
 class SecretOptionsTrackerTest(TestCase):
@@ -396,14 +468,13 @@ KNOWN_PLAINTEXT_KEYS = {
     "cloud_init_template",
     "managed_rancher_load_balancer_cloud_init_template",
     "template_confirmation_comment",
-    # Script offering hooks and their environment — explicitly out of scope for
-    # this feature; see docs/field-encryption.md.
+    # Script offering hooks — code, which the service provider reads and edits
+    # as such; credentials go in the encrypted environ. See docs/field-encryption.md.
     "create",
     "update",
     "pull",
     "terminate",
     "resource_options_handler",
-    "environ",
 }
 
 

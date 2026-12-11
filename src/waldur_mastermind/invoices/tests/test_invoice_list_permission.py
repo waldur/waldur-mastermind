@@ -78,7 +78,7 @@ class InvoiceListPermissionTest(test.APITestCase):
         self.assertEqual(self.list_invoices(), [self.invoice.uuid.hex])
 
     def test_project_member_still_sees_items_of_own_project(self):
-        # Project roles reach items through display_billing_info_in_projects,
+        # Project roles reach items through project_billing_visibility,
         # not through INVOICE.LIST, and never reach the invoice itself.
         self.user = self.fixture.member
 
@@ -86,8 +86,8 @@ class InvoiceListPermissionTest(test.APITestCase):
         self.assertEqual(self.list_invoices(), [])
 
     def test_project_member_sees_no_items_when_billing_info_is_concealed(self):
-        self.fixture.customer.display_billing_info_in_projects = False
-        self.fixture.customer.save(update_fields=["display_billing_info_in_projects"])
+        self.fixture.customer.project_billing_visibility = "none"
+        self.fixture.customer.save(update_fields=["project_billing_visibility"])
         self.user = self.fixture.member
 
         self.assertEqual(self.list_invoice_items(), [])

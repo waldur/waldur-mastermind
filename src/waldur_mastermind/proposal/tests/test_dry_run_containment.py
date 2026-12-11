@@ -21,6 +21,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core import mail
 from django.core.cache import cache
 from django.core.mail import EmailMessage
+from django.db import connection, transaction
 from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
@@ -114,6 +115,38 @@ class FakeClock:
     def monotonic(self):
         self.now += self.step
         return self.now
+
+
+class TransactionTimerTest(DryRunMixin, test.APITestCase):
+    """A run inside a longer transaction leaves no transaction timer behind.
+
+    On PostgreSQL 17 rolling back the run's savepoint restores
+    ``transaction_timeout`` but not its timer, which then ends the session
+    during a later run: every API run sits in the request's transaction,
+    and every test in its class's."""
+
+    dry_run_budget = 2
+
+    def setUp(self):
+        super().setUp()
+        if (
+            connection.vendor != "postgresql"
+            or connection.pg_version < dry_run.TRANSACTION_TIMEOUT_SINCE
+        ):
+            self.skipTest("transaction_timeout needs PostgreSQL 17.")
+
+    def test_no_timer_outlives_the_run(self):
+        call = self.import_template("single_panel_review", offerings=1)
+        # Arms a timer of twice the budget: 4 s.
+        self.ok(call, [])
+        # A later run's timeout, 5 s, held for 4.5 s: a timer left behind
+        # by the first run fires within it and ends the session, while
+        # this one's own does not.
+        sid = transaction.savepoint()
+        with connection.cursor() as cursor:
+            cursor.execute("SET LOCAL transaction_timeout = 5000")
+            cursor.execute("SELECT pg_sleep(4.5)")
+        transaction.savepoint_rollback(sid)
 
 
 class BudgetTest(DryRunMixin, test.APITestCase):

@@ -12,10 +12,6 @@ from waldur_mastermind.proposal.tests import factories, fixtures
 
 class ProposalPreviewTest(test.APITestCase):
     def setUp(self):
-        # The run's database timeouts are counted from the test's own
-        # transaction on recent Postgres; a preview is one short read.
-        self.patch_timeout = dry_run.TRANSACTION_TIMEOUT_SINCE
-        dry_run.TRANSACTION_TIMEOUT_SINCE = 10**9
         self.fixture = fixtures.ProposalFixture()
         self.proposal = self.fixture.proposal_submitted
         self.proposal.state = ProposalStates.IN_REVIEW
@@ -26,9 +22,6 @@ class ProposalPreviewTest(test.APITestCase):
             self.proposal, "preview-roles"
         )
         self.url = factories.ProposalFactory.get_url(self.proposal, "preview-as")
-
-    def tearDown(self):
-        dry_run.TRANSACTION_TIMEOUT_SINCE = self.patch_timeout
 
     def post(self, user, data):
         self.client.force_authenticate(user)

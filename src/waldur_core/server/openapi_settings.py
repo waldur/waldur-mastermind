@@ -172,6 +172,11 @@ SPECTACULAR_SETTINGS = {
         # The site agent's log level keeps the name it had before another
         # field named "level" (a DR validation level) joined the schema.
         "LevelEnum": LogLevel.CHOICES,
+        # Who of a project's users sees its costs: on the organization and,
+        # as customer_project_billing_visibility, on its projects.
+        "ProjectBillingVisibilityEnum": (
+            "waldur_core.structure.models.ProjectBillingVisibility"
+        ),
         # A feature flag's scope, in the flag metadata and a user's flags.
         "FeatureScopeEnum": list(FEATURE_SCOPES),
         # A micro-app setting's mode, on the setting and a user's apps.

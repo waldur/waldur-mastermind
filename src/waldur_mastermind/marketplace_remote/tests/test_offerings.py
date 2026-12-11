@@ -494,6 +494,33 @@ class OfferingDetailsPullTest(test.APITestCase):
         self.assertIsNone(endpoints.filter(name="Stale Endpoint").first())
 
     @override_settings(task_always_eager=True)
+    def test_endpoints_that_are_not_valid_backend_urls_are_not_synced(self):
+        self.remote_offering["endpoints"] = [
+            {
+                "uuid": "9f33bb7cbb714271851f138942be578b",
+                "name": "Script",
+                "url": "javascript://new-endpoint.example.com/%0aalert(1)",
+            },
+            {
+                "uuid": "9f33bb7cbb714271851f138942be578c",
+                "name": "Elsewhere",
+                "url": "https://evil.example\\@new-endpoint.example.com/",
+            },
+            {
+                "uuid": "9f33bb7cbb714271851f138942be578d",
+                "name": "Valid",
+                "url": "https://new-endpoint.example.com/",
+            },
+        ]
+        self.mock_offering_details(self.remote_offering)
+
+        self.task.pull(self.offering)
+
+        self.assertEqual(
+            list(self.offering.endpoints.values_list("name", flat=True)), ["Valid"]
+        )
+
+    @override_settings(task_always_eager=True)
     def test_sync_terms_of_service_from_remote_offering(self):
         """Test that old-style ToS fields from remote offerings create OfferingTermsOfService records"""
         # Ensure clean state - delete any existing ToS objects

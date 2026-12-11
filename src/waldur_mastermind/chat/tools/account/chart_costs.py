@@ -18,10 +18,7 @@ from waldur_core.configuration import config
 from waldur_core.core.chart_spec import chart, series
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission
-from waldur_core.structure.managers import (
-    get_connected_projects,
-)
-from waldur_core.structure.models import Project
+from waldur_core.structure.managers import get_projects_with_visible_billing
 from waldur_mastermind.chat.tools.access import AccessContext
 from waldur_mastermind.chat.tools.account.helpers import (
     accessible_customers,
@@ -102,15 +99,11 @@ def _may_see_customer_costs(user, customer) -> bool:
 
 def _may_see_project_costs(user, project) -> bool:
     """As ``InvoiceItem.Permissions``: the organization's invoice readers, or a
-    member of the project when the organization shows billing in projects."""
+    project user whose role the organization's project_billing_visibility
+    covers."""
     if _may_see_customer_costs(user, project.customer):
         return True
-    return (
-        project.customer.display_billing_info_in_projects
-        and Project.objects.filter(
-            id=project.id, id__in=get_connected_projects(user)
-        ).exists()
-    )
+    return get_projects_with_visible_billing(user).filter(id=project.id).exists()
 
 
 def _describe(match) -> str:

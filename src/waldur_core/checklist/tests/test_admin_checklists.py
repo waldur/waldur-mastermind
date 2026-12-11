@@ -291,24 +291,76 @@ class ChecklistFilterTest(test.APITestCase):
 
     @data("staff")
     def test_filter_combination_with_other_fields(self, user):
-        """Test that checklist_type filter works in combination with other query parameters."""
+        """checklist_type and name both apply when sent together."""
         user = getattr(self.fixture, user)
         self.client.force_authenticate(user)
+        # Same type as project_checklist, but its name does not match.
+        factories.ChecklistFactory(
+            name="Security audit",
+            checklist_type=enums.ChecklistTypes.PROJECT_COMPLIANCE,
+        )
 
-        # Test filtering by type and searching by name
         response = self.client.get(
             self.url,
             {
                 "checklist_type": enums.ChecklistTypes.PROJECT_COMPLIANCE,
-                "search": "Project",  # Assuming search is supported
+                # Also matches metadata_checklist, which has another type.
+                "name": "project",
             },
         )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        response_data = response.json()
+        self.assertEqual(
+            [item["name"] for item in response.json()],
+            [self.project_checklist.name],
+        )
 
-        # All results should be project compliance type
-        for item in response_data:
-            self.assertEqual(
-                item["checklist_type"], enums.ChecklistTypes.PROJECT_COMPLIANCE
-            )
+
+class ChecklistNameFilterTest(test.APITestCase):
+    """The admin table's search box sends ?name=; it must narrow the list."""
+
+    def setUp(self):
+        self.fixture = fixtures.CheckListFixture()
+        self.client.force_authenticate(self.fixture.staff)
+        self.url = factories.ChecklistFactory.get_admin_list_url()
+        self.call_form = factories.ChecklistFactory(
+            name="Call Application Form",
+            checklist_type=enums.ChecklistTypes.PROPOSAL_COMPLIANCE,
+        )
+        self.call_metadata = factories.ChecklistFactory(
+            name="Call project metadata",
+            checklist_type=enums.ChecklistTypes.PROJECT_METADATA,
+        )
+        self.offering = factories.ChecklistFactory(
+            name="Offering terms",
+            checklist_type=enums.ChecklistTypes.OFFERING_COMPLIANCE,
+        )
+        factories.ChecklistFactory(
+            name="Organization project metadata",
+            checklist_type=enums.ChecklistTypes.PROJECT_METADATA,
+        )
+
+    def _names(self, params):
+        response = self.client.get(self.url, params)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return {item["name"] for item in response.json()}
+
+    def test_name_matches_substring_case_insensitively(self):
+        self.assertEqual(
+            self._names({"name": "cALL"}),
+            {self.call_form.name, self.call_metadata.name},
+        )
+
+    def test_name_without_match_returns_nothing(self):
+        self.assertEqual(self._names({"name": "no-such-checklist"}), set())
+
+    def test_name_combines_with_checklist_type_in(self):
+        self.assertEqual(
+            self._names(
+                {
+                    "name": "call",
+                    "checklist_type__in": [enums.ChecklistTypes.PROJECT_METADATA],
+                }
+            ),
+            {self.call_metadata.name},
+        )

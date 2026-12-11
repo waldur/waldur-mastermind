@@ -24,7 +24,7 @@ begun evaluation, and changing it moves the grants (``set_team_scope``).
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions, serializers
@@ -490,15 +490,32 @@ def uncontracted(call, call_round=None):
     return missing
 
 
+def _evaluating_rounds(call):
+    return models.Round.objects.filter(call=call, lifecycle_state__isnull=False)
+
+
+def _started_workflows(call):
+    return models.ProposalWorkflowStepInstance.objects.filter(
+        proposal__round__call=call
+    )
+
+
+def annotate_team_scope_locked(queryset):
+    """``queryset`` with ``team_scope_locked_annotated`` on each call, so that
+    a list of calls asks once rather than once per call."""
+    return queryset.annotate(
+        team_scope_locked_annotated=Exists(_evaluating_rounds(OuterRef("pk")))
+        | Exists(_started_workflows(OuterRef("pk")))
+    )
+
+
 def team_scope_locked(call) -> bool:
     """Whether a round of ``call`` has begun evaluation: past its cut-off, or
     with a proposal whose workflow has started."""
-    return (
-        call.round_set.filter(lifecycle_state__isnull=False).exists()
-        or models.ProposalWorkflowStepInstance.objects.filter(
-            proposal__round__call=call
-        ).exists()
-    )
+    annotated = getattr(call, "team_scope_locked_annotated", None)
+    if annotated is not None:
+        return annotated
+    return _evaluating_rounds(call).exists() or _started_workflows(call).exists()
 
 
 def team_scope_refusal(call, team_scope):
@@ -664,7 +681,7 @@ def _check_move(moves, acting_user, held_before):
                 _("%(user)s cannot be given %(role)s on %(scope)s: %(reason)s")
                 % {
                     "user": user.full_name or user.username,
-                    "role": role.name,
+                    "role": role.description or role.name,
                     "scope": scope.name,
                     "reason": refusal,
                 }

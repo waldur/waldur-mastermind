@@ -187,7 +187,11 @@ class Command(BaseCommand):
             changed = undecryptable = False
             for key, value in data.items():
                 if not encryption.is_encrypted(value):
-                    if is_sensitive(key) and isinstance(value, str) and value:
+                    if (
+                        is_sensitive(key)
+                        and isinstance(value, str | list | dict)
+                        and value
+                    ):
                         # A credential sitting in plaintext under a sensitive key.
                         # Most values in these columns are legitimately plaintext, so
                         # unlike the scalar case this cannot be inferred from the value
