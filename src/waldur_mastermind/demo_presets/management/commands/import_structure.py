@@ -6991,6 +6991,9 @@ class Command(BaseCommand):
                         "requires_review", False
                     ),
                     "max_files_count": question_data.get("max_files"),
+                    "min_files_count": question_data.get("min_files"),
+                    "min_selections": question_data.get("min_selections"),
+                    "max_selections": question_data.get("max_selections"),
                     "parent": Question.objects.filter(
                         uuid=question_data["parent_uuid"]
                     ).first()

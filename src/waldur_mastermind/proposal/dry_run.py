@@ -1468,14 +1468,32 @@ def example_answer(question):
         return _number(question.max_value, 1)
     if kind in (QuestionTypes.RATING, QuestionTypes.LIKERT):
         return _number(question.max_value, 5)
-    if kind in (QuestionTypes.SINGLE_SELECT, QuestionTypes.MULTI_SELECT):
+    if kind == QuestionTypes.SINGLE_SELECT:
         option = question.question_options.order_by("order", "id").first()
-        value = option.uuid.hex if option is not None else ""
-        return [value] if kind == QuestionTypes.MULTI_SELECT else value
+        return option.uuid.hex if option is not None else ""
+    if kind == QuestionTypes.MULTI_SELECT:
+        # As many options as the question needs, and no more than it allows.
+        count = max(1, question.min_selections or 0)
+        if question.max_selections is not None:
+            count = min(count, question.max_selections)
+        options = question.question_options.order_by("order", "id")[:count]
+        return [option.uuid.hex for option in options] or [""]
     if kind == QuestionTypes.DATE:
         return timezone.localdate().isoformat()
     if kind == QuestionTypes.DATETIME:
         return timezone.now().isoformat()
+    if kind == QuestionTypes.MULTIPLE_FILES and question.min_files_count:
+        # Stand-ins for the files a required question needs; the dry run's
+        # answers are rolled back with it.
+        return [
+            {
+                "name": f"example-{number}.pdf",
+                "mime_type": "application/pdf",
+                "size": 0,
+                "stored_file_id": f"dry-run-{question.uuid.hex}-{number}",
+            }
+            for number in range(question.min_files_count)
+        ]
     if kind in (QuestionTypes.FILE, QuestionTypes.MULTIPLE_FILES):
         return []
     if kind == QuestionTypes.EMAIL:
