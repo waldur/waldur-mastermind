@@ -86,7 +86,7 @@ class HookUpdateTest(BaseHookApiTest):
         }
 
     def test_author_can_update_webhook_destination_url(self):
-        new_data = {"destination_url": "http://another-host.com"}
+        new_data = {"destination_url": "http://example.org/"}
         response = self.update_hook("web", new_data)
         self.assertEqual(new_data["destination_url"], response.data["destination_url"])
 
