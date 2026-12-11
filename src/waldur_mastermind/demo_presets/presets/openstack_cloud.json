@@ -6,7 +6,8 @@
     "scenarios": [
       "OpenStack cloud management demo",
       "Marketplace resource lifecycle",
-      "Multi-tenant cloud environment"
+      "Multi-tenant cloud environment",
+      "Infosystem resilience and availability"
     ]
   },
   "user_agreements": [
@@ -2940,6 +2941,439 @@
       "role_name": "PROJECT.MEMBER",
       "scope_type": "structure.project",
       "scope_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "uuid": "ae000000000000000000000000000010",
+      "user_uuid": "00000000000000000000000000000004",
+      "role_name": "INFOSYSTEM.MANAGER",
+      "scope_type": "infosystem.infosystemenvironment",
+      "scope_uuid": "16000000000000000000000000000001",
+      "is_active": true
+    },
+    {
+      "uuid": "ae000000000000000000000000000011",
+      "user_uuid": "00000000000000000000000000000005",
+      "role_name": "INFOSYSTEM.VIEWER",
+      "scope_type": "infosystem.infosystemenvironment",
+      "scope_uuid": "16000000000000000000000000000001",
+      "is_active": true
+    }
+  ],
+  "offering_sites": [
+    {
+      "offering_uuid": "f3000000000000000000000000000001",
+      "site": "Data center North",
+      "jurisdiction": "EE"
+    }
+  ],
+  "offering_promises": [
+    {
+      "uuid": "19000000000000000000000000000001",
+      "offering_uuid": "f3000000000000000000000000000001",
+      "availability": "99.950",
+      "source": "contract",
+      "note": "Service agreement: availability of the data center."
+    },
+    {
+      "uuid": "19000000000000000000000000000002",
+      "offering_uuid": "f3000000000000000000000000000002",
+      "availability": "99.900",
+      "source": "contract",
+      "note": "Service agreement: virtual machines."
+    },
+    {
+      "uuid": "19000000000000000000000000000003",
+      "offering_uuid": "f3000000000000000000000000000003",
+      "availability": "99.900",
+      "source": "contract",
+      "note": "Service agreement: virtual machines."
+    },
+    {
+      "uuid": "19000000000000000000000000000004",
+      "offering_uuid": "f3000000000000000000000000000004",
+      "availability": "99.900",
+      "source": "contract",
+      "note": "Service agreement: virtual machines."
+    },
+    {
+      "uuid": "19000000000000000000000000000005",
+      "offering_uuid": "f3000000000000000000000000000005",
+      "availability": "99.950",
+      "source": "contract",
+      "note": "Service agreement: block storage."
+    },
+    {
+      "uuid": "19000000000000000000000000000006",
+      "offering_uuid": "f3000000000000000000000000000006",
+      "availability": "99.950",
+      "source": "contract",
+      "note": "Service agreement: block storage."
+    },
+    {
+      "uuid": "19000000000000000000000000000007",
+      "offering_uuid": "f3000000000000000000000000000007",
+      "availability": "99.950",
+      "source": "contract",
+      "note": "Service agreement: block storage."
+    }
+  ],
+  "infosystems": [
+    {
+      "uuid": "15000000000000000000000000000001",
+      "customer_uuid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "Analytics Platform",
+      "description": "Batch analytics for the organization: a job scheduler, a pool of workers, a replicated database and notebooks for analysts.",
+      "external_ref": "SYS-0142"
+    },
+    {
+      "uuid": "15000000000000000000000000000002",
+      "customer_uuid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "Customer Web Shop",
+      "description": "The public web shop: a web front end and an application server, with a staging copy for testing releases.",
+      "external_ref": "SYS-0087"
+    }
+  ],
+  "infosystem_environments": [
+    {
+      "uuid": "16000000000000000000000000000001",
+      "infosystem_uuid": "15000000000000000000000000000001",
+      "name": "Production",
+      "kind": "production",
+      "state": "active",
+      "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "availability_target": "99.500",
+      "description": "Runs in the Data Analytics tenant."
+    },
+    {
+      "uuid": "16000000000000000000000000000002",
+      "infosystem_uuid": "15000000000000000000000000000002",
+      "name": "Production",
+      "kind": "production",
+      "state": "active",
+      "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "availability_target": "99.900",
+      "description": "Runs in the Web Production tenant."
+    },
+    {
+      "uuid": "16000000000000000000000000000003",
+      "infosystem_uuid": "15000000000000000000000000000002",
+      "name": "Staging",
+      "kind": "staging",
+      "state": "active",
+      "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "description": "Release testing in the Dev Sandbox tenant."
+    }
+  ],
+  "infosystem_components": [
+    {
+      "uuid": "17000000000000000000000000000001",
+      "environment_uuid": "16000000000000000000000000000001",
+      "name": "Gateway",
+      "role": "web",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000003",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "analytics-gateway"
+      },
+      "expected_min": 1,
+      "expected_max": 1,
+      "description": "Entry point for users and API clients.",
+      "entry_point": true
+    },
+    {
+      "uuid": "17000000000000000000000000000002",
+      "environment_uuid": "16000000000000000000000000000001",
+      "name": "Job scheduler",
+      "role": "application",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000003",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "analytics-scheduler"
+      },
+      "expected_min": 1,
+      "expected_max": 1,
+      "description": "Queues analytics jobs and hands them to the workers."
+    },
+    {
+      "uuid": "17000000000000000000000000000003",
+      "environment_uuid": "16000000000000000000000000000001",
+      "name": "Workers",
+      "role": "application",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000003",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "analytics-worker-*"
+      },
+      "expected_min": 9,
+      "expected_max": 12,
+      "description": "Run the analytics jobs; six are enough to keep up.",
+      "required_count": 6
+    },
+    {
+      "uuid": "17000000000000000000000000000004",
+      "environment_uuid": "16000000000000000000000000000001",
+      "name": "Database",
+      "role": "database",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000003",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "analytics-db-*"
+      },
+      "expected_min": 2,
+      "expected_max": 2,
+      "description": "PostgreSQL primary with a streaming replica.",
+      "required_count": 1
+    },
+    {
+      "uuid": "17000000000000000000000000000005",
+      "environment_uuid": "16000000000000000000000000000001",
+      "name": "Shared data volume",
+      "role": "other",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000006",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "analytics-data"
+      },
+      "expected_min": 1,
+      "expected_max": 1,
+      "description": "Input data sets shared by the workers."
+    },
+    {
+      "uuid": "17000000000000000000000000000006",
+      "environment_uuid": "16000000000000000000000000000001",
+      "name": "Notebooks",
+      "role": "application",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000003",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "analytics-jupyter"
+      },
+      "expected_min": 1,
+      "expected_max": 1,
+      "description": "Jupyter for analysts; the platform runs without it.",
+      "critical": false
+    },
+    {
+      "uuid": "17000000000000000000000000000007",
+      "environment_uuid": "16000000000000000000000000000001",
+      "name": "Monitoring",
+      "role": "monitoring",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000003",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "analytics-monitor"
+      },
+      "expected_min": 1,
+      "expected_max": 1,
+      "description": "Metrics and alerting."
+    },
+    {
+      "uuid": "17000000000000000000000000000008",
+      "environment_uuid": "16000000000000000000000000000002",
+      "name": "Web front end",
+      "role": "web",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000002",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "web-frontend-*"
+      },
+      "expected_min": 2,
+      "expected_max": 2,
+      "description": "Serves the shop pages; a second one is planned."
+    },
+    {
+      "uuid": "17000000000000000000000000000009",
+      "environment_uuid": "16000000000000000000000000000002",
+      "name": "Application server",
+      "role": "application",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000002",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "web-backend-*"
+      },
+      "expected_min": 1,
+      "expected_max": 2,
+      "description": "Shop logic, cart and checkout."
+    },
+    {
+      "uuid": "1700000000000000000000000000000a",
+      "environment_uuid": "16000000000000000000000000000002",
+      "name": "Application data",
+      "role": "other",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000005",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "web-backend-01-data"
+      },
+      "expected_min": 1,
+      "expected_max": 1,
+      "description": "Orders and product images."
+    },
+    {
+      "uuid": "1700000000000000000000000000000b",
+      "environment_uuid": "16000000000000000000000000000003",
+      "name": "Shop (all in one)",
+      "role": "application",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000004",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "dev-test-vm"
+      },
+      "expected_min": 1,
+      "expected_max": 1,
+      "description": "Web and application server together, for release tests."
+    }
+  ],
+  "infosystem_dependencies": [
+    {
+      "uuid": "18000000000000000000000000000001",
+      "from_component_uuid": "17000000000000000000000000000001",
+      "to_component_uuid": "17000000000000000000000000000002",
+      "type": "depends_on",
+      "criticality": "hard",
+      "port": 8080,
+      "protocol": "tcp",
+      "origin": "detected",
+      "confirmed": true
+    },
+    {
+      "uuid": "18000000000000000000000000000002",
+      "from_component_uuid": "17000000000000000000000000000001",
+      "to_component_uuid": "17000000000000000000000000000006",
+      "type": "depends_on",
+      "criticality": "soft",
+      "port": 8888,
+      "protocol": "tcp",
+      "origin": "detected",
+      "confirmed": true
+    },
+    {
+      "uuid": "18000000000000000000000000000003",
+      "from_component_uuid": "17000000000000000000000000000002",
+      "to_component_uuid": "17000000000000000000000000000003",
+      "type": "depends_on",
+      "criticality": "hard",
+      "port": 6379,
+      "protocol": "tcp",
+      "origin": "user",
+      "confirmed": true
+    },
+    {
+      "uuid": "18000000000000000000000000000004",
+      "from_component_uuid": "17000000000000000000000000000002",
+      "to_component_uuid": "17000000000000000000000000000004",
+      "type": "depends_on",
+      "criticality": "hard",
+      "port": 5432,
+      "protocol": "tcp",
+      "origin": "detected",
+      "confirmed": true
+    },
+    {
+      "uuid": "18000000000000000000000000000005",
+      "from_component_uuid": "17000000000000000000000000000003",
+      "to_component_uuid": "17000000000000000000000000000004",
+      "type": "depends_on",
+      "criticality": "hard",
+      "port": 5432,
+      "protocol": "tcp",
+      "origin": "detected",
+      "confirmed": true
+    },
+    {
+      "uuid": "18000000000000000000000000000006",
+      "from_component_uuid": "17000000000000000000000000000003",
+      "to_component_uuid": "17000000000000000000000000000005",
+      "type": "depends_on",
+      "criticality": "hard",
+      "port": null,
+      "protocol": null,
+      "origin": "user",
+      "confirmed": true
+    },
+    {
+      "uuid": "18000000000000000000000000000007",
+      "from_component_uuid": "17000000000000000000000000000006",
+      "to_component_uuid": "17000000000000000000000000000004",
+      "type": "depends_on",
+      "criticality": "soft",
+      "port": 5432,
+      "protocol": "tcp",
+      "origin": "detected",
+      "confirmed": false
+    },
+    {
+      "uuid": "18000000000000000000000000000008",
+      "from_component_uuid": "17000000000000000000000000000007",
+      "to_component_uuid": "17000000000000000000000000000003",
+      "type": "connects_to",
+      "criticality": "soft",
+      "port": 9100,
+      "protocol": "tcp",
+      "origin": "user",
+      "confirmed": true
+    },
+    {
+      "uuid": "18000000000000000000000000000009",
+      "from_component_uuid": "17000000000000000000000000000008",
+      "to_component_uuid": "17000000000000000000000000000009",
+      "type": "depends_on",
+      "criticality": "hard",
+      "port": 8080,
+      "protocol": "tcp",
+      "origin": "detected",
+      "confirmed": true
+    },
+    {
+      "uuid": "1800000000000000000000000000000a",
+      "from_component_uuid": "17000000000000000000000000000009",
+      "to_component_uuid": "1700000000000000000000000000000a",
+      "type": "depends_on",
+      "criticality": "hard",
+      "port": null,
+      "protocol": null,
+      "origin": "user",
+      "confirmed": true
+    }
+  ],
+  "features": [
+    {
+      "key": "infosystem.enabled",
+      "value": true
+    },
+    {
+      "key": "infosystem.resilience",
+      "value": true
+    },
+    {
+      "key": "infosystem.cost_estimation",
+      "value": true
+    },
+    {
+      "key": "infosystem.disaster_recovery",
+      "value": true
     }
   ]
 }

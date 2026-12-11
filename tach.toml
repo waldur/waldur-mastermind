@@ -146,6 +146,7 @@ depends_on = [
     "waldur_mastermind.chat",
     "waldur_mastermind.common",
     "waldur_mastermind.feedback",
+    "waldur_mastermind.infosystem",
     "waldur_mastermind.invoices",
     "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.accounts",

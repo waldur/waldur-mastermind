@@ -18,11 +18,12 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db.models import Count
 from django.test import TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import status, test
 
-from waldur_core.core.models import User
+from waldur_core.core.models import Feature, User
 from waldur_core.permissions.enums import OFFERING_EVALUATOR
 from waldur_core.permissions.models import Role, UserRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -34,6 +35,7 @@ from waldur_mastermind.demo_presets.time_shift import (
     rebase_to_current_month,
     resolve_relative_dates,
 )
+from waldur_mastermind.infosystem import models as infosystem_models
 from waldur_mastermind.invoices.models import Invoice, InvoiceItem
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
@@ -1178,6 +1180,8 @@ class OpenStackCloudPresetTest(test.APITestCase):
             skip_roles=False,
         )
         assert result["success"], result["message"]
+        # A failing section only warns; the preset must load whole.
+        assert "Import of" not in result["output"], result["output"]
         cls.tenants = list(Tenant.objects.all())
         assert cls.tenants
 
@@ -1261,6 +1265,55 @@ class OpenStackCloudPresetTest(test.APITestCase):
                         name=openstack_utils.get_offering_name_for_volume(tenant)
                     ).exists()
                 )
+
+    def test_infosystem_components_are_bound_to_the_preset_resources(self):
+        environment = infosystem_models.InfosystemEnvironment.objects.get(
+            infosystem__name="Analytics Platform", name="Production"
+        )
+        bound = {
+            component.name: component.bindings.filter(unbound_at__isnull=True).count()
+            for component in environment.components.all()
+        }
+        self.assertEqual(bound["Workers"], 9)
+        self.assertEqual(bound["Database"], 2)
+        for name, count in bound.items():
+            with self.subTest(component=name):
+                self.assertGreater(count, 0)
+
+    def test_infosystem_analysis_has_an_availability_and_findings(self):
+        environment = infosystem_models.InfosystemEnvironment.objects.get(
+            infosystem__name="Analytics Platform", name="Production"
+        )
+        owner = User.objects.get(username="owner")
+        self.client.force_authenticate(owner)
+        response = self.client.get(
+            reverse(
+                "infosystem-environment-analysis",
+                kwargs={"uuid": environment.uuid.hex},
+            )
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["availability"]["status"], "known")
+        self.assertEqual(response.data["sites"], ["Data center North"])
+        self.assertTrue(response.data["single_points_of_failure"])
+
+    def test_infosystem_roles_and_features_are_loaded(self):
+        environment = infosystem_models.InfosystemEnvironment.objects.get(
+            infosystem__name="Analytics Platform", name="Production"
+        )
+        self.assertTrue(
+            environment.has_user(
+                User.objects.get(username="manager"), "INFOSYSTEM.MANAGER"
+            )
+        )
+        for key in (
+            "infosystem.enabled",
+            "infosystem.resilience",
+            "infosystem.cost_estimation",
+            "infosystem.disaster_recovery",
+        ):
+            with self.subTest(feature=key):
+                self.assertTrue(Feature.objects.get(key=key).value)
 
 
 class SrcpPresetTest(test.APITestCase):
