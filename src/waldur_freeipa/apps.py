@@ -2,12 +2,6 @@ from django.apps import AppConfig
 from django.db.models import signals
 
 
-def _resolve_freeipa_username(user) -> str:
-    from . import handlers
-
-    return handlers.resolve_freeipa_username(user)
-
-
 class FreeIPAConfig(AppConfig):
     name = "waldur_freeipa"
     verbose_name = "FreeIPA"
@@ -24,7 +18,6 @@ class FreeIPAConfig(AppConfig):
             ExternalProfileProvider,
             register_external_profile_provider,
         )
-        from waldur_mastermind.marketplace import hooks as marketplace_hooks
 
         from . import handlers, models, utils
 
@@ -101,6 +94,7 @@ class FreeIPAConfig(AppConfig):
             ExternalProfileProvider(
                 generate_safe_username=utils.generate_safe_username,
                 get_or_create_profile=handlers.get_or_create_profile,
+                get_username=handlers.resolve_freeipa_username,
                 handled_errors=(freeipa_exceptions.FreeIPAError,),
             )
         )
@@ -110,4 +104,3 @@ class FreeIPAConfig(AppConfig):
             sender=models.Profile,
             dispatch_uid="waldur_freeipa.update_offering_user_username_after_freeipa_profile_update",
         )
-        marketplace_hooks.freeipa_username_resolver.register(_resolve_freeipa_username)

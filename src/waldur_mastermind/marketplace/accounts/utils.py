@@ -32,7 +32,7 @@ from waldur_core.structure.managers import (
     get_customer_users,
     get_project_users,
 )
-from waldur_mastermind.marketplace import hooks
+from waldur_core.users import utils as users_utils
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import role_scopes
@@ -267,7 +267,7 @@ def create_username_from_full_name(user, offering):
 
 
 def create_username_from_freeipa_profile(user):
-    return hooks.resolve_freeipa_username(user)
+    return users_utils.get_external_profile_username(user)
 
 
 def generate_username(user, offering, account=None):

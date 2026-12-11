@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import requests
+from django.apps import apps
 from django.contrib import admin as django_admin
 from django.contrib import messages
 from django.test import SimpleTestCase, override_settings
@@ -20,6 +21,7 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure import utils as structure_utils
 from waldur_core.structure import views as structure_views
+from waldur_core.users import checks as users_checks
 from waldur_core.users import utils as users_utils
 from waldur_core.users.scim import hooks as scim_hooks
 from waldur_core.users.scim import tasks as scim_tasks
@@ -313,7 +315,7 @@ class TenancyExtensionHooksTest(SimpleTestCase):
                 self.assertEqual(scim_tasks.get_user_ssh_login_nodes(fake_user), {})
 
     def test_freeipa_registers_external_profile_provider(self):
-        provider = users_utils._external_profile_provider
+        provider = users_utils.external_profile_provider.get()
         self.assertIsNotNone(provider)
         self.assertIs(
             provider.generate_safe_username,
@@ -323,12 +325,13 @@ class TenancyExtensionHooksTest(SimpleTestCase):
             provider.get_or_create_profile,
             freeipa_handlers.get_or_create_profile,
         )
+        self.assertIs(provider.get_username, freeipa_handlers.resolve_freeipa_username)
         errors = users_utils.get_profile_provider_errors()
         self.assertIn(freeipa_exceptions.FreeIPAError, errors)
         self.assertIn(requests.RequestException, errors)
 
     def test_external_profile_provider_fallbacks_when_unregistered(self):
-        with mock.patch.object(users_utils, "_external_profile_provider", None):
+        with users_utils.external_profile_provider.override(None):
             self.assertEqual(
                 users_utils.generate_safe_username("Alice.Smith+test@example.org"),
                 "alice_smith_test_example_org",
@@ -350,6 +353,21 @@ class TenancyExtensionHooksTest(SimpleTestCase):
                 users_utils.get_profile_provider_errors(),
                 (requests.RequestException,),
             )
+            self.assertEqual(
+                users_utils.get_external_profile_username(SimpleNamespace(id=42)), ""
+            )
+
+    def test_check_fails_when_installed_directory_app_did_not_register(self):
+        self.assertEqual(users_checks.users_hooks_registered(None), [])
+        with users_utils.external_profile_provider.override(None):
+            self.assertEqual(
+                [e.id for e in users_checks.users_hooks_registered(None)],
+                ["waldur.users.E001"],
+            )
+            with mock.patch.object(
+                apps, "is_installed", side_effect=lambda app: app != "waldur_freeipa"
+            ):
+                self.assertEqual(users_checks.users_hooks_registered(None), [])
 
     def test_marketplace_and_proposal_structure_hooks_registered(self):
         self.assertIs(

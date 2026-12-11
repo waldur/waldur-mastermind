@@ -1643,13 +1643,13 @@ Options for docker client. See also: <https://docker-py.readthedocs.io/en/stable
 
 **Default value:** {'mem_limit': '512m'}
 
-Options for docker runtime. See also: <https://docker-py.readthedocs.io/en/stable/containers.html#docker.models.containers.ContainerCollection.run>
+Options for the script containers, passed to docker-py's containers.create: <https://docker-py.readthedocs.io/en/stable/containers.html#docker.models.containers.ContainerCollection.create>. remove, detach, stdout, stderr, stream and auto_remove are ignored. read_only is not supported: the script is copied into the container before it starts.
 
 #### DOCKER_SCRIPT_DIR
 
 **Type:** str
 
-Path to folder on executor machine where to create temporary submission scripts. If None, uses OS-dependent location. OS X users, see <https://github.com/docker/for-mac/issues/1532>
+Not used: scripts are copied into their container. Kept so that existing configuration stays valid.
 
 #### DOCKER_REMOVE_CONTAINER
 
@@ -1673,7 +1673,7 @@ Key is command to execute script, value is a dictionary of image name and comman
 
 **Default value:** waldur-docker-compose_waldur_script_launchzone
 
-A name of the shared volume to store scripts
+Not used: scripts are copied into their container rather than shared through a volume. Kept so that existing configuration stays valid.
 
 #### K8S_NAMESPACE
 
@@ -1698,6 +1698,22 @@ Path to Kubernetes configuration file
 **Default value:** 1800
 
 Timeout for execution of one Kubernetes job in seconds
+
+#### K8S_JOB_EPHEMERAL_STORAGE_LIMIT
+
+**Type:** str
+
+**Default value:** 1Gi
+
+Local disk a script Job may use: its writable layer, logs and scratch files, as a Kubernetes quantity such as 1Gi. The kubelet evicts a pod that exceeds it, and the order fails. Empty means no limit.
+
+#### SCRIPT_PULL_MIN_INTERVAL
+
+**Type:** int
+
+**Default value:** 300
+
+Seconds a user must wait after requesting a pull of a script offering's resource before requesting another one. 0 turns the limit off.
 
 ### Notifications
 

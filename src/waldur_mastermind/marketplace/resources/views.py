@@ -2619,16 +2619,16 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             type__in=resolved.limit_types
         )
 
-        # When a SLURM periodic usage policy is active on the offering, the
-        # policy computes the backend-side limit from resource.limits with a
-        # grace_ratio multiplier baked in. If we accept set_limits writes
-        # for the same component, the agent's reverse-sync echoes that
-        # inflated value back into resource.limits, and the next policy
-        # cycle inflates it again — geometric growth per round-trip.
+        # When a periodic usage policy on the offering sets the backend-side
+        # limit from resource.limits (with a grace multiplier baked in), and
+        # we accept set_limits writes for the same component, the agent's
+        # reverse-sync echoes that inflated value back into resource.limits,
+        # and the next policy cycle inflates it again — geometric growth per
+        # round-trip.
         # Drop offending entries silently rather than rejecting: the agent
         # has no error-handling for set_limits 4xx and would mark the
         # resource as ERRED.
-        has_active_periodic_policy = hooks.has_slurm_periodic_policy(resource.offering)
+        has_active_periodic_policy = hooks.policy_sets_backend_limits(resource.offering)
         ignored_components = {}
         if has_active_periodic_policy:
             for component in limit_based_components:
@@ -2649,7 +2649,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
             if ignored_components:
                 logger.warning(
                     "Ignoring set_limits change(s) on resource %s for LIMIT-typed "
-                    "components governed by an active SlurmPeriodicUsagePolicy: %s. "
+                    "components whose backend limits an active periodic usage policy sets: %s. "
                     "Use an update_limits order to change them.",
                     resource,
                     ignored_components,

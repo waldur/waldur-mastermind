@@ -367,6 +367,18 @@ model.
 | `resources.resource_api_keys` | `api_keys.resource_api_keys` | whether a resource has API keys, and how many per state |
 | `api_keys.agent_commands` | `site_agent.api_key_commands` | carrying a command on an API key to the agents, and whether one received it |
 
+Before adding a `hooks` slot for a question about a provider app, look for an
+existing contract that already carries it, named for the concept rather than
+the vendor:
+
+- what an offering type declares about itself is in its `plugins.PluginSpec`:
+  `usage.utils` reads the components stored in MB (`Component.factor` 1024)
+  from the OpenStack tenant type's spec;
+- what an external user directory knows is `waldur_core.users`'
+  `ExternalProfileProvider`: its `get_username` answers an offering whose
+  username policy follows the directory. The `waldur.users.E001` check fails
+  when the directory app is installed but did not register it.
+
 **Domain events.** The upstream domain publishes a frozen dataclass with
 `waldur_core.core.events.publish(event)`, and the downstream one subscribes in
 `ready()` in one of two tiers:

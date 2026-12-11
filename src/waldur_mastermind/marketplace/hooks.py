@@ -1,9 +1,8 @@
 """Extension points ``waldur_mastermind.marketplace`` calls into higher layers.
 
 Higher-layer supporting and integration apps (``invoices``, ``policy``,
-``proposal``, ``promotions``, ``support``, ``analytics``, the OpenStack and
-site-agent integrations and ``waldur_freeipa``) fill these
-slots from ``AppConfig.ready()`` so ``waldur_mastermind.marketplace`` does not
+``proposal``, ``promotions``, ``support``, ``analytics``, and the OpenStack
+and site-agent integrations) fill these slots from ``AppConfig.ready()`` so ``waldur_mastermind.marketplace`` does not
 import upward across layers::
 
     marketplace_hooks.invoices_billing.register(INVOICES_BILLING)
@@ -43,8 +42,6 @@ from waldur_core.core.slots import Slot, missing
 if TYPE_CHECKING:
     from django.db.models import Model, QuerySet
     from rest_framework.request import Request
-
-    from waldur_core.core.models import User
 
     # tach-ignore(type-only: hook signatures name tenancy models; nothing is imported at runtime)
     from waldur_core.structure.models import Customer, Project, ServiceSettings
@@ -97,9 +94,12 @@ class SiteAgentProvider:
 
 @dataclass(frozen=True)
 class PolicyProvider:
-    """SLURM periodic policy checks (``policy``)."""
+    """What marketplace's resource flows need from policies (``policy``)."""
 
-    has_slurm_periodic_policy: Callable[[Offering], bool]
+    # Whether a periodic usage policy on the offering sets its resources'
+    # backend limits from ``Resource.limits``, so that limits a backend
+    # reports back are the policy's own output, not a change.
+    sets_backend_limits: Callable[[Offering], bool]
 
 
 # Queryset in, queryset out: generic so that a custom queryset class (and its
@@ -232,14 +232,6 @@ quota_history = Slot[QuotaHistoryProvider](
 active_campaigns_counter = Slot[Callable[["ServiceProvider", date], int]](
     "active_campaigns_counter", providing_app="waldur_mastermind.promotions"
 )
-freeipa_username_resolver = Slot[Callable[["User"], str]](
-    "freeipa_username_resolver", providing_app="waldur_freeipa"
-)
-# () -> names of the component types measured in MB (e.g. OpenStack ram, disk)
-mb_component_types_provider = Slot[Callable[[], frozenset[str]]](
-    "mb_component_types_provider",
-    providing_app="waldur_mastermind.marketplace_openstack",
-)
 # (service settings) -> flavors, each with uuid, name, cores, ram and disk
 service_settings_flavors_provider = Slot[Callable[["ServiceSettings"], Iterable[Any]]](
     "service_settings_flavors_provider",
@@ -268,8 +260,6 @@ SLOTS: tuple[Slot, ...] = (
     unresolved_tickets_counter,
     quota_history,
     active_campaigns_counter,
-    freeipa_username_resolver,
-    mb_component_types_provider,
     service_settings_flavors_provider,
     tenant_networks_provider,
     site_agent,
@@ -316,20 +306,7 @@ def count_active_campaigns(service_provider: ServiceProvider, today: date) -> in
     return 0 if counter is None else counter(service_provider, today)
 
 
-# waldur_freeipa
-
-
-def resolve_freeipa_username(user: User) -> str:
-    resolver = freeipa_username_resolver.get()
-    return "" if resolver is None else resolver(user)
-
-
 # OpenStack
-
-
-def get_mb_component_types() -> frozenset[str]:
-    provider = mb_component_types_provider.get()
-    return frozenset() if provider is None else provider()
 
 
 def get_service_settings_flavors(service_settings: ServiceSettings) -> Iterable[Any]:
@@ -362,10 +339,12 @@ def count_disconnected_site_agents(offering: Offering) -> int:
 # policy
 
 
-def has_slurm_periodic_policy(offering: Offering) -> bool:
+def policy_sets_backend_limits(offering: Offering) -> bool:
+    """Whether a policy sets the backend limits of the offering's resources
+    from ``Resource.limits``; never without the policy app."""
     if (provider := policy.get()) is None:
         return False
-    return provider.has_slurm_periodic_policy(offering)
+    return provider.sets_backend_limits(offering)
 
 
 # proposal

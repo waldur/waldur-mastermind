@@ -1,7 +1,9 @@
 from django.apps import AppConfig
 
 
-def _has_slurm_periodic_policy(offering) -> bool:
+def _sets_backend_limits(offering) -> bool:
+    # A SLURM periodic usage policy computes the backend limit from
+    # resource.limits with its grace ratio applied.
     from waldur_mastermind.policy import models
 
     return models.SlurmPeriodicUsagePolicy.objects.filter(scope=offering).exists()
@@ -155,7 +157,7 @@ class PolicyConfig(AppConfig):
 
         marketplace_hooks.policy.register(
             marketplace_hooks.PolicyProvider(
-                has_slurm_periodic_policy=_has_slurm_periodic_policy,
+                sets_backend_limits=_sets_backend_limits,
             )
         )
         invoices_hooks.policy.register(

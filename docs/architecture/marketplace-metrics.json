@@ -63,11 +63,11 @@
         "custom_signals": 2,
         "dependents": 9,
         "detail_loaders": 1,
-        "hook_slots": 18,
+        "hook_slots": 16,
         "protocol_ports": 6,
         "serializer_field_injection": 7,
         "viewset_composition": 4,
-        "hook_slots_total": 18
+        "hook_slots_total": 16
       }
     },
     "M5": {
@@ -75,7 +75,7 @@
       "target": "0 unignored",
       "ratchet": {
         "bypass_imports": {
-          "value": 219,
+          "value": 218,
           "better": "lower"
         }
       },

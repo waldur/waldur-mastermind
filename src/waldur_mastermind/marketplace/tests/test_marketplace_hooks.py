@@ -1,3 +1,4 @@
+import dataclasses
 from datetime import date, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -20,6 +21,7 @@ from waldur_core.core import mixins as core_mixins
 from waldur_core.core import signals as core_signals
 from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import serializers as structure_serializers
+from waldur_core.users import utils as users_utils
 from waldur_freeipa import handlers as freeipa_handlers
 from waldur_freeipa import models as freeipa_models
 from waldur_mastermind import marketplace_openstack
@@ -61,6 +63,7 @@ from waldur_mastermind.marketplace.site_agent import handlers as site_agent_hand
 from waldur_mastermind.marketplace.stats import views as stats_views
 from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_mastermind.marketplace.usage import serializers as usage_serializers
+from waldur_mastermind.marketplace.usage import utils as usage_utils
 from waldur_mastermind.marketplace_openstack import admin as marketplace_openstack_admin
 from waldur_mastermind.marketplace_openstack import (
     executors as marketplace_openstack_executors,
@@ -75,6 +78,7 @@ from waldur_mastermind.notifications import maintenance_handlers
 from waldur_mastermind.notifications import models as notifications_models
 from waldur_mastermind.notifications import serializers as notifications_serializers
 from waldur_mastermind.policy import handlers as policy_handlers
+from waldur_mastermind.policy import models as policy_models
 from waldur_mastermind.policy import rebill_helpers as policy_rebill_helpers
 from waldur_mastermind.promotions import handlers as promotions_handlers
 from waldur_mastermind.promotions import models as promotions_models
@@ -288,9 +292,11 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
 
     def test_check_allows_missing_provider_when_app_not_installed(self):
         with (
-            marketplace_hooks.freeipa_username_resolver.override(None),
+            marketplace_hooks.policy.override(None),
             mock.patch.object(
-                apps, "is_installed", side_effect=lambda app: app != "waldur_freeipa"
+                apps,
+                "is_installed",
+                side_effect=lambda app: app != "waldur_mastermind.policy",
             ),
         ):
             self.assertEqual(marketplace_hooks.missing_providers(), [])
@@ -337,18 +343,21 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
         with marketplace_hooks.active_campaigns_counter.override(None):
             self.assertEqual(marketplace_hooks.count_active_campaigns(None, today), 0)
 
-    def test_freeipa_username_resolver_delegates_and_signal_connected(self):
+    def test_freeipa_username_comes_from_the_external_profile_and_signal_connected(
+        self,
+    ):
         user = object()
-        with mock.patch.object(
-            freeipa_handlers, "resolve_freeipa_username", return_value="ipa-user"
-        ) as patched:
+        provider = users_utils.external_profile_provider.get()
+        self.assertIs(provider.get_username, freeipa_handlers.resolve_freeipa_username)
+        with users_utils.external_profile_provider.override(
+            dataclasses.replace(provider, get_username=lambda _user: "ipa-user")
+        ):
             self.assertEqual(
                 accounts_utils.create_username_from_freeipa_profile(user),
                 "ipa-user",
             )
-            patched.assert_called_once_with(user)
 
-        with marketplace_hooks.freeipa_username_resolver.override(None):
+        with users_utils.external_profile_provider.override(None):
             self.assertEqual(
                 accounts_utils.create_username_from_freeipa_profile(user),
                 "",
@@ -456,12 +465,21 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             marketplace_openstack.VOLUME_METRIC_KEYS,
             marketplace_enums.VOLUME_METRIC_KEYS,
         )
+        # The plugin's built-in components stored in MB.
         self.assertEqual(
-            marketplace_hooks.get_mb_component_types(),
-            marketplace_openstack.get_mb_component_types(),
+            usage_utils._mb_component_types(
+                marketplace_enums.OPENSTACK_TENANT_OFFERING
+            ),
+            frozenset(
+                {
+                    marketplace_enums.OPENSTACK_RAM_TYPE,
+                    marketplace_enums.OPENSTACK_STORAGE_TYPE,
+                }
+            ),
         )
-        with marketplace_hooks.mb_component_types_provider.override(None):
-            self.assertEqual(marketplace_hooks.get_mb_component_types(), frozenset())
+        self.assertEqual(
+            usage_utils._mb_component_types("Unknown.Offering"), frozenset()
+        )
 
         # Marketplace declares only its own resource actions; the OpenStack
         # ones are added to the registered admin by marketplace_openstack.
@@ -618,8 +636,15 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             )
             preview_mock.assert_called_once_with(sentinel_resource, "pause", {}, True)
 
+        provider = marketplace_hooks.policy.get()
+        offering = object()
+        with mock.patch.object(policy_models, "SlurmPeriodicUsagePolicy") as model:
+            model.objects.filter.return_value.exists.return_value = True
+            self.assertTrue(marketplace_hooks.policy_sets_backend_limits(offering))
+        model.objects.filter.assert_called_once_with(scope=offering)
+        self.assertIsNotNone(provider)
         with marketplace_hooks.policy.override(None):
-            self.assertFalse(marketplace_hooks.has_slurm_periodic_policy(object()))
+            self.assertFalse(marketplace_hooks.policy_sets_backend_limits(object()))
 
     def test_policy_reevaluates_restricted_resource_when_limits_updated(self):
         restricted = mock.MagicMock(

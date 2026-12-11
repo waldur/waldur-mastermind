@@ -663,6 +663,7 @@ td:nth-child(4) {
 | `on_user_demoted` | `Django Signal (post_save)` | `core.User` | Take former staff and support out of the rooms they joined with Join. |
 | `on_user_pre_delete` | `Django Signal (pre_delete)` | `core.User` | Sign out, remove from rooms and lock the Matrix account of a deleted user. |
 | `on_user_reactivated` | `Django Signal (post_save)` | `core.User` | Unlock a reactivated user's Matrix account and bring them back to their rooms. |
+| `on_user_signs_in_through_sso` | `Django Signal (post_save)` | `core.User` | Bring a user into their rooms once they sign in through the homeserver's |
 | `plan_component_has_been_updated` | `Django Signal (post_save)` | `marketplace.PlanComponent` | Log plan component updates. |
 | `plan_has_been_created_or_updated` | `Django Signal (post_save)` | `marketplace.Plan` | Log plan creation, update, and archiving events. |
 | `populate_volume_metadata_on_resource_creation` | `Django Signal (post_save)` | `marketplace.Resource` | No description |
@@ -930,7 +931,7 @@ td:nth-child(4) {
 
 ## Summary
 
-Total unique handlers found: 846
+Total unique handlers found: 847
 
 - **waldur_auth_saml2**: 1 handlers
 - **waldur_auth_social**: 2 handlers
@@ -938,7 +939,7 @@ Total unique handlers found: 846
 - **waldur_core**: 355 handlers
 - **waldur_freeipa**: 13 handlers
 - **waldur_lexis**: 1 handlers
-- **waldur_mastermind**: 419 handlers
+- **waldur_mastermind**: 420 handlers
 - **waldur_openportal**: 10 handlers
 - **waldur_openstack**: 22 handlers
 - **waldur_openstack_replication**: 1 handlers

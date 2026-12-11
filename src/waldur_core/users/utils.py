@@ -19,6 +19,7 @@ from waldur_core.core import models as core_models
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import ReviewStates
 from waldur_core.core.permissions import has_staff_access
+from waldur_core.core.slots import Slot
 from waldur_core.media.validators import parse_email_list
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import (
@@ -42,28 +43,43 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class ExternalProfileProvider:
-    """Extension hook for external directory profile creation (e.g. FreeIPA)."""
+    """The user's profile in an external directory (``waldur_freeipa``): the
+    profile created during invitation provisioning, and the username it holds,
+    which an offering whose username policy follows the directory gives its
+    accounts."""
 
     generate_safe_username: Callable[[str], str]
     get_or_create_profile: Callable[[Any, str, str], tuple[Any, bool]]
+    # The user's username in the directory; "" without a profile.
+    get_username: Callable[[core_models.User], str]
     handled_errors: tuple[type[BaseException], ...] = ()
 
 
-_external_profile_provider: ExternalProfileProvider | None = None
+# Filled from the directory app's ready(); the waldur.users.E001 system check
+# fails when that app is installed but left it empty.
+external_profile_provider = Slot[ExternalProfileProvider](
+    "external_profile_provider", providing_app="waldur_freeipa"
+)
 
 
 def register_external_profile_provider(provider: ExternalProfileProvider) -> None:
     """Register an external profile provider used during invitation provisioning."""
-    global _external_profile_provider
-    _external_profile_provider = provider
+    external_profile_provider.register(provider)
 
 
 def get_profile_provider_errors() -> tuple[type[BaseException], ...]:
     """Return exception classes expected from ``get_or_create_profile``."""
     base: tuple[type[BaseException], ...] = (requests.RequestException,)
-    if _external_profile_provider is None:
+    if (provider := external_profile_provider.get()) is None:
         return base
-    return (*_external_profile_provider.handled_errors, *base)
+    return (*provider.handled_errors, *base)
+
+
+def get_external_profile_username(user: core_models.User) -> str:
+    """The user's username in the external directory; "" without one."""
+    if (provider := external_profile_provider.get()) is None:
+        return ""
+    return provider.get_username(user)
 
 
 # Calls and proposals are valid invitation scopes, but the shared
@@ -197,8 +213,8 @@ def normalize_username(username):
 
 
 def generate_safe_username(username):
-    if _external_profile_provider is not None:
-        return _external_profile_provider.generate_safe_username(username)
+    if (provider := external_profile_provider.get()) is not None:
+        return provider.generate_safe_username(username)
     return normalize_username(username)[:32]
 
 
@@ -242,13 +258,13 @@ def get_or_create_user(invitation):
 
 
 def get_or_create_profile(user, username, password):
-    if _external_profile_provider is None:
+    if (provider := external_profile_provider.get()) is None:
         logger.warning(
             "No external profile provider registered; skipping profile creation for user %s.",
             getattr(user, "id", user),
         )
         return None, False
-    return _external_profile_provider.get_or_create_profile(user, username, password)
+    return provider.get_or_create_profile(user, username, password)
 
 
 def get_invitation_link(uuid):
