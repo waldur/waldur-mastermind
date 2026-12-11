@@ -1,3 +1,4 @@
+import json
 from datetime import timedelta
 from unittest import mock
 from unittest.mock import MagicMock, patch
@@ -65,6 +66,35 @@ class ResourceOptionsHandlerTest(test.APITestCase):
         self.resource.save()
         resource_options_have_been_changed(self.resource.id, None)
         execute_script.assert_called_once()
+
+    @mock.patch("waldur_mastermind.marketplace_script.utils.execute_script")
+    def test_options_are_passed_as_json(self, execute_script):
+        self.resource.options = {"size": "large"}
+        self.resource.save()
+        resource_options_have_been_changed(self.resource.id, {"size": "small"})
+        environment = execute_script.call_args.kwargs["environment"]
+        self.assertEqual(json.loads(environment["RESOURCE_OPTIONS"]), {"size": "large"})
+        self.assertEqual(
+            json.loads(environment["RESOURCE_OPTIONS_OLD"]), {"size": "small"}
+        )
+
+    @mock.patch("waldur_mastermind.marketplace_script.utils.execute_script")
+    def test_missing_previous_options_are_passed_as_json_null(self, execute_script):
+        resource_options_have_been_changed(self.resource.id, None)
+        environment = execute_script.call_args.kwargs["environment"]
+        self.assertEqual(environment["RESOURCE_OPTIONS_OLD"], "null")
+
+    @mock.patch("waldur_mastermind.marketplace_script.utils.execute_script")
+    def test_environ_does_not_override_options(self, execute_script):
+        self.offering.secret_options["environ"] = [
+            {"name": "RESOURCE_OPTIONS", "value": "spoofed"}
+        ]
+        self.offering.save()
+        self.resource.options = {"size": "large"}
+        self.resource.save()
+        resource_options_have_been_changed(self.resource.id, None)
+        environment = execute_script.call_args.kwargs["environment"]
+        self.assertEqual(json.loads(environment["RESOURCE_OPTIONS"]), {"size": "large"})
 
 
 class CleanupOrphanedK8sResourcesTest(TestCase):
