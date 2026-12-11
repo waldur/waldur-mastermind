@@ -63,11 +63,11 @@
         "custom_signals": 2,
         "dependents": 8,
         "detail_loaders": 1,
-        "hook_slots": 18,
+        "hook_slots": 16,
         "protocol_ports": 6,
         "serializer_field_injection": 7,
         "viewset_composition": 4,
-        "hook_slots_total": 18
+        "hook_slots_total": 16
       }
     },
     "M5": {
@@ -75,13 +75,13 @@
       "target": "0 unignored",
       "ratchet": {
         "bypass_imports": {
-          "value": 238,
+          "value": 237,
           "better": "lower"
         }
       },
       "info": {
         "read_model_imports": 422,
-        "public_imports": 406
+        "public_imports": 407
       }
     },
     "M6": {

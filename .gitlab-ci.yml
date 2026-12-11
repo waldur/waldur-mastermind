@@ -898,6 +898,7 @@ Run type checkings:
         src/waldur_mastermind/proposal/marketplace_hooks.py \
         src/waldur_mastermind/marketplace/checks.py \
         src/waldur_mastermind/invoices/checks.py \
+        src/waldur_core/users/checks.py \
         src/waldur_mastermind/analytics/apps.py \
         src/waldur_mastermind/policy/apps.py \
         src/waldur_mastermind/promotions/apps.py \
