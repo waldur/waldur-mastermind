@@ -1718,6 +1718,9 @@ class Command(BaseCommand):
                     "dependency_logic_operator": question.dependency_logic_operator,
                     "requires_review": question.always_requires_review,
                     "max_files": question.max_files_count,
+                    "min_files": question.min_files_count,
+                    "min_selections": question.min_selections,
+                    "max_selections": question.max_selections,
                     "parent_uuid": question.parent.uuid.hex
                     if question.parent
                     else None,

@@ -12,6 +12,7 @@ from django.contrib.postgres.indexes import GinIndex
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import ngettext
 from model_utils.models import TimeStampedModel
 
 from waldur_core.core import models as core_models
@@ -152,6 +153,8 @@ class Checklist(
             .order_by("order", "id")
             .prefetch_related(
                 "dependencies",
+                # A multi-select's minimum counts only its own options.
+                "question_options",
                 "children__question_options",
                 "children__dependencies",
             )
@@ -199,11 +202,13 @@ class Checklist(
             if question.id in answers
             # A repeating group with rows still being filled in is unanswered.
             and (
-                not question.is_repeating_group
-                or question.is_group_answer_complete(
+                question.is_group_answer_complete(
                     answers[question.id].answer_data,
                     question.hidden_children_ids(answers, questions),
                 )
+                if question.is_repeating_group
+                # Below its minimum count, an answer is a draft.
+                else question.is_answer_complete(answers[question.id].answer_data)
             )
         }
         unanswered = {
@@ -405,6 +410,29 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             "Maximum number of files allowed for MULTIPLE_FILES type questions. "
             "If not set, no count limit is enforced."
         ),
+    )
+    min_files_count = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text=_(
+            "Fewest files a required MULTIPLE_FILES question needs to count as "
+            "answered. Fewer may be saved while the form is a draft."
+        ),
+    )
+
+    # Multi-select validation fields
+    min_selections = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text=_(
+            "Fewest options a required MULTI_SELECT question needs to count as "
+            "answered. Fewer may be saved while the form is a draft."
+        ),
+    )
+    max_selections = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text=_("Most options a MULTI_SELECT answer may choose."),
     )
 
     # Likert scale validation fields
@@ -671,6 +699,19 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                         else None,
                     )
                 ):
+                    limit_error = utils.is_valid_answer(
+                        value, child.question_type
+                    ) and child.answer_limit_error(value)
+                    if limit_error:
+                        errors.append(
+                            _("Row %(row)s: “%(question)s”: %(error)s")
+                            % {
+                                "row": number,
+                                "question": child.description,
+                                "error": limit_error,
+                            }
+                        )
+                        continue
                     errors.append(
                         _(
                             "Row %(row)s: %(value)r is not a valid answer to “%(question)s”."
@@ -823,15 +864,91 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         if self.column_total_shortfalls(answer_data, hidden):
             return False
         required = [
-            child.uuid.hex
+            child
             for child in self.get_children()
             if child.required and child.id not in hidden
         ]
         for row in answer_data:
             cells = {utils.uuid_hex_or_none(key): value for key, value in row.items()}
-            if any(cells.get(key) in (None, "", []) for key in required):
+            if any(
+                cells.get(child.uuid.hex) in (None, "", [])
+                or not child.is_answer_complete(cells[child.uuid.hex])
+                for child in required
+            ):
                 return False
         return True
+
+    def answer_count(self, answer_data) -> int | None:
+        """How many options a MULTI_SELECT answer chooses, or files a
+        MULTIPLE_FILES answer holds, held to a maximum; None for other
+        questions. An option written twice, in any spelling of its UUID,
+        counts once."""
+        if not isinstance(answer_data, list):
+            return None
+        if self.question_type == enums.QuestionTypes.MULTI_SELECT:
+            return len(
+                {utils.uuid_hex_or_none(value) or str(value) for value in answer_data}
+            )
+        if self.question_type == enums.QuestionTypes.MULTIPLE_FILES:
+            return len(answer_data)
+        return None
+
+    def answered_count(self, answer_data) -> int | None:
+        """How many options or files of an answer count towards a minimum:
+        the question's own options, and stored files, each once."""
+        if not isinstance(answer_data, list):
+            return None
+        if self.question_type == enums.QuestionTypes.MULTI_SELECT:
+            options = {option.uuid.hex for option in self.question_options.all()}
+            return len(
+                {utils.uuid_hex_or_none(value) for value in answer_data} & options
+            )
+        if self.question_type == enums.QuestionTypes.MULTIPLE_FILES:
+            return len(
+                {
+                    str(entry["stored_file_id"])
+                    for entry in answer_data
+                    if isinstance(entry, dict) and entry.get("stored_file_id")
+                }
+            )
+        return None
+
+    def answer_limit_error(self, answer_data) -> str | None:
+        """Why an answer chooses too many options or holds too many files to be
+        saved, as a message; None if it does not."""
+        count = self.answer_count(answer_data)
+        if count is None:
+            return None
+        if self.question_type == enums.QuestionTypes.MULTI_SELECT:
+            if self.max_selections is not None and count > self.max_selections:
+                return ngettext(
+                    "Choose at most %(count)s option.",
+                    "Choose at most %(count)s options.",
+                    self.max_selections,
+                ) % {"count": self.max_selections}
+        elif self.max_files_count and count > self.max_files_count:
+            return ngettext(
+                "Upload at most %(count)s file.",
+                "Upload at most %(count)s files.",
+                self.max_files_count,
+            ) % {"count": self.max_files_count}
+        return None
+
+    def is_answer_complete(self, answer_data) -> bool:
+        """Whether a stored answer counts as answering the question: a
+        MULTI_SELECT or MULTIPLE_FILES answer below its minimum count is kept
+        as a draft, not counted. Only the question's own options and distinct
+        stored files count."""
+        if self.question_type == enums.QuestionTypes.MULTI_SELECT:
+            minimum = self.min_selections
+        elif self.question_type == enums.QuestionTypes.MULTIPLE_FILES:
+            minimum = self.min_files_count
+        else:
+            return True
+        if minimum is None:
+            return True
+        count = self.answered_count(answer_data)
+        return count is not None and count >= minimum
 
     def iter_group_rows(self, answer_data):
         """Each row of a repeating group's answer as ``(question, value)``
@@ -890,6 +1007,9 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
 
         # First check basic type validation
         if not utils.is_valid_answer(answer_data, self.question_type):
+            return False
+
+        if self.answer_limit_error(answer_data):
             return False
 
         if (
@@ -1039,10 +1159,6 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             if not isinstance(answer_data, list):
                 return False
             files = answer_data
-
-            # Check max files count
-            if self.max_files_count and len(files) > self.max_files_count:
-                return False
         else:
             return True
 

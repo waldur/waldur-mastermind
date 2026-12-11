@@ -16,14 +16,17 @@ def _recompute_completions(checklist_id):
 
 
 # The fields of a question that decide whether a completion is complete:
-# whether it must be answered, when it is shown, and which rows count as an
-# answer.
+# whether it must be answered, when it is shown, and how many rows, options or
+# files count as an answer.
 COMPLETION_FIELDS = (
     "required",
     "dependency_logic_operator",
     "section_id",
     "question_type",
     "min_items",
+    "min_selections",
+    "max_selections",
+    "min_files_count",
     "max_items",
     "column_totals",
     "unique_columns",
@@ -46,8 +49,8 @@ def recompute_completions_on_question_change(
     sender, instance, created=False, raw=False, **kwargs
 ):
     """A question that becomes required, whose dependencies combine
-    differently, that moves between sections, that changes type or whose
-    rows are held to other rules (``COMPLETION_FIELDS``) changes which
+    differently, that moves between sections, that changes type or that
+    counts answers differently (``COMPLETION_FIELDS``) changes which
     completions are complete."""
     if raw:
         return

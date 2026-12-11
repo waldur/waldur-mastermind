@@ -330,6 +330,9 @@ class QuestionSerializer(
             "allowed_mime_types",
             "max_file_size_mb",
             "max_files_count",
+            "min_files_count",
+            "min_selections",
+            "max_selections",
             "likert_scale_length",
             "likert_low_label",
             "likert_high_label",
@@ -458,6 +461,8 @@ class RepeatingGroupChildSerializer(DependenciesInfoMixin, serializers.ModelSeri
             "question_options",
             "min_value",
             "max_value",
+            "min_selections",
+            "max_selections",
             "rich_text_char_limit",
             "rich_text_toolbar_level",
             "dependencies_info",
@@ -518,6 +523,9 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "allowed_mime_types",
             "max_file_size_mb",
             "max_files_count",
+            "min_files_count",
+            "min_selections",
+            "max_selections",
             "likert_scale_length",
             "likert_low_label",
             "likert_high_label",
@@ -547,6 +555,9 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "allowed_mime_types",
             "max_file_size_mb",
             "max_files_count",
+            "min_files_count",
+            "min_selections",
+            "max_selections",
             "likert_scale_length",
             "likert_low_label",
             "likert_high_label",
@@ -884,6 +895,7 @@ class QuestionAdminSerializer(QuestionSerializer):
         validate_repeating_group(attrs, self.instance)
         validate_display_only(attrs, self.instance)
         validate_section(attrs, self.instance)
+        validate_count_limits(attrs, self.instance)
         validate_column_rules(attrs, self.instance)
 
         return attrs
@@ -901,6 +913,9 @@ class QuestionAdminSerializer(QuestionSerializer):
             "url": {
                 "lookup_field": "uuid",
             },
+            "min_selections": {"min_value": 1},
+            "max_selections": {"min_value": 1},
+            "min_files_count": {"min_value": 1},
         }
 
 
@@ -909,6 +924,71 @@ def _effective(attrs, instance, field, default=None):
     if field in attrs:
         return attrs[field]
     return getattr(instance, field) if instance is not None else default
+
+
+def validate_count_limits(attrs, instance=None):
+    """The counts a MULTI_SELECT or MULTIPLE_FILES answer is held to: a
+    minimum and maximum of options, a minimum of files. Each is set only on
+    its own question type, and a minimum is no greater than its maximum."""
+    question_type = _effective(attrs, instance, "question_type")
+    min_selections = _effective(attrs, instance, "min_selections")
+    max_selections = _effective(attrs, instance, "max_selections")
+    min_files_count = _effective(attrs, instance, "min_files_count")
+    max_files_count = _effective(attrs, instance, "max_files_count")
+
+    if question_type != enums.QuestionTypes.MULTI_SELECT and (
+        min_selections is not None or max_selections is not None
+    ):
+        raise serializers.ValidationError(
+            "min_selections and max_selections can only be set for MULTI_SELECT "
+            "type questions."
+        )
+    if (
+        question_type != enums.QuestionTypes.MULTIPLE_FILES
+        and min_files_count is not None
+    ):
+        raise serializers.ValidationError(
+            "min_files_count can only be set for MULTIPLE_FILES type questions."
+        )
+    for name, value in (
+        ("min_selections", min_selections),
+        ("max_selections", max_selections),
+        ("min_files_count", min_files_count),
+    ):
+        if value is not None and value < 1:
+            raise serializers.ValidationError(f"{name} must be at least 1.")
+    if (
+        min_selections is not None
+        and max_selections is not None
+        and min_selections > max_selections
+    ):
+        raise serializers.ValidationError(
+            "min_selections cannot be greater than max_selections."
+        )
+    if (
+        min_files_count is not None
+        and max_files_count is not None
+        and min_files_count > max_files_count
+    ):
+        raise serializers.ValidationError(
+            "min_files_count cannot be greater than max_files_count."
+        )
+    if (min_selections is not None or min_files_count is not None) and not (
+        _effective(attrs, instance, "required")
+    ):
+        # An optional question may be left unanswered, so a minimum would
+        # hold nothing: it only decides when a required one is answered.
+        raise serializers.ValidationError(
+            "min_selections and min_files_count can only be set for a required "
+            "question."
+        )
+    if min_selections is not None and instance is not None:
+        options = instance.question_options.count()
+        if options and min_selections > options:
+            raise serializers.ValidationError(
+                f"min_selections is {min_selections}, but the question has only "
+                f"{options} options."
+            )
 
 
 def validate_column_rules(attrs, instance=None, children=None):
@@ -1315,6 +1395,13 @@ class AnswerSubmitSerializer(serializers.Serializer):
         elif answer_data is not None and not question.is_valid_answer(
             answer_data, previous
         ):
+            limit_error = utils.is_valid_answer(
+                answer_data, question.question_type
+            ) and question.answer_limit_error(answer_data)
+            if limit_error:
+                raise serializers.ValidationError(
+                    f"{question.description}: {limit_error}"
+                )
             if question.question_type == enums.QuestionTypes.PHONE_NUMBER:
                 raise serializers.ValidationError(
                     _(
@@ -1329,6 +1416,7 @@ class AnswerSubmitSerializer(serializers.Serializer):
             )
         if answer_data is not None:
             self._refuse_files_from_elsewhere(question, completion, answer_data)
+            self._refuse_repeated_files(question, answer_data)
 
         attrs["question"] = question
         return attrs
@@ -1371,6 +1459,23 @@ class AnswerSubmitSerializer(serializers.Serializer):
                 answers[question.id] = SimpleNamespace(answer_data=value)
         self.context[key] = answers
         return answers
+
+    @staticmethod
+    def _refuse_repeated_files(question, answer_data):
+        """Refuse a stored file named twice in one answer: it would count
+        twice towards the number of files the question needs."""
+        if not isinstance(answer_data, list):
+            return
+        ids = [
+            str(entry["stored_file_id"])
+            for entry in answer_data
+            if isinstance(entry, dict) and entry.get("stored_file_id")
+        ]
+        if len(ids) != len(set(ids)):
+            raise serializers.ValidationError(
+                f"{question.description}: "
+                + str(_("The answer names the same file more than once."))
+            )
 
     def _refuse_files_from_elsewhere(self, question, completion, answer_data):
         """Refuse an already-stored file that this completion's answers do not hold.
