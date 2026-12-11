@@ -122,6 +122,42 @@ class MatrixUserProfile(core_models.UuidMixin, TimeStampedModel):
         self.save(update_fields=["provisioned", "provisioned_at"])
 
 
+class ParkedMatrixProfile(TimeStampedModel):
+    """The Matrix profile of a user a demo preset load deleted, kept until a
+    load brings a user of that name back (demo_presets.matrix_links).
+
+    The homeserver keeps the account, and Waldur refuses one it has no record
+    of creating.
+    """
+
+    username = models.CharField(max_length=255, unique=True)
+    # The profile's fields as JSON, the recovery key among them.
+    profile_data = core_fields.EncryptedTextField()
+
+    class Meta:
+        verbose_name = "Parked Matrix profile"
+
+    def __str__(self):
+        return self.username
+
+
+class ParkedMatrixRoom(models.Model):
+    """The room of a scope a demo preset load deleted, and who was in it, kept
+    until a load brings the scope back (demo_presets.matrix_links)."""
+
+    room_id = models.CharField(max_length=255, unique=True)
+    content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
+    scope_uuid = models.CharField(max_length=36)
+    # The room's and its memberships' fields, users by username.
+    room_data = models.JSONField()
+
+    class Meta:
+        verbose_name = "Parked Matrix room"
+
+    def __str__(self):
+        return self.room_id
+
+
 # Localpart prefix for project room aliases. The appservice registration
 # declares a namespace covering it and tasks.create_room generates addresses
 # inside it; both read this so the two cannot drift, which is exactly how the

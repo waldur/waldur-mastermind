@@ -439,6 +439,12 @@
       "name": "Solar Dynamo Ensemble",
       "description": "Granted by the Extreme Scale call's spring round",
       "customer_uuid": "b4000000000000000000000000000004"
+    },
+    {
+      "uuid": "c3c4b0f9b4ac33fa24e2703ad673be95",
+      "name": "Demo chat",
+      "description": "Project chat for demo accounts that belong to no other project",
+      "customer_uuid": "b4000000000000000000000000000001"
     }
   ],
   "project_credits": [
@@ -5713,6 +5719,114 @@
       "role_name": "CUSTOMER.READER",
       "scope_type": "structure.customer",
       "scope_uuid": "b4000000000000000000000000000001",
+      "is_active": true
+    },
+    {
+      "uuid": "83c4d50803fbd6e9f07b9cad3cd33022",
+      "user_uuid": "a4000000000000000000000000000002",
+      "user_username": "call_manager",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4b0f9b4ac33fa24e2703ad673be95",
+      "is_active": true
+    },
+    {
+      "uuid": "83c4dd153036e74c77fb7cab7bf99bea",
+      "user_uuid": "a4000000000000000000000000000003",
+      "user_username": "reviewer_physics",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4b0f9b4ac33fa24e2703ad673be95",
+      "is_active": true
+    },
+    {
+      "uuid": "83c438b153e3b7119ff3020331f1e66f",
+      "user_uuid": "a4000000000000000000000000000004",
+      "user_username": "reviewer_chemistry",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4b0f9b4ac33fa24e2703ad673be95",
+      "is_active": true
+    },
+    {
+      "uuid": "83c42a419078a84aa14916f8b95ff7f6",
+      "user_uuid": "a4000000000000000000000000000005",
+      "user_username": "reviewer_computing",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4b0f9b4ac33fa24e2703ad673be95",
+      "is_active": true
+    },
+    {
+      "uuid": "83c49b01b425c17e5c1ab32bebcb6a92",
+      "user_uuid": "a4000000000000000000000000000009",
+      "user_username": "reviewer_math",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4b0f9b4ac33fa24e2703ad673be95",
+      "is_active": true
+    },
+    {
+      "uuid": "83c42648b74db88da046785f0cef20af",
+      "user_uuid": "a400000000000000000000000000000a",
+      "user_username": "reviewer_biology",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4b0f9b4ac33fa24e2703ad673be95",
+      "is_active": true
+    },
+    {
+      "uuid": "83c4ca658e297d4d4218762f926d2f4f",
+      "user_uuid": "a400000000000000000000000000000b",
+      "user_username": "reviewer_astronomy",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4b0f9b4ac33fa24e2703ad673be95",
+      "is_active": true
+    },
+    {
+      "uuid": "83c46e2ee8fd979318fd7f6effcb30a5",
+      "user_uuid": "a400000000000000000000000000000c",
+      "user_username": "centre_north_admin",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4b0f9b4ac33fa24e2703ad673be95",
+      "is_active": true
+    },
+    {
+      "uuid": "83c491bd4e38ef642256943ef0659052",
+      "user_uuid": "a400000000000000000000000000000d",
+      "user_username": "centre_south_admin",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4b0f9b4ac33fa24e2703ad673be95",
+      "is_active": true
+    },
+    {
+      "uuid": "83c4d6ec38a1799086ceaa49f9e78933",
+      "user_uuid": "a4000000000000000000000000000015",
+      "user_username": "centre_south_evaluator",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4b0f9b4ac33fa24e2703ad673be95",
+      "is_active": true
+    },
+    {
+      "uuid": "83c484ac1231d7beb8ec2cc5ca3831da",
+      "user_uuid": "a400000000000000000000000000000e",
+      "user_username": "nrc_operator",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4b0f9b4ac33fa24e2703ad673be95",
+      "is_active": true
+    },
+    {
+      "uuid": "83c4be9e30e2e992edaee00b4837f1c6",
+      "user_uuid": "a400000000000000000000000000000f",
+      "user_username": "ju_observer",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4b0f9b4ac33fa24e2703ad673be95",
       "is_active": true
     }
   ],

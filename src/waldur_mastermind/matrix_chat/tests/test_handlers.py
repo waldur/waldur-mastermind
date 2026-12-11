@@ -481,6 +481,199 @@ class OnProjectCreatedTest(TestCase):
         mock_tasks.create_room.delay.assert_not_called()
 
 
+@override_config(
+    MATRIX_ENABLED=True,
+    MATRIX_HOMESERVER_URL="https://matrix.example.com",
+    MATRIX_APPSERVICE_AS_TOKEN="test-as-token",
+    MATRIX_EXTERNAL_LOGIN_METHOD="oidc",
+    MATRIX_SSO_REGISTRATION_METHOD="keycloak",
+)
+@mock.patch(
+    "waldur_mastermind.matrix_chat.handlers.tasks.provision_user_and_sync_rooms"
+)
+class OnUserSignsInThroughSsoTest(TestCase):
+    def _sign_in(self, user, registration_method="keycloak"):
+        # As the OAuth login saves it.
+        user.registration_method = registration_method
+        with self.captureOnCommitCallbacks(execute=True):
+            user.save(update_fields=["registration_method"])
+
+    def test_first_sign_in_brings_the_user_into_their_rooms(self, mock_task):
+        # Until then single sign-on made Waldur refuse them an account, so
+        # every room sync left them out.
+        user = structure_factories.UserFactory(registration_method="default")
+
+        self._sign_in(user)
+
+        mock_task.delay.assert_called_once_with(user.uuid.hex)
+
+    def test_later_sign_ins_are_ignored(self, mock_task):
+        user = structure_factories.UserFactory(registration_method="default")
+        self._sign_in(user)
+        mock_task.reset_mock()
+
+        self._sign_in(user)
+
+        mock_task.delay.assert_not_called()
+
+    def test_a_user_with_an_account_is_ignored(self, mock_task):
+        # They were never refused. Someone who alternates between two identity
+        # providers changes their registration method at every sign-in.
+        user = structure_factories.UserFactory(registration_method="default")
+        models.MatrixUserProfile.objects.create(
+            user=user,
+            matrix_user_id=f"@{user.username}:matrix.example.com",
+            provisioned=True,
+        )
+
+        self._sign_in(user)
+
+        mock_task.delay.assert_not_called()
+
+    def test_another_identity_provider_is_ignored(self, mock_task):
+        user = structure_factories.UserFactory(registration_method="default")
+
+        self._sign_in(user, "eduteams")
+
+        mock_task.delay.assert_not_called()
+
+    def test_creating_a_user_is_ignored(self, mock_task):
+        # A role granted to them invites them to its room.
+        with self.captureOnCommitCallbacks(execute=True):
+            structure_factories.UserFactory(registration_method="keycloak")
+
+        mock_task.delay.assert_not_called()
+
+    def test_an_inactive_user_is_ignored(self, mock_task):
+        user = structure_factories.UserFactory(
+            registration_method="default", is_active=False
+        )
+
+        self._sign_in(user)
+
+        mock_task.delay.assert_not_called()
+
+    def test_ignored_without_single_sign_on_or_chat(self, mock_task):
+        for setting in (
+            {"MATRIX_EXTERNAL_LOGIN_METHOD": "password"},
+            {"MATRIX_ENABLED": False},
+        ):
+            with self.subTest(setting=setting), override_config(**setting):
+                user = structure_factories.UserFactory(registration_method="default")
+
+                self._sign_in(user)
+
+                mock_task.delay.assert_not_called()
+
+    def test_a_failure_to_queue_does_not_break_the_sign_in(self, mock_task):
+        mock_task.delay.side_effect = ConnectionError("broker is down")
+        user = structure_factories.UserFactory(registration_method="default")
+
+        self._sign_in(user)
+
+        user.refresh_from_db()
+        self.assertEqual(user.registration_method, "keycloak")
+
+
+@override_config(
+    MATRIX_ENABLED=True,
+    MATRIX_HOMESERVER_URL="https://matrix.example.com",
+    MATRIX_HOMESERVER_DOMAIN="matrix.example.com",
+    MATRIX_APPSERVICE_AS_TOKEN="test-as-token",
+    MATRIX_APPSERVICE_SENDER_LOCALPART="waldur-bot",
+    MATRIX_USER_REGISTRATION_SECRET="test-secret",
+    MATRIX_USER_ID_FORMAT="username",
+    MATRIX_EXTERNAL_LOGIN_METHOD="oidc",
+    MATRIX_SSO_REGISTRATION_METHOD="keycloak",
+)
+class ProvisionUserAndSyncRoomsTest(TestCase):
+    def setUp(self):
+        self.user = structure_factories.UserFactory(
+            username="alice", registration_method="keycloak"
+        )
+        self.project = structure_factories.ProjectFactory()
+        self.room = _create_room_for_project(self.project)
+        self.project.add_user(self.user, ProjectRole.MEMBER)
+
+    @mock.patch.object(tasks, "post_as_bot")
+    @mock.patch.object(tasks.matrix_client, "join_room_as_user")
+    @mock.patch.object(tasks.matrix_client, "invite_user")
+    @mock.patch.object(tasks.matrix_client, "set_display_name")
+    @mock.patch.object(tasks.matrix_client, "_run_async")
+    def test_a_user_refused_at_the_room_sync_joins_after_signing_in(self, *_):
+        # The whole path, with only the homeserver replaced.
+        self.user.registration_method = "default"
+        self.user.save()
+        tasks.sync_room_members(str(self.room.uuid))
+        self.assertFalse(self.room.members.filter(user=self.user).exists())
+
+        self.user.registration_method = "keycloak"
+        with (
+            mock.patch.object(
+                tasks.provision_user_and_sync_rooms,
+                "delay",
+                tasks.provision_user_and_sync_rooms,
+            ),
+            mock.patch.object(
+                tasks.sync_project_members_to_room,
+                "delay",
+                tasks.sync_project_members_to_room,
+            ),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.user.save(update_fields=["registration_method"])
+
+        self.assertEqual(
+            self.room.members.get(user=self.user).membership_state,
+            models.MembershipStates.JOINED,
+        )
+
+    @mock.patch.object(tasks.sync_project_members_to_room, "delay")
+    @mock.patch.object(tasks.matrix_client, "ensure_user_exists")
+    def test_the_account_exists_before_any_room_is_synced(self, mock_ensure, mock_sync):
+        # Syncs running side by side would each try to create it, and the
+        # ones that lost would leave the user out of their room.
+        other = structure_factories.ProjectFactory()
+        other_room = models.MatrixRoom.objects.create(
+            room_id="!other:matrix.example.com",
+            room_name="Other",
+            state=models.RoomStates.ACTIVE,
+            content_type=ContentType.objects.get_for_model(other),
+            object_id=other.id,
+        )
+        other.customer.add_user(self.user, CustomerRole.OWNER)
+        order = mock.Mock()
+        order.attach_mock(mock_ensure, "ensure")
+        order.attach_mock(mock_sync, "sync")
+
+        tasks.provision_user_and_sync_rooms(self.user.uuid.hex)
+
+        self.assertEqual(order.mock_calls[0], mock.call.ensure(self.user))
+        self.assertCountEqual(
+            order.mock_calls[1:],
+            [mock.call.sync(str(r.uuid)) for r in (self.room, other_room)],
+        )
+
+    @mock.patch.object(tasks.sync_project_members_to_room, "delay")
+    @mock.patch.object(tasks.matrix_client, "ensure_user_exists")
+    def test_no_room_is_synced_for_a_refused_account(self, mock_ensure, mock_sync):
+        mock_ensure.side_effect = tasks.matrix_client.MatrixClientError("refused")
+
+        with self.assertRaises(tasks.matrix_client.MatrixClientError):
+            tasks.provision_user_and_sync_rooms(self.user.uuid.hex)
+
+        mock_sync.assert_not_called()
+
+    @mock.patch.object(tasks.matrix_client, "ensure_user_exists")
+    def test_a_user_deactivated_meanwhile_gets_no_account(self, mock_ensure):
+        self.user.is_active = False
+        self.user.save()
+
+        tasks.provision_user_and_sync_rooms(self.user.uuid.hex)
+
+        mock_ensure.assert_not_called()
+
+
 @mock.patch("waldur_mastermind.matrix_chat.handlers.tasks.end_matrix_access")
 @mock.patch("waldur_mastermind.matrix_chat.handlers.matrix_client")
 class OnUserDeactivatedTest(TestCase):

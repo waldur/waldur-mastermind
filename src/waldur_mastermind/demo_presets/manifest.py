@@ -275,6 +275,10 @@ class DemoPresetManager:
             # After the load: its own Matrix rooms invite who the new data
             # puts in them.
             matrix_links.queue_member_syncs(kept_rooms)
+            # Only after a cleanup is every project the demo's: without one, the
+            # rooms would invite members of projects the preset did not bring.
+            if cleanup_first and not dry_run:
+                matrix_links.provision_missing_rooms(output)
 
             # Get users with passwords for the response
             users = cls.get_preset_users(name)
