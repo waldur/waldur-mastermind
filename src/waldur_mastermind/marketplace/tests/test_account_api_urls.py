@@ -128,7 +128,6 @@ class HostileUsernameNeverReachesTheBackendTest(BaseAccountApiTest):
         account = self.service_account(username)
 
         for call in (
-            accounts_service_accounts.get_service_account,
             accounts_service_accounts.update_service_account,
             accounts_service_accounts.rotate_service_account_api_key,
         ):

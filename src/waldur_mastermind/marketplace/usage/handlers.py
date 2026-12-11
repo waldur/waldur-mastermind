@@ -1,5 +1,3 @@
-import logging
-
 from django.db import transaction
 from django.db.models import F
 
@@ -18,8 +16,6 @@ from waldur_mastermind.marketplace.usage.models import (
     ComponentDailyUsage,
     ComponentUsage,
 )
-
-logger = logging.getLogger(__name__)
 
 
 def update_category_quota_when_offering_is_created(

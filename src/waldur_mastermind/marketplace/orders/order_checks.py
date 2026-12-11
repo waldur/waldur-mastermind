@@ -16,7 +16,6 @@ import copy
 import dataclasses
 import datetime
 import enum
-import logging
 from typing import TYPE_CHECKING, Any, TypedDict
 
 from dateutil.relativedelta import relativedelta
@@ -72,8 +71,6 @@ from waldur_mastermind.marketplace.usage import spending_limits as usage_spendin
 
 if TYPE_CHECKING:
     from waldur_mastermind.marketplace.orders.services import OrderActor
-
-logger = logging.getLogger(__name__)
 
 
 class OrderCheckSkip(enum.Flag):

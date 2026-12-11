@@ -30,7 +30,6 @@ from rest_framework import serializers
 
 FORMULA_TYPE = "component_formula"
 SUM_TYPE = "component_sum"
-DERIVED_OPTION_TYPES = (FORMULA_TYPE, SUM_TYPE)
 
 MAX_FORMULA_LENGTH = 255
 # Nesting depth of parentheses and unary signs; keeps the recursive parser

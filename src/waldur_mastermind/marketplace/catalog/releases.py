@@ -58,8 +58,6 @@ SEMVER_PATTERN = re.compile(
 )
 
 STABILITY_ALPHA = ReleaseStabilities.ALPHA
-STABILITY_BETA = ReleaseStabilities.BETA
-STABILITY_RC = ReleaseStabilities.RC
 STABILITY_STABLE = ReleaseStabilities.STABLE
 # Least stable first.
 STABILITIES = ReleaseStabilities.ORDER
@@ -450,16 +448,21 @@ def refusal(
 
 
 def targets(
-    offering: catalog_models.Offering, current: str
+    offering: catalog_models.Offering,
+    current: str,
+    releases: Iterable[catalog_models.OfferingRelease] | None = None,
 ) -> list[catalog_models.OfferingRelease]:
     """The releases a resource of ``offering`` running ``current`` may move
-    to, newest first."""
+    to, newest first. ``releases`` spares the query when the caller has
+    already read the offering's releases."""
     settings = ReleaseSettings.of(offering)
     if not settings.enabled:
         return []
+    if releases is None:
+        releases = offering.releases.all()
     return [
         release
-        for release in ordered(offering.releases.all())
+        for release in ordered(releases)
         if refusal(settings, current, release) is None
     ]
 

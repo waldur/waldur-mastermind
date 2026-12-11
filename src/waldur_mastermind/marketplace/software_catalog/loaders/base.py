@@ -23,8 +23,6 @@ from waldur_mastermind.marketplace.software_catalog.models import (
     SoftwareVersion,
 )
 
-logger = logging.getLogger(__name__)
-
 
 @dataclass
 class PackageData:
