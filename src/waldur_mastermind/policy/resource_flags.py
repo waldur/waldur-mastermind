@@ -7,6 +7,12 @@ policy-wide actions (``policy_actions``) and the per-resource SLURM evaluation
 - ``attributes._policy_attribution[<field>]``: which policy, by which action,
   when -- what the UI tooltips, the chat tools and ``may_lift_uncovered`` read;
 - a reversion revision by the system robot, with a comment saying why.
+
+Staff write the same key by hand (``marketplace.resources.services``
+``set_paused`` / ``set_downscaled``): ``{"source": "staff", "user_uuid": ...,
+"timestamp": ...}``, with no ``policy_uuid``, so a policy that does not cover
+the resource leaves the flag (``may_lift_uncovered``). Staff lifting the flag
+drop the entry.
 """
 
 from django.utils import timezone

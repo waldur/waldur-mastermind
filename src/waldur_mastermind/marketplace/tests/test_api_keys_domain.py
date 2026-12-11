@@ -1,13 +1,9 @@
 from django.test import SimpleTestCase
 
 from waldur_mastermind.marketplace import (
-    handlers,
     models,
     tasks,
     utils,
-)
-from waldur_mastermind.marketplace.api_keys import (
-    handlers as api_keys_handlers,
 )
 from waldur_mastermind.marketplace.api_keys import (
     models as api_keys_models,
@@ -62,18 +58,6 @@ class ApiKeysDomainModuleTest(SimpleTestCase):
             )
 
     def test_root_reexports_preserved(self):
-        self.assertIs(
-            handlers.update_api_keys_on_resource_models_change,
-            api_keys_handlers.update_api_keys_on_resource_models_change,
-        )
-        self.assertIs(
-            handlers.update_api_keys_when_offering_models_change,
-            api_keys_handlers.update_api_keys_when_offering_models_change,
-        )
-        self.assertIs(
-            handlers.revoke_api_keys_of_deleted_user,
-            api_keys_handlers.revoke_api_keys_of_deleted_user,
-        )
         self.assertIs(utils.narrow_limit_value, shared_fields.narrow_limit_value)
 
     def test_serializer_lazy_fields_resolve_resource(self):

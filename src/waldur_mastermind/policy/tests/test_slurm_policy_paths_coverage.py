@@ -11,6 +11,7 @@ leaves the policy's groups, but not a pause staff or another policy set.
 
 from unittest import mock
 
+from ddt import data, ddt
 from django.core.cache import cache
 from django.db import transaction
 from django.test import TestCase
@@ -23,7 +24,7 @@ from waldur_core.logging.models import Event
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace.models import ResourceStates
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
-from waldur_mastermind.policy import policy_actions, tasks
+from waldur_mastermind.policy import policy_actions, resource_flags, tasks
 from waldur_mastermind.policy.models import (
     SlurmPeriodicUsagePolicy,
     SlurmPolicyEvaluationLog,
@@ -458,3 +459,91 @@ class TestThresholdEditReleasesNothing(CoverageTestMixin, test.APITestCase):
                 )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         release.assert_not_called()
+
+
+@ddt
+class TestStaffFlagsOnUncoveredResources(CoverageTestMixin, test.APITestCase):
+    """A flag staff set with ``set_paused`` / ``set_downscaled`` records a staff
+    entry naming no policy. A policy that does not cover the resource leaves it
+    on every automatic path -- also where an earlier pause and lift of its own
+    left an entry naming it. The policy has both actions, so without the entry
+    it would take the flags for its own."""
+
+    PATHS = ("release", "period_sweep", "usage_report")
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_authenticate(structure_factories.UserFactory(is_staff=True))
+        self.usage = {self.covered.pk: 150, self.uncovered.pk: 150}
+
+    def _staff_set(self, resource, **flags):
+        for field, value in flags.items():
+            response = self.client.post(
+                marketplace_factories.ResourceFactory.get_url(resource, f"set_{field}"),
+                {field: value},
+                format="json",
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        resource.refresh_from_db()
+
+    def _run(self, path):
+        with (
+            mock.patch.object(
+                tasks.evaluate_resource_against_policy,
+                "delay",
+                side_effect=tasks.evaluate_resource_against_policy,
+            ),
+            mock.patch.object(
+                SlurmPeriodicUsagePolicy, "apply_policy_actions", return_value=True
+            ),
+            mock.patch.object(
+                SlurmPeriodicUsagePolicy,
+                "_get_current_period",
+                return_value="2026-12",
+            ),
+        ):
+            if path == "release":
+                tasks.release_uncovered_slurm_resources(self.policy.uuid.hex)
+            elif path == "period_sweep":
+                tasks.reset_slurm_policies_on_period_boundary()
+            else:
+                tasks.evaluate_slurm_resource_policy(str(self.uncovered.uuid))
+
+    @data(*PATHS)
+    def test_staff_flags_stay(self, path):
+        self._staff_set(self.uncovered, paused=True, downscaled=True)
+        self._run(path)
+        self._assert_flags(self.uncovered, True, True)
+
+    @data(*PATHS)
+    def test_staff_flags_stay_over_a_stale_policy_entry(self, path):
+        # The policy paused the resource and lifted it again; its entries stay.
+        changes = [(PAUSE, "paused", True), (DOWNSCALE, "downscaled", True)]
+        resource_flags.save_flag_changes(self.uncovered, self.policy, changes)
+        lifts = [(PAUSE, "paused", False), (DOWNSCALE, "downscaled", False)]
+        resource_flags.save_flag_changes(self.uncovered, self.policy, lifts)
+        self.uncovered.refresh_from_db()
+        attribution = self.uncovered.attributes["_policy_attribution"]
+        self.assertEqual(attribution["paused"]["policy_uuid"], self.policy.uuid.hex)
+
+        self._staff_set(self.uncovered, paused=True, downscaled=True)
+        self._run(path)
+        self._assert_flags(self.uncovered, True, True)
+
+    def test_after_staff_lift_a_policy_pause_writes_its_own_entry(self):
+        self._staff_set(self.covered, paused=True, downscaled=True)
+        self._staff_set(self.covered, paused=False, downscaled=False)
+        self.assertEqual(self.covered.attributes["_policy_attribution"], {})
+
+        with mock.patch.object(
+            SlurmPeriodicUsagePolicy, "apply_policy_actions", return_value=True
+        ):
+            tasks.evaluate_resource_against_policy(
+                str(self.covered.uuid), str(self.policy.uuid)
+            )
+
+        self._assert_flags(self.covered, True, True)
+        attribution = self.covered.attributes["_policy_attribution"]
+        for field in ("paused", "downscaled"):
+            self.assertEqual(attribution[field]["policy_uuid"], self.policy.uuid.hex)
+            self.assertNotIn("source", attribution[field])

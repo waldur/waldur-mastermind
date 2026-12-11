@@ -1,5 +1,4 @@
 import datetime
-import logging
 import os
 
 from django import forms
@@ -41,8 +40,6 @@ from waldur_mastermind.marketplace.catalog import offering_resources
 from waldur_mastermind.marketplace.catalog.limits import (
     validate_component_precision_is_supported,
 )
-
-logger = logging.getLogger(__name__)
 
 
 def create_screenshot_thumbnail(screenshot):

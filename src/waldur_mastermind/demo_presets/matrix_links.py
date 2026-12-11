@@ -9,9 +9,11 @@ created anew, without its alias, which the old room still holds.
 
 So the links are copied before the cleanup and put back after the import, for
 whatever the new data has again: a user by username, a room's scope by its
-model and UUID (presets give their objects fixed UUIDs). The rest is dropped,
-as before. The new data's user of the same name gets the account, which is what
-single sign-on does anyway: the identity provider signs that username in to it.
+model and UUID (presets give their objects fixed UUIDs). A profile whose user,
+or a room whose scope, the new data lacks is parked in the database until a
+later load brings it back. The new data's user of the same name gets the
+account, which is what single sign-on does anyway: the identity provider signs
+that username in to it.
 A membership comes back only for a user who still belongs in the room, by the
 rule the member sync uses; the sync queued after the load invites the rest.
 
@@ -22,11 +24,14 @@ optional dependencies" in CLAUDE.md).
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from dataclasses import dataclass, field
 
 from django.apps import apps
 from django.contrib.contenttypes.models import ContentType
+from django.core.management import call_command
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
 
 from waldur_core.core.models import User
@@ -48,6 +53,24 @@ def _models():
         apps.get_model("matrix_chat", "MatrixRoom"),
         apps.get_model("matrix_chat", "MatrixRoomMember"),
     )
+
+
+def _parked_models():
+    return (
+        apps.get_model("matrix_chat", "ParkedMatrixProfile"),
+        apps.get_model("matrix_chat", "ParkedMatrixRoom"),
+    )
+
+
+def _to_json(values: dict) -> dict:
+    return json.loads(json.dumps(values, cls=DjangoJSONEncoder))
+
+
+def _from_json(model, values: dict) -> dict:
+    return {
+        name: model._meta.get_field(name).to_python(value)
+        for name, value in values.items()
+    }
 
 
 def _values(obj, exclude) -> dict:
@@ -72,10 +95,19 @@ def snapshot() -> MatrixLinks | None:
     if not apps.is_installed(MATRIX_APP):
         return None
     profile_model, room_model, member_model = _models()
+    parked_profile_model, parked_room_model = _parked_models()
     links = MatrixLinks()
+    # Ahead of the parked ones: a user who has an account now keeps that one.
     for profile in profile_model.objects.select_related("user"):
         links.profiles.append(
             {"username": profile.user.username, "values": _values(profile, {"user"})}
+        )
+    for parked in parked_profile_model.objects.all():
+        links.profiles.append(
+            {
+                "username": parked.username,
+                "values": _from_json(profile_model, json.loads(parked.profile_data)),
+            }
         )
 
     rooms = list(_on_homeserver(room_model.objects.select_related("created_by")))
@@ -112,6 +144,25 @@ def snapshot() -> MatrixLinks | None:
                 "values": _values(member, {"room", "user"}),
             }
         )
+
+    for parked in parked_room_model.objects.order_by("pk"):
+        data = parked.room_data
+        links.rooms.append(
+            {
+                "content_type_id": parked.content_type_id,
+                "scope_uuid": parked.scope_uuid,
+                "created_by": data["created_by"],
+                "values": _from_json(room_model, data["values"]),
+            }
+        )
+        links.members += [
+            {
+                "room_id": parked.room_id,
+                "username": member["username"],
+                "values": _from_json(member_model, member["values"]),
+            }
+            for member in data["members"]
+        ]
     return links
 
 
@@ -162,12 +213,25 @@ def restore(links: MatrixLinks | None, output) -> list[str]:
         for scope in model.objects.filter(uuid__in=uuids):
             scopes[content_type_id, str(scope.uuid)] = scope
 
+    parked_profile_model, parked_room_model = _parked_models()
+    members_by_room = defaultdict(list)
+    for member in links.members:
+        members_by_room[member["room_id"]].append(member)
     with transaction.atomic():
-        profiles = 0
+        parked_profile_model.objects.all().delete()
+        parked_room_model.objects.all().delete()
+        profiles = parked_profiles = 0
         for profile in links.profiles:
             user = users.get(profile["username"])
             matrix_user_id = profile["values"]["matrix_user_id"]
-            if user is None or (
+            if user is None:
+                _, created = parked_profile_model.objects.get_or_create(
+                    username=profile["username"],
+                    defaults={"profile_data": json.dumps(_to_json(profile["values"]))},
+                )
+                parked_profiles += created
+                continue
+            if (
                 profile_model.objects.filter(user=user).exists()
                 or profile_model.objects.filter(matrix_user_id=matrix_user_id).exists()
             ):
@@ -175,7 +239,7 @@ def restore(links: MatrixLinks | None, output) -> list[str]:
             profile_model.objects.create(user=user, **profile["values"])
             profiles += 1
 
-        kept, recreated, dropped = {}, 0, 0
+        kept, recreated, parked_rooms = {}, 0, 0
         for room in links.rooms:
             content_type_id = room["content_type_id"]
             scope = scopes.get((content_type_id, room["scope_uuid"]))
@@ -185,7 +249,19 @@ def restore(links: MatrixLinks | None, output) -> list[str]:
             if scope is None:
                 if survivor is not None:
                     survivor.delete()
-                    dropped += 1
+                parked_room_model.objects.create(
+                    room_id=room_id,
+                    content_type_id=content_type_id,
+                    scope_uuid=room["scope_uuid"],
+                    room_data=_to_json(
+                        {
+                            "created_by": room["created_by"],
+                            "values": room["values"],
+                            "members": members_by_room[room_id],
+                        }
+                    ),
+                )
+                parked_rooms += 1
                 continue
             other = room_model.objects.filter(
                 content_type_id=content_type_id, object_id=scope.pk
@@ -229,12 +305,17 @@ def restore(links: MatrixLinks | None, output) -> list[str]:
             member_model.objects.create(room=room, user=user, **member["values"])
             members += 1
 
-    if profiles or kept or members or dropped:
+    if parked_profiles or parked_rooms:
+        output.write(
+            f"Parked the Matrix accounts of {parked_profiles} user(s) and "
+            f"{parked_rooms} room(s) this data does not have, until a load "
+            "brings them back.\n"
+        )
+    if profiles or kept or members:
         output.write(
             f"Kept the Matrix links of {profiles} user(s) and {len(kept)} room(s) "
             f"({recreated} restored, {len(kept) - recreated} still there), "
-            f"with {members} membership(s); dropped {dropped} room(s) whose "
-            "scope is gone.\n"
+            f"with {members} membership(s).\n"
         )
     return [room.uuid.hex for room in kept.values()]
 
@@ -250,3 +331,15 @@ def queue_member_syncs(room_uuids: list[str]) -> None:
         return
     for room_uuid in room_uuids:
         tasks.sync_project_members_to_room.delay(room_uuid)
+
+
+def provision_missing_rooms(output) -> None:
+    """Give every project without a room one, once the load is done, so each
+    demo user finds their projects' chat ready. The room invites the project's
+    members when the homeserver has created it."""
+    if not apps.is_installed(MATRIX_APP):
+        return
+    from waldur_mastermind.matrix_chat import matrix_client
+
+    if matrix_client.is_enabled():
+        call_command("provision_matrix_rooms", stdout=output)

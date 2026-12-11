@@ -219,6 +219,39 @@ def on_user_reactivated(sender, instance, created=False, **kwargs):
     transaction.on_commit(lambda: tasks.restore_matrix_access.delay(user_uuid))
 
 
+def on_user_signs_in_through_sso(sender, instance, created=False, **kwargs):
+    """Bring a user into their rooms once they sign in through the homeserver's
+    identity provider.
+
+    With single sign-on, Waldur refuses an account to anyone who has not yet
+    signed in that way, such as an imported user, so every room sync until then
+    left them out, and nothing syncs project rooms later.
+    """
+    if created or not instance.is_active:
+        return
+    method = instance.registration_method
+    # None: a user just created inside another receiver's post_save.
+    if instance.tracker.previous("registration_method") in (None, method):
+        return
+    if (
+        config.MATRIX_EXTERNAL_LOGIN_METHOD != "oidc"
+        or method != config.MATRIX_SSO_REGISTRATION_METHOD.strip()
+        or not matrix_client.is_enabled()
+    ):
+        return
+    # Asked now rather than in the task: the user can open chat before it runs,
+    # which gives them an account but brings them into no room. An account from
+    # before the sign-in was not refused, and its rooms have it already.
+    if MatrixUserProfile.objects.filter(user=instance, provisioned=True).exists():
+        return
+
+    user_uuid = instance.uuid.hex
+    # Robust: chat must not fail the sign-in when the task cannot be queued.
+    transaction.on_commit(
+        lambda: tasks.provision_user_and_sync_rooms.delay(user_uuid), robust=True
+    )
+
+
 def on_room_permission_changed(sender, instance, created=None, **kwargs):
     """Sync the project rooms of a role that gains or loses MATRIX_ROOM.CREATE.
 

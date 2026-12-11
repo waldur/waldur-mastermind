@@ -80,6 +80,12 @@ class MatrixChatConfig(AppConfig):
         )
 
         signals.post_save.connect(
+            handlers.on_user_signs_in_through_sso,
+            sender=User,
+            dispatch_uid="waldur_mastermind.matrix_chat.on_user_signs_in_through_sso",
+        )
+
+        signals.post_save.connect(
             handlers.on_user_demoted,
             sender=User,
             dispatch_uid="waldur_mastermind.matrix_chat.on_user_demoted",

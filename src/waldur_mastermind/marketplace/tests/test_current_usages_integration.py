@@ -12,6 +12,7 @@ Verifies that:
 import datetime
 from decimal import Decimal
 
+from django.db.models.signals import post_save
 from freezegun import freeze_time
 from rest_framework import status, test
 
@@ -202,6 +203,105 @@ class MultipleComponentSignalTest(test.APITestCase):
         self.resource.refresh_from_db()
         self.assertEqual(self.resource.current_usages["cpu"], 15.0)
         self.assertEqual(self.resource.current_usages["ram"], 20.0)
+
+    def test_stale_resource_instance_does_not_revert_other_component(self):
+        _create_usage(self.resource, self.cpu, 10)
+        stale = models.Resource.objects.get(pk=self.resource.pk)
+        # Another Resource instance moves CPU on after `stale` was loaded.
+        cu = models.ComponentUsage.objects.get(
+            resource=self.resource, component=self.cpu
+        )
+        cu.usage = Decimal("15")
+        cu.save()
+
+        _create_usage(stale, self.ram, 20)
+
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.current_usages, {"cpu": 15.0, "ram": 20.0})
+        # The instance the row was saved through is brought up to date too.
+        self.assertEqual(stale.current_usages, {"cpu": 15.0, "ram": 20.0})
+
+    def test_unchanged_value_does_not_save_resource(self):
+        cu = _create_usage(self.resource, self.cpu, 10)
+        saves = []
+
+        def count_save(sender, instance, **kwargs):
+            if instance.pk == self.resource.pk:
+                saves.append(kwargs.get("update_fields"))
+
+        post_save.connect(count_save, sender=models.Resource)
+        try:
+            cu.save()
+        finally:
+            post_save.disconnect(count_save, sender=models.Resource)
+        self.assertEqual(saves, [])
+
+
+# ---------------------------------------------------------------------------
+# 2b. One set_usage request reporting several components
+# ---------------------------------------------------------------------------
+
+
+@freeze_time("2026-12-11T16:00:00Z")
+class GroupedSetUsageCurrentUsagesTest(test.APITestCase):
+    url = "/api/marketplace-component-usages/set_usage/"
+
+    def setUp(self):
+        self.fixture = structure_fixtures.ProjectFixture()
+        offering = factories.OfferingFactory(customer=self.fixture.customer)
+        plan = factories.PlanFactory(offering=offering)
+        for component_type in ("cpu", "mem", "io"):
+            component = factories.OfferingComponentFactory(
+                offering=offering, type=component_type, billing_type=BillingTypes.LIMIT
+            )
+            factories.PlanComponentFactory(plan=plan, component=component)
+        self.grouped, self.individual = [
+            models.Resource.objects.create(
+                offering=offering,
+                plan=plan,
+                project=self.fixture.project,
+                state=ResourceStates.OK,
+                limits={"cpu": 100, "mem": 100, "io": 100},
+            )
+            for _ in range(2)
+        ]
+        for resource in (self.grouped, self.individual):
+            models.ResourcePlanPeriod.objects.create(
+                resource=resource,
+                plan=plan,
+                start=datetime.datetime(2026, 12, 1, tzinfo=datetime.UTC),
+            )
+        self.client.force_authenticate(self.fixture.staff)
+
+    def report(self, resource, date, *usages):
+        response = self.client.post(
+            self.url,
+            {
+                "resource": resource.uuid.hex,
+                "date": date,
+                "usages": [
+                    {"type": t, "amount": a, "missing_usage_policy": "none"}
+                    for t, a in usages
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+    def test_updating_and_creating_in_one_request_keeps_current_usages(self):
+        first, second = "2026-12-11T15:55:00Z", "2026-12-11T15:55:05Z"
+        self.report(self.grouped, first, ("cpu", "3.25"), ("mem", "4.50"))
+        self.report(self.individual, first, ("cpu", "3.25"))
+        self.report(self.individual, first, ("mem", "4.50"))
+        # CPU updates the month's existing row, I/O creates a new one.
+        self.report(self.grouped, second, ("cpu", "5.25"), ("io", "6.75"))
+        self.report(self.individual, second, ("cpu", "5.25"))
+        self.report(self.individual, second, ("io", "6.75"))
+
+        expected = {"cpu": 5.25, "mem": 4.5, "io": 6.75}
+        for resource in (self.grouped, self.individual):
+            resource.refresh_from_db()
+            self.assertEqual(resource.current_usages, expected)
 
 
 # ---------------------------------------------------------------------------

@@ -1,5 +1,3 @@
-import logging
-
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
 from django.db.models import Q
@@ -13,8 +11,6 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import get_scope_ids
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.common import mixins as common_mixins
-
-logger = logging.getLogger(__name__)
 
 
 class IntegrationStatus(core_models.UuidMixin):

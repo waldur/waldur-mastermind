@@ -843,47 +843,6 @@ def close_service_account_by_username(
     response.raise_for_status()
 
 
-def get_service_account(service_account: accounts_models.ScopedServiceAccount):
-    """
-    Makes a synchronous call to the webhook URL to get a service account.
-    Raises exceptions on failure which should be handled by the viewset.
-    """
-    if config.ENABLE_MOCK_SERVICE_ACCOUNT_BACKEND:
-        logger.info(
-            f"Mock mode enabled for get_service_account: {service_account.username}"
-        )
-        return generate_mock_service_account_response(service_account.username)
-
-    if not settings.WALDUR_CORE.get("SERVICE_ACCOUNT_USE_API"):
-        return
-
-    service_account_url = settings.WALDUR_CORE["SERVICE_ACCOUNT_URL"]
-    if not service_account_url:
-        raise ValidationError("URL for service accounts is not configured")
-
-    service_account_url = service_account_url.rstrip("/")
-
-    try:
-        api_access_token = get_service_account_api_token()
-        url = account_api_url(service_account_url, service_account.username)
-        response = httpx.get(
-            url,
-            headers={"Authorization": f"Bearer {api_access_token}"},
-            follow_redirects=True,
-            timeout=user_management_api_timeout(),
-        )
-        response.raise_for_status()
-        return response.json()
-    except httpx.HTTPStatusError as exc:
-        if exc.response.status_code == 404:
-            logger.warning("Service account %s not found", service_account.username)
-            return None
-        raise
-    except (httpx.HTTPError, ValueError) as exc:
-        logger.error(exc)
-        raise
-
-
 def get_course_account(
     course_account: accounts_models.CourseAccount, api_access_token: str | None = None
 ):
@@ -1046,77 +1005,6 @@ def create_course_account(
             error_details,
         )
         raise
-
-
-def create_multiple_course_accounts(
-    course_accounts_data: list[dict], owner_username: str
-):
-    if config.ENABLE_MOCK_COURSE_ACCOUNT_BACKEND:
-        logger.info("Mock mode enabled for create_multiple_course_accounts")
-        course_accounts_created = []
-        for course_account_data in course_accounts_data:
-            response_data = generate_mock_course_account_creation_response(
-                course_account_data, owner_username
-            )
-            # Add email from request to the mock response for consistency
-            response_data["email"] = course_account_data["email"]
-            response_data["project_uuid"] = str(course_account_data["project"].uuid)
-            response_data["project_name"] = course_account_data["project"].name
-            course_accounts_created.append(response_data)
-        return course_accounts_created
-
-    if not settings.WALDUR_CORE.get("COURSE_ACCOUNT_USE_API"):
-        return
-
-    course_account_url = settings.WALDUR_CORE["COURSE_ACCOUNT_URL"]
-    if not course_account_url:
-        raise ValidationError("URL for course accounts is not configured")
-
-    course_account_url = course_account_url.rstrip("/")
-    course_accounts_created = []
-
-    try:
-        api_access_token = get_course_account_api_token()
-    except (httpx.HTTPError, ValueError, KeyError) as e:
-        logger.error("Request to %s failed: %s", course_account_url, e)
-        return course_accounts_created
-
-    for course_account_data in course_accounts_data:
-        try:
-            response = post_course_account_to_url(
-                course_account_url,
-                course_account_data,
-                owner_username,
-                api_access_token,
-            )
-            response_data = response.json()
-            username = response_data["tempAccount"].get("username")
-            try:
-                validate_course_account_username(username)
-            except InvalidAccountUsername as exc:
-                discard_unusable_account(
-                    username,
-                    exc,
-                    lambda name: close_course_account_by_username(
-                        name, api_access_token
-                    ),
-                )
-                raise
-            user = core_models.User.objects.create(
-                username=username,
-                email=response_data["tempAccount"]["email"],
-                description="Course Account",
-            )
-            course_account = accounts_models.CourseAccount.objects.create(
-                user=user,
-                email=course_account_data["email"],
-                project=course_account_data["project"],
-            )
-            course_accounts_created.append(course_account)
-        except (httpx.HTTPError, ValueError) as exc:
-            logger.error(exc)
-
-    return course_accounts_created
 
 
 def course_user_in_use(

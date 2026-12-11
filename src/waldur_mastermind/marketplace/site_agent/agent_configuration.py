@@ -912,8 +912,6 @@ def record_change(offering, user) -> None:
 # or a backend setting the backends in use do not declare, needs
 # OFFERING.UPDATE_AGENT_CONFIGURATION.
 BACKEND_FIELDS = (*ROLE_FIELDS, "custom_backends")
-# agent_settings only in part: TRUST_SENSITIVE_AGENT_SETTINGS.
-TRUST_SENSITIVE_FIELDS = (*BACKEND_FIELDS, "event_settings", "agent_settings")
 
 # Stands for a key that is not there, so that a value of "" or null is a change
 # from it: the agent reads an absent setting as its default, an empty one as is.

@@ -344,11 +344,29 @@ Generate OpenAPI schema:
       - waldur-asyncapi.yaml
     expire_in: 1 week
 
+# On a merge request the check runs on the branch merged with its target, so a
+# branch that fell behind a migration added to the same app on develop fails
+# here instead of leaving develop with two leaf migrations. makemigrations also
+# runs the system checks, django-linear-migrations' dlm.E00x among them:
+# every app's migrations/max_migration.txt must name its latest migration.
+# Two merge requests that add a migration to one app change the same line of
+# that file, so the second one gets a git conflict even on a green pipeline.
 Check database migrations:
   extends: .Unit test runner
   stage: test
   <<: *source_analysis_rules
   script:
+    - |
+      if [ "$CI_PIPELINE_SOURCE" == "merge_request_event" ]; then
+        git config user.name $GIT_USER_NAME
+        git config user.email $GIT_USER_EMAIL
+        git merge --no-ff --no-edit "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" || {
+          echo "The branch does not merge with $CI_MERGE_REQUEST_TARGET_BRANCH_NAME. Rebase it;"
+          echo "a conflict in migrations/max_migration.txt is resolved with"
+          echo "'waldur rebase_migration <app_label>' (CLAUDE.md, Migrations)."
+          exit 1
+        }
+      fi
     - uv run pytest -o addopts= -p no:django --noconftest scripts/tests/test_check_migration_exclusive_locks.py
     - uv run waldur makemigrations --check --dry-run
   variables:

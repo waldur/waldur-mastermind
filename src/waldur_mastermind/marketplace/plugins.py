@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Protocol
@@ -55,9 +54,6 @@ class Component:
             "limit_period": self.limit_period,
             "limit_amount": self.limit_amount,
         }
-
-
-logger = logging.getLogger(__name__)
 
 
 ProcessorType = Literal[

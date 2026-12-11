@@ -1614,6 +1614,12 @@
       "description": "Climate Reanalysis Archive - Nordic Meteorological Service",
       "customer_uuid": "5e0c000000000000000000000000000c",
       "oecd_fos_2007_code": "1.5"
+    },
+    {
+      "uuid": "c3c4ba347326baec4a3d6011a0f664b6",
+      "name": "Demo chat",
+      "description": "Project chat for demo accounts that belong to no other project",
+      "customer_uuid": "5e0c0000000000000000000000000001"
     }
   ],
   "user_roles": [
@@ -1813,6 +1819,33 @@
       "role_name": "PROJECT.MEMBER",
       "scope_type": "structure.project",
       "scope_uuid": "5e0e0000000000000000000000000011",
+      "is_active": true
+    },
+    {
+      "uuid": "83c43fcdd47c2c2f635ab3897d960afc",
+      "user_uuid": "5e010000000000000000000000000003",
+      "user_username": "scsc_owner",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4ba347326baec4a3d6011a0f664b6",
+      "is_active": true
+    },
+    {
+      "uuid": "83c4c052e39218615054bcbaf8ac9825",
+      "user_uuid": "5e010000000000000000000000000004",
+      "user_username": "nhac_owner",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4ba347326baec4a3d6011a0f664b6",
+      "is_active": true
+    },
+    {
+      "uuid": "83c43ebd3233ffa331abb04ff9e9a870",
+      "user_uuid": "5e010000000000000000000000000005",
+      "user_username": "nhac_reviewer",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4ba347326baec4a3d6011a0f664b6",
       "is_active": true
     }
   ],

@@ -1455,11 +1455,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         targets = (
             []
             if change_refusal
-            else [
-                release
-                for release in catalog_releases.ordered(releases)
-                if catalog_releases.refusal(settings, current, release) is None
-            ]
+            else catalog_releases.targets(offering, current, releases)
         )
         if not change_refusal and not targets:
             change_refusal = str(

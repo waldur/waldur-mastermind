@@ -1,5 +1,4 @@
 # Catalog loader framework for unified software catalog system
-import logging
 from datetime import datetime
 
 import requests
@@ -11,8 +10,6 @@ __all__ = [
     "detect_eessi_version",
     "detect_spack_version",
 ]
-
-logger = logging.getLogger(__name__)
 
 
 def detect_eessi_version(api_base_url: str) -> str:

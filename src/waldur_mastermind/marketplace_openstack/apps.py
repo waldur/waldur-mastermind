@@ -41,18 +41,6 @@ def components_filter(offering, qs):
     return qs
 
 
-def _get_restore_limits_executor():
-    from waldur_mastermind.marketplace_openstack import executors
-
-    return executors.RestoreTenantLimitsExecutor
-
-
-def _schedule_create_lost_resources() -> None:
-    from waldur_mastermind.marketplace_openstack import tasks
-
-    tasks.create_resources_for_lost_instances_and_volumes.delay()
-
-
 def _get_service_settings_flavors(service_settings):
     from waldur_openstack import models as openstack_models
 
@@ -112,6 +100,7 @@ class MarketplaceOpenStackConfig(AppConfig):
             AVAILABLE_LIMITS,
             INSTANCE_METRIC_KEYS,
             VOLUME_METRIC_KEYS,
+            admin,
             chat_tools,  # noqa: F401 registers VM chat tools
             handlers,
             importers,
@@ -119,15 +108,11 @@ class MarketplaceOpenStackConfig(AppConfig):
             utils,
         )
 
+        admin.add_resource_actions()
+
         # Instance and volume metrics are read from Nova, not reported.
         metrics_ingest.RESERVED_KEYS.update(INSTANCE_METRIC_KEYS + VOLUME_METRIC_KEYS)
 
-        marketplace_hooks.openstack_admin.register(
-            marketplace_hooks.OpenStackAdminProvider(
-                get_restore_limits_executor=_get_restore_limits_executor,
-                schedule_create_lost_resources=_schedule_create_lost_resources,
-            )
-        )
         marketplace_hooks.mb_component_types_provider.register(_get_mb_component_types)
         marketplace_hooks.service_settings_flavors_provider.register(
             _get_service_settings_flavors

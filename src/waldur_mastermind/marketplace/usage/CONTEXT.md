@@ -22,7 +22,7 @@ Metering records how much of each component a resource or offering user has cons
 - **Metering & spending-limit services/helpers**:
   - `usage.daily_usage`: `has_daily_usage`, `record`, `derive_month`
   - `usage.spending_limits`: `capped_components`, `validate_resource_limits`, `period_usage`, `get_status`, `reached_limits`, `resumes_at`, `describe`
-  - `usage.utils`: `import_current_usages`, `load_current_period_usages`, `get_current_period_usage`, `get_effective_component_limit`, `is_usage_over_component_limit`, `get_info_about_missing_usage_reports`, `get_invoice_item_for_component_usage`
+  - `usage.utils`: `import_current_usages`, `load_current_period_usages`, `get_current_period_usage`, `get_effective_component_limit`, `is_usage_over_limit_component_limit`
   - `usage.tasks`: `evaluate_usage_limit_restriction_task`, `re_evaluate_usage_limit_restrictions`, `lift_reset_spending_limit_restrictions`, `sync_component_usage_summaries`, `refresh_component_usage_summary`
 - **Viewsets & composed mixins**:
   - `usage.views`: `ComponentUsageViewSet`, `ComponentUserUsageViewSet`, `ComponentUserUsageLimitViewSet`, `ComponentUsageMonthlyViewSet`, `CategoryComponentUsageViewSet`, `MarketplaceCustomerUsageViewSet`, `MarketplaceProjectUsageViewSet`, `MarketplaceAPIViewSet`
@@ -30,7 +30,7 @@ Metering records how much of each component a resource or offering user has cons
 
 ## Subscribed events
 
-- `ComponentUsage` `post_save` -> `usage.handlers.sync_current_usages_from_component_usage` (syncs `Resource.current_usages` and `ComponentQuota`) and `usage.handlers.evaluate_usage_limit_on_usage_report` (schedules usage/spending limit restriction checks).
+- `ComponentUsage` `post_save` -> `usage.handlers.sync_current_usages_from_component_usage` (writes the saved component's latest usage into `Resource.current_usages` under a row lock, leaving the other components' entries alone) and `usage.handlers.evaluate_usage_limit_on_usage_report` (schedules usage/spending limit restriction checks).
 - `ComponentDailyUsage` `post_save` -> `usage.handlers.evaluate_usage_limit_on_daily_usage_report`.
 - `Offering`, `OfferingComponent`, and `Resource` `post_save` -> `usage.handlers.evaluate_usage_limit_on_action_change`, `usage.handlers.evaluate_usage_limit_on_component_change`, `usage.handlers.evaluate_usage_limit_on_resource_limit_change`: re-evaluates resource restrictions whenever limit policies or caps change.
 - `Offering` `post_save` / `post_delete` -> `usage.handlers.update_category_quota_when_offering_is_created`, `usage.handlers.update_category_quota_when_offering_is_deleted`: maintains category offering quotas.

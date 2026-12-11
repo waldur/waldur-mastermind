@@ -215,12 +215,6 @@ def resolve_for_order(order: orders_models.Order) -> ResolvedPlan:
     return ResolvedPlan(order.offering, plan)
 
 
-def resolve_for_plan_period(
-    plan_period: resources_models.ResourcePlanPeriod,
-) -> ResolvedPlan:
-    return ResolvedPlan(plan_period.resource.offering, plan_period.plan)
-
-
 BILLING_LIMIT = "limit"
 BILLING_USAGE = "usage"
 BILLING_MIXED = "mixed"
@@ -366,12 +360,6 @@ def usage_resource_q() -> Q:
     return Q(plan__billing_mode=BillingModes.USAGE) | (
         Q(offering__components__billing_type=BillingTypes.USAGE)
         & ~Q(plan__billing_mode__in=OVERRIDING_BILLING_MODES)
-    )
-
-
-def limit_offering_q(prefix: str = "") -> Q:
-    return Q(**{f"{prefix}components__billing_type": BillingTypes.LIMIT}) | Q(
-        **{f"{prefix}plans__billing_mode": BillingModes.LIMIT}
     )
 
 

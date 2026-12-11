@@ -119,6 +119,12 @@
       "name": "COVID-19 Long Study",
       "description": "Long-term longitudinal study of COVID-19 patient outcomes",
       "customer_uuid": "a3000000000000000000000000000002"
+    },
+    {
+      "uuid": "c3c4b616fad010dab0e825662789a225",
+      "name": "Demo chat",
+      "description": "Project chat for demo accounts that belong to no other project",
+      "customer_uuid": "a3000000000000000000000000000001"
     }
   ],
   "category_groups": [
@@ -477,6 +483,15 @@
       "role_name": "PROJECT.MEMBER",
       "scope_type": "structure.project",
       "scope_uuid": "c3000000000000000000000000000001",
+      "is_active": true
+    },
+    {
+      "uuid": "83c40b7679091382703e24d7667adb66",
+      "user_uuid": "00000000000000000000000000000002",
+      "user_username": "rcs_admin",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4b616fad010dab0e825662789a225",
       "is_active": true
     }
   ],

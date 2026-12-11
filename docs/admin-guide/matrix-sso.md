@@ -64,6 +64,10 @@ was `uuid` or `email_local`. After a database reset, `waldur link_matrix_account
 up under the ID derived now and misses them, and their next chat creates a new, empty account. Link each
 of them by hand before they next open chat: `waldur link_matrix_account <username> <their old matrix id>`.
 
+A user added to a project before they first sign in to Waldur through this IdP, such as an imported one, is
+refused an account at that point and left out of the project's room. Their first sign-in gives them the
+account and brings them into the rooms of all their projects.
+
 Waldur provisions a user's Matrix account when they open its chat or are added to a project room. Tuwunel
 also remembers the account an IdP identity first signed in to, so a stray account created by an earlier
 test login keeps winning. Waldur also refuses to provision a user whose Matrix ID such a stray account

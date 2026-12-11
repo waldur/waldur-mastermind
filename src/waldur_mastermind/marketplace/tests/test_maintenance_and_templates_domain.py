@@ -1,13 +1,9 @@
 from django.test import SimpleTestCase
 
 from waldur_mastermind.marketplace import (
-    handlers,
     models,
     offering_templates,
     tasks,
-)
-from waldur_mastermind.marketplace.maintenance import (
-    handlers as maintenance_handlers,
 )
 from waldur_mastermind.marketplace.maintenance import (
     models as maintenance_models,
@@ -67,10 +63,6 @@ class MaintenanceAndTemplatesDomainModuleTest(SimpleTestCase):
 
     def test_root_reexports_and_presets_directory_preserved(self):
         self.assertTrue(hasattr(offering_templates, "PRESETS_DIRECTORY"))
-        self.assertIs(
-            handlers.log_maintenance_announcement_events,
-            maintenance_handlers.log_maintenance_announcement_events,
-        )
 
     def test_template_create_offering_lazy_category_field(self):
         field = template_serializers.OfferingTemplateCreateOfferingSerializer().fields[

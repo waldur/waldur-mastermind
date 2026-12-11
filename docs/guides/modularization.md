@@ -447,6 +447,28 @@ composed class: it is the one routed, and the base lacks the domain actions.
 A new action goes into the mixin of the domain it acts on, or into the base
 when it acts on the base domain's object alone.
 
+An app above the marketplace (a provider integration, `waldur_pid`) can't be
+composed in the app shell, because the shell doesn't import it. It mounts its
+views and admin actions itself, and the marketplace names none of them:
+
+- **Admin actions**: the app's `admin.py` defines them and a function that
+  gets the registered admin with `admin.site.get_model_admin(model)` and
+  extends its `actions`, or `extra_actions` on `ResourceAdmin`, the list-page
+  buttons. The app's `ready()` calls that function: `django.contrib.admin`
+  precedes every app, so autodiscovery has registered all admins by then,
+  whatever the order of the apps after it. Importing the marketplace admin at
+  module level instead loads it, and the serializers it imports, out of turn,
+  which reorders fields that `pre_serializer_fields` receivers add.
+  `waldur_pid.admin` adds the DataCite actions to the offering admin.
+  `marketplace_openstack.admin` adds "Restore OpenStack limits" and the
+  lost-instances button to the resource admin. An `ExecutorAdminAction` added
+  as an object is named by `name=`, for example `RestoreLimits(name="restore_limits")`.
+- **Routes**: the app registers its own viewset on the marketplace prefix with
+  a basename of its own. `waldur_openstack.instance_reports.OpenStackInstanceReportViewSet`
+  serves `/api/marketplace-stats/openstack_instances/` and
+  `openstack_instances_aggregate/` next to `stats.views.StatsViewSet`.
+  Paths, operation ids and schema components don't change.
+
 **Serializer fields from another domain.** An offering's detail serializers
 show data other domains own (`software_catalogs`, `partitions`,
 `qos_profiles`). `catalog` keeps the names in

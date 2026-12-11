@@ -195,8 +195,334 @@ class DiffTest(SimpleTestCase):
 
         self.assertEqual(
             self.form_fields(questions(0), questions(1)),
-            [("questions[Lead].section", "Team", "Budget")],
+            [("questions[Lead].section", "Team (section)", "Budget (section)")],
         )
+
+    def step_form(self, *above, verdict=0, group=4):
+        """The issue's form: a condition on "Verdict" and a repeating group
+        "Team members" with a column "Name", below the questions ``above``."""
+        return [
+            *above,
+            {"description": "Verdict", "question_type": "select_one"},
+            {"description": "Other verdict", "question_type": "select_one"},
+            {
+                "description": "Revisions needed",
+                "dependencies": [
+                    {
+                        "depends_on": verdict,
+                        "operator": "equals",
+                        "required_answer_value": ["Revise"],
+                    }
+                ],
+            },
+            {"description": "Partners", "question_type": "repeating_group"},
+            {"description": "Team members", "question_type": "repeating_group"},
+            {"description": "Name", "parent": group},
+        ]
+
+    def test_question_added_above_a_condition_and_a_group_changes_no_other(self):
+        added = {"description": "Summary", "question_type": "number"}
+        self.assertEqual(
+            self.form_fields(
+                self.step_form(), self.step_form(added, verdict=1, group=5)
+            ),
+            [("questions", None, "Summary")],
+        )
+
+    def test_question_moved_past_its_dependent_changes_only_the_order(self):
+        verdict = {"description": "Verdict", "question_type": "select_one"}
+
+        def revisions(depends_on):
+            return {
+                "description": "Revisions needed",
+                "dependencies": [{"depends_on": depends_on}],
+            }
+
+        self.assertEqual(
+            self.form_fields([verdict, revisions(0)], [revisions(1), verdict]),
+            [
+                (
+                    "question_order",
+                    ["Verdict", "Revisions needed"],
+                    ["Revisions needed", "Verdict"],
+                )
+            ],
+        )
+
+    def test_question_removed_above_a_condition_and_a_group_changes_no_other(self):
+        removed = {"description": "Summary", "question_type": "number"}
+        self.assertEqual(
+            self.form_fields(
+                self.step_form(removed, verdict=1, group=5), self.step_form()
+            ),
+            [("questions", "Summary", None)],
+        )
+
+    def test_condition_pointed_at_another_question_names_both(self):
+        fields = self.form_fields(self.step_form(), self.step_form(verdict=1))
+        self.assertEqual(
+            [
+                (f, [d["depends_on"] for d in old], [d["depends_on"] for d in new])
+                for f, old, new in fields
+            ],
+            [
+                (
+                    "questions[Revisions needed].dependencies",
+                    ["Verdict"],
+                    ["Other verdict"],
+                )
+            ],
+        )
+
+    def test_column_moved_to_another_group_names_both(self):
+        self.assertEqual(
+            self.form_fields(self.step_form(), self.step_form(group=3)),
+            [("questions[Name].parent", "Team members", "Partners")],
+        )
+
+    def test_condition_on_one_of_two_questions_of_the_same_text_is_told_apart(self):
+        def questions(depends_on):
+            return [
+                {"description": "Comments"},
+                {"description": "Comments"},
+                {
+                    "description": "Details",
+                    "dependencies": [{"depends_on": depends_on}],
+                },
+            ]
+
+        fields = self.form_fields(questions(0), questions(1))
+        self.assertEqual(
+            [(f, old[0]["depends_on"], new[0]["depends_on"]) for f, old, new in fields],
+            [("questions[Details].dependencies", "Comments", "Comments (2)")],
+        )
+
+    def test_a_position_pointing_at_no_question_is_compared_as_it_is(self):
+        self.assertEqual(
+            self.form_fields(self.step_form(verdict=99), self.step_form(verdict=99)),
+            [],
+        )
+        fields = self.form_fields(self.step_form(), self.step_form(verdict=99))
+        self.assertEqual(
+            [(f, old[0]["depends_on"], new[0]["depends_on"]) for f, old, new in fields],
+            [("questions[Revisions needed].dependencies", "Verdict", 99)],
+        )
+
+    def test_column_rules_name_their_column(self):
+        def questions(column, *above):
+            group = len(above)
+            return [
+                *above,
+                {
+                    "description": "Team members",
+                    "question_type": "repeating_group",
+                    "unique_columns": [column + group],
+                    "column_totals": [{"question": column + group, "max": 10}],
+                },
+                {"description": "Name", "parent": group},
+                {"description": "Name", "parent": group},
+            ]
+
+        added = {"description": "Summary"}
+        self.assertEqual(
+            self.form_fields(questions(1), questions(1, added)),
+            [("questions", None, "Summary")],
+        )
+        self.assertEqual(
+            [f[0] for f in self.form_fields(questions(1), questions(2))],
+            [
+                "questions[Team members].column_totals",
+                "questions[Team members].unique_columns",
+            ],
+        )
+        self.assertEqual(
+            self.form_fields(questions(1), questions(2))[1][1:],
+            (["Name"], ["Name (2)"]),
+        )
+
+    def test_conditions_are_compared_regardless_of_order(self):
+        def questions(*positions):
+            return [
+                {"description": "Verdict"},
+                {"description": "Budget"},
+                {
+                    "description": "Details",
+                    "dependency_logic_operator": "or",
+                    "dependencies": [{"depends_on": p} for p in positions],
+                },
+            ]
+
+        self.assertEqual(self.form_fields(questions(0, 1), questions(1, 0, 1)), [])
+        self.assertEqual(
+            [f for f, _, _ in self.form_fields(questions(0, 1), questions(0))],
+            ["questions[Details].dependencies"],
+        )
+
+    def groups(self, *groups):
+        """Repeating groups, each given as its text and its columns' texts."""
+        questions = []
+        for group, *columns in groups:
+            parent = len(questions)
+            questions.append({"description": group, "question_type": "repeating_group"})
+            questions += [{"description": c, "parent": parent} for c in columns]
+        return questions
+
+    def test_columns_of_the_same_text_are_matched_within_their_group(self):
+        a, b, added = ("A", "Name"), ("B", "Name"), ("New", "Name")
+        expected = [("questions", None, "New"), ("questions", None, "Name (New)")]
+        self.assertEqual(
+            self.form_fields(self.groups(a, b), self.groups(added, a, b)), expected
+        )
+        # "Name" is in one group only before the change.
+        self.assertEqual(
+            self.form_fields(self.groups(a), self.groups(added, a)), expected
+        )
+        self.assertEqual(
+            self.form_fields(self.groups(added, a, b), self.groups(a, b)),
+            [("questions", "New", None), ("questions", "Name (New)", None)],
+        )
+
+    def test_column_of_a_shared_text_moved_to_another_group_names_both(self):
+        self.assertEqual(
+            self.form_fields(
+                self.groups(("A", "Name"), ("B", "Name"), ("C",)),
+                self.groups(("A", "Name"), ("B",), ("C", "Name")),
+            )[0],
+            ("questions[Name (C)].parent", "B", "C"),
+        )
+
+    def test_reworded_group_changes_no_column(self):
+        for other in [(), (("Partners", "Name"),)]:
+            self.assertEqual(
+                self.form_fields(
+                    self.groups(("Team members", "Name", "Email"), *other),
+                    self.groups(("Team member", "Name", "Email"), *other),
+                ),
+                [
+                    ("questions", None, "Team member"),
+                    ("questions", "Team members", None),
+                ],
+            )
+
+    def test_reworded_column_changes_no_rule(self):
+        # Another group's column keeps the text.
+        partners = ("Partners", "Name")
+        old = self.groups(("Team", "Name", "Share"), partners)
+        new = self.groups(("Team", "Full name", "Share"), partners)
+        for questions in (old, new):
+            questions[0]["unique_columns"] = [1]
+        self.assertEqual(
+            self.form_fields(old, new),
+            [("questions", None, "Full name"), ("questions", "Name (Team)", None)],
+        )
+
+    def test_reworded_question_changes_no_condition_on_it(self):
+        def questions(text, answer="Revise", **settings):
+            return [
+                {"description": text, **settings},
+                {
+                    "description": "Details",
+                    "dependencies": [
+                        {"depends_on": 0, "required_answer_value": answer}
+                    ],
+                },
+            ]
+
+        reworded = [("questions", None, "Verdict?"), ("questions", "Verdict", None)]
+        self.assertEqual(
+            self.form_fields(questions("Verdict"), questions("Verdict?")), reworded
+        )
+        # A change of the condition itself is still reported, as is pointing
+        # it at a question that is not the same one reworded.
+        for new in (
+            questions("Verdict?", answer="Reject"),
+            questions("Verdict?", question_type="number"),
+        ):
+            fields = self.form_fields(questions("Verdict"), new)
+            self.assertEqual(fields[:2], reworded)
+            self.assertEqual(
+                [
+                    (f, old[0]["depends_on"], new[0]["depends_on"])
+                    for f, old, new in fields[2:]
+                ],
+                [("questions[Details].dependencies", "Verdict", "Verdict?")],
+            )
+
+    def test_condition_moved_from_a_removed_question_is_reported(self):
+        details = {"description": "Details"}
+        old = [
+            {"description": "Verdict"},
+            {"description": "Budget"},
+            {**details, "dependencies": [{"depends_on": 0}]},
+        ]
+        new = [
+            {"description": "Budget"},
+            {**details, "dependencies": [{"depends_on": 0}]},
+        ]
+        self.assertEqual(
+            [f for f, _, _ in self.form_fields(old, new)],
+            ["questions", "questions[Details].dependencies"],
+        )
+
+    def test_column_rules_are_compared_regardless_of_order(self):
+        def questions(*positions, **rule):
+            form = self.groups(("Team", "Hours", "Share"))
+            form[0]["unique_columns"] = list(positions)
+            form[0]["column_totals"] = [
+                {"question": p, "max": 10, **rule} for p in positions
+            ]
+            return form
+
+        self.assertEqual(self.form_fields(questions(1, 2), questions(2, 1)), [])
+        # A rule that leaves "exact" out is not exact.
+        self.assertEqual(self.form_fields(questions(1), questions(1, exact=False)), [])
+        self.assertEqual(
+            [f for f, _, _ in self.form_fields(questions(1), questions(1, exact=True))],
+            ["questions[Team].column_totals"],
+        )
+
+    def test_conditions_written_two_ways_are_the_same(self):
+        def questions(*answers, **condition):
+            return [
+                {"description": "Verdict"},
+                {
+                    "description": "Details",
+                    "dependencies": [
+                        {
+                            "depends_on": 0,
+                            "required_answer_value": list(answers),
+                            **condition,
+                        }
+                    ],
+                },
+            ]
+
+        self.assertEqual(
+            self.form_fields(
+                questions("a", "b", operator="in"), questions("b", "a", operator="in")
+            ),
+            [],
+        )
+        self.assertEqual(
+            self.form_fields(questions("a"), questions("a", operator="equals")), []
+        )
+        self.assertEqual(
+            [
+                f
+                for f, _, _ in self.form_fields(
+                    questions("a"), questions("a", operator="not_equals")
+                )
+            ],
+            ["questions[Details].dependencies"],
+        )
+
+    def test_a_parent_pointing_at_no_question_is_compared_as_it_is(self):
+        for parent in ([1], {"group": 1}, 99, True):
+            old = [{"description": "Name", "parent": parent}]
+            new = [{"description": "Summary"}, *old]
+            self.assertEqual(
+                self.form_fields(old, new), [("questions", None, "Summary")]
+            )
 
     def test_section_named_like_a_question_is_compared_on_its_own(self):
         def questions(operator):

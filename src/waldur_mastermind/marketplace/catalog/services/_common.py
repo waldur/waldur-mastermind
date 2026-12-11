@@ -3,15 +3,12 @@
 from __future__ import annotations
 
 import dataclasses
-import logging
 from typing import cast
 
 from rest_framework.request import Request
 
 from waldur_core.core.models import User
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-
-logger = logging.getLogger(__name__)
 
 
 @dataclasses.dataclass(frozen=True)

@@ -1,15 +1,11 @@
 from django.test import SimpleTestCase
 
 from waldur_mastermind.marketplace import (
-    handlers,
     models,
     tasks,
 )
 from waldur_mastermind.marketplace.accounts import (
     models as accounts_models,
-)
-from waldur_mastermind.marketplace.posix import (
-    handlers as posix_handlers,
 )
 from waldur_mastermind.marketplace.posix import (
     models as posix_models,
@@ -61,10 +57,4 @@ class AccountsAndPosixDomainModuleTest(SimpleTestCase):
         self.assertEqual(
             posix_tasks.backfill_provider_project_groups.name,
             "waldur_mastermind.marketplace.backfill_provider_project_groups",
-        )
-
-    def test_root_reexports_preserved(self):
-        self.assertIs(
-            handlers.release_posix_allocations_on_consumer_deletion,
-            posix_handlers.release_posix_allocations_on_consumer_deletion,
         )

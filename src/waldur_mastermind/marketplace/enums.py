@@ -414,13 +414,6 @@ class OfferingUserRuntimeStates:
     VALUES = [val for (val, _) in CHOICES]
 
 
-OfferingUserRuntimeStatesType = Literal[
-    "Active",
-    "Pending account linking",
-    "Pending additional validation",
-]
-
-
 class OrderTypes:
     CREATE = 1
     UPDATE = 2

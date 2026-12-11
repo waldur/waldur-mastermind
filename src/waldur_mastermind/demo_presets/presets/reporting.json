@@ -275,5 +275,51 @@
       "reviewer_uuid": "f4000000000000000000000000000005",
       "state": "in_review"
     }
+  ],
+  "projects": [
+    {
+      "uuid": "c3c4637d7becb9983937d58f53af972d",
+      "name": "Demo chat",
+      "description": "Project chat for demo accounts that belong to no other project",
+      "customer_uuid": "f4000000000000000000000000000101"
+    }
+  ],
+  "user_roles": [
+    {
+      "uuid": "83c41a59b455f7e13cabbc9c744ed87e",
+      "user_uuid": "f4000000000000000000000000000002",
+      "user_username": "owner_reporting",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4637d7becb9983937d58f53af972d",
+      "is_active": true
+    },
+    {
+      "uuid": "83c492b28fa50cc4015516c82cc629f5",
+      "user_uuid": "f4000000000000000000000000000003",
+      "user_username": "reviewer_alice",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4637d7becb9983937d58f53af972d",
+      "is_active": true
+    },
+    {
+      "uuid": "83c4fb98483bbd2d9d251a0e0d4a2f4f",
+      "user_uuid": "f4000000000000000000000000000004",
+      "user_username": "reviewer_bob",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4637d7becb9983937d58f53af972d",
+      "is_active": true
+    },
+    {
+      "uuid": "83c427e0b9ad5a0ff90a3d80f1401c88",
+      "user_uuid": "f4000000000000000000000000000005",
+      "user_username": "reviewer_charlie",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4637d7becb9983937d58f53af972d",
+      "is_active": true
+    }
   ]
 }

@@ -676,6 +676,13 @@ class ExecutorAdminAction:
     confirmation_description = ""
     confirmation = False
 
+    def __init__(self, name: str = ""):
+        # An action declared on the admin class is named by its attribute.
+        # One that another app adds to ``ModelAdmin.actions`` as an object is
+        # named by its ``__name__``, as Django names a function action; pass
+        # ``name`` for such an action, or it falls back to the class name.
+        self.__name__ = name or type(self).__name__
+
     def __call__(self, admin_class, request, queryset):
         if self.confirmation and not request.POST.get("confirmed"):
             return self.confirmation_response(admin_class, request, queryset)
@@ -740,8 +747,11 @@ class ExecutorAdminAction:
             admin_class.message_user(request, message, level=messages.ERROR)
 
     def get_action_name(self, admin_class):
-        for action_name in admin_class.actions:
-            action_obj = getattr(admin_class, action_name, None)
+        for action in admin_class.actions:
+            if isinstance(action, str):
+                action_name, action_obj = action, getattr(admin_class, action, None)
+            else:
+                action_name, action_obj = getattr(action, "__name__", None), action
             if isinstance(action_obj, self.__class__) and action_obj.confirmation:
                 return action_name
 

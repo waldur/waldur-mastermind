@@ -14,7 +14,6 @@ from __future__ import annotations
 import base64
 import dataclasses
 import datetime
-import logging
 from typing import Any
 
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -50,8 +49,6 @@ from waldur_mastermind.marketplace.import_fields import (
     PLAN_IMPORT_FIELDS,
     TERMS_OF_SERVICE_IMPORT_FIELDS,
 )
-
-logger = logging.getLogger(__name__)
 
 
 def _import_error(path, message):

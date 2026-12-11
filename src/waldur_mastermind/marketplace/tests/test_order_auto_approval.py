@@ -18,6 +18,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
 )
 from waldur_mastermind.marketplace.orders import order_approval
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.tests import factories
 
 
@@ -225,7 +226,7 @@ class RuleCreatorTest(test.APITestCase):
         )
         order = self._make_order()
 
-        self.assertTrue(order_approval.try_apply_auto_approval(order.pk))
+        self.assertTrue(orders_services.try_apply_auto_approval(order.pk))
 
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.EXECUTING)
@@ -240,7 +241,7 @@ class RuleCreatorTest(test.APITestCase):
         order = self._make_order()
 
         self.assertIsNone(order_approval.evaluate_auto_approval(order))
-        self.assertFalse(order_approval.try_apply_auto_approval(order.pk))
+        self.assertFalse(orders_services.try_apply_auto_approval(order.pk))
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.PENDING_CONSUMER)
 
@@ -276,7 +277,7 @@ class TryApplyTransitionTest(test.APITestCase):
     def test_under_limit_transitions_to_executing(self, mocked_delay):
         rule = self._make_rule(limit="100")
         order = self._make_order()
-        applied = order_approval.try_apply_auto_approval(order.pk)
+        applied = orders_services.try_apply_auto_approval(order.pk)
         self.assertTrue(applied)
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.EXECUTING)
@@ -288,7 +289,7 @@ class TryApplyTransitionTest(test.APITestCase):
     def test_over_limit_does_not_transition(self):
         self._make_rule(limit="1")
         order = self._make_order()
-        applied = order_approval.try_apply_auto_approval(order.pk)
+        applied = orders_services.try_apply_auto_approval(order.pk)
         self.assertFalse(applied)
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.PENDING_CONSUMER)
@@ -303,7 +304,7 @@ class TryApplyTransitionTest(test.APITestCase):
         plan = factories.PlanFactory(offering=offering, unit_price=Decimal("5"))
         self._make_rule(limit="100")
         order = self._make_order(offering=offering, plan=plan)
-        applied = order_approval.try_apply_auto_approval(order.pk)
+        applied = orders_services.try_apply_auto_approval(order.pk)
         self.assertTrue(applied)
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.PENDING_PROVIDER)
@@ -314,7 +315,7 @@ class TryApplyTransitionTest(test.APITestCase):
         self.fixture.project.save()
         self._make_rule(limit="100")
         order = self._make_order()
-        applied = order_approval.try_apply_auto_approval(order.pk)
+        applied = orders_services.try_apply_auto_approval(order.pk)
         self.assertTrue(applied)
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.PENDING_PROJECT)
@@ -329,7 +330,7 @@ class TryApplyTransitionTest(test.APITestCase):
         self._make_rule(limit="100")
         future = (timezone.now() + datetime.timedelta(days=10)).date()
         order = self._make_order(start_date=future)
-        applied = order_approval.try_apply_auto_approval(order.pk)
+        applied = orders_services.try_apply_auto_approval(order.pk)
         self.assertTrue(applied)
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.PENDING_START_DATE)
@@ -341,7 +342,7 @@ class TryApplyTransitionTest(test.APITestCase):
         )
         self._make_rule(limit="1")
         order = self._make_order(plan=expensive, type=OrderTypes.TERMINATE)
-        applied = order_approval.try_apply_auto_approval(order.pk)
+        applied = orders_services.try_apply_auto_approval(order.pk)
         self.assertTrue(applied)
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.EXECUTING)
@@ -351,7 +352,7 @@ class TryApplyTransitionTest(test.APITestCase):
         order = self._make_order()
         order.state = OrderStates.EXECUTING
         order.save(update_fields=["state"])
-        applied = order_approval.try_apply_auto_approval(order.pk)
+        applied = orders_services.try_apply_auto_approval(order.pk)
         self.assertFalse(applied)
 
 

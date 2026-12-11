@@ -5,7 +5,7 @@ Pricing is a stateless calculation context of pure functions over values. It tur
 ## Owns
 
 - Package: `pricing` (`pricing.conversion`, `pricing.periods`)
-- Owns **no database tables or ORM models**. Price definitions live on `catalog.models.Plan` and `catalog.models.PlanComponent`; effective billing mode resolution lives in the kernel's `billing_mode` (`billing_mode.resolve_plan`, `billing_mode.resolve_for_resource`, `billing_mode.resolve_for_order`, `billing_mode.resolve_for_plan_period`).
+- Owns **no database tables or ORM models**. Price definitions live on `catalog.models.Plan` and `catalog.models.PlanComponent`; effective billing mode resolution lives in the kernel's `billing_mode` (`billing_mode.resolve_plan`, `billing_mode.resolve_for_resource`, `billing_mode.resolve_for_order`).
 
 ## Ubiquitous language
 

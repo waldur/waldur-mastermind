@@ -34,6 +34,8 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
+from add_demo_chat_project import add_chat_project
+
 HISTORY_MONTHS = 18  # six quarters, the newest one in progress
 CURRENT_MONTH_FRACTION = 0.55  # the load month is part-way through
 TAX_PERCENT = Decimal("24")
@@ -1790,6 +1792,7 @@ def main() -> int:
 
     today = date.fromisoformat(args.today) if args.today else date.today()
     data = Builder(today, args.seed).build()
+    add_chat_project(data, "public_sector_accounting")
     out = Path(args.output)
     out.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
     counts = {k: len(v) for k, v in data.items() if isinstance(v, list)}

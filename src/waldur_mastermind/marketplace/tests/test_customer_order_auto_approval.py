@@ -19,6 +19,7 @@ from waldur_core.structure.tests import fixtures
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import BillingTypes, OrderStates, OrderTypes
 from waldur_mastermind.marketplace.orders import order_approval
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.tests import factories
 
 LIST_URL = "http://testserver" + reverse(
@@ -162,7 +163,7 @@ class ApplyCustomerRuleTest(CustomerRuleMixin, test.APITestCase):
         rule = self.customer_rule(limit="100")
         order = self.order()
 
-        self.assertTrue(order_approval.try_apply_auto_approval(order.pk))
+        self.assertTrue(orders_services.try_apply_auto_approval(order.pk))
 
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.EXECUTING)
@@ -177,7 +178,7 @@ class ApplyCustomerRuleTest(CustomerRuleMixin, test.APITestCase):
         with mock.patch.object(
             order_approval, "_eligible_rule", return_value=(chosen, Decimal("50"))
         ):
-            return order_approval.try_apply_auto_approval(order.pk)
+            return orders_services.try_apply_auto_approval(order.pk)
 
     def test_project_that_opted_out_meanwhile_is_not_approved(self):
         chosen = self.customer_rule(limit="100")
@@ -214,7 +215,7 @@ class ApplyCustomerRuleTest(CustomerRuleMixin, test.APITestCase):
         self.customer_rule(limit="100", created_by=creator)
         order = self.order()
 
-        self.assertTrue(order_approval.try_apply_auto_approval(order.pk))
+        self.assertTrue(orders_services.try_apply_auto_approval(order.pk))
 
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.EXECUTING)
@@ -226,7 +227,7 @@ class ApplyCustomerRuleTest(CustomerRuleMixin, test.APITestCase):
             created_by=None
         )
         order = self.order()
-        self.assertFalse(order_approval.try_apply_auto_approval(order.pk))
+        self.assertFalse(orders_services.try_apply_auto_approval(order.pk))
         order.refresh_from_db()
         self.assertEqual(order.state, OrderStates.PENDING_CONSUMER)
 

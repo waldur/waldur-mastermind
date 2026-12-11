@@ -253,7 +253,7 @@ Limit-based components are billed based on the quantity of a resource a user has
 
 #### Per-Plan Billing Mode
 
-`Plan.billing_mode` (`inherit` | `limit` | `usage`) overrides how the offering's **builtin** components are billed under that plan; custom components keep their own `billing_type`. Which components a plan governs is stated on the component itself, by `OfferingComponent.billed_per_plan`: it is set for the ones a plugin provides and for the OpenStack per-volume-type quotas the volume type sync creates, and it is what `OfferingComponent.is_builtin` reports to the API. Prepaid is deliberately **not** a plan mode — it is limit-based billing paid upfront for a fixed term, and it stays on `OfferingComponent.is_prepaid`; a plan mode is refused on an offering whose builtin components are prepaid, because every mode would resolve them to something that is not. Every consumer of billing type resolves through `marketplace/billing_mode.py` (`resolve_component`, `resolve_for_resource`, `resolve_for_order`, `resolve_for_plan_period`) instead of reading `OfferingComponent.billing_type` directly. With `inherit` the component values apply unchanged.
+`Plan.billing_mode` (`inherit` | `limit` | `usage`) overrides how the offering's **builtin** components are billed under that plan; custom components keep their own `billing_type`. Which components a plan governs is stated on the component itself, by `OfferingComponent.billed_per_plan`: it is set for the ones a plugin provides and for the OpenStack per-volume-type quotas the volume type sync creates, and it is what `OfferingComponent.is_builtin` reports to the API. Prepaid is deliberately **not** a plan mode — it is limit-based billing paid upfront for a fixed term, and it stays on `OfferingComponent.is_prepaid`; a plan mode is refused on an offering whose builtin components are prepaid, because every mode would resolve them to something that is not. Every consumer of billing type resolves through `marketplace/billing_mode.py` (`resolve_component`, `resolve_for_resource`, `resolve_for_order`) instead of reading `OfferingComponent.billing_type` directly. With `inherit` the component values apply unchanged.
 
 Consequences:
 
@@ -644,7 +644,7 @@ Special cases:
   `monthly_cost_limit` help text and the UI say so.
 - **UPDATE / RESTORE** use the same recurring monthly check; `switch_price` is
   not counted.
-- The applicator (`marketplace.orders.order_approval.try_apply_auto_approval`)
+- The applicator (`marketplace.orders.services.try_apply_auto_approval`)
   takes a `select_for_update(of=("self",))` lock on both the order and the
   chosen rule's row inside `transaction.atomic`. With the rule locked it
   resolves the rule in effect again and re-compares the cost with the locked

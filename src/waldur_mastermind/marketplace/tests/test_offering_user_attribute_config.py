@@ -4,6 +4,7 @@ Tests for OfferingUserAttributeConfig - per-offering user attribute exposure.
 
 from unittest import mock
 
+from django.test import SimpleTestCase
 from rest_framework import status, test
 
 from waldur_core.permissions.enums import PermissionEnum
@@ -16,6 +17,59 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.tests import factories
+
+
+class HiddenSerializerFieldsTest(SimpleTestCase):
+    """Which serializer fields an attribute config leaves out."""
+
+    FIELD_MAP = {
+        "username": "user_username",
+        "full_name": "user_full_name",
+        "email": "user_email",
+    }
+    EXTRA_FIELDS = {"full_name": {"user_first_name", "user_last_name"}}
+
+    def hidden(self, exposed):
+        return models.OfferingUserAttributeConfig.hidden_serializer_fields(
+            exposed, self.FIELD_MAP, self.EXTRA_FIELDS
+        )
+
+    def test_exposed_attributes_keep_their_fields(self):
+        self.assertEqual(self.hidden(["username", "full_name", "email"]), set())
+
+    def test_an_attribute_not_exposed_hides_its_field(self):
+        self.assertEqual(self.hidden(["username", "full_name"]), {"user_email"})
+
+    def test_the_full_name_hides_its_parts_with_it(self):
+        self.assertEqual(
+            self.hidden(["username", "email"]),
+            {"user_full_name", "user_first_name", "user_last_name"},
+        )
+
+    def test_nothing_exposed_hides_every_mapped_field(self):
+        self.assertEqual(
+            self.hidden([]),
+            {
+                "user_username",
+                "user_full_name",
+                "user_email",
+                "user_first_name",
+                "user_last_name",
+            },
+        )
+
+    def test_attributes_without_a_field_change_nothing(self):
+        self.assertEqual(
+            self.hidden(["username", "full_name", "email", "uid_number"]), set()
+        )
+
+    def test_extra_fields_are_optional(self):
+        self.assertEqual(
+            models.OfferingUserAttributeConfig.hidden_serializer_fields(
+                ["username"], self.FIELD_MAP
+            ),
+            {"user_full_name", "user_email"},
+        )
 
 
 class OfferingUserAttributeConfigModelTest(test.APITestCase):

@@ -146,6 +146,12 @@
       "customer_uuid": "a3000000000000000000000000000004",
       "name": "Beta \u2014 Lab",
       "description": ""
+    },
+    {
+      "uuid": "c3c4fa003fa85ac136685aa2e358c93e",
+      "name": "Demo chat",
+      "description": "Project chat for demo accounts that belong to no other project",
+      "customer_uuid": "a3000000000000000000000000000001"
     }
   ],
   "category_groups": [
@@ -381,6 +387,24 @@
       "role_name": "CUSTOMER.OWNER",
       "scope_type": "structure.customer",
       "scope_uuid": "a3000000000000000000000000000004",
+      "is_active": true
+    },
+    {
+      "uuid": "83c42d312e6b20fe8820bc9ec0a0dd6a",
+      "user_uuid": "00000000000000000000000000000002",
+      "user_username": "provider",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4fa003fa85ac136685aa2e358c93e",
+      "is_active": true
+    },
+    {
+      "uuid": "83c47b622b617bd49688ec7caffa9bcf",
+      "user_uuid": "00000000000000000000000000000003",
+      "user_username": "reseller",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4fa003fa85ac136685aa2e358c93e",
       "is_active": true
     }
   ],

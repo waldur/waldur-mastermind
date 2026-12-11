@@ -11,7 +11,7 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import BillingTypes, OrderStates, OrderTypes
-from waldur_mastermind.marketplace.orders import order_approval
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
@@ -324,7 +324,7 @@ class NewOrderNotificationTriggerTest(test.APITestCase):
         )
 
         with self.captureOnCommitCallbacks(execute=True):
-            approved = order_approval.try_apply_auto_approval(order.pk)
+            approved = orders_services.try_apply_auto_approval(order.pk)
 
         self.assertTrue(approved)
         mock_delay.assert_called_once_with(order.uuid)

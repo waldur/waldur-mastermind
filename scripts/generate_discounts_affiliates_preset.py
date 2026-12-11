@@ -21,6 +21,8 @@ import json
 import os
 from decimal import ROUND_HALF_UP, Decimal
 
+from add_demo_chat_project import add_chat_project
+
 OUT = os.path.join(
     os.path.dirname(__file__),
     "..",
@@ -608,6 +610,7 @@ inv_net: dict = {}
 
 if __name__ == "__main__":
     data = build()
+    add_chat_project(data, "discounts_and_affiliates")
     with open(OUT, "w") as f:
         json.dump(data, f, indent=2)
         f.write("\n")

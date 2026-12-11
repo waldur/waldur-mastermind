@@ -18,7 +18,7 @@ from rest_framework import exceptions as rf_exceptions
 from waldur_core.core import utils as core_utils
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
-from waldur_mastermind.marketplace import billing_mode, hooks, plugins
+from waldur_mastermind.marketplace import billing_mode, hooks
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
@@ -34,49 +34,6 @@ from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_mastermind.marketplace.usage import spending_limits
 
 logger = logging.getLogger(__name__)
-
-
-def get_info_about_missing_usage_reports():
-    now = timezone.now()
-    billing_period = core_utils.month_start(now)
-
-    whitelist_types = [
-        offering_type
-        for offering_type in plugins.manager.get_offering_types()
-        if plugins.manager.enable_usage_notifications(offering_type)
-    ]
-
-    offering_ids = catalog_models.OfferingComponent.objects.filter(
-        billing_type=BillingTypes.USAGE,
-        offering__type__in=whitelist_types,
-    ).values_list("offering_id", flat=True)
-    resource_with_usages = usage_models.ComponentUsage.objects.filter(
-        billing_period=billing_period
-    ).values_list("resource", flat=True)
-    resources_without_usages = resources_models.Resource.objects.filter(
-        state=ResourceStates.OK, offering_id__in=offering_ids
-    ).exclude(id__in=resource_with_usages)
-    result = []
-
-    for resource in resources_without_usages:
-        rows = list(
-            filter(lambda x: x["customer"] == resource.offering.customer, result)
-        )
-        if rows:
-            rows[0]["resources"].append(resource)
-        else:
-            result.append(
-                {
-                    "customer": resource.offering.customer,
-                    "resources": [resource],
-                }
-            )
-
-    return result
-
-
-def get_invoice_item_for_component_usage(component_usage: usage_models.ComponentUsage):
-    return hooks.get_invoice_item_for_component_usage(component_usage)
 
 
 def import_current_usages(resource, usages=None, hourly_accumulation=False):
@@ -523,17 +480,6 @@ def get_effective_component_limit(resource, component):
     if resource_limit is not None:
         return resource_limit
     return component.limit_amount or None
-
-
-def is_usage_over_component_limit(resource):
-    """Whether reported usage reaches a component limit or a spending limit.
-
-    See ``is_usage_over_limit_component_limit`` for limit-based components and
-    ``spending_limits`` for the spending limits of usage-based ones.
-    """
-    return is_usage_over_limit_component_limit(resource) or bool(
-        spending_limits.reached_limits(resource)
-    )
 
 
 def is_usage_over_limit_component_limit(resource):

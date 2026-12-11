@@ -5,6 +5,7 @@ import json
 from io import StringIO
 from unittest import mock
 
+from django.db import connection
 from django.test import TransactionTestCase
 
 from waldur_core.core.models import User
@@ -21,6 +22,8 @@ from waldur_mastermind.matrix_chat.models import (
     MatrixRoomMember,
     MatrixUserProfile,
     MembershipStates,
+    ParkedMatrixProfile,
+    ParkedMatrixRoom,
     RoomStates,
 )
 
@@ -144,7 +147,7 @@ class MatrixLinksTest(DeploymentPresetsMixin, TransactionTestCase):
             MatrixUserProfile.objects.filter(user__username="outsider").exists()
         )
 
-    def test_links_the_new_data_has_no_user_or_scope_for_are_dropped(self):
+    def test_links_the_new_data_has_no_user_or_scope_for_are_taken_out(self):
         self.load("chat")
         self.link()
 
@@ -153,6 +156,101 @@ class MatrixLinksTest(DeploymentPresetsMixin, TransactionTestCase):
         self.assertFalse(MatrixUserProfile.objects.exists())
         self.assertFalse(MatrixRoom.objects.exists())
         self.assertFalse(MatrixRoomMember.objects.exists())
+
+    def test_accounts_come_back_with_a_preset_that_has_their_users_again(self):
+        # Waldur refuses an account it has no record of, so without this a
+        # user would lose chat for good once any preset without them is loaded.
+        self.load("chat")
+        self.link()
+
+        self.load("site")
+        self.load("site")
+        self.load("chat")
+
+        profile = MatrixUserProfile.objects.get(user__username="owner")
+        self.assertEqual(profile.matrix_user_id, "@owner:example.org")
+        self.assertTrue(profile.provisioned)
+        self.assertEqual(profile.recovery_key, "recovery-owner")
+        self.assertEqual(MatrixUserProfile.objects.count(), 3)
+        self.assertFalse(ParkedMatrixProfile.objects.exists())
+
+    def test_rooms_come_back_with_a_preset_that_has_their_projects_again(self):
+        self.load("chat")
+        self.link()
+        with (
+            mock.patch(
+                "waldur_mastermind.matrix_chat.matrix_client.is_enabled",
+                return_value=True,
+            ),
+            mock.patch("waldur_mastermind.matrix_chat.tasks.create_room.delay"),
+            mock.patch(
+                "waldur_mastermind.matrix_chat.tasks.sync_project_members_to_room.delay"
+            ) as sync,
+        ):
+            self.load("site")
+            self.load("site")
+            sync.assert_not_called()
+            self.load("chat")
+
+        room = MatrixRoom.objects.get()
+        self.assertEqual(room.room_id, "!room:example.org")
+        self.assertEqual(room.room_alias, "#waldur-chat:example.org")
+        self.assertEqual(room.scope, Project.objects.get(uuid=PROJECT_UUID))
+        self.assertEqual(room.created_by.username, "owner")
+        # With their memberships: the sync would announce everyone as new.
+        self.assertEqual(
+            sorted(room.members.values_list("user__username", flat=True)),
+            ["member", "owner"],
+        )
+        sync.assert_called_once_with(room.uuid.hex)
+        self.assertFalse(ParkedMatrixRoom.objects.exists())
+
+    def test_a_room_dropped_by_a_load_that_kept_the_users_comes_back(self):
+        self.load("chat")
+        self.link()
+
+        self.load("site", skip_users=True)
+        self.load("chat", skip_users=True)
+
+        self.assertEqual(MatrixRoom.objects.get().room_id, "!room:example.org")
+
+    def test_a_parked_account_linked_to_someone_else_meanwhile_stays_theirs(self):
+        self.load("chat")
+        self.link()
+        self.load("site")
+        MatrixUserProfile.objects.create(
+            user=User.objects.get(username="site-owner"),
+            matrix_user_id="@owner:example.org",
+            provisioned=True,
+        )
+
+        with mock.patch.dict(
+            CHAT, users=[*CHAT["users"], _user("f" * 32, "site-owner")]
+        ):
+            (self.built_in / "chat.json").write_text(json.dumps(CHAT))
+        self.load("chat")
+
+        self.assertEqual(
+            MatrixUserProfile.objects.get(
+                matrix_user_id="@owner:example.org"
+            ).user.username,
+            "site-owner",
+        )
+        self.assertFalse(
+            MatrixUserProfile.objects.filter(user__username="owner").exists()
+        )
+
+    def test_a_parked_recovery_key_is_encrypted(self):
+        self.load("chat")
+        self.link()
+
+        self.load("site")
+
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT profile_data FROM matrix_chat_parkedmatrixprofile")
+            stored = [row[0] for row in cursor.fetchall()]
+        self.assertEqual(len(stored), 3)
+        self.assertNotIn("recovery-", "".join(stored))
 
     def test_a_load_that_keeps_the_users_points_the_room_at_the_new_project(self):
         self.load("chat")
@@ -224,6 +322,73 @@ class MatrixLinksTest(DeploymentPresetsMixin, TransactionTestCase):
 
         room = MatrixRoom.objects.get(room_id="!room:example.org")
         delay.assert_called_once_with(room.uuid.hex)
+
+    def test_load_creates_a_room_for_each_project_without_one(self):
+        with (
+            mock.patch(
+                "waldur_mastermind.matrix_chat.matrix_client.is_enabled",
+                return_value=True,
+            ),
+            mock.patch(
+                "waldur_mastermind.matrix_chat.tasks.create_room.delay"
+            ) as delay,
+        ):
+            self.load("chat")
+
+        room = MatrixRoom.objects.get()
+        self.assertEqual(room.scope, Project.objects.get(uuid=PROJECT_UUID))
+        delay.assert_called_once_with(str(room.uuid))
+
+    def test_load_does_not_create_a_second_room_for_a_kept_one(self):
+        self.load("chat")
+        self.link()
+
+        with (
+            mock.patch(
+                "waldur_mastermind.matrix_chat.matrix_client.is_enabled",
+                return_value=True,
+            ),
+            mock.patch(
+                "waldur_mastermind.matrix_chat.tasks.create_room.delay"
+            ) as delay,
+            mock.patch(
+                "waldur_mastermind.matrix_chat.tasks.sync_project_members_to_room.delay"
+            ),
+        ):
+            self.load("chat")
+
+        self.assertEqual(
+            list(MatrixRoom.objects.values_list("room_id", flat=True)),
+            ["!room:example.org"],
+        )
+        delay.assert_not_called()
+
+    def test_load_creates_no_room_while_chat_is_off(self):
+        with mock.patch(
+            "waldur_mastermind.matrix_chat.matrix_client.is_enabled",
+            return_value=False,
+        ):
+            self.load("chat")
+
+        self.assertFalse(MatrixRoom.objects.exists())
+
+    def test_load_without_cleanup_creates_no_room(self):
+        with mock.patch(
+            "waldur_mastermind.matrix_chat.matrix_client.is_enabled",
+            return_value=True,
+        ):
+            self.load("chat", cleanup_first=False)
+
+        self.assertFalse(MatrixRoom.objects.exists())
+
+    def test_dry_run_creates_no_room(self):
+        with mock.patch(
+            "waldur_mastermind.matrix_chat.matrix_client.is_enabled",
+            return_value=True,
+        ):
+            self.load("chat", dry_run=True)
+
+        self.assertFalse(MatrixRoom.objects.exists())
 
     def test_dry_run_changes_nothing(self):
         self.load("chat")

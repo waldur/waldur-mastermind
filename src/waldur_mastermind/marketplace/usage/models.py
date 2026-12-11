@@ -1,4 +1,3 @@
-import logging
 from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
@@ -19,8 +18,6 @@ from waldur_mastermind.marketplace import managers
 from waldur_mastermind.marketplace.enums import (
     MissingUsagePolicies,
 )
-
-logger = logging.getLogger(__name__)
 
 
 class CategoryComponentUsage(core_mixins.ScopeMixin):

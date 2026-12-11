@@ -115,12 +115,34 @@ that may create chat rooms). Once the load is done it queues a member sync for
 each room it kept, which invites whoever the new data adds. A room the import
 has only started to create, with `MATRIX_AUTO_CREATE_PROJECT_ROOMS`, gives way
 to the kept one; a room of the project's own on the homeserver is kept instead.
-Records without a counterpart in the new data are dropped, as before, also by
-a load that keeps the users (`--skip-users`).
+
+The account of a user, or the room of a project, that the new data does not
+have is parked until a later load brings that username or project back; accounts
+are stored encrypted. So after switching to another preset and back, the demo
+users have their accounts, rooms and messages again.
+
+While Matrix chat is enabled, a load with cleanup then creates a room for every
+project that has none, as `waldur provision_matrix_rooms` does, and the room
+invites the project's members. To show how a room is created, create a project
+first: with `MATRIX_AUTO_CREATE_PROJECT_ROOMS` off, it has no room. A load with
+`--no-cleanup` creates no rooms, as the database may hold projects that are not
+the demo's.
+
+A demo account is in a chat only through a role on a project, or as the owner
+of an organization that has one; `ShippedPresetsTest` checks that every account
+of a built-in preset has either. For accounts that should not see any of the
+preset's projects, such as call reviewers,
+`python scripts/add_demo_chat_project.py <preset>.json` adds an empty "Demo
+chat" project with them as members.
+
+With Matrix single sign-on, a demo user who had no Matrix account before the
+load joins their projects' rooms when they first sign in through the identity
+provider, as Waldur gives nobody an account before that.
 
 A load sends no notifications, publishes no messages to site agents and
-queues no billing tasks; the only thing it queues, once it is done, is the
-member sync of the Matrix rooms it kept. It fails if the cleanup cannot delete everything,
+queues no billing tasks; the only things it queues, once it is done, are the
+member sync of the Matrix rooms it kept and the creation of the missing ones.
+It fails if the cleanup cannot delete everything,
 rather than importing over a half-cleaned database.
 
 After loading, the command displays user credentials:

@@ -294,27 +294,13 @@ class MarketplaceServiceProviderUserSerializer(
         # Apply GDPR-aware attribute filtering
         exposed_attributes = self._get_service_provider_exposed_attributes()
 
-        # Get serializer field names that should be exposed
-        exposed_serializer_fields = {
-            self.USER_ATTRIBUTE_FIELD_MAP[attr]
-            for attr in exposed_attributes
-            if attr in self.USER_ATTRIBUTE_FIELD_MAP
-        }
-        # Include extra fields linked to exposed attributes
-        for attr in exposed_attributes:
-            extra = self.USER_ATTRIBUTE_EXTRA_FIELDS.get(attr)
-            if extra:
-                exposed_serializer_fields.update(extra)
-
-        # Remove user attribute fields that are not exposed
-        all_user_attribute_fields = set(self.USER_ATTRIBUTE_FIELD_MAP.values())
-        for extra in self.USER_ATTRIBUTE_EXTRA_FIELDS.values():
-            all_user_attribute_fields.update(extra)
-        fields_to_remove = all_user_attribute_fields - exposed_serializer_fields
-
-        for field_name in fields_to_remove:
-            if field_name in fields:
-                del fields[field_name]
+        hidden = catalog_models.OfferingUserAttributeConfig.hidden_serializer_fields(
+            exposed_attributes,
+            self.USER_ATTRIBUTE_FIELD_MAP,
+            self.USER_ATTRIBUTE_EXTRA_FIELDS,
+        )
+        for field_name in hidden:
+            fields.pop(field_name, None)
 
         return fields
 

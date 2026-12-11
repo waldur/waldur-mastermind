@@ -26,12 +26,10 @@ from waldur_mastermind.invoices.tests import factories as invoices_factories
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import (
     SUPPORT_OFFERING,
-    BillingTypes,
     OfferingStates,
     ResourceStates,
 )
 from waldur_mastermind.marketplace.tests import fixtures
-from waldur_mastermind.marketplace.usage import utils as usage_utils
 
 from . import factories
 
@@ -382,40 +380,6 @@ class CustomerSerializerTest(test.APITestCase):
         self.client.force_login(user)
         response = self.client.get(url)
         return response.data["is_service_provider"]
-
-
-class ServiceProviderNotificationTest(test.APITestCase):
-    def setUp(self):
-        self.fixture = structure_fixtures.CustomerFixture()
-        self.fixture.owner
-        self.service_provider = factories.ServiceProviderFactory(
-            customer=self.fixture.customer
-        )
-        offering = factories.OfferingFactory(
-            customer=self.fixture.customer,
-            type=SUPPORT_OFFERING,
-            name="First",
-        )
-        self.component = factories.OfferingComponentFactory(
-            billing_type=BillingTypes.USAGE, offering=offering
-        )
-
-        self.resource = factories.ResourceFactory(
-            offering=offering, state=ResourceStates.OK, name="My resource"
-        )
-
-    def test_get_customer_if_usages_are_not_exist(self):
-        self.assertEqual(len(usage_utils.get_info_about_missing_usage_reports()), 1)
-        self.assertEqual(
-            usage_utils.get_info_about_missing_usage_reports()[0]["customer"],
-            self.fixture.customer,
-        )
-
-    def test_do_not_get_customer_if_usages_are_exist(self):
-        factories.ComponentUsageFactory(
-            resource=self.resource, component=self.component
-        )
-        self.assertEqual(len(usage_utils.get_info_about_missing_usage_reports()), 0)
 
 
 class ConsumerProjectListTest(test.APITestCase):

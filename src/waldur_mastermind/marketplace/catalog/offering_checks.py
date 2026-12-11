@@ -10,6 +10,7 @@ never saves a row, calls a state transition, publishes an event or registers an
 """
 
 import re
+from typing import Any
 from urllib.parse import urlparse
 
 from django.contrib.contenttypes.models import ContentType
@@ -116,6 +117,111 @@ def check_plan_unit_in_use(plan, changes, user=None) -> None:
     refusing = dependents.refusals(dependents.Changes.PLAN_UNIT_CHANGED, plan, user)
     if refusing:
         raise rf_exceptions.ValidationError({"unit": [dependents.summary(refusing)]})
+
+
+# How long a prepaid component may be bought or renewed for. A component sold
+# upfront sets two terms, each a minimum, a maximum and a step in months: one
+# for the order that buys it (*_prepaid_duration) and one for a renewal
+# (*_renewal_duration). The rule is the same for both; only the fields it reads
+# and the wording of the refusal differ.
+_PREPAID_REFUSALS = {
+    "below": _(
+        "The selected duration of {d} months is less than the minimum "
+        "required duration of {min} months for component '{name}'."
+    ),
+    "above": _(
+        "The selected duration of {d} months exceeds the maximum "
+        "allowed duration of {max} months for component '{name}'."
+    ),
+    "off_step": _(
+        "The selected duration of {d} months is not valid for component '{name}'. "
+        "Valid durations start at {base} months with a step of {step} months "
+        "(e.g. {base}, {next}, ...)."
+    ),
+}
+
+_RENEWAL_REFUSALS = {
+    "below": _(
+        "The renewal duration of {d} months is less than the minimum "
+        "allowed renewal duration of {min} months for component '{name}'."
+    ),
+    "above": _(
+        "The renewal duration of {d} months exceeds the maximum "
+        "allowed renewal duration of {max} months for component '{name}'."
+    ),
+    "off_step": _(
+        "The renewal duration of {d} months is not valid for component '{name}'. "
+        "Valid durations start at {base} months with a step of {step} months "
+        "(e.g. {base}, {next}, ...)."
+    ),
+}
+
+
+def check_prepaid_duration(
+    duration_in_months: int, component: Any, field_name: str
+) -> None:
+    """Raise unless an order may buy ``component`` for ``duration_in_months``."""
+    _check_term(
+        duration_in_months,
+        component.min_prepaid_duration,
+        component.max_prepaid_duration,
+        component.prepaid_duration_step,
+        component.name,
+        field_name,
+        _PREPAID_REFUSALS,
+    )
+
+
+def check_renewal_duration(
+    duration_in_months: int, component: Any, field_name: str
+) -> None:
+    """Raise unless a resource may renew ``component`` for ``duration_in_months``."""
+    _check_term(
+        duration_in_months,
+        component.min_renewal_duration,
+        component.max_renewal_duration,
+        component.renewal_duration_step,
+        component.name,
+        field_name,
+        _RENEWAL_REFUSALS,
+    )
+
+
+def _check_term(
+    duration_in_months: int,
+    minimum: int | None,
+    maximum: int | None,
+    step: int | None,
+    component_name: str,
+    field_name: str,
+    refusals: dict,
+) -> None:
+    """The duration is at least ``minimum``, at most ``maximum``, and a whole
+    number of ``step`` months from the minimum (from zero without one)."""
+    step = step or 1
+    if minimum is not None and duration_in_months < minimum:
+        message = refusals["below"].format(
+            d=duration_in_months, min=minimum, name=component_name
+        )
+        raise rf_exceptions.ValidationError({field_name: message})
+
+    if maximum is not None and duration_in_months > maximum:
+        message = refusals["above"].format(
+            d=duration_in_months, max=maximum, name=component_name
+        )
+        raise rf_exceptions.ValidationError({field_name: message})
+
+    if step > 1:
+        base = minimum or 0
+        if (duration_in_months - base) % step != 0:
+            message = refusals["off_step"].format(
+                d=duration_in_months,
+                name=component_name,
+                base=base,
+                step=step,
+                next=base + step,
+            )
+            raise rf_exceptions.ValidationError({field_name: message})
 
 
 # Plugin options only staff may set or change. check_staff_only_plugin_options

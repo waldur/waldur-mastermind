@@ -492,7 +492,7 @@ class UsageLimitEnforcementAfterSwitchTest(PlanSwitchBillingModeBase):
             usage_utils.get_current_period_usage(resource)["cores"],
             float(new_row.usage),
         )
-        self.assertFalse(usage_utils.is_usage_over_component_limit(resource))
+        self.assertFalse(usage_utils.is_usage_over_limit_component_limit(resource))
 
     def test_core_hours_before_a_switch_to_the_limit_plan_are_ignored(self):
         resource = self.make_resource(self.usage_plan)
@@ -507,7 +507,7 @@ class UsageLimitEnforcementAfterSwitchTest(PlanSwitchBillingModeBase):
         resource.refresh_from_db()
 
         self.assertEqual(usage_utils.get_current_period_usage(resource)["cores"], 2.0)
-        self.assertFalse(usage_utils.is_usage_over_component_limit(resource))
+        self.assertFalse(usage_utils.is_usage_over_limit_component_limit(resource))
 
 
 class LimitChangeUnderLimitPlanTest(PlanSwitchBillingModeBase):

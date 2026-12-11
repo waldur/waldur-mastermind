@@ -1019,6 +1019,11 @@ def restore_matrix_access(user_uuid):
 
     if not matrix_client.is_enabled():
         return
+    _queue_room_syncs_of(user)
+
+
+def _queue_room_syncs_of(user):
+    """Queue a member sync of every room the user may belong in."""
     for room_uuid in models.get_project_rooms(
         UserRole.objects.filter(user=user, is_active=True)
     ).values_list("uuid", flat=True):
@@ -1039,6 +1044,29 @@ def restore_matrix_access(user_uuid):
         .distinct()
     ):
         sync_room_members.delay(str(room_uuid))
+
+
+@shared_task(
+    name="waldur_mastermind.matrix_chat.provision_user_and_sync_rooms",
+    # Nothing else brings the user into project rooms they were left out of,
+    # so this has to outlast a homeserver restart too.
+    **REVOCATION_RETRY,
+)
+def provision_user_and_sync_rooms(user_uuid):
+    """Give a user their Matrix account, then bring them into their rooms.
+
+    The account first: room syncs running side by side would each try to
+    create it, and the ones that lost would leave the user out.
+    """
+    if not matrix_client.is_enabled():
+        return
+    try:
+        user = User.objects.get(uuid=user_uuid)
+    except User.DoesNotExist:
+        logger.info("User %s is gone or deactivated, not provisioning", user_uuid)
+        return
+    matrix_client.ensure_user_exists(user)
+    _queue_room_syncs_of(user)
 
 
 def _kick_or_retry(member, reason):

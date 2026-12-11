@@ -64,6 +64,7 @@ from waldur_mastermind.marketplace import (
 )
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import offering_checks
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog.fields import PublicPlanField
 from waldur_mastermind.marketplace.catalog.options import (
@@ -388,57 +389,6 @@ class BackendMetadataSerializer(serializers.Serializer):
     )
 
 
-def _validate_renewal_duration_against_component(
-    duration_in_months: int, component, field_name: str
-):
-    """
-    Validate renewal duration against a component's renewal-specific
-    min/max/step constraints. Raises serializers.ValidationError if invalid.
-    """
-    min_dur = component.min_renewal_duration
-    max_dur = component.max_renewal_duration
-    step = component.renewal_duration_step or 1
-
-    if min_dur is not None and duration_in_months < min_dur:
-        raise serializers.ValidationError(
-            {
-                field_name: _(
-                    "The renewal duration of {d} months is less than the minimum "
-                    "allowed renewal duration of {min} months for component '{name}'."
-                ).format(d=duration_in_months, min=min_dur, name=component.name)
-            }
-        )
-
-    if max_dur is not None and duration_in_months > max_dur:
-        raise serializers.ValidationError(
-            {
-                field_name: _(
-                    "The renewal duration of {d} months exceeds the maximum "
-                    "allowed renewal duration of {max} months for component '{name}'."
-                ).format(d=duration_in_months, max=max_dur, name=component.name)
-            }
-        )
-
-    if step > 1:
-        base = min_dur or 0
-        if (duration_in_months - base) % step != 0:
-            raise serializers.ValidationError(
-                {
-                    field_name: _(
-                        "The renewal duration of {d} months is not valid for component '{name}'. "
-                        "Valid durations start at {base} months with a step of {step} months "
-                        "(e.g. {base}, {next}, ...)."
-                    ).format(
-                        d=duration_in_months,
-                        name=component.name,
-                        base=base,
-                        step=step,
-                        next=base + step,
-                    )
-                }
-            )
-
-
 class RenewalEstimateRequestSerializer(serializers.Serializer):
     extension_months = serializers.IntegerField(
         min_value=1, max_value=MAX_RENEWAL_MONTHS
@@ -451,7 +401,7 @@ class RenewalEstimateRequestSerializer(serializers.Serializer):
             extension_months = attrs.get("extension_months")
             if extension_months is not None:
                 for component in resource.offering.components.filter(is_prepaid=True):
-                    _validate_renewal_duration_against_component(
+                    offering_checks.check_renewal_duration(
                         extension_months, component, "extension_months"
                     )
         return attrs
@@ -2000,7 +1950,7 @@ class ResourceRenewSerializer(serializers.Serializer):
         extension_months = attrs.get("extension_months")
         if extension_months is not None:
             for component in prepaid_components:
-                _validate_renewal_duration_against_component(
+                offering_checks.check_renewal_duration(
                     extension_months, component, "extension_months"
                 )
         return attrs

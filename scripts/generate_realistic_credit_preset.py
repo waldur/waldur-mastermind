@@ -32,6 +32,8 @@ from datetime import UTC, date
 from decimal import Decimal
 from pathlib import Path
 
+from add_demo_chat_project import add_chat_project
+
 # --------------------------------------------------------------------------
 # UUID helpers — preset UUIDs are 32-char hex (no hyphens). Prefix scheme
 # follows CLAUDE.md.
@@ -939,6 +941,7 @@ def main() -> int:
     gen.build_policies()
     gen.build_compensations()
     data = gen.finalise()
+    add_chat_project(data, "credit_realistic")
 
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
