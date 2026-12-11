@@ -7,6 +7,7 @@ from rest_framework import status, test
 from waldur_core.core.models import Feature
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
+from waldur_core.structure import models as structure_models
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.infosystem import bindings, enums, estimate
@@ -502,8 +503,10 @@ class EstimateTest(test.APITestCase):
         self.assertEqual(self.post([]).status_code, status.HTTP_404_NOT_FOUND)
 
     def test_billing_hidden_in_projects_refuses_project_members(self):
-        self.customer.display_billing_info_in_projects = False
-        self.customer.save(update_fields=["display_billing_info_in_projects"])
+        self.customer.project_billing_visibility = (
+            structure_models.ProjectBillingVisibility.NONE
+        )
+        self.customer.save(update_fields=["project_billing_visibility"])
         for user in (self.fixture.member, self.fixture.manager):
             self.client.force_authenticate(user)
             response = self.post([])
@@ -513,6 +516,21 @@ class EstimateTest(test.APITestCase):
         response = self.post([])
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertIsNotNone(response.data["monthly"])
+
+    def test_billing_shown_to_managers_refuses_other_project_members(self):
+        self.customer.project_billing_visibility = (
+            structure_models.ProjectBillingVisibility.MANAGERS
+        )
+        self.customer.save(update_fields=["project_billing_visibility"])
+        self.client.force_authenticate(self.fixture.member)
+        response = self.post([])
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.client.force_authenticate(self.fixture.manager)
+        response = self.post([])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            Decimal(response.data["environment_current_monthly"]), Decimal("24.80")
+        )
 
     def another_project(self):
         """A second project of the organization, with a resource of its own,

@@ -30,7 +30,7 @@ from django.utils.translation import gettext as _
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.managers import (
     get_connected_customers,
-    get_connected_projects,
+    get_projects_with_visible_billing,
 )
 from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.invoices import billing_simulation
@@ -80,12 +80,23 @@ def refusal(user, environment: models.InfosystemEnvironment) -> str:
     """Why ``user`` may not see prices of the infosystem, or ``""``."""
     if user.is_staff or user.is_support:
         return ""
+    customer = environment.customer
     if (
-        not environment.customer.display_billing_info_in_projects
-        and not _sees_organization_billing(user, environment.customer)
+        customer.project_billing_visibility
+        != structure_models.ProjectBillingVisibility.ALL
+        and not _sees_organization_billing(user, customer)
+        and not _projects_with_visible_billing(user, customer).exists()
     ):
         return _("The organization does not show billing in its projects.")
     return ""
+
+
+def _projects_with_visible_billing(user, customer):
+    """The organization's projects whose costs ``user`` sees through a role on
+    the project, as its ``project_billing_visibility`` allows."""
+    return structure_models.Project.available_objects.filter(
+        customer=customer, id__in=get_projects_with_visible_billing(user)
+    )
 
 
 def visible_projects(
@@ -96,10 +107,9 @@ def visible_projects(
     if _sees_organization_billing(user, environment.customer):
         return None
     return set(
-        structure_models.Project.available_objects.filter(
-            customer_id=environment.customer_id,
-            id__in=get_connected_projects(user),
-        ).values_list("id", flat=True)
+        _projects_with_visible_billing(user, environment.customer).values_list(
+            "id", flat=True
+        )
     )
 
 
