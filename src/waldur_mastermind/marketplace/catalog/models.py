@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any, Literal, cast
@@ -1329,6 +1329,29 @@ class UserAttributeConfigBase(TimeStampedModel, core_models.UuidMixin):
         """Return every attribute name (without expose_ prefix) this config governs."""
         prefix = cls.EXPOSE_PREFIX
         return [field.name[len(prefix) :] for field in cls._iter_expose_fields()]
+
+    @staticmethod
+    def hidden_serializer_fields(
+        exposed_attributes: Iterable[str],
+        field_map: Mapping[str, str],
+        extra_fields: Mapping[str, Iterable[str]] | None = None,
+    ) -> set[str]:
+        """The serializer fields to leave out when only ``exposed_attributes`` are exposed.
+
+        ``field_map`` names each attribute's serializer field; ``extra_fields``
+        names the fields shown only together with an attribute (the first and
+        last name with the full name). A field is left out unless an exposed
+        attribute brings it; a field no attribute names is never left out.
+        """
+        extra_fields = extra_fields or {}
+        exposed = set(exposed_attributes)
+        shown = {field_map[attr] for attr in exposed if attr in field_map}
+        for attr in exposed:
+            shown.update(extra_fields.get(attr, ()))
+        governed = set(field_map.values())
+        for names in extra_fields.values():
+            governed.update(names)
+        return governed - shown
 
     def get_exposed_fields(self) -> list[str]:
         """Return list of attribute names (without expose_ prefix) that are enabled."""
