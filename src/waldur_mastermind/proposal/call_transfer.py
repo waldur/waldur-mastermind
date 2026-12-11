@@ -38,6 +38,7 @@ from rest_framework.settings import api_settings
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist import serializers as checklist_serializers
+from waldur_core.checklist import utils as checklist_utils
 from waldur_core.checklist.utils import SELECT_QUESTION_TYPES, map_option_references
 from waldur_core.permissions import enums as permissions_enums
 from waldur_core.permissions import models as permissions_models
@@ -229,6 +230,42 @@ def _option_labels(question, value):
         return value
 
 
+# A repeating group's rules across rows name its questions by UUID; the
+# document names them by position in the form, as dependencies do.
+_COLUMN_RULE_FIELDS = ("column_totals", "unique_columns")
+
+
+def _column_rule_positions(question, position_by_uuid):
+    """A repeating group's rules across rows with its questions named by
+    position, as far as they still hold: a rule on a question that is gone,
+    has left the group or no longer fits is left out, as it is when answers
+    are checked."""
+    totals, unique = question.column_rules()
+    rules = {}
+    if totals:
+        rules["column_totals"] = [
+            {
+                "question": position_by_uuid[child.uuid.hex],
+                "max": _rule_max(question, child),
+                "exact": exact,
+            }
+            for child, _maximum, exact in totals
+        ]
+    if unique:
+        rules["unique_columns"] = [position_by_uuid[child.uuid.hex] for child in unique]
+    return rules
+
+
+def _rule_max(group, child):
+    """The ``max`` of ``group``'s column total on ``child``, as stored."""
+    return next(
+        rule["max"]
+        for rule in group.column_totals
+        if isinstance(rule, dict)
+        and checklist_utils.uuid_hex_or_none(rule.get("question")) == child.uuid.hex
+    )
+
+
 def _dump_checklist(checklist, call=None):
     """The definition of an evaluation form: its questions, their options and
     the dependencies between them. A dependency names the question it depends
@@ -251,9 +288,16 @@ def _dump_checklist(checklist, call=None):
         for member in [question, *children.get(question.pk, [])]
     ]
     position = {question.pk: index for index, question in enumerate(questions)}
+    position_by_uuid = {
+        question.uuid.hex: position[question.pk] for question in questions
+    }
     entries = []
     for question in questions:
-        entry = _dump(question)
+        entry = _dump(question, exclude=frozenset(_COLUMN_RULE_FIELDS))
+        if question.is_repeating_group:
+            # Only a group with rules carries them, so that an older portal
+            # has nothing to warn about for every other question.
+            entry.update(_column_rule_positions(question, position_by_uuid))
         for field in _ANSWER_VALUE_FIELDS:
             entry[field] = _option_labels(question, entry[field])
         entry["options"] = [_dump(option) for option in question.question_options.all()]
@@ -1400,6 +1444,7 @@ class _Importer:
                 question_values.get("section"),
                 question_context,
             )
+        self._set_column_rules(questions)
         # A dependency names an earlier or later question by its position.
         for question, question_values, question_context in questions:
             for index, dependency_values in enumerate(
@@ -1415,6 +1460,73 @@ class _Importer:
                     f"{question_context}.dependencies[{index}]",
                 )
         return checklist
+
+    @staticmethod
+    def _group_child_uuid(created, group, position, context):
+        """The UUID of the question of ``group`` at ``position`` among the
+        form's ``created`` questions."""
+        if (
+            not isinstance(position, int)
+            or isinstance(position, bool)
+            or not 0 <= position < len(created)
+            or created[position].parent_id != group.pk
+        ):
+            raise serializers.ValidationError(
+                {
+                    context: "Expected the position of a question of this repeating group."
+                }
+            )
+        return created[position].uuid.hex
+
+    def _set_column_rules(self, questions):
+        """Set each repeating group's rules across rows, naming its questions
+        by the position the document gives them, held to the rules the
+        checklist administration applies."""
+        created = [question for question, _, _ in questions]
+        for question, values, context in questions:
+            if not any(values.get(field) for field in _COLUMN_RULE_FIELDS):
+                continue
+            children = [q for q in created if q.parent_id == question.pk]
+
+            attrs = {}
+            if values.get("column_totals"):
+                attrs["column_totals"] = [
+                    {
+                        **self._mapping(rule, f"{context}.column_totals[{index}]"),
+                        "question": self._group_child_uuid(
+                            created,
+                            question,
+                            rule.get("question"),
+                            f"{context}.column_totals[{index}].question",
+                        ),
+                    }
+                    for index, rule in enumerate(
+                        self._list(values["column_totals"], f"{context}.column_totals")
+                    )
+                ]
+            if values.get("unique_columns"):
+                attrs["unique_columns"] = [
+                    self._group_child_uuid(
+                        created,
+                        question,
+                        position,
+                        f"{context}.unique_columns[{index}]",
+                    )
+                    for index, position in enumerate(
+                        self._list(
+                            values["unique_columns"], f"{context}.unique_columns"
+                        )
+                    )
+                ]
+            try:
+                checklist_serializers.validate_column_rules(
+                    attrs, question, children=children
+                )
+            except serializers.ValidationError as e:
+                raise serializers.ValidationError({context: e.detail})
+            for field, value in attrs.items():
+                setattr(question, field, value)
+            question.save(update_fields=list(attrs))
 
     def _option_uuids(self, question, value, context):
         """``value`` with the options of a select ``question`` named by UUID."""
@@ -1433,8 +1545,12 @@ class _Importer:
         created before it, among which a question of a repeating group finds
         its group by position."""
         self._mapping(values, context)
+        # The rules across rows name questions created after the group; they
+        # are set once the form's questions exist (_set_column_rules).
         question = self._assign(
-            checklist_models.Question(checklist=checklist), values, context
+            checklist_models.Question(checklist=checklist),
+            {k: v for k, v in values.items() if k not in _COLUMN_RULE_FIELDS},
+            context,
         )
         if "order" not in values:
             question.order = index

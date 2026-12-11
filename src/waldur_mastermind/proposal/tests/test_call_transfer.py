@@ -989,6 +989,102 @@ class CallTransferFormsTest(test.APITestCase):
             response.data,
         )
 
+    def _add_column_rules(self):
+        group = self._add_repeating_group()
+        code, kind = group.get_children()
+        share = checklist_factories.QuestionFactory(
+            checklist=self.form,
+            parent=group,
+            order=2,
+            description="Share",
+            question_type=QuestionTypes.NUMBER,
+            min_value=0,
+            operator="",
+        )
+        group.column_totals = [{"question": share.uuid.hex, "max": 100, "exact": True}]
+        group.unique_columns = [kind.uuid.hex, code.uuid.hex]
+        group.save()
+        return group
+
+    def test_rules_across_rows_travel_by_position(self):
+        self._add_column_rules()
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        names = [q["description"] for q in questions]
+        group_entry = questions[names.index("Codes")]
+        self.assertEqual(
+            group_entry["column_totals"],
+            [{"question": names.index("Share"), "max": 100, "exact": True}],
+        )
+        self.assertEqual(
+            group_entry["unique_columns"],
+            [names.index("Kind"), names.index("Code name")],
+        )
+
+        new_call = self.imported_call(exported)
+        form = new_call.workflow_steps.get(key="administrative_check").checklist
+        group = form.questions.get(description="Codes")
+        self.assertEqual(
+            group.column_totals,
+            [
+                {
+                    "question": form.questions.get(description="Share").uuid.hex,
+                    "max": 100,
+                    "exact": True,
+                }
+            ],
+        )
+        self.assertEqual(
+            group.unique_columns,
+            [
+                form.questions.get(description="Kind").uuid.hex,
+                form.questions.get(description="Code name").uuid.hex,
+            ],
+        )
+
+    def test_a_rule_that_no_longer_holds_is_not_exported(self):
+        group = self._add_column_rules()
+        share = group.get_children()[2]
+        share.question_type = QuestionTypes.TEXT_INPUT
+        share.min_value = None
+        share.save()
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        names = [q["description"] for q in questions]
+        group_entry = questions[names.index("Codes")]
+        self.assertNotIn("column_totals", group_entry)
+        self.assertEqual(len(group_entry["unique_columns"]), 2)
+        self.assertNotIn("unique_columns", questions[names.index("Kind")])
+        self.imported_call(exported)
+
+    def test_a_huge_total_in_a_document_is_refused(self):
+        self._add_column_rules()
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        names = [q["description"] for q in questions]
+        questions[names.index("Codes")]["column_totals"][0]["max"] = 10**400
+        response = self.import_(exported)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_rule_across_rows_must_name_a_question_of_the_group(self):
+        self._add_column_rules()
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        names = [q["description"] for q in questions]
+        group_position = names.index("Codes")
+        for field, value in (
+            ("unique_columns", [group_position]),
+            ("unique_columns", [99]),
+            ("column_totals", [{"question": names.index("Kind"), "max": 1}]),
+        ):
+            with self.subTest(field=field, value=value):
+                document = self.export()
+                document["checklists"][0]["questions"][group_position][field] = value
+                response = self.import_(document)
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+                )
+
     def test_question_of_a_group_must_name_an_earlier_group(self):
         self._add_repeating_group()
         for parent in (99, 0):

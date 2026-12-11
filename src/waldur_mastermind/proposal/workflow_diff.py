@@ -202,6 +202,13 @@ def _with_form_defaults(values, kind):
     return merged
 
 
+def _text_at(texts, position):
+    if isinstance(position, int) and not isinstance(position, bool):
+        if 0 <= position < len(texts):
+            return texts[position]
+    return position
+
+
 def _normalise_form(form):
     form = _with_form_defaults(form, "form")
     exported = form.get("questions") or []
@@ -225,6 +232,17 @@ def _normalise_form(form):
         section = question.get("section")
         if isinstance(section, int) and 0 <= section < len(texts):
             question["section"] = texts[section]
+        # A repeating group's rules name its questions by position too.
+        question["column_totals"] = [
+            {**rule, "question": _text_at(texts, rule.get("question"))}
+            if isinstance(rule, dict)
+            else rule
+            for rule in question.get("column_totals") or []
+        ]
+        question["unique_columns"] = [
+            _text_at(texts, position)
+            for position in question.get("unique_columns") or []
+        ]
         questions.append(question)
     form["questions"] = questions
     return form
