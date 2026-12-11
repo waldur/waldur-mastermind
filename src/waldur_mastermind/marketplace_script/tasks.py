@@ -88,7 +88,10 @@ def pull_resource(resource_id):
                         f" usage values {new_usages}, validation errors: {usage_serializer.errors}"
                     )
             if "report" in updated_values.keys():
-                new_report = updated_values["report"]
+                # Shown to the consumer, so kept free of environ values.
+                new_report = utils.redact_data(
+                    updated_values["report"], utils.environ_secrets(options)
+                )
                 report_serializer = resources_serializers.ResourceReportSerializer(
                     data={"report": new_report}, context=context
                 )
@@ -103,7 +106,7 @@ def pull_resource(resource_id):
                         f"{new_report}, validation errors: {report_serializer.errors}"
                     )
     except Exception as e:
-        error_text = str(e)
+        error_text = utils.redact(str(e), utils.environ_secrets(options))
         values = {"state": ResourceStates.ERRED}
         if error_text:
             values["error_message"] = error_text.splitlines()[0]
@@ -182,7 +185,7 @@ def resource_options_have_been_changed(resource_id, options_old):
             environment=environment,
         )
     except Exception as e:
-        error_text = str(e)
+        error_text = utils.redact(str(e), utils.environ_secrets(options))
         values = {"state": ResourceStates.ERRED}
         if error_text:
             values["error_message"] = error_text.splitlines()[0]

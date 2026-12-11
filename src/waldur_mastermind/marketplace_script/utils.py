@@ -11,6 +11,7 @@ from rest_framework import serializers as rf_serializers
 import docker
 from waldur_core.configuration import config
 from waldur_kubernetes import backend as kubernetes_backend
+from waldur_kubernetes.exceptions import KubernetesException
 
 from . import serializers
 from .exceptions import JobFailedException
@@ -228,6 +229,54 @@ def execute_script_in_k8s(image, command, src, dry_run=False, **kwargs):
     return pod_log
 
 
+REDACTED = "[redacted]"
+# Shorter values are left as they are: replacing them would mangle ordinary
+# words in the output.
+MIN_REDACTED_LENGTH = 8
+
+
+def environ_secrets(options) -> list[str]:
+    """The values of an offering's ``environ`` to keep out of what users see,
+    longest first so that a value containing another is replaced whole.
+
+    Each value is taken as the script receives it (JSON for a dict or list),
+    and also as it appears in a Docker error, which quotes the script's
+    stderr as a bytes literal with backslashes and quotes escaped.
+    """
+    values = set()
+    for opt in options.get("environ", []):
+        if not isinstance(opt, dict):
+            continue
+        value = opt.get("value", "")
+        value = json.dumps(value) if isinstance(value, dict | list) else str(value)
+        values.add(value)
+        values.add(repr(value.encode("utf-8"))[2:-1])
+    return sorted(
+        (value for value in values if len(value) >= MIN_REDACTED_LENGTH),
+        key=len,
+        reverse=True,
+    )
+
+
+def redact(text, secrets):
+    if not text:
+        return text
+    for secret in secrets:
+        text = text.replace(secret, REDACTED)
+    return text
+
+
+def redact_data(value, secrets):
+    """``redact`` applied to every string in decoded JSON data."""
+    if isinstance(value, str):
+        return redact(value, secrets)
+    if isinstance(value, dict):
+        return {key: redact_data(item, secrets) for key, item in value.items()}
+    if isinstance(value, list):
+        return [redact_data(item, secrets) for item in value]
+    return value
+
+
 def execute_script(image, command, src, dry_run=False, **kwargs):
     if config.SCRIPT_RUN_MODE == DeploymentOptions.DOCKER.value:
         return execute_script_in_docker(image, command, src, **kwargs)
@@ -268,6 +317,14 @@ class ContainerExecutorMixin:
             self.order.id,
         )
 
+        # What a script prints, and the errors its run raises, reach the
+        # consumer through the order; the offering's environ values must not.
+        # Only the stored and shown copies are redacted: the output returned
+        # for parsing stays as printed, or a backend_id that merely contains
+        # an environ value would be stored mangled. The original exceptions
+        # are not chained (``from None``) and not logged with their traceback,
+        # since both carry the unredacted text.
+        secrets = environ_secrets(options)
         try:
             environment = {
                 key: json.dumps(value) if isinstance(value, dict | list) else str(value)
@@ -281,38 +338,35 @@ class ContainerExecutorMixin:
                 environment=environment,
             )
             if dry_run:
-                return output
-            self.order.output = output
+                return redact(output, secrets)
+            self.order.output = redact(output, secrets)
             self.order.save(update_fields=["output"])
 
-        except ContainerError as exc:
-            self.order.output = str(exc)
+        except (ContainerError, JobFailedException) as exc:
+            message = redact(str(exc), secrets)
+            self.order.output = message
             self.order.save(update_fields=["output"])
-            logger.exception(
-                "Unable to execute marketplace script via Docker. "
-                "Hook type is %s. Order ID is %s.",
+            logger.error(
+                "Unable to execute marketplace script. "
+                "Hook type is %s. Order ID is %s. %s",
                 self.hook_type,
                 self.order.id,
+                message,
             )
-            raise rf_serializers.ValidationError(str(exc))
+            if isinstance(exc, JobFailedException):
+                raise JobFailedException(message) from None
+            raise rf_serializers.ValidationError(message) from None
 
-        except DockerException as exc:
-            logger.exception(
-                "Unable to execute marketplace script via Docker. "
-                "Hook type is %s. Order ID is %s.",
+        except (DockerException, ApiException, KubernetesException) as exc:
+            message = redact(str(exc), secrets)
+            logger.error(
+                "Unable to execute marketplace script. "
+                "Hook type is %s. Order ID is %s. %s",
                 self.hook_type,
                 self.order.id,
+                message,
             )
-            raise rf_serializers.ValidationError(str(exc))
-
-        except ApiException as exc:
-            logger.exception(
-                "Unable to execute marketplace script via Kubernetes. "
-                "Hook type is %s. Order ID is %s.",
-                self.hook_type,
-                self.order.id,
-            )
-            raise rf_serializers.ValidationError(str(exc))
+            raise rf_serializers.ValidationError(message) from None
 
         logger.debug(
             "Successfully executed marketplace script via Docker."
@@ -320,7 +374,7 @@ class ContainerExecutorMixin:
             self.hook_type,
             self.order.id,
         )
-        return self.order.output
+        return output
 
     def validate_order(self, request):
         options = self.order.offering.secret_options
