@@ -25,6 +25,7 @@ class ReviewerDashboardViewSet(ReviewerChecklistMixin, ReadOnlyActionsViewSet):
 # - get_checklist_for_object(obj) -> Checklist or None
 """
 
+from django.db import transaction
 from drf_spectacular.plumbing import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import decorators, response, status
@@ -194,15 +195,16 @@ class UserChecklistMixin(BaseChecklistMixin):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Validate input data
-        serializer = checklist_serializers.AnswerSubmitSerializer(
-            data=request.data,
-            many=True,
-            context={"completion": completion, "request": request},
-        )
-        serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            completion.lock()
+            serializer = checklist_serializers.AnswerSubmitSerializer(
+                data=request.data,
+                many=True,
+                context={"completion": completion, "request": request},
+            )
+            serializer.is_valid(raise_exception=True)
 
-        self.save_answers(completion, serializer.validated_data, request.user)
+            self.save_answers(completion, serializer.validated_data, request.user)
 
         # Return updated completion status
         completion.refresh_from_db()

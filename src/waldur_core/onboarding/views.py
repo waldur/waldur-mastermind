@@ -363,6 +363,7 @@ class OnboardingVerificationViewSet(UserChecklistMixin, core_views.ActionsViewSe
         responses=OnboardingVerificationSerializer,
     )
     @action(detail=True, methods=["post"])
+    @transaction.atomic
     def submit_answers(self, request, uuid=None):
         """Submit answers to either customer or intent checklist questions."""
         verification = self.get_object()
@@ -435,6 +436,7 @@ class OnboardingVerificationViewSet(UserChecklistMixin, core_views.ActionsViewSe
             if not completion:
                 continue
 
+            completion.lock()
             serializer = checklist_serializers.AnswerSubmitSerializer(
                 data=answer_data_list,
                 many=True,
