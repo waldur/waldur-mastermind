@@ -434,6 +434,12 @@
       "name": "Crestford Onyx",
       "customer_uuid": "a3000000000000000000000000000040",
       "description": "Project under Crestford Climate Centre."
+    },
+    {
+      "uuid": "c3c4fb9005c9e53f3dc40a7394d67848",
+      "name": "Demo chat",
+      "description": "Project chat for demo accounts that belong to no other project",
+      "customer_uuid": "a3000000000000000000000000000010"
     }
   ],
   "resources": [
@@ -1583,6 +1589,33 @@
       "role_name": "PROJECT.MEMBER",
       "scope_type": "structure.project",
       "scope_uuid": "c3000000000000000000000000000300",
+      "is_active": true
+    },
+    {
+      "uuid": "83c4d9b94b37424b48b3e6e712d046cf",
+      "user_uuid": "00000000000000000000000000000040",
+      "user_username": "acme_manager",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4fb9005c9e53f3dc40a7394d67848",
+      "is_active": true
+    },
+    {
+      "uuid": "83c4db697c9fbe642572d7935e9c71f8",
+      "user_uuid": "00000000000000000000000000000070",
+      "user_username": "bw_manager",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4fb9005c9e53f3dc40a7394d67848",
+      "is_active": true
+    },
+    {
+      "uuid": "83c452d8691d08e313696becb466e854",
+      "user_uuid": "00000000000000000000000000000100",
+      "user_username": "cf_manager",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4fb9005c9e53f3dc40a7394d67848",
       "is_active": true
     }
   ],

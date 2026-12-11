@@ -949,6 +949,12 @@
       "name": "Development Test Project",
       "description": "Test project for development access verification",
       "customer_uuid": "a3000000000000000000000000000006"
+    },
+    {
+      "uuid": "c3c4688ea5716030930f47d2fd2365d7",
+      "name": "Demo chat",
+      "description": "Project chat for demo accounts that belong to no other project",
+      "customer_uuid": "a3000000000000000000000000000001"
     }
   ],
   "resources": [
@@ -1222,6 +1228,87 @@
       "role_name": "PROJECT.ADMIN",
       "scope_uuid": "c3000000000000000000000000000003",
       "scope_type": "structure.project",
+      "is_active": true
+    },
+    {
+      "uuid": "83c444c26fc8e7723a99e3670473f0b1",
+      "user_uuid": "00000000000000000000000000000010",
+      "user_username": "bsc-operator",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4688ea5716030930f47d2fd2365d7",
+      "is_active": true
+    },
+    {
+      "uuid": "83c470563b63ba58a373361d79e8bd0e",
+      "user_uuid": "00000000000000000000000000000011",
+      "user_username": "cineca-operator",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4688ea5716030930f47d2fd2365d7",
+      "is_active": true
+    },
+    {
+      "uuid": "83c44f94e4f51f30e0a1e8dd88ebf789",
+      "user_uuid": "00000000000000000000000000000012",
+      "user_username": "csc-operator",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4688ea5716030930f47d2fd2365d7",
+      "is_active": true
+    },
+    {
+      "uuid": "83c45ec379ef4ea1123753288c135f84",
+      "user_uuid": "00000000000000000000000000000013",
+      "user_username": "it4i-operator",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4688ea5716030930f47d2fd2365d7",
+      "is_active": true
+    },
+    {
+      "uuid": "83c4fa13e45d1085f4e770f6199593b4",
+      "user_uuid": "00000000000000000000000000000014",
+      "user_username": "izum-operator",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4688ea5716030930f47d2fd2365d7",
+      "is_active": true
+    },
+    {
+      "uuid": "83c49569ac9dac31bb4c7f7d7504c31a",
+      "user_uuid": "00000000000000000000000000000016",
+      "user_username": "luxprovide-operator",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4688ea5716030930f47d2fd2365d7",
+      "is_active": true
+    },
+    {
+      "uuid": "83c43bee2b004806b2802107b5394c04",
+      "user_uuid": "00000000000000000000000000000017",
+      "user_username": "macc-operator",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4688ea5716030930f47d2fd2365d7",
+      "is_active": true
+    },
+    {
+      "uuid": "83c4da5d89a66ad2def19768a61c1bbb",
+      "user_uuid": "00000000000000000000000000000018",
+      "user_username": "naiss-operator",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4688ea5716030930f47d2fd2365d7",
+      "is_active": true
+    },
+    {
+      "uuid": "83c4bb42b9fb3119f1e0c9dc6f486bcc",
+      "user_uuid": "00000000000000000000000000000019",
+      "user_username": "sofiatech-operator",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4688ea5716030930f47d2fd2365d7",
       "is_active": true
     }
   ],

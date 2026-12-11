@@ -227,6 +227,12 @@
       "name": "Population Health Cohorts",
       "description": "Derived data and analysis environments for long-running population cohorts.",
       "customer_uuid": "5ca10000000000000000000000000003"
+    },
+    {
+      "uuid": "c3c44dc40929d9bcc5d85c6863b88a6d",
+      "name": "Demo chat",
+      "description": "Project chat for demo accounts that belong to no other project",
+      "customer_uuid": "5ca10000000000000000000000000001"
     }
   ],
   "category_groups": [
@@ -1290,6 +1296,24 @@
       "scope_uuid": "5cd2000000000000000000000000000c",
       "is_active": true,
       "role_uuid": "5c7e0000000000000000000000000003"
+    },
+    {
+      "uuid": "83c44fbaaf2c22e356c4dd62836d698e",
+      "user_uuid": "5c010000000000000000000000000002",
+      "user_username": "rcs_admin",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c44dc40929d9bcc5d85c6863b88a6d",
+      "is_active": true
+    },
+    {
+      "uuid": "83c4e373501aa4c43f2d52b84b12fa35",
+      "user_uuid": "5c010000000000000000000000000003",
+      "user_username": "storage_eng_walker",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c44dc40929d9bcc5d85c6863b88a6d",
+      "is_active": true
     }
   ],
   "offering_users": [

@@ -10,6 +10,7 @@ import pathlib
 import tempfile
 from unittest import mock
 
+import yaml
 from django.core.cache import cache
 from django.test import TestCase, TransactionTestCase
 
@@ -253,6 +254,57 @@ class ShippedPresetsTest(TestCase):
             keys = json.loads(path.read_text()).get("constance_settings") or {}
             with self.subTest(preset=path.stem):
                 self.assertFalse(always_owned.intersection(k.upper() for k in keys))
+
+    def test_no_preset_sets_the_permissions_of_a_system_role(self):
+        # The load takes them from permissions.yaml first, and the import
+        # replaces a role's whole set: a preset's copy would strip every
+        # permission added since it was exported.
+        system_roles = {
+            row["role"]
+            for row in yaml.safe_load(
+                DemoPresetManager._get_permissions_file().read_text()
+            )
+        }
+        for path in sorted(DemoPresetManager.PRESETS_DIR.glob("*.json")):
+            rows = json.loads(path.read_text()).get("role_permissions") or []
+            with self.subTest(preset=path.stem):
+                self.assertFalse(system_roles & {row["role_name"] for row in rows})
+
+    def test_every_demo_account_has_a_project_chat(self):
+        # Every project gets a chat room, but only its members and its
+        # organization's owners are in it.
+        for path in sorted(DemoPresetManager.PRESETS_DIR.glob("*.json")):
+            if path.stem == "glauth":
+                # Its users are the cases of an LDAP export test, which needs
+                # one who belongs nowhere.
+                continue
+            data = json.loads(path.read_text())
+            projects = data.get("projects") or []
+            in_a_chat = {
+                role["user_uuid"]
+                for role in data.get("user_roles") or []
+                if role.get("is_active", True)
+                and (
+                    role["scope_uuid"] in {p["uuid"] for p in projects}
+                    or role["role_name"] == "CUSTOMER.OWNER"
+                    and role["scope_uuid"] in {p["customer_uuid"] for p in projects}
+                )
+            }
+            left_out = [
+                user["username"]
+                for user in data.get("users") or []
+                if user.get("password")
+                and user.get("is_active", True)
+                and not (user.get("is_staff") or user.get("is_support"))
+                and user["uuid"] not in in_a_chat
+            ]
+            with self.subTest(preset=path.stem):
+                self.assertEqual(
+                    left_out,
+                    [],
+                    "Give them a role on a project, or run "
+                    f"scripts/add_demo_chat_project.py {path.name}",
+                )
 
 
 class FailedTableRollsBackTheCleanupTest(PresetSettingsTestMixin, TransactionTestCase):

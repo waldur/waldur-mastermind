@@ -245,6 +245,7 @@ class EncryptedFieldDiscoveryTest(SimpleTestCase):
                 "matrix_chat.MatrixHistoryExport.data_key",
                 "matrix_chat.MatrixTicketDraft.content",
                 "matrix_chat.MatrixUserProfile.recovery_key",
+                "matrix_chat.ParkedMatrixProfile.profile_data",
                 "structure.ServiceSettings.password",
                 "structure.ServiceSettings.token",
                 "waldur_auth_social.IdentityProvider.client_secret",
