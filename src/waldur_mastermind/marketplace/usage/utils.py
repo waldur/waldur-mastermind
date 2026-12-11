@@ -18,7 +18,7 @@ from rest_framework import exceptions as rf_exceptions
 from waldur_core.core import utils as core_utils
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
-from waldur_mastermind.marketplace import billing_mode, hooks
+from waldur_mastermind.marketplace import billing_mode, plugins
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
@@ -85,6 +85,17 @@ def import_current_usages(resource, usages=None, hourly_accumulation=False):
                 billing_period,
                 date,
             )
+
+
+def _mb_component_types(offering_type: str) -> frozenset[str]:
+    """The types of the built-in components the offering type's plugin stores
+    in MB and prices per GB (``Component.factor`` 1024); none for a type no
+    installed plugin declares."""
+    return frozenset(
+        component.type
+        for component in plugins.manager.get_components(offering_type)
+        if component.factor == 1024
+    )
 
 
 def _get_current_usage_row(resource, offering_component, billing_period, plan_period):
@@ -804,7 +815,7 @@ def get_components_usage_data(resources, for_current_month=False):
     the sum of its history. Their share of `usage` and `limit_usage`
     is also reported as `usage_terminated` and `limit_usage_terminated`.
     """
-    MB_COMPONENT_TYPES = hooks.get_mb_component_types()
+    MB_COMPONENT_TYPES = _mb_component_types(OPENSTACK_TENANT_OFFERING)
 
     # Exclude child offerings (OpenStack VM/Volume) — their component usages
     # overlap with the parent tenant offering and must not be summed together.
@@ -1058,7 +1069,7 @@ def get_components_usage_data_per_offering(resources):
     `limit_usage_terminated`.
     """
     today = datetime.date.today()
-    MB_COMPONENT_TYPES = hooks.get_mb_component_types()
+    MB_COMPONENT_TYPES = _mb_component_types(OPENSTACK_TENANT_OFFERING)
 
     # Exclude child offerings (OpenStack VM/Volume) — same rationale as
     # get_components_usage_data: VPC-level and VM-level usages must not be summed.

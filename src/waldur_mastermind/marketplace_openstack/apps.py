@@ -68,12 +68,6 @@ def _get_tenant_networks(tenant):
     ]
 
 
-def _get_mb_component_types() -> frozenset[str]:
-    from waldur_mastermind.marketplace_openstack import get_mb_component_types
-
-    return get_mb_component_types()
-
-
 class MarketplaceOpenStackConfig(AppConfig):
     name = "waldur_mastermind.marketplace_openstack"
     verbose_name = "Marketplace OpenStack"
@@ -113,7 +107,6 @@ class MarketplaceOpenStackConfig(AppConfig):
         # Instance and volume metrics are read from Nova, not reported.
         metrics_ingest.RESERVED_KEYS.update(INSTANCE_METRIC_KEYS + VOLUME_METRIC_KEYS)
 
-        marketplace_hooks.mb_component_types_provider.register(_get_mb_component_types)
         marketplace_hooks.service_settings_flavors_provider.register(
             _get_service_settings_flavors
         )
