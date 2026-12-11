@@ -12,10 +12,20 @@ role and days, criteria by name. A step is reported as moved only when its
 place relative to the other steps changed: the steps outside the longest run
 keeping their old relative order. Every change is either ``behaviour`` or
 ``cosmetic`` (names, descriptions and help texts).
+
+A form's questions are matched by text, a repeating group's columns within
+their group first. Where one question points at another -- a condition, a
+repeating group's column, a section, a column rule -- the export gives the
+other's position, which every question added above shifts; the comparison names
+the question pointed at instead. A reworded question is one removed and one
+added, but pointing at it is no change.
 """
 
+import collections
 import decimal
+import difflib
 import functools
+import json
 
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.enums import QuestionTypes
@@ -202,20 +212,41 @@ def _with_form_defaults(values, kind):
     return merged
 
 
-def _text_at(texts, position):
-    if isinstance(position, int) and not isinstance(position, bool):
-        if 0 <= position < len(texts):
-            return texts[position]
-    return position
+def _canonical(value):
+    return json.dumps(value, sort_keys=True, default=str)
+
+
+def _as_set(values):
+    """``values``, whose order and repeats mean nothing, in a fixed order."""
+    unique = {_canonical(value): value for value in values}
+    return [unique[key] for key in sorted(unique)]
+
+
+def _normalise_condition(dependency):
+    """A condition with the operator an import gives it when left out, and
+    its answers in a fixed order: no operator looks at theirs."""
+    if not isinstance(dependency, dict):
+        return dependency
+    operator = checklist_models.QuestionDependency._meta.get_field("operator")
+    dependency = {
+        **dependency,
+        "operator": dependency.get("operator") or operator.default,
+    }
+    if isinstance(dependency.get("required_answer_value"), list):
+        dependency["required_answer_value"] = _as_set(
+            dependency["required_answer_value"]
+        )
+    return dependency
 
 
 def _normalise_form(form):
+    """``form`` with its defaults. Questions still point at each other by
+    position, so each keeps its place; ``_form_changes`` names them."""
     form = _with_form_defaults(form, "form")
-    exported = form.get("questions") or []
-    texts = [q.get("description") if isinstance(q, dict) else None for q in exported]
     questions = []
-    for question in exported:
+    for question in form.get("questions") or []:
         if not isinstance(question, dict):
+            questions.append({})
             continue
         question = _with_form_defaults(question, "question")
         # Options by label, in their order: an import numbers them.
@@ -226,23 +257,16 @@ def _normalise_form(form):
                 enumerate(options), key=lambda p: (p[1].get("order") or 0, p[0])
             )
         ]
-        question["dependencies"] = list(question.get("dependencies") or [])
-        # A section by its text: its position moves with every question added
-        # above it.
-        section = question.get("section")
-        if isinstance(section, int) and 0 <= section < len(texts):
-            question["section"] = texts[section]
-        # A repeating group's rules name its questions by position too.
+        question["dependencies"] = [
+            _normalise_condition(d) for d in question.get("dependencies") or []
+        ]
         question["column_totals"] = [
-            {**rule, "question": _text_at(texts, rule.get("question"))}
+            {**rule, "exact": bool(rule.get("exact"))}
             if isinstance(rule, dict)
             else rule
             for rule in question.get("column_totals") or []
         ]
-        question["unique_columns"] = [
-            _text_at(texts, position)
-            for position in question.get("unique_columns") or []
-        ]
+        question["unique_columns"] = list(question.get("unique_columns") or [])
         questions.append(question)
     form["questions"] = questions
     return form
@@ -447,23 +471,224 @@ def _entities(old, new, order=None, ignored=frozenset()):
     return result
 
 
-def _questions_by_text(questions):
-    """Questions keyed by their text. A title, instructions or section adds its
-    type, as a section is easily named like a question; repeats are numbered."""
-    keyed = {}
-    for question in questions or []:
-        text = question.get("description")
-        if text is None:
-            continue
-        kind = question.get("question_type")
-        if kind in QuestionTypes.DISPLAY_ONLY_TYPES:
-            text = f"{text} ({kind})"
-        key, repeat = text, 1
-        while key in keyed:
-            repeat += 1
-            key = f"{text} ({repeat})"
-        keyed[key] = question
-    return keyed
+# The fields of a question that point at other questions by position.
+_REFERENCE_FIELDS = (
+    "parent",
+    "section",
+    "dependencies",
+    "column_totals",
+    "unique_columns",
+)
+
+
+def _question_text(question):
+    """A question's text. A title, instructions or section adds its type, as a
+    section is easily named like a question."""
+    text = question.get("description")
+    kind = question.get("question_type")
+    if text is not None and kind in QuestionTypes.DISPLAY_ONLY_TYPES:
+        return f"{text} ({kind})"
+    return text
+
+
+def _at(items, position):
+    """The item at ``position``, or None when it points at no question."""
+    if isinstance(position, int) and not isinstance(position, bool):
+        if 0 <= position < len(items):
+            return items[position]
+    return None
+
+
+def _parent(questions, position):
+    """The position of the group of the question at ``position``, or None
+    when it is in none or its ``parent`` points at no question."""
+    parent = questions[position].get("parent")
+    return parent if _at(questions, parent) is not None else None
+
+
+class _QuestionMatch:
+    """The questions of two versions of a form, matched to each other.
+
+    ``pairs`` gives the new position of each old question kept, ``reworded``
+    that of each old question replaced, in its place, by one that differs only
+    in its text. ``old_names`` and ``new_names`` name the questions by
+    position: alike when kept, differently when not.
+    """
+
+    def __init__(self, old, new):
+        self.old, self.new = old, new
+        self.old_texts = [_question_text(q) for q in old]
+        self.new_texts = [_question_text(q) for q in new]
+        self.pairs, self.reworded = {}, {}
+        # Groups before their columns, which are matched within their group.
+        for columns in (False, True):
+            self._match_texts(columns)
+            self._match_reworded(columns)
+        # What is left has moved to another group, or in or out of one.
+        self._pair_up(
+            [(i, text) for i, text in enumerate(self.old_texts)],
+            [(j, text) for j, text in enumerate(self.new_texts)],
+        )
+        self._name()
+
+    def _positions(self, questions, columns):
+        return [
+            i
+            for i in range(len(questions))
+            if (_parent(questions, i) is not None) == columns
+        ]
+
+    def _old_parent(self, position):
+        """The new position of the group of the old question."""
+        parent = _parent(self.old, position)
+        if parent is None:
+            return None
+        return self.pairs.get(parent, self.reworded.get(parent))
+
+    def _pair_up(self, old, new):
+        """Pair the unmatched questions of equal keys, in their order."""
+        taken = set(self.pairs.values())
+        waiting = collections.defaultdict(collections.deque)
+        for j, key in new:
+            if j not in taken and self.new_texts[j] is not None:
+                waiting[key].append(j)
+        for i, key in old:
+            if i not in self.pairs and waiting.get(key):
+                self.pairs[i] = waiting[key].popleft()
+
+    def _match_texts(self, columns):
+        self._pair_up(
+            [
+                (i, (self.old_texts[i], self._old_parent(i)))
+                for i in self._positions(self.old, columns)
+                if not columns or self._old_parent(i) is not None
+            ],
+            [
+                (j, (self.new_texts[j], _parent(self.new, j)))
+                for j in self._positions(self.new, columns)
+            ],
+        )
+
+    def _match_reworded(self, columns):
+        """Match the questions between the same neighbours whose settings are
+        the same, one text having gone and the other come."""
+        old = self._positions(self.old, columns)
+        new = self._positions(self.new, columns)
+        kept = set(self.pairs.values())
+        matcher = difflib.SequenceMatcher(
+            None,
+            [("kept", self.pairs[i]) if i in self.pairs else ("old", i) for i in old],
+            [("kept", j) if j in kept else ("new", j) for j in new],
+            autojunk=False,
+        )
+        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+            if tag != "replace" or i2 - i1 != j2 - j1:
+                continue
+            for i, j in zip(old[i1:i2], new[j1:j2]):
+                if self._is_reworded(i, j, columns):
+                    self.reworded[i] = j
+
+    def _is_reworded(self, i, j, columns):
+        a, b = self.old_texts[i], self.new_texts[j]
+        if a is None or b is None:
+            return False
+        # A question that only moved is in both versions as often.
+        if self.old_texts.count(a) <= self.new_texts.count(a):
+            return False
+        if self.new_texts.count(b) <= self.old_texts.count(b):
+            return False
+        if columns and self._old_parent(i) != _parent(self.new, j):
+            return False
+        ignored = frozenset({"description", "order", *_REFERENCE_FIELDS})
+        return not _flat(self.old[i], self.new[j], ignored)
+
+    def _name(self):
+        """Name each question by its text. A column adds its group where
+        columns of other groups share its text; what still repeats is
+        numbered."""
+        shared, groups = set(), []
+        for questions, texts in (
+            (self.old, self.old_texts),
+            (self.new, self.new_texts),
+        ):
+            groups.append([_at(texts, q.get("parent")) for q in questions])
+            within = collections.defaultdict(set)
+            for text, group in zip(texts, groups[-1]):
+                within[text].add(group)
+            shared.update(t for t, parents in within.items() if len(parents) > 1)
+        taken = set()
+
+        def name(text, group):
+            if text is None:
+                return None
+            if text in shared and group is not None:
+                text = f"{text} ({group})"
+            result, repeat = text, 1
+            while result in taken:
+                repeat += 1
+                result = f"{text} ({repeat})"
+            taken.add(result)
+            return result
+
+        self.new_names = [name(t, g) for t, g in zip(self.new_texts, groups[1])]
+        self.old_names = [
+            self.new_names[self.pairs[i]] if i in self.pairs else name(text, group)
+            for i, (text, group) in enumerate(zip(self.old_texts, groups[0]))
+        ]
+
+    def questions(self):
+        """The questions of both versions by name, those each points at named
+        too. A reference that still points at the same question, reworded, is
+        no change."""
+        # The old questions, named as they are in the new version.
+        renamed = [
+            self.new_names[self.reworded[i]] if i in self.reworded else name
+            for i, name in enumerate(self.old_names)
+        ]
+        old = {}
+        for i, name in enumerate(self.old_names):
+            if name is None:
+                continue
+            old[name] = _name_references(self.old[i], self.old_names)
+            if i in self.pairs:
+                same_as_new = _name_references(self.old[i], renamed)
+                now = _name_references(self.new[self.pairs[i]], self.new_names)
+                for field in _REFERENCE_FIELDS:
+                    if same_as_new.get(field) == now.get(field):
+                        old[name][field] = now.get(field)
+        new = {
+            name: _name_references(self.new[j], self.new_names)
+            for j, name in enumerate(self.new_names)
+            if name is not None
+        }
+        return old, new
+
+
+def _name_references(question, names):
+    """``question`` with the questions it points at named instead of given by
+    position; a position that points at no question stays as it is. Conditions
+    are combined with and/or and column rules all apply, so each are a set."""
+
+    def named(position):
+        name = _at(names, position)
+        return position if name is None else name
+
+    def named_in(items, field):
+        return _as_set(
+            {**item, field: named(item.get(field))} if isinstance(item, dict) else item
+            for item in items or []
+        )
+
+    return {
+        **question,
+        "parent": named(question.get("parent")),
+        "section": named(question.get("section")),
+        "dependencies": named_in(question.get("dependencies"), "depends_on"),
+        "column_totals": named_in(question.get("column_totals"), "question"),
+        "unique_columns": _as_set(
+            named(position) for position in question.get("unique_columns") or []
+        ),
+    }
 
 
 def _form_changes(old, new):
@@ -477,8 +702,9 @@ def _form_changes(old, new):
             continue
         a, b = old[name], new[name]
         fields = _flat(a, b, frozenset({"name", "questions"}))
-        questions_a = _questions_by_text(a.get("questions"))
-        questions_b = _questions_by_text(b.get("questions"))
+        questions_a, questions_b = _QuestionMatch(
+            a["questions"], b["questions"]
+        ).questions()
         fields.extend(
             _keyed_changes(
                 "questions",
