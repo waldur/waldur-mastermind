@@ -278,6 +278,7 @@ dev = [
     "django-stubs-ext>=5.2.2,<6.0.0",
     "libcst>=1.8.6",
     "memray>=1.19.3",
+    "django-linear-migrations>=2.19.0,<3.0.0",
     { include-group = "tach" },
 ]
 tach = [

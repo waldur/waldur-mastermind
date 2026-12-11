@@ -630,15 +630,19 @@ def _validate() -> None:
     result = run(
         "uv", "run", "waldur", "makemigrations", "--check", "--dry-run", check=False
     )
-    if "No changes detected" not in result.stdout + result.stderr:
+    output = result.stdout + result.stderr
+    if "No changes detected" not in output:
+        # System check errors (django-linear-migrations' dlm.E00x among them)
+        # come on stderr, model drift on stdout.
         raise RuntimeError(
-            "migration state drifted from models:\n" + result.stdout[-800:]
+            "makemigrations --check failed after the squash:\n" + output[-800:]
         )
 
 
 def squash_range(app: str, start: str | None, end: str | None) -> str:
     """Squash originals [start..end] (defaults: whole app) into one regenerated migration."""
     mdir = Path(global_apps.get_app_config(app).path) / "migrations"
+    max_migration = mdir / "max_migration.txt"
     files = sorted(mdir.glob("[0-9]*.py"), key=lambda p: (_num(p), p.stem))
     squashes = {p.stem: _replaces_of(p) for p in files if _replaces_of(p)}
     originals = [p.stem for p in files if p.stem not in squashes]
@@ -669,6 +673,8 @@ def squash_range(app: str, start: str | None, end: str | None) -> str:
             target.write_text(backup)
 
     try:
+        if max_migration.exists():
+            edited[max_migration] = max_migration.read_text()
         in_place = next(
             (s for s, r in squashes.items() if r[0] == start and r[-1] == end), None
         )
@@ -707,6 +713,11 @@ def squash_range(app: str, start: str | None, end: str | None) -> str:
             strip_run_ops(created)
         target = mdir / f"{name}.py"
         backup = target.read_text() if in_place else None
+        if max_migration.exists():
+            # django-linear-migrations' squashmigrations records the squash as
+            # the app's latest migration. That holds only when the range ends at
+            # the last original; otherwise the latest stays what it was.
+            max_migration.write_text(f"{name}\n" if is_leaf else edited[max_migration])
         ops = regenerate(app, name, end, to_models=is_leaf)
         run("uvx", "ruff", "check", "--fix", "-q", str(target), check=False)
         run("uvx", "ruff", "format", "-q", str(target))

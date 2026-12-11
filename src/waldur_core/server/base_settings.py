@@ -2,6 +2,7 @@
 Django base settings for Waldur Core.
 """
 
+import importlib.util
 import locale
 
 # Build paths inside the project like this: os.path.join(BASE_DIR, ...)
@@ -359,6 +360,15 @@ for ext in WaldurExtension.get_extensions():
 # Composition-layer app loaded after all extensions so DemoPresetsConfig.ready()
 # runs after marketplace, chat, invoices, proposal, and other business apps.
 INSTALLED_APPS += ("waldur_mastermind.demo_presets",)
+
+# django-linear-migrations keeps each app's latest migration in
+# migrations/max_migration.txt, so two merge requests that add a migration to
+# the same app conflict in git instead of leaving develop with two leaves. It is
+# a development tool: installed with the dev dependency group only, so the
+# runtime image neither carries nor loads it. Its system checks (dlm.E00x) run
+# in CI's "Check database migrations" job.
+if importlib.util.find_spec("django_linear_migrations"):
+    INSTALLED_APPS += ("django_linear_migrations",)
 
 # Lock the account, not the address: many users share an address (a campus,
 # a company proxy, the ingress itself), and one user's failures must not lock
