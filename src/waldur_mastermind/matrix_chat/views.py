@@ -52,7 +52,8 @@ from waldur_core.core.views import ActionsViewSet
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.structure import permissions as structure_permissions
-from waldur_core.structure.models import Project
+from waldur_core.structure.filters import NameFilterSet
+from waldur_core.structure.models import Customer, Project
 
 from . import (
     appservice_registration,
@@ -164,6 +165,12 @@ class MatrixRoomViewSet(MatrixEnabledWriteGuardMixin, ActionsViewSet):
                 "and support see all."
             )
         ],
+        "eligible_customers": [
+            access.custom(
+                "Lists the organizations of the projects eligible_projects "
+                "shows the caller."
+            )
+        ],
         "open": [
             access.custom(
                 "A room the caller sees, of which the caller is a current member, "
@@ -218,46 +225,44 @@ class MatrixRoomViewSet(MatrixEnabledWriteGuardMixin, ActionsViewSet):
     @extend_schema(
         summary="List projects the caller can create a Matrix room for",
         responses={200: serializers.EligibleProjectSerializer(many=True)},
-        parameters=[
-            OpenApiParameter(
-                "customer_uuid",
-                str,
-                OpenApiParameter.QUERY,
-                description="Limit results to projects under this customer.",
-                required=False,
-            ),
-        ],
         description="Returns projects where the caller holds MATRIX_ROOM.CREATE "
         "on the project or its organization (staff and support see all) and no "
         "MatrixRoom row exists yet. Existing archived rooms still block "
         "creation, so projects with any room are excluded.",
     )
-    @action(detail=False, methods=["get"])
+    @action(
+        detail=False, methods=["get"], filterset_class=filters.EligibleProjectFilter
+    )
     def eligible_projects(self, request):
-        user = request.user
-        projects = room_provisioning.creatable_projects(user)
+        projects = self.filter_queryset(
+            room_provisioning.eligible_projects(request.user)
+            .select_related("customer")
+            .order_by("name")
+        )
+        serializer = serializers.EligibleProjectSerializer(
+            self.paginate_queryset(projects), many=True
+        )
+        return self.get_paginated_response(serializer.data)
 
-        customer_uuid = request.query_params.get("customer_uuid")
-        if customer_uuid:
-            projects = projects.filter(customer__uuid=customer_uuid)
-
-        project_ct = ContentType.objects.get_for_model(Project)
-        taken_project_ids = models.MatrixRoom.objects.filter(
-            content_type=project_ct
-        ).values_list("object_id", flat=True)
-        projects = projects.exclude(id__in=taken_project_ids).select_related("customer")
-
-        data = [
-            {
-                "uuid": p.uuid.hex,
-                "name": p.name,
-                "customer_uuid": p.customer.uuid.hex,
-                "customer_name": p.customer.name,
-            }
-            for p in projects
-        ]
-        serializer = serializers.EligibleProjectSerializer(data, many=True)
-        return Response(serializer.data)
+    @extend_schema(
+        summary="List organizations with projects the caller can create a Matrix room for",
+        responses={200: serializers.EligibleCustomerSerializer(many=True)},
+        description="Returns organizations with at least one project listed by "
+        "eligible_projects.",
+    )
+    @action(detail=False, methods=["get"], filterset_class=NameFilterSet)
+    def eligible_customers(self, request):
+        customers = self.filter_queryset(
+            Customer.objects.filter(
+                id__in=room_provisioning.eligible_projects(request.user).values(
+                    "customer_id"
+                )
+            ).order_by("name")
+        )
+        serializer = serializers.EligibleCustomerSerializer(
+            self.paginate_queryset(customers), many=True
+        )
+        return self.get_paginated_response(serializer.data)
 
     @extend_schema(
         summary="List room members",

@@ -66,6 +66,20 @@ def creatable_projects(user):
     )
 
 
+def without_room(projects):
+    """The projects that have no room yet. An archived room counts as one:
+    `MatrixRoom` is unique per scope, so it still blocks creation."""
+    taken_project_ids = models.MatrixRoom.objects.filter(
+        content_type=ContentType.objects.get_for_model(Project)
+    ).values("object_id")
+    return projects.exclude(id__in=taken_project_ids)
+
+
+def eligible_projects(user):
+    """Projects the user can create a room for now."""
+    return without_room(creatable_projects(user))
+
+
 # Who can_create_room lets create a room for the project a request names:
 # MATRIX_ROOM.CREATE on the project or its organization, or global support.
 # Change the two together.
