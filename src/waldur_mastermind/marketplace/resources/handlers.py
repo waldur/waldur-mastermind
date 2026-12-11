@@ -342,14 +342,32 @@ def sync_limits(sender, instance: Resource, created=False, **kwargs):
     transaction.on_commit(lambda: usage_handlers.update_or_create_quotas(instance))
 
 
+def _without_policy_attribution(attributes) -> dict:
+    """``attributes`` less the ``_policy_attribution`` bookkeeping."""
+    if not isinstance(attributes, dict):
+        return attributes
+    return {k: v for k, v in attributes.items() if k != "_policy_attribution"}
+
+
 def resource_has_been_changed(sender, instance: Resource, created=False, **kwargs):
-    """Log resource changes."""
+    """Log resource changes.
+
+    A change to ``attributes`` that only records who set ``paused`` or
+    ``downscaled`` (``_policy_attribution``, written with the flag by staff and
+    by policies) is not logged: the flag's own change says it, and logging the
+    whole dict would put everything else in ``attributes`` -- credentials of
+    some plugins -- in the event and the email to the project's members.
+    """
     if created:
         return
 
     changed_fields = instance.tracker.changed().copy()
     for field in resources_models.Resource.NON_LOGGABLE_FIELDS:
         changed_fields.pop(field, None)
+    if "attributes" in changed_fields and _without_policy_attribution(
+        changed_fields["attributes"]
+    ) == _without_policy_attribution(instance.attributes):
+        changed_fields.pop("attributes")
 
     if not changed_fields:
         return

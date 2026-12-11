@@ -930,6 +930,10 @@ class DirectCommandsTest(test.APITestCase):
         self.resource.refresh_from_db()
         self.assertTrue(self.resource.paused)
         self.assertFalse(self.resource.paused_by_grace_period)
+        # The pause is staff's now.
+        entry = self.resource.attributes["_policy_attribution"]["paused"]
+        self.assertEqual(entry["source"], services.STAFF_ATTRIBUTION_SOURCE)
+        self.assertEqual(entry["user_uuid"], self.staff.uuid.hex)
 
     def test_slug_of_a_provisioned_resource_is_changed_by_staff_only(self):
         stale = self.stale()

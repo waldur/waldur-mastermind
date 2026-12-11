@@ -18,6 +18,7 @@ from waldur_mastermind.chat.tools.account.explain_resource_paused_reason import 
 from waldur_mastermind.chat.tools.enums import ToolCategory, ToolName
 from waldur_mastermind.chat.tools.registry import tool_registry
 from waldur_mastermind.invoices.tests import factories as invoices_factories
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 
 
@@ -185,6 +186,46 @@ class ExplainResourcePausedReasonToolTest(TestCase):
         self.assertEqual(result["data"]["primary_cause"], "manual")
         self.assertIsNone(result["data"]["attribution"])
         self.assertIn("manual", result["summary"].lower())
+        assert_matches_output_schema(self.tool, result)
+
+    def test_staff_pause_is_reported_as_manual(self):
+        resource = self._make_resource(name="Staff Pause VM", paused=False)
+        resources_services.set_paused(
+            resource=resource, paused=True, actor=self.fixture.staff
+        )
+
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"resource_uuid": str(resource.uuid)}
+        )
+        self.assertEqual(result["data"]["primary_cause"], "manual")
+        self.assertEqual(result["data"]["attribution"]["source"], "staff")
+        self.assertIsNone(result["data"]["policy_details"])
+        self.assertIn("manually by staff", result["summary"])
+        assert_matches_output_schema(self.tool, result)
+
+    def test_staff_pause_after_a_stale_policy_entry_is_manual(self):
+        """A SLURM policy paused and lifted the resource earlier, leaving its
+        entry; staff then paused it."""
+        stale = _attribution_blob(
+            "SlurmPeriodicUsagePolicy",
+            "93000000000000000000000000000002",
+            self.fixture.project.name,
+            limit_cost="0",
+        )
+        resource = self._make_resource(
+            name="Stale Entry VM",
+            paused=False,
+            attributes={"_policy_attribution": {"paused": stale}},
+        )
+        resources_services.set_paused(
+            resource=resource, paused=True, actor=self.fixture.staff
+        )
+
+        result = self.tool.execute(
+            AccessContext(self.fixture.staff), {"resource_uuid": str(resource.uuid)}
+        )
+        self.assertEqual(result["data"]["primary_cause"], "manual")
+        self.assertNotIn("SLURM", result["summary"])
         assert_matches_output_schema(self.tool, result)
 
     def test_project_end_date_grace_period_compounds(self):
