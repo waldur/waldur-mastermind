@@ -528,6 +528,15 @@ def _import_offering_endpoints(offering, endpoints_data):
             ENDPOINT_IMPORT_FIELDS,
             path,
         )
+        if "url" in values:
+            # Held to the provider's allowed domains like an endpoint added
+            # through the API; the field validators check only the URL.
+            try:
+                offering_checks.check_endpoint_url(offering, values["url"])
+            except rf_exceptions.ValidationError as error:
+                detail = error.detail
+                message = detail[0] if isinstance(detail, list) else str(detail)
+                raise _import_error(f"{path}.url", message) from None
         endpoint, created = catalog_models.OfferingAccessEndpoint.objects.get_or_create(
             offering=offering,
             name=endpoint_name,

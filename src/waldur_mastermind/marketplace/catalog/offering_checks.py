@@ -19,7 +19,10 @@ from rest_framework import exceptions as rf_exceptions
 
 from waldur_core.core import yaml_utils
 from waldur_core.core.permissions import has_staff_access
-from waldur_core.core.validators import is_potentially_dangerous_regex
+from waldur_core.core.validators import (
+    BackendURLValidator,
+    is_potentially_dangerous_regex,
+)
 from waldur_core.permissions import models as permission_models
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import (
@@ -515,12 +518,21 @@ def check_backend_id_rules(rules):
             )
 
 
-def check_endpoint_domain(offering: catalog_models.Offering, url: str) -> None:
-    """Refuse an endpoint URL outside the service provider's allowed domains.
+def check_endpoint_url(offering: catalog_models.Offering, url: str) -> None:
+    """Refuse an endpoint URL that is not a valid backend URL, or that lies
+    outside the service provider's allowed domains.
 
     Applies to an offering's endpoints and to a resource's alike: HomePort sends
     a revealed API key to a resource's endpoint, so it is held to the same list.
+    The URL check runs here too, not only in the serializers, because a script
+    offering's creation script returns endpoints that no serializer sees, and
+    HomePort renders each one as a link.
     """
+    try:
+        BackendURLValidator()(url)
+    except ValidationError as error:
+        raise rf_exceptions.ValidationError(error.messages)
+
     # Read fresh rather than through the cached Offering.service_provider: a
     # provider registered after the offering was loaded must still be enforced.
     service_provider = catalog_models.ServiceProvider.objects.filter(

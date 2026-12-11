@@ -1836,7 +1836,7 @@ class BaseProviderOfferingViewSet(
         serializer.is_valid(raise_exception=True)
 
         url = serializer.validated_data["url"]
-        offering_checks.check_endpoint_domain(offering, url)
+        offering_checks.check_endpoint_url(offering, url)
 
         endpoint = catalog_models.OfferingAccessEndpoint.objects.create(
             offering=offering,
@@ -1876,7 +1876,7 @@ class BaseProviderOfferingViewSet(
 
         if "url" in serializer.validated_data:
             url = serializer.validated_data["url"]
-            offering_checks.check_endpoint_domain(offering, url)
+            offering_checks.check_endpoint_url(offering, url)
             endpoint.url = url
         if "name" in serializer.validated_data:
             endpoint.name = serializer.validated_data["name"]
