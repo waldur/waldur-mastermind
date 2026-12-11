@@ -1,8 +1,10 @@
-"""An answer may send back only the stored files its own checklist holds.
+"""An answer may send back only the stored files its own question holds.
 
-An already-stored file entry (an id, no content) is kept as it is sent, and
-whoever wrote an answer naming a file may download it. Naming a file stored
-for another checklist would hand its author that file.
+An already-stored file entry (an id, no content) is kept as it is sent,
+unchecked, and whoever wrote an answer naming a file may download it. Naming
+a file stored for another checklist would hand its author that file; naming
+one stored for another question of the same checklist would skip this
+question's limits.
 """
 
 import base64
@@ -92,6 +94,30 @@ class StoredFileReferenceTest(test.APITestCase):
             self._download(self.attacker.owner).status_code,
             status.HTTP_404_NOT_FOUND,
         )
+
+    def test_a_file_stored_for_another_question_is_refused(self):
+        limited = factories.QuestionFactory(
+            checklist=self.checklist,
+            question_type=QuestionTypes.FILE,
+            allowed_file_types=[".pdf"],
+            max_pdf_pages=1,
+        )
+        self.client.force_authenticate(self.victim.owner)
+        response = self.client.post(
+            structure_factories.ProjectFactory.get_url(
+                self.victim.project, action="submit_answers"
+            ),
+            [
+                {
+                    "question_uuid": str(limited.uuid),
+                    "answer_data": dict(self.stored_file),
+                }
+            ],
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(models.Answer.objects.filter(question=limited).exists())
 
     def test_one_foreign_file_among_new_uploads_refuses_the_answer(self):
         response = self._submit(

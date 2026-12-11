@@ -6991,6 +6991,10 @@ class Command(BaseCommand):
                         "requires_review", False
                     ),
                     "max_files_count": question_data.get("max_files"),
+                    "max_pdf_pages": question_data.get("max_pdf_pages"),
+                    "allowed_file_types": question_data.get("allowed_file_types") or [],
+                    "allowed_mime_types": question_data.get("allowed_mime_types") or [],
+                    "max_file_size_mb": question_data.get("max_file_size_mb"),
                     "min_files_count": question_data.get("min_files"),
                     "min_selections": question_data.get("min_selections"),
                     "max_selections": question_data.get("max_selections"),

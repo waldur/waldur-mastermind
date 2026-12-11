@@ -162,6 +162,16 @@ class MultipleFilesLimitTest(CountLimitMixin, TestCase):
         self.assertFalse(valid)
         self.assertIn("Upload at most 2 files.", str(serializer.errors))
 
+    @mock.patch.object(models, "count_pdf_pages")
+    def test_too_many_files_are_refused_before_any_is_read(self, count_pdf_pages):
+        question = self.multiple_files(
+            max_files_count=2, allowed_file_types=[".pdf"], max_pdf_pages=3
+        )
+        serializer, valid = self.validate(question, [PDF_UPLOAD] * 50)
+        self.assertFalse(valid)
+        self.assertIn("Upload at most 2 files.", str(serializer.errors))
+        count_pdf_pages.assert_not_called()
+
 
 @mock.patch.object(
     tasks.recompute_checklist_completions,

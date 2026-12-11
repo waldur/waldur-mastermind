@@ -1,9 +1,16 @@
 import base64
+import binascii
 import datetime
 import decimal
+import hashlib
 import math
+import pathlib
+import subprocess
+import sys
+import threading
 import unicodedata
 import uuid
+from collections import OrderedDict
 from typing import NamedTuple
 
 from django.contrib.contenttypes.fields import GenericForeignKey
@@ -20,6 +27,78 @@ from waldur_core.media import models as media_models
 from waldur_core.media import utils as media_utils
 
 from . import enums, utils
+
+# A PDF is parsed in a child process (pdf_pages.py) held to these limits: a
+# small crafted file can keep a parser busy for minutes or fill memory, and
+# pypdf logs a warning for each broken object of it. The child's log output is
+# discarded.
+PDF_PAGE_COUNT_CPU_SECONDS = 3
+PDF_PAGE_COUNT_TIMEOUT_SECONDS = 10
+PDF_PAGE_COUNT_MEMORY_BYTES = 512 * 1024 * 1024
+PDF_PAGE_COUNT_MAX_STREAM_BYTES = 16 * 1024 * 1024
+PDF_PAGE_COUNT_SCRIPT = str(pathlib.Path(__file__).with_name("pdf_pages.py"))
+
+
+# Page counts of recent PDFs by their SHA-256, for this process: a file is
+# checked when its answer is validated and again when it is stored, by
+# different Question instances. Only a definite result is kept, a number of
+# pages or "locked"; a file that could not be read, perhaps because the
+# machine was busy, is read again next time.
+PDF_PAGE_COUNT_CACHE_SIZE = 256
+_pdf_page_count_cache: OrderedDict[str, str] = OrderedDict()
+_pdf_page_count_lock = threading.Lock()
+
+
+def count_pdf_pages(content: bytes, name: str) -> int:
+    """How many pages the PDF ``content`` has. A file that cannot be read as
+    a PDF within the limits above, or that needs a password to open, raises
+    ValueError naming it."""
+    key = hashlib.sha256(content).hexdigest()
+    with _pdf_page_count_lock:
+        output = _pdf_page_count_cache.get(key)
+        if output is not None:
+            _pdf_page_count_cache.move_to_end(key)
+    if output is None:
+        output = _read_pdf_pages(content)
+        if output == "locked" or output.isdigit():
+            with _pdf_page_count_lock:
+                _pdf_page_count_cache[key] = output
+                while len(_pdf_page_count_cache) > PDF_PAGE_COUNT_CACHE_SIZE:
+                    _pdf_page_count_cache.popitem(last=False)
+    if output == "locked":
+        raise ValueError(
+            _("“%(name)s” is protected by a password; upload it without one.")
+            % {"name": name}
+        )
+    if not output.isdigit():
+        raise ValueError(_("“%(name)s” could not be read as a PDF.") % {"name": name})
+    return int(output)
+
+
+def _read_pdf_pages(content: bytes) -> str:
+    """The line ``pdf_pages.py`` prints for ``content``, or an empty string
+    when it did not finish within its limits."""
+    try:
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                PDF_PAGE_COUNT_SCRIPT,
+                str(PDF_PAGE_COUNT_CPU_SECONDS),
+                str(PDF_PAGE_COUNT_MEMORY_BYTES),
+                str(PDF_PAGE_COUNT_MAX_STREAM_BYTES),
+            ],
+            input=content,
+            capture_output=True,
+            timeout=PDF_PAGE_COUNT_TIMEOUT_SECONDS,
+            check=False,
+        )
+        if result.returncode != 0:
+            return ""
+        return result.stdout.decode("ascii", "replace").strip()
+    except (subprocess.TimeoutExpired, OSError):
+        return ""
+
 
 # Question types a repeating group's answers may be told to differ in: those
 # whose answers compare as values.
@@ -409,6 +488,14 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         help_text=_(
             "Maximum number of files allowed for MULTIPLE_FILES type questions. "
             "If not set, no count limit is enforced."
+        ),
+    )
+    max_pdf_pages = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text=_(
+            "Most pages a PDF uploaded to a FILE or MULTIPLE_FILES question may "
+            "have. Only for questions that accept PDF files alone."
         ),
     )
     min_files_count = models.PositiveIntegerField(
@@ -1083,25 +1170,31 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
     def _process_single_file(self, file_data, validate_only=False):
         """Process and validate a single file. Returns processed file data or raises exception if invalid."""
         if not isinstance(file_data, dict):
-            raise ValueError("File data must be a dictionary")
+            raise ValueError(_("Each file must be an object with a name and content."))
 
         # Check required fields
         required_fields = ["name", "content"]
         if not all(key in file_data for key in required_fields):
-            raise ValueError("Missing required fields: name, content")
+            raise ValueError(_("Each file needs a name and content."))
+        name = str(file_data.get("name", ""))
 
         # Validate and process base64 content
         content_str = file_data.get("content", "")
         if not content_str:
-            raise ValueError("Empty content")
+            raise ValueError(_("“%(name)s” is empty.") % {"name": name})
 
         # Decode base64 content with validation
-        file_content = base64.b64decode(content_str, validate=True)
+        try:
+            file_content = base64.b64decode(content_str, validate=True)
+        except (binascii.Error, TypeError, ValueError):
+            raise ValueError(
+                _("The content of “%(name)s” is not base64 encoded.") % {"name": name}
+            )
         actual_file_size = len(file_content)
 
         # Ensure we actually have some content
         if actual_file_size == 0:
-            raise ValueError("Empty file content after decoding")
+            raise ValueError(_("“%(name)s” is empty.") % {"name": name})
 
         # Detect MIME type from actual content for security
         import magic
@@ -1116,7 +1209,10 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             )
             allowed_extensions = [ext.lower() for ext in self.allowed_file_types]
             if file_ext not in allowed_extensions:
-                raise ValueError(f"File extension {file_ext} not allowed")
+                raise ValueError(
+                    _("“%(name)s”: files of type %(type)s are not accepted here.")
+                    % {"name": name, "type": file_ext or _("(none)")}
+                )
 
         # Check MIME type if restrictions are set
         if self.allowed_mime_types:
@@ -1128,14 +1224,30 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                     for allowed in self.allowed_mime_types
                 )
                 if not wildcard_match:
-                    raise ValueError(f"MIME type {detected_mime_type} not allowed")
+                    raise ValueError(
+                        _("“%(name)s”: content of type %(type)s is not accepted here.")
+                        % {"name": name, "type": detected_mime_type}
+                    )
 
         # Check file size if limit is set
         if self.max_file_size_mb:
             max_size_bytes = self.max_file_size_mb * 1024 * 1024
             if actual_file_size > max_size_bytes:
                 raise ValueError(
-                    f"File size {actual_file_size} exceeds limit {max_size_bytes}"
+                    _("“%(name)s” is %(size)s MB; the limit is %(limit)s MB.")
+                    % {
+                        "name": name,
+                        "size": f"{actual_file_size / 1024 / 1024:.1f}",
+                        "limit": self.max_file_size_mb,
+                    }
+                )
+
+        if self.max_pdf_pages:
+            pages = count_pdf_pages(file_content, name)
+            if pages > self.max_pdf_pages:
+                raise ValueError(
+                    _("“%(name)s” has %(pages)s pages, limit %(limit)s.")
+                    % {"name": name, "pages": pages, "limit": self.max_pdf_pages}
                 )
 
         if validate_only:
@@ -1151,31 +1263,37 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
 
     def is_valid_file_answer(self, answer_data) -> bool:
         """Validate file answer data against file constraints."""
+        return self.file_answer_error(answer_data) is None
+
+    def file_answer_error(self, answer_data) -> str | None:
+        """Why a FILE or MULTIPLE_FILES answer cannot be saved, as a message
+        naming the file; None if it can."""
         if self.question_type == "file":
             if not isinstance(answer_data, dict):
-                return False
+                return _("The answer must be a file.")
             files = [answer_data]
         elif self.question_type == "multiple_files":
             if not isinstance(answer_data, list):
-                return False
+                return _("The answer must be a list of files.")
             files = answer_data
         else:
-            return True
+            return None
 
-        # Validate each file using the helper method
-        try:
-            for file_data in files:
-                # Skip already-processed files (have stored_file_id, no raw content)
-                if (
-                    isinstance(file_data, dict)
-                    and "stored_file_id" in file_data
-                    and "content" not in file_data
-                ):
-                    continue
+        for file_data in files:
+            # Skip already-processed files (have stored_file_id, no raw content)
+            if (
+                isinstance(file_data, dict)
+                and "stored_file_id" in file_data
+                and "content" not in file_data
+            ):
+                continue
+            try:
                 self._process_single_file(file_data, validate_only=True)
-            return True
-        except Exception:
-            return False
+            except ValueError as e:
+                return str(e)
+            except Exception:
+                return _("The file could not be read.")
+        return None
 
     def process_file_answer(self, answer_data):
         """Process file answer data, extracting metadata and storing content."""

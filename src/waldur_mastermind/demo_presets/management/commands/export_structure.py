@@ -1718,6 +1718,12 @@ class Command(BaseCommand):
                     "dependency_logic_operator": question.dependency_logic_operator,
                     "requires_review": question.always_requires_review,
                     "max_files": question.max_files_count,
+                    "max_pdf_pages": question.max_pdf_pages,
+                    # A page limit holds only on a question that takes PDF
+                    # files alone, so the restrictions travel with it.
+                    "allowed_file_types": question.allowed_file_types,
+                    "allowed_mime_types": question.allowed_mime_types,
+                    "max_file_size_mb": question.max_file_size_mb,
                     "min_files": question.min_files_count,
                     "min_selections": question.min_selections,
                     "max_selections": question.max_selections,
