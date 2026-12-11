@@ -328,7 +328,6 @@ depends_on = [
     "waldur_mastermind.marketplace.billing_mode",
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.enums",
-    "waldur_mastermind.marketplace.hooks",
     "waldur_mastermind.marketplace.offering_merge",
     "waldur_mastermind.marketplace.orders",
     "waldur_mastermind.marketplace.permissions",

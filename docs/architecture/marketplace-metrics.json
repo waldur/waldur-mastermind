@@ -55,7 +55,7 @@
           "better": "lower"
         },
         "untyped_hook_slots": {
-          "value": 5,
+          "value": 4,
           "better": "lower"
         }
       },
@@ -63,11 +63,11 @@
         "custom_signals": 2,
         "dependents": 8,
         "detail_loaders": 1,
-        "hook_slots": 16,
+        "hook_slots": 14,
         "protocol_ports": 6,
         "serializer_field_injection": 7,
         "viewset_composition": 4,
-        "hook_slots_total": 16
+        "hook_slots_total": 14
       }
     },
     "M5": {

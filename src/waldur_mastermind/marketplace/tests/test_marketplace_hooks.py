@@ -49,6 +49,7 @@ from waldur_mastermind.marketplace.accounts import handlers as accounts_handlers
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import events as catalog_events
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.catalog.options import k8s_sites
 from waldur_mastermind.marketplace.orders import events as orders_events
 from waldur_mastermind.marketplace.posix import handlers as posix_handlers
 from waldur_mastermind.marketplace.resources import events as resource_events
@@ -67,6 +68,9 @@ from waldur_mastermind.marketplace.usage import utils as usage_utils
 from waldur_mastermind.marketplace_openstack import admin as marketplace_openstack_admin
 from waldur_mastermind.marketplace_openstack import (
     executors as marketplace_openstack_executors,
+)
+from waldur_mastermind.marketplace_openstack import (
+    k8s_site_infrastructure as marketplace_openstack_k8s,
 )
 from waldur_mastermind.marketplace_rancher import const as rancher_const
 from waldur_mastermind.marketplace_site_agent import config_builder
@@ -264,10 +268,14 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
 
     def test_every_installed_provider_app_registers_its_hooks(self):
         # A misspelt app name would read as "not installed" and skip its check.
-        for slot in (*marketplace_hooks.SLOTS, *invoices_hooks.SLOTS):
+        for slot in (*marketplace_checks.SLOTS, *invoices_hooks.SLOTS):
             self.assertTrue(apps.is_installed(slot.providing_app), slot)
+        self.assertLessEqual(
+            set(marketplace_hooks.SLOTS), set(marketplace_checks.SLOTS)
+        )
+        self.assertIn(k8s_sites.site_infrastructure, marketplace_checks.SLOTS)
 
-        self.assertEqual(marketplace_hooks.missing_providers(), [])
+        self.assertEqual(marketplace_checks.missing_providers(), [])
         self.assertEqual(invoices_hooks.missing_providers(), [])
         self.assertEqual(marketplace_checks.marketplace_hooks_registered(None), [])
         self.assertEqual(invoices_checks.invoices_hooks_registered(None), [])
@@ -286,6 +294,20 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             ],
         )
 
+        # A port a domain declares is checked with the kernel's hooks.
+        with k8s_sites.site_infrastructure.override(None):
+            errors = marketplace_checks.marketplace_hooks_registered(None)
+        self.assertEqual(
+            [(e.id, e.msg) for e in errors],
+            [
+                (
+                    "waldur.marketplace.E001",
+                    "Marketplace hook 'k8s_site_infrastructure' is not registered "
+                    "although waldur_mastermind.marketplace_openstack is installed.",
+                )
+            ],
+        )
+
         with invoices_hooks.policy.override(None):
             errors = invoices_checks.invoices_hooks_registered(None)
         self.assertEqual([e.id for e in errors], ["waldur.invoices.E001"])
@@ -299,7 +321,7 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                 side_effect=lambda app: app != "waldur_mastermind.policy",
             ),
         ):
-            self.assertEqual(marketplace_hooks.missing_providers(), [])
+            self.assertEqual(marketplace_checks.missing_providers(), [])
 
     def test_promotions_provider_delegates_and_falls_back(self):
         resource = object()
@@ -480,6 +502,17 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
         self.assertEqual(
             usage_utils._mb_component_types("Unknown.Offering"), frozenset()
         )
+
+        # The Kubernetes site checks ask OpenStack through a catalog port.
+        self.assertIsInstance(
+            k8s_sites.site_infrastructure.get(),
+            marketplace_openstack_k8s.OpenStackSiteInfrastructure,
+        )
+        self.assertEqual(k8s_sites.site_infrastructure.get().networks(object()), [])
+        self.assertEqual(k8s_sites._vpc_networks(None), [])
+        with k8s_sites.site_infrastructure.override(None):
+            self.assertEqual(k8s_sites._site_flavor_list(object()), [])
+            self.assertEqual(k8s_sites._vpc_networks(object()), [])
 
         # Marketplace declares only its own resource actions; the OpenStack
         # ones are added to the registered admin by marketplace_openstack.

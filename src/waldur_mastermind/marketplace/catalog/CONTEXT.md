@@ -38,6 +38,7 @@ Catalog is the root context of the marketplace. It owns what a service provider 
   - `catalog.offering_resources.OfferingResources` (answered by `resources.offering_resources`)
   - `catalog.role_scopes.RoleScope` (answered by `resources.role_scope` and `resource_projects.role_scope`)
   - `catalog.detail_loaders.register` / `catalog.detail_loaders.apply` (prefetch hooks for composed detail serializers)
+- **Port to an app above the marketplace**: `catalog.options.k8s_sites.SiteInfrastructure`, the flavors of a site and the networks of a VPC for the Kubernetes site checks, as `SiteFlavor` and `VpcNetwork` values; answered by `marketplace_openstack.k8s_site_infrastructure.OpenStackSiteInfrastructure` through the `site_infrastructure` slot, checked by `waldur.marketplace.E001` (`marketplace.checks.SLOTS`)
 - **Events**: `catalog.events.OfferingMoved` and `catalog.events.OfferingResourceOptionsChanged`, published by `catalog.services` inside the command's transaction.
 - **Guards**: pre-mutation checks via `dependents.guard`, `dependents.component_renamed`, `dependents.components_removed`.
 - **Base viewsets for route composition**: `catalog.views.BaseProviderOfferingViewSet`, `catalog.views.BaseServiceProviderViewSet`, `catalog.views.BaseProviderPlanViewSet`.

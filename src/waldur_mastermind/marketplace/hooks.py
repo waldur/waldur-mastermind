@@ -1,9 +1,9 @@
 """Extension points ``waldur_mastermind.marketplace`` calls into higher layers.
 
 Higher-layer supporting and integration apps (``invoices``, ``policy``,
-``proposal``, ``promotions``, ``support``, ``analytics``, and the OpenStack
-and site-agent integrations) fill these slots from ``AppConfig.ready()`` so ``waldur_mastermind.marketplace`` does not
-import upward across layers::
+``proposal``, ``promotions``, ``support``, ``analytics`` and the site-agent
+integration) fill these slots from ``AppConfig.ready()`` so
+``waldur_mastermind.marketplace`` does not import upward across layers::
 
     marketplace_hooks.invoices_billing.register(INVOICES_BILLING)
 
@@ -44,7 +44,7 @@ if TYPE_CHECKING:
     from rest_framework.request import Request
 
     # tach-ignore(type-only: hook signatures name tenancy models; nothing is imported at runtime)
-    from waldur_core.structure.models import Customer, Project, ServiceSettings
+    from waldur_core.structure.models import Customer, Project
 
     # tach-ignore(type-only: hook signatures name catalog models; nothing is imported at runtime)
     from waldur_mastermind.marketplace.catalog.models import (
@@ -232,16 +232,6 @@ quota_history = Slot[QuotaHistoryProvider](
 active_campaigns_counter = Slot[Callable[["ServiceProvider", date], int]](
     "active_campaigns_counter", providing_app="waldur_mastermind.promotions"
 )
-# (service settings) -> flavors, each with uuid, name, cores, ram and disk
-service_settings_flavors_provider = Slot[Callable[["ServiceSettings"], Iterable[Any]]](
-    "service_settings_flavors_provider",
-    providing_app="waldur_mastermind.marketplace_openstack",
-)
-# (tenant) -> [{"uuid", "name", "subnets": [{"uuid", "name", "cidr"}]}], hex UUIDs
-tenant_networks_provider = Slot[Callable[["Model"], list[dict]]](
-    "tenant_networks_provider",
-    providing_app="waldur_mastermind.marketplace_openstack",
-)
 site_agent = Slot[SiteAgentProvider](
     "site_agent", providing_app="waldur_mastermind.marketplace_site_agent"
 )
@@ -260,8 +250,6 @@ SLOTS: tuple[Slot, ...] = (
     unresolved_tickets_counter,
     quota_history,
     active_campaigns_counter,
-    service_settings_flavors_provider,
-    tenant_networks_provider,
     site_agent,
     policy,
     proposal,
@@ -304,26 +292,6 @@ def get_daily_quota_history(scope: Model, name: str) -> list[dict[str, Any]]:
 def count_active_campaigns(service_provider: ServiceProvider, today: date) -> int:
     counter = active_campaigns_counter.get()
     return 0 if counter is None else counter(service_provider, today)
-
-
-# OpenStack
-
-
-def get_service_settings_flavors(service_settings: ServiceSettings) -> Iterable[Any]:
-    """The flavors of a cloud; the Kubernetes site checks compare them across
-    OpenStack sites."""
-    provider = service_settings_flavors_provider.get()
-    return [] if provider is None else provider(service_settings)
-
-
-def get_tenant_networks(tenant: Model | None) -> list[dict]:
-    """The internal networks of a VPC; a Kubernetes cluster ordered into an
-    existing VPC is checked against them. A resource without a backend tenant
-    has none."""
-    provider = tenant_networks_provider.get()
-    if provider is None or tenant is None:
-        return []
-    return provider(tenant)
 
 
 # site agent
