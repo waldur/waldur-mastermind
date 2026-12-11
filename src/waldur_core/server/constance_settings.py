@@ -556,12 +556,12 @@ CONSTANCE_CONFIG = {
     ),
     "DOCKER_RUN_OPTIONS": (
         {"mem_limit": "512m"},
-        "Options for docker runtime. See also: <https://docker-py.readthedocs.io/en/stable/containers.html#docker.models.containers.ContainerCollection.run>",
+        "Options for the script containers, passed to docker-py's containers.create: <https://docker-py.readthedocs.io/en/stable/containers.html#docker.models.containers.ContainerCollection.create>. remove, detach, stdout, stderr, stream and auto_remove are ignored. read_only is not supported: the script is copied into the container before it starts.",
         "dict_field",
     ),
     "DOCKER_SCRIPT_DIR": (
         "",
-        "Path to folder on executor machine where to create temporary submission scripts. If None, uses OS-dependent location. OS X users, see <https://github.com/docker/for-mac/issues/1532>",
+        "Not used: scripts are copied into their container. Kept so that existing configuration stays valid.",
     ),
     "DOCKER_REMOVE_CONTAINER": (True, "Remove Docker container after script execution"),
     "DOCKER_IMAGES": (
@@ -578,7 +578,7 @@ CONSTANCE_CONFIG = {
     ),
     "DOCKER_VOLUME_NAME": (
         "waldur-docker-compose_waldur_script_launchzone",
-        "A name of the shared volume to store scripts",
+        "Not used: scripts are copied into their container rather than shared through a volume. Kept so that existing configuration stays valid.",
     ),
     "K8S_NAMESPACE": ("default", "Kubernetes namespace where jobs will be executed"),
     "K8S_CONFIG_PATH": ("~/.kube/config", "Path to Kubernetes configuration file"),

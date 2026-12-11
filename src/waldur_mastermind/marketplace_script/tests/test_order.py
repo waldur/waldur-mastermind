@@ -16,7 +16,7 @@ class OrderProcessedTest(test.APITestCase):
     @mock.patch("waldur_mastermind.marketplace_script.utils.docker")
     @mock.patch("waldur_mastermind.marketplace_script.utils.check_docker_socket_access")
     def test_process_order(self, mock_check_access, mock_docker):
-        mock_docker.DockerClient().containers.run.return_value = b"OK"
+        fixtures.mock_docker_run(mock_docker, b"OK")
         self.fixture.offering.secret_options = {
             "language": "python",
             "create": 'print("test creation")',
@@ -33,17 +33,17 @@ class OrderProcessedTest(test.APITestCase):
             state=OrderStates.EXECUTING,
         )
         orders_utils.process_order(order, self.fixture.staff)
-        mock_docker.DockerClient().containers.run.assert_called_once()
+        mock_docker.DockerClient().containers.create.assert_called_once()
         self.assertEqual(
-            mock_docker.DockerClient().containers.run.call_args.kwargs["environment"][
-                "ATTRIBUTES"
-            ],
+            mock_docker.DockerClient().containers.create.call_args.kwargs[
+                "environment"
+            ]["ATTRIBUTES"],
             '{"name": "name"}',
         )
         self.assertEqual(
-            mock_docker.DockerClient().containers.run.call_args.kwargs["environment"][
-                "LIMITS"
-            ],
+            mock_docker.DockerClient().containers.create.call_args.kwargs[
+                "environment"
+            ]["LIMITS"],
             '{"cpu": 10}',
         )
 
@@ -57,7 +57,7 @@ class OrderProcessedTest(test.APITestCase):
         After a successful switch_plan order, the resource must transition
         from Updating back to OK.
         """
-        mock_docker.DockerClient().containers.run.return_value = b"OK"
+        fixtures.mock_docker_run(mock_docker, b"OK")
 
         # Arrange: resource in OK state with plan1
         plan1 = marketplace_factories.PlanFactory(offering=self.fixture.offering)

@@ -1,10 +1,11 @@
+import io
 import json
 import logging
 import os
-import tempfile
+import tarfile
 from enum import Enum
 
-from docker.errors import ContainerError, DockerException
+from docker.errors import ContainerError, DockerException, ImageNotFound
 from rest_framework import serializers as rf_serializers
 
 import docker
@@ -52,39 +53,81 @@ def check_docker_socket_access(docker_config):
             )
 
 
-def execute_script_in_docker(image, command, src, **kwargs):
-    remove_container = config.DOCKER_REMOVE_CONTAINER
-    check_docker_socket_access(config.DOCKER_CLIENT)
+def _script_archive(src: str) -> bytes:
+    """A tar archive holding ``src`` as /work/script, read-only."""
+    data = src.encode("utf-8")
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        work = tarfile.TarInfo("work")
+        work.type = tarfile.DIRTYPE
+        work.mode = 0o755
+        archive.addfile(work)
+        script = tarfile.TarInfo("work/script")
+        script.size = len(data)
+        script.mode = 0o444
+        archive.addfile(script, io.BytesIO(data))
+    return buffer.getvalue()
 
-    with tempfile.NamedTemporaryFile(
-        prefix="docker",
-        dir=config.DOCKER_SCRIPT_DIR,
-        mode="w+",
-    ) as docker_script:
-        docker_script.write(src)
-        docker_script.flush()
-        logger.info(f"Wrote script to {docker_script.name}")
-        client = docker.DockerClient(**config.DOCKER_CLIENT)
-        docker_volume_name = config.DOCKER_VOLUME_NAME
-        script_file_path = os.path.basename(docker_script.name)
-        return str(
-            client.containers.run(
-                image=image,
-                command=[command, script_file_path],
-                remove=remove_container,
-                stderr=True,
-                working_dir="/work",
-                volumes={
-                    docker_volume_name: {
-                        "bind": "/work",
-                        "mode": "ro",
-                    },
-                },
-                **config.DOCKER_RUN_OPTIONS,
-                **kwargs,
-            ),
-            "utf-8",
+
+# Options containers.run takes for itself rather than passing to create.
+# Script containers are created, started, read and removed by Waldur, so these
+# do not apply; auto_remove would remove the container before its output is read.
+RUN_ONLY_OPTIONS = ("remove", "detach", "stdout", "stderr", "stream", "auto_remove")
+
+
+def execute_script_in_docker(image, command, src, **kwargs):
+    """Run ``src`` in a new container of ``image`` and return its output.
+
+    The script is copied into the container before it starts, so each run
+    sees only its own script. A volume shared by all runs, as used before,
+    let one service provider's script read the scripts of every run taking
+    place at the same time, with any credentials written into them.
+    """
+    check_docker_socket_access(config.DOCKER_CLIENT)
+    client = docker.DockerClient(**config.DOCKER_CLIENT)
+    options = dict(config.DOCKER_RUN_OPTIONS)
+    dropped = [key for key in RUN_ONLY_OPTIONS if options.pop(key, None) is not None]
+    if dropped:
+        logger.warning(
+            "DOCKER_RUN_OPTIONS keys %s apply to containers.run only and are "
+            "ignored: script containers are created, started and removed by Waldur.",
+            ", ".join(dropped),
         )
+    create_kwargs = {
+        "image": image,
+        "command": [command, "script"],
+        "working_dir": "/work",
+        **options,
+        **kwargs,
+    }
+    try:
+        container = client.containers.create(**create_kwargs)
+    except ImageNotFound:
+        # containers.run pulls a missing image; create does not.
+        client.images.pull(image, platform=options.get("platform"))
+        container = client.containers.create(**create_kwargs)
+    try:
+        container.put_archive("/", _script_archive(src))
+        container.start()
+        exit_status = container.wait()["StatusCode"]
+        if exit_status != 0:
+            raise ContainerError(
+                container,
+                exit_status,
+                create_kwargs["command"],
+                image,
+                container.logs(stdout=False, stderr=True),
+            )
+        return str(container.logs(stdout=True, stderr=True), "utf-8")
+    finally:
+        if config.DOCKER_REMOVE_CONTAINER:
+            try:
+                container.remove(force=True)
+            except DockerException:
+                # Must not hide the outcome of the run itself.
+                logger.warning(
+                    "Unable to remove script container %s", container.id, exc_info=True
+                )
 
 
 def construct_k8s_job_spec(image, command, volume_name, config_map_name, environment):
