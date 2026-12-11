@@ -592,6 +592,10 @@ CONSTANCE_CONFIG = {
         "files, as a Kubernetes quantity such as 1Gi. The kubelet evicts a pod "
         "that exceeds it, and the order fails. Empty means no limit.",
     ),
+    "SCRIPT_PULL_MIN_INTERVAL": (
+        5 * 60,
+        "Seconds a user must wait after requesting a pull of a script offering's resource before requesting another one. 0 turns the limit off.",
+    ),
     "ENABLE_STRICT_CHECK_ACCEPTING_INVITATION": (
         False,
         "If true, the email of the user accepting an invitation must match the "
@@ -2341,6 +2345,7 @@ CONSTANCE_CONFIG_FIELDSETS = {
         "K8S_CONFIG_PATH",
         "K8S_JOB_TIMEOUT",
         "K8S_JOB_EPHEMERAL_STORAGE_LIMIT",
+        "SCRIPT_PULL_MIN_INTERVAL",
     ),
     "Notifications": (
         "COMMON_FOOTER_TEXT",
