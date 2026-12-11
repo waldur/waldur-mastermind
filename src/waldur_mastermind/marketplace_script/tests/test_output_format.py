@@ -38,7 +38,7 @@ class CreateOutputFormatTest(test.APITestCase):
         )
 
     def test_output_is_blank(self, mock_check_access, mock_docker):
-        mock_docker.DockerClient().containers.run.return_value = b""
+        fixtures.mock_docker_run(mock_docker, b"")
         orders_utils.process_order(self.order, self.fixture.staff)
         self.assertEqual(self.order.resource.state, ResourceStates.OK)
         self.assertEqual(self.order.resource.backend_id, "")
@@ -50,9 +50,7 @@ class CreateOutputFormatTest(test.APITestCase):
         )
 
     def test_output_includes_only_backend_id(self, mock_check_access, mock_docker):
-        mock_docker.DockerClient().containers.run.return_value = (
-            b"Some lines\n" + b"backend_id"
-        )
+        fixtures.mock_docker_run(mock_docker, (b"Some lines\n" + b"backend_id"))
         orders_utils.process_order(self.order, self.fixture.staff)
         self.assertEqual(self.order.resource.state, ResourceStates.OK)
         self.assertEqual(self.order.resource.backend_id, "backend_id")
@@ -66,11 +64,14 @@ class CreateOutputFormatTest(test.APITestCase):
     def test_output_includes_backend_id_and_metadata(
         self, mock_check_access, mock_docker
     ):
-        mock_docker.DockerClient().containers.run.return_value = (
-            b"Some lines\n"
-            + b"backend_id"
-            + b" "
-            + base64.b64encode(b'{"backend_metadata": {"cpu": 1}}')
+        fixtures.mock_docker_run(
+            mock_docker,
+            (
+                b"Some lines\n"
+                + b"backend_id"
+                + b" "
+                + base64.b64encode(b'{"backend_metadata": {"cpu": 1}}')
+            ),
         )
         orders_utils.process_order(self.order, self.fixture.staff)
         self.assertEqual(self.order.resource.state, ResourceStates.OK)
@@ -85,12 +86,14 @@ class CreateOutputFormatTest(test.APITestCase):
     def test_output_includes_backend_id_metadata_and_endpoints(
         self, mock_check_access, mock_docker
     ):
-        mock_docker.DockerClient().containers.run.return_value = (
-            b"Some lines\n"
-            + b"backend_id"
-            + b" "
-            + base64.b64encode(
-                b"""{
+        fixtures.mock_docker_run(
+            mock_docker,
+            (
+                b"Some lines\n"
+                + b"backend_id"
+                + b" "
+                + base64.b64encode(
+                    b"""{
                     "backend_metadata": {"cpu": 1},
                     "endpoints": [
                         {
@@ -99,7 +102,8 @@ class CreateOutputFormatTest(test.APITestCase):
                         }
                     ]
                 }"""
-            )
+                )
+            ),
         )
         orders_utils.process_order(self.order, self.fixture.staff)
         self.assertEqual(self.order.resource.state, ResourceStates.OK)
@@ -118,14 +122,17 @@ class CreateOutputFormatTest(test.APITestCase):
             customer=self.fixture.offering.customer,
             allowed_domains=["provider.example"],
         )
-        mock_docker.DockerClient().containers.run.return_value = (
-            b"backend_id "
-            + base64.b64encode(
-                b"""{"endpoints": [
+        fixtures.mock_docker_run(
+            mock_docker,
+            (
+                b"backend_id "
+                + base64.b64encode(
+                    b"""{"endpoints": [
                     {"name": "api", "url": "https://api.provider.example/v1"},
                     {"name": "elsewhere", "url": "https://attacker.example/v1"}
                 ]}"""
-            )
+                )
+            ),
         )
         orders_utils.process_order(self.order, self.fixture.staff)
         self.order.refresh_from_db()
@@ -154,7 +161,7 @@ class PullOutputFormatTest(test.APITestCase):
         self.component.save()
 
     def test_output_is_blank(self, mock_check_access, mock_docker):
-        mock_docker.DockerClient().containers.run.return_value = b""
+        fixtures.mock_docker_run(mock_docker, b"")
         pull_resource(self.fixture.resource.id)
         self.fixture.resource.refresh_from_db()
         self.assertEqual(self.resource.state, ResourceStates.OK)
@@ -168,16 +175,19 @@ class PullOutputFormatTest(test.APITestCase):
                 component=self.resource.plan.components.first().component,
             ).exists()
         )
-        mock_docker.DockerClient().containers.run.return_value = (
-            b"Some lines\n"
-            + base64.b64encode(
-                b"""{
+        fixtures.mock_docker_run(
+            mock_docker,
+            (
+                b"Some lines\n"
+                + base64.b64encode(
+                    b"""{
                     "usages": [
                         {"type": "%s", "amount": 1}
                     ]
                 }"""
-                % component_type
-            )
+                    % component_type
+                )
+            ),
         )
         pull_resource(self.fixture.resource.id)
         self.fixture.resource.refresh_from_db()
@@ -191,15 +201,18 @@ class PullOutputFormatTest(test.APITestCase):
         )
 
     def test_output_includes_report(self, mock_check_access, mock_docker):
-        mock_docker.DockerClient().containers.run.return_value = (
-            b"Some lines\n"
-            + base64.b64encode(
-                b"""{
+        fixtures.mock_docker_run(
+            mock_docker,
+            (
+                b"Some lines\n"
+                + base64.b64encode(
+                    b"""{
                     "report": [
                         {"header": "header", "body": "body"}
                     ]
                 }"""
-            )
+                )
+            ),
         )
         pull_resource(self.fixture.resource.id)
         self.fixture.resource.refresh_from_db()
