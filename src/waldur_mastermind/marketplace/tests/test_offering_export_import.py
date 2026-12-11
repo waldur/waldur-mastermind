@@ -61,6 +61,8 @@ class OfferingExportImportTestCase(test.APITestCase):
         self.customer.add_user(self.user, CustomerRole.OWNER)
         # Add CREATE_OFFERING permission to CustomerRole.OWNER for import tests
         CustomerRole.OWNER.add_permission(PermissionEnum.CREATE_OFFERING)
+        # Owners may read secret options, as permissions.yaml grants them.
+        CustomerRole.OWNER.add_permission(PermissionEnum.UPDATE_OFFERING_INTEGRATION)
         # Also add as offering manager to have export permissions
         self.fixture.offering.add_user(self.user, OfferingRole.MANAGER)
 
@@ -214,6 +216,47 @@ class OfferingExportImportTestCase(test.APITestCase):
 
         export_data = response.data["export_data"]
         self.assertEqual(export_data["secret_options"], {"api_key": "secret123"})
+
+    def _offering_manager_without_integration_permission(self):
+        user = structure_fixtures.UserFixture().user
+        OfferingRole.MANAGER.add_permission(PermissionEnum.UPDATE_OFFERING)
+        OfferingRole.MANAGER.delete_permission(
+            PermissionEnum.UPDATE_OFFERING_INTEGRATION
+        )
+        self.fixture.offering.add_user(user, OfferingRole.MANAGER)
+        self.fixture.offering.secret_options = {"api_key": "secret123"}
+        self.fixture.offering.save()
+        return user
+
+    def test_export_of_secret_options_needs_the_integration_permission(self):
+        self.client.force_authenticate(
+            self._offering_manager_without_integration_permission()
+        )
+        url = factories.OfferingFactory.get_url(
+            self.fixture.offering, "export_offering"
+        )
+
+        response = self.client.post(url, {"include_secret_options": True})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertNotIn("secret_options", response.data["export_data"])
+        self.assertNotIn("secret123", str(response.data))
+
+        response = self.client.post(url, {"include_secret_options": False})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertNotIn("secret_options", response.data["export_data"])
+
+    def test_export_of_secret_options_with_the_integration_permission(self):
+        user = self._offering_manager_without_integration_permission()
+        OfferingRole.MANAGER.add_permission(PermissionEnum.UPDATE_OFFERING_INTEGRATION)
+        self.client.force_authenticate(user)
+        url = factories.OfferingFactory.get_url(
+            self.fixture.offering, "export_offering"
+        )
+        response = self.client.post(url, {"include_secret_options": True})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            response.data["export_data"]["secret_options"], {"api_key": "secret123"}
+        )
 
     def test_export_offering_permission_denied_for_unauthorized_user(self):
         """Test that unauthorized users cannot export offerings."""

@@ -171,6 +171,37 @@ class ReencryptJsonFieldTest(TestCase):
             self.assertEqual(fresh.secret_options["token"], "sk-secret")
             self.assertEqual(fresh.secret_options["customer_uuid"], "u1")
 
+    def test_script_environ_rotates(self):
+        environ = [{"name": "API_TOKEN", "value": "sk-env"}]
+        with override_settings(
+            FIELD_ENCRYPTION_KEY=OLD_KEY, FIELD_ENCRYPTION_KEY_FALLBACKS=[]
+        ):
+            offering = factories.OfferingFactory(secret_options={"environ": environ})
+
+        with override_settings(
+            FIELD_ENCRYPTION_KEY=NEW_KEY, FIELD_ENCRYPTION_KEY_FALLBACKS=[OLD_KEY]
+        ):
+            output = run()
+
+        self.assertIn("re-encrypted 1 row(s)", output)
+        with override_settings(
+            FIELD_ENCRYPTION_KEY=NEW_KEY, FIELD_ENCRYPTION_KEY_FALLBACKS=[]
+        ):
+            fresh = models.Offering.objects.get(pk=offering.pk)
+            self.assertEqual(fresh.secret_options["environ"], environ)
+
+    def test_plaintext_environ_is_flagged(self):
+        offering = factories.OfferingFactory()
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE marketplace_offering SET secret_options = %s WHERE id = %s",
+                [json.dumps({"environ": [{"name": "A", "value": "b"}]}), offering.id],
+            )
+
+        output = run(dry_run=True)
+
+        self.assertIn("secret_options[environ] is not encrypted", output)
+
 
 class ReencryptServiceSettingsTest(TestCase):
     def test_password_and_token_rotate(self):
