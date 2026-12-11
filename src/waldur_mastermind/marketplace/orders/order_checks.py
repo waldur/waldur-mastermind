@@ -46,6 +46,7 @@ from waldur_mastermind.common.serializers import (
 from waldur_mastermind.marketplace import model_lists, plugins
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import offering_checks
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog.options import (
     derived_limits,
@@ -117,54 +118,6 @@ class PendingOrderEdit(TypedDict, total=False):
     attributes: dict[str, Any]
     limits: dict[str, Any]
     start_date: datetime.date | None
-
-
-def check_prepaid_duration(
-    duration_in_months: int, component: Any, field_name: str
-) -> None:
-    """Validate duration against a single component's min/max/step constraints."""
-    min_dur = component.min_prepaid_duration
-    max_dur = component.max_prepaid_duration
-    step = component.prepaid_duration_step or 1
-
-    if min_dur is not None and duration_in_months < min_dur:
-        raise serializers.ValidationError(
-            {
-                field_name: _(
-                    "The selected duration of {d} months is less than the minimum "
-                    "required duration of {min} months for component '{name}'."
-                ).format(d=duration_in_months, min=min_dur, name=component.name)
-            }
-        )
-
-    if max_dur is not None and duration_in_months > max_dur:
-        raise serializers.ValidationError(
-            {
-                field_name: _(
-                    "The selected duration of {d} months exceeds the maximum "
-                    "allowed duration of {max} months for component '{name}'."
-                ).format(d=duration_in_months, max=max_dur, name=component.name)
-            }
-        )
-
-    if step > 1:
-        base = min_dur or 0
-        if (duration_in_months - base) % step != 0:
-            raise serializers.ValidationError(
-                {
-                    field_name: _(
-                        "The selected duration of {d} months is not valid for component '{name}'. "
-                        "Valid durations start at {base} months with a step of {step} months "
-                        "(e.g. {base}, {next}, ...)."
-                    ).format(
-                        d=duration_in_months,
-                        name=component.name,
-                        base=base,
-                        step=step,
-                        next=base + step,
-                    )
-                }
-            )
 
 
 # --------------------------------------------------------------------------
@@ -451,7 +404,9 @@ def _check_prepaid_term(
         duration_field = "attributes.end_date"
 
     for component in prepaid_components:
-        check_prepaid_duration(duration_in_months, component, duration_field)
+        offering_checks.check_prepaid_duration(
+            duration_in_months, component, duration_field
+        )
 
 
 def _check_start_date(
