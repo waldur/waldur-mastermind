@@ -2,7 +2,7 @@
 
 Higher-layer supporting and integration apps (``invoices``, ``policy``,
 ``proposal``, ``promotions``, ``support``, ``analytics``, the OpenStack and
-site-agent integrations, ``waldur_freeipa`` and ``waldur_pid``) fill these
+site-agent integrations and ``waldur_freeipa``) fill these
 slots from ``AppConfig.ready()`` so ``waldur_mastermind.marketplace`` does not
 import upward across layers::
 
@@ -78,38 +78,6 @@ class QuotaHistoryProvider:
     record_daily_quotas: Callable[[list[tuple[Model, str, int, date]]], None]
     # (scope, quota name) -> [{"date", "usage"}]
     get_daily_quota_history: Callable[[Model, str], list[dict[str, Any]]]
-
-
-@dataclass(frozen=True)
-class PidActionsProvider:
-    """DataCite PID admin actions on offerings (``waldur_pid``)."""
-
-    create_doi: Callable[[Offering], None]
-    update_doi: Callable[[Offering], None]
-    # Take the offering's serialized reference ("<app_label>.<model>:<uuid>").
-    schedule_link_doi_with_collection: Callable[[str], None]
-    schedule_update_referrable: Callable[[str], None]
-
-
-@dataclass(frozen=True)
-class OpenStackAdminProvider:
-    """OpenStack-specific Django admin actions on resources."""
-
-    get_restore_limits_executor: Callable[[], Any]
-    schedule_create_lost_resources: Callable[[], None]
-
-
-@dataclass(frozen=True)
-class OpenStackInstanceReportProvider:
-    """OpenStack instance list and aggregation reports (``waldur_openstack``)."""
-
-    get_instance_queryset: Callable[[Request], QuerySet]
-    # (the queryset or one page of it) -> rows
-    serialize_instances: Callable[[Iterable[Any]], list[dict[str, Any]]]
-    # (request, {offering uuid: offering info}) -> rows
-    aggregate_instances: Callable[
-        [Request, dict[str, dict[str, Any]]], list[dict[str, Any]]
-    ]
 
 
 @dataclass(frozen=True)
@@ -267,10 +235,6 @@ active_campaigns_counter = Slot[Callable[["ServiceProvider", date], int]](
 freeipa_username_resolver = Slot[Callable[["User"], str]](
     "freeipa_username_resolver", providing_app="waldur_freeipa"
 )
-pid_actions = Slot[PidActionsProvider]("pid_actions", providing_app="waldur_pid")
-openstack_admin = Slot[OpenStackAdminProvider](
-    "openstack_admin", providing_app="waldur_mastermind.marketplace_openstack"
-)
 # () -> names of the component types measured in MB (e.g. OpenStack ram, disk)
 mb_component_types_provider = Slot[Callable[[], frozenset[str]]](
     "mb_component_types_provider",
@@ -285,9 +249,6 @@ service_settings_flavors_provider = Slot[Callable[["ServiceSettings"], Iterable[
 tenant_networks_provider = Slot[Callable[["Model"], list[dict]]](
     "tenant_networks_provider",
     providing_app="waldur_mastermind.marketplace_openstack",
-)
-openstack_instance_report = Slot[OpenStackInstanceReportProvider](
-    "openstack_instance_report", providing_app="waldur_openstack"
 )
 site_agent = Slot[SiteAgentProvider](
     "site_agent", providing_app="waldur_mastermind.marketplace_site_agent"
@@ -308,12 +269,9 @@ SLOTS: tuple[Slot, ...] = (
     quota_history,
     active_campaigns_counter,
     freeipa_username_resolver,
-    pid_actions,
-    openstack_admin,
     mb_component_types_provider,
     service_settings_flavors_provider,
     tenant_networks_provider,
-    openstack_instance_report,
     site_agent,
     policy,
     proposal,

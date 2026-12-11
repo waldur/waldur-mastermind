@@ -2,7 +2,6 @@ from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.forms.models import ModelForm
-from django.shortcuts import redirect
 from django.urls import resolve, reverse
 from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
@@ -12,7 +11,6 @@ from rest_framework import exceptions as rf_exceptions
 from reversion.admin import VersionAdmin
 
 from waldur_core.core import admin as core_admin
-from waldur_core.core import utils as core_utils
 from waldur_core.core.admin import (
     ExecutorAdminAction,
     format_json_field,
@@ -28,7 +26,7 @@ from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 
-from . import billing_mode, executors, hooks, models
+from . import billing_mode, executors, models
 
 
 class ServiceProviderAdmin(admin.ModelAdmin):
@@ -452,13 +450,9 @@ class OfferingAdmin(VersionAdmin, admin.ModelAdmin):
                 '<a href="{}">{}</a>', get_admin_url_for_scope(obj.scope), obj.scope
             )
 
-    actions = [
-        "activate",
-        "datacite_registration",
-        "datacite_update",
-        "link_doi_with_collection",
-        "offering_referrals_pull",
-    ]
+    # Apps above the marketplace add their own actions to the registered
+    # admin's list (see "Composition" in docs/guides/modularization.md).
+    actions = ["activate"]
 
     def activate(self, request, queryset):
         valid_states = [
@@ -498,103 +492,6 @@ class OfferingAdmin(VersionAdmin, admin.ModelAdmin):
             )
 
     activate.short_description = _("Activate offerings")
-
-    def _get_pid_provider(self, request):
-        provider = hooks.pid_actions.get()
-        if provider is None:
-            self.message_user(
-                request,
-                _("Datacite PID integration is not configured."),
-                messages.WARNING,
-            )
-        return provider
-
-    def datacite_registration(self, request, queryset):
-        provider = self._get_pid_provider(request)
-        if provider is None:
-            return
-        queryset = queryset.filter(datacite_doi="")
-
-        for offering in queryset.all():
-            provider.create_doi(offering)
-
-        count = queryset.count()
-        message = ngettext(
-            "One offering has been scheduled for datacite registration.",
-            "%(count)d offerings have been scheduled for datacite registration.",
-            count,
-        )
-        message = message % {"count": count}
-
-        self.message_user(request, message)
-
-    datacite_registration.short_description = _("Register in Datacite")
-
-    def datacite_update(self, request, queryset):
-        provider = self._get_pid_provider(request)
-        if provider is None:
-            return
-        queryset = queryset.exclude(datacite_doi="")
-
-        for offering in queryset.all():
-            provider.update_doi(offering)
-
-        count = queryset.count()
-        message = ngettext(
-            "One offering has been scheduled for updating Datacite registration data.",
-            "%(count)d offerings have been scheduled for updating Datacite registration data.",
-            count,
-        )
-        message = message % {"count": count}
-
-        self.message_user(request, message)
-
-    datacite_update.short_description = _("Update data of Datacite registration")
-
-    def link_doi_with_collection(self, request, queryset):
-        provider = self._get_pid_provider(request)
-        if provider is None:
-            return
-        queryset = queryset.exclude(datacite_doi="")
-
-        for offering in queryset.all():
-            serialized_offering = core_utils.serialize_instance(offering)
-            provider.schedule_link_doi_with_collection(serialized_offering)
-
-        count = queryset.count()
-        message = ngettext(
-            "One offering has been scheduled for linking with collection.",
-            "%(count)d offerings have been scheduled for linking with collection.",
-            count,
-        )
-        message = message % {"count": count}
-
-        self.message_user(request, message)
-
-    link_doi_with_collection.short_description = _("Link with Datacite Collection")
-
-    def offering_referrals_pull(self, request, queryset):
-        provider = self._get_pid_provider(request)
-        if provider is None:
-            return
-        queryset.exclude(datacite_doi="")
-
-        for offering in queryset.all():
-            serialized_offering = core_utils.serialize_instance(offering)
-            provider.schedule_update_referrable(serialized_offering)
-
-        count = queryset.count()
-
-        message = ngettext(
-            "Offering has been scheduled for referrals pull.",
-            "%(count)d offerings have been scheduled for referrals pull.",
-            count,
-        )
-        message = message % {"count": count}
-
-        self.message_user(request, message)
-
-    offering_referrals_pull.short_description = _("Pull referrals info for offering(s)")
 
 
 class OfferingUserAdmin(admin.ModelAdmin):
@@ -788,32 +685,6 @@ class ResourceAdmin(core_admin.ExtraActionsMixin, VersionAdmin):
 
     terminate_resources = TerminateResources()
 
-    class RestoreLimits(ExecutorAdminAction):
-        short_description = "Restore Openstack limits"
-        confirmation_description = "Openstack limits will be restored."
-        confirmation = True
-
-        @property
-        def executor(self):
-            provider = hooks.openstack_admin.get()
-            return provider.get_restore_limits_executor() if provider else None
-
-        def execute(self, admin_class, request, queryset):
-            if hooks.openstack_admin.get() is None:
-                admin_class.message_user(
-                    request,
-                    _("OpenStack marketplace integration is not configured."),
-                    messages.WARNING,
-                )
-                return
-            return super().execute(admin_class, request, queryset)
-
-        def validate(self, resource):
-            if resource.state != ResourceStates.OK:
-                raise ValidationError(_("Resource has to be in OK state."))
-
-    restore_limits = RestoreLimits()
-
     @transaction.atomic
     def hard_delete_terminated(self, request, queryset):
         terminated = queryset.filter(state=ResourceStates.TERMINATED)
@@ -837,29 +708,15 @@ class ResourceAdmin(core_admin.ExtraActionsMixin, VersionAdmin):
         "Hard delete selected terminated resources"
     )
 
-    actions = ["terminate_resources", "restore_limits", "hard_delete_terminated"]
+    # Apps above the marketplace add their own actions and list-page buttons
+    # to the registered admin's lists (see "Composition" in
+    # docs/guides/modularization.md). An extra action is a view taking the
+    # request.
+    actions = ["terminate_resources", "hard_delete_terminated"]
+    extra_actions = []
 
     def get_extra_actions(self):
-        return [
-            self.create_resources_for_lost_instances_and_volumes,
-        ]
-
-    def create_resources_for_lost_instances_and_volumes(self, request):
-        provider = hooks.openstack_admin.get()
-        if provider is None:
-            self.message_user(
-                request,
-                _("OpenStack marketplace integration is not configured."),
-                messages.WARNING,
-            )
-            return redirect(reverse("admin:marketplace_resource_changelist"))
-
-        provider.schedule_create_lost_resources()
-        self.message_user(
-            request,
-            _("Сreating resources for lost instances and volumes has been scheduled."),
-        )
-        return redirect(reverse("admin:marketplace_resource_changelist"))
+        return list(self.extra_actions)
 
 
 class CategoryHelpArticleAdmin(admin.ModelAdmin):

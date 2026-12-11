@@ -1,7 +1,7 @@
 from django.urls import include, re_path
 from rest_framework.routers import SimpleRouter
 
-from . import discovery_views, views
+from . import discovery_views, instance_reports, views
 
 # Dedicated router for OpenStack settings discovery
 settings_discovery_router = SimpleRouter()
@@ -13,6 +13,12 @@ settings_discovery_router.register(
 
 
 def register_in(router):
+    # Beside the marketplace's StatsViewSet, on its prefix: see instance_reports.
+    router.register(
+        r"marketplace-stats",
+        instance_reports.OpenStackInstanceReportViewSet,
+        basename="marketplace-stats-openstack",
+    )
     router.register(r"openstack-images", views.ImageViewSet, basename="openstack-image")
     router.register(
         r"openstack-flavors", views.FlavorViewSet, basename="openstack-flavor"

@@ -5,11 +5,11 @@ from unittest import mock
 
 from celery import current_app as celery_app
 from django.apps import apps
-from django.contrib import messages
+from django.contrib import admin as django_admin
 from django.core.management import get_commands
 from django.db.models import signals
 from django.test import SimpleTestCase
-from django.urls import reverse
+from django.urls import resolve, reverse
 from django.utils import timezone
 from rest_framework import exceptions as rf_exceptions
 from rest_framework.request import Request
@@ -61,6 +61,7 @@ from waldur_mastermind.marketplace.site_agent import handlers as site_agent_hand
 from waldur_mastermind.marketplace.stats import views as stats_views
 from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_mastermind.marketplace.usage import serializers as usage_serializers
+from waldur_mastermind.marketplace_openstack import admin as marketplace_openstack_admin
 from waldur_mastermind.marketplace_openstack import (
     executors as marketplace_openstack_executors,
 )
@@ -82,7 +83,10 @@ from waldur_mastermind.proposal import managers as proposal_managers
 from waldur_mastermind.proposal import models as proposal_models
 from waldur_mastermind.proposal import serializers as proposal_serializers
 from waldur_mastermind.support import handlers as support_handlers
+from waldur_openstack import instance_reports as openstack_instance_reports
+from waldur_pid import admin as pid_admin
 from waldur_pid import mixins as pid_mixins
+from waldur_pid import tasks as pid_tasks
 from waldur_pid import utils as pid_utils
 
 
@@ -284,9 +288,9 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
 
     def test_check_allows_missing_provider_when_app_not_installed(self):
         with (
-            marketplace_hooks.pid_actions.override(None),
+            marketplace_hooks.freeipa_username_resolver.override(None),
             mock.patch.object(
-                apps, "is_installed", side_effect=lambda app: app != "waldur_pid"
+                apps, "is_installed", side_effect=lambda app: app != "waldur_freeipa"
             ),
         ):
             self.assertEqual(marketplace_hooks.missing_providers(), [])
@@ -378,7 +382,7 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             serializer_receivers,
         )
 
-    def test_pid_mixin_url_and_actions_provider(self):
+    def test_pid_mixin_url_and_offering_admin_actions(self):
         self.assertIs(pid_mixins.DataciteMixin, core_mixins.DataciteMixin)
         self.assertTrue(
             issubclass(marketplace_models.Offering, core_mixins.DataciteMixin)
@@ -387,39 +391,52 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             reverse("marketplace-offering-referral-list"),
             "/api/marketplace-offering-referrals/",
         )
-        provider = marketplace_hooks.pid_actions.get()
-        self.assertIsNotNone(provider)
 
-        offering = object()
+        # Marketplace declares only its own action; waldur_pid adds its own to
+        # the registered admin.
+        self.assertEqual(marketplace_admin.OfferingAdmin.actions, ["activate"])
+        offering_admin = django_admin.site.get_model_admin(marketplace_models.Offering)
+        self.assertEqual(
+            offering_admin.actions, ["activate", *pid_admin.OFFERING_ACTIONS]
+        )
+        request = mock.MagicMock()
+        # Site-wide actions (delete_selected) are offered too.
+        self.assertLessEqual(
+            {
+                "activate",
+                "datacite_registration",
+                "datacite_update",
+                "link_doi_with_collection",
+                "offering_referrals_pull",
+            },
+            {name for name, _description in offering_admin.get_action_choices(request)},
+        )
+
+        offering = SimpleNamespace(pk=1)
+        queryset = mock.MagicMock()
+        queryset.filter.return_value.all.return_value = [offering]
+        queryset.filter.return_value.count.return_value = 1
+        queryset.exclude.return_value.all.return_value = [offering]
+        queryset.exclude.return_value.count.return_value = 1
         with (
             mock.patch.object(pid_utils, "create_doi") as create_mock,
             mock.patch.object(pid_utils, "update_doi") as update_mock,
+            mock.patch.object(pid_tasks, "link_doi_with_collection") as link_mock,
+            mock.patch.object(pid_tasks, "update_referrable") as referrable_mock,
+            mock.patch.object(
+                pid_admin.core_utils, "serialize_instance", return_value="offering:1"
+            ),
+            mock.patch.object(offering_admin, "message_user"),
         ):
-            provider.create_doi(offering)
-            provider.update_doi(offering)
-            create_mock.assert_called_once_with(offering)
-            update_mock.assert_called_once_with(offering)
-
-        offering_admin = marketplace_admin.OfferingAdmin(
-            marketplace_models.Offering, mock.MagicMock()
-        )
-        request = mock.MagicMock()
-        for action_name in (
-            "datacite_registration",
-            "datacite_update",
-            "link_doi_with_collection",
-            "offering_referrals_pull",
-        ):
-            queryset = mock.MagicMock()
-            with (
-                marketplace_hooks.pid_actions.override(None),
-                mock.patch.object(offering_admin, "message_user") as message_user,
-            ):
-                getattr(offering_admin, action_name)(request, queryset)
-                message_user.assert_called_once()
-                self.assertEqual(message_user.call_args.args[2], messages.WARNING)
-                queryset.filter.assert_not_called()
-                queryset.exclude.assert_not_called()
+            pid_admin.datacite_registration(offering_admin, request, queryset)
+            pid_admin.datacite_update(offering_admin, request, queryset)
+            pid_admin.link_doi_with_collection(offering_admin, request, queryset)
+            pid_admin.offering_referrals_pull(offering_admin, request, queryset)
+        queryset.filter.assert_called_once_with(datacite_doi="")
+        create_mock.assert_called_once_with(offering)
+        update_mock.assert_called_once_with(offering)
+        link_mock.delay.assert_called_once_with("offering:1")
+        referrable_mock.delay.assert_called_once_with("offering:1")
 
     def test_openstack_constants_mb_components_admin_and_reports(self):
         self.assertEqual(
@@ -446,50 +463,65 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
         with marketplace_hooks.mb_component_types_provider.override(None):
             self.assertEqual(marketplace_hooks.get_mb_component_types(), frozenset())
 
-        admin_provider = marketplace_hooks.openstack_admin.get()
-        self.assertIsNotNone(admin_provider)
+        # Marketplace declares only its own resource actions; the OpenStack
+        # ones are added to the registered admin by marketplace_openstack.
+        self.assertEqual(
+            marketplace_admin.ResourceAdmin.actions,
+            ["terminate_resources", "hard_delete_terminated"],
+        )
+        self.assertEqual(marketplace_admin.ResourceAdmin.extra_actions, [])
+        resource_admin = django_admin.site.get_model_admin(marketplace_models.Resource)
+        self.assertEqual(
+            resource_admin.actions,
+            [
+                "terminate_resources",
+                "hard_delete_terminated",
+                marketplace_openstack_admin.restore_limits,
+            ],
+        )
         self.assertIs(
-            admin_provider.get_restore_limits_executor(),
+            marketplace_openstack_admin.restore_limits.executor,
             marketplace_openstack_executors.RestoreTenantLimitsExecutor,
         )
-
-        resource_admin = marketplace_admin.ResourceAdmin(
-            marketplace_models.Resource, mock.MagicMock()
+        self.assertEqual(
+            marketplace_openstack_admin.restore_limits.get_action_name(resource_admin),
+            "restore_limits",
         )
         request = mock.MagicMock()
-        with (
-            marketplace_hooks.openstack_admin.override(None),
-            mock.patch.object(resource_admin, "message_user") as message_user,
-        ):
-            resource_admin.restore_limits.execute(
-                resource_admin, request, mock.MagicMock()
-            )
-            message_user.assert_called_once()
-            self.assertEqual(message_user.call_args.args[2], messages.WARNING)
+        self.assertIn(
+            "restore_limits",
+            {name for name, _description in resource_admin.get_action_choices(request)},
+        )
 
+        self.assertEqual(
+            resource_admin.get_extra_actions(),
+            [
+                marketplace_openstack_admin.create_resources_for_lost_instances_and_volumes
+            ],
+        )
         with (
-            marketplace_hooks.openstack_admin.override(None),
-            mock.patch.object(resource_admin, "message_user") as message_user,
+            mock.patch.object(
+                marketplace_openstack_admin.tasks,
+                "create_resources_for_lost_instances_and_volumes",
+            ) as task_mock,
+            mock.patch.object(marketplace_openstack_admin.messages, "info"),
         ):
-            response = resource_admin.create_resources_for_lost_instances_and_volumes(
+            response = marketplace_openstack_admin.create_resources_for_lost_instances_and_volumes(
                 request
             )
-            message_user.assert_called_once()
-            self.assertEqual(message_user.call_args.args[2], messages.WARNING)
-            self.assertEqual(response.status_code, 302)
+        task_mock.delay.assert_called_once_with()
+        self.assertEqual(response.status_code, 302)
 
-        self.assertIsNotNone(marketplace_hooks.openstack_instance_report.get())
-        stats_view = stats_views.StatsViewSet()
-        factory = APIRequestFactory()
-        with marketplace_hooks.openstack_instance_report.override(None):
-            list_resp = stats_view.openstack_instances(Request(factory.get("/")))
-            self.assertEqual(list_resp.status_code, 200)
-            self.assertEqual(list_resp.data, [])
-            agg_resp = stats_view.openstack_instances_aggregate(
-                Request(factory.get("/?group_by=flavor_name"))
+        # The reports are served by waldur_openstack on the stats prefix.
+        self.assertFalse(hasattr(stats_views.StatsViewSet, "openstack_instances"))
+        for path in (
+            "/api/marketplace-stats/openstack_instances/",
+            "/api/marketplace-stats/openstack_instances_aggregate/",
+        ):
+            self.assertIs(
+                resolve(path).func.cls,
+                openstack_instance_reports.OpenStackInstanceReportViewSet,
             )
-            self.assertEqual(agg_resp.status_code, 200)
-            self.assertEqual(agg_resp.data, [])
 
     def test_site_agent_configuration_and_provider(self):
         self.assertTrue(agent_configuration.CATALOGUE_PATH.exists())
