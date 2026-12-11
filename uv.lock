@@ -659,6 +659,18 @@ wheels = [
 ]
 
 [[package]]
+name = "django-linear-migrations"
+version = "2.19.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "django" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/de/dc/7f7a0464cea07575296ad7f640943f562ea78115d2f5f353c4c7dc2dff37/django_linear_migrations-2.19.0.tar.gz", hash = "sha256:5436a7d980ceb65b936a87bac5461bcce68ea24e03cd804f284ea91565589e1b", size = 19576, upload-time = "2025-09-18T11:11:33.9Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/6a/59/2a0dd9869dda4332c9d7b3b5a1de3f1975d039c42b323eb5501d02a29b21/django_linear_migrations-2.19.0-py3-none-any.whl", hash = "sha256:0fecc25bbb8a2e12e2110efa88c7237564d92adae45733c078c1eca73098c9f7", size = 15793, upload-time = "2025-09-18T11:11:32.428Z" },
+]
+
+[[package]]
 name = "django-model-utils"
 version = "0.0.post1122+g50cc7a1f1"
 source = { git = "https://github.com/waldur/django-model-utils?rev=50cc7a1f1ed209ea7328d4672ad894a1bb9e74c6#50cc7a1f1ed209ea7328d4672ad894a1bb9e74c6" }
@@ -3547,6 +3559,7 @@ dependencies = [
 dev = [
     { name = "celery-types" },
     { name = "ddt" },
+    { name = "django-linear-migrations" },
     { name = "django-stubs-ext" },
     { name = "django-types" },
     { name = "djangorestframework-types" },
@@ -3664,6 +3677,7 @@ requires-dist = [
 dev = [
     { name = "celery-types", specifier = ">=0.26.0,<1.0.0" },
     { name = "ddt", specifier = ">=1.7.2" },
+    { name = "django-linear-migrations", specifier = ">=2.19.0,<3.0.0" },
     { name = "django-stubs-ext", specifier = ">=5.2.2,<6.0.0" },
     { name = "django-types", specifier = ">=0.22.0,<1.0.0" },
     { name = "djangorestframework-types", git = "https://github.com/waldur/djangorestframework-types.git?rev=a244bb689e07b1a5cf7aa13e890f2f9f652abc71" },

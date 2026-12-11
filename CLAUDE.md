@@ -191,6 +191,26 @@ Keep `CONTEXT.md` symbols accurate when renaming/moving functions — both
 `src/waldur_mastermind/marketplace/tests/test_context_docs.py` verify every
 dotted symbol in `CONTEXT.md`.
 
+### Migrations
+
+Every app keeps the name of its latest migration in `migrations/max_migration.txt`
+([django-linear-migrations](https://github.com/adamchainz/django-linear-migrations),
+installed with the dev dependency group). Two branches that add a migration to the
+same app change the same line of that file, so the second one gets a git conflict
+before it can leave develop with two leaf migrations.
+
+- `uv run waldur makemigrations` updates the file. A migration written by hand, or
+  renumbered by hand, needs the file updated too: `makemigrations --check` and
+  `waldur check` fail with `dlm.E004` otherwise.
+- On a conflict in `max_migration.txt` during a rebase onto develop, run
+  `DJANGO_SETTINGS_MODULE=waldur_core.server.test_settings uv run waldur rebase_migration <app_label>`
+  (it needs a settings module with a database configured, `base_settings` has none).
+  It renumbers your migration after develop's, repoints its `dependencies` and
+  rewrites the file; then `git add` and continue the rebase. Do not resolve the
+  conflict by picking either side of the file: that leaves two leaves.
+- `scripts/squash_migrations.py` keeps the file on the real leaf: the squash when
+  the range ends at the app's last migration, the last original otherwise.
+
 ### Serializers
 
 ```python

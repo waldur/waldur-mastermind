@@ -1,3 +1,6 @@
+import socket
+from unittest import mock
+
 from ddt import data, ddt
 from django.core import mail
 from django.urls import reverse
@@ -12,8 +15,23 @@ from waldur_core.structure.tests import fixtures as structure_fixtures
 from . import factories
 
 
+def _addrinfo(ip):
+    """Build a socket.getaddrinfo-style result resolving to a single IP."""
+    return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (ip, 80))]
+
+
 class BaseHookApiTest(test.APITestCase):
     def setUp(self):
+        # validate_outbound_url resolves a webhook's destination host. Pin it to
+        # a public IP so the tests neither need the network nor depend on a
+        # third-party domain still resolving.
+        resolve_patcher = mock.patch(
+            "waldur_core.core.utils.socket.getaddrinfo",
+            return_value=_addrinfo("93.184.216.34"),
+        )
+        resolve_patcher.start()
+        self.addCleanup(resolve_patcher.stop)
+
         self.staff = structure_factories.UserFactory(is_staff=True)
         self.author = structure_factories.UserFactory()
         self.other_user = structure_factories.UserFactory()
