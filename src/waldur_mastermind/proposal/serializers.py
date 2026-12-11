@@ -20,6 +20,7 @@ from drf_spectacular.drainage import set_override
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.permissions import SAFE_METHODS
 from rest_framework.reverse import reverse
 from rest_framework.settings import api_settings
 
@@ -227,6 +228,21 @@ class ReviewerVisibility:
         self._applicant_side = {}
         self._managed_calls = {}
         self._overseen_proposals = {}
+
+    def know_applicant_teams(self, proposal_ids) -> None:
+        """Settle in one query which of ``proposal_ids`` the user is on the
+        team of, for a listing that would otherwise ask once per proposal
+        (``is_on_applicant_team`` is an active role on the proposal)."""
+        ids = set(proposal_ids) - self._applicant_side.keys()
+        if not ids:
+            return
+        team = set(
+            proposal_roles.applicant_team_proposal_ids(self.user).filter(
+                object_id__in=ids
+            )
+        )
+        for pk in ids:
+            self._applicant_side[pk] = pk in team
 
     def access(self, review) -> str:
         """``full``, ``applicant`` or ``other``: what of ``review`` the user
@@ -840,7 +856,28 @@ def validate_criteria_scores(review, scores, context) -> dict:
     return normalized
 
 
+class ReadRestrictedSerializerMixin(core_serializers.RestrictedSerializerMixin):
+    """``field`` narrows what its own list or object returns when read, and
+    nothing else.
+
+    Not a write: validation reads fields a narrowed write would drop (the
+    review's reviewer, the proposal's round). Nor rows nested in another
+    view's answer (a round's proposals, a step's reviews), which the
+    request's ``field`` names the fields of that answer for."""
+
+    def get_fields(self):
+        request = self.context.get("request")
+        view = self.context.get("view")
+        renders_view = getattr(view, "serializer_class", None) is type(self)
+        if not renders_view or (
+            request is not None and request.method not in SAFE_METHODS
+        ):
+            return super(core_serializers.RestrictedSerializerMixin, self).get_fields()
+        return super().get_fields()
+
+
 class ProposalReviewSerializer(
+    ReadRestrictedSerializerMixin,
     core_serializers.AugmentedSerializerMixin,
     serializers.HyperlinkedModelSerializer,
 ):
@@ -5913,6 +5950,7 @@ class OfferingTeamProviderSerializer(serializers.Serializer):
 
 
 class ProposalSerializer(
+    ReadRestrictedSerializerMixin,
     core_serializers.AugmentedSerializerMixin,
     serializers.HyperlinkedModelSerializer,
 ):
@@ -6285,16 +6323,24 @@ class ProposalSerializer(
         # it from the proposal's applicant team unless the call reveals reviewer
         # identity to submitters. Call team and staff (not the applicant team)
         # keep seeing it.
+        # Only the fields asked for (``field``): a hidden one is cleared, never
+        # added.
         if (
-            user is not None
+            "approved_by" in data
+            and user is not None
             and not getattr(user, "is_staff", False)
             and not instance.round.call.reviewer_identity_visible_to_submitters
             and proposal_roles.is_on_applicant_team(user, instance)
         ):
             data["approved_by"] = None
-        if instance.panel_id is not None and not self._sees_panel(user, instance):
-            data["panel_uuid"] = None
-            data["panel_name"] = None
+        if (
+            {"panel_uuid", "panel_name"} & data.keys()
+            and instance.panel_id is not None
+            and not self._sees_panel(user, instance)
+        ):
+            for key in ("panel_uuid", "panel_name"):
+                if key in data:
+                    data[key] = None
         # The allocation comment speaks to the whole award, every offering's
         # part of it: not a provider's, who reads only their own part.
         if data.get("allocation_comment") and not self._reads_whole(user, instance):
