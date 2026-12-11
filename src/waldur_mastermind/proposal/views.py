@@ -1809,6 +1809,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         ).order_by("created")
         if self.action in ("list", "retrieve"):
             queryset = models.Call.annotate_has_scored_reviews(queryset)
+            queryset = call_team.annotate_team_scope_locked(queryset)
         return queryset
 
     # Writes that change what the call exports as its settings and workflow

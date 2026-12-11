@@ -4072,6 +4072,11 @@ class ProtectedCallSerializer(PublicCallSerializer):
         help_text="Whether a review of the call is scored: the review scale "
         "can no longer be changed."
     )
+    team_scope_locked = serializers.SerializerMethodField(
+        help_text="Whether a round of the call has begun evaluation: past its "
+        "cut-off, or with a proposal whose workflow has started. team_scope "
+        "can no longer be changed."
+    )
 
     target_decision_days = serializers.IntegerField(
         required=False,
@@ -4104,6 +4109,9 @@ class ProtectedCallSerializer(PublicCallSerializer):
     @extend_schema_field(serializers.BooleanField())
     def get_has_scored_reviews(self, obj) -> bool:
         return obj.has_scored_reviews()
+
+    def get_team_scope_locked(self, obj) -> bool:
+        return call_team.team_scope_locked(obj)
 
     class Meta(PublicCallSerializer.Meta):
         fields = PublicCallSerializer.Meta.fields + (
@@ -4149,6 +4157,7 @@ class ProtectedCallSerializer(PublicCallSerializer):
             "review_score_max",
             "review_score_step",
             "has_scored_reviews",
+            "team_scope_locked",
             "template_uuid",
             "template_name",
             "template_version",
