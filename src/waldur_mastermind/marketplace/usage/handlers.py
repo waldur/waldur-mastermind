@@ -63,24 +63,37 @@ def sync_current_usages_from_component_usage(
     resource = instance.resource
     component_type = instance.component.type
 
-    # A month may hold one row per plan period after a plan switch; the
-    # row of the latest period is the current one.
-    latest = (
-        usage_models.ComponentUsage.objects.filter(
-            resource=resource, component=instance.component
+    # The map holds every component, but the in-memory resource may be stale:
+    # one request can save rows through different Resource instances (a fresh
+    # lazy load for an updated row, the caller's object for a created one), and
+    # concurrent reports race the same way. Writing the whole stale map back
+    # would revert other components, so re-read it under a row lock and change
+    # only this component's entry. The latest row is read under the same lock
+    # so that two reports for one component cannot store the older value last.
+    with transaction.atomic():
+        # no_key: a plain FOR UPDATE would also block, and deadlock against,
+        # concurrent inserts of rows referencing this resource (they take
+        # FOR KEY SHARE), such as another report creating its ComponentUsage.
+        locked = Resource.objects.select_for_update(no_key=True).get(pk=resource.pk)
+        # A month may hold one row per plan period after a plan switch; the
+        # row of the latest period is the current one.
+        latest = (
+            usage_models.ComponentUsage.objects.filter(
+                resource=resource, component=instance.component
+            )
+            .order_by("-billing_period", F("plan_period__start").desc(nulls_last=True))
+            .first()
         )
-        .order_by("-billing_period", F("plan_period__start").desc(nulls_last=True))
-        .first()
-    )
-    if not latest:
-        return
+        if not latest:
+            return
 
-    new_value = float(latest.usage)
-    current = resource.current_usages or {}
-    if current.get(component_type) != new_value:
-        current[component_type] = new_value
-        resource.current_usages = current
-        resource.save(update_fields=["current_usages"])
+        new_value = float(latest.usage)
+        current = dict(locked.current_usages or {})
+        if current.get(component_type) != new_value:
+            current[component_type] = new_value
+            locked.current_usages = current
+            locked.save(update_fields=["current_usages"])
+    resource.current_usages = current
 
 
 def evaluate_usage_limit_on_usage_report(

@@ -30,7 +30,7 @@ Metering records how much of each component a resource or offering user has cons
 
 ## Subscribed events
 
-- `ComponentUsage` `post_save` -> `usage.handlers.sync_current_usages_from_component_usage` (syncs `Resource.current_usages` and `ComponentQuota`) and `usage.handlers.evaluate_usage_limit_on_usage_report` (schedules usage/spending limit restriction checks).
+- `ComponentUsage` `post_save` -> `usage.handlers.sync_current_usages_from_component_usage` (writes the saved component's latest usage into `Resource.current_usages` under a row lock, leaving the other components' entries alone) and `usage.handlers.evaluate_usage_limit_on_usage_report` (schedules usage/spending limit restriction checks).
 - `ComponentDailyUsage` `post_save` -> `usage.handlers.evaluate_usage_limit_on_daily_usage_report`.
 - `Offering`, `OfferingComponent`, and `Resource` `post_save` -> `usage.handlers.evaluate_usage_limit_on_action_change`, `usage.handlers.evaluate_usage_limit_on_component_change`, `usage.handlers.evaluate_usage_limit_on_resource_limit_change`: re-evaluates resource restrictions whenever limit policies or caps change.
 - `Offering` `post_save` / `post_delete` -> `usage.handlers.update_category_quota_when_offering_is_created`, `usage.handlers.update_category_quota_when_offering_is_deleted`: maintains category offering quotas.
