@@ -268,6 +268,7 @@
     {
       "uuid": "0510000000000000000000000000000a",
       "name": "Government OpenStack",
+      "emulator": "alpha",
       "type": "OpenStack",
       "backend_url": "https://openstack.gov-cloud.example.com:5000/v3",
       "username": "admin",

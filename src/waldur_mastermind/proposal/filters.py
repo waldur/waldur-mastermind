@@ -1138,7 +1138,7 @@ class ConflictOfInterestFilter(django_filters.FilterSet):
         fields = []
 
     def filter_reviewer_name(self, queryset, name, value):
-        return core_filters.filter_by_full_name(queryset, value, "reviewer__user")
+        return core_filters.filter_by_full_name(queryset, value, "user")
 
 
 class COIDisclosureFormFilter(django_filters.FilterSet):

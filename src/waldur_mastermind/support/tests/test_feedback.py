@@ -8,6 +8,7 @@ from django.urls import reverse
 from rest_framework import status
 
 from waldur_core.core import utils as core_utils
+from waldur_core.logging.models import EmailLog
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.support import models, tasks
 from waldur_mastermind.support.backend.atlassian import ServiceDeskBackend
@@ -113,6 +114,18 @@ class FeedbackNotificationTest(base.BaseTest):
         serialized_issue = core_utils.serialize_instance(issue)
         tasks.send_issue_feedback_notification(serialized_issue)
         self.assertEqual(len(mail.outbox), 1)
+
+    def test_email_log_keeps_no_feedback_token(self):
+        # The links leave feedback as the caller; support reads the log.
+        structure_factories.NotificationFactory(
+            key="support.notification_issue_feedback", enabled=True
+        )
+        issue = factories.IssueFactory()
+        tasks.send_issue_feedback_notification(core_utils.serialize_instance(issue))
+        self.assertIn("feedback/?token=", mail.outbox[0].body)
+        log = EmailLog.objects.get()
+        self.assertNotIn("token=", log.body)
+        self.assertIn(core_utils.REDACTED, log.body)
 
 
 @ddt

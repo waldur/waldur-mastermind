@@ -7,9 +7,13 @@ The provider's automation provisions the tenants; the customer does not pick
 them, and may only use flavors that every site has with the same vCPUs and
 RAM. Node groups are defined once and repeated on every site, each with that
 site's own flavor.
+
+The flavors of a site and the networks of a VPC are read from the OpenStack
+models, as typed values (SiteFlavor, VpcNetwork).
 """
 
 import copy
+import dataclasses
 import uuid
 
 from django.utils.translation import gettext_lazy as _
@@ -17,15 +21,6 @@ from rest_framework import serializers
 
 from waldur_core.core.utils import is_uuid_like
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.common.serializers import (
-    K8S_CLUSTER_CONFIG_FIELD_TYPE,
-    K8S_INFRASTRUCTURE_CUSTOMER_VPC,
-    K8S_INFRASTRUCTURE_PROVIDER_FIXED,
-    K8S_NODE_CONFIGURATION_WORKERS_PER_SITE,
-    K8S_TOPOLOGY_CUSTOMER_CHOICE,
-    K8S_TOPOLOGY_DATACENTER_COUNTS,
-)
-from waldur_mastermind.marketplace import hooks
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import offering_resources
 from waldur_mastermind.marketplace.enums import (
@@ -34,6 +29,74 @@ from waldur_mastermind.marketplace.enums import (
     OPENSTACK_VOLUME_OFFERING,
     OfferingStates,
 )
+from waldur_mastermind.marketplace_k8s.constants import (
+    K8S_CLUSTER_CONFIG_FIELD_TYPE,
+    K8S_INFRASTRUCTURE_CUSTOMER_VPC,
+    K8S_INFRASTRUCTURE_PROVIDER_FIXED,
+    K8S_NODE_CONFIGURATION_WORKERS_PER_SITE,
+    K8S_TOPOLOGY_CUSTOMER_CHOICE,
+    K8S_TOPOLOGY_DATACENTER_COUNTS,
+)
+from waldur_openstack import models as openstack_models
+
+
+@dataclasses.dataclass(frozen=True)
+class SiteFlavor:
+    uuid: str  # hex
+    name: str
+    cores: int
+    ram: int  # MiB
+    disk: int  # MiB
+
+
+@dataclasses.dataclass(frozen=True)
+class VpcSubnet:
+    uuid: str  # hex
+    name: str
+    cidr: str
+
+
+@dataclasses.dataclass(frozen=True)
+class VpcNetwork:
+    uuid: str  # hex
+    name: str
+    subnets: tuple[VpcSubnet, ...]
+
+
+def _site_flavor_list(service_settings) -> list[SiteFlavor]:
+    """The flavors of the cloud a site offering is the scope of."""
+    return [
+        SiteFlavor(
+            uuid=flavor.uuid.hex,
+            name=flavor.name,
+            cores=flavor.cores,
+            ram=flavor.ram,
+            disk=flavor.disk,
+        )
+        for flavor in openstack_models.Flavor.objects.filter(settings=service_settings)
+    ]
+
+
+def _vpc_networks(vpc_scope) -> list[VpcNetwork]:
+    """The internal networks of a VPC, by the scope of its resource; none for
+    a scope that is not a tenant."""
+    if not isinstance(vpc_scope, openstack_models.Tenant):
+        return []
+    networks = openstack_models.Network.objects.filter(
+        tenant=vpc_scope, is_external=False
+    ).prefetch_related("subnets")
+    return [
+        VpcNetwork(
+            uuid=network.uuid.hex,
+            name=network.name,
+            subnets=tuple(
+                VpcSubnet(uuid=subnet.uuid.hex, name=subnet.name, cidr=subnet.cidr)
+                for subnet in network.subnets.all()
+            ),
+        )
+        for network in networks
+    ]
+
 
 FIXED_SITES_KEY = "fixed_openstack_offerings"
 # A site must be a tenant offering the provider's organisation could order
@@ -212,7 +275,7 @@ def _site_flavors(site) -> dict:
         return {}
     flavors = {}
     duplicates = set()
-    for flavor in hooks.get_service_settings_flavors(site.scope):
+    for flavor in _site_flavor_list(site.scope):
         if flavor.name in flavors:
             duplicates.add(flavor.name)
         flavors[flavor.name] = flavor
@@ -494,24 +557,20 @@ def _resolve_datacenter_vpc(
     datacenter.pop("network", None)
     datacenter.pop("subnet", None)
     if network_uuid:
-        networks = {
-            network["uuid"]: network for network in hooks.get_tenant_networks(vpc.scope)
-        }
+        networks = {network.uuid: network for network in _vpc_networks(vpc.scope)}
         network = networks.get(network_uuid)
         if network is None:
             raise serializers.ValidationError(
                 _("The network of %s is not one of its VPC's.") % name
             )
-        datacenter["network"] = {"uuid": network["uuid"], "name": network["name"]}
+        datacenter["network"] = {"uuid": network.uuid, "name": network.name}
         if subnet_uuid:
-            subnet = next(
-                (s for s in network["subnets"] if s["uuid"] == subnet_uuid), None
-            )
+            subnet = next((s for s in network.subnets if s.uuid == subnet_uuid), None)
             if subnet is None:
                 raise serializers.ValidationError(
                     _("The subnet of %s is not one of its network's.") % name
                 )
-            datacenter["subnet"] = dict(subnet)
+            datacenter["subnet"] = dataclasses.asdict(subnet)
 
     offerings = _vpc_offerings(vpc)
     if len(offerings) < 2:

@@ -7,6 +7,10 @@ class ProposalConfig(AppConfig):
     verbose_name = "Proposal"
 
     def ready(self):
+        from waldur_core.checklist.utils import (
+            CHECKLIST_EDIT_GRANTS,
+            CHECKLIST_READ_GRANTS,
+        )
         from waldur_core.core import signals as core_signals
         from waldur_core.logging import event_dispatch
         from waldur_core.logging import utils as logging_utils
@@ -27,6 +31,7 @@ class ProposalConfig(AppConfig):
 
         from . import (
             activity,
+            call_positions,
             call_team,
             event_publishing,
             handlers,
@@ -40,6 +45,11 @@ class ProposalConfig(AppConfig):
             step_inputs,
             utils,
         )
+
+        # Whoever may update a call edits the forms it owns, and reads the
+        # others it uses.
+        CHECKLIST_EDIT_GRANTS.append(permissions.editable_call_forms)
+        CHECKLIST_READ_GRANTS.append(permissions.readable_call_forms)
 
         # Calls are asked before the marketplace pulls an offering, a plan or
         # a component from under them, and follow a component's renaming.
@@ -67,6 +77,13 @@ class ProposalConfig(AppConfig):
             sender=structure_serializers.ProjectSerializer,
             receiver=project_link.add_awarded_proposal,
             dispatch_uid="waldur_mastermind.proposal.add_awarded_proposal",
+        )
+
+        # The expert positions a micro-app may be offered by (users/me).
+        core_signals.pre_serializer_fields.connect(
+            sender=structure_serializers.UserMeSerializer,
+            receiver=call_positions.add_call_positions,
+            dispatch_uid="waldur_mastermind.proposal.add_call_positions",
         )
 
         permission_signals.role_revoked.connect(

@@ -48,6 +48,7 @@ from waldur_core.logging import (
     enums,
     event_dispatch,
     event_logger,
+    exceptions,
     filters,
     models,
     serializers,
@@ -410,15 +411,26 @@ class EventSubscriptionViewSet(
                 offering_uuid.hex,
                 object_type,
             )
-            # Ensure queue exists in RabbitMQ (idempotent)
+            # Ensure queue exists in RabbitMQ (idempotent). A queue left over
+            # with old arguments (e.g. a classic queue from before the move to
+            # quorum queues) is replaced, so the agent attaches to a current one.
             rmq_backend = backend.RabbitMQManagementBackend()
-            rmq_backend.create_queue(
+            if not rmq_backend.create_queue(
                 vhost=existing_queue.vhost,
                 queue_name=existing_queue.queue_name,
                 durable=True,
                 auto_delete=False,
                 arguments=backend.SUBSCRIPTION_QUEUE_ARGUMENTS,
-            )
+                replace_mismatched=True,
+            ):
+                logger.error(
+                    "Unable to ensure RabbitMQ queue '%s' in vhost '%s'",
+                    existing_queue.queue_name,
+                    existing_queue.vhost,
+                )
+                # Tell the agent, so it retries instead of subscribing to a
+                # queue that may not exist.
+                raise exceptions.QueueNotEnsured()
             output_serializer = serializers.EventSubscriptionQueueSerializer(
                 existing_queue, context={"request": request}
             )

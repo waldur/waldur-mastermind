@@ -251,9 +251,10 @@ Both paths use the same queue arguments:
 
 ```python
 SUBSCRIPTION_QUEUE_ARGUMENTS = {
+    "x-queue-type": "quorum",
     "x-message-ttl": 60 * 60 * 1000,       # 1 hour
     "x-max-length": 10000,
-    "x-overflow": "reject-publish-dlx",
+    "x-overflow": "reject-publish",
     "x-dead-letter-exchange": "",
     "x-dead-letter-routing-key": "waldur.dlq.messages",
 }

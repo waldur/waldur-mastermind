@@ -4,6 +4,7 @@ import logging
 
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
+from waldur_core.onboarding import models
 
 logger = logging.getLogger(__name__)
 
@@ -54,4 +55,19 @@ def log_verification_deleted(sender, instance, **kwargs):
         message,
         event_type=event_type,
         event_context=event_context,
+    )
+
+
+def copy_question_metadata(copies):
+    """Give the copies of a checklist's questions the onboarding field
+    mappings of the questions they were copied from."""
+    models.OnboardingQuestionMetadata.objects.bulk_create(
+        models.OnboardingQuestionMetadata(
+            question=copies[metadata.question_id],
+            maps_to_customer_field=metadata.maps_to_customer_field,
+            intent_field=metadata.intent_field,
+        )
+        for metadata in models.OnboardingQuestionMetadata.objects.filter(
+            question_id__in=copies
+        )
     )

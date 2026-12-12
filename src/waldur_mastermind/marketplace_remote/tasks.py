@@ -18,6 +18,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 from dateutil.relativedelta import relativedelta
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
+from django.db import transaction
 from django.utils import dateparse, timezone
 from httpx import TransportError
 from rest_framework import exceptions as rf_exceptions
@@ -63,6 +64,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.maintenance import models as maintenance_models
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import order_checks
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import services as resources_services
@@ -687,6 +689,89 @@ def reconcile_resource_end_dates():
     )
     for resource in resources:
         utils.reconcile_resource_end_date(resource)
+
+
+def remote_create_is_past_push(resource, today) -> bool:
+    """Whether a never-pushed remote creation can no longer be submitted.
+
+    The effective end date has to have been reached, the same day the end-date
+    sweep would act. The project end date copied into the remote create also
+    has to be before yesterday. Core refuses an end date before its own today,
+    and the two sides can disagree about today by a day, so cancelling on the
+    end date itself would still race a push that core accepts. A project that
+    can still be created is left alone: this check runs once, and a push that
+    starts afterwards would still succeed. The resource's own end date does
+    not change that, because the remote call copies the project end date.
+    """
+    effective = resource.effective_end_date
+    if effective is None or effective > today:
+        return False
+    project_end = resource.project.end_date if resource.project_id else None
+    cutoff = today - timedelta(days=1)
+    return project_end is not None and project_end < cutoff
+
+
+@shared_task(
+    name="waldur_mastermind.marketplace_remote.cancel_unpushed_orders_past_end_date"
+)
+def cancel_unpushed_orders_past_end_date():
+    """Cancel a remote creation that never reached the remote Waldur.
+
+    An EXECUTING create with no backend id has not been submitted. The order
+    pull cannot finish it, and once the project end date is past the remote
+    Waldur will not create the project either. Cancelling terminates the
+    resource, which lets the expired project close. A remote project that
+    already exists is left for later (#1614). A remote that cannot be reached
+    is left for the next run.
+    """
+    today = timezone.localdate()
+    orders = orders_models.Order.objects.filter(
+        offering__type=REMOTE_OFFERING,
+        type=OrderTypes.CREATE,
+        state=OrderStates.EXECUTING,
+        backend_id="",
+        resource__state=ResourceStates.CREATING,
+        resource__backend_id="",
+    ).select_related("resource", "resource__project", "resource__offering", "offering")
+    for order in orders:
+        resource = order.resource
+        if not remote_create_is_past_push(resource, today):
+            continue
+        try:
+            remote_project = utils.get_remote_project(order.offering, resource.project)
+        except Exception:
+            logger.warning(
+                "Leaving unpushed order %s: its remote project could not be checked.",
+                order.uuid.hex,
+                exc_info=True,
+            )
+            continue
+        if remote_project is not None:
+            continue
+        try:
+            _cancel_unpushed_order(order)
+        except Exception:
+            logger.exception(
+                "Unable to cancel unpushed order %s past its end date.",
+                order.uuid.hex,
+            )
+
+
+def _cancel_unpushed_order(order: orders_models.Order) -> None:
+    comment = "The remote order was never submitted, and the end date has passed."
+    with transaction.atomic():
+        locked, resource = order_checks.lock_resource_then_order(order)
+        if (
+            locked.state != OrderStates.EXECUTING
+            or locked.type != OrderTypes.CREATE
+            or locked.backend_id
+            or resource is None
+            or resource.state != ResourceStates.CREATING
+            or resource.backend_id
+            or not remote_create_is_past_push(resource, timezone.localdate())
+        ):
+            return
+        orders_services.cancel_order(order=locked, termination_comment=comment)
 
 
 @shared_task(
@@ -1479,6 +1564,14 @@ def sync_remote_project_permissions():
                             offering, project, remote_project.uuid.hex
                         )
                     continue
+            except utils.ProjectEndDatePassed as e:
+                logger.info(
+                    "Skipping creation of remote project %s in offering %s: %s",
+                    project,
+                    offering,
+                    e,
+                )
+                continue
             except rf_exceptions.ValidationError as e:
                 logger.warning(
                     f"Unable to fetch remote project {project} in offering {offering}: {e}"
@@ -1660,6 +1753,8 @@ def sync_resource_team(serialized_resource):
     try:
         with remote_call_limits(TEAM_SYNC_LIMITS):
             utils.sync_resource_team(resource)
+    except utils.ProjectEndDatePassed as exc:
+        logger.info("Skipping team sync of resource %s: %s", resource, exc)
     except (UnexpectedStatus, TransportError, ClientValidationError) as exc:
         logger.warning("Unable to sync the team of resource %s: %s", resource, exc)
 

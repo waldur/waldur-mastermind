@@ -1,0 +1,1 @@
+Conflict of interest reported: {{ proposal_name }}

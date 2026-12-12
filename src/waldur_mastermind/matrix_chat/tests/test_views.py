@@ -776,6 +776,119 @@ class EligibleProjectsTest(test.APITestCase):
         self.assertEqual(entry["customer_uuid"], self.fixture.customer.uuid.hex)
         self.assertEqual(entry["customer_name"], self.fixture.customer.name)
 
+    def test_results_are_paginated_in_name_order(self):
+        customer = structure_factories.CustomerFactory()
+        for name in ("Gamma", "Alpha", "Beta"):
+            structure_factories.ProjectFactory(customer=customer, name=name)
+
+        self.client.force_authenticate(self.fixture.staff)
+        params = {"customer_uuid": customer.uuid.hex, "page_size": 2}
+        first = self.client.get(self.url, params)
+        second = self.client.get(self.url, {**params, "page": 2})
+
+        self.assertEqual([p["name"] for p in first.data], ["Alpha", "Beta"])
+        self.assertEqual([p["name"] for p in second.data], ["Gamma"])
+        self.assertEqual(first["X-Result-Count"], "3")
+
+    def test_name_filter_narrows_results(self):
+        match = structure_factories.ProjectFactory(name="Climate modelling")
+        self.client.force_authenticate(self.fixture.staff)
+
+        response = self.client.get(self.url, {"name": "climate"})
+
+        self.assertEqual(self._project_uuids(response), {match.uuid.hex})
+
+
+class EligibleCustomersTest(test.APITestCase):
+    """GET /api/matrix/rooms/eligible_customers/ lists the organizations with
+    at least one project that eligible_projects would offer the caller."""
+
+    def setUp(self):
+        self.fixture = fixtures.MatrixChatFixture()
+        self.project = self.fixture.project
+        self.url = "/api/matrix/rooms/eligible_customers/"
+
+    def _customer_uuids(self, response):
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return [c["uuid"] for c in response.data]
+
+    def test_anonymous_cannot_list_eligible_customers(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_organization_with_several_eligible_projects_is_listed_once(self):
+        structure_factories.ProjectFactory(customer=self.fixture.customer)
+        self.client.force_authenticate(self.fixture.staff)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            response.json(),
+            [
+                {
+                    "uuid": self.fixture.customer.uuid.hex,
+                    "name": self.fixture.customer.name,
+                }
+            ],
+        )
+
+    def test_organization_without_projects_is_not_listed(self):
+        empty = structure_factories.CustomerFactory()
+        self.client.force_authenticate(self.fixture.staff)
+
+        response = self.client.get(self.url)
+
+        self.assertNotIn(empty.uuid.hex, self._customer_uuids(response))
+
+    def test_organization_whose_projects_all_have_rooms_is_not_listed(self):
+        self.fixture.matrix_room
+        self.client.force_authenticate(self.fixture.staff)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(self._customer_uuids(response), [])
+
+    def test_organization_whose_only_project_is_deleted_is_not_listed(self):
+        self.project.delete()
+        self.client.force_authenticate(self.fixture.staff)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(self._customer_uuids(response), [])
+
+    def test_owner_sees_only_own_organization(self):
+        structure_factories.ProjectFactory()
+        self.client.force_authenticate(self.fixture.owner)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(
+            self._customer_uuids(response), [self.fixture.customer.uuid.hex]
+        )
+
+    def test_project_member_without_the_permission_sees_none(self):
+        self.client.force_authenticate(self.fixture.admin)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(self._customer_uuids(response), [])
+
+    def test_results_are_paginated_in_name_order(self):
+        for name in ("Uni Gamma", "Uni Alpha", "Uni Beta"):
+            structure_factories.ProjectFactory(
+                customer=structure_factories.CustomerFactory(name=name)
+            )
+        self.client.force_authenticate(self.fixture.staff)
+
+        params = {"name": "uni ", "page_size": 2}
+        first = self.client.get(self.url, params)
+        second = self.client.get(self.url, {**params, "page": 2})
+
+        self.assertEqual([c["name"] for c in first.data], ["Uni Alpha", "Uni Beta"])
+        self.assertEqual([c["name"] for c in second.data], ["Uni Gamma"])
+        self.assertEqual(first["X-Result-Count"], "3")
+
 
 class CurrentUserMembershipStateTest(test.APITestCase):
     def setUp(self):

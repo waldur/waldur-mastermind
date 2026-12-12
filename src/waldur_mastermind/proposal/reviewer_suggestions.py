@@ -404,9 +404,9 @@ def suggestion_candidates(user, proposal, search):
     conflicted = set(
         models.ConflictOfInterest.objects.filter(
             proposal=proposal,
-            reviewer__user_id__in=found_ids,
+            user_id__in=found_ids,
             status__in=proposal_roles.BLOCKING_COI_STATUSES,
-        ).values_list("reviewer__user_id", flat=True)
+        ).values_list("user_id", flat=True)
     )
     entries = {}
     for entry in (
@@ -552,10 +552,10 @@ def _flag(proposal, candidates, resolve_emails=True):
     conflicts = {}
     for coi in models.ConflictOfInterest.objects.filter(
         proposal=proposal,
-        reviewer__user_id__in=user_ids,
+        user_id__in=user_ids,
         status__in=FLAGGED_COI_STATUSES,
     ).select_related("reviewer"):
-        conflicts.setdefault(coi.reviewer.user_id, []).append(coi)
+        conflicts.setdefault(coi.user_id, []).append(coi)
     excluded = applicant_excluded_user_ids(proposal)
     holders = set(
         proposal_roles.proposal_role_holders(proposal).values_list("id", flat=True)

@@ -16,11 +16,12 @@ from waldur_core.permissions.utils import (
     get_users_with_permission,
 )
 from waldur_core.structure import permissions as structure_permissions
+from waldur_mastermind.common import option_types
 from waldur_mastermind.common.serializers import strip_hidden_options
 from waldur_mastermind.marketplace import model_lists, plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
-from waldur_mastermind.marketplace.catalog.options import k8s_egress, network_options
+from waldur_mastermind.marketplace.catalog.options import secret_options
 from waldur_mastermind.marketplace.enums import (
     SUPPORT_OFFERING,
     OrderStates,
@@ -50,6 +51,22 @@ def get_order_processor(order: orders_models.Order):
 
 
 def process_order(order: orders_models.Order, user):
+    # The order may have been canceled or failed since it was queued, and the
+    # processor does not look at the state, so without this it would still push
+    # a finished order. The task loads the order fresh, but a caller may pass an
+    # instance read before the order finished, so read the state again here.
+    # Only the state: a full refresh would drop the relations the caller has
+    # loaded and any values it has not saved.
+    order.refresh_from_db(fields=["state"])
+    if order.state in OrderStates.TERMINAL_STATES:
+        logger.info(
+            "Skipping order %s (ID: %s) because it is already %s.",
+            order,
+            order.id,
+            order.get_state_display(),
+        )
+        return
+
     if (
         order.state != OrderStates.EXECUTING
         and order.state in OrderStates.PENDING_STATES
@@ -103,12 +120,13 @@ def get_order_url(order):
 def resource_options_from_attributes(offering, attributes):
     """A new resource's options: the values of the offering's resource options
     found in the ordered attributes, on every model unless it chose one, and
-    without the values of options those attributes hide. A k8s_egress_rules
-    option takes the egress rules of the cluster configuration it pairs with,
-    and a cidr or ipsec_vpn_config option only the value of an order option of
-    the same name and type. A secret option's value is never copied: it is
-    stored against the resource (see network_options)."""
+    without the values of options those attributes hide. Paired resource
+    options take the values their order option produces, and types that
+    restrict seeding (cidr, ipsec_vpn_config, resource_reference) only take
+    what their order option checked. A secret option's value is never copied:
+    it is stored against the resource (see secret_options)."""
     resource_options = (offering.resource_options or {}).get("options") or {}
+    order_options = (offering.options or {}).get("options") or {}
     attributes = attributes or {}
     options = strip_hidden_options(
         resource_options,
@@ -119,16 +137,20 @@ def resource_options_from_attributes(offering, attributes):
                     key: attributes[key]
                     for key in resource_options
                     if key in attributes
-                    and not k8s_egress.is_egress_option(resource_options[key])
-                    and network_options.can_seed_resource_option(offering, key)
+                    and not option_types.is_paired_resource_option(
+                        resource_options[key]
+                    )
+                    and option_types.can_seed_resource_option(
+                        resource_options[key], order_options.get(key)
+                    )
                 },
                 # Taken from the validated cluster configuration only, never
                 # from an attribute of the same name, which nothing checked.
-                **k8s_egress.ordered_egress_rules(resource_options, attributes),
+                **option_types.ordered_resource_values(resource_options, attributes),
             },
         ),
     )
-    return network_options.strip_secrets(offering, options)
+    return secret_options.strip_secrets(offering, options)
 
 
 def copy_order_options_to_resource(order):

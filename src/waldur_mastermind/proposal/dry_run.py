@@ -514,7 +514,7 @@ class _Run:
         )
         try:
             call, _, _ = call_transfer.import_call(
-                document, real.manager, self.manager, name=real.name
+                document, real.manager, self.manager, name=real.name, forms_of=real
             )
         except ValidationError as error:
             raise DryRunError(
@@ -1379,9 +1379,15 @@ class _Run:
         if call_step.completer == ResponsibleRoles.APPLICANT:
             return self.applicant
         if call_step.completer == ResponsibleRoles.PROPOSAL_ROLE:
-            holders = list(proposal_roles.step_completers(self.proposal, call_step))
-            if holders:
-                return holders[0]
+            # The first holder made: usernames are random, so by them two
+            # replays of one path could pick different holders.
+            holder = (
+                proposal_roles.step_completers(self.proposal, call_step)
+                .order_by("id")
+                .first()
+            )
+            if holder is not None:
+                return holder
         return self.manager
 
 

@@ -35,12 +35,14 @@ from waldur_core.permissions.utils import get_users, has_user
 from waldur_mastermind.proposal import (
     call_team,
     coi_declarations,
+    coi_detection,
     expert_contracts,
     models,
     panels,
     reviewer_standing,
 )
 from waldur_mastermind.proposal.enums import (
+    COIDetectionMethods,
     COIStatuses,
     ContributorSources,
     ProposalRoleEligibility,
@@ -108,7 +110,7 @@ def resolve_role(call, role_ref):
 
 def _standing_conflict():
     return models.ConflictOfInterest.objects.filter(
-        reviewer__user_id=OuterRef("user_id"),
+        user_id=OuterRef("user_id"),
         proposal_id=OuterRef("proposal_id"),
         status__in=BLOCKING_COI_STATUSES,
     )
@@ -120,20 +122,36 @@ def with_standing_conflict(assignments):
     return assignments.annotate(has_standing_conflict=Exists(_standing_conflict()))
 
 
-def _effective(assignments):
-    """Assignments that give their holder the role right now.
+def _held(assignments):
+    """Assignments their holder holds, given the role now or once they
+    confirm having no conflict of interest.
 
-    Not revoked, confirmed when confirmation was asked for, with no conflict
-    of interest standing between the holder and the proposal -- whenever it
-    was recorded -- and not while the holder is on the applicant team: joining
-    it is a conflict of its own (see ``revoke_on_joining_team``).
+    Not revoked, with no conflict of interest standing between the holder and
+    the proposal -- whenever it was recorded -- and not while the holder is on
+    the applicant team: joining it is a conflict of its own (see
+    ``revoke_on_joining_team``).
     """
     return (
         assignments.filter(revoked_at__isnull=True)
-        .filter(Q(coi_confirmation_required=False) | Q(coi_confirmed_at__isnull=False))
         .exclude(Exists(_standing_conflict()))
         .exclude(on_applicant_team_expression())
     )
+
+
+def _effective(assignments):
+    """Assignments that give their holder the role right now: held, and
+    confirmed when confirmation was asked for."""
+    return _held(assignments).filter(
+        Q(coi_confirmation_required=False) | Q(coi_confirmed_at__isnull=False)
+    )
+
+
+def held_by(user):
+    """The assignments ``user`` holds, including those still waiting for
+    their conflict-of-interest confirmation -- confirming is what the holder
+    comes for -- but none that a recorded conflict or the applicant team
+    blocks."""
+    return _held(models.ProposalRoleAssignment.objects.filter(user=user))
 
 
 def active_assignments(proposal, role_ref=None):
@@ -441,10 +459,9 @@ def has_reviewer_profile(user) -> bool:
 
 def recorded_conflicts(user, proposal):
     """Conflicts of interest recorded between ``user`` and ``proposal`` that
-    still stand. Recorded against a reviewer profile, so a user without one
-    has none on record."""
+    still stand, with or without a reviewer profile."""
     return models.ConflictOfInterest.objects.filter(
-        reviewer__user=user,
+        user=user,
         proposal=proposal,
         status__in=BLOCKING_COI_STATUSES,
     )
@@ -454,7 +471,7 @@ def users_with_recorded_conflicts(proposal):
     return set(
         models.ConflictOfInterest.objects.filter(
             proposal=proposal, status__in=BLOCKING_COI_STATUSES
-        ).values_list("reviewer__user_id", flat=True)
+        ).values_list("user_id", flat=True)
     )
 
 
@@ -918,7 +935,7 @@ def confirm_no_conflict(assignment):
     keeps (``coi_declarations``).
 
     Refused while a conflict is on record. A holder without a reviewer
-    profile cannot be checked against recorded conflicts at all, which the
+    profile gives automatic conflict detection nothing to check, which the
     assignment records.
     """
     assignment = models.ProposalRoleAssignment.objects.select_for_update().get(
@@ -945,6 +962,80 @@ def confirm_no_conflict(assignment):
         ]
     )
     return assignment
+
+
+# -- checking a proposal for a conflict ----------------------------------------
+
+# Applicant attributes the conflict check shows, as far as the call's
+# applicant visibility config exposes them to its evaluators.
+CONFLICT_CHECK_ATTRIBUTES = ("full_name", "organization", "affiliations")
+
+
+def conflict_check(assignment):
+    """What the holder of ``assignment`` reads to decide whether they have a
+    conflict of interest with its proposal, before the proposal opens to
+    them: its title and summary, its applicant team as far as the call
+    shows applicants to its evaluators, and the offerings it requests."""
+    proposal = assignment.proposal
+    call = proposal.round.call
+    exposed = set(
+        models.CallApplicantVisibilityConfig.get_exposed_fields_for_call(call)
+    ) & set(CONFLICT_CHECK_ATTRIBUTES)
+    team = [
+        {attribute: getattr(member, attribute, None) for attribute in sorted(exposed)}
+        for member in User.objects.filter(
+            id__in=applicant_team_user_ids(proposal)
+        ).order_by("first_name", "last_name", "id")
+    ]
+    offerings = sorted(
+        set(
+            proposal.requestedresource_set.values_list(
+                "requested_offering__offering__name", flat=True
+            )
+        )
+        - {None}
+    )
+    return {
+        "proposal_name": proposal.name,
+        "project_summary": proposal.project_summary,
+        "applicants": team,
+        "requested_offerings": offerings,
+    }
+
+
+@transaction.atomic
+def report_conflict(assignment, coi_type, description, severity=None):
+    """The holder reports a conflict of interest with the proposal: it is
+    recorded as pending, which stops the role at once (``_effective``) and
+    ends the slots it gave (``handlers.settle_slots_on_conflict``), until
+    the call's managers settle it: recusing them revokes the role,
+    dismissing or waiving it gives it back. Before or after they confirmed
+    having none: a conflict may come to light later."""
+    assignment = models.ProposalRoleAssignment.objects.select_for_update().get(
+        pk=assignment.pk
+    )
+    if assignment.revoked_at is not None:
+        raise serializers.ValidationError("The assignment is revoked.")
+    proposal = assignment.proposal
+    if recorded_conflicts(assignment.user, proposal).exists():
+        raise serializers.ValidationError(
+            "A conflict of interest is already recorded for you and this proposal."
+        )
+    call = proposal.round.call
+    return models.ConflictOfInterest.objects.create(
+        user=assignment.user,
+        reviewer=models.ReviewerProfile.objects.filter(user=assignment.user).first(),
+        call=call,
+        proposal=proposal,
+        coi_type=coi_type,
+        severity=severity
+        or coi_detection.default_severity(
+            coi_type, models.CallCOIConfiguration.objects.filter(call=call).first()
+        ),
+        detection_method=COIDetectionMethods.SELF_DISCLOSED,
+        evidence_description=description,
+        status=COIStatuses.PENDING,
+    )
 
 
 # -- whether the call has enough people ------------------------------------------

@@ -92,4 +92,9 @@ class MarketplaceRemoteExtension(WaldurExtension):
                 "schedule": timedelta(days=1),
                 "args": (),
             },
+            "waldur-remote-cancel-unpushed-orders-past-end-date": {
+                "task": "waldur_mastermind.marketplace_remote.cancel_unpushed_orders_past_end_date",
+                "schedule": timedelta(days=1),
+                "args": (),
+            },
         }

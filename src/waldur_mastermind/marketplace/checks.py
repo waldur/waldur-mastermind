@@ -1,6 +1,16 @@
 from django.core.checks import Error, register
 
+from waldur_core.core.slots import Slot, missing
 from waldur_mastermind.marketplace import hooks
+
+# The kernel's hooks, and the ports a domain declares for an app above the
+# marketplace, added here as a domain declares one.
+SLOTS: tuple[Slot, ...] = (*hooks.SLOTS,)
+
+
+def missing_providers() -> list[tuple[str, str]]:
+    """``(slot, app)`` for each slot whose app is installed but never filled it."""
+    return [(slot.name, slot.providing_app) for slot in missing(SLOTS)]
 
 
 @register()
@@ -20,5 +30,5 @@ def marketplace_hooks_registered(app_configs, **kwargs):
             hint=f"Register it from {app}'s AppConfig.ready().",
             id="waldur.marketplace.E001",
         )
-        for provider, app in hooks.missing_providers()
+        for provider, app in missing_providers()
     ]

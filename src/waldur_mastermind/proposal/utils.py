@@ -1,5 +1,7 @@
 import datetime
+import itertools
 import logging
+import re
 import uuid
 from collections import Counter
 from collections.abc import Callable
@@ -13,6 +15,8 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy
 from rest_framework import serializers
 
+from waldur_core.checklist import copying as checklist_copying
+from waldur_core.checklist import models as checklist_models
 from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
 from waldur_core.core.fields import StringUUID
@@ -23,6 +27,7 @@ from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.utils import get_users
 from waldur_core.structure import models as structure_models
+from waldur_mastermind.common import option_types
 from waldur_mastermind.common.serializers import (
     transform_option_values,
     validate_options,
@@ -30,7 +35,7 @@ from waldur_mastermind.common.serializers import (
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import services as catalog_services
-from waldur_mastermind.marketplace.catalog.options import k8s_sites, network_options
+from waldur_mastermind.marketplace.catalog.options import secret_options
 from waldur_mastermind.marketplace.enums import OrderStates
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
@@ -1280,7 +1285,47 @@ DUPLICATE_CALL_SECTION_DEFAULTS: dict[str, bool] = {
     "copy_coi_configuration": True,
     "copy_matching_configuration": True,
     "copy_assignment_configuration": True,
+    "copy_forms": False,
 }
+
+
+def form_name_without_call(name, call_name):
+    """The name of the form ``name`` copies, when ``name`` is that of the
+    copy an import or a duplication saved for the call ``call_name``; None
+    otherwise."""
+    match = re.fullmatch(rf"(.+) \({re.escape(call_name[:60])}(?:, \d+)?\)", name)
+    return match.group(1) if match else None
+
+
+def call_form_name(name, call):
+    """``name`` followed by the call's name, as the call's own copy of a form
+    is named, numbered when a form the call can use has that name already."""
+    max_length = checklist_models.Checklist._meta.get_field("name").max_length
+    usable = checklist_models.Checklist.objects.filter(
+        Q(organization__isnull=True) | Q(organization_id=call.manager.customer_id)
+    )
+    for n in itertools.count(1):
+        suffix = f" ({call.name[:60]}{'' if n == 1 else f', {n}'})"
+        candidate = name[: max_length - len(suffix)] + suffix
+        if not usable.filter(name=candidate).exists():
+            return candidate
+
+
+def _copy_call_forms(form_ids, source, new_call):
+    """Copies of the source call's forms ``form_ids`` for the new call, by the
+    source form's pk. A form used more than once is copied once. The copies
+    belong to the new call's organisation and are the new call's own."""
+    copies = {}
+    for form in checklist_models.Checklist.objects.filter(
+        pk__in=[pk for pk in form_ids if pk is not None]
+    ).order_by("pk"):
+        name = form_name_without_call(form.name, source.name) or form.name
+        copy = checklist_copying.copy_checklist(form, call_form_name(name, new_call))
+        copy.organization_id = new_call.manager.customer_id
+        copy.save(update_fields=["organization"])
+        proposal_models.CallOwnedForm.objects.create(call=new_call, checklist=copy)
+        copies[form.pk] = copy
+    return copies
 
 
 def _clone_concrete_fields(instance, exclude: frozenset[str]) -> dict:
@@ -1437,6 +1482,21 @@ def duplicate_call(
         panel.science_domains.set(src_panel.science_domains.all())
         panel.science_sub_domains.set(src_panel.science_sub_domains.all())
 
+    # The call's own copies of its forms, by the source form's pk: the step
+    # forms with the steps, and the application form.
+    form_copies = {}
+    if opts["copy_forms"]:
+        application_form_id = source.compliance_checklist_id  # type: ignore
+        form_ids = {application_form_id}
+        if opts["copy_workflow_steps"]:
+            form_ids.update(
+                source.workflow_steps.values_list("checklist_id", flat=True)  # type: ignore
+            )
+        form_copies = _copy_call_forms(form_ids, source, new_call)
+        if application_form_id in form_copies:
+            new_call.compliance_checklist = form_copies[application_form_id]
+            new_call.save(update_fields=["compliance_checklist"])
+
     if opts["copy_documents"]:
         new_call.documents.set(source.documents.all())
 
@@ -1507,6 +1567,11 @@ def duplicate_call(
                         "input_steps": [
                             input_step.key for input_step in src_step.input_steps.all()
                         ],
+                        "checklist_id": (
+                            form_copies[src_step.checklist_id].pk
+                            if src_step.checklist_id in form_copies
+                            else src_step.checklist_id
+                        ),
                     },
                 )
                 for src_step in source.workflow_steps.order_by("order", "id")  # type: ignore
@@ -1863,7 +1928,7 @@ def normalize_option_values(attributes, offering):
     if not options or not attributes:
         # Stored as sent, so without the value of a secret option, which a
         # request never carries over to the resource.
-        return network_options.strip_secrets(offering, attributes)
+        return secret_options.strip_secrets(offering, attributes)
     try:
         values = validate_options(options, attributes, optional=True)
     except serializers.ValidationError as e:
@@ -1873,7 +1938,7 @@ def normalize_option_values(attributes, offering):
     # Such a cluster is checked against the project ordering it, which a
     # request does not have yet: its VPCs, or the sites its organization can
     # order.
-    for name in k8s_sites.project_checked_options(options):
+    for name in option_types.project_checked_options(options):
         if values.get(name) is not None:
             raise serializers.ValidationError(
                 {

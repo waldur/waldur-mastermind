@@ -26,6 +26,7 @@ from rest_framework import exceptions as rf_exceptions
 from waldur_core.core import validators as core_validators
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.structure import models as structure_models
+from waldur_mastermind.common import option_types
 from waldur_mastermind.marketplace.catalog import (
     agent_configuration as agent_configuration_policy,
 )
@@ -35,7 +36,6 @@ from waldur_mastermind.marketplace.catalog import permissions as catalog_permiss
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog.options import (
     display_limits,
-    k8s_sites,
     option_order,
     resource_references,
 )
@@ -777,11 +777,12 @@ def _import_option_forms(offering, offering_data, import_data):
             option_order.normalize_options_order(getattr(offering, key)),
         )
 
-    # Imported options are stored as given; at least a Kubernetes option's
-    # sites must be the provider's own, as when they are saved directly.
+    # Imported options are stored as given; at least what an option names of
+    # the provider's (a Kubernetes option's sites, a reference's offerings)
+    # must be its own, as when they are saved directly.
     for key in ("options", "resource_options"):
         try:
-            k8s_sites.check_offering_sites(
+            option_types.run_offering_checks(
                 getattr(offering, key),
                 offering.customer,
                 resource_options=key == "resource_options",

@@ -24,13 +24,22 @@ from django.db.models import (
 from django.db.models.functions import Coalesce
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
+from django.urls import reverse
 from django.utils import timezone as timezone
 from django.utils.http import content_disposition_header
 from django.utils.translation import gettext_lazy as _
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
-from rest_framework import decorators, exceptions, mixins, response, status, viewsets
+from rest_framework import (
+    decorators,
+    exceptions,
+    mixins,
+    response,
+    status,
+    views,
+    viewsets,
+)
 from rest_framework import permissions as rf_permissions
 from rest_framework.throttling import UserRateThrottle
 
@@ -90,6 +99,7 @@ from waldur_mastermind.proposal import (
     assignments,
     budgets,
     bulk_decisions,
+    call_calendar,
     call_team,
     call_templates,
     call_transfer,
@@ -122,6 +132,7 @@ from waldur_mastermind.proposal import (
     reviewer_suggestions,
     round_lifecycle,
     round_reports,
+    round_schedule,
     round_steps,
     runs,
     science_fields,
@@ -153,6 +164,7 @@ from waldur_mastermind.proposal.enums import (
     COITypes,
     EligibilityReasonCodes,
     EvaluationStart,
+    NonWorkingDayKinds,
     ProposalFieldStates,
     ProposalRunStates,
     ProposalStates,
@@ -167,6 +179,7 @@ from waldur_mastermind.proposal.enums import (
     WorkflowStepInstanceStatuses,
 )
 from waldur_mastermind.proposal.permissions import CALL_PERMISSION_SOURCES
+from waldur_mastermind.proposal.working_calendar import WorkingCalendar
 
 from .managers import (
     assignment_batch_status_q,
@@ -229,6 +242,33 @@ def _is_uuid(raw) -> bool:
     except (TypeError, ValueError):
         return False
     return True
+
+
+FORM_PICKED_FOR_CALL = OpenApiParameter(
+    name="call_uuid",
+    type=OpenApiTypes.UUID,
+    location=OpenApiParameter.QUERY,
+    description=(
+        "The call the form is picked for: its own forms are listed, other "
+        "calls' own forms are not. Without it, the own forms of the calls the "
+        "caller configures are listed."
+    ),
+    required=False,
+    extensions={"x-waldur-operation-id": "proposal_protected_calls_list"},
+)
+
+
+def _form_picked_for_call(request):
+    """The ``call_uuid`` query parameter (FORM_PICKED_FOR_CALL), or None."""
+    raw = request.query_params.get("call_uuid")
+    if not raw:
+        return None
+    try:
+        return uuid_module.UUID(raw)
+    except ValueError:
+        raise exceptions.ValidationError(
+            {"call_uuid": _("Enter a valid UUID.")}
+        ) from None
 
 
 def _document_name(document) -> str:
@@ -1118,6 +1158,8 @@ class CallManagingOrganisationViewSet(
         "list": [PUBLIC_CATALOG_ACCESS],
         "retrieve": [PUBLIC_CATALOG_ACCESS],
         "create": [catalog_permissions.REGISTERS_SERVICE_PROVIDER],
+        # What retrieve shows already, counted out day by day.
+        "days_off": [access.authenticated()],
     }
 
     def destroy(self, request, *args, **kwargs):
@@ -1132,6 +1174,44 @@ class CallManagingOrganisationViewSet(
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+    @extend_schema(
+        summary="List the organization's days off",
+        description=(
+            "The days the organization's working calendar does not work "
+            "from start to end: its closures, the public holidays of its "
+            "country and region less those it works, and, if asked, its "
+            "weekend days. A call can add days of its own, which this list "
+            "leaves out. For anyone who can see the organization."
+        ),
+        parameters=[serializers.DaysOffQuerySerializer],
+        request=None,
+        responses={200: serializers.OrganisationDaysOffSerializer},
+    )
+    @decorators.action(detail=True, methods=["get"], url_path="days-off")
+    def days_off(self, request, uuid=None):
+        organisation: models.CallManagingOrganisation = self.get_object()
+        calendar = WorkingCalendar.of(organisation)
+        query = serializers.DaysOffQuerySerializer(
+            data=request.query_params,
+            context={"today": timezone.now().astimezone(calendar.tz).date()},
+        )
+        query.is_valid(raise_exception=True)
+        start, end = query.validated_data["start"], query.validated_data["end"]
+        days = calendar.days_off(start, end)
+        if not query.validated_data["include_weekends"]:
+            days = [day for day in days if day["kind"] != NonWorkingDayKinds.WEEKEND]
+        return response.Response(
+            serializers.OrganisationDaysOffSerializer(
+                {
+                    "count_working_days": calendar.enabled,
+                    "timezone": calendar.tz.key,
+                    "start": start,
+                    "end": end,
+                    "days_off": days,
+                }
+            ).data
+        )
 
     @extend_schema(
         description=(
@@ -1694,6 +1774,8 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         "open_workflow_step_round",
         "advance_workflow_step_round",
         "set_workflow_step_due_date_round",
+        "schedule_round",
+        "apply_schedule_round",
         "allocate_in_submission_order_round",
         # Reviewing a proposal's compliance answers writes to the proposal.
         "review_proposal_compliance",
@@ -1755,6 +1837,10 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         ],
         # Checked in the action body: _workflow_reader_call.
         "workflow_description": [CALL_WORKFLOW_READ_ACCESS],
+        "calendar": [CALL_WORKFLOW_READ_ACCESS],
+        # A read in the action body (_workflow_reader_call); a write needs
+        # UPDATE_CALL, from unsafe_methods_permissions.
+        "schedule_round": [CALL_WORKFLOW_READ_WRITE_ACCESS],
         "workflow_report": [CALL_WORKFLOW_READ_ACCESS],
         "workflow_progress": [CALL_WORKFLOW_READ_ACCESS],
         "workflow_paths": [CALL_WORKFLOW_READ_ACCESS],
@@ -1810,6 +1896,9 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         if self.action in ("list", "retrieve"):
             queryset = models.Call.annotate_has_scored_reviews(queryset)
             queryset = call_team.annotate_team_scope_locked(queryset)
+            queryset = proposal_permissions.annotate_compliance_checklist_shared(
+                queryset
+            )
         return queryset
 
     # Writes that change what the call exports as its settings and workflow
@@ -1860,6 +1949,8 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             "open_workflow_step_round",
             "advance_workflow_step_round",
             "set_workflow_step_due_date_round",
+            "schedule_round",
+            "apply_schedule_round",
             "allocate_in_submission_order_round",
             "offerings",
             "offering_detail",
@@ -2409,7 +2500,8 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             "templates, role mappings, documents, and COI/matching/"
             "assignment/applicant-visibility settings) and starts in draft "
             "state. Proposals, reviews, team permissions, and reviewer-pool "
-            "memberships are not copied."
+            "memberships are not copied. The new call uses the source call's "
+            "forms, or its own copies of them with copy_forms."
         ),
         request=serializers.DuplicateCallRequestSerializer,
         responses={201: serializers.ProtectedCallSerializer},
@@ -2496,6 +2588,66 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         return response.Response(
             serializers.WorkflowDescriptionSerializer(
                 workflow_description.describe_call(call)
+            ).data
+        )
+
+    @extend_schema(
+        summary="The call's calendar",
+        description=(
+            "The call's dates in a range of days, of all its rounds or one: "
+            "each round's opening, cut-off and decision date, and each "
+            "evaluation step's planned window up to its due date, read off the "
+            "rounds' schedules; plus the non-working days of the call's "
+            "calendar in the range. A month by default; at most 400 days. "
+            "For those who configure the call, staff and support."
+        ),
+        parameters=[
+            OpenApiParameter(
+                "start",
+                OpenApiTypes.DATE,
+                OpenApiParameter.QUERY,
+                description="First day; the first of this month by default.",
+            ),
+            OpenApiParameter(
+                "end",
+                OpenApiTypes.DATE,
+                OpenApiParameter.QUERY,
+                description="Last day; the end of the start's month by default.",
+            ),
+            OpenApiParameter(
+                "round_uuid",
+                OpenApiTypes.UUID,
+                OpenApiParameter.QUERY,
+                description="Only this round of the call.",
+                extensions={
+                    "x-waldur-operation-id": "proposal_protected_calls_rounds_list"
+                },
+            ),
+        ],
+        request=None,
+        responses={200: serializers.CallCalendarSerializer},
+    )
+    @decorators.action(detail=True, methods=["get"])
+    def calendar(self, request, uuid=None):
+        call = self._workflow_reader_call()
+        query = serializers.CallCalendarQuerySerializer(
+            data=request.query_params,
+            context={"timezone": WorkingCalendar.for_call(call).tz},
+        )
+        query.is_valid(raise_exception=True)
+        call_round = None
+        if "round_uuid" in query.validated_data:
+            call_round = get_object_or_404(
+                call.round_set, uuid=query.validated_data["round_uuid"]
+            )
+        return response.Response(
+            serializers.CallCalendarSerializer(
+                call_calendar.call_calendar(
+                    call,
+                    query.validated_data["start"],
+                    query.validated_data["end"],
+                    call_round,
+                )
             ).data
         )
 
@@ -3803,6 +3955,87 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             status=status.HTTP_200_OK,
         )
 
+    def _round_schedule_response(self, call_round, status_code=status.HTTP_200_OK):
+        return response.Response(
+            serializers.RoundScheduleSerializer(
+                round_schedule.schedule(call_round)
+            ).data,
+            status=status_code,
+        )
+
+    @extend_schema(
+        methods=["GET"],
+        request=None,
+        responses={status.HTTP_200_OK: serializers.RoundScheduleSerializer},
+        description=(
+            "The round's step schedule: for every evaluation step its planned "
+            "start and due date, where the date comes from (the round's fixed "
+            "due date, the round's duration, or the call's duration), warnings, "
+            "and the deadlines of proposals at the step the schedule would now "
+            "set differently. Durations count on the working calendar of the "
+            "call's managing organization. For those who configure the call, "
+            "staff and support."
+        ),
+    )
+    @extend_schema(
+        methods=["PATCH"],
+        request=serializers.RoundStepScheduleUpdateSerializer,
+        responses={status.HTTP_200_OK: serializers.RoundScheduleSerializer},
+        description=(
+            "Set a step's fixed due date or its duration in this round, or "
+            "clear either (null) to fall back to the next source. Proposals at "
+            "the step get the new deadline at once and their reminders are "
+            "sent again; later steps take it into account when they start. "
+            "Returns the round's schedule."
+        ),
+    )
+    def schedule_round(self, request, uuid=None, obj_uuid=None):
+        if request.method == "GET":
+            call = self._workflow_reader_call()
+            call_round = get_object_or_404(call.round_set, uuid=obj_uuid)
+            return self._round_schedule_response(call_round)
+        call: models.Call = self.get_object()
+        call_round = get_object_or_404(call.round_set, uuid=obj_uuid)
+        serializer = serializers.RoundStepScheduleUpdateSerializer(
+            data=request.data, context={"round": call_round}
+        )
+        serializer.is_valid(raise_exception=True)
+        round_steps.set_schedule(
+            call_round,
+            serializer.validated_data["call_step"],
+            **serializer.validated_data["changes"],
+        )
+        return self._round_schedule_response(call_round)
+
+    schedule_round_serializer_class = serializers.RoundStepScheduleUpdateSerializer
+
+    @extend_schema(
+        request=None,
+        responses={
+            status.HTTP_200_OK: serializers.ApplyRoundScheduleResponseSerializer
+        },
+        description=(
+            "Move the deadlines of proposals at the round's steps that the "
+            "round's schedule would now set differently, after the working "
+            "calendar changed; their reminders are sent again. Deadlines set "
+            "by hand stay. Returns how many moved and the round's schedule."
+        ),
+    )
+    def apply_schedule_round(self, request, uuid=None, obj_uuid=None):
+        call: models.Call = self.get_object()
+        call_round = get_object_or_404(call.round_set, uuid=obj_uuid)
+        moved = round_steps.apply_schedule(call_round)
+        return response.Response(
+            serializers.ApplyRoundScheduleResponseSerializer(
+                {"moved": moved, "schedule": round_schedule.schedule(call_round)}
+            ).data,
+            status=status.HTTP_200_OK,
+        )
+
+    apply_schedule_round_permissions = [
+        permission_factory(PermissionEnum.UPDATE_CALL, CALL_PERMISSION_SOURCES)
+    ]
+
     # Each proposal is completed, or moved on, in its own transaction, so one
     # that fails is reported and rolled back alone while the rest of the round
     # goes on.
@@ -4418,6 +4651,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 ),
                 required=False,
             ),
+            FORM_PICKED_FOR_CALL,
         ],
         responses={
             status.HTTP_200_OK: checklist_serializers.ChecklistShortSerializer(
@@ -4449,6 +4683,9 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             checklists = checklists.filter(
                 Q(organization__isnull=True) | Q(organization__uuid=customer_uuid)
             )
+        checklists = proposal_permissions.offered_forms(
+            user, checklists, _form_picked_for_call(request)
+        )
         serializer = checklist_serializers.ChecklistShortSerializer(
             checklists.order_by("name"), many=True
         )
@@ -4641,6 +4878,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 description="UUID of the customer running the call managing organization whose checklists to list. The caller must configure a call of that organization or be allowed to create one there.",
                 required=True,
             ),
+            FORM_PICKED_FOR_CALL,
         ],
     )
     @decorators.action(detail=False, methods=["get"])
@@ -4673,11 +4911,13 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             "checklist_type", ChecklistTypes.PROPOSAL_COMPLIANCE
         )
 
-        checklists = (
+        checklists = proposal_permissions.offered_forms(
+            request.user,
             checklist_models.Checklist.objects.filter(checklist_type=checklist_type)
             .filter(Q(organization__isnull=True) | Q(organization=customer))
             .prefetch_related("questions")
-            .order_by("name")
+            .order_by("name"),
+            _form_picked_for_call(request),
         )
 
         serializer = serializers.AvailableChecklistSerializer(
@@ -4871,7 +5111,6 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         if not pool_members:
             return {}
 
-        reviewer_ids = {pm.reviewer_id for pm in pool_members if pm.reviewer_id}
         user_ids = set()
         for pm in pool_members:
             if pm.reviewer and pm.reviewer.user_id:
@@ -4882,17 +5121,22 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         # Prefetch COI counts
         coi_counts = {}
         coi_by_severity = {}
-        if reviewer_ids:
+        # Counted on the person, as a conflict may be recorded without a
+        # reviewer profile, and keyed by the profile the serializer reads.
+        reviewer_by_user = {
+            pm.reviewer.user_id: pm.reviewer_id for pm in pool_members if pm.reviewer
+        }
+        if reviewer_by_user:
             coi_data = (
                 models.ConflictOfInterest.objects.filter(
-                    reviewer_id__in=reviewer_ids,
+                    user_id__in=reviewer_by_user,
                     call=call,
                 )
-                .values("reviewer_id", "severity")
+                .values("user_id", "severity")
                 .annotate(count=Count("id"))
             )
             for item in coi_data:
-                key = (item["reviewer_id"], call.id)
+                key = (reviewer_by_user[item["user_id"]], call.id)
                 coi_counts[key] = coi_counts.get(key, 0) + item["count"]
                 if key not in coi_by_severity:
                     coi_by_severity[key] = {}
@@ -5652,14 +5896,15 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         proposal_ids = [p.id for p in proposals_list]
 
         # Prefetch all blocking COIs for all proposals at once
-        # Build lookup: proposal_id -> set of reviewer_ids with blocking COI
+        # Build lookup: proposal_id -> set of user ids with a blocking COI,
+        # on the person, as a conflict may be recorded without a profile
         blocking_cois = models.ConflictOfInterest.objects.filter(
             proposal_id__in=proposal_ids,
             status__in=["pending", "recused"],
-        ).values_list("proposal_id", "reviewer_id")
+        ).values_list("proposal_id", "user_id")
         blocking_coi_by_proposal = {}
-        for proposal_id, reviewer_id in blocking_cois:
-            blocking_coi_by_proposal.setdefault(proposal_id, set()).add(reviewer_id)
+        for proposal_id, user_id in blocking_cois:
+            blocking_coi_by_proposal.setdefault(proposal_id, set()).add(user_id)
 
         # Prefetch all existing assignments for all proposals at once
         # Build lookup: proposal_id -> set of pool_entry_ids already assigned
@@ -5745,7 +5990,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             proposal_id = proposal.id
 
             # Get blocking COI reviewer IDs from prefetched data
-            blocking_reviewer_ids = blocking_coi_by_proposal.get(proposal_id, set())
+            blocking_user_ids = blocking_coi_by_proposal.get(proposal_id, set())
 
             # Get existing assignment pool entry IDs from prefetched data
             existing_pool_entry_ids = existing_by_proposal.get(proposal_id, set())
@@ -5771,7 +6016,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 entry
                 for entry in pool_entries_list
                 if entry.round_id in (None, proposal.round_id)
-                and entry.reviewer_id not in blocking_reviewer_ids
+                and entry.reviewer.user_id not in blocking_user_ids
                 and entry.id not in existing_pool_entry_ids
                 and entry.reviewer.user_id not in reviewing_user_ids
             ]
@@ -12433,6 +12678,9 @@ class ProposalRoleAssignmentViewSet(ReadOnlyActionsViewSet):
         "confirm_no_conflict": [
             access.owned("The role assignment's holder, checked in the action.")
         ],
+        "report_conflict": [
+            access.owned("The role assignment's holder, checked in the action.")
+        ],
     }
 
     @access.shows(
@@ -12501,6 +12749,49 @@ class ProposalRoleAssignmentViewSet(ReadOnlyActionsViewSet):
         tasks.notify_contribution_decision(
             assignment.proposal, completed, next_instance
         )
+        return response.Response(
+            self.get_serializer(assignment).data,
+            status=status.HTTP_200_OK,
+        )
+
+    @extend_schema(
+        request=serializers.ReportConflictSerializer,
+        responses=serializers.ProposalRoleAssignmentSerializer,
+        description=(
+            "Report a conflict of interest with the proposal, as the holder of "
+            "the role, before or after confirming having none. The role gives "
+            "no access from then on, and the call's managers are told: "
+            "recusing the holder revokes it, dismissing or waiving the "
+            "conflict gives it back."
+        ),
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def report_conflict(self, request, uuid=None):
+        assignment = self.get_object()
+        if assignment.user_id != request.user.id:
+            raise exceptions.PermissionDenied(
+                _("Only the holder of the role can report this.")
+            )
+        serializer = serializers.ReportConflictSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        with transaction.atomic():
+            # The proposal first, as for every change to its slots.
+            models.Proposal.objects.select_for_update(of=("self",)).get(
+                pk=assignment.proposal_id
+            )
+            coi = proposal_roles.report_conflict(
+                assignment,
+                data["coi_type"],
+                data["description"],
+                severity=data.get("severity"),
+            )
+            transaction.on_commit(
+                lambda: tasks.notify_call_managers_about_reported_conflict.delay(
+                    coi.uuid.hex
+                )
+            )
+        assignment = self.get_queryset().get(pk=assignment.pk)
         return response.Response(
             self.get_serializer(assignment).data,
             status=status.HTTP_200_OK,
@@ -13169,7 +13460,7 @@ class ConflictOfInterestViewSet(ActionsViewSet):
             proposal_id__in=proposal_roles.applicant_team_proposal_ids(user)
         )
         return models.ConflictOfInterest.objects.filter(
-            oversees | Q(reviewer__user=user)  # Reviewers can see their own COIs
+            oversees | Q(user=user)  # Reviewers can see their own COIs
         ).order_by("-detected_at")
 
     def _resolve(self, request, outcome):
@@ -13283,10 +13574,19 @@ class ConflictOfInterestViewSet(ActionsViewSet):
         2. Any active reviews are rejected
         3. The COI record is linked to the blocked assignments
         """
-        reviewer = coi.reviewer
         proposal = coi.proposal
-
-        if not reviewer or not proposal:
+        if not proposal:
+            return
+        # An evaluator role and a direct review go whether or not the person
+        # has a reviewer profile; review assignments come with one.
+        self._revoke_evaluator_roles(coi)
+        models.Review.objects.filter(
+            proposal=proposal,
+            reviewer=coi.user,
+            state__in=[models.Review.States.IN_REVIEW],
+        ).update(state=models.Review.States.REJECTED)
+        reviewer = coi.reviewer
+        if not reviewer:
             return
 
         # Find assignment items for this reviewer-proposal pair
@@ -13311,17 +13611,11 @@ class ConflictOfInterestViewSet(ActionsViewSet):
                 item.review.state = models.Review.States.REJECTED
                 item.review.save(update_fields=["state"])
 
-        # Also reject any reviews directly (in case they exist without assignment items)
-        models.Review.objects.filter(
-            proposal=proposal,
-            reviewer=reviewer.user,
-            state__in=[models.Review.States.IN_REVIEW],
-        ).update(state=models.Review.States.REJECTED)
-
-        # An evaluator role the reviewer holds on the proposal goes too; the
+    def _revoke_evaluator_roles(self, coi: models.ConflictOfInterest):
+        # An evaluator role the person holds on the proposal goes; the
         # standing conflict already stopped its access.
         for assignment in proposal_roles.revoke_on_recusal(
-            reviewer.user, proposal, revoked_by=coi.reviewed_by
+            coi.user, coi.proposal, revoked_by=coi.reviewed_by
         ):
             activity.log_evaluator_revoked(assignment)
             assignment_uuid = assignment.uuid.hex
@@ -13707,9 +14001,8 @@ class CallReviewerPoolViewSet(InvitationAcceptanceMixin, ActionsViewSet):
         if not pool_members:
             return context
 
-        # Collect all call_ids and reviewer_ids
+        # Collect all call_ids and user_ids
         call_ids = {pm.call_id for pm in pool_members}
-        reviewer_ids = {pm.reviewer_id for pm in pool_members if pm.reviewer_id}
         user_ids = set()
         for pm in pool_members:
             if pm.reviewer and pm.reviewer.user_id:
@@ -13720,17 +14013,22 @@ class CallReviewerPoolViewSet(InvitationAcceptanceMixin, ActionsViewSet):
         # Prefetch COI counts: (reviewer_id, call_id) -> count
         coi_counts = {}
         coi_by_severity = {}
-        if reviewer_ids and call_ids:
+        # Counted on the person, as a conflict may be recorded without a
+        # reviewer profile, and keyed by the profile the serializer reads.
+        reviewer_by_user = {
+            pm.reviewer.user_id: pm.reviewer_id for pm in pool_members if pm.reviewer
+        }
+        if reviewer_by_user and call_ids:
             coi_data = (
                 models.ConflictOfInterest.objects.filter(
-                    reviewer_id__in=reviewer_ids,
+                    user_id__in=reviewer_by_user,
                     call_id__in=call_ids,
                 )
-                .values("reviewer_id", "call_id", "severity")
+                .values("user_id", "call_id", "severity")
                 .annotate(count=Count("id"))
             )
             for item in coi_data:
-                key = (item["reviewer_id"], item["call_id"])
+                key = (reviewer_by_user[item["user_id"]], item["call_id"])
                 coi_counts[key] = coi_counts.get(key, 0) + item["count"]
                 if key not in coi_by_severity:
                     coi_by_severity[key] = {}
@@ -15313,7 +15611,7 @@ class AssignmentItemViewSet(ActionsViewSet):
 
             # Check COI
             has_coi = models.ConflictOfInterest.objects.filter(
-                reviewer=entry.reviewer,
+                user_id=entry.reviewer.user_id,
                 proposal=proposal,
                 status__in=["pending", "confirmed"],
             ).exists()
@@ -15415,7 +15713,7 @@ class AssignmentItemViewSet(ActionsViewSet):
 
         # Check for blocking COI
         coi_records = models.ConflictOfInterest.objects.filter(
-            reviewer=new_pool_entry.reviewer,
+            user_id=new_pool_entry.reviewer.user_id,
             proposal=item.proposal,
             status__in=["pending", "recused"],
         )
@@ -16346,3 +16644,103 @@ class StepDiscussionViewSet(ReadOnlyActionsViewSet):
                 many=True,
             ).data
         )
+
+
+def _feed_url(request, token):
+    return request.build_absolute_uri(
+        reverse("proposal-calendar-feed-ics", kwargs={"token": token})
+    )
+
+
+class CalendarFeedViewSet(viewsets.ViewSet):
+    """The signed-in user's iCal feed of the deadlines and meetings of the
+    calls they take part in (call_calendar)."""
+
+    access_declarations = {
+        "current": [access.owned("The caller's own feed.")],
+        "create": [access.owned("The caller's own feed.")],
+        "revoke": [access.owned("The caller's own feed.")],
+    }
+
+    @extend_schema(
+        summary="Whether the caller has a calendar feed",
+        operation_id="proposal_calendar_feed_retrieve",
+        request=None,
+        responses={200: serializers.CalendarFeedSerializer},
+    )
+    def current(self, request):
+        feed = models.CalendarFeed.objects.filter(user=request.user).first()
+        return response.Response(
+            serializers.CalendarFeedSerializer(
+                {
+                    "active": feed is not None,
+                    "created": feed.created if feed else None,
+                    "last_used_at": feed.last_used_at if feed else None,
+                }
+            ).data
+        )
+
+    @extend_schema(
+        summary="Make the caller's calendar feed",
+        description=(
+            "Make the caller's iCal feed and return its address, this once: "
+            "only a hash of its token is kept. An earlier feed's address stops "
+            "working. The feed lists the deadlines and meetings of the calls "
+            "the caller manages or takes part in, as panel member, reviewer, "
+            "panel chair or holder of a proposal role; nothing of any proposal."
+        ),
+        request=None,
+        responses={201: serializers.CalendarFeedCreatedSerializer},
+    )
+    def create(self, request):
+        token = call_calendar.create_feed(request.user)
+        feed = models.CalendarFeed.objects.get(user=request.user)
+        return response.Response(
+            serializers.CalendarFeedCreatedSerializer(
+                {"url": _feed_url(request, token), "created": feed.created}
+            ).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    @extend_schema(
+        summary="Revoke the caller's calendar feed",
+        description="Its address answers 404 from now on.",
+        request=None,
+        responses={204: None},
+    )
+    @decorators.action(detail=False, methods=["post"])
+    def revoke(self, request):
+        call_calendar.revoke_feed(request.user)
+        return response.Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class CalendarFeedIcsView(views.APIView):
+    """A calendar feed, read by a calendar client with the token in its
+    address; no sign-in."""
+
+    permission_classes = []
+    authentication_classes = []
+    access_declarations = {
+        "get": [
+            access.custom(
+                "Anyone with the feed's token, which only its owner was shown; "
+                "it lists that owner's calls' dates."
+            )
+        ]
+    }
+
+    @extend_schema(
+        summary="A calendar feed as iCalendar",
+        operation_id="proposal_calendar_feed_ics_retrieve",
+        request=None,
+        responses={(200, "text/calendar"): OpenApiTypes.STR},
+    )
+    def get(self, request, token):
+        feed = call_calendar.feed_of_token(token)
+        if feed is None:
+            raise Http404
+        content = call_calendar.feed(feed.user)
+        result = HttpResponse(content, content_type="text/calendar; charset=utf-8")
+        result["Content-Disposition"] = 'inline; filename="waldur-calls.ics"'
+        result["Cache-Control"] = "private, max-age=300"
+        return result

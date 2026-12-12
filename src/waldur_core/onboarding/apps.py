@@ -7,6 +7,7 @@ class OnboardingConfig(AppConfig):
     verbose_name = "Company Onboarding Validation"
 
     def ready(self):
+        from waldur_core.checklist import utils as checklist_utils
         from waldur_core.onboarding import handlers
         from waldur_core.onboarding.models import OnboardingVerification
 
@@ -15,3 +16,5 @@ class OnboardingConfig(AppConfig):
             sender=OnboardingVerification,
             dispatch_uid="waldur_core.onboarding.handlers.log_verification_deleted",
         )
+
+        checklist_utils.CHECKLIST_COPY_HOOKS.append(handlers.copy_question_metadata)

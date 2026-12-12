@@ -392,6 +392,116 @@ def cleanup_orphan_subscription_queues() -> None:
         logger.info("Cleaned up %d orphan subscription queues", deleted_count)
 
 
+# A connection younger than this may belong to a consumer that has just
+# subscribed: the management API lists new consumers up to a few seconds late.
+DEAF_CONNECTION_GRACE = timedelta(seconds=60)
+
+
+@shared_task(name="waldur_core.logging.restore_event_consumer_queues")
+def restore_event_consumer_queues() -> None:
+    """Recreate missing consumer queues and reconnect consumers left deaf.
+
+    Temporary, for site agents older than 1.0.8-rc.7. When their queue is
+    deleted, RabbitMQ cancels their subscription but keeps their connection
+    open; they only log the cancellation, never register again, and stay
+    subscribed to nothing until restarted. They do reconnect and subscribe when
+    their connection drops, so for every registered RabbitMQ consumer this:
+
+    - recreates its queue when it is missing (current type and arguments);
+    - when the queue was missing or has no reader, closes the consumer's
+      connections in its vhost that are older than ``DEAF_CONNECTION_GRACE``.
+      A connection with nothing to read from is deaf; the consumer reconnects
+      and subscribes to the queue that now exists.
+
+    Agents from 1.0.8-rc.7 recover by themselves; closing one of their
+    connections only makes them reconnect. The broker is read in two requests
+    (queues, connections); if either fails nothing is done this run.
+    """
+    rmq_backend = backend.RabbitMQManagementBackend()
+    try:
+        readers = rmq_backend.list_queue_readers()
+        connections = rmq_backend.list_connections()
+    except RabbitMQError as exc:
+        logger.warning(
+            "Skipping the event consumer queue check: unable to read RabbitMQ: %s",
+            exc,
+        )
+        return
+
+    cutoff_ms = (timezone.now() - DEAF_CONNECTION_GRACE).timestamp() * 1000
+    old_connections = defaultdict(list)
+    for connection in connections:
+        connected_at = connection.get("connected_at")
+        if connected_at is None or connected_at > cutoff_ms:
+            continue
+        key = (connection.get("vhost"), connection.get("user"))
+        old_connections[key].append(connection["name"])
+
+    consumers = (
+        models.EventConsumer.objects.filter(
+            delivery=models.EventConsumer.Delivery.RMQ, queue_created=True
+        )
+        .exclude(rmq_username="")
+        .select_related("user")
+    )
+    recreated = reconnected = 0
+    for consumer in consumers.iterator():
+        vhost, queue_name = consumer.vhost, consumer.queue_name
+        reader_count = readers.get((vhost, queue_name))
+        if reader_count is None:
+            logger.warning(
+                "Queue %s of event consumer %s is missing in vhost %s; recreating it",
+                queue_name,
+                consumer.uuid.hex,
+                vhost,
+            )
+            if not rmq_backend.create_queue(
+                vhost,
+                queue_name,
+                arguments=backend.SUBSCRIPTION_QUEUE_ARGUMENTS,
+                replace_mismatched=True,
+            ):
+                logger.error(
+                    "Unable to recreate queue %s in vhost %s", queue_name, vhost
+                )
+                continue
+            recreated += 1
+        elif reader_count:
+            continue
+
+        for name in old_connections.get((vhost, consumer.rmq_username), []):
+            try:
+                closed = rmq_backend.close_connection(
+                    name,
+                    reason=f"Queue {queue_name} has no reader on this connection; "
+                    "reconnect",
+                )
+            except RabbitMQError:
+                logger.warning(
+                    "Could not close connection '%s' of event consumer %s",
+                    name,
+                    consumer.uuid.hex,
+                )
+                continue
+            if closed:
+                reconnected += 1
+                logger.info(
+                    "Closed connection '%s' of event consumer %s: its queue %s "
+                    "had no reader",
+                    name,
+                    consumer.uuid.hex,
+                    queue_name,
+                )
+
+    if recreated or reconnected:
+        logger.info(
+            "Event consumer queue check: recreated %d queues, closed %d deaf "
+            "connections",
+            recreated,
+            reconnected,
+        )
+
+
 # The idle threshold is never below an hour: 0 or a negative setting would
 # otherwise delete a consumer after a single unread sample.
 MIN_EPHEMERAL_IDLE_HOURS = 1

@@ -332,8 +332,13 @@ class MatrixRoomSerializer(serializers.HyperlinkedModelSerializer):
 class EligibleProjectSerializer(serializers.Serializer):
     uuid = serializers.CharField()
     name = serializers.CharField()
-    customer_uuid = serializers.CharField()
-    customer_name = serializers.CharField()
+    customer_uuid = serializers.CharField(source="customer.uuid")
+    customer_name = serializers.CharField(source="customer.name")
+
+
+class EligibleCustomerSerializer(serializers.Serializer):
+    uuid = serializers.CharField()
+    name = serializers.CharField()
 
 
 class MatrixRoomCreateSerializer(serializers.Serializer):
