@@ -80,6 +80,9 @@ class OptionType:
     controls_visibility: ClassVar[bool] = False
     # Keys inside its (object) value that a visibility rule may name.
     visible_if_keys: ClassVar[tuple[str, ...]] = ()
+    # The offering type of the resources whose backend IDs the value names,
+    # for a picker of existing resources; None for any other type.
+    references_offering_type: ClassVar[str | None] = None
     # The keys of default_configs this type validates itself; see
     # validate_policy. A type without its own keys keeps the keys no other
     # type claims.

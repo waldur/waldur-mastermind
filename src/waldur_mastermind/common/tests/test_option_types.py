@@ -9,9 +9,11 @@ from waldur_mastermind.common.serializers import (
     CIDR_POLICY_KEYS,
     IPSEC_POLICY_KEYS,
     SECRET_POLICY_KEYS,
+    StringListSerializer,
     validate_options,
 )
 from waldur_mastermind.marketplace.catalog.serializers import OptionFieldSerializer
+from waldur_mastermind.marketplace_support import utils as support_utils
 
 # The type enum of an offering's option definitions in the API, in its order.
 API_TYPE_ENUM = (
@@ -275,3 +277,34 @@ class OptionTypeHooksTest(SimpleTestCase):
     def test_no_type_backfills_an_offering_without_paired_options(self):
         offering = mock.Mock(resource_options={"options": {"n": {"type": "integer"}}})
         self.assertIsNone(option_types.resource_backfill(offering))
+
+
+class ResourcePickerTypesTest(SimpleTestCase):
+    def test_openstack_pickers_are_the_openstack_plugin_s(self):
+        expected = {
+            "select_openstack_tenant": ("OpenStack.Tenant", serializers.CharField),
+            "select_multiple_openstack_tenants": (
+                "OpenStack.Tenant",
+                StringListSerializer,
+            ),
+            "select_openstack_instance": ("OpenStack.Instance", serializers.CharField),
+            "select_multiple_openstack_instances": (
+                "OpenStack.Instance",
+                StringListSerializer,
+            ),
+        }
+        for name, (offering_type, value_field) in expected.items():
+            option_type = option_types.by_name(name)
+            self.assertEqual(
+                type(option_type).__module__,
+                "waldur_mastermind.marketplace_openstack.option_types",
+            )
+            self.assertEqual(option_type.references_offering_type, offering_type)
+            self.assertIs(option_type.value_field, value_field)
+            self.assertEqual(support_utils.picked_offering_type(name), offering_type)
+        self.assertEqual(
+            set(option_types.names(lambda t: t.references_offering_type)),
+            set(expected),
+        )
+        self.assertIsNone(support_utils.picked_offering_type("string"))
+        self.assertIsNone(support_utils.picked_offering_type("no_such_type"))
