@@ -711,11 +711,12 @@ sites in `fixed_openstack_offerings`, per topology and in site order:
   storage or combined group has no `virtual_san_disk_size_gb`. Each site's node
   groups carry that site's flavor UUID.
 
-The check runs through `register_option_value_check` in
-`common/serializers.py`: `validate_options` calls the checks registered for
-an option type on every value its field accepted. The marketplace app
-registers this one in `apps.py`, because the field itself cannot reach the
-database.
+The check is the `check_value` hook of the `k8s_cluster_config` option type,
+declared in `marketplace/option_types.py`: `validate_options` calls it on
+every value its field accepted, because the field itself cannot reach the
+database. The type's other hooks check the sites when an offering's options
+are saved or imported (`check_offering`) and the cluster against the ordering
+project (`check_in_project`); see `common/option_types.py`.
 
 ### Kubernetes Egress Rules
 

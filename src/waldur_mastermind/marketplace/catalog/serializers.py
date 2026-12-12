@@ -63,7 +63,6 @@ from waldur_mastermind.common import formula as common_formula
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.common import option_types
 from waldur_mastermind.common.serializers import (
-    K8S_CLUSTER_CONFIG_FIELD_TYPE,
     K8S_INFRASTRUCTURE_MODES,
     K8S_NODE_CONFIGURATION_MODES,
     K8S_TOPOLOGY_DATACENTER_COUNTS,
@@ -123,8 +122,6 @@ from waldur_mastermind.marketplace.catalog.fields import PublicPlanField
 from waldur_mastermind.marketplace.catalog.options import (
     derived_limits,
     display_limits,
-    k8s_egress,
-    k8s_sites,
     network_options,
     option_order,
     resource_references,
@@ -3666,38 +3663,9 @@ class OptionFieldSerializer(serializers.Serializer):
                     "storage_folder_config is required for storage_folder_manager type"
                 )
 
-        if field_type == K8S_CLUSTER_CONFIG_FIELD_TYPE and k8s_sites.is_provider_fixed(
-            attrs.get("default_configs")
-        ):
-            try:
-                attrs["default_configs"][k8s_sites.FIXED_SITES_KEY] = (
-                    k8s_sites.validate_fixed_sites_policy(attrs["default_configs"])
-                )
-            except serializers.ValidationError as e:
-                raise serializers.ValidationError({"default_configs": e.detail})
-
-        if field_type == K8S_CLUSTER_CONFIG_FIELD_TYPE:
-            # default_configs is optional for K8s config types; when not
-            # provided, the frontend shows configuration warnings.
-            default_configs = attrs.get("default_configs") or {}
-            bounds = (
-                ("minimal_worker_vcpus", "maximal_worker_vcpus"),
-                ("minimal_worker_ram_gb", "maximal_worker_ram_gb"),
-                ("min_workers_per_site", "max_workers_per_site"),
-            )
-            for minimum_key, maximum_key in bounds:
-                minimum = default_configs.get(minimum_key)
-                maximum = default_configs.get(maximum_key)
-                if minimum and maximum and maximum < minimum:
-                    raise serializers.ValidationError(
-                        {
-                            "default_configs": {
-                                maximum_key: _(
-                                    "The maximum must not be below the minimum."
-                                )
-                            }
-                        }
-                    )
+        # The rules of the option's own type (e.g. a Kubernetes cluster's
+        # fixed sites and worker bounds).
+        attrs = option_types.by_name(field_type).check_definition(attrs)
 
         return attrs
 
@@ -3866,7 +3834,7 @@ class OfferingOptionsSerializer(serializers.Serializer):
                     )
             derived_limits.validate_derived_options(options)
             display_limits.validate_order_options(options)
-            k8s_egress.validate_order_options(options)
+            option_types.run_order_option_checks(options)
             network_options.validate_option_references(options)
         else:
             display_limits.validate_resource_options(options)
@@ -5639,7 +5607,7 @@ class OfferingCreateSerializer(
         self._validate_attributes(attrs)
         self._validate_plans(attrs)
         self._validate_derived_options(attrs)
-        self._validate_k8s_sites(attrs)
+        self._check_options_for_provider(attrs)
 
         offering_checks.check_staff_only_plugin_options(
             self.context["request"], self.instance, attrs.get("plugin_options", {})
@@ -5692,7 +5660,7 @@ class OfferingCreateSerializer(
             }
             derived_limits.validate_derived_components(options, limit_types)
         if attrs.get("resource_options"):
-            attrs["resource_options"] = k8s_egress.pair_resource_options(
+            attrs["resource_options"] = option_types.pair_resource_options(
                 derived_limits.pair_resource_options(
                     attrs["resource_options"], options
                 ),
@@ -5786,13 +5754,13 @@ class OfferingCreateSerializer(
         serializer.is_valid(raise_exception=True)
         return serializer.validated_data
 
-    def _validate_k8s_sites(self, attrs):
+    def _check_options_for_provider(self, attrs):
         customer = attrs.get("customer") or getattr(self.instance, "customer", None)
         for key in ("options", "resource_options"):
             if attrs.get(key) is None:
                 continue
             try:
-                k8s_sites.check_offering_sites(
+                option_types.run_offering_checks(
                     attrs[key], customer, resource_options=key == "resource_options"
                 )
                 resource_references.check_offering_references(attrs[key], customer)
@@ -5909,7 +5877,7 @@ class OfferingOptionsUpdateSerializer(
         fields = ("options",)
 
     def validate_options(self, options):
-        k8s_sites.check_offering_sites(options, self.instance.customer)
+        option_types.run_offering_checks(options, self.instance.customer)
         resource_references.check_offering_references(options, self.instance.customer)
         # Plain limit components only: a prepaid one is priced per period in
         # a table of its own, where a calculated quantity has no place.
@@ -5925,7 +5893,7 @@ class OfferingOptionsUpdateSerializer(
         # the order option, which therefore has to stay, and its bounds, which
         # follow the order option's. catalog.services pairs them when it
         # writes; pairing here refuses what cannot be paired.
-        k8s_egress.pair_resource_options(
+        option_types.pair_resource_options(
             derived_limits.pair_resource_options(
                 self.instance.resource_options, options.get("options")
             ),
@@ -5972,14 +5940,14 @@ class OfferingResourceOptionsUpdateSerializer(
         fields = ("resource_options",)
 
     def validate_resource_options(self, resource_options):
-        k8s_sites.check_offering_sites(
+        option_types.run_offering_checks(
             resource_options, self.instance.customer, resource_options=True
         )
         resource_references.check_offering_references(
             resource_options, self.instance.customer
         )
         order_options = (self.instance.options or {}).get("options")
-        resource_options = k8s_egress.pair_resource_options(
+        resource_options = option_types.pair_resource_options(
             derived_limits.pair_resource_options(resource_options, order_options),
             order_options,
         )

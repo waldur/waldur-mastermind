@@ -21,6 +21,7 @@ from waldur_core.core.models import User
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.executors import ServiceSettingsCreateExecutor
 from waldur_core.structure.serializers import get_options_serializer_class
+from waldur_mastermind.common import option_types
 from waldur_mastermind.marketplace import dependents, plugins
 from waldur_mastermind.marketplace.catalog import (
     agent_configuration as agent_configuration_policy,
@@ -33,7 +34,6 @@ from waldur_mastermind.marketplace.catalog import (
 )
 from waldur_mastermind.marketplace.catalog.options import (
     derived_limits,
-    k8s_egress,
     option_order,
 )
 from waldur_mastermind.marketplace.catalog.services._common import (
@@ -474,7 +474,7 @@ def update_offering_resource_options(
 
 def _paired(resource_options, order_options):
     """``resource_options`` with the options that follow ``order_options``."""
-    return k8s_egress.pair_resource_options(
+    return option_types.pair_resource_options(
         derived_limits.pair_resource_options(resource_options, order_options),
         order_options,
     )

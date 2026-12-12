@@ -16,11 +16,12 @@ from waldur_core.permissions.utils import (
     get_users_with_permission,
 )
 from waldur_core.structure import permissions as structure_permissions
+from waldur_mastermind.common import option_types
 from waldur_mastermind.common.serializers import strip_hidden_options
 from waldur_mastermind.marketplace import model_lists, plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
-from waldur_mastermind.marketplace.catalog.options import k8s_egress, network_options
+from waldur_mastermind.marketplace.catalog.options import network_options
 from waldur_mastermind.marketplace.enums import (
     SUPPORT_OFFERING,
     OrderStates,
@@ -119,12 +120,14 @@ def resource_options_from_attributes(offering, attributes):
                     key: attributes[key]
                     for key in resource_options
                     if key in attributes
-                    and not k8s_egress.is_egress_option(resource_options[key])
+                    and not option_types.is_paired_resource_option(
+                        resource_options[key]
+                    )
                     and network_options.can_seed_resource_option(offering, key)
                 },
                 # Taken from the validated cluster configuration only, never
                 # from an attribute of the same name, which nothing checked.
-                **k8s_egress.ordered_egress_rules(resource_options, attributes),
+                **option_types.ordered_resource_values(resource_options, attributes),
             },
         ),
     )

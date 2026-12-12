@@ -34,6 +34,7 @@ from waldur_core.core.permissions import has_support_access
 from waldur_core.permissions import models as permission_models
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import utils as structure_utils
+from waldur_mastermind.common import option_types
 from waldur_mastermind.common.exceptions import TransactionRollback
 from waldur_mastermind.common.serializers import (
     get_hidden_options,
@@ -49,7 +50,6 @@ from waldur_mastermind.marketplace.catalog import offering_checks
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog.options import (
     derived_limits,
-    k8s_sites,
     network_options,
 )
 from waldur_mastermind.marketplace.enums import (
@@ -138,7 +138,7 @@ def clean_new_order(
     against its project, offering and plan, with its release settled."""
     options = (offering.options or {}).get("options")
     if not skip & OrderCheckSkip.ORDER_FORM:
-        attributes = k8s_sites.check_k8s_clusters(options, attributes, project)
+        attributes = option_types.run_project_checks(options, attributes, project)
         attributes = option_references.check_resource_references(
             options,
             attributes,
@@ -616,7 +616,7 @@ def _clean_edited_attributes(order, actor, options, attributes):
         stored=order.attributes,
     )
     model_lists.validate_selection(order.offering, attributes)
-    attributes = k8s_sites.check_k8s_clusters(options, attributes, order.project)
+    attributes = option_types.run_project_checks(options, attributes, order.project)
     attributes = option_references.check_resource_references(
         options,
         attributes,
@@ -819,7 +819,7 @@ def clean_submitted_provider_attributes(
                 stored=order.attributes,
             )
             model_lists.validate_selection(order.offering, attributes)
-            attributes = k8s_sites.check_k8s_clusters(
+            attributes = option_types.run_project_checks(
                 options, attributes, order.project
             )
             attributes = option_references.check_resource_references(
@@ -868,7 +868,7 @@ def clean_references_on_approval(
 ) -> dict[str, Any] | None:
     options = (order.offering.options or {}).get("options")
     merged = {**(order.attributes or {}), **(attributes or {})}
-    k8s_sites.check_k8s_clusters(
+    option_types.run_project_checks(
         options,
         merged,
         order.project,

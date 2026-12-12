@@ -23,6 +23,7 @@ from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.utils import get_users
 from waldur_core.structure import models as structure_models
+from waldur_mastermind.common import option_types
 from waldur_mastermind.common.serializers import (
     transform_option_values,
     validate_options,
@@ -30,7 +31,7 @@ from waldur_mastermind.common.serializers import (
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import services as catalog_services
-from waldur_mastermind.marketplace.catalog.options import k8s_sites, network_options
+from waldur_mastermind.marketplace.catalog.options import network_options
 from waldur_mastermind.marketplace.enums import OrderStates
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
@@ -1873,7 +1874,7 @@ def normalize_option_values(attributes, offering):
     # Such a cluster is checked against the project ordering it, which a
     # request does not have yet: its VPCs, or the sites its organization can
     # order.
-    for name in k8s_sites.project_checked_options(options):
+    for name in option_types.project_checked_options(options):
         if values.get(name) is not None:
             raise serializers.ValidationError(
                 {
