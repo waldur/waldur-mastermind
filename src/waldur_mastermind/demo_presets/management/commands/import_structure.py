@@ -14490,9 +14490,12 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                 self.stats["openstack_subnets"]["errors"] += 1
 
     def import_openstack_security_groups(self, security_groups_data):
-        """Import OpenStack security groups together with their rules."""
+        """Import OpenStack security groups together with their rules. The
+        rules are written once every group is in, as a rule may admit traffic
+        from another group of the section (``remote_group_uuid``)."""
         self.stdout.write("Importing OpenStack security groups...")
 
+        with_rules = []
         for item in security_groups_data:
             try:
                 if not item.get("uuid"):
@@ -14511,23 +14514,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     self._openstack_tenant_resource_defaults(tenant, item),
                 )
                 if security_group is not None and "rules" in item:
-                    # The rules are replaced as a whole: a rule has no identity
-                    # of its own in a dump to match an existing one against.
-                    with transaction.atomic():
-                        security_group.rules.all().delete()
-                        SecurityGroupRule.objects.bulk_create(
-                            SecurityGroupRule(
-                                security_group=security_group,
-                                direction=rule.get("direction", "ingress"),
-                                ethertype=rule.get("ethertype", "IPv4"),
-                                protocol=rule.get("protocol", ""),
-                                from_port=rule.get("from_port"),
-                                to_port=rule.get("to_port"),
-                                cidr=rule.get("cidr", ""),
-                                description=rule.get("description", ""),
-                            )
-                            for rule in item["rules"]
-                        )
+                    with_rules.append((security_group, item))
 
             except Exception as e:
                 self.stdout.write(
@@ -14536,6 +14523,52 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     )
                 )
                 self.stats["openstack_security_groups"]["errors"] += 1
+
+        for security_group, item in with_rules:
+            try:
+                # The rules are replaced as a whole: a rule has no identity
+                # of its own in a dump to match an existing one against.
+                with transaction.atomic():
+                    security_group.rules.all().delete()
+                    SecurityGroupRule.objects.bulk_create(
+                        SecurityGroupRule(
+                            security_group=security_group,
+                            direction=rule.get("direction", "ingress"),
+                            ethertype=rule.get("ethertype", "IPv4"),
+                            protocol=rule.get("protocol", ""),
+                            from_port=rule.get("from_port"),
+                            to_port=rule.get("to_port"),
+                            cidr=rule.get("cidr", ""),
+                            remote_group=self._remote_security_group(
+                                security_group, rule.get("remote_group_uuid")
+                            ),
+                            backend_id=rule.get("backend_id", ""),
+                            description=rule.get("description", ""),
+                        )
+                        for rule in item["rules"]
+                    )
+            except Exception as e:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Failed to import the rules of security group "
+                        f"{item.get('uuid')}: {e}"
+                    )
+                )
+                self.stats["openstack_security_groups"]["errors"] += 1
+
+    def _remote_security_group(self, security_group, remote_uuid):
+        """The group a rule admits traffic from: one of the same tenant, as
+        in Neutron."""
+        if not remote_uuid:
+            return None
+        remote = SecurityGroup.objects.filter(
+            uuid=remote_uuid, tenant=security_group.tenant
+        ).first()
+        if remote is None:
+            raise ValueError(
+                f"remote group {remote_uuid} is not a group of the same tenant"
+            )
+        return remote
 
     def import_openstack_ports(self, ports_data):
         """Import OpenStack ports, which give instances their internal IPs."""
