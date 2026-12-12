@@ -424,7 +424,10 @@ def provision_consumer_queue(consumer, password: str) -> dict:
         raise ValidationError("Failed to assign RabbitMQ permissions")
     # arguments= must be a keyword — see the site-agent register_queue note.
     if not rmq_backend.create_queue(
-        vhost, queue_name, arguments=backend.SUBSCRIPTION_QUEUE_ARGUMENTS
+        vhost,
+        queue_name,
+        arguments=backend.SUBSCRIPTION_QUEUE_ARGUMENTS,
+        replace_mismatched=True,
     ):
         logger.error("Failed to create RabbitMQ queue: %s", queue_name)
         rmq_backend.delete_rabbitmq_user(new_rmq_username)

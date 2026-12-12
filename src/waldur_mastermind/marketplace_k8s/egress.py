@@ -12,7 +12,7 @@ ordered ``egress_rules``.
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from waldur_mastermind.common.serializers import (
+from waldur_mastermind.marketplace_k8s.constants import (
     K8S_CLUSTER_CONFIG_FIELD_TYPE,
     K8S_EGRESS_POLICY_KEYS,
     K8S_EGRESS_RULES_FIELD_TYPE,

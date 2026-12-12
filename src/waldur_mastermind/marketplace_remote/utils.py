@@ -84,6 +84,15 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+
+class ProjectEndDatePassed(Exception):
+    """The local project end date is already past, so the remote project cannot be created.
+
+    Creating a project refuses an end date before today. Copying this project's
+    date would only be rejected, and the same call repeats on every sync.
+    """
+
+
 INVALID_RESOURCE_STATES = (
     ResourceStates.CREATING,
     ResourceStates.TERMINATED,
@@ -381,6 +390,13 @@ def create_remote_project(
     project: structure_models.Project,
     client=None,
 ):
+    # A project ending today is still accepted. An existing remote project is
+    # looked up by get_or_create_remote_project before this runs.
+    if project.end_date is not None and project.end_date < timezone.localdate():
+        raise ProjectEndDatePassed(
+            "Project end date is already past, so the remote project cannot be created."
+        )
+
     from waldur_api_client.api.projects import projects_create
     from waldur_api_client.models.project_request import ProjectRequest
 
@@ -603,6 +619,14 @@ def sync_project_permission(
         try:
             remote_project, _ = get_or_create_remote_project(offering, project, client)
             remote_project_uuid = remote_project.uuid.hex
+        except ProjectEndDatePassed as e:
+            logger.info(
+                "Skipping creation of remote project %s in offering %s: %s",
+                project,
+                offering,
+                e,
+            )
+            continue
         except (UnexpectedStatus, TransportError) as e:
             logger.debug(
                 f"Unable to create remote project {project} in offering {offering}: {e}"

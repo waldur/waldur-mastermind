@@ -365,6 +365,38 @@ POST /api/reviewer-invitations/{token}/accept/
 4. Accepts invitation (NOT blocked by declared conflicts)
 5. Manager reviews self-declared conflicts via normal COI management
 
+### Conflicts Reported by an Evaluator Role's Holder
+
+A conflict is recorded against the person (`user`), and against their
+reviewer profile (`reviewer`) when they have one: the holder of an evaluator
+role on a proposal, such as a rapporteur, needs no profile to report one.
+
+While an assignment waits for its holder to confirm having no conflict
+(`awaits_coi_confirmation`), `GET /api/proposal-role-assignments/{uuid}/`
+carries a `conflict_check` block, so the holder can decide before the
+proposal opens to them: its name and summary, its applicant team with only
+the attributes the call's applicant visibility config shows evaluators (full
+name, organisation, affiliations), and the offerings it requests. Null once
+confirmed, or while a conflict stands.
+
+The holder confirms with `confirm_no_conflict`, or reports a conflict, before
+or after confirming:
+
+```http
+POST /api/proposal-role-assignments/{uuid}/report_conflict/
+{
+    "coi_type": "REL_SUPERVISOR",
+    "description": "The PI was my doctoral student until 2024."
+}
+```
+
+The conflict is recorded as `pending` and `self_disclosed`, the severity from
+the call's COI type handling unless given. From then on the role gives no
+access to the proposal, and its contribution slots end. The call's managers
+(those not on the applicant team) receive `proposal.conflict_reported`.
+Recusing the holder revokes the role; dismissing or waiving the conflict
+gives the access back, after the holder confirms if the step asks for it.
+
 ## Best Practices
 
 1. **Run detection early**: Trigger COI detection as soon as the reviewer pool is finalized

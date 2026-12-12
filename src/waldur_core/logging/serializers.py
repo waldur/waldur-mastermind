@@ -388,6 +388,7 @@ class EventSubscriptionQueueCreateSerializer(serializers.Serializer):
             durable=True,
             auto_delete=False,
             arguments=backend.SUBSCRIPTION_QUEUE_ARGUMENTS,
+            replace_mismatched=True,
         )
 
         if not queue_created:

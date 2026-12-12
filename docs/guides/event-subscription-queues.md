@@ -75,6 +75,7 @@ sequenceDiagram
 | `prepare_messages()` queue check | `marketplace/site_agent/utils.py` | Skips unregistered queues |
 | `pre_delete` signal handler | `waldur_core/logging/handlers.py` | Cleans up RabbitMQ on deletion |
 | `cleanup_orphan_subscription_queues` task | `waldur_core/logging/tasks.py` | Removes orphaned queues |
+| `restore_event_consumer_queues` task | `waldur_core/logging/tasks.py` | Recreates missing consumer queues, reconnects deaf consumers (temporary) |
 
 ### Queue Naming Convention
 
@@ -88,17 +89,47 @@ Example: `subscription_a1b2c3d4_offering_e5f6g7h8_resource`
 
 ### Queue Arguments
 
-All subscription queues are created with these RabbitMQ arguments:
+All subscription queues are quorum queues created with these RabbitMQ arguments:
 
 ```python
 SUBSCRIPTION_QUEUE_ARGUMENTS = {
+    "x-queue-type": "quorum",
     "x-message-ttl": 60 * 60 * 1000,  # one hour in milliseconds
     "x-max-length": 10000,
-    "x-overflow": "reject-publish-dlx",
+    "x-overflow": "reject-publish",
     "x-dead-letter-exchange": "",
     "x-dead-letter-routing-key": "waldur.dlq.messages",
 }
 ```
+
+### Migrating classic queues to quorum
+
+Queues created before the move to quorum queues are classic queues. RabbitMQ
+cannot change a queue's type in place, so they are deleted and created again:
+
+- `initdb` runs `waldur migrate_subscription_queues` on deployment. Run it by
+  hand with `--check-only` (exit code 1 means migration is needed, 2 means
+  RabbitMQ could not be read) or `--dry-run` to see which queues would be
+  replaced. Queues whose type or arguments differ are replaced; if the new
+  queue cannot be created, the old one is restored.
+- When an agent registers a queue that already exists with other arguments,
+  Mastermind replaces it as well.
+
+Messages waiting in a replaced queue are dropped. Deleting a queue cancels the
+subscriptions on it but leaves the clients connected, so after creating the new
+queue (or restoring the old one) Mastermind closes the connections that consumed
+from the old queue. Every site agent then reconnects and subscribes again
+without a restart. An agent whose queue is missing registers again (1.0.8-rc.7
+and later), and registration recreates the queue.
+
+Agents older than 1.0.8-rc.7 never register again after startup. A queue
+deleted outright (not replaced) would leave such an agent connected but deaf
+until it restarts. As a temporary safety net, `restore_event_consumer_queues`
+runs every 5 minutes: for every registered RabbitMQ event consumer it recreates
+a missing queue, and when the queue was missing or has no reader it closes the
+consumer's connections that are older than a minute. The agent then reconnects
+and subscribes to the queue. Younger connections are left alone, because the
+management API reports a new consumer a few seconds late.
 
 ## Queue Lifecycle
 
@@ -386,9 +417,11 @@ Queue arguments are defined in `waldur_core/logging/backend.py`:
 
 ```python
 SUBSCRIPTION_QUEUE_ARGUMENTS = {
+    "x-queue-type": "quorum",        # Queue type
+    "x-message-ttl": 60 * 60 * 1000, # One hour
     "x-max-length": 10000,           # Max messages before overflow
-    "x-overflow": "reject-publish-dlx",  # Overflow behavior
-    "x-dead-letter-exchange": "",    # DLX for rejected messages
+    "x-overflow": "reject-publish",  # Overflow behavior
+    "x-dead-letter-exchange": "",    # DLX for expired messages
     "x-dead-letter-routing-key": "waldur.dlq.messages",
 }
 ```

@@ -658,8 +658,11 @@ def inject_waldur_operation_ids(result, generator, **kwargs):
         if not view_cls:
             continue
 
-        # Get the filters for this ViewSet
-        filterset_class = getattr(view_cls, "filterset_class", None)
+        # Get the filters for this ViewSet, unless the action names its own
+        initkwargs = getattr(view, "initkwargs", {})
+        filterset_class = initkwargs.get("filterset_class") or getattr(
+            view_cls, "filterset_class", None
+        )
         if not filterset_class and hasattr(view_cls, "get_filterset_class"):
             try:
                 filterset_class = view_cls.get_filterset_class()

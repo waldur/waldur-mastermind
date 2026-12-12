@@ -783,7 +783,7 @@ def get_contributed_proposals(user, per_offering=None):
         .exclude(
             Exists(
                 models.ConflictOfInterest.objects.filter(
-                    reviewer__user=user,
+                    user=user,
                     proposal_id=OuterRef("proposal_step__proposal_id"),
                     status__in=proposal_roles.BLOCKING_COI_STATUSES,
                 )
@@ -833,7 +833,7 @@ def get_delegated_proposals(user):
         .exclude(
             Exists(
                 models.ConflictOfInterest.objects.filter(
-                    reviewer__user=user,
+                    user=user,
                     proposal_id=OuterRef("proposal_step__proposal_id"),
                     status__in=proposal_roles.BLOCKING_COI_STATUSES,
                 )

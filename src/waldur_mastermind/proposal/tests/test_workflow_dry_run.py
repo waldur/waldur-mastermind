@@ -46,8 +46,11 @@ from waldur_mastermind.proposal.enums import (
     ContributionOutcomes,
     NotificationRuleRecipients,
     NotificationRuleTriggers,
+    ProposalRoleEligibility,
     ProposalStates,
     RequestedOfferingStates,
+    ResponsibleRoles,
+    StepKinds,
     TeamScopes,
 )
 from waldur_mastermind.proposal.tests import factories, fixtures
@@ -1409,6 +1412,41 @@ class ViewAsEqualityTest(DryRunMixin, test.APITestCase):
                     self.assertEqual(
                         normalised(preview[key]), normalised(real[key]), key
                     )
+
+
+class CompleterTest(test.APITestCase):
+    """Who completes a step several role holders may complete: the run's
+    people have random usernames, and a pick by them made the preview and a
+    real holder's reads of one path differ (a blind step shows its completer
+    to that holder alone)."""
+
+    def test_first_holder_made_whatever_the_usernames(self):
+        fixture = fixtures.ProposalFixture()
+        role = models.CallProposalRole.objects.create(
+            call=fixture.call,
+            key="rapporteur",
+            name="Rapporteur",
+            eligible_from=ProposalRoleEligibility.ANY_USER,
+        )
+        call_step = factories.CallWorkflowStepFactory(
+            call=fixture.call,
+            key="individual-report",
+            kind=StepKinds.ASSESSMENT,
+            name="Individual report",
+            order=2,
+            outcome_set="done",
+            completer=ResponsibleRoles.PROPOSAL_ROLE,
+            completer_proposal_role=role,
+        )
+        first = structure_factories.UserFactory(username="dry-run-b")
+        second = structure_factories.UserFactory(username="dry-run-a")
+        for user in (first, second):
+            models.ProposalRoleAssignment.objects.create(
+                proposal=fixture.proposal, role=role, user=user
+            )
+        run = dry_run._Run(fixture.call, {}, deadline=float("inf"))
+        run.proposal = fixture.proposal
+        self.assertEqual(run.completer(mock.Mock(call_step=call_step)), first)
 
 
 class LaterFeaturesTest(DryRunMixin, test.APITestCase):

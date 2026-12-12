@@ -620,7 +620,7 @@ def _why_not_decided_by(user, proposal, instance):
     if proposal_roles.is_on_applicant_team(user, proposal):
         return _("You are on the applicant team of this proposal.")
     if models.ConflictOfInterest.objects.filter(
-        reviewer__user=user,
+        user=user,
         proposal=proposal,
         status__in=proposal_roles.BLOCKING_COI_STATUSES,
     ).exists():

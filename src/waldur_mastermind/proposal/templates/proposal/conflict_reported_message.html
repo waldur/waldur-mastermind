@@ -1,0 +1,22 @@
+<html>
+<head>
+    <meta charset="UTF-8">
+</head>
+<body>
+    <p>Dear call manager,</p>
+    <p>
+        {{ reported_by }}, {{ role_name }} of the proposal "{{ proposal_name }}" in the call "{{ call_name }}", round "{{ round_name }}", reported a conflict of interest with it ({{ coi_type }}):
+    </p>
+    <blockquote>{{ description|linebreaksbr }}</blockquote>
+    <p>
+        Their role gives them no access to the proposal while the conflict stands. Recuse them to take the role away, or dismiss or waive the conflict to give it back.
+    </p>
+    <p>
+        You can view the proposal here:<br>
+        <a href="{{ proposal_url }}">{{ proposal_url }}</a>
+    </p>
+    <p>
+        This is an automated message from the {{ site_name }}. Please do not reply to this email.
+    </p>
+</body>
+</html>

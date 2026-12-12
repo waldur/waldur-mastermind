@@ -277,7 +277,8 @@
       "is_active": true,
       "state": 2,
       "options": {},
-      "customer_uuid": "b3000000000000000000000000000001"
+      "customer_uuid": "b3000000000000000000000000000001",
+      "emulator": "alpha"
     }
   ],
   "openstack_flavors": [

@@ -19,6 +19,7 @@ class MarketplaceConfig(AppConfig):
         from waldur_core.structure import models as structure_models
         from waldur_core.structure import signals as structure_signals
         from waldur_core.structure.serializers import BaseResourceSerializer
+        from waldur_mastermind.common import option_types
         from waldur_mastermind.marketplace import checks  # noqa: F401
         from waldur_mastermind.marketplace.accounts import handlers as accounts_handlers
         from waldur_mastermind.marketplace.accounts import (
@@ -108,6 +109,9 @@ class MarketplaceConfig(AppConfig):
         from . import dependents as marketplace_dependents
         from . import models, processors
         from . import signals as marketplace_signals
+
+        # Every option type is declared before anything reads them.
+        option_types.autodiscover()
 
         # Imported for the serializer-field hooks they register when first
         # loaded, so every process has them.
@@ -990,14 +994,3 @@ class MarketplaceConfig(AppConfig):
             resources_handlers.guard_terminated_resource_role_change
         )
         register_pat_filter(models.ResourceApiKey)(pat_filter_resource_api_keys)
-
-        # A Kubernetes cluster on sites the provider fixed is checked against
-        # those sites and their flavors, which the option field cannot see.
-        from waldur_mastermind.common.serializers import (
-            K8S_CLUSTER_CONFIG_FIELD_TYPE,
-            register_option_value_check,
-        )
-
-        from .catalog.options.k8s_sites import check_cluster_sites
-
-        register_option_value_check(K8S_CLUSTER_CONFIG_FIELD_TYPE, check_cluster_sites)

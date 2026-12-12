@@ -93,7 +93,7 @@ def _conflicted_proposals(user):
         user=user, is_active=True, content_type=proposal_ct
     ).values("object_id")
     conflicts = models.ConflictOfInterest.objects.filter(
-        reviewer__user=user, status__in=proposal_roles.BLOCKING_COI_STATUSES
+        user=user, status__in=proposal_roles.BLOCKING_COI_STATUSES
     ).values("proposal_id")
     return models.Proposal.objects.filter(
         Q(created_by=user) | Q(id__in=on_team) | Q(id__in=conflicts)
@@ -124,7 +124,7 @@ def conflicted_user_ids(proposals) -> set[int]:
             status__in=proposal_roles.BLOCKING_COI_STATUSES,
         )
         .order_by()
-        .values_list("reviewer__user_id", flat=True)
+        .values_list("user_id", flat=True)
     )
     authors = (
         models.Proposal.objects.filter(id__in=proposal_ids, created_by__isnull=False)
@@ -153,7 +153,7 @@ def conflicted_user_ids_by_proposal(proposals) -> dict[int, set[int]]:
             status__in=proposal_roles.BLOCKING_COI_STATUSES,
         )
         .order_by()
-        .values_list("proposal_id", "reviewer__user_id")
+        .values_list("proposal_id", "user_id")
     )
     authors = (
         models.Proposal.objects.filter(id__in=proposal_ids, created_by__isnull=False)

@@ -67,6 +67,7 @@ from waldur_mastermind.proposal.enums import (
     ContributionOutcomes,
     EligibilityReasonCodes,
     MatchingAlgorithms,
+    NonWorkingDayKinds,
     ProposalFieldStates,
     ProposalReviewerSuggestionStatuses,
     ProposalStates,
@@ -75,6 +76,8 @@ from waldur_mastermind.proposal.enums import (
     ReviewerPoolInvitationStatuses,
     ReviewerStandings,
     RoundStatuses,
+    ScheduleSources,
+    ScheduleWarnings,
     StepContributionStatuses,
     StepDiscussionStates,
     StepKinds,
@@ -203,6 +206,18 @@ SPECTACULAR_SETTINGS = {
         "WorkflowPhaseEnum": WorkflowPhases.CHOICES,
         # A bulk step decision's state, on a run and on the run list.
         "BulkStepDecisionStateEnum": BulkStepDecisionStates.CHOICES,
+        # A round's step schedule: where a step's due date comes from, what
+        # to look at, and why a day is not worked. "warnings" and "source"
+        # alone would rename other serializers' enums of those names.
+        "RoundScheduleSourceEnum": ScheduleSources.CHOICES,
+        "RoundScheduleWarningEnum": ScheduleWarnings.CHOICES,
+        "NonWorkingDayKindEnum": NonWorkingDayKinds.CHOICES,
+        # An offering user's warnings keep their name beside the round
+        # schedule's. A dotted path: the module imports models, which the
+        # settings may not.
+        "WarningsEnum": (
+            "waldur_mastermind.marketplace.accounts.warnings.AccountWarnings.VALUES"
+        ),
         # A step's discussion, on a proposal's step and on a round step.
         "StepDiscussionStateEnum": StepDiscussionStates.CHOICES,
         # Why a caller may not apply to a call; would otherwise be a generic
@@ -232,8 +247,8 @@ SPECTACULAR_SETTINGS = {
         "ResourceReferenceScopeEnum": "waldur_mastermind.common.serializers.RESOURCE_REFERENCE_SCOPES",
         "ResourceReferenceStateEnum": "waldur_mastermind.common.serializers.RESOURCE_REFERENCE_STATES",
         # Shared by the load balancer and firewall modes; named as before.
-        "LoadBalancerModeEnum": "waldur_mastermind.marketplace.catalog.serializers.K8S_LOAD_BALANCER_MODES",
-        "NodeConfigurationModeEnum": "waldur_mastermind.common.serializers.K8S_NODE_CONFIGURATION_MODES",
+        "LoadBalancerModeEnum": "waldur_mastermind.marketplace_k8s.serializers.K8S_LOAD_BALANCER_MODES",
+        "NodeConfigurationModeEnum": "waldur_mastermind.marketplace_k8s.constants.K8S_NODE_CONFIGURATION_MODES",
         # A component field an agent configuration import may set; would
         # otherwise be the generic FieldEnum. A path, as above.
         "AgentComponentFieldEnum": (
@@ -406,16 +421,16 @@ SPECTACULAR_SETTINGS = {
         ),
         "RbacPolicyDirectionEnum": ["outbound", "inbound"],
         # Network options (cidr, ipsec_vpn_config): their policies and values.
-        "CidrIpVersionEnum": "waldur_mastermind.common.serializers.IP_VERSIONS",
+        "CidrIpVersionEnum": "waldur_mastermind.common.cidr.IP_VERSIONS",
         "IpsecEncryptionEnum": (
-            "waldur_mastermind.common.serializers.IPSEC_ENCRYPTION_ALGORITHMS"
+            "waldur_mastermind.common.ipsec.IPSEC_ENCRYPTION_ALGORITHMS"
         ),
         "IpsecIntegrityEnum": (
-            "waldur_mastermind.common.serializers.IPSEC_INTEGRITY_ALGORITHMS"
+            "waldur_mastermind.common.ipsec.IPSEC_INTEGRITY_ALGORITHMS"
         ),
-        "IpsecDhGroupEnum": "waldur_mastermind.common.serializers.IPSEC_DH_GROUPS",
+        "IpsecDhGroupEnum": "waldur_mastermind.common.ipsec.IPSEC_DH_GROUPS",
         # Who sets a secret option's value, in its policy and in its status.
-        "OptionSecretSourceEnum": "waldur_mastermind.common.serializers.SECRET_SOURCES",
+        "OptionSecretSourceEnum": "waldur_mastermind.common.secrets.SECRET_SOURCES",
     },
     "VERSION": None,
 }

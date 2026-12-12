@@ -17,16 +17,14 @@ from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
-from waldur_mastermind.common.serializers import (
-    validate_egress_destination,
-    validate_options,
-)
+from waldur_mastermind.common.serializers import validate_options
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
 from waldur_mastermind.marketplace.tests.test_order_crud import BaseOrderCreateTest
+from waldur_mastermind.marketplace_k8s.fields import validate_egress_destination
 
 SECRET = "Sup3r-Secret-Psk!"
 OTHER_SECRET = "An0ther-Secret-Key#"

@@ -168,6 +168,23 @@ def _to_portable(value):
     return value
 
 
+def _dump_step_schedule(call_round):
+    """The round's own schedule of the call's steps, by step key: its fixed
+    due dates and durations. What happened in the round (opened, reminded)
+    stays with it."""
+    return [
+        {
+            "step": round_step.call_step.key,
+            "due_at": _to_portable(round_step.due_at),
+            "duration_in_days": round_step.duration_in_days,
+        }
+        for round_step in call_round.steps.select_related("call_step").order_by(
+            "call_step__order", "id"
+        )
+        if round_step.due_at is not None or round_step.duration_in_days
+    ]
+
+
 def _dump(instance, exclude=frozenset()):
     return {
         f.name: _to_portable(f.value_from_object(instance))
@@ -189,14 +206,7 @@ def _portable_form_name(checklist, call=None):
         checklist_enums.ChecklistTypes.WORKFLOW_STEP
     ):
         return name
-    return form_name_without_call(name, call.name) or name
-
-
-def form_name_without_call(name, call_name):
-    """The name of the form ``name`` copies, when ``name`` is that of the
-    copy an import saved for the call ``call_name``; None otherwise."""
-    match = re.fullmatch(rf"(.+) \({re.escape(call_name[:60])}(?:, \d+)?\)", name)
-    return match.group(1) if match else None
+    return utils.form_name_without_call(name, call.name) or name
 
 
 def _checklist_ref(checklist, call=None):
@@ -454,7 +464,7 @@ def export_call(call, sections=None):
 
     if sections["rounds"]:
         data["rounds"] = [
-            _dump(r, _ROUND_EXCLUDED)
+            {**_dump(r, _ROUND_EXCLUDED), "step_schedule": _dump_step_schedule(r)}
             for r in call.round_set.order_by("start_time", "id")
         ]
 
@@ -620,13 +630,23 @@ def resolve_sections(overrides=None):
 
 
 class _Importer:
-    def __init__(self, data, manager, user, sections, name=None, check_portal=True):
+    def __init__(
+        self,
+        data,
+        manager,
+        user,
+        sections,
+        name=None,
+        check_portal=True,
+        forms_of=None,
+    ):
         self.data = data
         self.check_portal = check_portal
         self.manager = manager
         self.user = user
         self.sections = resolve_sections(sections)
         self.name = name
+        self.forms_of = forms_of
         self.warnings = []
         # Whether a panel named a domain by its code alone, warned once.
         self.matched_by_code_only = False
@@ -639,6 +659,8 @@ class _Importer:
         # The rounds imported, in the document's order: budgets name them by
         # their place in it.
         self.rounds = []
+        # (round, its step_schedule entries, context), set once steps are in.
+        self.step_schedules = []
 
     def warn(self, message):
         self.warnings.append(message)
@@ -762,9 +784,14 @@ class _Importer:
         checklist_type = self._text(
             ref.get("checklist_type"), f"{context}.checklist_type", required=True
         )
+        forms = self._usable_forms().filter(name=name, checklist_type=checklist_type)
+        if self.forms_of is not None:
+            own = forms.filter(call_ownership__call=self.forms_of).first()
+            if own is not None:
+                return own
+        # Another call's own form is not this call's to take up.
         return self._unique(
-            self._usable_forms().filter(name=name, checklist_type=checklist_type),
-            f"{what} checklist '{name}'",
+            forms.filter(models.UNCLAIMED_FORMS), f"{what} checklist '{name}'"
         )
 
     def _usable_forms(self):
@@ -829,6 +856,8 @@ class _Importer:
         if with_steps:
             self._import_proposal_roles(call)
             self._import_workflow_steps(call)
+        # After the steps: a round's schedule names the steps.
+        self._import_step_schedules(call)
         # After the steps: a step's wording names its step.
         if "notification_overrides" in self.data:
             self._import_notification_overrides(call, with_steps)
@@ -1119,8 +1148,35 @@ class _Importer:
                 )
             round_obj.save()
             created.append(round_obj)
+            self.step_schedules.append(
+                (round_obj, values.get("step_schedule") or [], context)
+            )
         self.rounds = created
         self.mark_imported("rounds", len(created))
+
+    def _import_step_schedules(self, call):
+        """The rounds' schedules of the call's steps, once the steps are in.
+        A step the call does not have is skipped with a warning."""
+        steps = {step.key: step for step in call.workflow_steps.all()}
+        for call_round, entries, context in self.step_schedules:
+            for index, values in enumerate(
+                self._list(entries, f"{context}.step_schedule")
+            ):
+                where = f"{context}.step_schedule[{index}]"
+                values = self._mapping(values, where)
+                key = values.get("step")
+                call_step = steps.get(key)
+                if call_step is None:
+                    self.warn(f"{where}: the call has no step '{key}', ignored.")
+                    continue
+                round_step = models.RoundStep(round=call_round, call_step=call_step)
+                self._assign(
+                    round_step,
+                    {name: values.get(name) for name in ("due_at", "duration_in_days")},
+                    where,
+                )
+                self._validate(round_step, where)
+                round_step.save()
 
     def _import_offerings(self, call):
         count = 0
@@ -1407,11 +1463,11 @@ class _Importer:
 
         This is the one way someone who is not staff creates a form -- and
         its questions -- that the checklist administration would otherwise
-        create: whoever may create calls for the organisation. The form
-        belongs to that organisation alone; its questions and their
-        dependencies are held to the rules the checklist administration
-        applies, the upload settings included; and the document's lists are
-        bounded (``MAX_LIST_ENTRIES``)."""
+        create: whoever may create calls for the organisation. The form is
+        the call's own and belongs to that organisation alone; its questions
+        and their dependencies are held to the rules the checklist
+        administration applies, the upload settings included; and the
+        document's lists are bounded (``MAX_LIST_ENTRIES``)."""
         checklist = self._assign(
             checklist_models.Checklist(organization_id=call.manager.customer_id),
             values,
@@ -1420,6 +1476,7 @@ class _Importer:
         checklist.name = self._form_name(checklist.name, call)
         self._validate(checklist, context)
         checklist.save()
+        models.CallOwnedForm.objects.create(call=call, checklist=checklist)
 
         questions = []
         for index, question_values in enumerate(
@@ -1944,6 +2001,7 @@ class _Importer:
 # Keys nested inside an exported object that are not model fields.
 _NESTED_KEYS = frozenset(
     {
+        "step_schedule",
         "science_domains",
         "science_sub_domains",
         "offering",
@@ -1972,7 +2030,15 @@ _NESTED_KEYS = frozenset(
 
 
 @transaction.atomic
-def import_call(data, manager, user, sections=None, name=None, check_portal=True):
+def import_call(
+    data,
+    manager,
+    user,
+    sections=None,
+    name=None,
+    check_portal=True,
+    forms_of=None,
+):
     """Create a draft call under ``manager`` from an exported document.
 
     Returns ``(call, imported_sections, warnings)``. Any validation error rolls
@@ -1982,11 +2048,21 @@ def import_call(data, manager, user, sections=None, name=None, check_portal=True
     ``check_portal`` adds the warnings about this portal rather than the
     document, such as a required field no applicant can fill in yet; a check
     of the document alone leaves them out.
+
+    ``forms_of`` is the call the document was exported from, when the import
+    stands in for it, as a dry run's copy does: the forms the document names
+    may then be that call's own, which no other import takes up.
     """
     if not isinstance(data, dict):
         raise serializers.ValidationError({"call_data": "Expected a mapping."})
     importer = _Importer(
-        data, manager, user, sections, name=name, check_portal=check_portal
+        data,
+        manager,
+        user,
+        sections,
+        name=name,
+        check_portal=check_portal,
+        forms_of=forms_of,
     )
     call = importer.run()
     return call, importer.imported, importer.warnings

@@ -1,8 +1,7 @@
-from django.contrib.contenttypes.models import ContentType
 from django.core.management.base import BaseCommand, CommandError
 
 from waldur_core.structure.models import Project
-from waldur_mastermind.matrix_chat import matrix_client, models, room_provisioning
+from waldur_mastermind.matrix_chat import matrix_client, room_provisioning
 
 
 class Command(BaseCommand):
@@ -55,13 +54,7 @@ class Command(BaseCommand):
                     "Check the UUID — an unknown customer looks the same as an empty one."
                 )
 
-        # Any room, including archived ones, blocks creation: MatrixRoom is
-        # unique per scope, matching what the eligible_projects endpoint shows.
-        project_ct = ContentType.objects.get_for_model(Project)
-        taken_project_ids = models.MatrixRoom.objects.filter(
-            content_type=project_ct
-        ).values_list("object_id", flat=True)
-        projects = projects.exclude(id__in=taken_project_ids).order_by(
+        projects = room_provisioning.without_room(projects).order_by(
             "customer__name", "name"
         )
 

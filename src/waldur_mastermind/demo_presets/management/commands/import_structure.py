@@ -12803,22 +12803,47 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
             try:
                 uuid = coi_data.get("uuid")
                 reviewer_uuid = coi_data.get("reviewer_uuid")
+                user_uuid = coi_data.get("user_uuid")
                 call_uuid = coi_data.get("call_uuid")
 
-                if not uuid or not reviewer_uuid or not call_uuid:
+                # A conflict is the person's: with a reviewer profile, or
+                # without one (an evaluator role's holder who reported it).
+                if not uuid or not (reviewer_uuid or user_uuid) or not call_uuid:
                     self.stdout.write(
                         self.style.WARNING(
-                            "Skipping COI without UUID, reviewer_uuid, or call_uuid"
+                            "Skipping COI without UUID, reviewer_uuid or "
+                            "user_uuid, or call_uuid"
                         )
                     )
                     self.stats["conflicts_of_interest"]["errors"] += 1
                     continue
 
-                reviewer = ReviewerProfile.objects.filter(uuid=reviewer_uuid).first()
-                if not reviewer:
+                reviewer = (
+                    ReviewerProfile.objects.filter(uuid=reviewer_uuid).first()
+                    if reviewer_uuid
+                    else None
+                )
+                coi_user = (
+                    User.all_objects.filter(uuid=user_uuid).first()
+                    if user_uuid
+                    else reviewer.user
+                    if reviewer
+                    else None
+                )
+                if (reviewer_uuid and not reviewer) or not coi_user:
                     self.stdout.write(
                         self.style.WARNING(
-                            f"Skipping COI {uuid}: reviewer {reviewer_uuid} not found"
+                            f"Skipping COI {uuid}: reviewer "
+                            f"{reviewer_uuid or user_uuid} not found"
+                        )
+                    )
+                    self.stats["conflicts_of_interest"]["errors"] += 1
+                    continue
+                if reviewer and reviewer.user_id != coi_user.id:
+                    self.stdout.write(
+                        self.style.WARNING(
+                            f"Skipping COI {uuid}: reviewer {reviewer_uuid} is "
+                            f"not user {user_uuid}"
                         )
                     )
                     self.stats["conflicts_of_interest"]["errors"] += 1
@@ -12854,6 +12879,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     ).first()
 
                 defaults = {
+                    "user": coi_user,
                     "reviewer": reviewer,
                     "proposal": proposal,
                     "call": call,

@@ -1120,6 +1120,66 @@ class OnDepletedBudget:
     )
 
 
+class DeadlineRules:
+    """How a proposal's step got its deadline: counted from a duration, its
+    round's fixed due date, or anything else (set by hand, kept when the step
+    was reopened, or none)."""
+
+    DURATION = "duration"
+    FIXED = "fixed"
+    MANUAL = ""
+
+    CHOICES = (
+        (DURATION, "Counted from a duration"),
+        (FIXED, "The round's due date"),
+        (MANUAL, "Set otherwise"),
+    )
+
+
+class NonWorkingDayKinds:
+    """Why a day is not worked on a call's working calendar."""
+
+    WEEKEND = "weekend"
+    PUBLIC_HOLIDAY = "public_holiday"
+    CLOSURE = "closure"
+    CALL = "call"
+
+    CHOICES = (
+        (WEEKEND, "Weekend"),
+        (PUBLIC_HOLIDAY, "Public holiday"),
+        (CLOSURE, "Organization closure"),
+        (CALL, "Call non-working day"),
+    )
+
+
+class ScheduleSources:
+    """Where a step's planned due date in a round comes from."""
+
+    CALL = "call"
+    ROUND_DURATION = "round_duration"
+    FIXED = "fixed"
+
+    CHOICES = (
+        (CALL, "The call's duration"),
+        (ROUND_DURATION, "The round's duration"),
+        (FIXED, "The round's fixed due date"),
+    )
+
+
+class ScheduleWarnings:
+    NON_WORKING_DAY = "non_working_day"
+    PAST_DECISION_DATE = "past_decision_date"
+    BEFORE_START = "before_start"
+    NO_DURATION = "no_duration"
+
+    CHOICES = (
+        (NON_WORKING_DAY, "Moved off a non-working day"),
+        (PAST_DECISION_DATE, "Due after the round's decision date"),
+        (BEFORE_START, "Due before the step starts"),
+        (NO_DURATION, "No duration"),
+    )
+
+
 class EvaluationStart:
     """When a submitted proposal's review workflow starts.
 

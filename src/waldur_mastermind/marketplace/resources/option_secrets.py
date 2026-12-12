@@ -5,14 +5,14 @@ A secret is never stored with the other option values: the customer's is taken
 out of the submitted values and stored encrypted in ResourceOptionSecret,
 against the order's resource; the provider's is set through the provider
 action. They are read back only by the reveal actions. Which options are
-secret is the offering's to say (``catalog.options.network_options``).
+secret is the offering's to say (``catalog.options.secret_options``).
 """
 
 from django.db import transaction
 
 from waldur_core.core import encryption
-from waldur_mastermind.common.serializers import SECRET_SOURCE_CUSTOMER
-from waldur_mastermind.marketplace.catalog.options.network_options import (
+from waldur_mastermind.common.secrets import SECRET_SOURCE_CUSTOMER
+from waldur_mastermind.marketplace.catalog.options.secret_options import (
     secret_options,
 )
 from waldur_mastermind.marketplace.resources import log as resources_log

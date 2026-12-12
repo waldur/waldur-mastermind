@@ -10,6 +10,24 @@ class NotificationTemplate(BaseModel):
     name: str
 
 
+# Marks a context field whose value lets whoever reads the mail act as its
+# recipient: a password, a token, or a link carrying one -- or an object whose
+# uuid is that token, so that a template printing the uuid itself is covered. A notification with
+# such a field is sensitive: the mail goes out as written, but the copy the
+# email log keeps has these values replaced (see ``broadcast_mail``).
+SECRET = {"secret": True}
+
+
+def secret_fields(context_model: type[BaseModel]) -> list[str]:
+    """The names of ``context_model``'s fields marked ``SECRET``."""
+    return [
+        name
+        for name, field in context_model.model_fields.items()
+        if isinstance(field.json_schema_extra, dict)
+        and field.json_schema_extra.get("secret")
+    ]
+
+
 # A generic TypeVar that must be a Pydantic BaseModel.
 # This allows us to create a Notification class that is typed with its specific context model.
 ContextType = TypeVar("ContextType", bound=BaseModel)
@@ -28,6 +46,16 @@ class Notification[ContextType: BaseModel](BaseModel):
         description="The Pydantic model that defines the schema for the notification's context.",
     )
     templates: list[NotificationTemplate] | None = None
+
+    @property
+    def secret_fields(self) -> list[str]:
+        return secret_fields(self.context_model)
+
+    @property
+    def sensitive(self) -> bool:
+        """Whether the mail carries a secret, which the email log must not
+        keep."""
+        return bool(self.secret_fields)
 
     @model_validator(mode="after")
     def set_default_templates(self) -> "Notification":
@@ -77,6 +105,8 @@ class NotificationSectionMetaclass(type):
                             if notification.templates
                             else [],
                             "context_schema": notification.context_model.model_json_schema(),
+                            "sensitive": notification.sensitive,
+                            "secret_fields": notification.secret_fields,
                         }
                     )
 
@@ -109,10 +139,12 @@ class ProfileChangesOperatorContext(BaseModel):
 
 class ChangeEmailRequestContext(BaseModel):
     request: Any = Field(
-        description="The ChangeEmailRequest model instance. Provides access to `request.user.email` and the new `request.email`."
+        description="The ChangeEmailRequest model instance. Provides access to `request.user.email` and the new `request.email`. Its uuid is the code the link carries.",
+        json_schema_extra=SECRET,
     )
     link: str = Field(
-        description="A string URL for the user to click to confirm the email change."
+        description="A string URL for the user to click to confirm the email change.",
+        json_schema_extra=SECRET,
     )
 
 
@@ -199,7 +231,8 @@ class BaseInvitationContext(BaseModel):
 
 class InvitationCreatedContext(BaseInvitationContext):
     link: str = Field(
-        description="The unique URL for the user to accept the invitation."
+        description="The unique URL for the user to accept the invitation.",
+        json_schema_extra=SECRET,
     )
     extra_invitation_text: str = Field(
         description="Any additional text provided by the inviter."
@@ -209,7 +242,8 @@ class InvitationCreatedContext(BaseInvitationContext):
     )
     scope_link: str = Field(description="The URL of the scope the user is invited to.")
     invitation: Any = Field(
-        description="The GroupInvitation instance. Used to access `invitation.get_expiration_time`."
+        description="The GroupInvitation instance. Used to access `invitation.get_expiration_time`. Its uuid is what the link carries.",
+        json_schema_extra=SECRET,
     )
     project_start_date: Any = Field(
         default=None,
@@ -238,23 +272,28 @@ class ProposalInvitationCreatedContext(InvitationCreatedContext):
 
 class InvitationRequestedContext(BaseInvitationContext):
     invitation: Any = Field(
-        description="The GroupInvitation instance. Used to access details like `invitation.civil_number`, `invitation.email`, etc."
+        description="The GroupInvitation instance. Used to access details like `invitation.civil_number`, `invitation.email`, etc. Its uuid is part of the approve and reject tokens.",
+        json_schema_extra=SECRET,
     )
     approve_link: str = Field(
-        description="A unique URL for staff to approve the invitation."
+        description="A unique URL for staff to approve the invitation.",
+        json_schema_extra=SECRET,
     )
     reject_link: str = Field(
-        description="A unique URL for staff to reject the invitation."
+        description="A unique URL for staff to reject the invitation.",
+        json_schema_extra=SECRET,
     )
 
 
 class InvitationApprovedContext(BaseInvitationContext):
     username: str = Field(description="The generated username for the new user.")
     password: str = Field(
-        description="The generated temporary password for the new user."
+        description="The generated temporary password for the new user.",
+        json_schema_extra=SECRET,
     )
     link: str = Field(
-        description="The unique URL for the new user to access their account."
+        description="The unique URL for the new user to access their account.",
+        json_schema_extra=SECRET,
     )
     project_start_date: Any = Field(
         default=None,
@@ -874,8 +913,14 @@ class CommentUpdatedContext(BaseIssueContext):
 
 
 class IssueFeedbackContext(BaseIssueContext):
+    feedback_link: str = Field(
+        default="",
+        description="A unique URL for the caller to leave feedback, with no rating chosen.",
+        json_schema_extra=SECRET,
+    )
     feedback_links: list[dict[str, str]] = Field(
-        description="A list of dictionaries for creating a rating scale. Each dictionary contains a `label` and a unique `link`."
+        description="A list of dictionaries for creating a rating scale. Each dictionary contains a `label` and a unique `link`.",
+        json_schema_extra=SECRET,
     )
 
 
@@ -1122,6 +1167,20 @@ class ProposalWithdrawnContext(BaseModel):
     proposal_name: str = Field(description="Name of the withdrawn proposal.")
     withdrawn_by: str = Field(description="Full name of who withdrew it.")
     reason: str = Field(default="", description="The reason they gave, if any.")
+    call_name: str = Field(description="Name of the call.")
+    round_name: str = Field(description="Name of the round.")
+
+
+class ConflictReportedContext(BaseModel):
+    site_name: str = Field(description="Name of the site from settings.")
+    proposal_url: str = Field(
+        description="URL for the call manager to view the proposal."
+    )
+    proposal_name: str = Field(description="Name of the proposal.")
+    reported_by: str = Field(description="Full name of who reported the conflict.")
+    role_name: str = Field(description="The evaluator role they hold on it.")
+    coi_type: str = Field(description="The kind of conflict, as reported.")
+    description: str = Field(description="What the conflict is, in their words.")
     call_name: str = Field(description="Name of the call.")
     round_name: str = Field(description="Name of the round.")
 
@@ -1478,7 +1537,8 @@ class ReviewerInvitationContext(BaseModel):
         description="Full name of the user who sent the invitation."
     )
     invitation_link: str = Field(
-        description="URL for the invitee to accept or decline the invitation."
+        description="URL for the invitee to accept or decline the invitation.",
+        json_schema_extra=SECRET,
     )
     invitation_message: str = Field(
         default="",
@@ -1721,6 +1781,14 @@ class ProposalSection(NotificationSection):
             "proposal from evaluation."
         ),
         context_model=ProposalWithdrawnContext,
+    )
+    conflict_reported = Notification(
+        key="conflict_reported",
+        description=(
+            "Notifies call managers that the holder of an evaluator role "
+            "reported a conflict of interest with a proposal."
+        ),
+        context_model=ConflictReportedContext,
     )
     new_review_submitted = Notification(
         key="new_review_submitted",
@@ -2182,7 +2250,8 @@ class MatrixChatDigestContext(BaseModel):
         description="URL of the user's chat notification settings, email among them. Empty to leave the line out."
     )
     unsubscribe_link: str = Field(
-        description="URL that turns chat email off without logging in. Empty to leave the line out."
+        description="URL that turns chat email off without logging in. Empty to leave the line out.",
+        json_schema_extra=SECRET,
     )
 
 

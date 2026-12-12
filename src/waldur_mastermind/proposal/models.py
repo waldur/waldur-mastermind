@@ -44,8 +44,8 @@ from waldur_core.permissions.mixins import PermissionMixin
 from waldur_core.permissions.models import Role, UserRole
 from waldur_core.permissions.utils import get_users
 from waldur_core.structure import models as structure_models
+from waldur_mastermind.common import option_types
 from waldur_mastermind.common.serializers import (
-    NON_INPUT_FIELD_TYPES,
     get_hidden_options,
 )
 from waldur_mastermind.marketplace import billing_mode
@@ -108,6 +108,7 @@ from . import (
     review_scale,
     reviewer_standing,
     submission_checks,
+    working_calendar,
 )
 from . import status_labels as step_status_labels
 
@@ -389,6 +390,59 @@ class CallManagingOrganisation(
         ),
     )
 
+    # Working calendar of the organisation's calls (``working_calendar``).
+    count_working_days = models.BooleanField(
+        default=False,
+        help_text=(
+            "Count step durations in working days, skipping weekends, public "
+            "holidays and closures, and end deadlines at the end of a working "
+            "day. Off: durations are calendar days from the exact start."
+        ),
+    )
+    weekend_days = models.JSONField(
+        default=working_calendar.default_weekend_days,
+        blank=True,
+        validators=[working_calendar.validate_weekend_days],
+        help_text="Weekdays not worked, 0 (Monday) to 6 (Sunday).",
+    )
+    holiday_country = models.CharField(
+        max_length=3,
+        blank=True,
+        help_text=(
+            "Country (ISO 3166-1 alpha-2) whose public holidays are not worked. "
+            "Empty: no public holidays."
+        ),
+    )
+    holiday_subdivision = models.CharField(
+        max_length=10,
+        blank=True,
+        help_text="Region of the country whose own public holidays count too.",
+    )
+    closures = models.JSONField(
+        default=list,
+        blank=True,
+        validators=[working_calendar.validate_periods],
+        help_text=(
+            "Days the organization does not work besides weekends and public "
+            'holidays: [{"start": date, "end": date, "name": text}].'
+        ),
+    )
+    working_holidays = models.JSONField(
+        default=list,
+        blank=True,
+        validators=[working_calendar.validate_dates],
+        help_text="Public holidays the organization works anyway, as dates.",
+    )
+    calendar_timezone = models.CharField(
+        max_length=64,
+        default="UTC",
+        validators=[working_calendar.validate_timezone],
+        help_text=(
+            "Timezone of the organization: a deadline counted in working days "
+            "is the end of the working day there."
+        ),
+    )
+
     class Permissions:
         customer_path = "customer"
 
@@ -602,6 +656,17 @@ class Call(
             "The conflict-of-interest declaration evaluators confirm, for every "
             "step asking them to that has no text of its own. Empty for the "
             "platform's standard declaration."
+        ),
+    )
+
+    extra_non_working_days = models.JSONField(
+        default=list,
+        blank=True,
+        validators=[working_calendar.validate_periods],
+        help_text=(
+            "Days not worked in this call besides its managing organization's: "
+            '[{"start": date, "end": date, "name": text}]. Counted when the '
+            "organization counts working days."
         ),
     )
 
@@ -1514,6 +1579,34 @@ class ExpertContract(TimeStampedModel, core_models.UuidMixin):
     @property
     def is_signed(self) -> bool:
         return self.signed_on is not None
+
+
+class CallOwnedForm(models.Model):
+    """A form (checklist) one call owns: whoever may update the call edits its
+    questions through the checklist administration, while no other call uses
+    it, and no other call may take it up while the call is not archived.
+
+    Kept here because the checklist app sits below the calls and cannot name
+    one; it learns who may edit from ``permissions.editable_call_forms``.
+    """
+
+    call = models.ForeignKey(Call, on_delete=models.CASCADE, related_name="owned_forms")
+    checklist = models.OneToOneField(
+        checklist_models.Checklist,
+        on_delete=models.CASCADE,
+        related_name="call_ownership",
+    )
+
+    def __str__(self):
+        return f"{self.checklist} of {self.call}"
+
+
+# Checklists any call may take up: no call's own, or an archived call's. The
+# archived call keeps owning its form, and edits it again once activated
+# while no other call has taken it up meanwhile.
+UNCLAIMED_FORMS = Q(call_ownership__isnull=True) | Q(
+    call_ownership__call__state=CallStates.ARCHIVED
+)
 
 
 class CallPanel(
@@ -4426,7 +4519,7 @@ def reads_whole_proposal_q(user):
             # panel member off it, as it does an evaluator role's holder.
             & ~models.Exists(
                 ConflictOfInterest.objects.filter(
-                    reviewer__user=user,
+                    user=user,
                     proposal_id=models.OuterRef("pk"),
                     status__in=proposal_roles.BLOCKING_COI_STATUSES,
                 )
@@ -4508,7 +4601,7 @@ def _asks_for_an_answer(option) -> bool:
         and bool(option.get("required"))
         and not option.get("default")
         and option.get("type") != "boolean"
-        and option.get("type") not in NON_INPUT_FIELD_TYPES
+        and option_types.of(option).takes_input
     )
 
 
@@ -5715,7 +5808,26 @@ class ProposalWorkflowStepInstance(
     deadline = models.DateTimeField(
         null=True,
         blank=True,
-        help_text="Computed from started_at + step duration_in_days.",
+        help_text=(
+            "When the step is due: its round's due date for it, or its "
+            "duration counted on the call's working calendar."
+        ),
+    )
+    # How ``deadline`` was set, so the round's schedule can tell a deadline
+    # the working calendar would now set differently from one set by hand.
+    deadline_rule = models.CharField(
+        max_length=16,
+        choices=enums.DeadlineRules.CHOICES,
+        blank=True,
+        default=enums.DeadlineRules.MANUAL,
+        editable=False,
+    )
+    deadline_counted_from = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="When the step's duration started counting, for a deadline "
+        "counted from a duration.",
     )
     sent_notifications = models.JSONField(
         default=list,
@@ -5904,8 +6016,9 @@ class ProposalRoleAssignment(
     coi_declaration_only = models.BooleanField(
         default=False,
         help_text=(
-            "The holder had no reviewer profile, so no recorded conflict could "
-            "be checked: their own declaration is all there is."
+            "The holder had no reviewer profile, so automatic conflict "
+            "detection had nothing to check them against: their own "
+            "declaration is all there is."
         ),
     )
 
@@ -6689,7 +6802,7 @@ class CallCOIConfiguration(
 def filter_conflicts_of_interest(user):
     """Filter COI records based on user's roles."""
     return (
-        Q(reviewer__user=user)  # Own COIs
+        Q(user=user)  # Own COIs
         | Q(
             call__manager__customer__callmanagingorganisation__in=managers.get_connected_call_organizers(
                 user
@@ -6707,11 +6820,26 @@ class ConflictOfInterest(
     """
     Individual COI instance between reviewer and proposal/applicant.
     Supports audit logging for compliance.
+
+    Recorded against the person (``user``), and against their reviewer
+    profile when they have one: an evaluator role's holder without a
+    profile -- a rapporteur, say -- can report a conflict too. ``user`` is
+    filled from the profile on save.
     """
 
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="conflicts_of_interest",
+        help_text=_("The person whose conflict it is."),
+    )
+    # The conflict is the person's (``user``): deleting their reviewer
+    # profile must not delete it, nor give back what it closed.
     reviewer = models.ForeignKey(
         ReviewerProfile,
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
         related_name="conflicts",
     )
     proposal = models.ForeignKey(
@@ -6809,11 +6937,21 @@ class ConflictOfInterest(
         indexes = [
             models.Index(fields=["call", "status"]),
             models.Index(fields=["reviewer", "proposal"]),
+            models.Index(fields=["user", "proposal"]),
             models.Index(fields=["coi_type", "severity"]),
         ]
 
     def __str__(self):
-        return f"COI: {self.reviewer.user.full_name} - {self.get_coi_type_display()}"
+        return f"COI: {self.user.full_name} - {self.get_coi_type_display()}"
+
+    def save(self, *args, **kwargs):
+        if self.user_id is None and self.reviewer_id is not None:
+            self.user_id = (
+                ReviewerProfile.objects.filter(pk=self.reviewer_id)
+                .values_list("user_id", flat=True)
+                .first()
+            )
+        super().save(*args, **kwargs)
 
     @classmethod
     def get_url_name(cls):
@@ -8874,6 +9012,16 @@ class RoundStep(TimeStampedModel, core_models.UuidMixin):
             "the step's duration counts from when it starts."
         ),
     )
+    duration_in_days = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1)],
+        help_text=(
+            "The step's duration in this round, in place of the call's; "
+            "working days when the call's organization counts them. A fixed "
+            "due date wins over it."
+        ),
+    )
     opened_at = models.DateTimeField(null=True, blank=True, editable=False)
     opened_by = models.ForeignKey(
         core_models.User,
@@ -9216,3 +9364,20 @@ class WorkflowVersion(TimeStampedModel):
 
     def __str__(self):
         return f"{self.call or self.template} v{self.number}"
+
+
+class CalendarFeed(TimeStampedModel):
+    """A person's iCal feed of the deadlines and meetings of the calls they
+    take part in (``call_calendar``). The feed is read by URL with a token in
+    it; only the token's hash is kept."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="+",
+    )
+    token_hash = models.CharField(max_length=64, unique=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self):
+        return f"Calendar feed of {self.user}"

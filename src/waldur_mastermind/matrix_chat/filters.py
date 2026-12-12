@@ -2,6 +2,7 @@ import django_filters
 from django.contrib.contenttypes.models import ContentType
 
 from waldur_core.core import filters as core_filters
+from waldur_core.structure.filters import NameFilterSet
 from waldur_core.structure.models import Project
 
 from . import models, scopes
@@ -55,6 +56,14 @@ class MatrixRoomFilter(django_filters.FilterSet):
                 models.MembershipStates.JOINED,
             ],
         )
+
+
+class EligibleProjectFilter(NameFilterSet):
+    customer_uuid = core_filters.RelatedUUIDFilter(
+        view_name="customer-detail",
+        field_name="customer__uuid",
+        label="Customer UUID",
+    )
 
 
 class MatrixHistoryExportFilter(django_filters.FilterSet):

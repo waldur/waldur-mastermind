@@ -864,3 +864,20 @@ class SettlementRaceWithSweepsTest(rf_test.APITestCase):
         due.refresh_from_db()
         self.assertEqual(canceled.state, OrderStates.CANCELED)
         self.assertEqual(due.state, OrderStates.EXECUTING)
+
+    def test_process_order_skips_an_order_that_has_finished(self):
+        order = self.make_order(OrderStates.CANCELED, ResourceStates.CREATING)
+        with mock.patch.object(orders_utils, "get_order_processor") as get_processor:
+            orders_utils.process_order(order, self.fixture.admin)
+        get_processor.assert_not_called()
+        order.refresh_from_db()
+        self.assertEqual(order.state, OrderStates.CANCELED)
+
+    def test_process_order_runs_an_order_that_is_executing(self):
+        order = self.make_order(OrderStates.EXECUTING, ResourceStates.CREATING)
+        processor = mock.Mock()
+        with mock.patch.object(
+            orders_utils, "get_order_processor", return_value=processor
+        ):
+            orders_utils.process_order(order, self.fixture.admin)
+        processor.return_value.process_order.assert_called_once_with(self.fixture.admin)

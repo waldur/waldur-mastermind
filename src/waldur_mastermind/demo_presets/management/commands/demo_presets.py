@@ -1,3 +1,5 @@
+import json
+
 from django.core.management.base import BaseCommand, CommandError
 
 from waldur_mastermind.demo_presets.manifest import DemoPresetManager
@@ -79,6 +81,16 @@ class Command(BaseCommand):
             "--skip-roles",
             action="store_true",
             help="Skip role import/cleanup",
+        )
+        load_parser.add_argument(
+            "--openstack-emulators",
+            type=str,
+            default=None,
+            help=(
+                "JSON mapping emulator names to openstack-emulators, as "
+                "WALDUR_DEMO_PRESETS_OPENSTACK_EMULATORS takes it; overrides that "
+                "setting for this load"
+            ),
         )
         load_parser.add_argument(
             "-y",
@@ -207,6 +219,14 @@ class Command(BaseCommand):
         skip_users = options.get("skip_users", False)
         skip_roles = options.get("skip_roles", False)
         skip_confirmation = options.get("yes", False)
+        emulators = None
+        if options.get("openstack_emulators"):
+            try:
+                emulators = json.loads(options["openstack_emulators"])
+            except ValueError as e:
+                raise CommandError(f"--openstack-emulators is not JSON: {e}") from e
+            if not isinstance(emulators, dict):
+                raise CommandError("--openstack-emulators must be a JSON object")
 
         # Verify preset exists
         preset = DemoPresetManager.get_preset_info(name)
@@ -245,6 +265,7 @@ class Command(BaseCommand):
             dry_run=dry_run,
             skip_users=skip_users,
             skip_roles=skip_roles,
+            openstack_emulators=emulators,
         )
 
         if result.get("output"):

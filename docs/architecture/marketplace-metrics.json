@@ -55,7 +55,7 @@
           "better": "lower"
         },
         "untyped_hook_slots": {
-          "value": 5,
+          "value": 4,
           "better": "lower"
         }
       },
@@ -63,11 +63,11 @@
         "custom_signals": 2,
         "dependents": 9,
         "detail_loaders": 1,
-        "hook_slots": 16,
+        "hook_slots": 14,
         "protocol_ports": 6,
         "serializer_field_injection": 7,
         "viewset_composition": 4,
-        "hook_slots_total": 16
+        "hook_slots_total": 14
       }
     },
     "M5": {
@@ -80,8 +80,8 @@
         }
       },
       "info": {
-        "read_model_imports": 443,
-        "public_imports": 444
+        "read_model_imports": 445,
+        "public_imports": 451
       }
     },
     "M6": {
@@ -154,7 +154,7 @@
         }
       },
       "info": {
-        "complexity_15_or_more": 30
+        "complexity_15_or_more": 29
       }
     },
     "M11": {

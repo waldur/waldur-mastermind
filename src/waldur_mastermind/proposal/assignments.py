@@ -112,8 +112,10 @@ def _blocking_coi_records(pool_entry, proposal_ids):
     records = {}
     if not proposal_ids:
         return records
+    # On the person: a conflict they reported before having a reviewer
+    # profile is recorded without one.
     for record in models.ConflictOfInterest.objects.filter(
-        reviewer=pool_entry.reviewer,
+        user__reviewer_profile=pool_entry.reviewer_id,
         proposal_id__in=proposal_ids,
         status__in=BLOCKING_COI_STATUSES,
     ):

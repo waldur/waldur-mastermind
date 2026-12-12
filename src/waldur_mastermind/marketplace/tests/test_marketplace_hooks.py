@@ -64,6 +64,7 @@ from waldur_mastermind.marketplace.stats import views as stats_views
 from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_mastermind.marketplace.usage import serializers as usage_serializers
 from waldur_mastermind.marketplace.usage import utils as usage_utils
+from waldur_mastermind.marketplace_k8s import sites as k8s_sites
 from waldur_mastermind.marketplace_openstack import admin as marketplace_openstack_admin
 from waldur_mastermind.marketplace_openstack import (
     executors as marketplace_openstack_executors,
@@ -264,10 +265,13 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
 
     def test_every_installed_provider_app_registers_its_hooks(self):
         # A misspelt app name would read as "not installed" and skip its check.
-        for slot in (*marketplace_hooks.SLOTS, *invoices_hooks.SLOTS):
+        for slot in (*marketplace_checks.SLOTS, *invoices_hooks.SLOTS):
             self.assertTrue(apps.is_installed(slot.providing_app), slot)
+        self.assertLessEqual(
+            set(marketplace_hooks.SLOTS), set(marketplace_checks.SLOTS)
+        )
 
-        self.assertEqual(marketplace_hooks.missing_providers(), [])
+        self.assertEqual(marketplace_checks.missing_providers(), [])
         self.assertEqual(invoices_hooks.missing_providers(), [])
         self.assertEqual(marketplace_checks.marketplace_hooks_registered(None), [])
         self.assertEqual(invoices_checks.invoices_hooks_registered(None), [])
@@ -299,7 +303,7 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                 side_effect=lambda app: app != "waldur_mastermind.policy",
             ),
         ):
-            self.assertEqual(marketplace_hooks.missing_providers(), [])
+            self.assertEqual(marketplace_checks.missing_providers(), [])
 
     def test_promotions_provider_delegates_and_falls_back(self):
         resource = object()
@@ -480,6 +484,11 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
         self.assertEqual(
             usage_utils._mb_component_types("Unknown.Offering"), frozenset()
         )
+
+        # The Kubernetes site checks read OpenStack directly: a scope that is
+        # not a tenant has no networks.
+        self.assertEqual(k8s_sites._vpc_networks(object()), [])
+        self.assertEqual(k8s_sites._vpc_networks(None), [])
 
         # Marketplace declares only its own resource actions; the OpenStack
         # ones are added to the registered admin by marketplace_openstack.

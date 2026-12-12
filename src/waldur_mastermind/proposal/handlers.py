@@ -520,10 +520,10 @@ def settle_slots_on_conflict(sender, instance, created=False, **kwargs):
     of. A conflict dismissed or waived, with none other standing, reopens
     them.
     """
-    if not instance.proposal_id or not instance.reviewer_id:
+    if not instance.proposal_id or not instance.user_id:
         return
     proposal = instance.proposal
-    user = instance.reviewer.user
+    user = instance.user
     completed, next_instance = workflow_service.settle_evaluator_slots(
         proposal, user, instance.reviewed_by
     )

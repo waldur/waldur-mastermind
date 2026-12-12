@@ -165,7 +165,7 @@ class Viewer:
         return queryset.filter(models.reads_whole_proposal_q(self.user)).exclude(
             Exists(
                 models.ConflictOfInterest.objects.filter(
-                    reviewer__user=self.user,
+                    user=self.user,
                     proposal_id=OuterRef("pk"),
                     status__in=proposal_roles.BLOCKING_COI_STATUSES,
                 )

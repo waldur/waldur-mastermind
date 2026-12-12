@@ -3,11 +3,13 @@ from typing import cast
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.http import Http404
 from rest_framework import exceptions, permissions
 from rest_framework.generics import GenericAPIView
 
+from waldur_core.checklist import enums as checklist_enums
+from waldur_core.checklist import models as checklist_models
 from waldur_core.core import access
 from waldur_core.core.auth_utils import is_pat_auth
 from waldur_core.core.exceptions import IncorrectStateException
@@ -42,6 +44,7 @@ from waldur_mastermind.proposal import (
 )
 from waldur_mastermind.proposal import models as proposal_models
 from waldur_mastermind.proposal.enums import (
+    CallStates,
     ChangeRequestParts,
     ContributorSources,
     ProposalRoleEligibility,
@@ -240,6 +243,97 @@ def form_fits_organization(checklist, organization_id) -> bool:
         checklist is None
         or checklist.organization_id is None
         or checklist.organization_id == organization_id
+    )
+
+
+def form_of_another_call(checklist, call) -> bool:
+    """Whether ``checklist`` is the own form of a call other than ``call``
+    (None for a call yet to be made), which ``call`` may not take up: one
+    that is not archived."""
+    return (
+        proposal_models.CallOwnedForm.objects.filter(checklist=checklist)
+        .exclude(call_id=getattr(call, "pk", None))
+        .exclude(call__state=CallStates.ARCHIVED)
+        .exists()
+    )
+
+
+def offered_forms(user, queryset, call_uuid=None):
+    """The checklists of ``queryset`` to offer for a call: those no call
+    claims (``UNCLAIMED_FORMS``), and the own forms of the call ``call_uuid``
+    names. Without one, the own forms of every call ``user`` configures, all
+    of them for staff and support. Another call's own form is refused when
+    attached; this only keeps it out of the list."""
+    owners = proposal_models.Call.objects.all()
+    if call_uuid is not None:
+        owners = owners.filter(uuid=call_uuid)
+    if not (user.is_staff or user.is_support):
+        owners = owners.filter(pk__in=configurable_call_ids(user))
+    return queryset.filter(
+        proposal_models.UNCLAIMED_FORMS | Q(call_ownership__call__in=owners)
+    )
+
+
+def _unshared_own_forms():
+    """The calls' own forms (``CallOwnedForm``) that no other call uses, as
+    its application form or a step's."""
+    other_call_applies_with = proposal_models.Call.objects.filter(
+        compliance_checklist_id=OuterRef("checklist_id")
+    ).exclude(pk=OuterRef("call_id"))
+    other_call_step_uses = proposal_models.CallWorkflowStep.objects.filter(
+        checklist_id=OuterRef("checklist_id")
+    ).exclude(call_id=OuterRef("call_id"))
+    return proposal_models.CallOwnedForm.objects.exclude(
+        Exists(other_call_applies_with)
+    ).exclude(Exists(other_call_step_uses))
+
+
+def is_shared_form(call, checklist_id) -> bool:
+    """Whether the form ``checklist_id`` that ``call`` uses is shared: not
+    the call's own, or used by another call too. Only staff edit it."""
+    return not (
+        _unshared_own_forms().filter(call=call, checklist_id=checklist_id).exists()
+    )
+
+
+def annotate_compliance_checklist_shared(calls):
+    """``calls`` with ``compliance_checklist_shared_annotated`` on each:
+    ``is_shared_form`` for its application form, asked once for a list of
+    calls rather than once per call."""
+    unshared = _unshared_own_forms().filter(
+        call_id=OuterRef("pk"), checklist_id=OuterRef("compliance_checklist_id")
+    )
+    return calls.annotate(compliance_checklist_shared_annotated=~Exists(unshared))
+
+
+def editable_call_forms(request):
+    """Checklist edit grant (``CHECKLIST_EDIT_GRANTS``): the forms whose
+    questions the request may edit through the checklist administration.
+
+    They are the own forms of the calls it may update (``configurable_calls``),
+    archived calls aside, that no other call uses. A duplicated call keeps
+    using its source's forms, which are then left to staff.
+    """
+    calls = configurable_calls(
+        request, proposal_models.Call.objects.exclude(state=CallStates.ARCHIVED)
+    )
+    owned = _unshared_own_forms().filter(call__in=calls)
+    return checklist_models.Checklist.objects.filter(
+        pk__in=owned.values("checklist_id"),
+        checklist_type__in=checklist_enums.ChecklistTypes.CALL_FORM_TYPES,
+    )
+
+
+def readable_call_forms(request):
+    """Checklist read grant (``CHECKLIST_READ_GRANTS``): the forms the calls
+    the request may update use, as their application form or a step's,
+    archived calls included. Only ``editable_call_forms`` may be changed."""
+    calls = configurable_calls(request, proposal_models.Call.objects.all())
+    steps = proposal_models.CallWorkflowStep.objects.filter(call__in=calls)
+    return checklist_models.Checklist.objects.filter(
+        Q(pk__in=calls.values("compliance_checklist_id"))
+        | Q(pk__in=steps.values("checklist_id")),
+        checklist_type__in=checklist_enums.ChecklistTypes.CALL_FORM_TYPES,
     )
 
 

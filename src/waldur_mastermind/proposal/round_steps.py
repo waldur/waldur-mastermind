@@ -1,9 +1,11 @@
 """A round's steps: due dates per round, steps run once per round, and
 moving a round's proposals on together.
 
-- ``set_due_date``: the date a step is due in a round, for every proposal of
-  it (``RoundStep.due_at``); the deadlines of the proposals at the step move
-  with it.
+- ``set_schedule``: the date a step is due in a round, for every proposal
+  of it (``RoundStep.due_at``), or its duration there
+  (``RoundStep.duration_in_days``); the deadlines of the proposals at the
+  step move with it. ``apply_schedule`` moves the running deadlines the
+  round's schedule (``round_schedule``) would now set differently.
 - ``open_step``: the call's managers open a round step for the round. Refused
   while proposals of the round are still before it, unless forced with a
   reason; the proposals parked just before it are moved into it, and its
@@ -36,6 +38,7 @@ from waldur_mastermind.proposal import (
     rankings,
     round_lifecycle,
     round_reports,
+    round_schedule,
     tasks,
     utils,
     workflow_service,
@@ -43,14 +46,17 @@ from waldur_mastermind.proposal import (
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (
     CallStates,
+    DeadlineRules,
     NotificationRuleTriggers,
     ProposalStates,
     RoundLifecycleStates,
     RoundStatuses,
     StepKinds,
+    WorkflowPhases,
     WorkflowStepInstanceStatuses,
     WorkflowStepOutcomes,
 )
+from waldur_mastermind.proposal.working_calendar import WorkingCalendar
 
 logger = logging.getLogger(__name__)
 
@@ -261,25 +267,31 @@ def _lock_round_step(call_round, call_step):
     )
 
 
-def _rearm(instance, deadline):
-    """Give the active ``instance`` its new deadline, its open slots with
-    it, and send its deadline reminders again against it."""
+def _rearm(instance, deadline) -> bool:
+    """Give the active ``instance`` its new ``round_schedule.Deadline``, its
+    open slots with it, and send its deadline reminders again against it.
+    Whether the date moved."""
     previous = instance.deadline
-    if previous == deadline:
-        return
-    instance.deadline = deadline
+    fields = round_schedule.assign(instance, deadline)
+    if previous == deadline.at:
+        # How it is counted may have changed, the date has not.
+        instance.save(update_fields=fields)
+        return False
     instance.sent_notifications = [
         key
         for key in instance.sent_notifications
         if not key.startswith(NotificationRuleTriggers.DEADLINE_APPROACHING)
     ]
-    instance.save(update_fields=["deadline", "sent_notifications"])
-    instance.contributions.filter(due_at=previous).update(due_at=deadline)
+    instance.save(update_fields=[*fields, "sent_notifications"])
+    instance.contributions.filter(due_at=previous).update(due_at=deadline.at)
+    return True
 
 
-def refresh_deadlines(round_step):
+def refresh_deadlines(round_step, only_scheduled=False) -> int:
     """Bring the deadline of every proposal at the step in the round in line
-    with the round's record of it. The caller holds the round step's lock."""
+    with the round's schedule of it; with ``only_scheduled``, only those the
+    schedule set, leaving a deadline set by hand. The caller holds the round
+    step's lock. Returns how many deadlines moved."""
     instances = models.ProposalWorkflowStepInstance.objects.select_for_update(
         of=("self",)
     ).filter(
@@ -287,30 +299,81 @@ def refresh_deadlines(round_step):
         call_step=round_step.call_step,
         status=WorkflowStepInstanceStatuses.ACTIVE,
     )
+    if only_scheduled:
+        instances = instances.exclude(deadline_rule=DeadlineRules.MANUAL)
+    calendar = WorkingCalendar.for_call(round_step.round.call)
+    moved = 0
     for instance in instances.select_related("call_step"):
-        _rearm(instance, workflow_service.step_deadline(instance, round_step))
+        deadline = round_schedule.instance_deadline(instance, round_step, calendar)
+        moved += _rearm(instance, deadline)
+    return moved
 
 
-@transaction.atomic
-def set_due_date(call_round, call_step, due_at):
-    """Set when ``call_step`` is due in the round, for every proposal; None
-    counts the step's duration again. The proposals at the step get the new
-    deadline at once, and their deadline reminders are sent again for it."""
-    call_round = models.Round.objects.select_related("call").get(pk=call_round.pk)
-    if call_round.lifecycle_state == RoundLifecycleStates.CLOSED:
-        raise exceptions.ValidationError(_("The round is closed."))
-    round_step = _lock_round_step(call_round, call_step)
-    round_step.due_at = due_at
-    round_step.save(update_fields=["due_at", "modified"])
-    refresh_deadlines(round_step)
-    # The reports' reminders are sent again against the new date.
+def _forget_report_reminders(round_step):
+    """The reports' reminders are sent again against the round step's new
+    date."""
     round_step.sent_notifications = [
         key
         for key in round_step.sent_notifications
         if not key.startswith(tasks.ROUND_REPORT_REMINDER_PREFIX)
     ]
     round_step.save(update_fields=["sent_notifications"])
+
+
+SCHEDULE_FIELDS = ("due_at", "duration_in_days")
+
+
+@transaction.atomic
+def set_schedule(call_round, call_step, **changes):
+    """Set when ``call_step`` is due in the round (``due_at``) or how long it
+    takes there (``duration_in_days``), for every proposal; None for either
+    falls back to the next source (``round_schedule``). The proposals at the
+    step get the new deadline at once, and their deadline reminders are sent
+    again for it. The steps after it take it into account when they start."""
+    unknown = set(changes) - set(SCHEDULE_FIELDS)
+    if unknown:
+        raise ValueError(f"Not schedule fields: {sorted(unknown)}")
+    call_round = models.Round.objects.select_related("call").get(pk=call_round.pk)
+    if call_round.lifecycle_state == RoundLifecycleStates.CLOSED:
+        raise exceptions.ValidationError(_("The round is closed."))
+    round_step = _lock_round_step(call_round, call_step)
+    for name, value in changes.items():
+        setattr(round_step, name, value)
+    round_step.save(update_fields=[*changes, "modified"])
+    refresh_deadlines(round_step)
+    _forget_report_reminders(round_step)
     return round_step
+
+
+def set_due_date(call_round, call_step, due_at):
+    """Set when ``call_step`` is due in the round; None counts the step's
+    duration again (``set_schedule``)."""
+    return set_schedule(call_round, call_step, due_at=due_at)
+
+
+@transaction.atomic
+def apply_schedule(call_round):
+    """Move the deadlines of the proposals at the round's steps that the
+    round's schedule would now set differently -- after its working calendar
+    changed, say. A deadline set by hand stays. Returns how many moved."""
+    call_round = models.Round.objects.select_related("call").get(pk=call_round.pk)
+    if call_round.lifecycle_state == RoundLifecycleStates.CLOSED:
+        raise exceptions.ValidationError(_("The round is closed."))
+    call_steps = models.CallWorkflowStep.objects.filter(
+        pk__in=models.ProposalWorkflowStepInstance.objects.filter(
+            proposal__round=call_round,
+            status=WorkflowStepInstanceStatuses.ACTIVE,
+            call_step__phase=WorkflowPhases.EVALUATION,
+        ).values("call_step")
+    ).order_by("order", "id")
+    moved = 0
+    for call_step in call_steps:
+        round_step = _lock_round_step(call_round, call_step)
+        moved_here = refresh_deadlines(round_step, only_scheduled=True)
+        if moved_here and call_step.round_scoped:
+            _forget_report_reminders(round_step)
+        moved += moved_here
+    return moved
 
 
 # =============================================================================
