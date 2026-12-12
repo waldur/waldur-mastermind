@@ -247,7 +247,7 @@ def reconcile_autoprovisioned_roles(user: User, dry_run: bool = False) -> dict:
                     exc,
                 )
                 continue
-            previous.restore(reason=reason)
+            previous.restore(reason=reason, grant_reason=reason)
             granted.append(label)
             continue
 

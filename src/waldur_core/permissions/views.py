@@ -53,6 +53,7 @@ from waldur_core.permissions.utils import (
     get_role_customers,
     get_scope_customer,
     has_permission,
+    has_scope_team_permission,
     update_user,
 )
 
@@ -828,6 +829,7 @@ class UserRoleMixin:
                         "user_image": None,
                         "created_by_full_name": "Bob Johnson",
                         "created_by_uuid": "b4e4c2f1a6f24a8d8e4c2f1a6f24a8d8",
+                        "grant_reason": "",
                     }
                 ],
             )
@@ -918,14 +920,52 @@ class UserRoleMixin:
             queryset, many=True, context={"request": self.request}
         )
 
+    def can_see_grant_reasons(self, request, scope) -> bool:
+        """Whether the viewer sees why other members' roles were granted.
+
+        A grant's reason may name a contract or another private arrangement,
+        so it is shown to those who manage the team -- staff, support, and
+        holders of the scope's add-member permission on its organization, on
+        the scope or on a management parent -- and not to everyone who may
+        list the team. Override to admit more (e.g. those overseeing it).
+        """
+        user = request.user
+        if user.is_staff or user.is_support:
+            return True
+        permission = get_create_permission(scope)
+        return has_permission(
+            request, permission, get_scope_customer(scope)
+        ) or has_scope_team_permission(
+            request, permission, scope, self.get_role_management_parents(scope)
+        )
+
     def filter_user_roles_representation(self, data, scope, request):
         """Hook for subclasses to redact fields from the list_users payload
-        (e.g. hide role expiration from reviewers). Default: no change."""
+        (e.g. hide role expiration from reviewers); call super() first.
+        Default: blank the reasons of other members' grants for a viewer who
+        does not manage the team (see :meth:`can_see_grant_reasons`). Blank
+        rather than dropped, so a hidden reason reads as no reason and the
+        field keeps its schema."""
+        own_uuid = request.user.uuid.hex
+        others_with_reason = [
+            item
+            for item in data
+            if item.get("grant_reason")
+            and (
+                item.get("user_uuid") is None
+                or uuid.UUID(str(item["user_uuid"])).hex != own_uuid
+            )
+        ]
+        # Most teams carry no reasons: then there is nothing to hide and no
+        # need to look up the viewer's authority.
+        if others_with_reason and not self.can_see_grant_reasons(request, scope):
+            for item in others_with_reason:
+                item["grant_reason"] = ""
         return data
 
     @extend_schema(
         summary="Grant a role to a user",
-        description="Assigns a specific role to a user within the current scope. An optional expiration time for the role can be set.",
+        description="Assigns a specific role to a user within the current scope. An optional expiration time for the role can be set, and an optional reason recording why it is granted (e.g. the signed contract it rests on), which is kept on the grant and in the audit event.",
         request=serializers.UserRoleCreateSerializer,
         responses={
             201: serializers.UserRoleExpirationTimeSerializer,
@@ -941,6 +981,15 @@ class UserRoleMixin:
                     "user": "8f20242b638743b18a485f81ac685e13",
                     "role": "PROJECT.ADMIN",
                     "expiration_time": "2024-12-31",
+                },
+            ),
+            OpenApiExample(
+                "Grant a call reviewer role with the contract it rests on",
+                request_only=True,
+                value={
+                    "user": "8f20242b638743b18a485f81ac685e13",
+                    "role": "CALL.REVIEWER",
+                    "reason": "Contract EHPC-2026-123 signed on 2026-12-01",
                 },
             ),
             OpenApiExample(
@@ -975,6 +1024,7 @@ class UserRoleMixin:
         target_user = serializer.validated_data["user"]
         role = serializer.validated_data["role"]
         expiration_time = serializer.validated_data.get("expiration_time")
+        reason = serializer.validated_data.get("reason")
 
         perm = add_user(
             scope,
@@ -982,6 +1032,9 @@ class UserRoleMixin:
             role,
             created_by=request.user,
             expiration_time=expiration_time,
+            # Kept on the grant, out of the audit event: event feeds reach
+            # members who may not see why others' roles were granted.
+            grant_reason=reason or "",
         )
         return Response(
             status=status.HTTP_201_CREATED,
@@ -990,7 +1043,7 @@ class UserRoleMixin:
 
     @extend_schema(
         summary="Update a user's role expiration",
-        description="Updates the expiration time for a user's existing role in the current scope. This is useful for extending or shortening the duration of a permission. To make a role permanent, set expiration_time to null.",
+        description="Updates the expiration time for a user's existing role in the current scope. This is useful for extending or shortening the duration of a permission. To make a role permanent, set expiration_time to null. An optional reason replaces the one stored on the grant (e.g. a renewed contract); without one the grant keeps its reason.",
         request=serializers.UserRoleUpdateSerializer,
         responses={200: serializers.UserRoleExpirationTimeSerializer},
         examples=[
@@ -1010,6 +1063,16 @@ class UserRoleMixin:
                     "user": "8f20242b638743b18a485f81ac685e13",
                     "role": "PROJECT.ADMIN",
                     "expiration_time": None,
+                },
+            ),
+            OpenApiExample(
+                "Record the contract a reviewer's access now rests on",
+                request_only=True,
+                value={
+                    "user": "8f20242b638743b18a485f81ac685e13",
+                    "role": "CALL.REVIEWER",
+                    "expiration_time": "2027-06-30",
+                    "reason": "Contract EHPC-2027-045 signed on 2027-01-10",
                 },
             ),
             OpenApiExample(
@@ -1041,6 +1104,7 @@ class UserRoleMixin:
             role,
             expiration_time=expiration_time,
             current_user=request.user,
+            grant_reason=serializer.validated_data.get("reason"),
         )
         return Response(
             status=status.HTTP_200_OK, data={"expiration_time": perm.expiration_time}
@@ -1118,7 +1182,8 @@ class GlobalUserRoleViewSet(ActionsViewSet):
         summary="Grant a site-wide role",
         description=(
             "Staff assigns a global role to a user. The role's content type "
-            "must be global. An optional expiration time can be set."
+            "must be global. An optional expiration time can be set, and an "
+            "optional reason, which is stored on the grant."
         ),
         request=serializers.GlobalUserRoleCreateSerializer,
         responses={201: serializers.UserRoleDetailsSerializer},
@@ -1140,6 +1205,7 @@ class GlobalUserRoleViewSet(ActionsViewSet):
             data["role"],
             created_by=self.request.user,
             expiration_time=data.get("expiration_time"),
+            grant_reason=data.get("reason") or "",
         )
 
     def perform_destroy(self, instance):
@@ -1354,14 +1420,16 @@ class UserPermissionViewSet(ReadOnlyModelViewSet):
         description="Restores a previously revoked user role grant, "
         "reinstating the associated permissions immediately. Restoring a "
         "role whose scope (e.g. a project) has been soft-deleted is not "
-        "allowed.",
-        request=serializers.UserRolePermissionActionSerializer,
+        "allowed. reason says why it is restored, for the audit event; "
+        "grant_reason, when given, replaces the reason stored on the grant, "
+        "which otherwise keeps the one it was first made for.",
+        request=serializers.UserRoleRestoreSerializer,
         responses={200: OpenApiResponse(description="Role restored successfully.")},
     )
     @action(detail=True, methods=["post"])
     def restore(self, request, uuid=None):
         user_role = self.get_object()
-        serializer = serializers.UserRolePermissionActionSerializer(data=request.data)
+        serializer = serializers.UserRoleRestoreSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         validate_scope_not_soft_deleted(user_role.scope)
         if user_role.is_active:
@@ -1378,8 +1446,10 @@ class UserPermissionViewSet(ReadOnlyModelViewSet):
             is_active=True,
         ).exists():
             raise ValidationError("An active grant for this role already exists.")
-        reason = (
-            serializer.validated_data.get("reason") or "Manual role restore via API"
+        user_role.restore(
+            current_user=request.user,
+            reason=serializer.validated_data.get("reason")
+            or "Manual role restore via API",
+            grant_reason=serializer.validated_data.get("grant_reason"),
         )
-        user_role.restore(current_user=request.user, reason=reason)
         return Response(status=status.HTTP_200_OK)

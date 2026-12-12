@@ -304,6 +304,21 @@ class RoundScopedTeamTest(RoundTeamBase):
             until,
         )
 
+    def test_copying_a_team_keeps_each_roles_reason(self):
+        self.first.add_user(
+            self.user, RoundRole.PANEL_MEMBER, grant_reason="Contract EHPC-1"
+        )
+        call_team.copy_team(self.first, self.second, self.manager)
+        self.assertEqual(
+            UserRole.objects.get(
+                is_active=True,
+                user=self.user,
+                content_type=ContentType.objects.get_for_model(models.Round),
+                object_id=self.second.pk,
+            ).grant_reason,
+            "Contract EHPC-1",
+        )
+
     def test_copying_a_team_skips_whom_the_round_may_not_be_given(self):
         suspended = factories.ReviewerProfileFactory().user
         models.ReviewerProfile.objects.filter(user=suspended).update(
@@ -609,6 +624,40 @@ class TeamScopeSwitchTest(RoundTeamBase):
                 self.assertEqual(
                     self.grant_on(call_round, user, role).expiration_time, until
                 )
+
+    def test_to_rounds_keeps_each_roles_reason(self):
+        self.call.add_user(
+            self.user, CallRole.PANEL_MEMBER, grant_reason="Contract EHPC-1"
+        )
+        response = self.switch(TeamScopes.ROUND, rounds=[self.first, self.second])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        for call_round in (self.first, self.second):
+            self.assertEqual(
+                self.grant_on(
+                    call_round, self.user, RoundRole.PANEL_MEMBER
+                ).grant_reason,
+                "Contract EHPC-1",
+            )
+
+    def test_back_to_the_call_keeps_every_rounds_reason(self):
+        self.call.team_scope = TeamScopes.ROUND
+        self.call.save()
+        self.first.add_user(
+            self.user, RoundRole.PANEL_MEMBER, grant_reason="Contract EHPC-1"
+        )
+        self.second.add_user(
+            self.user, RoundRole.PANEL_MEMBER, grant_reason="Contract EHPC-2"
+        )
+        response = self.switch(TeamScopes.CALL)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            set(
+                self.grant_on(
+                    self.call, self.user, CallRole.PANEL_MEMBER
+                ).grant_reason.split("; ")
+            ),
+            {"Contract EHPC-1", "Contract EHPC-2"},
+        )
 
     def test_back_to_the_call_keeps_the_latest_expiry(self):
         self.call.team_scope = TeamScopes.ROUND

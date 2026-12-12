@@ -1017,6 +1017,7 @@ class ImportStructureCommandTest(TestCase):
                 "scope_type": f"{content_type.app_label}.{content_type.model}",
                 "scope_uuid": str(customer.uuid),
                 "is_active": True,
+                "grant_reason": "Contract EHPC-2026-123 signed on 2026-12-01",
             }
         ]
 
@@ -1032,6 +1033,61 @@ class ImportStructureCommandTest(TestCase):
         self.assertEqual(user_role.content_type, content_type)
         self.assertEqual(user_role.object_id, customer.id)
         self.assertTrue(user_role.is_active)
+        self.assertEqual(
+            user_role.grant_reason, "Contract EHPC-2026-123 signed on 2026-12-01"
+        )
+
+    def test_import_user_role_without_grant_reason_leaves_it_empty(self):
+        user = structure_factories.UserFactory()
+        customer = structure_factories.CustomerFactory()
+        content_type = ContentType.objects.get_for_model(Customer)
+        role = Role.objects.create(
+            name="TestRole", content_type=content_type, is_active=True
+        )
+        grant_uuid = uuid.uuid4().hex
+        self._create_test_json(
+            {
+                "user_roles": [
+                    {
+                        "uuid": grant_uuid,
+                        "user_uuid": user.uuid.hex,
+                        "role_uuid": role.uuid.hex,
+                        "scope_type": f"{content_type.app_label}.{content_type.model}",
+                        "scope_uuid": customer.uuid.hex,
+                        "is_active": True,
+                    }
+                ]
+            }
+        )
+
+        self._call_import_command("-i", self.test_file_path)
+
+        self.assertEqual(UserRole.objects.get(uuid=grant_uuid).grant_reason, "")
+
+    def test_user_role_grant_reason_survives_export_and_import(self):
+        user = structure_factories.UserFactory()
+        customer = structure_factories.CustomerFactory()
+        content_type = ContentType.objects.get_for_model(Customer)
+        role = Role.objects.create(
+            name="TestRole", content_type=content_type, is_active=True
+        )
+        reason = "Contract EHPC-2026-123 signed on 2026-12-01"
+        grant = UserRole.objects.create(
+            user=user,
+            role=role,
+            content_type=content_type,
+            object_id=customer.id,
+            grant_reason=reason,
+        )
+        grant_uuid = grant.uuid.hex
+
+        export_path = os.path.join(self.temp_dir, "export.json")
+        call_command("export_structure", "-o", export_path, stdout=StringIO())
+        grant.delete()
+
+        self._call_import_command("-i", export_path)
+
+        self.assertEqual(UserRole.objects.get(uuid=grant_uuid).grant_reason, reason)
 
     # Error Handling Tests
 
