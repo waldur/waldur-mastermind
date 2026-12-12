@@ -120,20 +120,36 @@ def with_standing_conflict(assignments):
     return assignments.annotate(has_standing_conflict=Exists(_standing_conflict()))
 
 
-def _effective(assignments):
-    """Assignments that give their holder the role right now.
+def _held(assignments):
+    """Assignments their holder holds, given the role now or once they
+    confirm having no conflict of interest.
 
-    Not revoked, confirmed when confirmation was asked for, with no conflict
-    of interest standing between the holder and the proposal -- whenever it
-    was recorded -- and not while the holder is on the applicant team: joining
-    it is a conflict of its own (see ``revoke_on_joining_team``).
+    Not revoked, with no conflict of interest standing between the holder and
+    the proposal -- whenever it was recorded -- and not while the holder is on
+    the applicant team: joining it is a conflict of its own (see
+    ``revoke_on_joining_team``).
     """
     return (
         assignments.filter(revoked_at__isnull=True)
-        .filter(Q(coi_confirmation_required=False) | Q(coi_confirmed_at__isnull=False))
         .exclude(Exists(_standing_conflict()))
         .exclude(on_applicant_team_expression())
     )
+
+
+def _effective(assignments):
+    """Assignments that give their holder the role right now: held, and
+    confirmed when confirmation was asked for."""
+    return _held(assignments).filter(
+        Q(coi_confirmation_required=False) | Q(coi_confirmed_at__isnull=False)
+    )
+
+
+def held_by(user):
+    """The assignments ``user`` holds, including those still waiting for
+    their conflict-of-interest confirmation -- confirming is what the holder
+    comes for -- but none that a recorded conflict or the applicant team
+    blocks."""
+    return _held(models.ProposalRoleAssignment.objects.filter(user=user))
 
 
 def active_assignments(proposal, role_ref=None):

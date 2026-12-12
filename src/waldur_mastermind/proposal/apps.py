@@ -27,6 +27,7 @@ class ProposalConfig(AppConfig):
 
         from . import (
             activity,
+            call_positions,
             call_team,
             event_publishing,
             handlers,
@@ -67,6 +68,13 @@ class ProposalConfig(AppConfig):
             sender=structure_serializers.ProjectSerializer,
             receiver=project_link.add_awarded_proposal,
             dispatch_uid="waldur_mastermind.proposal.add_awarded_proposal",
+        )
+
+        # The expert positions a micro-app may be offered by (users/me).
+        core_signals.pre_serializer_fields.connect(
+            sender=structure_serializers.UserMeSerializer,
+            receiver=call_positions.add_call_positions,
+            dispatch_uid="waldur_mastermind.proposal.add_call_positions",
         )
 
         permission_signals.role_revoked.connect(
