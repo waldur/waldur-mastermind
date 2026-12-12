@@ -2,8 +2,9 @@ import hashlib
 import json
 import logging
 import re
+import types
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from django.contrib.contenttypes.models import ContentType
@@ -82,6 +83,7 @@ from waldur_mastermind.proposal import (
     provider_calls,
     reviewer_stats,
     runs,
+    working_calendar,
 )
 from waldur_mastermind.proposal import (
     permissions as proposal_permissions,
@@ -110,6 +112,7 @@ from waldur_mastermind.proposal.enums import (
     DelegationTargets,
     EligibilityReasonCodes,
     EvaluationStart,
+    NonWorkingDayKinds,
     NotificationRuleRecipients,
     NotificationRuleTriggers,
     OnNegativeOutcomes,
@@ -127,6 +130,8 @@ from waldur_mastermind.proposal.enums import (
     ReviewerStandings,
     ReviewRejectionCauses,
     RoundStatuses,
+    ScheduleSources,
+    ScheduleWarnings,
     StepContributionStatuses,
     StepKinds,
     TeamScopes,
@@ -508,6 +513,38 @@ class NestedCallActionHyperlinkedRelatedField(serializers.HyperlinkedRelatedFiel
         return self.get_queryset().get(**lookup_kwargs)
 
 
+class NonWorkingPeriodSerializer(serializers.Serializer):
+    """Days not worked, both ends included; one day when ``end`` is empty."""
+
+    start = serializers.DateField()
+    end = serializers.DateField(required=False, allow_null=True)
+    name = serializers.CharField(required=False, allow_blank=True, max_length=255)
+
+    def validate(self, attrs):
+        end = attrs.get("end") or attrs["start"]
+        if end < attrs["start"]:
+            raise serializers.ValidationError(
+                {"end": _("The period ends before it starts.")}
+            )
+        return attrs
+
+    def to_internal_value(self, data):
+        # Stored in a JSON field: the dates go back as ISO strings.
+        attrs = super().to_internal_value(data)
+        return {
+            "start": attrs["start"].isoformat(),
+            "end": (attrs.get("end") or attrs["start"]).isoformat(),
+            "name": attrs.get("name", ""),
+        }
+
+
+class _IsoDateListField(serializers.ListField):
+    child = serializers.DateField()
+
+    def to_internal_value(self, data):
+        return sorted({day.isoformat() for day in super().to_internal_value(data)})
+
+
 class CallManagingOrganisationSerializer(
     core_serializers.AugmentedSerializerMixin,
     serializers.HyperlinkedModelSerializer,
@@ -528,6 +565,13 @@ class CallManagingOrganisationSerializer(
             "customer_country",
             "image",
             "max_active_proposals_per_applicant",
+            "count_working_days",
+            "weekend_days",
+            "holiday_country",
+            "holiday_subdivision",
+            "closures",
+            "working_holidays",
+            "calendar_timezone",
         )
         related_paths = {"customer": ("uuid", "name", "native_name", "abbreviation")}
         protected_fields = ("customer",)
@@ -540,13 +584,79 @@ class CallManagingOrganisationSerializer(
 
     customer_image = serializers.ImageField(source="customer.image", read_only=True)
     customer_country = serializers.CharField(source="customer.country", read_only=True)
+    weekend_days = serializers.ListField(
+        child=serializers.IntegerField(min_value=0, max_value=6),
+        required=False,
+        max_length=6,
+        help_text="Weekdays not worked, 0 (Monday) to 6 (Sunday).",
+    )
+    closures = NonWorkingPeriodSerializer(
+        many=True,
+        required=False,
+        help_text="Days the organization does not work besides weekends and "
+        "public holidays.",
+    )
+    working_holidays = _IsoDateListField(
+        required=False,
+        help_text="Public holidays the organization works anyway.",
+    )
+    calendar_timezone = serializers.CharField(
+        required=False,
+        max_length=64,
+        help_text="IANA timezone of the organization, e.g. Europe/Luxembourg. "
+        "A deadline counted in working days is the end of the day there.",
+    )
+
+    def validate_weekend_days(self, value):
+        value = sorted(set(value))
+        try:
+            working_calendar.validate_weekend_days(value)
+        except DjangoValidationError as e:
+            raise serializers.ValidationError(e.messages)
+        return value
+
+    def validate_calendar_timezone(self, value):
+        try:
+            working_calendar.validate_timezone(value)
+        except DjangoValidationError as e:
+            raise serializers.ValidationError(e.messages)
+        return value
 
     def validate(self, attrs):
         if not self.instance:
             catalog_permissions.can_register_service_provider(
                 self.context["request"], attrs["customer"]
             )
+        if "holiday_country" in attrs or "holiday_subdivision" in attrs:
+            country = attrs.get(
+                "holiday_country", getattr(self.instance, "holiday_country", "")
+            )
+            subdivision = attrs.get(
+                "holiday_subdivision",
+                getattr(self.instance, "holiday_subdivision", ""),
+            )
+            try:
+                working_calendar.validate_country(country, subdivision)
+            except DjangoValidationError as e:
+                raise serializers.ValidationError(e.message_dict)
+        if "closures" in attrs or "weekend_days" in attrs:
+            self._check_runs(attrs)
         return attrs
+
+    def _check_runs(self, attrs):
+        """The calendar the change leaves must have a working day within a
+        year of every closure."""
+        current = self.instance or models.CallManagingOrganisation()
+        organisation = types.SimpleNamespace(
+            **{
+                field: attrs.get(field, getattr(current, field))
+                for field in working_calendar.ORGANISATION_FIELDS
+            }
+        )
+        try:
+            working_calendar.WorkingCalendar.of(organisation).check_runs()
+        except DjangoValidationError as e:
+            raise serializers.ValidationError({"closures": e.messages})
 
 
 class NestedRequestedOfferingSerializer(serializers.HyperlinkedModelSerializer):
@@ -4117,6 +4227,15 @@ class ProtectedCallSerializer(PublicCallSerializer):
         "can no longer be changed."
     )
 
+    extra_non_working_days = NonWorkingPeriodSerializer(
+        many=True,
+        required=False,
+        help_text=(
+            "Days not worked in this call besides its managing organization's. "
+            "Counted when the organization counts working days."
+        ),
+    )
+
     target_decision_days = serializers.IntegerField(
         required=False,
         allow_null=True,
@@ -4192,6 +4311,7 @@ class ProtectedCallSerializer(PublicCallSerializer):
             "budget_enforcement",
             "applicant_cc_roles",
             "target_decision_days",
+            "extra_non_working_days",
             "review_score_min",
             "review_score_max",
             "review_score_step",
@@ -4250,6 +4370,8 @@ class ProtectedCallSerializer(PublicCallSerializer):
         self._validate_duration_policy(attrs)
         self._validate_review_scale(attrs)
         self._validate_team_rounds(attrs)
+        if "extra_non_working_days" in attrs:
+            self._check_runs(attrs)
         if attrs.get("compliance_checklist") is not None:
             refuse_form_of_another_organisation(
                 attrs["compliance_checklist"],
@@ -4257,6 +4379,18 @@ class ProtectedCallSerializer(PublicCallSerializer):
                 "compliance_checklist",
             )
         return attrs
+
+    def _check_runs(self, attrs):
+        """With the call's days off, its organization's calendar must keep a
+        working day within a year of every one of them."""
+        manager = attrs.get("manager") or getattr(self.instance, "manager", None)
+        call = types.SimpleNamespace(
+            extra_non_working_days=attrs["extra_non_working_days"]
+        )
+        try:
+            working_calendar.WorkingCalendar.of(manager, call).check_runs()
+        except DjangoValidationError as e:
+            raise serializers.ValidationError({"extra_non_working_days": e.messages})
 
     def _validate_team_rounds(self, attrs):
         """``team_rounds`` names rounds of the call, and only on a change of
@@ -15126,6 +15260,218 @@ class RoundWorkflowStepDueDateSerializer(_RoundStepChoiceMixin, serializers.Seri
         return attrs
 
 
+class RoundStepScheduleUpdateSerializer(_RoundStepChoiceMixin, serializers.Serializer):
+    """A step's schedule in one round. A field left out stays as it is; null
+    clears it, so the step falls back to the next source: fixed due date,
+    then the round's duration, then the call's."""
+
+    step_uuid = serializers.UUIDField(
+        required=False, help_text="UUID of the step. Either this or step."
+    )
+    step = serializers.CharField(
+        required=False, help_text="Key of the step. Either this or step_uuid."
+    )
+    due_at = serializers.DateTimeField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "A fixed due date for the step in this round; null to clear it. "
+            "On a non-working day it moves to the next working day."
+        ),
+    )
+    duration_in_days = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+        min_value=1,
+        max_value=3650,
+        help_text=(
+            "The step's duration in this round, in working days when the "
+            "calendar counts them; null for the call's duration."
+        ),
+    )
+
+    def validate(self, attrs):
+        attrs["call_step"] = self._call_step(attrs)
+        changes = {
+            name: attrs[name]
+            for name in ("due_at", "duration_in_days")
+            if name in attrs
+        }
+        if not changes:
+            raise serializers.ValidationError(
+                _("Give due_at or duration_in_days, or null to clear one.")
+            )
+        if changes.get("due_at") is not None and changes["due_at"] <= timezone.now():
+            raise serializers.ValidationError(
+                {"due_at": _("The due date must be in the future.")}
+            )
+        attrs["changes"] = changes
+        return attrs
+
+
+class WorkingCalendarSerializer(serializers.Serializer):
+    count_working_days = serializers.BooleanField(source="enabled")
+    timezone = serializers.SerializerMethodField()
+    weekend_days = serializers.SerializerMethodField()
+    holiday_country = serializers.CharField(source="country")
+    holiday_subdivision = serializers.CharField(source="subdivision")
+
+    def get_timezone(self, calendar) -> str:
+        return calendar.tz.key
+
+    def get_weekend_days(self, calendar) -> list[int]:
+        return sorted(calendar.weekend_days)
+
+
+class DayOffSerializer(serializers.Serializer):
+    date = serializers.DateField()
+    kind = serializers.ChoiceField(choices=NonWorkingDayKinds.CHOICES)
+    name = serializers.CharField()
+
+
+# A year from today by default; a longer span is refused, as a calendar
+# app would page through it a year at a time.
+DAYS_OFF_DEFAULT_SPAN = timedelta(days=365)
+DAYS_OFF_MAX_SPAN = timedelta(days=366)
+
+
+class DaysOffQuerySerializer(serializers.Serializer):
+    start = serializers.DateField(
+        required=False,
+        help_text="First day; today in the organization's time zone by default.",
+    )
+    end = serializers.DateField(
+        required=False,
+        help_text="Last day; a year after the start by default, at most 366 days.",
+    )
+    include_weekends = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="List the weekend days too.",
+    )
+
+    def validate(self, attrs):
+        start = attrs.get("start") or self.context["today"]
+        end = attrs.get("end") or start + DAYS_OFF_DEFAULT_SPAN
+        if end < start:
+            raise serializers.ValidationError(
+                {"end": _("The last day cannot come before the first.")}
+            )
+        if end - start > DAYS_OFF_MAX_SPAN:
+            raise serializers.ValidationError(
+                {"end": _("Ask for at most 366 days at a time.")}
+            )
+        attrs.update(start=start, end=end)
+        return attrs
+
+
+class OrganisationDaysOffSerializer(serializers.Serializer):
+    count_working_days = serializers.BooleanField(
+        help_text="Whether deadlines skip these days; when off they are "
+        "listed all the same."
+    )
+    timezone = serializers.CharField()
+    start = serializers.DateField()
+    end = serializers.DateField()
+    days_off = DayOffSerializer(many=True)
+
+
+class PendingScheduleChangeSerializer(serializers.Serializer):
+    current_due_at = serializers.DateTimeField(allow_null=True)
+    planned_due_at = serializers.DateTimeField(allow_null=True)
+    count = serializers.IntegerField(help_text="Proposals at the step affected.")
+
+
+class RoundScheduleStepSerializer(serializers.Serializer):
+    step_uuid = serializers.UUIDField(source="call_step.uuid")
+    key = serializers.CharField(source="call_step.key")
+    name = serializers.SerializerMethodField()
+    kind = serializers.CharField(source="call_step.kind")
+    round_scoped = serializers.BooleanField(source="call_step.round_scoped")
+    stage = serializers.IntegerField()
+    start = serializers.DateTimeField(help_text="Planned start of the step.")
+    due_at = serializers.DateTimeField(
+        allow_null=True, help_text="Planned due date; null without a duration."
+    )
+    source = serializers.ChoiceField(
+        choices=ScheduleSources.CHOICES,
+        allow_null=True,
+        help_text="Where the due date comes from.",
+    )
+    duration_in_days = serializers.IntegerField(
+        allow_null=True, help_text="The duration that applies in this round."
+    )
+    call_duration_in_days = serializers.IntegerField(allow_null=True)
+    round_duration_in_days = serializers.IntegerField(allow_null=True)
+    fixed_due_at = serializers.DateTimeField(
+        allow_null=True,
+        help_text="The round's fixed due date as set, before any move off a "
+        "non-working day.",
+    )
+    warnings = serializers.ListField(
+        child=serializers.ChoiceField(choices=ScheduleWarnings.CHOICES)
+    )
+    conditional = serializers.BooleanField(
+        help_text="The step runs only on some proposals; planned as if taken."
+    )
+    critical = serializers.BooleanField(
+        help_text="The longest step of its stage, which ends the stage."
+    )
+    proposals_at_step = serializers.IntegerField()
+    pending_changes = PendingScheduleChangeSerializer(
+        many=True,
+        help_text="Deadlines of proposals at the step the schedule would now set "
+        "differently; moved by apply_schedule.",
+    )
+
+    def get_name(self, step) -> str:
+        return step["call_step"].name or step["call_step"].key
+
+
+class RoundScheduleStageSerializer(serializers.Serializer):
+    stage = serializers.IntegerField()
+    steps = serializers.ListField(child=serializers.CharField())
+    start = serializers.DateTimeField()
+    end = serializers.DateTimeField()
+
+
+class RoundScheduleSerializer(serializers.Serializer):
+    round_uuid = serializers.UUIDField(source="round.uuid")
+    round_name = serializers.CharField(source="round.name")
+    anchor = serializers.DateTimeField(help_text="When the plan starts.")
+    anchor_source = serializers.ChoiceField(
+        choices=(
+            ("evaluation_started", "Evaluation started"),
+            ("cutoff", "Cut-off"),
+            ("start", "Round start"),
+        )
+    )
+    decision_date = serializers.DateTimeField(allow_null=True)
+    decision_date_source = serializers.ChoiceField(
+        choices=(
+            ("allocation_date", "Allocation date"),
+            ("target_decision_days", "Target decision days"),
+        ),
+        allow_null=True,
+    )
+    end = serializers.DateTimeField(help_text="When the last stage ends.")
+    calendar = WorkingCalendarSerializer()
+    steps = RoundScheduleStepSerializer(many=True)
+    stages = RoundScheduleStageSerializer(many=True)
+    critical_path = serializers.ListField(child=serializers.CharField())
+    days_off = DayOffSerializer(
+        many=True,
+        help_text="Non-working days from the anchor to the end of the plan or "
+        "the decision date; empty when the calendar does not count them.",
+    )
+    pending_changes_count = serializers.IntegerField()
+
+
+class ApplyRoundScheduleResponseSerializer(serializers.Serializer):
+    moved = serializers.IntegerField(help_text="Deadlines moved.")
+    schedule = RoundScheduleSerializer()
+
+
 class CompleteRoundWorkflowStepSerializer(serializers.Serializer):
     step_uuid = serializers.UUIDField(
         required=False,
@@ -15809,6 +16155,12 @@ class WorkflowDescriptionRoundSerializer(serializers.Serializer):
     review_duration_in_days = serializers.IntegerField(allow_null=True)
     time_to_decision_days = serializers.IntegerField(allow_null=True)
     time_to_decision_source = serializers.CharField(allow_null=True)
+    schedule = RoundScheduleSerializer(
+        required=False,
+        allow_null=True,
+        help_text="The round's step schedule (calls only), as the round's "
+        "schedule endpoint gives it.",
+    )
 
 
 class WorkflowDescriptionCallSerializer(serializers.Serializer):

@@ -122,6 +122,7 @@ from waldur_mastermind.proposal import (
     reviewer_suggestions,
     round_lifecycle,
     round_reports,
+    round_schedule,
     round_steps,
     runs,
     science_fields,
@@ -153,6 +154,7 @@ from waldur_mastermind.proposal.enums import (
     COITypes,
     EligibilityReasonCodes,
     EvaluationStart,
+    NonWorkingDayKinds,
     ProposalFieldStates,
     ProposalRunStates,
     ProposalStates,
@@ -167,6 +169,7 @@ from waldur_mastermind.proposal.enums import (
     WorkflowStepInstanceStatuses,
 )
 from waldur_mastermind.proposal.permissions import CALL_PERMISSION_SOURCES
+from waldur_mastermind.proposal.working_calendar import WorkingCalendar
 
 from .managers import (
     assignment_batch_status_q,
@@ -1118,6 +1121,8 @@ class CallManagingOrganisationViewSet(
         "list": [PUBLIC_CATALOG_ACCESS],
         "retrieve": [PUBLIC_CATALOG_ACCESS],
         "create": [catalog_permissions.REGISTERS_SERVICE_PROVIDER],
+        # What retrieve shows already, counted out day by day.
+        "days_off": [access.authenticated()],
     }
 
     def destroy(self, request, *args, **kwargs):
@@ -1132,6 +1137,44 @@ class CallManagingOrganisationViewSet(
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+    @extend_schema(
+        summary="List the organization's days off",
+        description=(
+            "The days the organization's working calendar does not work "
+            "from start to end: its closures, the public holidays of its "
+            "country and region less those it works, and, if asked, its "
+            "weekend days. A call can add days of its own, which this list "
+            "leaves out. For anyone who can see the organization."
+        ),
+        parameters=[serializers.DaysOffQuerySerializer],
+        request=None,
+        responses={200: serializers.OrganisationDaysOffSerializer},
+    )
+    @decorators.action(detail=True, methods=["get"], url_path="days-off")
+    def days_off(self, request, uuid=None):
+        organisation: models.CallManagingOrganisation = self.get_object()
+        calendar = WorkingCalendar.of(organisation)
+        query = serializers.DaysOffQuerySerializer(
+            data=request.query_params,
+            context={"today": timezone.now().astimezone(calendar.tz).date()},
+        )
+        query.is_valid(raise_exception=True)
+        start, end = query.validated_data["start"], query.validated_data["end"]
+        days = calendar.days_off(start, end)
+        if not query.validated_data["include_weekends"]:
+            days = [day for day in days if day["kind"] != NonWorkingDayKinds.WEEKEND]
+        return response.Response(
+            serializers.OrganisationDaysOffSerializer(
+                {
+                    "count_working_days": calendar.enabled,
+                    "timezone": calendar.tz.key,
+                    "start": start,
+                    "end": end,
+                    "days_off": days,
+                }
+            ).data
+        )
 
     @extend_schema(
         description=(
@@ -1694,6 +1737,8 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         "open_workflow_step_round",
         "advance_workflow_step_round",
         "set_workflow_step_due_date_round",
+        "schedule_round",
+        "apply_schedule_round",
         "allocate_in_submission_order_round",
         # Reviewing a proposal's compliance answers writes to the proposal.
         "review_proposal_compliance",
@@ -1755,6 +1800,9 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         ],
         # Checked in the action body: _workflow_reader_call.
         "workflow_description": [CALL_WORKFLOW_READ_ACCESS],
+        # A read in the action body (_workflow_reader_call); a write needs
+        # UPDATE_CALL, from unsafe_methods_permissions.
+        "schedule_round": [CALL_WORKFLOW_READ_WRITE_ACCESS],
         "workflow_report": [CALL_WORKFLOW_READ_ACCESS],
         "workflow_progress": [CALL_WORKFLOW_READ_ACCESS],
         "workflow_paths": [CALL_WORKFLOW_READ_ACCESS],
@@ -1860,6 +1908,8 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             "open_workflow_step_round",
             "advance_workflow_step_round",
             "set_workflow_step_due_date_round",
+            "schedule_round",
+            "apply_schedule_round",
             "allocate_in_submission_order_round",
             "offerings",
             "offering_detail",
@@ -3802,6 +3852,87 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             ).data,
             status=status.HTTP_200_OK,
         )
+
+    def _round_schedule_response(self, call_round, status_code=status.HTTP_200_OK):
+        return response.Response(
+            serializers.RoundScheduleSerializer(
+                round_schedule.schedule(call_round)
+            ).data,
+            status=status_code,
+        )
+
+    @extend_schema(
+        methods=["GET"],
+        request=None,
+        responses={status.HTTP_200_OK: serializers.RoundScheduleSerializer},
+        description=(
+            "The round's step schedule: for every evaluation step its planned "
+            "start and due date, where the date comes from (the round's fixed "
+            "due date, the round's duration, or the call's duration), warnings, "
+            "and the deadlines of proposals at the step the schedule would now "
+            "set differently. Durations count on the working calendar of the "
+            "call's managing organization. For those who configure the call, "
+            "staff and support."
+        ),
+    )
+    @extend_schema(
+        methods=["PATCH"],
+        request=serializers.RoundStepScheduleUpdateSerializer,
+        responses={status.HTTP_200_OK: serializers.RoundScheduleSerializer},
+        description=(
+            "Set a step's fixed due date or its duration in this round, or "
+            "clear either (null) to fall back to the next source. Proposals at "
+            "the step get the new deadline at once and their reminders are "
+            "sent again; later steps take it into account when they start. "
+            "Returns the round's schedule."
+        ),
+    )
+    def schedule_round(self, request, uuid=None, obj_uuid=None):
+        if request.method == "GET":
+            call = self._workflow_reader_call()
+            call_round = get_object_or_404(call.round_set, uuid=obj_uuid)
+            return self._round_schedule_response(call_round)
+        call: models.Call = self.get_object()
+        call_round = get_object_or_404(call.round_set, uuid=obj_uuid)
+        serializer = serializers.RoundStepScheduleUpdateSerializer(
+            data=request.data, context={"round": call_round}
+        )
+        serializer.is_valid(raise_exception=True)
+        round_steps.set_schedule(
+            call_round,
+            serializer.validated_data["call_step"],
+            **serializer.validated_data["changes"],
+        )
+        return self._round_schedule_response(call_round)
+
+    schedule_round_serializer_class = serializers.RoundStepScheduleUpdateSerializer
+
+    @extend_schema(
+        request=None,
+        responses={
+            status.HTTP_200_OK: serializers.ApplyRoundScheduleResponseSerializer
+        },
+        description=(
+            "Move the deadlines of proposals at the round's steps that the "
+            "round's schedule would now set differently, after the working "
+            "calendar changed; their reminders are sent again. Deadlines set "
+            "by hand stay. Returns how many moved and the round's schedule."
+        ),
+    )
+    def apply_schedule_round(self, request, uuid=None, obj_uuid=None):
+        call: models.Call = self.get_object()
+        call_round = get_object_or_404(call.round_set, uuid=obj_uuid)
+        moved = round_steps.apply_schedule(call_round)
+        return response.Response(
+            serializers.ApplyRoundScheduleResponseSerializer(
+                {"moved": moved, "schedule": round_schedule.schedule(call_round)}
+            ).data,
+            status=status.HTTP_200_OK,
+        )
+
+    apply_schedule_round_permissions = [
+        permission_factory(PermissionEnum.UPDATE_CALL, CALL_PERMISSION_SOURCES)
+    ]
 
     # Each proposal is completed, or moved on, in its own transaction, so one
     # that fails is reported and rolled back alone while the rest of the round

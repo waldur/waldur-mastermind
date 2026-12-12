@@ -108,6 +108,7 @@ from . import (
     review_scale,
     reviewer_standing,
     submission_checks,
+    working_calendar,
 )
 from . import status_labels as step_status_labels
 
@@ -389,6 +390,59 @@ class CallManagingOrganisation(
         ),
     )
 
+    # Working calendar of the organisation's calls (``working_calendar``).
+    count_working_days = models.BooleanField(
+        default=False,
+        help_text=(
+            "Count step durations in working days, skipping weekends, public "
+            "holidays and closures, and end deadlines at the end of a working "
+            "day. Off: durations are calendar days from the exact start."
+        ),
+    )
+    weekend_days = models.JSONField(
+        default=working_calendar.default_weekend_days,
+        blank=True,
+        validators=[working_calendar.validate_weekend_days],
+        help_text="Weekdays not worked, 0 (Monday) to 6 (Sunday).",
+    )
+    holiday_country = models.CharField(
+        max_length=3,
+        blank=True,
+        help_text=(
+            "Country (ISO 3166-1 alpha-2) whose public holidays are not worked. "
+            "Empty: no public holidays."
+        ),
+    )
+    holiday_subdivision = models.CharField(
+        max_length=10,
+        blank=True,
+        help_text="Region of the country whose own public holidays count too.",
+    )
+    closures = models.JSONField(
+        default=list,
+        blank=True,
+        validators=[working_calendar.validate_periods],
+        help_text=(
+            "Days the organization does not work besides weekends and public "
+            'holidays: [{"start": date, "end": date, "name": text}].'
+        ),
+    )
+    working_holidays = models.JSONField(
+        default=list,
+        blank=True,
+        validators=[working_calendar.validate_dates],
+        help_text="Public holidays the organization works anyway, as dates.",
+    )
+    calendar_timezone = models.CharField(
+        max_length=64,
+        default="UTC",
+        validators=[working_calendar.validate_timezone],
+        help_text=(
+            "Timezone of the organization: a deadline counted in working days "
+            "is the end of the working day there."
+        ),
+    )
+
     class Permissions:
         customer_path = "customer"
 
@@ -602,6 +656,17 @@ class Call(
             "The conflict-of-interest declaration evaluators confirm, for every "
             "step asking them to that has no text of its own. Empty for the "
             "platform's standard declaration."
+        ),
+    )
+
+    extra_non_working_days = models.JSONField(
+        default=list,
+        blank=True,
+        validators=[working_calendar.validate_periods],
+        help_text=(
+            "Days not worked in this call besides its managing organization's: "
+            '[{"start": date, "end": date, "name": text}]. Counted when the '
+            "organization counts working days."
         ),
     )
 
@@ -5715,7 +5780,26 @@ class ProposalWorkflowStepInstance(
     deadline = models.DateTimeField(
         null=True,
         blank=True,
-        help_text="Computed from started_at + step duration_in_days.",
+        help_text=(
+            "When the step is due: its round's due date for it, or its "
+            "duration counted on the call's working calendar."
+        ),
+    )
+    # How ``deadline`` was set, so the round's schedule can tell a deadline
+    # the working calendar would now set differently from one set by hand.
+    deadline_rule = models.CharField(
+        max_length=16,
+        choices=enums.DeadlineRules.CHOICES,
+        blank=True,
+        default=enums.DeadlineRules.MANUAL,
+        editable=False,
+    )
+    deadline_counted_from = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="When the step's duration started counting, for a deadline "
+        "counted from a duration.",
     )
     sent_notifications = models.JSONField(
         default=list,
@@ -8872,6 +8956,16 @@ class RoundStep(TimeStampedModel, core_models.UuidMixin):
         help_text=(
             "When the step is due in this round, for every proposal. Empty: "
             "the step's duration counts from when it starts."
+        ),
+    )
+    duration_in_days = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1)],
+        help_text=(
+            "The step's duration in this round, in place of the call's; "
+            "working days when the call's organization counts them. A fixed "
+            "due date wins over it."
         ),
     )
     opened_at = models.DateTimeField(null=True, blank=True, editable=False)

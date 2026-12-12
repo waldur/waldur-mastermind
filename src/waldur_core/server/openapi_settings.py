@@ -65,6 +65,7 @@ from waldur_mastermind.proposal.enums import (
     ContributionOutcomes,
     EligibilityReasonCodes,
     MatchingAlgorithms,
+    NonWorkingDayKinds,
     ProposalFieldStates,
     ProposalReviewerSuggestionStatuses,
     ProposalStates,
@@ -73,6 +74,8 @@ from waldur_mastermind.proposal.enums import (
     ReviewerPoolInvitationStatuses,
     ReviewerStandings,
     RoundStatuses,
+    ScheduleSources,
+    ScheduleWarnings,
     StepContributionStatuses,
     StepDiscussionStates,
     StepKinds,
@@ -154,6 +157,18 @@ SPECTACULAR_SETTINGS = {
         "WorkflowPhaseEnum": WorkflowPhases.CHOICES,
         # A bulk step decision's state, on a run and on the run list.
         "BulkStepDecisionStateEnum": BulkStepDecisionStates.CHOICES,
+        # A round's step schedule: where a step's due date comes from, what
+        # to look at, and why a day is not worked. "warnings" and "source"
+        # alone would rename other serializers' enums of those names.
+        "RoundScheduleSourceEnum": ScheduleSources.CHOICES,
+        "RoundScheduleWarningEnum": ScheduleWarnings.CHOICES,
+        "NonWorkingDayKindEnum": NonWorkingDayKinds.CHOICES,
+        # An offering user's warnings keep their name beside the round
+        # schedule's. A dotted path: the module imports models, which the
+        # settings may not.
+        "WarningsEnum": (
+            "waldur_mastermind.marketplace.accounts.warnings.AccountWarnings.VALUES"
+        ),
         # A step's discussion, on a proposal's step and on a round step.
         "StepDiscussionStateEnum": StepDiscussionStates.CHOICES,
         # Why a caller may not apply to a call; would otherwise be a generic

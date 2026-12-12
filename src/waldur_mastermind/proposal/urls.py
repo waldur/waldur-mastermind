@@ -238,6 +238,15 @@ urlpatterns += [
 ]
 urlpatterns += [
     re_path(
+        r"^api/proposal-protected-calls/(?P<uuid>[a-f0-9]+)/rounds/(?P<obj_uuid>[a-f0-9]+)/schedule/$",
+        views.ProtectedCallViewSet.as_view(
+            {"get": "schedule_round", "patch": "schedule_round"}
+        ),
+        name="proposal-call-schedule_round",
+    ),
+]
+urlpatterns += [
+    re_path(
         rf"^api/proposal-protected-calls/(?P<uuid>[a-f0-9]+)/rounds/(?P<obj_uuid>[a-f0-9]+)/{action}/$",
         views.ProtectedCallViewSet.as_view({"post": f"{action}_round"}),
         name=f"proposal-call-{action}_round",
@@ -251,6 +260,7 @@ urlpatterns += [
         "open_workflow_step",
         "advance_workflow_step",
         "set_workflow_step_due_date",
+        "apply_schedule",
         "allocate_in_submission_order",
     )
 ]

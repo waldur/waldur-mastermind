@@ -6,7 +6,6 @@ active step instance (via select_for_update) before invoking these helpers.
 """
 
 import logging
-from datetime import timedelta
 
 from django.db import transaction
 from django.db.models import Avg, Q
@@ -27,6 +26,7 @@ from waldur_mastermind.proposal import (
     panels,
     proposal_roles,
     round_reports,
+    round_schedule,
     runs,
     utils,
 )
@@ -37,6 +37,7 @@ from waldur_mastermind.proposal.enums import (
     CallStates,
     ChangeRequestResolutions,
     ContributorSources,
+    DeadlineRules,
     NotificationRuleTriggers,
     ProposalRunStates,
     ProposalStates,
@@ -327,8 +328,10 @@ def _activate_next_step(proposal, instance):
     instance.status = WorkflowStepInstanceStatuses.ACTIVE
     instance.started_at = timezone.now()
     round_step = round_reports.round_step_of(proposal.round, call_step)
-    instance.deadline = step_deadline(instance, round_step)
-    instance.save(update_fields=["status", "started_at", "deadline"])
+    deadline_fields = round_schedule.assign(
+        instance, round_schedule.instance_deadline(instance, round_step)
+    )
+    instance.save(update_fields=["status", "started_at", *deadline_fields])
     if call_step.round_scoped:
         # Run once for the round: no work of its own on the proposal, and
         # nobody is told per proposal. Its people hear when the call's
@@ -368,20 +371,10 @@ def assign_panel_chairs(instance):
 
 def step_deadline(instance, round_step=None):
     """When the step ``instance`` is due: its round's due date for the step
-    when one is set, else its duration from when it started -- for a round
-    step, from when it was opened for the round; None before that."""
-    if round_step is not None and round_step.due_at is not None:
-        return round_step.due_at
-    duration = instance.call_step.duration_in_days
-    if not duration:
-        return None
-    if instance.call_step.round_scoped:
-        if round_step is None or round_step.opened_at is None:
-            return None
-        return round_step.opened_at + timedelta(days=duration)
-    if instance.started_at is None:
-        return None
-    return instance.started_at + timedelta(days=duration)
+    when one is set, else its duration in the round (``round_schedule``)
+    from when it started -- for a round step, from when it was opened for
+    the round; None before that."""
+    return round_schedule.instance_deadline(instance, round_step).at
 
 
 def _decision_is_withheld(proposal, instance):
@@ -1868,9 +1861,13 @@ def reopen_held_decision(proposal, user, reason, deadline=None):
     instance.completed_at = None
     instance.completed_by = None
     if deadline is not None:
-        instance.deadline = deadline
+        round_schedule.assign(
+            instance, round_schedule.Deadline(deadline, DeadlineRules.MANUAL)
+        )
     elif instance.deadline is not None and instance.deadline <= timezone.now():
-        instance.deadline = None
+        round_schedule.assign(
+            instance, round_schedule.Deadline(None, DeadlineRules.MANUAL)
+        )
     instance.save(
         update_fields=[
             "status",
@@ -1879,6 +1876,8 @@ def reopen_held_decision(proposal, user, reason, deadline=None):
             "completed_at",
             "completed_by",
             "deadline",
+            "deadline_rule",
+            "deadline_counted_from",
         ]
     )
     proposal.decision_held = False
@@ -1933,11 +1932,12 @@ def open_change_request(instance):
 def _restart_clock(instance):
     """Give the step's actor its full duration again from now: the time the
     step waited on someone else is not theirs."""
-    duration = instance.call_step.duration_in_days
-    if not duration:
-        return
-    instance.deadline = timezone.now() + timedelta(days=duration)
-    instance.save(update_fields=["deadline"])
+    round_step = round_reports.round_step_of(
+        instance.proposal.round, instance.call_step
+    )
+    fields = round_schedule.restart(instance, round_step, timezone.now())
+    if fields:
+        instance.save(update_fields=fields)
 
 
 def _announce_change(change_request, trigger):
@@ -2123,10 +2123,11 @@ def _reactivate(proposal, instance):
     instance.completed_at = None
     instance.completed_by = None
     if instance.deadline is not None and instance.deadline <= timezone.now():
-        duration = instance.call_step.duration_in_days
-        instance.deadline = (
-            timezone.now() + timedelta(days=duration) if duration else None
-        )
+        round_step = round_reports.round_step_of(proposal.round, instance.call_step)
+        if not round_schedule.restart(instance, round_step, timezone.now()):
+            round_schedule.assign(
+                instance, round_schedule.Deadline(None, DeadlineRules.MANUAL)
+            )
     instance.sent_notifications = [
         key
         for key in instance.sent_notifications
@@ -2145,6 +2146,8 @@ def _reactivate(proposal, instance):
             "completed_at",
             "completed_by",
             "deadline",
+            "deadline_rule",
+            "deadline_counted_from",
             "sent_notifications",
         ]
     )
