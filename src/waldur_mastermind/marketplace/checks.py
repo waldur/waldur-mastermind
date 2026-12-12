@@ -2,11 +2,10 @@ from django.core.checks import Error, register
 
 from waldur_core.core.slots import Slot, missing
 from waldur_mastermind.marketplace import hooks
-from waldur_mastermind.marketplace.catalog.options import k8s_sites
 
 # The kernel's hooks, and the ports a domain declares for an app above the
-# marketplace (the OpenStack side of the Kubernetes site checks).
-SLOTS: tuple[Slot, ...] = (*hooks.SLOTS, *k8s_sites.SLOTS)
+# marketplace, added here as a domain declares one.
+SLOTS: tuple[Slot, ...] = (*hooks.SLOTS,)
 
 
 def missing_providers() -> list[tuple[str, str]]:

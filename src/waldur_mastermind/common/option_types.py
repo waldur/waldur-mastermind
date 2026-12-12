@@ -84,6 +84,10 @@ class OptionType:
     # validate_policy. A type without its own keys keeps the keys no other
     # type claims.
     policy_keys: ClassVar[tuple[str, ...]] = ()
+    # The serializer of what a provider configures for this type, merged into
+    # the default_configs object of an option definition in the API. The
+    # built-in types' policies are catalog's (BuiltinOptionPoliciesSerializer).
+    Policy: ClassVar[type[serializers.Serializer] | None] = None
 
     def __init_subclass__(
         cls, *, name: str | None = None, abstract: bool = False, **kwargs
@@ -267,6 +271,15 @@ def all_types() -> tuple[OptionType, ...]:
 def names(where: Callable[[OptionType], bool] = lambda t: True) -> tuple[str, ...]:
     """The names of the declared types for which ``where`` holds, in order."""
     return tuple(name for name, t in _types().items() if where(t))
+
+
+def policy_serializers() -> tuple[type[serializers.Serializer], ...]:
+    """The ``Policy`` serializers of the declared types, in declaration order."""
+    found: list[type[serializers.Serializer]] = []
+    for option_type in all_types():
+        if option_type.Policy is not None and option_type.Policy not in found:
+            found.append(option_type.Policy)
+    return tuple(found)
 
 
 def pin_order(type_names) -> None:

@@ -383,9 +383,19 @@ A question that only one domain asks of an app above the marketplace is a
 `Slot` in that domain, typed with a `Protocol` and frozen dataclasses, not a
 kernel hook: the domain lists it in its own `SLOTS`, and `marketplace.checks.SLOTS`
 adds those to the kernel's for `waldur.marketplace.E001`.
-`catalog.options.k8s_sites.site_infrastructure` (a site's flavors and a VPC's
-networks for the Kubernetes site checks) is answered by
-`marketplace_openstack.k8s_site_infrastructure`.
+
+**Option types.** An offering option's type (`string`, `cidr`,
+`k8s_cluster_config`, ...) is a subclass of `common.option_types.OptionType`,
+declared in an app's `option_types` module, which `option_types.autodiscover()`
+imports from `MarketplaceConfig.ready()`. Its class attributes say what the
+type accepts and stores, its `Policy` what a provider configures for it, and
+its hooks the rules catalog and orders run through the runners in
+`common.option_types` (`check_offering`, `check_in_project`, resource-option
+pairing, ...) instead of naming the app. The built-in types are declared in
+`common.builtin_option_types`, which pins the order of the API's type enum;
+`marketplace_k8s.option_types` declares the Kubernetes cluster types, whose
+rules (`marketplace_k8s.sites`, `marketplace_k8s.egress`) read OpenStack
+directly.
 
 **Domain events.** The upstream domain publishes a frozen dataclass with
 `waldur_core.core.events.publish(event)`, and the downstream one subscribes in

@@ -9,10 +9,7 @@ from rest_framework.exceptions import ValidationError
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.common.serializers import (
-    K8sEgressRuleSerializer,
-    validate_options,
-)
+from waldur_mastermind.common.serializers import validate_options
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
@@ -20,6 +17,7 @@ from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.fixtures import MarketplaceFixture
 from waldur_mastermind.marketplace.tests.test_order_crud import BaseOrderCreateTest
+from waldur_mastermind.marketplace_k8s.fields import K8sEgressRuleSerializer
 
 migration = importlib.import_module(
     "waldur_mastermind.marketplace.migrations.0333_move_k8s_egress_rules"

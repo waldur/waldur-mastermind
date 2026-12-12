@@ -198,8 +198,8 @@ SPECTACULAR_SETTINGS = {
         "ResourceReferenceScopeEnum": "waldur_mastermind.common.serializers.RESOURCE_REFERENCE_SCOPES",
         "ResourceReferenceStateEnum": "waldur_mastermind.common.serializers.RESOURCE_REFERENCE_STATES",
         # Shared by the load balancer and firewall modes; named as before.
-        "LoadBalancerModeEnum": "waldur_mastermind.marketplace.catalog.serializers.K8S_LOAD_BALANCER_MODES",
-        "NodeConfigurationModeEnum": "waldur_mastermind.common.serializers.K8S_NODE_CONFIGURATION_MODES",
+        "LoadBalancerModeEnum": "waldur_mastermind.marketplace_k8s.serializers.K8S_LOAD_BALANCER_MODES",
+        "NodeConfigurationModeEnum": "waldur_mastermind.marketplace_k8s.constants.K8S_NODE_CONFIGURATION_MODES",
         # A component field an agent configuration import may set; would
         # otherwise be the generic FieldEnum. A path, as above.
         "AgentComponentFieldEnum": (

@@ -712,7 +712,7 @@ sites in `fixed_openstack_offerings`, per topology and in site order:
   groups carry that site's flavor UUID.
 
 The check is the `check_value` hook of the `k8s_cluster_config` option type,
-declared in `marketplace/option_types.py`: `validate_options` calls it on
+declared in `marketplace_k8s/option_types.py`: `validate_options` calls it on
 every value its field accepted, because the field itself cannot reach the
 database. The type's other hooks check the sites when an offering's options
 are saved or imported (`check_offering`) and the cluster against the ordering
