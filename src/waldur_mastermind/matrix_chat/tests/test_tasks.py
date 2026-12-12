@@ -141,6 +141,50 @@ class CreateRoomTaskTest(TestCase):
         self.assertEqual(room.state, models.RoomStates.ERROR)
         self.assertIn("Matrix error", room.error_message)
 
+    def _can_take_alias(self, mock_client):
+        mock_client.is_enabled.return_value = True
+        mock_client.create_room.return_value = ("!new:example.com", True)
+        project = structure_factories.ProjectFactory()
+        room = models.MatrixRoom.objects.create(
+            room_name=project.name,
+            content_type=ContentType.objects.get_for_model(project),
+            object_id=project.id,
+        )
+        tasks.create_room(str(room.uuid))
+        return mock_client.create_room.call_args.kwargs["can_take_alias"]
+
+    def test_takes_the_alias_from_a_room_no_waldur_room_uses(self, mock_client):
+        can_take_alias = self._can_take_alias(mock_client)
+
+        self.assertTrue(can_take_alias("!left-behind:example.com"))
+
+    def test_leaves_the_alias_of_another_waldur_room_alone(self, mock_client):
+        other = structure_factories.ProjectFactory()
+        models.MatrixRoom.objects.create(
+            room_id="!other:example.com",
+            room_name=other.name,
+            state=models.RoomStates.ACTIVE,
+            content_type=ContentType.objects.get_for_model(other),
+            object_id=other.id,
+        )
+        can_take_alias = self._can_take_alias(mock_client)
+
+        self.assertFalse(can_take_alias("!other:example.com"))
+
+    def test_leaves_the_alias_of_a_parked_room_alone(self, mock_client):
+        # A preset load gives a parked room back to its project with its alias.
+        models.ParkedMatrixRoom.objects.create(
+            room_id="!parked:example.com",
+            content_type=ContentType.objects.get_for_model(
+                structure_factories.ProjectFactory()
+            ),
+            scope_uuid="c3000000000000000000000000000001",
+            room_data={},
+        )
+        can_take_alias = self._can_take_alias(mock_client)
+
+        self.assertFalse(can_take_alias("!parked:example.com"))
+
     def test_projects_sharing_a_uuid_prefix_get_distinct_aliases(self, mock_client):
         # Sequential UUIDs (demo presets) share their leading characters; an
         # alias built from a prefix collided and the second room got none.

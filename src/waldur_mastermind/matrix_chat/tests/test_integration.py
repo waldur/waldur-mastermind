@@ -141,6 +141,21 @@ class MatrixClientRoomLifecycleTest(TestCase):
         self.assertTrue(room_id.startswith("!"))
         self.assertFalse(alias_was_set)
 
+    def test_create_room_takes_over_an_alias_left_behind(self):
+        alias = f"waldur-{_unique_name('takeover')}"
+        first, _ = matrix_client.create_room("First", alias_localpart=alias)
+
+        second, alias_was_set = matrix_client.create_room(
+            "Second", alias_localpart=alias, can_take_alias=lambda room: True
+        )
+
+        self.assertTrue(alias_was_set)
+        self.assertNotEqual(first, second)
+        response = matrix_client._homeserver_call(
+            "GET", matrix_client._alias_path(alias), AS_TOKEN
+        )
+        self.assertEqual(response.json()["room_id"], second)
+
     def test_send_message(self):
         room_id, _ = matrix_client.create_room(_unique_name("msgroom"))
         event_id = matrix_client.send_message(room_id, "Hello from integration test")
