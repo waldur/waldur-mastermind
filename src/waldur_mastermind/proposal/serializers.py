@@ -9644,6 +9644,16 @@ class DuplicateCallRequestSerializer(serializers.Serializer):
     copy_assignment_configuration = serializers.BooleanField(
         required=False, default=True
     )
+    copy_forms = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "Give the new call its own copies of its forms instead of sharing "
+            "the source call's: the application form, and the workflow step "
+            "forms when copy_workflow_steps is set. A form used by several "
+            "steps is copied once. Answers are not copied."
+        ),
+    )
 
 
 class CallExportParametersSerializer(serializers.Serializer):

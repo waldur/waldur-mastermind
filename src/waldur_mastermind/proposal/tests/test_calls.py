@@ -6,6 +6,7 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status, test
 
+from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.enums import ChecklistTypes
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.configuration.testing import override_config
@@ -812,6 +813,128 @@ class CallDuplicateTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         new_call = models.Call.objects.get(uuid=response.data["uuid"])
         self.assertEqual(new_call.resource_templates.count(), 0)
+
+    def _forms(self):
+        """A step form used by two steps, a second step form, and the
+        application form, each with a question."""
+        review_form = checklist_factories.ChecklistFactory(
+            name="Review", checklist_type=ChecklistTypes.WORKFLOW_STEP
+        )
+        checklist_factories.QuestionFactory(checklist=review_form)
+        panel_form = checklist_factories.ChecklistFactory(
+            name="Panel report", checklist_type=ChecklistTypes.WORKFLOW_STEP
+        )
+        checklist_factories.QuestionFactory(checklist=panel_form)
+        application_form = checklist_factories.ChecklistFactory(
+            name="Export control",
+            checklist_type=ChecklistTypes.PROPOSAL_COMPLIANCE,
+        )
+        checklist_factories.QuestionFactory(checklist=application_form)
+        for key, form in (
+            ("technical_assessment", review_form),
+            ("expert_review", review_form),
+            ("panel_review", panel_form),
+        ):
+            factories.CallWorkflowStepFactory(call=self.source, key=key, checklist=form)
+        self.source.compliance_checklist = application_form
+        self.source.save()
+        return review_form, panel_form, application_form
+
+    def _step_forms(self, call):
+        return {
+            step.key: step.checklist
+            for step in call.workflow_steps.filter(checklist__isnull=False)
+        }
+
+    def test_duplicate_shares_the_forms_by_default(self):
+        review_form, panel_form, application_form = self._forms()
+        checklist_count = checklist_models.Checklist.objects.count()
+
+        response = self.duplicate_call("staff", self.source, name="Copy")
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        new_call = models.Call.objects.get(uuid=response.data["uuid"])
+        self.assertEqual(new_call.compliance_checklist, application_form)
+        self.assertEqual(
+            self._step_forms(new_call),
+            {
+                "technical_assessment": review_form,
+                "expert_review": review_form,
+                "panel_review": panel_form,
+            },
+        )
+        self.assertEqual(checklist_models.Checklist.objects.count(), checklist_count)
+
+    def test_duplicate_can_copy_the_forms(self):
+        review_form, panel_form, application_form = self._forms()
+        answer = checklist_factories.AnswerFactory(question=review_form.questions.get())
+
+        response = self.duplicate_call(
+            "staff", self.source, name="Copy", copy_forms=True
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        new_call = models.Call.objects.get(uuid=response.data["uuid"])
+        forms = self._step_forms(new_call)
+        # A form two steps use is copied once, and both use the copy.
+        self.assertEqual(forms["technical_assessment"], forms["expert_review"])
+        self.assertNotEqual(forms["technical_assessment"], review_form)
+        self.assertNotEqual(forms["panel_review"], panel_form)
+        self.assertNotEqual(new_call.compliance_checklist, application_form)
+        self.assertEqual(forms["technical_assessment"].name, "Review (Copy)")
+        self.assertEqual(forms["panel_review"].name, "Panel report (Copy)")
+        self.assertEqual(new_call.compliance_checklist.name, "Export control (Copy)")
+        for form in (*forms.values(), new_call.compliance_checklist):
+            self.assertEqual(form.organization, self.fixture.customer)
+            self.assertEqual(form.questions.count(), 1)
+        # The source call keeps its forms, and no answers are copied.
+        self.assertEqual(
+            self._step_forms(self.source)["technical_assessment"], review_form
+        )
+        self.source.refresh_from_db()
+        self.assertEqual(self.source.compliance_checklist, application_form)
+        self.assertEqual(
+            list(checklist_models.Answer.objects.values_list("pk", flat=True)),
+            [answer.pk],
+        )
+
+    def test_copied_forms_are_named_after_the_new_call(self):
+        review_form, _panel_form, _application_form = self._forms()
+        # Named as the copy an import or an earlier duplicate made for the
+        # source call.
+        review_form.name = f"Review ({self.source.name})"
+        review_form.save()
+        checklist_factories.ChecklistFactory(
+            name="Review (Copy)", checklist_type=ChecklistTypes.WORKFLOW_STEP
+        )
+
+        response = self.duplicate_call(
+            "staff", self.source, name="Copy", copy_forms=True
+        )
+
+        new_call = models.Call.objects.get(uuid=response.data["uuid"])
+        self.assertEqual(
+            self._step_forms(new_call)["expert_review"].name, "Review (Copy, 2)"
+        )
+
+    def test_without_the_steps_only_the_application_form_is_copied(self):
+        _review_form, _panel_form, application_form = self._forms()
+        checklist_count = checklist_models.Checklist.objects.count()
+
+        response = self.duplicate_call(
+            "staff",
+            self.source,
+            name="Copy",
+            copy_forms=True,
+            copy_workflow_steps=False,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        new_call = models.Call.objects.get(uuid=response.data["uuid"])
+        self.assertNotEqual(new_call.compliance_checklist, application_form)
+        self.assertEqual(
+            checklist_models.Checklist.objects.count(), checklist_count + 1
+        )
 
     def duplicate_call(self, user, call, *, name, **section_flags):
         user = getattr(self.fixture, user)

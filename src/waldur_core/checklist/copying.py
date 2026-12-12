@@ -1,0 +1,200 @@
+"""Copying a checklist, or a question within its checklist.
+
+A question refers to other questions and to options in several ways: its
+repeating group (``parent``), its ``section``, its conditions, the options
+named in its answer values and conditions, and a group's rules across rows,
+which name the group's questions by UUID. A copy points each reference at the
+copied question or option when that was copied too, and leaves it as it is
+otherwise. Answers are never copied.
+"""
+
+import uuid
+
+from django.db import transaction
+
+from . import models, utils
+
+# Neither copied nor shared: the copy gets its own.
+_OWN_FIELDS = frozenset({"id", "uuid", "created", "modified"})
+
+# Question fields holding answer values, which name a select question's
+# options by UUID.
+_ANSWER_VALUE_FIELDS = ("review_answer_value", "guidance_answer_value")
+
+
+def _clone(instance, **overrides):
+    """A saved copy of ``instance``; ``overrides`` are keyed by attname."""
+    values = {
+        field.attname: getattr(instance, field.attname)
+        for field in type(instance)._meta.concrete_fields
+        if field.name not in _OWN_FIELDS
+    }
+    values.update(overrides)
+    return type(instance).objects.create(**values)
+
+
+def _option_key_variants(option_uuid, copy_uuid):
+    """The forms an option reference may be stored in, each mapped to the
+    copy's UUID in the same form."""
+    return {
+        option_uuid.hex: copy_uuid.hex,
+        str(uuid.UUID(option_uuid.hex)): str(uuid.UUID(copy_uuid.hex)),
+    }
+
+
+def _remap_options(question, value, option_map):
+    """``value`` with the options it names among those copied replaced by
+    their copies, when ``question`` is a select question."""
+    if question.question_type not in utils.SELECT_QUESTION_TYPES or value is None:
+        return value
+    if isinstance(value, list):
+        return [option_map.get(str(item), item) for item in value]
+    return option_map.get(str(value), value)
+
+
+def _remap_column_rules(question, question_map):
+    """A repeating group's rules across rows with its copied questions named
+    by their copies' UUIDs."""
+    by_uuid = {source.uuid.hex: copy.uuid.hex for source, copy in question_map.values()}
+
+    def remap(key):
+        return by_uuid.get(utils.uuid_hex_or_none(key), key)
+
+    column_totals = question.column_totals
+    if column_totals:
+        column_totals = [
+            {**rule, "question": remap(rule.get("question"))}
+            if isinstance(rule, dict)
+            else rule
+            for rule in column_totals
+        ]
+    unique_columns = question.unique_columns
+    if unique_columns:
+        unique_columns = [remap(key) for key in unique_columns]
+    return column_totals, unique_columns
+
+
+def _copy_questions(questions, checklist, orders=None):
+    """Copy ``questions`` into ``checklist``, with their options and their
+    own conditions. ``orders`` gives a copy's order by source pk; a copy
+    keeps its source's order otherwise. Returns the copies by source pk."""
+    orders = orders or {}
+    # Source pk -> (source, copy)
+    question_map = {}
+    for question in questions:
+        copy = _clone(
+            question,
+            checklist_id=checklist.pk,
+            order=orders.get(question.pk, question.order),
+            # Set below, once every question they may point at exists.
+            parent_id=None,
+            section_id=None,
+        )
+        question_map[question.pk] = (question, copy)
+
+    option_map = {}
+    for question, copy in question_map.values():
+        for option in question.question_options.all():
+            option_copy = _clone(option, question_id=copy.pk)
+            option_map.update(_option_key_variants(option.uuid, option_copy.uuid))
+
+    def mapped_pk(pk):
+        return question_map[pk][1].pk if pk in question_map else pk
+
+    for question, copy in question_map.values():
+        copy.parent_id = mapped_pk(question.parent_id)
+        copy.section_id = mapped_pk(question.section_id)
+        for field in _ANSWER_VALUE_FIELDS:
+            setattr(
+                copy,
+                field,
+                _remap_options(question, getattr(question, field), option_map),
+            )
+        copy.column_totals, copy.unique_columns = _remap_column_rules(
+            question, question_map
+        )
+        copy.save(
+            update_fields=[
+                "parent",
+                "section",
+                "column_totals",
+                "unique_columns",
+                *_ANSWER_VALUE_FIELDS,
+            ]
+        )
+
+    dependencies = models.QuestionDependency.objects.filter(
+        question_id__in=question_map
+    ).select_related("depends_on_question")
+    for dependency in dependencies:
+        _clone(
+            dependency,
+            question_id=question_map[dependency.question_id][1].pk,
+            depends_on_question_id=mapped_pk(dependency.depends_on_question_id),
+            required_answer_value=_remap_options(
+                dependency.depends_on_question,
+                dependency.required_answer_value,
+                option_map,
+            ),
+        )
+    return {pk: copy for pk, (_source, copy) in question_map.items()}
+
+
+@transaction.atomic
+def copy_checklist(checklist, name):
+    """A copy of ``checklist`` named ``name``, with its questions, their
+    options and their conditions, of the same type and organisation."""
+    copy = _clone(checklist, name=name)
+    questions = checklist.questions.order_by("order", "id").prefetch_related(
+        "question_options"
+    )
+    _copy_questions(list(questions), copy)
+    return copy
+
+
+@transaction.atomic
+def copy_description(text):
+    suffix = " (copy)"
+    limit = models.Question._meta.get_field("description").max_length
+    return text[: limit - len(suffix)] + suffix
+
+
+def copy_question(question):
+    """A copy of ``question``, marked "(copy)", right after it among the
+    questions of its group (or the top-level ones), with its options and its
+    own conditions. A repeating group is copied with its questions.
+
+    Conditions of other questions on it are not copied, and a section is
+    copied without the questions shown under it.
+    """
+    # Locking the checklist serialises copies within it. Locking only the
+    # siblings would not: a waiting copy reads them again, but not the copy
+    # another one has just added, and both would take the same order.
+    models.Checklist.objects.select_for_update().get(pk=question.checklist_id)
+    siblings = list(
+        models.Question.objects.select_for_update()
+        .filter(checklist_id=question.checklist_id, parent_id=question.parent_id)
+        .order_by("order", "id")
+    )
+    question = next(q for q in siblings if q.pk == question.pk)
+    # Make room after the original: every later sibling must sort after the
+    # copy, which takes the original's order plus one.
+    previous = question.order + 1
+    for sibling in siblings[siblings.index(question) + 1 :]:
+        if sibling.order <= previous:
+            sibling.order = previous + 1
+            sibling.save(update_fields=["order"])
+        previous = sibling.order
+
+    members = [question]
+    if question.is_repeating_group:
+        members.extend(question.get_children())
+    copies = _copy_questions(
+        members, question.checklist, orders={question.pk: question.order + 1}
+    )
+    copy = copies[question.pk]
+    # Tells the copy apart from the original in the list of questions. The
+    # questions of a copied group keep their text.
+    copy.description = copy_description(question.description)
+    copy.save(update_fields=["description"])
+    return copy

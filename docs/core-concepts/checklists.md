@@ -441,6 +441,16 @@ User responses linked to ChecklistCompletion objects, stored as JSON with automa
 - `PUT/PATCH /api/checklists-admin/{uuid}/` - Update checklist (staff only)
 - `DELETE /api/checklists-admin/{uuid}/` - Delete checklist (staff only)
 - `GET /api/checklists-admin/{uuid}/questions/` - List checklist questions (staff only)
+- `POST /api/checklists-admin/{uuid}/duplicate/` - Copy the checklist as
+  "<name> (copy)", of the same type and organization, with its questions, their
+  options and their conditions (staff only). The copy's conditions, sections,
+  repeating groups and option references point at its own questions and
+  options. Answers are not copied.
+- `POST /api/checklists-admin-questions/{uuid}/duplicate/` - Copy a question
+  right after it in its checklist as "<text> (copy)", with its options and its
+  own conditions (staff only). A repeating group is copied with its questions; a section is
+  copied without the questions shown under it. Conditions of other questions on
+  it are not copied. Refused while the checklist is locked.
 
 #### Filtering Examples
 

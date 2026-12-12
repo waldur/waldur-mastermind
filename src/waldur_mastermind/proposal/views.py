@@ -2470,7 +2470,8 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             "templates, role mappings, documents, and COI/matching/"
             "assignment/applicant-visibility settings) and starts in draft "
             "state. Proposals, reviews, team permissions, and reviewer-pool "
-            "memberships are not copied."
+            "memberships are not copied. The new call uses the source call's "
+            "forms, or its own copies of them with copy_forms."
         ),
         request=serializers.DuplicateCallRequestSerializer,
         responses={201: serializers.ProtectedCallSerializer},

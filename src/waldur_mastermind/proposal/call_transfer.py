@@ -206,14 +206,7 @@ def _portable_form_name(checklist, call=None):
         checklist_enums.ChecklistTypes.WORKFLOW_STEP
     ):
         return name
-    return form_name_without_call(name, call.name) or name
-
-
-def form_name_without_call(name, call_name):
-    """The name of the form ``name`` copies, when ``name`` is that of the
-    copy an import saved for the call ``call_name``; None otherwise."""
-    match = re.fullmatch(rf"(.+) \({re.escape(call_name[:60])}(?:, \d+)?\)", name)
-    return match.group(1) if match else None
+    return utils.form_name_without_call(name, call.name) or name
 
 
 def _checklist_ref(checklist, call=None):
