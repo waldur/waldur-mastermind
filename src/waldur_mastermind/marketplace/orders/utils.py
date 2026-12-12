@@ -21,7 +21,7 @@ from waldur_mastermind.common.serializers import strip_hidden_options
 from waldur_mastermind.marketplace import model_lists, plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
-from waldur_mastermind.marketplace.catalog.options import network_options
+from waldur_mastermind.marketplace.catalog.options import secret_options
 from waldur_mastermind.marketplace.enums import (
     SUPPORT_OFFERING,
     OrderStates,
@@ -104,12 +104,13 @@ def get_order_url(order):
 def resource_options_from_attributes(offering, attributes):
     """A new resource's options: the values of the offering's resource options
     found in the ordered attributes, on every model unless it chose one, and
-    without the values of options those attributes hide. A k8s_egress_rules
-    option takes the egress rules of the cluster configuration it pairs with,
-    and a cidr or ipsec_vpn_config option only the value of an order option of
-    the same name and type. A secret option's value is never copied: it is
-    stored against the resource (see network_options)."""
+    without the values of options those attributes hide. Paired resource
+    options take the values their order option produces, and types that
+    restrict seeding (cidr, ipsec_vpn_config, resource_reference) only take
+    what their order option checked. A secret option's value is never copied:
+    it is stored against the resource (see secret_options)."""
     resource_options = (offering.resource_options or {}).get("options") or {}
+    order_options = (offering.options or {}).get("options") or {}
     attributes = attributes or {}
     options = strip_hidden_options(
         resource_options,
@@ -123,7 +124,9 @@ def resource_options_from_attributes(offering, attributes):
                     and not option_types.is_paired_resource_option(
                         resource_options[key]
                     )
-                    and network_options.can_seed_resource_option(offering, key)
+                    and option_types.can_seed_resource_option(
+                        resource_options[key], order_options.get(key)
+                    )
                 },
                 # Taken from the validated cluster configuration only, never
                 # from an attribute of the same name, which nothing checked.
@@ -131,7 +134,7 @@ def resource_options_from_attributes(offering, attributes):
             },
         ),
     )
-    return network_options.strip_secrets(offering, options)
+    return secret_options.strip_secrets(offering, options)
 
 
 def copy_order_options_to_resource(order):

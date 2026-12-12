@@ -3,7 +3,7 @@
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from waldur_mastermind.common.serializers import (
+from waldur_mastermind.common.cidr import (
     DOMAIN_PATTERN,
     MAX_DOMAIN_LENGTH,
     parse_network,

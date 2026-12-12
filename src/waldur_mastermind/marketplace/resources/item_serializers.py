@@ -12,7 +12,7 @@ from waldur_mastermind.marketplace import model_lists
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.fields import PublicPlanField
-from waldur_mastermind.marketplace.catalog.options import network_options
+from waldur_mastermind.marketplace.catalog.options import secret_options
 from waldur_mastermind.marketplace.enums import OfferingStates
 from waldur_mastermind.marketplace.resources import limits as resources_limits
 
@@ -159,7 +159,7 @@ class BaseItemSerializer(
             if limits is not attrs.get("limits"):
                 attrs["limits"] = limits
         if "attributes" in attrs:
-            attrs["attributes"] = network_options.strip_secrets(
+            attrs["attributes"] = secret_options.strip_secrets(
                 offering, attrs["attributes"]
             )
 

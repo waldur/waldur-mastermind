@@ -106,6 +106,9 @@ offering's options to pick its own type's:
 |------|--------------|--------|
 | `check_definition(attrs)` | The provider saves one option of this type (`OptionFieldSerializer`) | called on the option's own type |
 | `check_value(value, option)` | A value the field accepted (`validate_options`) | `run_value_checks` |
+| `check_values(options, validated_data, stored)` | Accepted values checked across options in the same form (`validate_options`) | `run_cross_value_checks` |
+| `check_option_references(options, order_options, *, field)` | Cross-option references when an offering's options or resource options are saved | `run_option_reference_checks` |
+| `can_seed_from(resource_option, order_option)` | Whether a new resource's option may take its initial value from an order attribute of the same name | `can_seed_resource_option` |
 | `check_offering(options, customer, *, resource_options)` | An offering's options or resource options are saved or imported | `run_offering_checks` |
 | `check_order_options(options)` | An offering's order options are saved | `run_order_option_checks` |
 | `check_in_project(options, attributes, project, *, enforce_limits)` | An order is placed, edited or approved: checks against the ordering project | `run_project_checks` |
