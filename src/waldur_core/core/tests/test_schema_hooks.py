@@ -2,10 +2,12 @@ import re
 import unittest
 from unittest import mock
 
+import django_filters
 import pytest
 from drf_spectacular.drainage import reset_generator_stats
 from drf_spectacular.generators import SchemaGenerator
-from rest_framework import serializers, viewsets
+from rest_framework import routers, serializers, viewsets
+from rest_framework.decorators import action
 
 from waldur_core.core import filters as core_filters
 from waldur_core.core.schema_hooks import (
@@ -369,6 +371,7 @@ def test_inject_waldur_operation_ids():
     mock_filter = mock.Mock(spec=core_filters.URLFilter)
     mock_filter.view_name = "customers-detail"
     mock_view.cls.filterset_class.base_filters = {"customer": mock_filter}
+    mock_view.initkwargs = {}
 
     generator = mock.Mock()
     mock_view_no_cls = mock.Mock()
@@ -419,6 +422,7 @@ def test_inject_waldur_operation_ids_leaves_path_parameters_alone():
     mock_filter = mock.Mock(spec=core_filters.URLFilter)
     mock_filter.view_name = "users-detail"
     mock_view.cls.filterset_class.base_filters = {"user": mock_filter}
+    mock_view.initkwargs = {}
 
     generator = mock.Mock()
     mock_view_no_cls = mock.Mock()
@@ -467,6 +471,52 @@ def test_inject_waldur_operation_ids_leaves_path_parameters_alone():
     }
     assert query_param["x-waldur-operation-id"] == "users_list"
     assert query_param["schema"]["format"] == "uri"
+
+
+def test_inject_waldur_operation_ids_reads_the_filterset_of_an_action():
+    """An action may name its own filterset_class instead of its viewset's."""
+
+    class ActionFilter(django_filters.FilterSet):
+        customer_uuid = core_filters.RelatedUUIDFilter(view_name="customer-detail")
+
+    class ViewSet(viewsets.ViewSet):
+        filterset_class = django_filters.FilterSet
+
+        @action(detail=False, filterset_class=ActionFilter)
+        def items(self, request):
+            pass
+
+    router = routers.SimpleRouter()
+    router.register("test", ViewSet, basename="test")
+    item_view = next(u.callback for u in router.urls if u.name == "test-items")
+    generator = mock.Mock(
+        endpoints=[
+            ("/api/customers/", None, "GET", object()),
+            ("/api/test/items/", None, "GET", item_view),
+        ]
+    )
+    result = {
+        "paths": {
+            "/api/customers/": {"get": {"operationId": "customers_list"}},
+            "/api/test/items/": {
+                "get": {
+                    "operationId": "test_items_list",
+                    "parameters": [{"name": "customer_uuid", "in": "query"}],
+                }
+            },
+        }
+    }
+
+    def view_name_of(path):
+        return mock.Mock(
+            view_name="customer-list" if "customers" in path else "test-items"
+        )
+
+    with mock.patch("waldur_core.core.schema_hooks.resolve", side_effect=view_name_of):
+        inject_waldur_operation_ids(result, generator)
+
+    param = result["paths"]["/api/test/items/"]["get"]["parameters"][0]
+    assert param["x-waldur-operation-id"] == "customers_list"
 
 
 def test_to_pascal_case():
