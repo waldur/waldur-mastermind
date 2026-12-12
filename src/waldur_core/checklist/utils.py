@@ -12,6 +12,9 @@ from waldur_mastermind.common.utils import parse_date
 from . import enums
 
 if TYPE_CHECKING:
+    from django.db.models import QuerySet
+    from rest_framework.request import Request
+
     # models imports this module.
     from .models import Checklist, Question
 
@@ -32,6 +35,15 @@ CHECKLIST_EDIT_GUARDS: list[Callable[["Checklist"], None]] = []
 # copies it when a whole checklist is copied. It gets the copies by the pk of
 # the question each was copied from.
 CHECKLIST_COPY_HOOKS: list[Callable[[dict[int, "Question"]], None]] = []
+
+# Apps that let someone other than staff edit checklists register a callable
+# here: given the request, it returns the checklists that request may edit.
+# The checklist administration lets non-staff change those and nothing else.
+CHECKLIST_EDIT_GRANTS: list[Callable[["Request"], "QuerySet[Checklist]"]] = []
+
+# Likewise, the checklists a request may read without editing them: the
+# checklist administration shows non-staff these and the ones they may edit.
+CHECKLIST_READ_GRANTS: list[Callable[["Request"], "QuerySet[Checklist]"]] = []
 
 
 # E.164: a plus sign, then a country code that does not start with zero and

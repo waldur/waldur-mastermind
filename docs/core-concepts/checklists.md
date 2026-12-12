@@ -425,9 +425,22 @@ User responses linked to ChecklistCompletion objects, stored as JSON with automa
 
 ## API Endpoints
 
-### Admin Endpoints (Staff Only)
+### Admin Endpoints
 
-- `GET /api/checklists-admin/` - List checklists (staff only)
+Staff manage every checklist here. An app may let others edit some checklists
+by registering a grant in `CHECKLIST_EDIT_GRANTS` (`waldur_core.checklist.utils`):
+given the request, it returns the checklists that request may edit. A grant in
+`CHECKLIST_READ_GRANTS` returns the checklists it may only read. Those users see
+only those checklists, their questions, options and dependencies. In the ones
+they may edit, they may rename a checklist, change and copy its questions, and
+change its options and dependencies, a dependency only within one checklist;
+and they change nothing in a checklist someone has answered. Creating and
+deleting a checklist, and changing its type or organization, stay with staff.
+The proposal app grants whoever may update a call the forms the call owns to
+edit, and the other forms it uses to read (see
+[Proposals](proposals.md#a-calls-own-forms)).
+
+- `GET /api/checklists-admin/` - List checklists
   - **Filter Parameters:**
     - `checklist_type` - Filter by single checklist type
       - Supported values: `project_compliance`, `proposal_compliance`, `offering_compliance`, `project_metadata`
@@ -437,10 +450,10 @@ User responses linked to ChecklistCompletion objects, stored as JSON with automa
       - Example: `?checklist_type__in=project_compliance&checklist_type__in=offering_compliance`
       - Returns checklists matching any of the provided types (OR logic)
 - `POST /api/checklists-admin/` - Create checklist (staff only)
-- `GET /api/checklists-admin/{uuid}/` - Checklist details (staff only)
-- `PUT/PATCH /api/checklists-admin/{uuid}/` - Update checklist (staff only)
+- `GET /api/checklists-admin/{uuid}/` - Checklist details
+- `PUT/PATCH /api/checklists-admin/{uuid}/` - Update checklist
 - `DELETE /api/checklists-admin/{uuid}/` - Delete checklist (staff only)
-- `GET /api/checklists-admin/{uuid}/questions/` - List checklist questions (staff only)
+- `GET /api/checklists-admin/{uuid}/questions/` - List checklist questions
 - `POST /api/checklists-admin/{uuid}/duplicate/` - Copy the checklist as
   "<name> (copy)", of the same type and organization, with its questions, their
   options and their conditions (staff only). The copy's conditions, sections,
@@ -449,8 +462,9 @@ User responses linked to ChecklistCompletion objects, stored as JSON with automa
   organization and intent fields. Answers are not copied.
 - `POST /api/checklists-admin-questions/{uuid}/duplicate/` - Copy a question
   right after it in its checklist as "<text> (copy)", with its options and its
-  own conditions (staff only). It starts without the original's onboarding
-  field mapping. A repeating group is copied with its questions; a section is
+  own conditions (staff, and those who may edit the checklist). It starts
+  without the original's onboarding field mapping. A repeating group is copied
+  with its questions; a section is
   copied without the questions shown under it. Conditions of other questions on
   it are not copied. Refused while the checklist is locked.
 
@@ -474,16 +488,16 @@ GET /api/checklists-admin/?checklist_type__in=project_compliance&checklist_type_
 GET /api/checklists-admin/?checklist_type=offering_compliance&is_shared=true
 ```
 
-- `GET /api/checklists-admin-questions/` - List all questions (staff only)
-- `POST /api/checklists-admin-questions/` - Create question (staff only)
-- `GET /api/checklists-admin-questions/{uuid}/` - Question details (staff only)
-- `PUT/PATCH /api/checklists-admin-questions/{uuid}/` - Update question (staff only)
-- `DELETE /api/checklists-admin-questions/{uuid}/` - Delete question (staff only)
+- `GET /api/checklists-admin-questions/` - List all questions
+- `POST /api/checklists-admin-questions/` - Create question
+- `GET /api/checklists-admin-questions/{uuid}/` - Question details
+- `PUT/PATCH /api/checklists-admin-questions/{uuid}/` - Update question
+- `DELETE /api/checklists-admin-questions/{uuid}/` - Delete question
 
-- `GET /api/checklists-admin-question-options/` - List question options (staff only)
-- `POST /api/checklists-admin-question-options/` - Create option (staff only)
-- `GET /api/checklists-admin-question-dependencies/` - List question dependencies (staff only)
-- `POST /api/checklists-admin-question-dependencies/` - Create question dependency (staff only)
+- `GET /api/checklists-admin-question-options/` - List question options
+- `POST /api/checklists-admin-question-options/` - Create option
+- `GET /api/checklists-admin-question-dependencies/` - List question dependencies
+- `POST /api/checklists-admin-question-dependencies/` - Create question dependency
 - Full CRUD operations on question options and dependencies
 
 ### Integration via ViewSet Mixins
@@ -1471,7 +1485,9 @@ Content-Type: application/json
 
 Access control is implemented through:
 
-- **Staff Administration**: Direct checklist management restricted to staff users
+- **Staff Administration**: Direct checklist management restricted to staff users,
+  and to those an app grants some checklists to edit (`CHECKLIST_EDIT_GRANTS`)
+  or read (`CHECKLIST_READ_GRANTS`)
 - **App-level Integration**: Checklist access controlled via host application permissions
 - **Mixin-based Permissions**: Apps define their own permission requirements for checklist actions
 - **Review Segregation**: Separate permissions for users vs reviewers to hide sensitive review logic

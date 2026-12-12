@@ -3907,6 +3907,18 @@ def refuse_form_of_another_organisation(checklist, manager, field):
         )
 
 
+def refuse_form_of_another_call(checklist, call, current, field):
+    """Refuse attaching ``checklist`` to ``call`` (None for a call yet to be
+    made) when it is another call's own form. The form the call uses now,
+    ``current``, may stay: a duplicated call keeps its source's forms."""
+    if checklist != current and proposal_permissions.form_of_another_call(
+        checklist, call
+    ):
+        raise serializers.ValidationError(
+            {field: _("This form belongs to another call.")}
+        )
+
+
 class CallReviewerEligibilitySerializer(serializers.ModelSerializer):
     """Who may review for the call, kept apart from who may apply to it. Empty
     lists admit everyone; the rules are read as the applicant restrictions
@@ -4102,6 +4114,11 @@ class ProtectedCallSerializer(PublicCallSerializer):
     compliance_checklist_name = serializers.CharField(
         source="compliance_checklist.name", read_only=True
     )
+    compliance_checklist_shared = serializers.SerializerMethodField(
+        help_text="Whether the application form is shared: not the call's own, "
+        "or used by another call too. Only staff edit a shared form. Null "
+        "without a form."
+    )
     project_name_template = serializers.CharField(
         required=False,
         allow_null=True,
@@ -4265,6 +4282,15 @@ class ProtectedCallSerializer(PublicCallSerializer):
     def get_has_proposals(self, obj) -> bool:
         return obj.has_proposals()
 
+    @extend_schema_field(serializers.BooleanField(allow_null=True))
+    def get_compliance_checklist_shared(self, obj) -> bool | None:
+        if obj.compliance_checklist_id is None:
+            return None
+        annotated = getattr(obj, "compliance_checklist_shared_annotated", None)
+        if annotated is not None:
+            return annotated
+        return proposal_permissions.is_shared_form(obj, obj.compliance_checklist_id)
+
     @extend_schema_field(serializers.BooleanField())
     def get_has_scored_reviews(self, obj) -> bool:
         return obj.has_scored_reviews()
@@ -4278,6 +4304,7 @@ class ProtectedCallSerializer(PublicCallSerializer):
             "reference_code",
             "compliance_checklist",
             "compliance_checklist_name",
+            "compliance_checklist_shared",
             "panel_chair",
             "panel_chair_uuid",
             "panel_chair_name",
@@ -4377,6 +4404,13 @@ class ProtectedCallSerializer(PublicCallSerializer):
             refuse_form_of_another_organisation(
                 attrs["compliance_checklist"],
                 attrs.get("manager") or getattr(self.instance, "manager", None),
+                "compliance_checklist",
+            )
+            call = self.instance if isinstance(self.instance, models.Call) else None
+            refuse_form_of_another_call(
+                attrs["compliance_checklist"],
+                call,
+                call.compliance_checklist if call else None,
                 "compliance_checklist",
             )
         return attrs
@@ -12558,6 +12592,12 @@ class CallWorkflowStepSerializer(
         if attrs.get("checklist") is not None:
             refuse_form_of_another_organisation(
                 attrs["checklist"], call.manager if call else None, "checklist"
+            )
+            refuse_form_of_another_call(
+                attrs["checklist"],
+                call,
+                self.instance.checklist if self.instance else None,
+                "checklist",
             )
 
         # A report written by one lead -- a consolidated report, final

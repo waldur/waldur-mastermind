@@ -1581,6 +1581,34 @@ class ExpertContract(TimeStampedModel, core_models.UuidMixin):
         return self.signed_on is not None
 
 
+class CallOwnedForm(models.Model):
+    """A form (checklist) one call owns: whoever may update the call edits its
+    questions through the checklist administration, while no other call uses
+    it, and no other call may take it up while the call is not archived.
+
+    Kept here because the checklist app sits below the calls and cannot name
+    one; it learns who may edit from ``permissions.editable_call_forms``.
+    """
+
+    call = models.ForeignKey(Call, on_delete=models.CASCADE, related_name="owned_forms")
+    checklist = models.OneToOneField(
+        checklist_models.Checklist,
+        on_delete=models.CASCADE,
+        related_name="call_ownership",
+    )
+
+    def __str__(self):
+        return f"{self.checklist} of {self.call}"
+
+
+# Checklists any call may take up: no call's own, or an archived call's. The
+# archived call keeps owning its form, and edits it again once activated
+# while no other call has taken it up meanwhile.
+UNCLAIMED_FORMS = Q(call_ownership__isnull=True) | Q(
+    call_ownership__call__state=CallStates.ARCHIVED
+)
+
+
 class CallPanel(
     TimeStampedModel,
     core_models.UuidMixin,

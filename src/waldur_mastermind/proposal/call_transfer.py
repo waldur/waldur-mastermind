@@ -630,13 +630,23 @@ def resolve_sections(overrides=None):
 
 
 class _Importer:
-    def __init__(self, data, manager, user, sections, name=None, check_portal=True):
+    def __init__(
+        self,
+        data,
+        manager,
+        user,
+        sections,
+        name=None,
+        check_portal=True,
+        forms_of=None,
+    ):
         self.data = data
         self.check_portal = check_portal
         self.manager = manager
         self.user = user
         self.sections = resolve_sections(sections)
         self.name = name
+        self.forms_of = forms_of
         self.warnings = []
         # Whether a panel named a domain by its code alone, warned once.
         self.matched_by_code_only = False
@@ -774,9 +784,14 @@ class _Importer:
         checklist_type = self._text(
             ref.get("checklist_type"), f"{context}.checklist_type", required=True
         )
+        forms = self._usable_forms().filter(name=name, checklist_type=checklist_type)
+        if self.forms_of is not None:
+            own = forms.filter(call_ownership__call=self.forms_of).first()
+            if own is not None:
+                return own
+        # Another call's own form is not this call's to take up.
         return self._unique(
-            self._usable_forms().filter(name=name, checklist_type=checklist_type),
-            f"{what} checklist '{name}'",
+            forms.filter(models.UNCLAIMED_FORMS), f"{what} checklist '{name}'"
         )
 
     def _usable_forms(self):
@@ -1448,11 +1463,11 @@ class _Importer:
 
         This is the one way someone who is not staff creates a form -- and
         its questions -- that the checklist administration would otherwise
-        create: whoever may create calls for the organisation. The form
-        belongs to that organisation alone; its questions and their
-        dependencies are held to the rules the checklist administration
-        applies, the upload settings included; and the document's lists are
-        bounded (``MAX_LIST_ENTRIES``)."""
+        create: whoever may create calls for the organisation. The form is
+        the call's own and belongs to that organisation alone; its questions
+        and their dependencies are held to the rules the checklist
+        administration applies, the upload settings included; and the
+        document's lists are bounded (``MAX_LIST_ENTRIES``)."""
         checklist = self._assign(
             checklist_models.Checklist(organization_id=call.manager.customer_id),
             values,
@@ -1461,6 +1476,7 @@ class _Importer:
         checklist.name = self._form_name(checklist.name, call)
         self._validate(checklist, context)
         checklist.save()
+        models.CallOwnedForm.objects.create(call=call, checklist=checklist)
 
         questions = []
         for index, question_values in enumerate(
@@ -2014,7 +2030,15 @@ _NESTED_KEYS = frozenset(
 
 
 @transaction.atomic
-def import_call(data, manager, user, sections=None, name=None, check_portal=True):
+def import_call(
+    data,
+    manager,
+    user,
+    sections=None,
+    name=None,
+    check_portal=True,
+    forms_of=None,
+):
     """Create a draft call under ``manager`` from an exported document.
 
     Returns ``(call, imported_sections, warnings)``. Any validation error rolls
@@ -2024,11 +2048,21 @@ def import_call(data, manager, user, sections=None, name=None, check_portal=True
     ``check_portal`` adds the warnings about this portal rather than the
     document, such as a required field no applicant can fill in yet; a check
     of the document alone leaves them out.
+
+    ``forms_of`` is the call the document was exported from, when the import
+    stands in for it, as a dry run's copy does: the forms the document names
+    may then be that call's own, which no other import takes up.
     """
     if not isinstance(data, dict):
         raise serializers.ValidationError({"call_data": "Expected a mapping."})
     importer = _Importer(
-        data, manager, user, sections, name=name, check_portal=check_portal
+        data,
+        manager,
+        user,
+        sections,
+        name=name,
+        check_portal=check_portal,
+        forms_of=forms_of,
     )
     call = importer.run()
     return call, importer.imported, importer.warnings

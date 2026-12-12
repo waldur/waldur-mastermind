@@ -244,6 +244,33 @@ def _is_uuid(raw) -> bool:
     return True
 
 
+FORM_PICKED_FOR_CALL = OpenApiParameter(
+    name="call_uuid",
+    type=OpenApiTypes.UUID,
+    location=OpenApiParameter.QUERY,
+    description=(
+        "The call the form is picked for: its own forms are listed, other "
+        "calls' own forms are not. Without it, the own forms of the calls the "
+        "caller configures are listed."
+    ),
+    required=False,
+    extensions={"x-waldur-operation-id": "proposal_protected_calls_list"},
+)
+
+
+def _form_picked_for_call(request):
+    """The ``call_uuid`` query parameter (FORM_PICKED_FOR_CALL), or None."""
+    raw = request.query_params.get("call_uuid")
+    if not raw:
+        return None
+    try:
+        return uuid_module.UUID(raw)
+    except ValueError:
+        raise exceptions.ValidationError(
+            {"call_uuid": _("Enter a valid UUID.")}
+        ) from None
+
+
 def _document_name(document) -> str:
     """The name a proposal document is told by: its file's own name."""
     name = document.file.name if document.file else ""
@@ -1869,6 +1896,9 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         if self.action in ("list", "retrieve"):
             queryset = models.Call.annotate_has_scored_reviews(queryset)
             queryset = call_team.annotate_team_scope_locked(queryset)
+            queryset = proposal_permissions.annotate_compliance_checklist_shared(
+                queryset
+            )
         return queryset
 
     # Writes that change what the call exports as its settings and workflow
@@ -4621,6 +4651,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 ),
                 required=False,
             ),
+            FORM_PICKED_FOR_CALL,
         ],
         responses={
             status.HTTP_200_OK: checklist_serializers.ChecklistShortSerializer(
@@ -4652,6 +4683,9 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             checklists = checklists.filter(
                 Q(organization__isnull=True) | Q(organization__uuid=customer_uuid)
             )
+        checklists = proposal_permissions.offered_forms(
+            user, checklists, _form_picked_for_call(request)
+        )
         serializer = checklist_serializers.ChecklistShortSerializer(
             checklists.order_by("name"), many=True
         )
@@ -4844,6 +4878,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 description="UUID of the customer running the call managing organization whose checklists to list. The caller must configure a call of that organization or be allowed to create one there.",
                 required=True,
             ),
+            FORM_PICKED_FOR_CALL,
         ],
     )
     @decorators.action(detail=False, methods=["get"])
@@ -4876,11 +4911,13 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             "checklist_type", ChecklistTypes.PROPOSAL_COMPLIANCE
         )
 
-        checklists = (
+        checklists = proposal_permissions.offered_forms(
+            request.user,
             checklist_models.Checklist.objects.filter(checklist_type=checklist_type)
             .filter(Q(organization__isnull=True) | Q(organization=customer))
             .prefetch_related("questions")
-            .order_by("name")
+            .order_by("name"),
+            _form_picked_for_call(request),
         )
 
         serializer = serializers.AvailableChecklistSerializer(
