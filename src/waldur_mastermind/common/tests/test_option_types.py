@@ -172,3 +172,106 @@ class OptionTypeDeclarationTest(SimpleTestCase):
         with mock.patch.object(option_types, "_discovered", False):
             with self.assertRaisesMessage(ImproperlyConfigured, "autodiscover"):
                 option_types.all_types()
+
+
+class OptionTypeHooksTest(SimpleTestCase):
+    """The runners call every declared type's hooks; catalog and orders call
+    the runners instead of naming the modules that hold a type's rules."""
+
+    def test_kubernetes_types_are_the_marketplace_s_and_keep_their_place(self):
+        for name in ("k8s_cluster_config", "k8s_egress_rules"):
+            self.assertEqual(
+                type(option_types.get(name)).__module__,
+                "waldur_mastermind.marketplace.option_types",
+            )
+        self.assertEqual(option_types.declarable_names(), API_TYPE_ENUM)
+
+    def test_a_type_declared_later_goes_after_the_pinned_ones(self):
+        with option_types.temporary():
+
+            class Late(option_types.OptionType, name="test_late_type"):
+                pass
+
+            self.assertEqual(
+                option_types.declarable_names(), (*API_TYPE_ENUM, "test_late_type")
+            )
+
+    def test_runners_call_each_type_s_hooks(self):
+        calls = []
+
+        with option_types.temporary():
+
+            class Recording(option_types.PairedResourceOption, name="test_recording"):
+                def check_offering(self, options, customer, *, resource_options):
+                    calls.append(("offering", customer, resource_options))
+
+                def check_order_options(self, options):
+                    calls.append(("order_options", tuple(options)))
+
+                def check_in_project(
+                    self, options, attributes, project, *, enforce_limits
+                ):
+                    calls.append(("project", project, enforce_limits))
+                    return {**attributes, "checked": True}
+
+                def project_checked_options(self, options):
+                    return ["r"]
+
+                def pair(self, resource_options, order_options):
+                    return {**resource_options, "paired": True}
+
+                def ordered_values(self, resource_options, attributes):
+                    return {"r": attributes.get("source")}
+
+                def backfill(self, offering):
+                    return lambda attributes: {"r": "backfilled"}
+
+            option_types.run_offering_checks({}, "customer", resource_options=True)
+            option_types.run_order_option_checks({"a": {}})
+            self.assertEqual(
+                option_types.run_project_checks(
+                    {}, {"x": 1}, "project", enforce_limits=False
+                ),
+                {"x": 1, "checked": True},
+            )
+            self.assertEqual(option_types.project_checked_options({}), ["r"])
+            self.assertEqual(
+                option_types.pair_resource_options({"options": {}}, {}),
+                {"options": {}, "paired": True},
+            )
+            self.assertEqual(
+                option_types.ordered_resource_values({}, {"source": "v"}), {"r": "v"}
+            )
+            self.assertEqual(
+                option_types.resource_backfill(
+                    mock.Mock(resource_options={"options": {}})
+                )({}),
+                {"r": "backfilled"},
+            )
+            self.assertTrue(
+                option_types.is_paired_resource_option({"type": "test_recording"})
+            )
+
+        self.assertIn(("offering", "customer", True), calls)
+        self.assertIn(("order_options", ("a",)), calls)
+        self.assertIn(("project", "project", False), calls)
+
+    def test_a_value_check_error_is_keyed_by_the_option(self):
+        with option_types.temporary():
+
+            class Picky(option_types.OptionType, name="test_picky"):
+                def check_value(self, value, option):
+                    if value != "ok":
+                        raise serializers.ValidationError("Not ok.")
+
+            options = {"choice": {"type": "test_picky"}}
+            self.assertEqual(
+                validate_options(options, {"choice": "ok"}), {"choice": "ok"}
+            )
+            with self.assertRaises(serializers.ValidationError) as caught:
+                validate_options(options, {"choice": "bad"})
+        self.assertIn("choice", caught.exception.detail)
+
+    def test_no_type_backfills_an_offering_without_paired_options(self):
+        offering = mock.Mock(resource_options={"options": {"n": {"type": "integer"}}})
+        self.assertIsNone(option_types.resource_backfill(offering))

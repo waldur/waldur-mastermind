@@ -1,20 +1,19 @@
-"""The option types Waldur ships with.
+"""The option types Waldur ships with, and the order of the type enum.
 
-Declared in the order the API lists them (the type enum of an offering's
-option definitions); ``option_types.autodiscover()`` imports this module
-before any app's ``option_types``, so app types come after these.
+``option_types.autodiscover()`` imports this module before any app's
+``option_types``. Types whose rules live in an app are declared there (the
+marketplace's Kubernetes types); ``API_TYPE_ORDER`` keeps every type where the
+API has always listed it, wherever it is declared.
 """
 
 from rest_framework import serializers
 
-from waldur_mastermind.common.option_types import OptionType
+from waldur_mastermind.common.option_types import OptionType, pin_order
 from waldur_mastermind.common.serializers import (
     CIDR_FIELD_TYPE,
     CIDR_POLICY_KEYS,
     IPSEC_POLICY_KEYS,
     IPSEC_VPN_CONFIG_FIELD_TYPE,
-    K8S_CLUSTER_CONFIG_FIELD_TYPE,
-    K8S_EGRESS_RULES_FIELD_TYPE,
     RELEASE_FIELD_TYPE,
     RESOURCE_REFERENCE_FIELD_TYPE,
     SECRET_FIELD_TYPE,
@@ -23,8 +22,6 @@ from waldur_mastermind.common.serializers import (
     ConditionalCascadeField,
     EmailListSerializer,
     IpsecVpnConfigField,
-    K8sConfigField,
-    K8sEgressRulesField,
     OptionPatternValidator,
     ResourceReferenceField,
     SecretField,
@@ -35,6 +32,38 @@ from waldur_mastermind.common.serializers import (
     validate_ipsec_policy,
     validate_secret_policy,
 )
+
+# The type enum's order, as the API has always listed it. A type declared in an
+# app keeps its place here; a new one goes after these.
+API_TYPE_ORDER = (
+    "boolean",
+    "integer",
+    "money",
+    "string",
+    "text",
+    "html_text",
+    "select_string",
+    "select_string_multi",
+    "select_openstack_tenant",
+    "select_multiple_openstack_tenants",
+    "select_openstack_instance",
+    "select_multiple_openstack_instances",
+    RESOURCE_REFERENCE_FIELD_TYPE,
+    "date",
+    "time",
+    "conditional_cascade",
+    "component_multiplier",
+    "component_formula",
+    "component_sum",
+    "k8s_cluster_config",
+    "k8s_egress_rules",
+    "storage_folder_manager",
+    CIDR_FIELD_TYPE,
+    IPSEC_VPN_CONFIG_FIELD_TYPE,
+    SECRET_FIELD_TYPE,
+    RELEASE_FIELD_TYPE,
+)
+pin_order(API_TYPE_ORDER)
 
 # -- Shared behaviour ---------------------------------------------------------
 
@@ -85,7 +114,7 @@ class _Choice(OptionType, abstract=True):
         return {}
 
 
-class _WithPolicy(OptionType, abstract=True):
+class WithPolicy(OptionType, abstract=True):
     """A field that takes the option's policy from its default_configs."""
 
     stores_cleaned = True
@@ -186,22 +215,11 @@ class ComponentSum(OptionType, name="component_sum"):
     stored_with_values = False
 
 
-class K8sClusterConfig(_WithPolicy, name=K8S_CLUSTER_CONFIG_FIELD_TYPE):
-    value_field = K8sConfigField
-    # load_balancer is left out: clusters ordered before it existed lack it
-    # and had one, which a rule on a flag would read as unticked.
-    visible_if_keys = ("install_longhorn", "topology")
-
-
-class K8sEgressRules(_WithPolicy, name=K8S_EGRESS_RULES_FIELD_TYPE):
-    value_field = K8sEgressRulesField
-
-
 class StorageFolderManager(OptionType, name="storage_folder_manager"):
     value_field = StorageFolderManagerField
 
 
-class Cidr(_WithPolicy, name=CIDR_FIELD_TYPE):
+class Cidr(WithPolicy, name=CIDR_FIELD_TYPE):
     value_field = CidrField
     policy_keys = CIDR_POLICY_KEYS
 
@@ -209,7 +227,7 @@ class Cidr(_WithPolicy, name=CIDR_FIELD_TYPE):
         return validate_cidr_policy(configs)
 
 
-class IpsecVpnConfig(_WithPolicy, name=IPSEC_VPN_CONFIG_FIELD_TYPE):
+class IpsecVpnConfig(WithPolicy, name=IPSEC_VPN_CONFIG_FIELD_TYPE):
     value_field = IpsecVpnConfigField
     policy_keys = IPSEC_POLICY_KEYS
 

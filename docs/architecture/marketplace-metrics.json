@@ -75,7 +75,7 @@
       "target": "0 unignored",
       "ratchet": {
         "bypass_imports": {
-          "value": 237,
+          "value": 236,
           "better": "lower"
         }
       },
@@ -154,7 +154,7 @@
         }
       },
       "info": {
-        "complexity_15_or_more": 30
+        "complexity_15_or_more": 29
       }
     },
     "M11": {
@@ -162,7 +162,7 @@
       "target": "all services, events, pricing",
       "ratchet": {
         "pyright_files": {
-          "value": 29,
+          "value": 30,
           "better": "higher"
         }
       },

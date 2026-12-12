@@ -20,8 +20,16 @@ types are declared in ``waldur_mastermind.common.builtin_option_types``; an
 app declares its own in its ``option_types`` module. ``autodiscover()``, run
 from ``MarketplaceConfig.ready()``, imports both, in that order and then in
 ``INSTALLED_APPS`` order, and freezes the registry: that order is the order of
-the type enum in the API. Reading the registry before then is an error, so no
-module can capture an incomplete list at import time.
+the type enum in the API, after the names ``pin_order`` lists. Reading the
+registry before then is an error, so no module can capture an incomplete list
+at import time.
+
+The hooks (``check_definition``, ``check_value``, ``check_offering``,
+``check_order_options``, ``check_in_project``, ``project_checked_options``, and
+the resource-option pairing of ``PairedResourceOption``) let catalog and orders
+run a type's rules without naming the module that holds them: they call the
+runners at the bottom of this module. A hook receives all of an offering's
+options and picks its own type's, as the functions it calls always have.
 """
 
 from __future__ import annotations
@@ -40,6 +48,8 @@ BUILTIN_MODULE = "waldur_mastermind.common.builtin_option_types"
 _registry: dict[str, OptionType] = {}
 _discovered = False
 _frozen = False
+# The names listed first in the type enum, whichever module declares them.
+_pinned_order: tuple[str, ...] = ()
 
 
 class OptionType:
@@ -149,6 +159,62 @@ class OptionType:
         """Check the default_configs keys in ``policy_keys``; return them cleaned."""
         return configs
 
+    # -- Hooks: no-ops by default, so a runner calls every type ---------------
+
+    def check_definition(self, attrs: dict) -> dict:
+        """The provider's definition of one option of this type, checked;
+        called by the option serializer once the generic checks passed."""
+        return attrs
+
+    def check_value(self, value, option: dict) -> None:
+        """Check an accepted value against what its field cannot see (the
+        database); raise serializers.ValidationError with a message."""
+
+    def check_offering(self, options, customer, *, resource_options: bool) -> None:
+        """Check an offering's options (or resource_options) against its
+        provider ``customer``; raise with errors keyed as the option serializer
+        keys them."""
+
+    def check_order_options(self, options: dict) -> None:
+        """Check an offering's order options (by name) as this type sees them."""
+
+    def check_in_project(
+        self,
+        options: dict,
+        attributes,
+        project,
+        *,
+        enforce_limits: bool,
+    ):
+        """``attributes`` with this type's values checked against the
+        ordering ``project``; others are left as they are."""
+        return attributes
+
+    def project_checked_options(self, options: dict) -> list[str]:
+        """Names of this type's options that check_in_project checks, so that
+        are neither resource options nor requested without a project."""
+        return []
+
+
+class PairedResourceOption(OptionType, abstract=True):
+    """A resource option whose value is taken from an order option."""
+
+    def pair(self, resource_options, order_options: dict):
+        """``resource_options`` with this type's options paired to the order
+        options they follow; raise when one cannot be paired."""
+        return resource_options
+
+    def ordered_values(self, resource_options: dict, attributes) -> dict:
+        """The values of this type's resource options for a new resource
+        ordered with ``attributes``."""
+        return {}
+
+    def backfill(self, offering) -> Callable[[dict], dict] | None:
+        """How a resource of ``offering`` that lacks a value for one of this
+        type's options gets one, as ``values_for(attributes)``; None when the
+        offering has no such option."""
+        return None
+
 
 class _Undeclared(OptionType, abstract=True):
     """A type no one declared, as stored in an old offering: a string."""
@@ -203,9 +269,19 @@ def names(where: Callable[[OptionType], bool] = lambda t: True) -> tuple[str, ..
     return tuple(name for name, t in _types().items() if where(t))
 
 
+def pin_order(type_names) -> None:
+    """List ``type_names`` first in the type enum, in this order, whichever
+    module declares them; the others follow in the order they were declared.
+    The enum keeps its order when a type moves to another module."""
+    global _pinned_order
+    _pinned_order = tuple(type_names)
+
+
 def declarable_names() -> tuple[str, ...]:
     """The types a provider may give an option: the API's type enum."""
-    return names(lambda t: t.declarable)
+    declared = names(lambda t: t.declarable)
+    pinned = [name for name in _pinned_order if name in declared]
+    return (*pinned, *(name for name in declared if name not in pinned))
 
 
 @contextmanager
@@ -221,3 +297,80 @@ def temporary() -> Iterator[None]:
         _registry.clear()
         _registry.update(before)
         _frozen = was_frozen
+
+
+# -- Runners: what catalog and orders call ------------------------------------
+
+
+def _paired_types() -> list[PairedResourceOption]:
+    return [t for t in all_types() if isinstance(t, PairedResourceOption)]
+
+
+def run_value_checks(options: dict, validated_data: dict) -> None:
+    """Each accepted value checked by its type, errors under its option name."""
+    for name, value in validated_data.items():
+        option = options.get(name) or {}
+        try:
+            of(option).check_value(value, option)
+        except serializers.ValidationError as e:
+            raise serializers.ValidationError({name: e.detail})
+
+
+def run_offering_checks(options, customer, *, resource_options: bool = False) -> None:
+    for option_type in all_types():
+        option_type.check_offering(options, customer, resource_options=resource_options)
+
+
+def run_order_option_checks(options: dict) -> None:
+    for option_type in all_types():
+        option_type.check_order_options(options)
+
+
+def run_project_checks(options, attributes, project, *, enforce_limits=True):
+    for option_type in all_types():
+        attributes = option_type.check_in_project(
+            options, attributes, project, enforce_limits=enforce_limits
+        )
+    return attributes
+
+
+def project_checked_options(options) -> list[str]:
+    return [
+        name
+        for option_type in all_types()
+        for name in option_type.project_checked_options(options or {})
+    ]
+
+
+def pair_resource_options(resource_options, order_options):
+    for option_type in _paired_types():
+        resource_options = option_type.pair(resource_options, order_options)
+    return resource_options
+
+
+def is_paired_resource_option(option) -> bool:
+    return isinstance(of(option), PairedResourceOption)
+
+
+def ordered_resource_values(resource_options, attributes) -> dict:
+    values: dict = {}
+    for option_type in _paired_types():
+        values.update(option_type.ordered_values(resource_options, attributes))
+    return values
+
+
+def resource_backfill(offering) -> Callable[[dict], dict] | None:
+    """How a resource of ``offering`` gets the values of its paired resource
+    options it lacks, as ``values_for(attributes)``; None when it has none."""
+    found = [
+        values_for
+        for option_type in _paired_types()
+        if (values_for := option_type.backfill(offering)) is not None
+    ]
+    if not found:
+        return None
+    return lambda attributes: {
+        key: value
+        for values_for in found
+        for key, value in values_for(attributes).items()
+    }

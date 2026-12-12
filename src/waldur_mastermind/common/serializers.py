@@ -2079,32 +2079,6 @@ def get_hidden_options(options, values):
     return {name for name in options if not is_visible(name, frozenset({name}))}
 
 
-# Checks of an option's value that need data this module cannot reach, such
-# as the database, keyed by option type. The app owning that data registers
-# them (register_option_value_check); validate_options runs them on a value
-# its field has accepted.
-OPTION_VALUE_CHECKS = {}
-
-
-def register_option_value_check(field_type, check):
-    """Run ``check(value, option)`` on every accepted value of ``field_type``.
-
-    The check raises serializers.ValidationError with a message for the
-    value; validate_options reports it under the option's name.
-    """
-    OPTION_VALUE_CHECKS.setdefault(field_type, []).append(check)
-
-
-def run_option_value_checks(options, validated_data):
-    for name, value in validated_data.items():
-        option = options.get(name) or {}
-        for check in OPTION_VALUE_CHECKS.get(option.get("type"), ()):
-            try:
-                check(value, option)
-            except serializers.ValidationError as e:
-                raise serializers.ValidationError({name: e.detail})
-
-
 def validate_options(
     options,
     attributes,
@@ -2208,7 +2182,8 @@ def validate_options(
     serializer = serializer_class(data=data)
     serializer.is_valid(raise_exception=True)
     check_network_overlaps(serializer.fields, serializer.validated_data, stored)
-    run_option_value_checks(options, serializer.validated_data)
+    # What the field cannot see, such as the database, its type checks.
+    option_types.run_value_checks(options, serializer.validated_data)
 
     values = strip_hidden_options(
         options, strip_non_input_options(options, attributes), hidden
