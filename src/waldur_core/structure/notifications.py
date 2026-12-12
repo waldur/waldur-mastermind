@@ -1171,6 +1171,20 @@ class ProposalWithdrawnContext(BaseModel):
     round_name: str = Field(description="Name of the round.")
 
 
+class ConflictReportedContext(BaseModel):
+    site_name: str = Field(description="Name of the site from settings.")
+    proposal_url: str = Field(
+        description="URL for the call manager to view the proposal."
+    )
+    proposal_name: str = Field(description="Name of the proposal.")
+    reported_by: str = Field(description="Full name of who reported the conflict.")
+    role_name: str = Field(description="The evaluator role they hold on it.")
+    coi_type: str = Field(description="The kind of conflict, as reported.")
+    description: str = Field(description="What the conflict is, in their words.")
+    call_name: str = Field(description="Name of the call.")
+    round_name: str = Field(description="Name of the round.")
+
+
 class NewReviewSubmittedContext(BaseModel):
     site_name: str = Field(description="Name of the site from settings.")
     review_url: str = Field(description="URL for the call manager to view the review.")
@@ -1767,6 +1781,14 @@ class ProposalSection(NotificationSection):
             "proposal from evaluation."
         ),
         context_model=ProposalWithdrawnContext,
+    )
+    conflict_reported = Notification(
+        key="conflict_reported",
+        description=(
+            "Notifies call managers that the holder of an evaluator role "
+            "reported a conflict of interest with a proposal."
+        ),
+        context_model=ConflictReportedContext,
     )
     new_review_submitted = Notification(
         key="new_review_submitted",

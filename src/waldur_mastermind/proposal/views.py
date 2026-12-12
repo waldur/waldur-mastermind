@@ -5111,7 +5111,6 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         if not pool_members:
             return {}
 
-        reviewer_ids = {pm.reviewer_id for pm in pool_members if pm.reviewer_id}
         user_ids = set()
         for pm in pool_members:
             if pm.reviewer and pm.reviewer.user_id:
@@ -5122,17 +5121,22 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         # Prefetch COI counts
         coi_counts = {}
         coi_by_severity = {}
-        if reviewer_ids:
+        # Counted on the person, as a conflict may be recorded without a
+        # reviewer profile, and keyed by the profile the serializer reads.
+        reviewer_by_user = {
+            pm.reviewer.user_id: pm.reviewer_id for pm in pool_members if pm.reviewer
+        }
+        if reviewer_by_user:
             coi_data = (
                 models.ConflictOfInterest.objects.filter(
-                    reviewer_id__in=reviewer_ids,
+                    user_id__in=reviewer_by_user,
                     call=call,
                 )
-                .values("reviewer_id", "severity")
+                .values("user_id", "severity")
                 .annotate(count=Count("id"))
             )
             for item in coi_data:
-                key = (item["reviewer_id"], call.id)
+                key = (reviewer_by_user[item["user_id"]], call.id)
                 coi_counts[key] = coi_counts.get(key, 0) + item["count"]
                 if key not in coi_by_severity:
                     coi_by_severity[key] = {}
@@ -5892,14 +5896,15 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         proposal_ids = [p.id for p in proposals_list]
 
         # Prefetch all blocking COIs for all proposals at once
-        # Build lookup: proposal_id -> set of reviewer_ids with blocking COI
+        # Build lookup: proposal_id -> set of user ids with a blocking COI,
+        # on the person, as a conflict may be recorded without a profile
         blocking_cois = models.ConflictOfInterest.objects.filter(
             proposal_id__in=proposal_ids,
             status__in=["pending", "recused"],
-        ).values_list("proposal_id", "reviewer_id")
+        ).values_list("proposal_id", "user_id")
         blocking_coi_by_proposal = {}
-        for proposal_id, reviewer_id in blocking_cois:
-            blocking_coi_by_proposal.setdefault(proposal_id, set()).add(reviewer_id)
+        for proposal_id, user_id in blocking_cois:
+            blocking_coi_by_proposal.setdefault(proposal_id, set()).add(user_id)
 
         # Prefetch all existing assignments for all proposals at once
         # Build lookup: proposal_id -> set of pool_entry_ids already assigned
@@ -5985,7 +5990,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             proposal_id = proposal.id
 
             # Get blocking COI reviewer IDs from prefetched data
-            blocking_reviewer_ids = blocking_coi_by_proposal.get(proposal_id, set())
+            blocking_user_ids = blocking_coi_by_proposal.get(proposal_id, set())
 
             # Get existing assignment pool entry IDs from prefetched data
             existing_pool_entry_ids = existing_by_proposal.get(proposal_id, set())
@@ -6011,7 +6016,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
                 entry
                 for entry in pool_entries_list
                 if entry.round_id in (None, proposal.round_id)
-                and entry.reviewer_id not in blocking_reviewer_ids
+                and entry.reviewer.user_id not in blocking_user_ids
                 and entry.id not in existing_pool_entry_ids
                 and entry.reviewer.user_id not in reviewing_user_ids
             ]
@@ -12673,6 +12678,9 @@ class ProposalRoleAssignmentViewSet(ReadOnlyActionsViewSet):
         "confirm_no_conflict": [
             access.owned("The role assignment's holder, checked in the action.")
         ],
+        "report_conflict": [
+            access.owned("The role assignment's holder, checked in the action.")
+        ],
     }
 
     @access.shows(
@@ -12741,6 +12749,49 @@ class ProposalRoleAssignmentViewSet(ReadOnlyActionsViewSet):
         tasks.notify_contribution_decision(
             assignment.proposal, completed, next_instance
         )
+        return response.Response(
+            self.get_serializer(assignment).data,
+            status=status.HTTP_200_OK,
+        )
+
+    @extend_schema(
+        request=serializers.ReportConflictSerializer,
+        responses=serializers.ProposalRoleAssignmentSerializer,
+        description=(
+            "Report a conflict of interest with the proposal, as the holder of "
+            "the role, before or after confirming having none. The role gives "
+            "no access from then on, and the call's managers are told: "
+            "recusing the holder revokes it, dismissing or waiving the "
+            "conflict gives it back."
+        ),
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def report_conflict(self, request, uuid=None):
+        assignment = self.get_object()
+        if assignment.user_id != request.user.id:
+            raise exceptions.PermissionDenied(
+                _("Only the holder of the role can report this.")
+            )
+        serializer = serializers.ReportConflictSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        with transaction.atomic():
+            # The proposal first, as for every change to its slots.
+            models.Proposal.objects.select_for_update(of=("self",)).get(
+                pk=assignment.proposal_id
+            )
+            coi = proposal_roles.report_conflict(
+                assignment,
+                data["coi_type"],
+                data["description"],
+                severity=data.get("severity"),
+            )
+            transaction.on_commit(
+                lambda: tasks.notify_call_managers_about_reported_conflict.delay(
+                    coi.uuid.hex
+                )
+            )
+        assignment = self.get_queryset().get(pk=assignment.pk)
         return response.Response(
             self.get_serializer(assignment).data,
             status=status.HTTP_200_OK,
@@ -13409,7 +13460,7 @@ class ConflictOfInterestViewSet(ActionsViewSet):
             proposal_id__in=proposal_roles.applicant_team_proposal_ids(user)
         )
         return models.ConflictOfInterest.objects.filter(
-            oversees | Q(reviewer__user=user)  # Reviewers can see their own COIs
+            oversees | Q(user=user)  # Reviewers can see their own COIs
         ).order_by("-detected_at")
 
     def _resolve(self, request, outcome):
@@ -13523,10 +13574,19 @@ class ConflictOfInterestViewSet(ActionsViewSet):
         2. Any active reviews are rejected
         3. The COI record is linked to the blocked assignments
         """
-        reviewer = coi.reviewer
         proposal = coi.proposal
-
-        if not reviewer or not proposal:
+        if not proposal:
+            return
+        # An evaluator role and a direct review go whether or not the person
+        # has a reviewer profile; review assignments come with one.
+        self._revoke_evaluator_roles(coi)
+        models.Review.objects.filter(
+            proposal=proposal,
+            reviewer=coi.user,
+            state__in=[models.Review.States.IN_REVIEW],
+        ).update(state=models.Review.States.REJECTED)
+        reviewer = coi.reviewer
+        if not reviewer:
             return
 
         # Find assignment items for this reviewer-proposal pair
@@ -13551,17 +13611,11 @@ class ConflictOfInterestViewSet(ActionsViewSet):
                 item.review.state = models.Review.States.REJECTED
                 item.review.save(update_fields=["state"])
 
-        # Also reject any reviews directly (in case they exist without assignment items)
-        models.Review.objects.filter(
-            proposal=proposal,
-            reviewer=reviewer.user,
-            state__in=[models.Review.States.IN_REVIEW],
-        ).update(state=models.Review.States.REJECTED)
-
-        # An evaluator role the reviewer holds on the proposal goes too; the
+    def _revoke_evaluator_roles(self, coi: models.ConflictOfInterest):
+        # An evaluator role the person holds on the proposal goes; the
         # standing conflict already stopped its access.
         for assignment in proposal_roles.revoke_on_recusal(
-            reviewer.user, proposal, revoked_by=coi.reviewed_by
+            coi.user, coi.proposal, revoked_by=coi.reviewed_by
         ):
             activity.log_evaluator_revoked(assignment)
             assignment_uuid = assignment.uuid.hex
@@ -13947,9 +14001,8 @@ class CallReviewerPoolViewSet(InvitationAcceptanceMixin, ActionsViewSet):
         if not pool_members:
             return context
 
-        # Collect all call_ids and reviewer_ids
+        # Collect all call_ids and user_ids
         call_ids = {pm.call_id for pm in pool_members}
-        reviewer_ids = {pm.reviewer_id for pm in pool_members if pm.reviewer_id}
         user_ids = set()
         for pm in pool_members:
             if pm.reviewer and pm.reviewer.user_id:
@@ -13960,17 +14013,22 @@ class CallReviewerPoolViewSet(InvitationAcceptanceMixin, ActionsViewSet):
         # Prefetch COI counts: (reviewer_id, call_id) -> count
         coi_counts = {}
         coi_by_severity = {}
-        if reviewer_ids and call_ids:
+        # Counted on the person, as a conflict may be recorded without a
+        # reviewer profile, and keyed by the profile the serializer reads.
+        reviewer_by_user = {
+            pm.reviewer.user_id: pm.reviewer_id for pm in pool_members if pm.reviewer
+        }
+        if reviewer_by_user and call_ids:
             coi_data = (
                 models.ConflictOfInterest.objects.filter(
-                    reviewer_id__in=reviewer_ids,
+                    user_id__in=reviewer_by_user,
                     call_id__in=call_ids,
                 )
-                .values("reviewer_id", "call_id", "severity")
+                .values("user_id", "call_id", "severity")
                 .annotate(count=Count("id"))
             )
             for item in coi_data:
-                key = (item["reviewer_id"], item["call_id"])
+                key = (reviewer_by_user[item["user_id"]], item["call_id"])
                 coi_counts[key] = coi_counts.get(key, 0) + item["count"]
                 if key not in coi_by_severity:
                     coi_by_severity[key] = {}
@@ -15553,7 +15611,7 @@ class AssignmentItemViewSet(ActionsViewSet):
 
             # Check COI
             has_coi = models.ConflictOfInterest.objects.filter(
-                reviewer=entry.reviewer,
+                user_id=entry.reviewer.user_id,
                 proposal=proposal,
                 status__in=["pending", "confirmed"],
             ).exists()
@@ -15655,7 +15713,7 @@ class AssignmentItemViewSet(ActionsViewSet):
 
         # Check for blocking COI
         coi_records = models.ConflictOfInterest.objects.filter(
-            reviewer=new_pool_entry.reviewer,
+            user_id=new_pool_entry.reviewer.user_id,
             proposal=item.proposal,
             status__in=["pending", "recused"],
         )

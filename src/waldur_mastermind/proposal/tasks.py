@@ -705,6 +705,56 @@ def notify_call_managers_about_withdrawn_proposal(proposal_uuid, user_uuid, reas
     core_utils.broadcast_mail("proposal", "proposal_withdrawn", context, recipients)
 
 
+@shared_task(
+    name="waldur_mastermind.proposal.notify_call_managers_about_reported_conflict"
+)
+def notify_call_managers_about_reported_conflict(coi_uuid):
+    """Tell the call's managers that an evaluator role's holder reported a
+    conflict of interest with the proposal: they settle it. Not those on
+    the proposal's applicant team, who hear nothing of its evaluators."""
+    coi = (
+        proposal_models.ConflictOfInterest.objects.select_related(
+            "user", "proposal__round__call__manager__customer"
+        )
+        .filter(uuid=coi_uuid, proposal__isnull=False)
+        .first()
+    )
+    if coi is None or coi.proposal is None:
+        return
+    proposal = coi.proposal
+    assignment = (
+        proposal_models.ProposalRoleAssignment.objects.filter(
+            proposal=proposal, user=coi.user
+        )
+        .select_related("role")
+        .order_by("-created")
+        .first()
+    )
+    context = {
+        "site_name": config.SITE_NAME,
+        "proposal_url": core_utils.format_homeport_link(
+            "call-management/{customer_uuid}/proposals/{proposal_uuid}/",
+            customer_uuid=proposal.round.call.manager.customer.uuid,
+            proposal_uuid=proposal.uuid,
+        ),
+        "proposal_name": proposal.name,
+        "reported_by": coi.user.full_name or coi.user.username,
+        "role_name": assignment.role.name if assignment else "",
+        "coi_type": dict(proposal_models.COITypes.CHOICES).get(
+            coi.coi_type, coi.coi_type
+        ),
+        "description": coi.evidence_description,
+        "call_name": proposal.round.call.name,
+        "round_name": proposal.round.name,
+    }
+    core_utils.broadcast_mail(
+        "proposal",
+        "conflict_reported",
+        context,
+        _call_manager_emails_off_team(proposal),
+    )
+
+
 def _call_manager_emails_off_team(proposal):
     """Addresses of the call's managers to tell about the proposal's reviews:
     reviewer names and scores are evaluation detail, which nobody on the

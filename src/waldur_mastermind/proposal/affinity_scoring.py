@@ -585,9 +585,10 @@ def get_affinity_matrix(
 
     results = []
 
-    # Build COI lookup indexed by (reviewer_id, proposal_id)
+    # Build COI lookup indexed by (user_id, proposal_id): a conflict may be
+    # recorded on the person without a reviewer profile
     conflicts = models.ConflictOfInterest.objects.filter(call=call)
-    coi_lookup = {(coi.reviewer_id, coi.proposal_id): coi for coi in conflicts}
+    coi_lookup = {(coi.user_id, coi.proposal_id): coi for coi in conflicts}
 
     # Get proposals for this call
     proposals = list(models.Proposal.objects.filter(round__call=call))
@@ -610,7 +611,7 @@ def get_affinity_matrix(
         )
 
         for aff in affinities:
-            coi = coi_lookup.get((aff.reviewer_id, aff.proposal_id))
+            coi = coi_lookup.get((aff.reviewer.user_id, aff.proposal_id))
             results.append(
                 {
                     "uuid": str(aff.uuid),
@@ -667,7 +668,7 @@ def get_affinity_matrix(
                 reviewer = suggestion.reviewer
                 for proposal in proposals:
                     scores = compute_affinity(reviewer, proposal, config, corpus_idf)
-                    coi = coi_lookup.get((reviewer.id, proposal.id))
+                    coi = coi_lookup.get((reviewer.user_id, proposal.id))
 
                     results.append(
                         {

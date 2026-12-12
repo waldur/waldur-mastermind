@@ -3328,7 +3328,8 @@ class Command(BaseCommand):
         return [
             {
                 "uuid": coi.uuid.hex,
-                "reviewer_uuid": coi.reviewer.uuid.hex,
+                "user_uuid": coi.user.uuid.hex,
+                "reviewer_uuid": _uuid(coi.reviewer),
                 "call_uuid": coi.call.uuid.hex,
                 "proposal_uuid": _uuid(coi.proposal),
                 "conflicting_user_uuid": _uuid(coi.conflicting_user),
@@ -3347,6 +3348,7 @@ class Command(BaseCommand):
                 "created": _iso(coi.created),
             }
             for coi in ConflictOfInterest.objects.select_related(
+                "user",
                 "reviewer",
                 "call",
                 "proposal",
