@@ -289,6 +289,13 @@ class MarketplaceSection(FeatureSection):
         "Conceal offering pricing tab in the offering's public view."
     )
 
+    show_call_grant_reason = Feature(
+        "In call and proposal teams, let whoever adds a member record why "
+        "the role is granted, such as the expert's signed contract, and show "
+        "it in the team list.",
+        default=True,
+    )
+
     call_only = Feature(
         "List calls that are run outside Waldur: each call links to an external "
         "URL where applications are made, and rounds, proposals and reviews "

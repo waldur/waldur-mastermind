@@ -552,26 +552,36 @@ def _held_ids(scope_q) -> set[int]:
     )
 
 
-def _carried_expiries(grants):
-    """``{(user, call role name): expiry}`` of the team roles ``grants``
-    give: the latest of a user's, None when any of them is permanent."""
-    expiries = {}
+def _carried_terms(grants):
+    """``{(user, call role name): (expiry, reason)}`` of the team roles
+    ``grants`` give. The expiry is the latest of a user's, None when any of
+    them is permanent; the reason joins the different reasons they were
+    granted for (an expert's contracts, say), so the move keeps them."""
+    terms = {}
     for grant in grants:
         for permission in team_permissions_of(grant.role):
             key = (grant.user, call_role_of(permission))
-            held = expiries.get(key, grant.expiration_time)
-            expiries[key] = (
+            held, reasons = terms.get(key, (grant.expiration_time, []))
+            expiry = (
                 None
                 if held is None or grant.expiration_time is None
                 else max(held, grant.expiration_time)
             )
-    return expiries
+            if grant.grant_reason and grant.grant_reason not in reasons:
+                reasons = [*reasons, grant.grant_reason]
+            terms[key] = (expiry, reasons)
+    return {
+        key: (expiry, "; ".join(reasons)) for key, (expiry, reasons) in terms.items()
+    }
 
 
-def _grant(scope, user, role, acting_user, expiration_time, held_before):
-    """Grant ``role`` on ``scope`` until ``expiration_time``. A grant the
-    move has made there already -- the reviewer pool's, on accepting the
-    moved entry, which is permanent -- takes the expiry too; one held before
+def _grant(
+    scope, user, role, acting_user, expiration_time, held_before, grant_reason=""
+):
+    """Grant ``role`` on ``scope`` until ``expiration_time``, for
+    ``grant_reason``. A grant the move has made there already -- the
+    reviewer pool's, on accepting the moved entry, which is permanent --
+    takes the expiry too, and the reason when it has none; one held before
     the move (``held_before``) is left as it is."""
     held = UserRole.objects.filter(
         is_active=True,
@@ -588,9 +598,13 @@ def _grant(scope, user, role, acting_user, expiration_time, held_before):
             created_by=acting_user,
             expiration_time=expiration_time,
             reason=MOVED_REASON,
+            grant_reason=grant_reason,
         )
         return
     for grant in held.exclude(pk__in=held_before):
+        if grant_reason and not grant.grant_reason:
+            grant.grant_reason = grant_reason
+            grant.save(update_fields=["grant_reason"])
         if grant.expiration_time != expiration_time:
             grant.set_expiration_time(
                 expiration_time, current_user=acting_user, reason=MOVED_REASON
@@ -661,14 +675,14 @@ def _cancel_team_invitations(call, acting_user):
 @transaction.atomic
 def _check_move(moves, acting_user, held_before):
     """Refuse the move unless every grant it would make, ``(scope, user,
-    role, expiry)``, could be made through the API: moving a team must not
+    role, expiry, reason)``, could be made through the API: moving a team must not
     give anyone a role they could not be given -- a suspended reviewer, or
     an expert without a contract for a cut-off. Nobody is dropped instead:
     the move is refused with who and why, and nothing changes. A grant
     already held there, or one expired, is not checked."""
     now = timezone.now()
     refusals = []
-    for scope, user, role, expiry in moves:
+    for scope, user, role, expiry, _reason in moves:
         if expiry is not None and expiry <= now:
             continue
         if UserRole.objects.filter(
@@ -730,8 +744,9 @@ def set_team_scope(call, team_scope, acting_user=None, rounds=None):
                 user,
                 _system_role(ROUND_ROLES[call_role], models.Round),
                 expiry,
+                reason,
             )
-            for (user, call_role), expiry in _carried_expiries(grants).items()
+            for (user, call_role), (expiry, reason) in _carried_terms(grants).items()
             for call_round in targets
         ]
         _check_move(carried, acting_user, held_before)
@@ -740,8 +755,10 @@ def set_team_scope(call, team_scope, acting_user=None, rounds=None):
             "panel_chair": call.panel_chair,
             "panel_vice_chair": call.panel_vice_chair,
         }
-        for call_round, user, round_role, expiry in carried:
-            _grant(call_round, user, round_role, acting_user, expiry, held_before)
+        for call_round, user, round_role, expiry, reason in carried:
+            _grant(
+                call_round, user, round_role, acting_user, expiry, held_before, reason
+            )
         for call_round in targets:
             for field, user in seats.items():
                 if user is not None and holds(
@@ -762,13 +779,13 @@ def set_team_scope(call, team_scope, acting_user=None, rounds=None):
             )
         )
         carried = [
-            (call, user, _system_role(call_role, models.Call), expiry)
-            for (user, call_role), expiry in _carried_expiries(grants).items()
+            (call, user, _system_role(call_role, models.Call), expiry, reason)
+            for (user, call_role), (expiry, reason) in _carried_terms(grants).items()
         ]
         _check_move(carried, acting_user, held_before)
         _move_pool(call, pool.filter(round__isnull=False), [None])
-        for scope, user, role, expiry in carried:
-            _grant(scope, user, role, acting_user, expiry, held_before)
+        for scope, user, role, expiry, reason in carried:
+            _grant(scope, user, role, acting_user, expiry, held_before, reason)
         seated = next(
             (r for r in all_rounds if r.panel_chair_id or r.panel_vice_chair_id),
             None,
@@ -839,6 +856,7 @@ def copy_team(source, target, acting_user=None):
                 created_by=acting_user,
                 expiration_time=grant.expiration_time,
                 reason=f"Copied from the team of {source.name}.",
+                grant_reason=grant.grant_reason,
             )
             made += 1
         target = models.Round.objects.select_for_update().get(pk=target.pk)

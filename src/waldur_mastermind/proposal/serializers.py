@@ -347,7 +347,7 @@ def _is_reviewer_only_view(user, proposal) -> bool:
 # UUID is the identity link and follows username, and the avatar image follows
 # full_name because it identifies the person as much as the name does. Row keys
 # absent from this map (uuid, created, role_*, source) describe the grant, not
-# the person; expiration_time is concealed separately.
+# the person; expiration_time and grant_reason are concealed separately.
 TEAM_MEMBER_FIELD_MAP: dict[str, list[str]] = {
     "full_name": ["user_full_name", "created_by_full_name", "user_image"],
     "username": ["user_username", "user_uuid", "created_by_uuid"],

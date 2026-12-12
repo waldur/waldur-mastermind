@@ -431,6 +431,17 @@ def has_unexpired_permission(request, permission, scope) -> bool:
     )
 
 
+def has_scope_team_permission(request, permission, scope, parents=()) -> bool:
+    """Whether the user holds the team ``permission`` on ``scope`` itself or on
+    one of the ``parents`` a view treats as managing it (see
+    ``UserRoleMixin.get_role_management_parents``), whose grants count only
+    while unexpired. The scope's organization is not looked at: callers check
+    it first, as it decides more than this answer."""
+    return has_permission(request, permission, scope) or any(
+        has_unexpired_permission(request, permission, parent) for parent in parents
+    )
+
+
 def has_any_permission(
     request: "HttpRequest | User",
     permissions: list[enums.PermissionEnum],
@@ -1165,6 +1176,7 @@ def add_user(
     reason=None,
     acting_user=None,
     audit_context=None,
+    grant_reason=None,
 ):
     """Grant ``role`` to ``user`` on ``scope`` (low-level write primitive).
 
@@ -1175,9 +1187,12 @@ def add_user(
 
     ``source`` records the provenance of a machine-issued grant (e.g.
     ``rule:<uuid>``) and is what makes automatic revocation safe: reconciliation
-    only ever touches rows it recognises as its own. ``reason`` is carried into
-    the audit event, so an automatic grant can say what caused it instead of the
-    generic "System-initiated role assignment". ``acting_user`` records who
+    only ever touches rows it recognises as its own. ``reason`` goes into the
+    audit event, so an automatic grant can say what caused it instead of the
+    generic "System-initiated role assignment". ``grant_reason`` is stored on
+    the grant (``UserRole.grant_reason``) and kept out of the event, whose
+    feeds reach people who may not see it; left out, the grant stores
+    ``reason``, a system's own account of it. ``acting_user`` records who
     performed the grant when that is not ``created_by``, whose authority the
     role is granted on (e.g. staff accepting an invitation for the invitee).
     ``audit_context`` adds fields to the audit event's context, so that what
@@ -1196,6 +1211,7 @@ def add_user(
         expiration_time=expiration_time,
         created_by=created_by,
         source=source,
+        grant_reason=(reason or "") if grant_reason is None else grant_reason,
     )
     signals.role_granted.send(
         sender=models.UserRole,
@@ -1240,8 +1256,20 @@ def add_user_or_skip(
 
 
 def update_user(
-    scope, user, role, expiration_time=None, current_user=None, reason=None
+    scope,
+    user,
+    role,
+    expiration_time=None,
+    current_user=None,
+    reason=None,
+    grant_reason=None,
 ):
+    """Set the expiration time of ``user``'s active ``role`` on ``scope``.
+
+    ``grant_reason``, when given, replaces the reason stored on the grant;
+    without one the grant keeps its reason. It stays out of the audit event,
+    which records ``reason`` only.
+    """
     try:
         permission = models.UserRole.objects.get(
             user=user,
@@ -1251,6 +1279,9 @@ def update_user(
         )
     except models.UserRole.DoesNotExist:
         return False
+    if grant_reason:
+        permission.grant_reason = grant_reason
+        permission.save(update_fields=["grant_reason"])
     permission.set_expiration_time(expiration_time, current_user, reason=reason)
     return permission
 

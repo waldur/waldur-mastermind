@@ -434,6 +434,52 @@ class CallTeamManagementPermissionTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertTrue(self.call.has_user(target, CallRole.REVIEWER))
 
+    def test_grant_on_call_records_reason(self):
+        # The Peer Review Office grants access once the expert's contract is
+        # signed and records that contract on the grant.
+        target = structure_factories.UserFactory()
+        reason = "Contract EHPC-2026-123 signed on 2026-12-01"
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.post(
+            factories.CallFactory.get_protected_url(self.call, action="add_user"),
+            {"user": target.uuid.hex, "role": "CALL.REVIEWER", "reason": reason},
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+        response = self.client.get(
+            factories.CallFactory.get_protected_url(self.call, action="list_users"),
+            {"user": target.uuid.hex},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual([row["grant_reason"] for row in response.data], [reason])
+
+    def test_reviewer_does_not_see_other_reviewers_reasons(self):
+        # A reviewer's contract is between them and the office: the rest of
+        # the call team, which may list it, does not read it.
+        first = structure_factories.UserFactory()
+        second = structure_factories.UserFactory()
+        self.client.force_authenticate(self.fixture.owner)
+        for user, reason in ((first, "Contract A-1"), (second, "Contract B-2")):
+            response = self.client.post(
+                factories.CallFactory.get_protected_url(self.call, action="add_user"),
+                {"user": user.uuid.hex, "role": "CALL.REVIEWER", "reason": reason},
+            )
+            self.assertEqual(
+                response.status_code, status.HTTP_201_CREATED, response.data
+            )
+
+        self.client.force_authenticate(first)
+        response = self.client.get(
+            factories.CallFactory.get_protected_url(self.call, action="list_users")
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        reasons = {
+            uuid.UUID(str(row["user_uuid"])).hex: row["grant_reason"]
+            for row in response.data
+        }
+        self.assertEqual(reasons[first.uuid.hex], "Contract A-1")
+        self.assertEqual(reasons[second.uuid.hex], "")
+
     @data("reviewer_1", "panel_member")
     def test_call_team_member_can_not_add_team_member(self, user):
         target = structure_factories.UserFactory()

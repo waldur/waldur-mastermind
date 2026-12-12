@@ -4880,6 +4880,7 @@ class Command(BaseCommand):
                     "object_id": object_id,
                     "expiration_time": expiration_time,
                     "is_active": user_role_data.get("is_active", True),
+                    "grant_reason": user_role_data.get("grant_reason") or "",
                 }
 
                 if not self.dry_run:
