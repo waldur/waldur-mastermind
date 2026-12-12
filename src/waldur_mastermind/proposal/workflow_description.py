@@ -40,6 +40,7 @@ from waldur_mastermind.proposal import (
     notification_rules,
     proposal_roles,
     review_scale,
+    round_schedule,
     status_labels,
 )
 from waldur_mastermind.proposal.enums import (
@@ -1735,4 +1736,11 @@ def describe_call(call) -> dict:
     description = describe(document, live_context(call))
     if call.template_id is not None:
         description["call"]["template"] = call.template.name
+    # Each round's own plan, as the round's schedule endpoint gives it: its
+    # durations and fixed dates on the call's working calendar.
+    rounds = {r.uuid.hex: r for r in call.round_set.select_related("call__manager")}
+    for entry in description["call"]["rounds"]:
+        call_round = rounds.get(str(entry.get("uuid") or ""))
+        if call_round is not None:
+            entry["schedule"] = round_schedule.schedule(call_round)
     return description

@@ -25,6 +25,8 @@ dependencies = [
   "djangorestframework>=3.18.2,<4.0.0",
   "djangosaml2>=1.11.0,<2.0.0",
   "docker==7.1.0",
+  # Public holidays for the call working calendar, computed offline.
+  "holidays>=0.60",
   "lxml>=6.1.0",
   "openportal>=0.91.0",
   "Pillow>=13.0.0,<14.0.0",

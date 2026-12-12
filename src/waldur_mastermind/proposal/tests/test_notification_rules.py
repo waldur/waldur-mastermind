@@ -1,11 +1,12 @@
 """Call-level workflow notification rules: config API, seeding, and delivery."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest import mock
 
 from django.core import mail
 from django.test import override_settings
 from django.utils import timezone
+from freezegun import freeze_time
 from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
@@ -357,6 +358,20 @@ class NotificationRuleDeliveryTest(NotificationRuleDeliveryTestBase):
         self.assertEqual(len(mail.outbox), 0)
         self.instance.refresh_from_db()
         self.assertEqual(self.instance.sent_notifications, [])
+
+    def test_deadline_reminder_counts_days_in_the_organisations_zone(self):
+        # Due at the end of Tuesday in New York, which is 04:59:59 on
+        # Wednesday in UTC: on Monday it is one day away there, not two.
+        self.call.manager.calendar_timezone = "America/New_York"
+        self.call.manager.save(update_fields=["calendar_timezone"])
+        self._rule("deadline_approaching", "call_managers", days_before=1)
+        self.instance.deadline = datetime(2027, 1, 13, 4, 59, 59, tzinfo=UTC)
+        self.instance.save()
+        with freeze_time("2027-01-11 15:00:00"):
+            tasks.send_workflow_step_deadline_reminders()
+        self.assertEqual(len(mail.outbox), 1)
+        self.instance.refresh_from_db()
+        self.assertIn("deadline_approaching:1", self.instance.sent_notifications)
 
     def test_deadline_reminder_skips_other_days(self):
         self._rule("deadline_approaching", "call_managers", days_before=1)

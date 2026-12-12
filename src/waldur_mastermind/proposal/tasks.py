@@ -34,12 +34,14 @@ from waldur_mastermind.proposal import (
     provider_calls,
     review_scale,
     round_reports,
+    round_schedule,
     runs,
     step_discussions,
     step_inputs,
     utils,
     workflow_scenarios,
     workflow_service,
+    working_calendar,
 )
 from waldur_mastermind.proposal import models as proposal_models
 from waldur_mastermind.proposal import permissions as proposal_permissions
@@ -55,6 +57,7 @@ from waldur_mastermind.proposal.enums import (
     ResponsibleRoles,
     ReviewerPoolInvitationStatuses,
     ReviewRejectionCauses,
+    RoundLifecycleStates,
     StepContributionStatuses,
     WorkflowPhases,
     WorkflowStepInstanceStatuses,
@@ -549,7 +552,9 @@ def round_report_mails(reports, days_left=None):
             "round_name": report.round.name,
             "step_name": call_step.name or call_step.key,
             "proposals_count": report.proposals.count(),
-            "due_at": round_step.due_at if round_step else None,
+            "due_at": round_schedule.round_step_due(round_step).at
+            if round_step
+            else None,
             "days_left": days_left,
             "report_url": _round_report_url(report),
         }
@@ -596,7 +601,7 @@ def round_step_opened_mails(round_step):
         "proposals_count": round_reports.instances_at(
             call_round, round_step.call_step
         ).count(),
-        "due_at": round_step.due_at,
+        "due_at": round_schedule.round_step_due(round_step).at,
         "round_url": core_utils.format_homeport_link(
             "call/{call_uuid}/edit/?tab=rounds", call_uuid=call_round.call.uuid.hex
         ),
@@ -625,17 +630,32 @@ def send_round_report_reminders():
     round step's ledger. Returns how many reports were reminded of."""
     now = timezone.now()
     sent = 0
-    round_steps = proposal_models.RoundStep.objects.filter(
-        opened_at__isnull=False,
-        due_at__gt=now,
-        due_at__lte=now + timedelta(days=max(ROUND_REPORT_REMINDER_DAYS) + 1),
-        call_step__round_scoped=True,
-    ).exclude(archive.archived_q("round__call"))
+    # Due from a fixed date or from a duration since the opening
+    # (``round_schedule``): the date is worked out per round step.
+    round_steps = (
+        proposal_models.RoundStep.objects.filter(
+            opened_at__isnull=False,
+            call_step__round_scoped=True,
+        )
+        # A fixed date on a day off moves to the next working day, up to
+        # a year on: one just past may still be ahead.
+        .filter(
+            Q(due_at__isnull=True)
+            | Q(due_at__gt=now - timedelta(days=working_calendar.MAX_DAYS_OFF_IN_A_ROW))
+        )
+        .exclude(round__lifecycle_state=RoundLifecycleStates.CLOSED)
+        .exclude(archive.archived_q("round__call"))
+        .select_related("call_step__call__manager", "round")
+    )
+    horizon = now + timedelta(days=max(ROUND_REPORT_REMINDER_DAYS) + 1)
     for round_step in round_steps:
-        due_at = round_step.due_at
-        if due_at is None:
+        calendar = working_calendar.WorkingCalendar.for_call(round_step.call_step.call)
+        due_at = round_schedule.round_step_due(round_step, calendar).at
+        if due_at is None or not now < due_at <= horizon:
             continue
-        days_left = (due_at.date() - now.date()).days
+        # Days on the organization's calendar: a deadline at the end of a
+        # working day there may fall on the next day in UTC.
+        days_left = (calendar.local_date(due_at) - calendar.local_date(now)).days
         if days_left not in ROUND_REPORT_REMINDER_DAYS:
             continue
         key = f"{ROUND_REPORT_REMINDER_PREFIX}{days_left}"
@@ -2607,7 +2627,8 @@ def send_workflow_step_deadline_reminders():
     """Fire ``deadline_approaching`` rules for active steps whose lead time is today.
 
     A reminder is sent when the deadline falls ``days_before`` calendar days
-    after today (``deadline.date() - now.date()``) and is recorded in the
+    after today, both dates read in the time zone of the managing
+    organization's working calendar, and is recorded in the
     instance ledger so the daily beat cannot repeat it. Steps
     already past their deadline are left to ``mark_expired_workflow_steps``.
     """
@@ -2624,10 +2645,17 @@ def send_workflow_step_deadline_reminders():
         .exclude(archive.frozen_steps_q())
         .select_related("proposal__round__call__manager__customer")
     )
+    calendars = {}
     for instance in instances:
         if instance.deadline is None:
             continue
-        days_left = (instance.deadline.date() - now.date()).days
+        call = instance.proposal.round.call
+        if call.pk not in calendars:
+            calendars[call.pk] = working_calendar.WorkingCalendar.for_call(call)
+        calendar = calendars[call.pk]
+        days_left = (
+            calendar.local_date(instance.deadline) - calendar.local_date(now)
+        ).days
         rules = [
             rule
             for rule in notification_rules.enabled_rules(

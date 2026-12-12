@@ -1094,6 +1094,18 @@ wheels = [
 ]
 
 [[package]]
+name = "holidays"
+version = "0.86"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "python-dateutil" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/4d/9f/f1d09d41497315baa7adf0a43f1990def8c8267cb24da2fc8aa49b2ed731/holidays-0.86.tar.gz", hash = "sha256:a566041e9ff81554661a7be282d6ec37d0d328a0e01a2e3da587421aaf630a07", size = 811000, upload-time = "2025-12-01T21:28:28.495Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/bc/7a/249c08ca6b7d5aa6b6ade324115ffe96d33ace0964a544f4307a421ce9f8/holidays-0.86-py3-none-any.whl", hash = "sha256:c6bc9476da5eb93ba6d7b498b9824e42cdd9a32e14002dd2bbd4cb5256c9ddcf", size = 1326429, upload-time = "2025-12-01T21:28:26.525Z" },
+]
+
+[[package]]
 name = "hpack"
 version = "4.2.0"
 source = { registry = "https://pypi.org/simple" }
@@ -3492,6 +3504,7 @@ dependencies = [
     { name = "drf-orjson-renderer" },
     { name = "drf-spectacular" },
     { name = "gunicorn" },
+    { name = "holidays" },
     { name = "httpcore" },
     { name = "httpx", extra = ["socks"] },
     { name = "hvac" },
@@ -3610,6 +3623,7 @@ requires-dist = [
     { name = "drf-orjson-renderer", specifier = ">=1.7.3,<2.0.0" },
     { name = "drf-spectacular", specifier = ">=0.28.0,<1.0.0" },
     { name = "gunicorn", specifier = "==26.2.0" },
+    { name = "holidays", specifier = ">=0.60" },
     { name = "httpcore", specifier = ">=1.0.9,<2" },
     { name = "httpx", extras = ["socks"], specifier = ">=0.28.1,<1" },
     { name = "hvac", specifier = ">=2.3.0,<3.0.0" },

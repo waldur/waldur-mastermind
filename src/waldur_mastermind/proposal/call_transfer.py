@@ -168,6 +168,23 @@ def _to_portable(value):
     return value
 
 
+def _dump_step_schedule(call_round):
+    """The round's own schedule of the call's steps, by step key: its fixed
+    due dates and durations. What happened in the round (opened, reminded)
+    stays with it."""
+    return [
+        {
+            "step": round_step.call_step.key,
+            "due_at": _to_portable(round_step.due_at),
+            "duration_in_days": round_step.duration_in_days,
+        }
+        for round_step in call_round.steps.select_related("call_step").order_by(
+            "call_step__order", "id"
+        )
+        if round_step.due_at is not None or round_step.duration_in_days
+    ]
+
+
 def _dump(instance, exclude=frozenset()):
     return {
         f.name: _to_portable(f.value_from_object(instance))
@@ -454,7 +471,7 @@ def export_call(call, sections=None):
 
     if sections["rounds"]:
         data["rounds"] = [
-            _dump(r, _ROUND_EXCLUDED)
+            {**_dump(r, _ROUND_EXCLUDED), "step_schedule": _dump_step_schedule(r)}
             for r in call.round_set.order_by("start_time", "id")
         ]
 
@@ -639,6 +656,8 @@ class _Importer:
         # The rounds imported, in the document's order: budgets name them by
         # their place in it.
         self.rounds = []
+        # (round, its step_schedule entries, context), set once steps are in.
+        self.step_schedules = []
 
     def warn(self, message):
         self.warnings.append(message)
@@ -829,6 +848,8 @@ class _Importer:
         if with_steps:
             self._import_proposal_roles(call)
             self._import_workflow_steps(call)
+        # After the steps: a round's schedule names the steps.
+        self._import_step_schedules(call)
         # After the steps: a step's wording names its step.
         if "notification_overrides" in self.data:
             self._import_notification_overrides(call, with_steps)
@@ -1119,8 +1140,35 @@ class _Importer:
                 )
             round_obj.save()
             created.append(round_obj)
+            self.step_schedules.append(
+                (round_obj, values.get("step_schedule") or [], context)
+            )
         self.rounds = created
         self.mark_imported("rounds", len(created))
+
+    def _import_step_schedules(self, call):
+        """The rounds' schedules of the call's steps, once the steps are in.
+        A step the call does not have is skipped with a warning."""
+        steps = {step.key: step for step in call.workflow_steps.all()}
+        for call_round, entries, context in self.step_schedules:
+            for index, values in enumerate(
+                self._list(entries, f"{context}.step_schedule")
+            ):
+                where = f"{context}.step_schedule[{index}]"
+                values = self._mapping(values, where)
+                key = values.get("step")
+                call_step = steps.get(key)
+                if call_step is None:
+                    self.warn(f"{where}: the call has no step '{key}', ignored.")
+                    continue
+                round_step = models.RoundStep(round=call_round, call_step=call_step)
+                self._assign(
+                    round_step,
+                    {name: values.get(name) for name in ("due_at", "duration_in_days")},
+                    where,
+                )
+                self._validate(round_step, where)
+                round_step.save()
 
     def _import_offerings(self, call):
         count = 0
@@ -1944,6 +1992,7 @@ class _Importer:
 # Keys nested inside an exported object that are not model fields.
 _NESTED_KEYS = frozenset(
     {
+        "step_schedule",
         "science_domains",
         "science_sub_domains",
         "offering",
