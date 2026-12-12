@@ -429,6 +429,7 @@ td:nth-child(4) {
 | `add_award` | `Custom Signal (pre_serializer_fields)` | `OrderDetailsSerializer` | No description |
 | `add_awarded_proposal` | `Custom Signal (pre_serializer_fields)` | `ProjectSerializer` | No description |
 | `add_call_managing_organization_uuid` | `Custom Signal (pre_serializer_fields)` | `CustomerSerializer` | Add a call managing organization UUID field to the serializer. |
+| `add_call_positions` | `Custom Signal (pre_serializer_fields)` | `UserMeSerializer` | No description |
 | `add_customer_credit` | `Custom Signal (pre_serializer_fields)` | `CustomerSerializer` | Add a customer credit field to the serializer. |
 | `add_customer_unallocated_credit` | `Custom Signal (pre_serializer_fields)` | `CustomerSerializer` | Add a customer unallocated credit field to the serializer. |
 | `add_has_active_helpdesk` | `Custom Signal (pre_serializer_fields)` | `CustomerSerializer` | Add a flag telling whether the customer's provider has an active helpdesk. |
@@ -931,7 +932,7 @@ td:nth-child(4) {
 
 ## Summary
 
-Total unique handlers found: 847
+Total unique handlers found: 848
 
 - **waldur_auth_saml2**: 1 handlers
 - **waldur_auth_social**: 2 handlers
@@ -939,7 +940,7 @@ Total unique handlers found: 847
 - **waldur_core**: 355 handlers
 - **waldur_freeipa**: 13 handlers
 - **waldur_lexis**: 1 handlers
-- **waldur_mastermind**: 420 handlers
+- **waldur_mastermind**: 421 handlers
 - **waldur_openportal**: 10 handlers
 - **waldur_openstack**: 22 handlers
 - **waldur_openstack_replication**: 1 handlers

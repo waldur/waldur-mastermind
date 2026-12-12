@@ -4111,6 +4111,35 @@ This is an automated message from {{ site_name }}. Please do not reply to this e
 
 ```
 
+### conflict_reported_message.html (waldur_mastermind.proposal)
+
+```html
+
+<html>
+<head>
+    <meta charset="UTF-8">
+</head>
+<body>
+    <p>Dear call manager,</p>
+    <p>
+        {{ reported_by }}, {{ role_name }} of the proposal "{{ proposal_name }}" in the call "{{ call_name }}", round "{{ round_name }}", reported a conflict of interest with it ({{ coi_type }}):
+    </p>
+    <blockquote>{{ description|linebreaksbr }}</blockquote>
+    <p>
+        Their role gives them no access to the proposal while the conflict stands. Recuse them to take the role away, or dismiss or waive the conflict to give it back.
+    </p>
+    <p>
+        You can view the proposal here:<br>
+        <a href="{{ proposal_url }}">{{ proposal_url }}</a>
+    </p>
+    <p>
+        This is an automated message from the {{ site_name }}. Please do not reply to this email.
+    </p>
+</body>
+</html>
+
+```
+
 ### assignment_batch_expired_subject.txt (waldur_mastermind.proposal)
 
 ```txt
@@ -4497,6 +4526,25 @@ This is an automated message from {{ site_name }}.
 ```txt
 
 New proposal submitted: {{ proposal_name }}
+
+```
+
+### conflict_reported_message.txt (waldur_mastermind.proposal)
+
+```txt
+
+Dear call manager,
+
+{{ reported_by }}, {{ role_name }} of the proposal "{{ proposal_name }}" in the call "{{ call_name }}", round "{{ round_name }}", reported a conflict of interest with it ({{ coi_type }}):
+
+{{ description }}
+
+Their role gives them no access to the proposal while the conflict stands. Recuse them to take the role away, or dismiss or waive the conflict to give it back.
+
+You can view the proposal here:
+{{ proposal_url }}
+
+This is an automated message from the {{ site_name }}. Please do not reply to this email.
 
 ```
 
@@ -5373,6 +5421,14 @@ Offering request {{ decision }}: {{ offering_name }}
 <p><em>This is an automated message from {{ site_name }}. Please do not reply to this email.</em></p>
 </body>
 </html>
+
+```
+
+### conflict_reported_subject.txt (waldur_mastermind.proposal)
+
+```txt
+
+Conflict of interest reported: {{ proposal_name }}
 
 ```
 
