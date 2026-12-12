@@ -13,7 +13,7 @@ from . import enums
 
 if TYPE_CHECKING:
     # models imports this module.
-    from .models import Checklist
+    from .models import Checklist, Question
 
 # Question types whose answers and conditions reference options by UUID.
 SELECT_QUESTION_TYPES = frozenset(
@@ -27,6 +27,11 @@ SELECT_QUESTION_TYPES = frozenset(
 # ValidationError when its questions must not change; the checklist app cannot
 # know those rules without importing the apps that use it.
 CHECKLIST_EDIT_GUARDS: list[Callable[["Checklist"], None]] = []
+
+# Apps that keep data of their own on questions register a callable here that
+# copies it when a whole checklist is copied. It gets the copies by the pk of
+# the question each was copied from.
+CHECKLIST_COPY_HOOKS: list[Callable[[dict[int, "Question"]], None]] = []
 
 
 # E.164: a plus sign, then a country code that does not start with zero and

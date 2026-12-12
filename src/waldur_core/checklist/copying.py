@@ -148,17 +148,21 @@ def copy_checklist(checklist, name):
     questions = checklist.questions.order_by("order", "id").prefetch_related(
         "question_options"
     )
-    _copy_questions(list(questions), copy)
+    copies = _copy_questions(list(questions), copy)
+    # A single question copied within its checklist is meant to become another
+    # question, so it starts without the data apps keep on the original.
+    for hook in utils.CHECKLIST_COPY_HOOKS:
+        hook(copies)
     return copy
 
 
-@transaction.atomic
 def copy_description(text):
     suffix = " (copy)"
     limit = models.Question._meta.get_field("description").max_length
     return text[: limit - len(suffix)] + suffix
 
 
+@transaction.atomic
 def copy_question(question):
     """A copy of ``question``, marked "(copy)", right after it among the
     questions of its group (or the top-level ones), with its options and its

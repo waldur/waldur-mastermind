@@ -445,10 +445,12 @@ User responses linked to ChecklistCompletion objects, stored as JSON with automa
   "<name> (copy)", of the same type and organization, with its questions, their
   options and their conditions (staff only). The copy's conditions, sections,
   repeating groups and option references point at its own questions and
-  options. Answers are not copied.
+  options. An onboarding checklist's copy maps its answers to the same
+  organization and intent fields. Answers are not copied.
 - `POST /api/checklists-admin-questions/{uuid}/duplicate/` - Copy a question
   right after it in its checklist as "<text> (copy)", with its options and its
-  own conditions (staff only). A repeating group is copied with its questions; a section is
+  own conditions (staff only). It starts without the original's onboarding
+  field mapping. A repeating group is copied with its questions; a section is
   copied without the questions shown under it. Conditions of other questions on
   it are not copied. Refused while the checklist is locked.
 
