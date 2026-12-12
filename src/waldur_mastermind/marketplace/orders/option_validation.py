@@ -19,15 +19,16 @@ from typing import TYPE_CHECKING, Any
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from waldur_mastermind.common import option_types
-from waldur_mastermind.common.serializers import (
+from waldur_mastermind.marketplace import model_lists
+from waldur_mastermind.marketplace import option_registry as option_types
+from waldur_mastermind.marketplace.catalog import services as catalog_services
+from waldur_mastermind.marketplace.catalog.options import secret_options
+from waldur_mastermind.marketplace.option_registry import (
+    OptionSchema,
     get_hidden_options,
     get_submitted_secrets,
     validate_options,
 )
-from waldur_mastermind.marketplace import model_lists
-from waldur_mastermind.marketplace.catalog import services as catalog_services
-from waldur_mastermind.marketplace.catalog.options import secret_options
 from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
 
 if TYPE_CHECKING:
@@ -130,12 +131,12 @@ def check_order_project_options(
     stored: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run project-scoped option checks on already-cleaned order ``attributes``."""
-    options = (offering.options or {}).get("options") or {}
-    if not options:
+    schema = OptionSchema.of_order(offering)
+    if not schema:
         return attributes
     return _check_project_options(
         offering,
-        options,
+        schema.options,
         attributes,
         project,
         user=user,
@@ -157,8 +158,8 @@ def validate_order_options(
     strip_secrets: bool = True,
 ) -> ValidatedOptions:
     """Validate submitted values against ``offering.options``."""
-    options = (offering.options or {}).get("options") or {}
-    if not options:
+    schema = OptionSchema.of_order(offering)
+    if not schema:
         cleaned = (
             secret_options.strip_secrets(offering, attributes)
             if strip_secrets
@@ -167,7 +168,7 @@ def validate_order_options(
         return ValidatedOptions(values=cleaned, secrets={})
     return _validate_option_set(
         offering,
-        options,
+        schema.options,
         attributes,
         optional=optional,
         base_values=base_values,
@@ -192,12 +193,12 @@ def validate_resource_options(
     exclude_resource: Any = None,
 ) -> ValidatedOptions:
     """Validate submitted values against ``offering.resource_options``."""
-    resource_options = offering.resource_options
-    if not resource_options or not resource_options.get("options"):
+    schema = OptionSchema.of_resource(offering)
+    if not schema:
         raise serializers.ValidationError(
             _("Metadata for resource options is not defined.")
         )
-    options = resource_options["options"]
+    options = schema.options
     current = current_options or {}
     result = _validate_option_set(
         offering,
@@ -240,13 +241,13 @@ def validate_deferred_order_options(
     require an ordering project (project-checked types and resource references)
     are refused.
     """
-    options = (offering.options or {}).get("options") or {}
-    if not options or not attributes:
+    schema = OptionSchema.of_order(offering)
+    if not schema or not attributes:
         return secret_options.strip_secrets(offering, attributes)
     try:
         values = validate_order_options(offering, attributes, optional=True).values
         values = catalog_services.without_unpublished_release(offering, values)
-        option_types.run_without_project_checks(options, values)
+        option_types.run_without_project_checks(schema.options, values)
     except serializers.ValidationError as error:
         # The values are a request's attributes: key the errors as its field.
         raise serializers.ValidationError({"attributes": error.detail})

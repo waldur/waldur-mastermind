@@ -26,7 +26,7 @@ from rest_framework import exceptions as rf_exceptions
 from waldur_core.core import validators as core_validators
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.common import option_types
+from waldur_mastermind.marketplace import option_registry as option_types
 from waldur_mastermind.marketplace.catalog import (
     agent_configuration as agent_configuration_policy,
 )

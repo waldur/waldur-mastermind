@@ -25,11 +25,14 @@ from waldur_core.configuration import config
 from waldur_core.core.models import User
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
-from waldur_mastermind.common.serializers import strip_hidden_options
 from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import OrderTypes, ResourceStates
+from waldur_mastermind.marketplace.option_registry import (
+    OptionSchema,
+    strip_hidden_options,
+)
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_checks
 from waldur_mastermind.marketplace.orders import utils as orders_utils
@@ -118,9 +121,9 @@ def apply_new_options(
     """Merge an order's new option values into the resource's options."""
     current_options = dict(resource.options or {})
     current_options.update(new_options)
-    resource_options = (resource.offering.resource_options or {}).get("options")
-    if resource_options:
-        current_options = strip_hidden_options(resource_options, current_options)
+    resource_schema = OptionSchema.of_resource(resource.offering)
+    if resource_schema:
+        current_options = strip_hidden_options(resource_schema.options, current_options)
     setattr(resource, "options", current_options)
 
 

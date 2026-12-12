@@ -35,10 +35,6 @@ from waldur_core.permissions import models as permission_models
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import utils as structure_utils
 from waldur_mastermind.common.exceptions import TransactionRollback
-from waldur_mastermind.common.serializers import (
-    strip_hidden_options,
-    strip_non_input_options,
-)
 from waldur_mastermind.marketplace import plugins
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
@@ -52,6 +48,11 @@ from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderStates,
     OrderTypes,
+)
+from waldur_mastermind.marketplace.option_registry import (
+    OptionSchema,
+    strip_hidden_options,
+    strip_non_input_options,
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import option_validation
@@ -567,7 +568,7 @@ def clean_pending_order_edit(
         and offering_requires_start_date(order.offering)
     ):
         raise serializers.ValidationError({"start_date": _("Start date is required.")})
-    options = (order.offering.options or {}).get("options")
+    options = OptionSchema.of_order(order.offering).options
     if "attributes" in changes:
         if options:
             changes["attributes"], secrets = _clean_edited_attributes(
@@ -820,8 +821,8 @@ def _check_unique_provider_create_values(
         return
     orders_unique_options.lock_offering_for_unique_options(
         order.offering,
-        (order.offering.options or {}).get("options"),
-        (order.offering.resource_options or {}).get("options"),
+        OptionSchema.of_order(order.offering).options,
+        OptionSchema.of_resource(order.offering).options,
     )
     check_unique_order_values(
         order.offering,
@@ -835,7 +836,7 @@ def _check_unique_provider_create_values(
 def clean_references_on_approval(
     order: orders_models.Order, attributes: dict[str, Any] | None
 ) -> dict[str, Any] | None:
-    options = (order.offering.options or {}).get("options")
+    options = OptionSchema.of_order(order.offering).options
     merged = {**(order.attributes or {}), **(attributes or {})}
     checked = option_validation.check_order_project_options(
         order.offering,
@@ -1020,8 +1021,8 @@ def check_unique_order_values(
     callers that change only some values.
     """
     attributes = attributes or {}
-    options = (offering.options or {}).get("options")
-    resource_options = (offering.resource_options or {}).get("options") or {}
+    options = OptionSchema.of_order(offering).options
+    resource_options = OptionSchema.of_resource(offering).options
     copied = strip_hidden_options(
         resource_options,
         {key: attributes[key] for key in resource_options if key in attributes},

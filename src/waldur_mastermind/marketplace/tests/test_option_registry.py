@@ -1,21 +1,24 @@
+from types import SimpleNamespace
 from unittest import mock
 
 from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase
 from rest_framework import serializers
 
-from waldur_mastermind.common import option_types
 from waldur_mastermind.common.cidr import CIDR_POLICY_KEYS, CidrOptionPolicySerializer
 from waldur_mastermind.common.ipsec import IPSEC_POLICY_KEYS, IpsecPolicySerializer
 from waldur_mastermind.common.secrets import SECRET_POLICY_KEYS, SecretPolicySerializer
-from waldur_mastermind.common.serializers import (
-    StringListSerializer,
-    validate_options,
-)
+from waldur_mastermind.common.serializers import StringListSerializer
+from waldur_mastermind.marketplace import option_registry as option_types
 from waldur_mastermind.marketplace.catalog.serializers import (
     OptionFieldSerializer,
     option_default_configs_serializer,
 )
+from waldur_mastermind.marketplace.option_registry import (
+    OptionSchema,
+    validate_options,
+)
+from waldur_mastermind.marketplace.option_registry import registry as registry_module
 from waldur_mastermind.marketplace_k8s.serializers import (
     K8sDefaultConfigurationSerializer,
 )
@@ -177,7 +180,7 @@ class OptionTypeDeclarationTest(SimpleTestCase):
             self.assertTrue(option_types.by_name("test_concrete").accepts_pattern)
 
     def test_reading_before_discovery_is_an_error(self):
-        with mock.patch.object(option_types, "_discovered", False):
+        with mock.patch.object(registry_module, "_discovered", False):
             with self.assertRaisesMessage(ImproperlyConfigured, "autodiscover"):
                 option_types.all_types()
 
@@ -498,3 +501,89 @@ class ResourcePickerTypesTest(SimpleTestCase):
         )
         self.assertIsNone(support_utils.picked_offering_type("string"))
         self.assertIsNone(support_utils.picked_offering_type("no_such_type"))
+
+
+class OptionSchemaTest(SimpleTestCase):
+    def test_from_raw_handles_none_and_malformed_inputs(self):
+        for raw in (None, {}, [], "bad", {"options": "not-a-dict", "order": 123}):
+            schema = OptionSchema.from_raw(raw)
+            self.assertFalse(schema)
+            self.assertEqual(len(schema), 0)
+            self.assertEqual(schema.options, {})
+            self.assertEqual(schema.order, ())
+
+    def test_reads_order_and_resource_options_from_offering(self):
+        offering = SimpleNamespace(
+            options={
+                "order": ["net", "psk"],
+                "options": {
+                    "net": {"type": "cidr", "label": "Net"},
+                    "psk": {"type": "secret", "label": "PSK"},
+                },
+            },
+            resource_options={
+                "order": ["host"],
+                "options": {"host": {"type": "string", "label": "Host"}},
+            },
+        )
+        order_schema = OptionSchema.of_order(offering)
+        self.assertTrue(order_schema)
+        self.assertEqual(len(order_schema), 2)
+        self.assertIn("net", order_schema)
+        self.assertEqual(
+            order_schema.of_type("cidr"),
+            {"net": {"type": "cidr", "label": "Net"}},
+        )
+        self.assertEqual(
+            order_schema.matching(lambda opt: opt.get("type") == "secret"),
+            {"psk": {"type": "secret", "label": "PSK"}},
+        )
+        self.assertEqual(list(OptionSchema.of_resource(offering)), ["host"])
+
+    def test_from_raw_preserves_none_option_definitions_as_empty_dicts(self):
+        from waldur_mastermind.marketplace.orders.utils import (
+            resource_options_from_attributes,
+        )
+
+        schema = OptionSchema.from_raw(
+            {"options": {"cpu": None, "ram": None}, "order": []}
+        )
+        self.assertTrue(schema)
+        self.assertEqual(schema.options, {"cpu": {}, "ram": {}})
+        self.assertIn("cpu", schema)
+        self.assertIn("ram", schema)
+
+        offering = SimpleNamespace(
+            options={},
+            resource_options={"options": {"cpu": None, "ram": None}, "order": []},
+        )
+        self.assertEqual(
+            resource_options_from_attributes(
+                offering, {"cpu": 2, "ram": 1024, "storage": 500}
+            ),
+            {"cpu": 2, "ram": 1024},
+        )
+
+    def test_immutable_transformation(self):
+        raw = {
+            "order": ["b", "a"],
+            "options": {
+                "a": {"type": "string"},
+                "b": {"type": "integer"},
+            },
+        }
+        schema = OptionSchema.from_raw(raw)
+        updated = schema.with_options({**schema.options, "c": {"type": "boolean"}})
+        self.assertNotIn("c", schema)
+        self.assertIn("c", updated)
+        self.assertEqual(
+            updated.to_dict(),
+            {
+                "order": ["b", "a"],
+                "options": {
+                    "a": {"type": "string"},
+                    "b": {"type": "integer"},
+                    "c": {"type": "boolean"},
+                },
+            },
+        )

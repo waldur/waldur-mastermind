@@ -27,10 +27,13 @@ from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.utils import get_users
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.common.serializers import transform_option_values
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import OrderStates
+from waldur_mastermind.marketplace.option_registry import (
+    OptionSchema,
+    transform_option_values,
+)
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders.queries import error_text as _error_text
@@ -705,7 +708,7 @@ def provision_awarded_item(
         # Values requested before transforms were applied on request are
         # stored as an order would store them; others are kept.
         attributes = transform_option_values(
-            (offering.options or {}).get("options") or {},
+            OptionSchema.of_order(offering).options,
             awarded.attributes,
         )
         # Hand the purchase order to the order, so the approval gate in

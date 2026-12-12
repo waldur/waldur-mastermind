@@ -1,9 +1,9 @@
 from django.test import TestCase
 from rest_framework import serializers
 
-from waldur_mastermind.common.serializers import (
+from waldur_mastermind.common.serializers import transform_option_value
+from waldur_mastermind.marketplace.option_registry import (
     get_hidden_options,
-    transform_option_value,
     transform_option_values,
     validate_options,
 )

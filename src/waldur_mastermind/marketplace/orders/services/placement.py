@@ -28,6 +28,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
 )
+from waldur_mastermind.marketplace.option_registry import OptionSchema
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_checks
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
@@ -360,8 +361,8 @@ def _run_stages(
             if run is _Run.PLACE:
                 orders_unique_options.lock_offering_for_unique_options(
                     offering,
-                    (offering.options or {}).get("options"),
-                    (offering.resource_options or {}).get("options"),
+                    OptionSchema.of_order(offering).options,
+                    OptionSchema.of_resource(offering).options,
                 )
                 order_checks.check_unique_order_values(offering, attributes)
                 catalog_releases.lock_release(
@@ -614,8 +615,8 @@ def update_pending_order(
         if "attributes" in changes:
             orders_unique_options.lock_offering_for_unique_options(
                 order.offering,
-                (order.offering.options or {}).get("options"),
-                (order.offering.resource_options or {}).get("options"),
+                OptionSchema.of_order(order.offering).options,
+                OptionSchema.of_resource(order.offering).options,
             )
             order_checks.check_pending_unique_options(order, changes["attributes"])
             if order.type == OrderTypes.CREATE:

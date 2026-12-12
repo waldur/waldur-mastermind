@@ -8,8 +8,8 @@ app.
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from waldur_mastermind.common.builtin_option_types import WithPolicy
-from waldur_mastermind.common.option_types import PairedResourceOption
+from waldur_mastermind.marketplace.option_registry import PairedResourceOption
+from waldur_mastermind.marketplace.option_registry.builtins import WithPolicy
 from waldur_mastermind.marketplace_k8s import egress, sites
 from waldur_mastermind.marketplace_k8s.constants import (
     K8S_CLUSTER_CONFIG_FIELD_TYPE,

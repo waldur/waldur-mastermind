@@ -1,36 +1,19 @@
-"""Offering option types: one declaration per type.
+"""Registry of offering option types.
 
-An offering's ``options`` and ``resource_options`` name a type per option
-(``"type": "string"``). Everything Waldur does with an option because of its
-type is declared on a subclass of ``OptionType``: the field that checks the
-customer's value, what the provider may configure for it, and whether it
-takes a pattern, a transform, a visibility rule and so on::
+An offering's ``options`` and ``resource_options`` are maps of option name to
+a dict whose ``type`` names an ``OptionType`` subclass declared here. Built-in
+types are declared in ``waldur_mastermind.marketplace.option_registry.builtins``;
+an app declares its own in its ``option_types`` module. ``autodiscover()``, run
+from ``MarketplaceConfig.ready()``, imports them and freezes the registry.
 
-    class Cidr(OptionType, name="cidr"):
-        value_field = CidrField
-        stores_cleaned = True
-        policy_keys = CIDR_POLICY_KEYS
-        Policy = CidrOptionPolicySerializer
-
-        def validate_policy(self, configs):
-            return validate_cidr_policy(configs)
-
-Defining a subclass with ``name=`` validates and registers it;
-``abstract=True`` shares behaviour without declaring a type. The built-in
-types are declared in ``waldur_mastermind.common.builtin_option_types``; an
-app declares its own in its ``option_types`` module. ``autodiscover()``, run
-from ``MarketplaceConfig.ready()``, imports both, in that order and then in
-``INSTALLED_APPS`` order, and freezes the registry: that order is the order of
-the type enum in the API, after the names ``pin_order`` lists. Reading the
-registry before then is an error, so no module can capture an incomplete list
-at import time.
-
-The hooks (``check_definition``, ``check_value``, ``check_offering``,
+One declaration owns a type's value field, what a provider configures for it
+(``Policy``), and what it takes part in (patterns, transforms, uniqueness,
+visibility). Hooks (``check_definition``, ``check_value``, ``check_values``,
+``check_option_references``, ``can_seed_from``, ``check_offering``,
 ``check_order_options``, ``check_in_project``, ``check_without_project``, and
 the resource-option pairing of ``PairedResourceOption``) let catalog and orders
-run a type's rules without naming the module that holds them: they call the
-runners at the bottom of this module. A hook receives all of an offering's
-options and picks its own type's, as the functions it calls always have.
+run every type's rules through the runners below without naming the app that
+owns the type.
 """
 
 from __future__ import annotations
@@ -38,40 +21,43 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from importlib import import_module
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from django.core.exceptions import ImproperlyConfigured
 from django.utils.module_loading import autodiscover_modules
 from rest_framework import serializers
 
-BUILTIN_MODULE = "waldur_mastermind.common.builtin_option_types"
+if TYPE_CHECKING:
+    from waldur_core.core.models import User
+    from waldur_core.structure import models as structure_models
+
+BUILTIN_MODULE = "waldur_mastermind.marketplace.option_registry.builtins"
 
 _registry: dict[str, OptionType] = {}
+_pinned_order: tuple[str, ...] = ()
+_pinned_policy_order: tuple[str, ...] = ()
 _discovered = False
 _frozen = False
-# The names listed first in the type enum, whichever module declares them.
-_pinned_order: tuple[str, ...] = ()
-# The order of Policy serializers merged into default_configs in the API schema.
-_pinned_policy_order: tuple[str, ...] = ()
 
 
 class OptionType:
-    """What Waldur does with an option because of its type.
+    """One type of offering option (``string``, ``cidr``, ``k8s_cluster_config``, ...).
 
-    The class attributes are the type's capabilities; the methods build the
-    field for the customer's value and check what the provider configures.
+    Subclass with ``name="..."`` to declare a type, or ``abstract=True`` to
+    share behavior between types without declaring one. One instance is kept
+    per declared type; hold no per-request state on ``self``.
     """
 
     name: ClassVar[str]
-    # Checks the customer's value. A type no one declared falls back to it too.
     value_field: ClassVar[type[serializers.Field]] = serializers.CharField
-    # Offered to providers as an option type; False keeps a legacy type working
-    # for the offerings that still have it without offering it for new ones.
+    # Offered to providers as a type choice; False keeps a legacy type checked
+    # without letting new offerings declare it.
     declarable: ClassVar[bool] = True
-    # False for a type the customer never fills in: its value is dropped.
+    # False for a type the customer never fills in (calculated on the server).
     takes_input: ClassVar[bool] = True
-    # False for a type whose value is not stored with the order's other
-    # values, so a "not empty" visibility rule cannot read it.
+    # False when the value is never stored with the order's other values
+    # (secrets, calculated totals), so a "not empty" visibility rule cannot
+    # read it.
     stored_with_values: ClassVar[bool] = True
     # The value is stored as the field cleaned it, not as it was submitted.
     stores_cleaned: ClassVar[bool] = False
@@ -112,7 +98,7 @@ class OptionType:
             raise ImproperlyConfigured(
                 f"{cls.__qualname__}: option types are declared in an app's "
                 "option_types module, which autodiscover() imports; a test "
-                "declares one inside option_types.temporary()."
+                "declares one inside option_registry.temporary()."
             )
         if name in _registry:
             raise ImproperlyConfigured(f"Option type {name!r} is declared twice.")
@@ -148,18 +134,15 @@ class OptionType:
         stored: dict,
         trust_provider_end: bool,
     ) -> serializers.Field | None:
-        """The field that checks the customer's value for option ``name``;
-        None when the customer gives none."""
+        """The serializer field that checks one submitted value; None for a
+        type the customer never fills in."""
         if not self.takes_input:
             return None
         params: dict[str, Any] = {}
-        default_value = option.get("default")
-        if default_value:
-            params["default"] = default_value
-        else:
-            params["required"] = option.get("required", False)
-        if optional:
-            params["required"] = False
+        default = option.get("default")
+        if default:
+            params["default"] = default
+        params["required"] = bool(option.get("required")) and not optional
         params.update(
             self.field_kwargs(
                 name, option, stored=stored, trust_provider_end=trust_provider_end
@@ -178,7 +161,7 @@ class OptionType:
         called by the option serializer once the generic checks passed."""
         return attrs
 
-    def check_value(self, value, option: dict) -> None:
+    def check_value(self, value: Any, option: dict) -> None:
         """Check an accepted value against what its field cannot see (the
         database); raise serializers.ValidationError with a message."""
 
@@ -202,7 +185,13 @@ class OptionType:
         value from the order attribute of the same name."""
         return True
 
-    def check_offering(self, options, customer, *, resource_options: bool) -> None:
+    def check_offering(
+        self,
+        options: Any,
+        customer: structure_models.Customer | None,
+        *,
+        resource_options: bool,
+    ) -> None:
         """Check an offering's options (or resource_options) against its
         provider ``customer``; raise with errors keyed as the option serializer
         keys them."""
@@ -213,14 +202,14 @@ class OptionType:
     def check_in_project(
         self,
         options: dict,
-        attributes,
-        project,
+        attributes: Any,
+        project: structure_models.Project,
         *,
         enforce_limits: bool,
-        provider=None,
-        user=None,
-        stored=None,
-    ):
+        provider: structure_models.Customer | None = None,
+        user: User | None = None,
+        stored: dict | None = None,
+    ) -> Any:
         """``attributes`` with this type's values checked against the
         ordering ``project``; others are left as they are."""
         return attributes
@@ -234,17 +223,17 @@ class OptionType:
 class PairedResourceOption(OptionType, abstract=True):
     """A resource option whose value is taken from an order option."""
 
-    def pair(self, resource_options, order_options: dict):
+    def pair(self, resource_options: Any, order_options: dict | None) -> Any:
         """``resource_options`` with this type's options paired to the order
         options they follow; raise when one cannot be paired."""
         return resource_options
 
-    def ordered_values(self, resource_options: dict, attributes) -> dict:
+    def ordered_values(self, resource_options: dict, attributes: Any) -> dict:
         """The values of this type's resource options for a new resource
         ordered with ``attributes``."""
         return {}
 
-    def backfill(self, offering) -> Callable[[dict], dict] | None:
+    def backfill(self, offering: Any) -> Callable[[dict], dict] | None:
         """How a resource of ``offering`` that lacks a value for one of this
         type's options gets one, as ``values_for(attributes)``; None when the
         offering has no such option."""
@@ -273,24 +262,24 @@ def autodiscover() -> None:
 def _types() -> dict[str, OptionType]:
     if not _discovered:
         raise ImproperlyConfigured(
-            "The option types are read before option_types.autodiscover() ran: "
+            "The option types are read before option_registry.autodiscover() ran: "
             "read them when a request or a check runs, not at import time."
         )
     return _registry
 
 
-def get(name) -> OptionType | None:
+def get(name: Any) -> OptionType | None:
     """The declared type, or None for a name no one declared."""
     return _types().get(name) if isinstance(name, str) else None
 
 
-def by_name(name) -> OptionType:
+def by_name(name: Any) -> OptionType:
     """The declared type; a name no one declared is checked as a string."""
     found = get(name)
     return found if found is not None else _UNDECLARED
 
 
-def of(option) -> OptionType:
+def of(option: Any) -> OptionType:
     """The type of an option (a dict with a ``type``)."""
     return by_name(option.get("type") if isinstance(option, dict) else None)
 
@@ -391,7 +380,7 @@ def run_cross_value_checks(options: dict, validated_data: dict, stored: dict) ->
 
 
 def run_option_reference_checks(
-    options, order_options=None, *, field: str = "options"
+    options: Any, order_options: dict | None = None, *, field: str = "options"
 ) -> None:
     """Each type's cross-option reference checks on offering option definitions."""
     if not options:
@@ -405,7 +394,12 @@ def can_seed_resource_option(resource_option: dict, order_option: dict | None) -
     return of(resource_option).can_seed_from(resource_option, order_option or {})
 
 
-def run_offering_checks(options, customer, *, resource_options: bool = False) -> None:
+def run_offering_checks(
+    options: Any,
+    customer: structure_models.Customer | None,
+    *,
+    resource_options: bool = False,
+) -> None:
     for option_type in all_types():
         option_type.check_offering(options, customer, resource_options=resource_options)
 
@@ -416,15 +410,15 @@ def run_order_option_checks(options: dict) -> None:
 
 
 def run_project_checks(
-    options,
-    attributes,
-    project,
+    options: dict,
+    attributes: Any,
+    project: structure_models.Project,
     *,
     enforce_limits: bool = True,
-    provider=None,
-    user=None,
-    stored=None,
-):
+    provider: structure_models.Customer | None = None,
+    user: User | None = None,
+    stored: dict | None = None,
+) -> Any:
     for option_type in all_types():
         attributes = option_type.check_in_project(
             options,
@@ -444,24 +438,24 @@ def run_without_project_checks(options: dict, values: dict) -> None:
         option_type.check_without_project(options or {}, values or {})
 
 
-def pair_resource_options(resource_options, order_options):
+def pair_resource_options(resource_options: Any, order_options: dict | None) -> Any:
     for option_type in _paired_types():
         resource_options = option_type.pair(resource_options, order_options)
     return resource_options
 
 
-def is_paired_resource_option(option) -> bool:
+def is_paired_resource_option(option: Any) -> bool:
     return isinstance(of(option), PairedResourceOption)
 
 
-def ordered_resource_values(resource_options, attributes) -> dict:
+def ordered_resource_values(resource_options: dict, attributes: Any) -> dict:
     values: dict = {}
     for option_type in _paired_types():
         values.update(option_type.ordered_values(resource_options, attributes))
     return values
 
 
-def resource_backfill(offering) -> Callable[[dict], dict] | None:
+def resource_backfill(offering: Any) -> Callable[[dict], dict] | None:
     """How a resource of ``offering`` gets the values of its paired resource
     options it lacks, as ``values_for(attributes)``; None when it has none."""
     found = [
