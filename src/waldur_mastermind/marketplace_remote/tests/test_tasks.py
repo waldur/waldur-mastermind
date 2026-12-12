@@ -22,6 +22,7 @@ from waldur_core.core.utils import format_text, serialize_instance
 from waldur_core.logging.models import Event
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
+from waldur_core.structure import models as structure_models
 from waldur_core.structure.tests.factories import (
     NotificationFactory,
     ProjectFactory,
@@ -73,6 +74,15 @@ class SyncRemoteProjectPermissionsTest(testcases.TransactionTestCase):
         respx.stop()
         super().tearDown()
         mock.patch.stopall()
+
+    def set_project_end_date(self, end_date):
+        # Without the save signal: a saved project change opens a project update
+        # request for the thread's current user, which an earlier test on the
+        # same worker may have left behind, already deleted.
+        structure_models.Project.objects.filter(pk=self.fixture.project.pk).update(
+            end_date=end_date
+        )
+        self.fixture.project.refresh_from_db()
 
     def mock_project_exists(self, exists=False):
         projects = [{"uuid": self.remote_project_uuid}] if exists else []
@@ -134,6 +144,66 @@ class SyncRemoteProjectPermissionsTest(testcases.TransactionTestCase):
         router = self.mock_project_creation()
         tasks.sync_remote_project_permissions()
         self.assertFalse(router.called)
+
+    def test_project_is_not_created_when_its_end_date_is_past(self):
+        self.fixture.manager.registration_method = ProviderChoices.EDUTEAMS
+        self.fixture.manager.save()
+        self.set_project_end_date(timezone.localdate() - datetime.timedelta(days=1))
+
+        self.mock_project_exists(exists=False)
+        project_creation_mock = self.mock_project_creation()
+        self.mock_user_creation()
+
+        tasks.sync_remote_project_permissions()
+
+        self.assertFalse(project_creation_mock.called)
+
+    def test_project_is_created_when_its_end_date_is_today(self):
+        self.fixture.manager.registration_method = ProviderChoices.EDUTEAMS
+        self.fixture.manager.save()
+        self.set_project_end_date(timezone.localdate())
+
+        self.mock_project_exists(exists=False)
+        project_creation_mock = self.mock_project_creation()
+        self.mock_user_creation()
+        self.mock_permissions()
+        self.mock_create_permission()
+
+        tasks.sync_remote_project_permissions()
+
+        self.assertTrue(project_creation_mock.called)
+
+    def test_existing_remote_project_is_still_synced_when_end_date_is_past(self):
+        self.fixture.manager.registration_method = ProviderChoices.EDUTEAMS
+        self.fixture.manager.save()
+        self.set_project_end_date(timezone.localdate() - datetime.timedelta(days=1))
+
+        self.mock_project_exists(exists=True)
+        self.mock_user_creation()
+        self.mock_permissions()
+        create_permission_mock = self.mock_create_permission()
+        project_creation_mock = self.mock_project_creation()
+
+        tasks.sync_remote_project_permissions()
+
+        self.assertFalse(project_creation_mock.called)
+        self.assertTrue(create_permission_mock.called)
+
+    def test_sync_project_permission_skips_create_when_project_has_ended(self):
+        self.set_project_end_date(timezone.localdate() - datetime.timedelta(days=1))
+        self.mock_project_exists(exists=False)
+        self.mock_user_creation()
+        project_creation_mock = self.mock_project_creation()
+
+        utils.sync_project_permission(
+            True,
+            self.fixture.project,
+            RoleEnum.PROJECT_MANAGER.value,
+            self.fixture.manager,
+            None,
+        )
+
+        self.assertFalse(project_creation_mock.called)
 
     def test_project_is_created_if_it_does_not_exist_yet(self):
         # Arrange

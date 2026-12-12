@@ -50,6 +50,22 @@ def get_order_processor(order: orders_models.Order):
 
 
 def process_order(order: orders_models.Order, user):
+    # The order may have been canceled or failed since it was queued, and the
+    # processor does not look at the state, so without this it would still push
+    # a finished order. The task loads the order fresh, but a caller may pass an
+    # instance read before the order finished, so read the state again here.
+    # Only the state: a full refresh would drop the relations the caller has
+    # loaded and any values it has not saved.
+    order.refresh_from_db(fields=["state"])
+    if order.state in OrderStates.TERMINAL_STATES:
+        logger.info(
+            "Skipping order %s (ID: %s) because it is already %s.",
+            order,
+            order.id,
+            order.get_state_display(),
+        )
+        return
+
     if (
         order.state != OrderStates.EXECUTING
         and order.state in OrderStates.PENDING_STATES
