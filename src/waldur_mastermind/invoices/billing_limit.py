@@ -148,6 +148,22 @@ class LimitPeriodProcessor:
                 cls._create_invoice_item(resource, plan_component, invoice, start, end)
             return
 
+        if limit_period == LimitPeriods.QUARTERLY and order_type == OrderTypes.CREATE:
+            # A new resource is billed its whole current quarter now, on the
+            # invoice of the month it is created in, as a monthly or annual
+            # limit is billed its period. The monthly invoice bills the
+            # quarters after it, in their first month.
+            billing_start, billing_end = cls._get_billing_period(
+                limit_period, start, resource
+            )
+            if not cls._period_item(
+                resource, offering_component.type, billing_start, billing_end
+            ).exists():
+                cls._create_invoice_item(
+                    resource, plan_component, invoice, billing_start, billing_end
+                )
+            return
+
         if not cls._should_process_billing(limit_period, start, resource):
             # Skip billing for this period (e.g., non-quarterly month for a quarterly component)
             return
@@ -210,6 +226,24 @@ class LimitPeriodProcessor:
         cls._create_invoice_item(resource, plan_component, invoice, start, end)
 
     # -- Private methods --
+
+    @staticmethod
+    def _period_item(resource, component_type, start, end):
+        """The items that bill ``resource``'s component for the period
+        ``start``..``end``, on whichever invoice of the period holds them: a
+        quarter's item is on the invoice of its first month, or of the month
+        the resource was created in."""
+        return (
+            invoice_models.InvoiceItem.objects.filter(
+                resource=resource,
+                details__offering_component_type=component_type,
+                unit_price__gte=0,  # exclude compensation items
+                start__gte=start,
+                end__lte=end,
+            )
+            .exclude(TOTAL_ITEM_Q)
+            .exclude(details__has_key="is_discount")
+        )
 
     @staticmethod
     def _limit_period_for(offering_component, resource) -> str:
@@ -604,28 +638,24 @@ class LimitPeriodProcessor:
                 return
             else:
                 # For quarterly/annual components, the invoice item may live on
-                # the billing period's first month's invoice (e.g., January for Q1),
-                # not the current month's invoice. Check for it there.
+                # an earlier invoice of the billing period: its first month's
+                # (e.g., January for Q1), or the month a quarterly resource was
+                # created in. Update it there.
                 if cls._limit_period_for(offering_component, resource) in (
                     LimitPeriods.QUARTERLY,
                     LimitPeriods.ANNUAL,
                 ):
-                    period_invoice = invoice_models.Invoice.objects.filter(
-                        customer=resource.project.customer,
-                        year=start.year,
-                        month=start.month,
-                    ).first()
-                    if (
-                        period_invoice
-                        and period_invoice != invoice
-                        and invoice_models.InvoiceItem.objects.filter(
-                            resource=resource,
-                            details__offering_component_type=component_type,
-                            invoice=period_invoice,
-                        ).exists()
-                    ):
+                    period_item = (
+                        cls._period_item(resource, component_type, start, end)
+                        .filter(invoice__customer=resource.project.customer)
+                        .exclude(invoice=invoice)
+                        .select_related("invoice")
+                        .order_by("-invoice__year", "-invoice__month")
+                        .first()
+                    )
+                    if period_item:
                         cls._update_invoice_item(
-                            resource, component_type, period_invoice, quantity
+                            resource, component_type, period_item.invoice, quantity
                         )
                         return
 
