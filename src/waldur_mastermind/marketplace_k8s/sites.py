@@ -8,30 +8,19 @@ them, and may only use flavors that every site has with the same vCPUs and
 RAM. Node groups are defined once and repeated on every site, each with that
 site's own flavor.
 
-The flavors of a site and the networks of a VPC are OpenStack's: catalog asks
-for them through ``site_infrastructure``, which ``marketplace_openstack``
-fills from its ``ready()``, so catalog imports nothing of OpenStack.
+The flavors of a site and the networks of a VPC are read from the OpenStack
+models, as typed values (SiteFlavor, VpcNetwork).
 """
 
 import copy
 import dataclasses
 import uuid
-from typing import Any, Protocol
 
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from waldur_core.core.slots import Slot
 from waldur_core.core.utils import is_uuid_like
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.common.serializers import (
-    K8S_CLUSTER_CONFIG_FIELD_TYPE,
-    K8S_INFRASTRUCTURE_CUSTOMER_VPC,
-    K8S_INFRASTRUCTURE_PROVIDER_FIXED,
-    K8S_NODE_CONFIGURATION_WORKERS_PER_SITE,
-    K8S_TOPOLOGY_CUSTOMER_CHOICE,
-    K8S_TOPOLOGY_DATACENTER_COUNTS,
-)
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import offering_resources
 from waldur_mastermind.marketplace.enums import (
@@ -40,6 +29,15 @@ from waldur_mastermind.marketplace.enums import (
     OPENSTACK_VOLUME_OFFERING,
     OfferingStates,
 )
+from waldur_mastermind.marketplace_k8s.constants import (
+    K8S_CLUSTER_CONFIG_FIELD_TYPE,
+    K8S_INFRASTRUCTURE_CUSTOMER_VPC,
+    K8S_INFRASTRUCTURE_PROVIDER_FIXED,
+    K8S_NODE_CONFIGURATION_WORKERS_PER_SITE,
+    K8S_TOPOLOGY_CUSTOMER_CHOICE,
+    K8S_TOPOLOGY_DATACENTER_COUNTS,
+)
+from waldur_openstack import models as openstack_models
 
 
 @dataclasses.dataclass(frozen=True)
@@ -65,37 +63,39 @@ class VpcNetwork:
     subnets: tuple[VpcSubnet, ...]
 
 
-class SiteInfrastructure(Protocol):
-    def flavors(
-        self, service_settings: structure_models.ServiceSettings
-    ) -> list[SiteFlavor]:
-        """The flavors of the cloud a site offering is the scope of."""
-        ...
-
-    def networks(self, vpc_scope: Any) -> list[VpcNetwork]:
-        """The internal networks of a VPC, by the scope of its resource;
-        none for a scope that is not a tenant."""
-        ...
-
-
-site_infrastructure = Slot[SiteInfrastructure](
-    "k8s_site_infrastructure",
-    providing_app="waldur_mastermind.marketplace_openstack",
-)
-# Checked by waldur.marketplace.E001 with the kernel's hooks.
-SLOTS: tuple[Slot, ...] = (site_infrastructure,)
-
-
 def _site_flavor_list(service_settings) -> list[SiteFlavor]:
-    if (provider := site_infrastructure.get()) is None:
-        return []
-    return provider.flavors(service_settings)
+    """The flavors of the cloud a site offering is the scope of."""
+    return [
+        SiteFlavor(
+            uuid=flavor.uuid.hex,
+            name=flavor.name,
+            cores=flavor.cores,
+            ram=flavor.ram,
+            disk=flavor.disk,
+        )
+        for flavor in openstack_models.Flavor.objects.filter(settings=service_settings)
+    ]
 
 
 def _vpc_networks(vpc_scope) -> list[VpcNetwork]:
-    if vpc_scope is None or (provider := site_infrastructure.get()) is None:
+    """The internal networks of a VPC, by the scope of its resource; none for
+    a scope that is not a tenant."""
+    if not isinstance(vpc_scope, openstack_models.Tenant):
         return []
-    return provider.networks(vpc_scope)
+    networks = openstack_models.Network.objects.filter(
+        tenant=vpc_scope, is_external=False
+    ).prefetch_related("subnets")
+    return [
+        VpcNetwork(
+            uuid=network.uuid.hex,
+            name=network.name,
+            subnets=tuple(
+                VpcSubnet(uuid=subnet.uuid.hex, name=subnet.name, cidr=subnet.cidr)
+                for subnet in network.subnets.all()
+            ),
+        )
+        for network in networks
+    ]
 
 
 FIXED_SITES_KEY = "fixed_openstack_offerings"

@@ -8,12 +8,12 @@ from rest_framework.exceptions import ValidationError
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.common.serializers import validate_options
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
-from waldur_mastermind.marketplace.catalog.options import k8s_sites
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     OfferingStates,
 )
 from waldur_mastermind.marketplace.tests import factories
+from waldur_mastermind.marketplace_k8s import sites as k8s_sites
 from waldur_mastermind.proposal.utils import normalize_option_values
 from waldur_openstack.tests import factories as openstack_factories
 

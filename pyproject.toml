@@ -142,6 +142,7 @@ waldur_marketplace = "waldur_mastermind.marketplace.extension:MarketplaceExtensi
 waldur_marketplace_metrics = "waldur_mastermind.marketplace_metrics.extension:MarketplaceMetricsExtension"
 waldur_marketplace_openportal = "waldur_mastermind.marketplace_openportal.extension:MarketplaceOpenPortalExtension"
 waldur_marketplace_openportal_remote = "waldur_mastermind.marketplace_openportal_remote.extension:MarketplaceOpenPortalRemoteExtension"
+waldur_marketplace_k8s = "waldur_mastermind.marketplace_k8s.extension:MarketplaceK8sExtension"
 waldur_marketplace_openstack = "waldur_mastermind.marketplace_openstack.extension:MarketplaceOpenStackExtension"
 waldur_marketplace_rancher = "waldur_mastermind.marketplace_rancher.extension:MarketplaceRancherExtension"
 waldur_marketplace_script = "waldur_mastermind.marketplace_script.extension:MarketplaceScriptExtension"

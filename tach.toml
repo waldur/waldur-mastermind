@@ -120,6 +120,7 @@ depends_on = [
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.offering_merge",
     "waldur_mastermind.marketplace.resources",
+    "waldur_mastermind.marketplace_k8s",
     "waldur_mastermind.marketplace_metrics",
     "waldur_mastermind.marketplace_site_agent",
     "waldur_mastermind.policy",
@@ -317,6 +318,18 @@ depends_on = [
 ]
 
 [[modules]]
+path = "waldur_mastermind.marketplace_k8s"
+layer = "integrations"
+depends_on = [
+    "waldur_core.structure",
+    "waldur_mastermind.common",
+    "waldur_mastermind.marketplace.catalog",
+    "waldur_mastermind.marketplace.enums",
+    "waldur_mastermind.marketplace.managers",
+    "waldur_openstack",
+]
+
+[[modules]]
 path = "waldur_mastermind.marketplace_openstack"
 layer = "integrations"
 depends_on = [
@@ -454,6 +467,7 @@ depends_on = [
     "waldur_mastermind.marketplace.processors",
     "waldur_mastermind.marketplace.resource_projects",
     "waldur_mastermind.marketplace.resources",
+    "waldur_mastermind.marketplace_k8s",
     "waldur_mastermind.proposal",
     "waldur_mastermind.support",
 ]

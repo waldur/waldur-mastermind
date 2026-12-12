@@ -21,7 +21,6 @@ from waldur_core.permissions.models import UserRole
 from waldur_core.permissions.utils import get_users
 from waldur_core.structure.exceptions import ServiceBackendError
 from waldur_mastermind.common.serializers import (
-    K8S_CLUSTER_CONFIG_FIELD_TYPE,
     OPTION_GROUP_MAIN,
     OPTION_GROUPS,
     RESOURCE_REFERENCE_FIELD_TYPE,
@@ -41,6 +40,7 @@ from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders.utils import format_limits_list, get_order_url
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import services as resources_services
+from waldur_mastermind.marketplace_k8s.constants import K8S_CLUSTER_CONFIG_FIELD_TYPE
 from waldur_mastermind.proposal import models as proposal_models
 from waldur_mastermind.support import backend as support_backend
 from waldur_mastermind.support import exceptions as support_exceptions

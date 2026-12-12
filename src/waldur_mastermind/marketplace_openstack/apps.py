@@ -70,7 +70,6 @@ class MarketplaceOpenStackConfig(AppConfig):
             chat_tools,  # noqa: F401 registers VM chat tools
             handlers,
             importers,
-            k8s_site_infrastructure,
             processors,
             utils,
         )
@@ -79,8 +78,6 @@ class MarketplaceOpenStackConfig(AppConfig):
 
         # Instance and volume metrics are read from Nova, not reported.
         metrics_ingest.RESERVED_KEYS.update(INSTANCE_METRIC_KEYS + VOLUME_METRIC_KEYS)
-
-        k8s_site_infrastructure.register()
 
         signals.post_save.connect(
             handlers.create_offering_from_tenant,

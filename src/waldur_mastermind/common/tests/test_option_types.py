@@ -178,11 +178,11 @@ class OptionTypeHooksTest(SimpleTestCase):
     """The runners call every declared type's hooks; catalog and orders call
     the runners instead of naming the modules that hold a type's rules."""
 
-    def test_kubernetes_types_are_the_marketplace_s_and_keep_their_place(self):
+    def test_kubernetes_types_are_declared_by_their_app_and_keep_their_place(self):
         for name in ("k8s_cluster_config", "k8s_egress_rules"):
             self.assertEqual(
                 type(option_types.get(name)).__module__,
-                "waldur_mastermind.marketplace.option_types",
+                "waldur_mastermind.marketplace_k8s.option_types",
             )
         self.assertEqual(option_types.declarable_names(), API_TYPE_ENUM)
 
