@@ -1314,7 +1314,7 @@ def call_form_name(name, call):
 def _copy_call_forms(form_ids, source, new_call):
     """Copies of the source call's forms ``form_ids`` for the new call, by the
     source form's pk. A form used more than once is copied once. The copies
-    belong to the new call's organisation."""
+    belong to the new call's organisation and are the new call's own."""
     copies = {}
     for form in checklist_models.Checklist.objects.filter(
         pk__in=[pk for pk in form_ids if pk is not None]
@@ -1323,6 +1323,7 @@ def _copy_call_forms(form_ids, source, new_call):
         copy = checklist_copying.copy_checklist(form, call_form_name(name, new_call))
         copy.organization_id = new_call.manager.customer_id
         copy.save(update_fields=["organization"])
+        proposal_models.CallOwnedForm.objects.create(call=new_call, checklist=copy)
         copies[form.pk] = copy
     return copies
 

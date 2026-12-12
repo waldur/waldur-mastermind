@@ -13,6 +13,34 @@ from waldur_core.structure import models as structure_models
 from . import enums, models, utils
 
 
+class _EditableOnly:
+    """A related field that takes only what lies in the checklists the caller
+    may edit: the ``editable_checklists`` the checklist administration puts
+    in the context, None when they may edit any."""
+
+    # The lookup from the field's model to its checklist.
+    checklist_lookup = "checklist"
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        editable = self.context.get("editable_checklists")
+        if editable is None:
+            return queryset
+        return queryset.filter(**{f"{self.checklist_lookup}__in": editable})
+
+
+class EditableChecklistField(_EditableOnly, serializers.HyperlinkedRelatedField):
+    checklist_lookup = "pk"
+
+
+class EditableQuestionField(_EditableOnly, serializers.HyperlinkedRelatedField):
+    pass
+
+
+class EditableQuestionSlugField(_EditableOnly, serializers.SlugRelatedField):
+    pass
+
+
 class ChecklistSerializer(
     core_serializers.AugmentedSerializerMixin, serializers.HyperlinkedModelSerializer
 ):
@@ -97,7 +125,7 @@ class QuestionOptionsSerializer(
 
 
 class QuestionOptionsAdminSerializer(QuestionOptionsSerializer):
-    question = serializers.HyperlinkedRelatedField(
+    question = EditableQuestionField(
         queryset=models.Question.objects.all(),
         required=True,
         view_name="checklists-admin-questions-detail",
@@ -193,14 +221,14 @@ class QuestionDependencySerializer(
     core_serializers.AugmentedSerializerMixin, serializers.HyperlinkedModelSerializer
 ):
     required_answer_value = AnyJSONField(required=False)
-    question = serializers.HyperlinkedRelatedField(
+    question = EditableQuestionField(
         queryset=models.Question.objects.all(),
         required=True,
         view_name="checklists-admin-questions-detail",
         lookup_field="uuid",
     )
     question_name = serializers.CharField(source="question.description", read_only=True)
-    depends_on_question = serializers.HyperlinkedRelatedField(
+    depends_on_question = EditableQuestionField(
         queryset=models.Question.objects.all(),
         required=True,
         view_name="checklists-admin-questions-detail",
@@ -217,6 +245,14 @@ class QuestionDependencySerializer(
         required_answer_value = attrs.get("required_answer_value")
         operator = attrs.get("operator")
 
+        if (
+            self.context.get("editable_checklists") is not None
+            and question.checklist_id != depends_on_question.checklist_id
+        ):
+            # A form's editors may change its questions under another form.
+            raise serializers.ValidationError(
+                "A question can only depend on a question of its own form."
+            )
         error = dependency_error(
             question, depends_on_question, operator, required_answer_value
         )
@@ -287,7 +323,7 @@ class QuestionSerializer(
         child=serializers.CharField(), required=False
     )
     question_options = QuestionOptionsSerializer(many=True, read_only=True)
-    parent = serializers.SlugRelatedField(
+    parent = EditableQuestionSlugField(
         slug_field="uuid",
         queryset=models.Question.objects.all(),
         required=False,
@@ -297,7 +333,7 @@ class QuestionSerializer(
             "per row in the group's answer."
         ),
     )
-    section = serializers.SlugRelatedField(
+    section = EditableQuestionSlugField(
         slug_field="uuid",
         queryset=models.Question.objects.all(),
         required=False,
@@ -667,7 +703,7 @@ class QuestionWithAnswerReviewerSerializer(QuestionWithAnswerSerializer):
 
 class QuestionAdminSerializer(QuestionSerializer):
     question_options = QuestionOptionsAdminSerializer(many=True, read_only=True)
-    checklist = serializers.HyperlinkedRelatedField(
+    checklist = EditableChecklistField(
         queryset=models.Checklist.objects.all(),
         required=True,
         view_name="checklists-admin-detail",

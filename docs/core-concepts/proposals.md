@@ -453,8 +453,9 @@ actions.
 
 A duplicated call uses the source call's step forms and application form
 (`compliance_checklist`). With `copy_forms` on the duplicate request it gets
-its own copies instead, named `<form> (<new call>)` and owned by the call's
-organization: the application form always, the step forms when
+its own copies instead, named `<form> (<new call>)`, of the call's
+organization and the new call's own ([A call's own forms](#a-calls-own-forms)):
+the application form always, the step forms when
 `copy_workflow_steps` is set. A form two steps use is copied once and both
 steps use the copy. Answers are never copied.
 
@@ -1832,6 +1833,36 @@ Question.objects.create(
     order=2
 )
 ```
+
+### A call's own forms
+
+A form (checklist) belongs to the whole portal, to an organization, or to one
+call (`CallOwnedForm`). Whoever may update a call (`CALL.UPDATE`: its call
+managers, and the call organizers of its organization) edits and copies the
+questions, and edits the options and dependencies, of the call's own forms
+through the checklist administration (`/api/checklists-admin*`). There they also
+read, without changing them, the other forms the call uses as its application
+form or a step's, archived calls included, and see no other form.
+
+- A form that an imported call document defines is the imported call's own,
+  and so are the copies a call duplicated with `copy_forms` gets. On upgrade,
+  a form became a call's own where that call alone used it and the form
+  belonged to the call's organization.
+- No other call can take up a call's own form. `step_checklists` and
+  `available_compliance_checklists` leave out other calls' own forms when
+  given `call_uuid`, the call being configured; without it, they leave out
+  those of the calls the caller does not configure.
+- An archived call keeps its forms but no longer keeps other calls from them:
+  any call may take them up again. Activated again, the call edits them as
+  long as no other call has taken them up.
+- A call duplicated without `copy_forms` keeps using its source's forms.
+  While two calls use a form, only staff edit it.
+- A call's `compliance_checklist_shared` says whether its application form is
+  shared: not the call's own, or used by another call too. Only staff edit a
+  shared form.
+- The forms of an archived call, and forms people have answered, stay with
+  staff. So do creating, copying and deleting forms, changing a form's type
+  or organization, and moving a question to another form.
 
 ### Automatic Checklist Assignment
 
