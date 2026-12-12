@@ -27,9 +27,10 @@ plan priced per quarter) is billed for its whole period and spread over its
 months. Beside it, ``invoice_total`` is what the reference month's own
 invoice bills: such a cost in full in the month it falls due, nothing of it
 in the other months. What the orders of the change bill into the current
-month (the rest of the month of an added resource, a year billed ahead, the
-one-off fees) is ``current_month_total``. Usage-based components are not
-estimated, since there is no usage to bill; they are listed with the reason.
+month (the rest of the month of an added resource, a quarter or a year
+billed ahead, the one-off fees) is ``current_month_total``. Usage-based
+components are not estimated, since there is no usage to bill; they are
+listed with the reason.
 
 The figures (``monthly_total``, ``invoice_total``, ``yearly_total``,
 ``one_off_total``, ``current_month_total``) are gross: before credit and
@@ -167,7 +168,8 @@ class Line:
     period_unit: str = ""
     # Whether the reference month's invoice bills the line. A line billed
     # for a longer period is due in one month of it only: a quarterly cost
-    # in the first month of the quarter, an annual one in the month of the
+    # in the first month of the quarter (or, for the quarter a resource is
+    # created in, its creation month), an annual one in the month of the
     # resource's anniversary.
     is_due: bool = True
 
@@ -720,7 +722,8 @@ def _bill_long_periods(resource, invoice, start, end, period_invoices, due) -> d
     that each month carries its share:
 
     - quarterly and annual limits, the annual one on the invoice of the
-      resource's anniversary month (see ``_anniversary_invoice``);
+      resource's anniversary month (see ``_anniversary_invoice``); the
+      quarter a resource is created in falls due in its creation month;
     - the fixed fee of a plan priced per quarter, which the first month of a
       quarter bills.
 
@@ -741,7 +744,11 @@ def _bill_long_periods(resource, invoice, start, end, period_invoices, due) -> d
             if not months:
                 continue
             target = invoice
-            is_due = start.month in QUARTER_START_MONTHS
+            # A quarter falls due in its first month, and the quarter a
+            # resource is created in falls due in the month it is created.
+            is_due = start.month in QUARTER_START_MONTHS or _created_in(
+                resource, invoice
+            )
             if effective.limit_period == LimitPeriods.ANNUAL:
                 target = _anniversary_invoice(resource, invoice, period_invoices)
                 is_due = target == invoice
@@ -776,6 +783,12 @@ def _bill_long_periods(resource, invoice, start, end, period_invoices, due) -> d
             if is_due:
                 due.add(pk)
     return periods
+
+
+def _created_in(resource, invoice) -> bool:
+    """Whether ``resource`` was created in the month ``invoice`` bills."""
+    created = timezone.localtime(resource.created)
+    return (created.year, created.month) == (invoice.year, invoice.month)
 
 
 def _anniversary_invoice(resource, invoice, period_invoices):

@@ -1410,15 +1410,17 @@ class ReferenceInvoiceTest(SimulationTestBase):
         # From the next quarter on, the resource costs nothing.
         self.assertEqual(estimate.monthly_difference, Decimal("-10.00"))
 
-    def test_quarterly_resource_added_mid_quarter_is_billed_next_quarter(self):
+    def test_quarterly_resource_added_mid_quarter_bills_its_quarter_now(self):
         plan = self.make_plan([quarterly_cores()])
         self.run_month("2026-12-01")
         self.run_month("2027-01-01")
-        self.run_month("2027-02-01")
+        # No February invoice yet, so February can be estimated; the order
+        # opens it.
         with freeze_time("2027-02-10"):
             changes = [
                 Change("add", plan=plan, project=self.project, limits={"cores": 3})
             ]
+            february = billing_simulation.estimate(self.customer, changes, FEBRUARY)
             march = billing_simulation.estimate(self.customer, changes, MARCH)
             april = billing_simulation.estimate(
                 self.customer, changes, datetime.date(2027, 4, 1)
@@ -1428,9 +1430,14 @@ class ReferenceInvoiceTest(SimulationTestBase):
         self.run_month("2027-04-01")
         self.run_month("2027-05-01")
 
+        # February, the creation month, bills the whole first quarter.
+        self.assertEqual(self.invoice(2027, 2).price, Decimal("30.00"))
+        self.assertEqual(february.changed.invoice_total, Decimal("30.00"))
+        self.assertEqual(march.current_month_total, Decimal("30.00"))
         self.assertEqual(self.invoice(2027, 3).price, Decimal(0))
         self.assertEqual(march.changed.invoice_total, Decimal(0))
         self.assertEqual(march.changed.monthly_total, Decimal("10.00"))
+        # April bills the second quarter only.
         self.assertEqual(self.invoice(2027, 4).price, Decimal("30.00"))
         self.assertEqual(april.changed.invoice_total, Decimal("30.00"))
 
@@ -1565,3 +1572,115 @@ class CreditProjectionTest(SimulationTestBase):
             after = billing_simulation.estimate(self.customer, [], JANUARY)
         self.assertEqual(after.current.credit_compensation, Decimal("8.90"))
         self.assertEqual(during.current.credit_compensation, Decimal("8.90"))
+
+
+class QuarterlyCreationTest(SimulationTestBase):
+    """A quarterly limit is billed its whole quarter when the resource is
+    created, whatever month of the quarter that is."""
+
+    def setUp(self):
+        super().setUp()
+        self.plan = self.make_plan([quarterly_cores()])
+
+    def items(self, resource):
+        return invoice_models.InvoiceItem.objects.filter(
+            resource=resource, unit_price__gte=0
+        ).order_by("invoice__year", "invoice__month")
+
+    def create(self, day, limits=None):
+        with freeze_time(day):
+            return self.activate(self.plan, limits or {"cores": 3})
+
+    def test_created_mid_quarter_bills_the_quarter_on_the_creation_invoice(self):
+        self.run_month("2026-12-01")
+        resource = self.create("2026-12-12")
+
+        (item,) = self.items(resource)
+        self.assertEqual((item.invoice.year, item.invoice.month), (2026, 12))
+        self.assertEqual(item.start.date(), datetime.date(2026, 10, 1))
+        self.assertEqual(item.end.date(), datetime.date(2026, 12, 31))
+        self.assertEqual(item.quantity, 3)
+        self.assertEqual(self.invoice(2026, 12).price, Decimal("30.00"))
+
+    def test_next_quarter_bills_only_the_next_quarter(self):
+        self.run_month("2027-02-01")
+        resource = self.create("2027-02-10")
+        for day in ("2027-03-01", "2027-04-01", "2027-05-01", "2027-06-01"):
+            self.run_month(day)
+
+        periods = [
+            (item.invoice.month, item.start.date(), item.end.date())
+            for item in self.items(resource)
+        ]
+        self.assertEqual(
+            periods,
+            [
+                (2, datetime.date(2027, 1, 1), datetime.date(2027, 3, 31)),
+                (4, datetime.date(2027, 4, 1), datetime.date(2027, 6, 30)),
+            ],
+        )
+
+    def test_invoice_created_after_the_resource_does_not_bill_it_again(self):
+        # No February invoice yet: the creation opens it.
+        self.run_month("2027-01-01")
+        resource = self.create("2027-02-10")
+        self.run_month("2027-02-01")
+        self.run_month("2027-03-01")
+
+        (item,) = self.items(resource)
+        self.assertEqual(item.invoice.month, 2)
+        self.assertEqual(self.invoice(2027, 3).price, Decimal(0))
+
+    def test_recovered_resource_is_not_billed_the_quarter_again(self):
+        self.run_month("2027-02-01")
+        resource = self.create("2027-02-10")
+        with freeze_time("2027-03-05"):
+            self.run_month("2027-03-01")
+            resource.state = ResourceStates.ERRED
+            resource.save()
+            resource.state = ResourceStates.OK
+            resource.save()
+
+        self.assertEqual(self.items(resource).count(), 1)
+
+    def test_created_and_terminated_within_the_part_quarter_is_billed(self):
+        self.run_month("2026-12-01")
+        resource = self.create("2026-12-12")
+        with freeze_time("2026-12-20"):
+            self.terminate(resource)()
+        self.run_month("2027-01-01")
+
+        self.assertEqual(self.invoice(2026, 12).price, Decimal("30.00"))
+        self.assertEqual(self.invoice(2027, 1).price, Decimal(0))
+
+    def test_created_in_the_first_month_bills_as_before(self):
+        self.run_month("2027-01-01")
+        resource = self.create("2027-01-10")
+        self.run_month("2027-02-01")
+        self.run_month("2027-03-01")
+
+        (item,) = self.items(resource)
+        self.assertEqual(item.invoice.month, 1)
+        self.assertEqual(item.start.date(), datetime.date(2027, 1, 1))
+        self.assertEqual(item.end.date(), datetime.date(2027, 3, 31))
+        self.assertEqual(self.invoice(2027, 1).price, Decimal("30.00"))
+        self.assertEqual(self.invoice(2027, 2).price, Decimal(0))
+
+    def test_limit_change_later_in_the_quarter_updates_its_item(self):
+        self.run_month("2027-02-01")
+        resource = self.create("2027-02-10")
+        self.run_month("2027-03-01")
+        with freeze_time("2027-03-01"):
+            resource.refresh_from_db()
+            resource.limits = {"cores": 6}
+            resource.save()
+
+        (item,) = self.items(resource)
+        self.assertEqual(item.invoice.month, 2)
+        self.assertEqual(len(item.details["resource_limit_periods"]), 2)
+        # 59 days at 3 and 31 days at 6, over the quarter's 90.
+        self.assertEqual(
+            round(Decimal(item.quantity), 4),
+            round(Decimal(3 * 59 + 6 * 31) / 90, 4),
+        )
+        self.assertEqual(self.invoice(2027, 3).price, Decimal(0))
