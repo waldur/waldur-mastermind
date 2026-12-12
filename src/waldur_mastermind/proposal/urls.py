@@ -295,3 +295,23 @@ urlpatterns += [
         name="reviewer-invitation-decline",
     ),
 ]
+
+# The signed-in user's calendar feed, and the feed itself, read by a calendar
+# client with the token in its address.
+urlpatterns += [
+    re_path(
+        r"^api/proposal-calendar-feed/$",
+        views.CalendarFeedViewSet.as_view({"get": "current", "post": "create"}),
+        name="proposal-calendar-feed",
+    ),
+    re_path(
+        r"^api/proposal-calendar-feed/revoke/$",
+        views.CalendarFeedViewSet.as_view({"post": "revoke"}),
+        name="proposal-calendar-feed-revoke",
+    ),
+    re_path(
+        r"^api/proposal-calendar-feed/(?P<token>[A-Za-z0-9_-]{20,100})\.ics$",
+        views.CalendarFeedIcsView.as_view(),
+        name="proposal-calendar-feed-ics",
+    ),
+]

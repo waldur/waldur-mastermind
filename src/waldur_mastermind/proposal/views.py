@@ -24,13 +24,22 @@ from django.db.models import (
 from django.db.models.functions import Coalesce
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
+from django.urls import reverse
 from django.utils import timezone as timezone
 from django.utils.http import content_disposition_header
 from django.utils.translation import gettext_lazy as _
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
-from rest_framework import decorators, exceptions, mixins, response, status, viewsets
+from rest_framework import (
+    decorators,
+    exceptions,
+    mixins,
+    response,
+    status,
+    views,
+    viewsets,
+)
 from rest_framework import permissions as rf_permissions
 from rest_framework.throttling import UserRateThrottle
 
@@ -90,6 +99,7 @@ from waldur_mastermind.proposal import (
     assignments,
     budgets,
     bulk_decisions,
+    call_calendar,
     call_team,
     call_templates,
     call_transfer,
@@ -1800,6 +1810,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         ],
         # Checked in the action body: _workflow_reader_call.
         "workflow_description": [CALL_WORKFLOW_READ_ACCESS],
+        "calendar": [CALL_WORKFLOW_READ_ACCESS],
         # A read in the action body (_workflow_reader_call); a write needs
         # UPDATE_CALL, from unsafe_methods_permissions.
         "schedule_round": [CALL_WORKFLOW_READ_WRITE_ACCESS],
@@ -2546,6 +2557,66 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         return response.Response(
             serializers.WorkflowDescriptionSerializer(
                 workflow_description.describe_call(call)
+            ).data
+        )
+
+    @extend_schema(
+        summary="The call's calendar",
+        description=(
+            "The call's dates in a range of days, of all its rounds or one: "
+            "each round's opening, cut-off and decision date, and each "
+            "evaluation step's planned window up to its due date, read off the "
+            "rounds' schedules; plus the non-working days of the call's "
+            "calendar in the range. A month by default; at most 400 days. "
+            "For those who configure the call, staff and support."
+        ),
+        parameters=[
+            OpenApiParameter(
+                "start",
+                OpenApiTypes.DATE,
+                OpenApiParameter.QUERY,
+                description="First day; the first of this month by default.",
+            ),
+            OpenApiParameter(
+                "end",
+                OpenApiTypes.DATE,
+                OpenApiParameter.QUERY,
+                description="Last day; the end of the start's month by default.",
+            ),
+            OpenApiParameter(
+                "round_uuid",
+                OpenApiTypes.UUID,
+                OpenApiParameter.QUERY,
+                description="Only this round of the call.",
+                extensions={
+                    "x-waldur-operation-id": "proposal_protected_calls_rounds_list"
+                },
+            ),
+        ],
+        request=None,
+        responses={200: serializers.CallCalendarSerializer},
+    )
+    @decorators.action(detail=True, methods=["get"])
+    def calendar(self, request, uuid=None):
+        call = self._workflow_reader_call()
+        query = serializers.CallCalendarQuerySerializer(
+            data=request.query_params,
+            context={"timezone": WorkingCalendar.for_call(call).tz},
+        )
+        query.is_valid(raise_exception=True)
+        call_round = None
+        if "round_uuid" in query.validated_data:
+            call_round = get_object_or_404(
+                call.round_set, uuid=query.validated_data["round_uuid"]
+            )
+        return response.Response(
+            serializers.CallCalendarSerializer(
+                call_calendar.call_calendar(
+                    call,
+                    query.validated_data["start"],
+                    query.validated_data["end"],
+                    call_round,
+                )
             ).data
         )
 
@@ -16477,3 +16548,103 @@ class StepDiscussionViewSet(ReadOnlyActionsViewSet):
                 many=True,
             ).data
         )
+
+
+def _feed_url(request, token):
+    return request.build_absolute_uri(
+        reverse("proposal-calendar-feed-ics", kwargs={"token": token})
+    )
+
+
+class CalendarFeedViewSet(viewsets.ViewSet):
+    """The signed-in user's iCal feed of the deadlines and meetings of the
+    calls they take part in (call_calendar)."""
+
+    access_declarations = {
+        "current": [access.owned("The caller's own feed.")],
+        "create": [access.owned("The caller's own feed.")],
+        "revoke": [access.owned("The caller's own feed.")],
+    }
+
+    @extend_schema(
+        summary="Whether the caller has a calendar feed",
+        operation_id="proposal_calendar_feed_retrieve",
+        request=None,
+        responses={200: serializers.CalendarFeedSerializer},
+    )
+    def current(self, request):
+        feed = models.CalendarFeed.objects.filter(user=request.user).first()
+        return response.Response(
+            serializers.CalendarFeedSerializer(
+                {
+                    "active": feed is not None,
+                    "created": feed.created if feed else None,
+                    "last_used_at": feed.last_used_at if feed else None,
+                }
+            ).data
+        )
+
+    @extend_schema(
+        summary="Make the caller's calendar feed",
+        description=(
+            "Make the caller's iCal feed and return its address, this once: "
+            "only a hash of its token is kept. An earlier feed's address stops "
+            "working. The feed lists the deadlines and meetings of the calls "
+            "the caller manages or takes part in, as panel member, reviewer, "
+            "panel chair or holder of a proposal role; nothing of any proposal."
+        ),
+        request=None,
+        responses={201: serializers.CalendarFeedCreatedSerializer},
+    )
+    def create(self, request):
+        token = call_calendar.create_feed(request.user)
+        feed = models.CalendarFeed.objects.get(user=request.user)
+        return response.Response(
+            serializers.CalendarFeedCreatedSerializer(
+                {"url": _feed_url(request, token), "created": feed.created}
+            ).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    @extend_schema(
+        summary="Revoke the caller's calendar feed",
+        description="Its address answers 404 from now on.",
+        request=None,
+        responses={204: None},
+    )
+    @decorators.action(detail=False, methods=["post"])
+    def revoke(self, request):
+        call_calendar.revoke_feed(request.user)
+        return response.Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class CalendarFeedIcsView(views.APIView):
+    """A calendar feed, read by a calendar client with the token in its
+    address; no sign-in."""
+
+    permission_classes = []
+    authentication_classes = []
+    access_declarations = {
+        "get": [
+            access.custom(
+                "Anyone with the feed's token, which only its owner was shown; "
+                "it lists that owner's calls' dates."
+            )
+        ]
+    }
+
+    @extend_schema(
+        summary="A calendar feed as iCalendar",
+        operation_id="proposal_calendar_feed_ics_retrieve",
+        request=None,
+        responses={(200, "text/calendar"): OpenApiTypes.STR},
+    )
+    def get(self, request, token):
+        feed = call_calendar.feed_of_token(token)
+        if feed is None:
+            raise Http404
+        content = call_calendar.feed(feed.user)
+        result = HttpResponse(content, content_type="text/calendar; charset=utf-8")
+        result["Content-Disposition"] = 'inline; filename="waldur-calls.ics"'
+        result["Cache-Control"] = "private, max-age=300"
+        return result

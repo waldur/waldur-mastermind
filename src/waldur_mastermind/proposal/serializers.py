@@ -74,6 +74,7 @@ from waldur_mastermind.matrix_chat import models as matrix_models
 from waldur_mastermind.proposal import (
     activity,
     archive,
+    call_calendar,
     call_templates,
     change_requests,
     coi_declarations,
@@ -15470,6 +15471,95 @@ class RoundScheduleSerializer(serializers.Serializer):
 class ApplyRoundScheduleResponseSerializer(serializers.Serializer):
     moved = serializers.IntegerField(help_text="Deadlines moved.")
     schedule = RoundScheduleSerializer()
+
+
+class CallCalendarQuerySerializer(serializers.Serializer):
+    start = serializers.DateField(
+        required=False, help_text="First day; the first of this month by default."
+    )
+    end = serializers.DateField(
+        required=False, help_text="Last day; the end of the start's month by default."
+    )
+    round_uuid = serializers.UUIDField(
+        required=False, help_text="Only this round of the call."
+    )
+
+    def validate(self, attrs):
+        # Today where the call's deadlines fall, when the view says.
+        today = timezone.localdate(timezone=self.context.get("timezone"))
+        start = attrs.get("start") or today.replace(day=1)
+        if "end" in attrs:
+            end = attrs["end"]
+        else:
+            following = (start.replace(day=1) + timedelta(days=32)).replace(day=1)
+            end = following - timedelta(days=1)
+        if end < start:
+            raise serializers.ValidationError(
+                {"end": _("The end is before the start.")}
+            )
+        if (end - start).days > call_calendar.MAX_RANGE_DAYS:
+            raise serializers.ValidationError(
+                {
+                    "end": _("At most %(days)s days at a time.")
+                    % {"days": call_calendar.MAX_RANGE_DAYS}
+                }
+            )
+        attrs["start"], attrs["end"] = start, end
+        return attrs
+
+
+class CallCalendarEventSerializer(serializers.Serializer):
+    uid = serializers.CharField(help_text="Stable identifier of the event.")
+    kind = serializers.ChoiceField(choices=call_calendar.EventKinds.CHOICES)
+    title = serializers.CharField()
+    start = serializers.DateTimeField()
+    end = serializers.DateTimeField(
+        help_text="For a step, its due date; for a round's date, its start."
+    )
+    all_day = serializers.BooleanField()
+    meeting = serializers.BooleanField(
+        help_text="A step run once per round for the whole round, such as a "
+        "panel meeting."
+    )
+    call_uuid = serializers.UUIDField()
+    call_name = serializers.CharField()
+    round_uuid = serializers.UUIDField()
+    round_name = serializers.CharField()
+    step_uuid = serializers.UUIDField(allow_null=True)
+    step_key = serializers.CharField(allow_blank=True)
+    step_name = serializers.CharField(allow_blank=True)
+    source = serializers.ChoiceField(choices=ScheduleSources.CHOICES, allow_null=True)
+    warnings = serializers.ListField(
+        child=serializers.ChoiceField(choices=ScheduleWarnings.CHOICES)
+    )
+
+
+class CallCalendarSerializer(serializers.Serializer):
+    start = serializers.DateField()
+    end = serializers.DateField()
+    calendar = WorkingCalendarSerializer()
+    events = CallCalendarEventSerializer(many=True)
+    days_off = DayOffSerializer(
+        many=True,
+        help_text="Non-working days in the range; empty when the calendar does "
+        "not count them.",
+    )
+
+
+class CalendarFeedSerializer(serializers.Serializer):
+    active = serializers.BooleanField()
+    created = serializers.DateTimeField(allow_null=True)
+    last_used_at = serializers.DateTimeField(
+        allow_null=True, help_text="When a calendar client last read the feed."
+    )
+
+
+class CalendarFeedCreatedSerializer(serializers.Serializer):
+    url = serializers.URLField(
+        help_text="The feed's address, shown this once: only its hash is kept. "
+        "Subscribe to it from a calendar client."
+    )
+    created = serializers.DateTimeField()
 
 
 class CompleteRoundWorkflowStepSerializer(serializers.Serializer):

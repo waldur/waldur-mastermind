@@ -194,17 +194,25 @@ def _running(call_round, calendar, round_steps):
     return active, pending
 
 
-def schedule(call_round) -> dict:
-    """The planned schedule of the round: see the module docstring."""
+def schedule(call_round, calendar=None, steps=None, details=True) -> dict:
+    """The planned schedule of the round: see the module docstring.
+
+    ``calendar`` and ``steps`` (``evaluation_steps`` of the call) can be
+    passed by a caller planning several rounds of one call. Without
+    ``details`` the proposals at each step and the days off are left out,
+    for a caller that reads only the dates."""
     call = call_round.call
-    calendar = WorkingCalendar.for_call(call)
+    calendar = calendar or WorkingCalendar.for_call(call)
     round_steps = {rs.call_step_id: rs for rs in call_round.steps.all()}
     anchor, anchor_source = anchor_of(call_round)
     decision, decision_source = decision_date_of(call_round)
-    active, pending = _running(call_round, calendar, round_steps)
+    if details:
+        active, pending = _running(call_round, calendar, round_steps)
+    else:
+        active, pending = {}, {}
 
     by_stage: dict[int, list] = {}
-    for step, stage in evaluation_steps(call):
+    for step, stage in steps if steps is not None else evaluation_steps(call):
         by_stage.setdefault(stage, []).append(step)
 
     planned, stages, critical = [], [], []
@@ -304,7 +312,9 @@ def schedule(call_round) -> dict:
         "steps": planned,
         "stages": stages,
         "critical_path": critical,
-        "days_off": calendar.days_off(first_day, last_day) if calendar.enabled else [],
+        "days_off": calendar.days_off(first_day, last_day)
+        if details and calendar.enabled
+        else [],
         "pending_changes_count": sum(
             group["count"] for step in planned for group in step["pending_changes"]
         ),

@@ -9310,3 +9310,20 @@ class WorkflowVersion(TimeStampedModel):
 
     def __str__(self):
         return f"{self.call or self.template} v{self.number}"
+
+
+class CalendarFeed(TimeStampedModel):
+    """A person's iCal feed of the deadlines and meetings of the calls they
+    take part in (``call_calendar``). The feed is read by URL with a token in
+    it; only the token's hash is kept."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="+",
+    )
+    token_hash = models.CharField(max_length=64, unique=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self):
+        return f"Calendar feed of {self.user}"
