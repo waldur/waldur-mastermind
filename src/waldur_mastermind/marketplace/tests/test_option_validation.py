@@ -149,22 +149,23 @@ class ValidateOrderOptionsTest(SimpleTestCase):
         )
         project = SimpleNamespace(uuid="proj-1")
         user = SimpleNamespace(username="alice")
+
+        def _fake_project_checks(opts, vals, proj, enforce_limits=True):
+            return {**vals, "project_checked": (proj.uuid, enforce_limits)}
+
+        def _fake_ref_checks(opts, vals, proj, provider=None, user=None, stored=None):
+            return {**vals, "ref_checked": (provider.uuid, user.username, stored)}
+
         with (
             mock.patch.object(
                 option_types,
                 "run_project_checks",
-                side_effect=lambda opts, vals, proj, enforce_limits=True: {
-                    **vals,
-                    "project_checked": (proj.uuid, enforce_limits),
-                },
+                side_effect=_fake_project_checks,
             ) as mock_proj,
             mock.patch.object(
                 option_validation.option_references,
                 "check_resource_references",
-                side_effect=lambda opts, vals, proj, provider=None, user=None, stored=None: {
-                    **vals,
-                    "ref_checked": (provider.uuid, user.username, stored),
-                },
+                side_effect=_fake_ref_checks,
             ) as mock_refs,
         ):
             result = option_validation.validate_order_options(
