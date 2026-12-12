@@ -70,6 +70,7 @@ from waldur_mastermind.policy.models import (
 from waldur_mastermind.policy.tests import factories as policy_factories
 from waldur_mastermind.proposal import call_templates, contributions
 from waldur_mastermind.proposal.enums import (
+    COIDetectionMethods,
     COIStatuses,
     COITypes,
     ContributorSources,
@@ -7352,6 +7353,13 @@ class ReviewerSideRoundTripTest(TestCase):
             reviewed_by=self.call_manager,
             reviewed_at=self.PAST,
             review_notes="Different department.",
+        )
+        # Reported by an evaluator role's holder with no reviewer profile.
+        proposal_factories.ConflictOfInterestFactory(
+            reviewer=None,
+            user=self.call_manager,
+            proposal=self.proposal,
+            detection_method=COIDetectionMethods.SELF_DISCLOSED,
         )
         proposal_factories.COIDisclosureFormFactory(
             reviewer=self.profile,

@@ -222,7 +222,7 @@ class ReviewAssistantTool(BaseTool):
         }
 
         coi_for_user = ConflictOfInterest.objects.filter(
-            reviewer__user=user, proposal=proposal
+            user=user, proposal=proposal
         ).values_list("coi_type", flat=True)
 
         existing_reviews = Review.objects.filter(

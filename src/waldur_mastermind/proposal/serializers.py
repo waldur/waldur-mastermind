@@ -8632,8 +8632,12 @@ class ConflictOfInterestSerializer(
 ):
     """Serializer for conflict of interest records."""
 
-    reviewer_name = serializers.ReadOnlyField(source="reviewer.user.full_name")
-    reviewer_uuid = serializers.UUIDField(source="reviewer.uuid", read_only=True)
+    # The person whose conflict it is: with or without a reviewer profile.
+    reviewer_name = serializers.ReadOnlyField(source="user.full_name")
+    reviewer_uuid = serializers.UUIDField(
+        source="reviewer.uuid", read_only=True, allow_null=True
+    )
+    user_uuid = serializers.UUIDField(source="user.uuid", read_only=True)
     proposal_name = serializers.ReadOnlyField(source="proposal.name")
     proposal_slug = serializers.ReadOnlyField(source="proposal.slug")
     proposal_uuid = serializers.UUIDField(source="proposal.uuid", read_only=True)
@@ -8664,6 +8668,7 @@ class ConflictOfInterestSerializer(
             "reviewer",
             "reviewer_uuid",
             "reviewer_name",
+            "user_uuid",
             "proposal",
             "proposal_uuid",
             "proposal_name",
@@ -11399,6 +11404,39 @@ class CallProposalRoleSerializer(
         return attrs
 
 
+class ConflictCheckApplicantSerializer(serializers.Serializer):
+    full_name = serializers.CharField(required=False, allow_null=True)
+    organization = serializers.CharField(required=False, allow_null=True)
+    affiliations = serializers.JSONField(required=False, allow_null=True)
+
+
+class ConflictCheckSerializer(serializers.Serializer):
+    """What a role's holder reads to decide on a conflict of interest."""
+
+    proposal_name = serializers.CharField()
+    project_summary = serializers.CharField(allow_blank=True)
+    applicants = ConflictCheckApplicantSerializer(
+        many=True,
+        help_text=(
+            "The applicant team, with only the attributes the call shows its "
+            "evaluators."
+        ),
+    )
+    requested_offerings = serializers.ListField(child=serializers.CharField())
+
+
+class ReportConflictSerializer(serializers.Serializer):
+    coi_type = serializers.ChoiceField(choices=COITypes.CHOICES)
+    severity = serializers.ChoiceField(
+        choices=COISeverityLevels.CHOICES,
+        required=False,
+        help_text="If omitted, the call's COI type handling decides it.",
+    )
+    description = serializers.CharField(
+        help_text="What the conflict is, for the call's managers."
+    )
+
+
 class ExpertContractSerializer(serializers.ModelSerializer):
     """An expert's contract for a call's round, or for the whole call."""
 
@@ -11575,6 +11613,13 @@ class ProposalRoleAssignmentSerializer(serializers.ModelSerializer):
             "meanwhile."
         )
     )
+    conflict_check = serializers.SerializerMethodField(
+        help_text=(
+            "While the holder is yet to confirm having no conflict of "
+            "interest: what they read to decide, before the proposal opens "
+            "to them. Null otherwise."
+        )
+    )
 
     # Another holder's email and conflict-of-interest state are for staff,
     # those overseeing the call and the holder alone; so is why their role
@@ -11587,6 +11632,7 @@ class ProposalRoleAssignmentSerializer(serializers.ModelSerializer):
         "coi_declaration_text",
         "awaits_coi_confirmation",
         "has_standing_conflict",
+        "conflict_check",
     )
 
     class Meta:
@@ -11620,6 +11666,7 @@ class ProposalRoleAssignmentSerializer(serializers.ModelSerializer):
             "is_active",
             "awaits_coi_confirmation",
             "has_standing_conflict",
+            "conflict_check",
         ]
         read_only_fields = fields
 
@@ -11642,6 +11689,14 @@ class ProposalRoleAssignmentSerializer(serializers.ModelSerializer):
         if hasattr(obj, "has_standing_conflict"):
             return obj.has_standing_conflict
         return proposal_roles.recorded_conflicts(obj.user, obj.proposal).exists()
+
+    @extend_schema_field(ConflictCheckSerializer(allow_null=True))
+    def get_conflict_check(self, obj):
+        # A conflict on record closes even this: the proposal is not theirs
+        # to read while it stands.
+        if not obj.awaits_coi_confirmation or self.get_has_standing_conflict(obj):
+            return None
+        return proposal_roles.conflict_check(obj)
 
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_coi_declaration_text(self, obj):

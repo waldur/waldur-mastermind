@@ -4519,7 +4519,7 @@ def reads_whole_proposal_q(user):
             # panel member off it, as it does an evaluator role's holder.
             & ~models.Exists(
                 ConflictOfInterest.objects.filter(
-                    reviewer__user=user,
+                    user=user,
                     proposal_id=models.OuterRef("pk"),
                     status__in=proposal_roles.BLOCKING_COI_STATUSES,
                 )
@@ -6016,8 +6016,9 @@ class ProposalRoleAssignment(
     coi_declaration_only = models.BooleanField(
         default=False,
         help_text=(
-            "The holder had no reviewer profile, so no recorded conflict could "
-            "be checked: their own declaration is all there is."
+            "The holder had no reviewer profile, so automatic conflict "
+            "detection had nothing to check them against: their own "
+            "declaration is all there is."
         ),
     )
 
@@ -6801,7 +6802,7 @@ class CallCOIConfiguration(
 def filter_conflicts_of_interest(user):
     """Filter COI records based on user's roles."""
     return (
-        Q(reviewer__user=user)  # Own COIs
+        Q(user=user)  # Own COIs
         | Q(
             call__manager__customer__callmanagingorganisation__in=managers.get_connected_call_organizers(
                 user
@@ -6819,11 +6820,26 @@ class ConflictOfInterest(
     """
     Individual COI instance between reviewer and proposal/applicant.
     Supports audit logging for compliance.
+
+    Recorded against the person (``user``), and against their reviewer
+    profile when they have one: an evaluator role's holder without a
+    profile -- a rapporteur, say -- can report a conflict too. ``user`` is
+    filled from the profile on save.
     """
 
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="conflicts_of_interest",
+        help_text=_("The person whose conflict it is."),
+    )
+    # The conflict is the person's (``user``): deleting their reviewer
+    # profile must not delete it, nor give back what it closed.
     reviewer = models.ForeignKey(
         ReviewerProfile,
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
         related_name="conflicts",
     )
     proposal = models.ForeignKey(
@@ -6921,11 +6937,21 @@ class ConflictOfInterest(
         indexes = [
             models.Index(fields=["call", "status"]),
             models.Index(fields=["reviewer", "proposal"]),
+            models.Index(fields=["user", "proposal"]),
             models.Index(fields=["coi_type", "severity"]),
         ]
 
     def __str__(self):
-        return f"COI: {self.reviewer.user.full_name} - {self.get_coi_type_display()}"
+        return f"COI: {self.user.full_name} - {self.get_coi_type_display()}"
+
+    def save(self, *args, **kwargs):
+        if self.user_id is None and self.reviewer_id is not None:
+            self.user_id = (
+                ReviewerProfile.objects.filter(pk=self.reviewer_id)
+                .values_list("user_id", flat=True)
+                .first()
+            )
+        super().save(*args, **kwargs)
 
     @classmethod
     def get_url_name(cls):

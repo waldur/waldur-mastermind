@@ -167,6 +167,11 @@ ALWAYS_SENT = (
         "proposal_withdrawn",
         [CALL_MANAGER],
     ),
+    (
+        "notify_call_managers_about_reported_conflict",
+        "conflict_reported",
+        [CALL_MANAGER],
+    ),
     ("notify_call_managers_about_new_review", "review_submitted", [CALL_MANAGER]),
     ("notify_call_managers_about_rejected_review", "review_declined", [CALL_MANAGER]),
     ("notify_manager_when_reviews_are_completed", "reviews_completed", [CALL_MANAGER]),

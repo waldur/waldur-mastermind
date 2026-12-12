@@ -249,7 +249,7 @@ class Standing:
         # call role but the call manager's holds on them.
         self.conflicted_proposal_ids = set(
             models.ConflictOfInterest.objects.filter(
-                reviewer__user=user,
+                user=user,
                 proposal__isnull=False,
                 status__in=proposal_roles.BLOCKING_COI_STATUSES,
             ).values_list("proposal_id", flat=True)
@@ -1298,7 +1298,7 @@ def _review_tasks(standing):
         .exclude(
             Exists(
                 models.ConflictOfInterest.objects.filter(
-                    reviewer__user_id=user.pk,
+                    user_id=user.pk,
                     proposal_id=OuterRef("proposal_id"),
                     status__in=proposal_roles.BLOCKING_COI_STATUSES,
                 )
