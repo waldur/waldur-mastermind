@@ -338,6 +338,7 @@ depends_on = [
     "waldur_core.quotas",
     "waldur_core.structure",
     "waldur_mastermind.chat",
+    "waldur_mastermind.common",
     "waldur_mastermind.marketplace.billing_mode",
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.enums",

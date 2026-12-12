@@ -27,7 +27,6 @@ from waldur_mastermind.common.serializers import (
     SecretField,
     SecretPolicy,
     StorageFolderManagerField,
-    StringListSerializer,
     validate_cidr_policy,
     validate_ipsec_policy,
     validate_secret_policy,
@@ -158,26 +157,6 @@ class SelectString(_Choice, name="select_string"):
 
 class SelectStringMulti(_Choice, name="select_string_multi"):
     value_field = serializers.MultipleChoiceField
-
-
-class SelectOpenStackTenant(OptionType, name="select_openstack_tenant"):
-    pass
-
-
-class SelectMultipleOpenStackTenants(
-    OptionType, name="select_multiple_openstack_tenants"
-):
-    value_field = StringListSerializer
-
-
-class SelectOpenStackInstance(OptionType, name="select_openstack_instance"):
-    pass
-
-
-class SelectMultipleOpenStackInstances(
-    OptionType, name="select_multiple_openstack_instances"
-):
-    value_field = StringListSerializer
 
 
 class ResourceReference(OptionType, name=RESOURCE_REFERENCE_FIELD_TYPE):

@@ -20,6 +20,7 @@ from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.models import UserRole
 from waldur_core.permissions.utils import get_users
 from waldur_core.structure.exceptions import ServiceBackendError
+from waldur_mastermind.common import option_types
 from waldur_mastermind.common.serializers import (
     OPTION_GROUP_MAIN,
     OPTION_GROUPS,
@@ -108,32 +109,31 @@ def get_project_team(order):
     )
 
 
-# The OpenStack pickers submit bare backend IDs. Providers often act on the
+# A resource picker (an option type with references_offering_type, such as
+# the OpenStack ones) submits bare backend IDs. Providers often act on the
 # ticket from a machine without copy-paste, so the ticket names each resource
 # rather than leaving them to retype and cross-check UUIDs.
-OPENSTACK_PICKER_OFFERING_TYPES = {
-    "select_openstack_tenant": OPENSTACK_TENANT_OFFERING,
-    "select_multiple_openstack_tenants": OPENSTACK_TENANT_OFFERING,
-    "select_openstack_instance": OPENSTACK_INSTANCE_OFFERING,
-    "select_multiple_openstack_instances": OPENSTACK_INSTANCE_OFFERING,
-}
+def picked_offering_type(option_type) -> str | None:
+    """The offering type of the resources a picker option names; None for an
+    option that is no picker."""
+    return option_types.by_name(option_type).references_offering_type
 
 
-def get_openstack_picker_names(order, option_type, backend_ids):
+def get_picked_resource_names(order, option_type, backend_ids):
     # Scoped to the ordering customer, as the picker is, so a colliding or
     # crafted ID cannot put another organization's resource name in the ticket.
     return dict(
         resources_models.Resource.objects.filter(
             project__customer_id=order.project.customer_id,
-            offering__type=OPENSTACK_PICKER_OFFERING_TYPES[option_type],
+            offering__type=picked_offering_type(option_type),
             backend_id__in=[backend_id for backend_id in backend_ids if backend_id],
         ).values_list("backend_id", "name")
     )
 
 
-def format_openstack_picker_option(order, label, option_type, value):
+def format_picked_resources_option(order, label, option_type, value):
     backend_ids = value if isinstance(value, list) else [value]
-    names = get_openstack_picker_names(order, option_type, backend_ids)
+    names = get_picked_resource_names(order, option_type, backend_ids)
     entries = [
         f"{backend_id} ({names[backend_id]})" if backend_id in names else backend_id
         for backend_id in backend_ids
@@ -442,9 +442,9 @@ def _resolve_k8s_sites(order, value):
 
 
 def _yaml_option_value(order, option_type, value):
-    if option_type in OPENSTACK_PICKER_OFFERING_TYPES:
+    if picked_offering_type(option_type):
         backend_ids = value if isinstance(value, list) else [value]
-        names = get_openstack_picker_names(order, option_type, backend_ids)
+        names = get_picked_resource_names(order, option_type, backend_ids)
         entries = [
             {"backend_id": backend_id, "name": names.get(backend_id)}
             for backend_id in backend_ids
@@ -649,9 +649,9 @@ def format_create_description(order):
         label = option_specs.get(key, {})
         label_value = label.get("label", key)
         option_type = label.get("type")
-        if option_type in OPENSTACK_PICKER_OFFERING_TYPES:
+        if picked_offering_type(option_type):
             result.append(
-                format_openstack_picker_option(
+                format_picked_resources_option(
                     order, label_value, option_type, order.attributes[key]
                 )
             )
