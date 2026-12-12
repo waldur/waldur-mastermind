@@ -524,6 +524,14 @@ class Dependency(core_models.UuidMixin, TimeStampedModel):
         blank=True,
         help_text=_("Where a detected dependency comes from, such as the rules."),
     )
+    unbacked_since = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=_(
+            "When the security-group rules stopped admitting a dependency they "
+            "once admitted; empty while they do."
+        ),
+    )
 
     class Permissions:
         customer_path = "environment__customer"

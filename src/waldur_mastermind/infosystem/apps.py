@@ -45,6 +45,30 @@ class InfosystemConfig(AppConfig):
             handlers.update_bindings_on_resource_change,
             dispatch_uid="waldur_mastermind.infosystem.update_bindings_on_resource_change",
         )
+        # A security-group change can add or remove a dependency between
+        # components; re-detect the environments of the tenant (#1635).
+        from waldur_openstack import models as openstack_models
+
+        for signal, uid in (
+            (signals.post_save, "save"),
+            (signals.post_delete, "delete"),
+        ):
+            signal.connect(
+                handlers.redetect_on_rule_change,
+                sender=openstack_models.SecurityGroupRule,
+                dispatch_uid=f"waldur_mastermind.infosystem.redetect_on_rule_{uid}",
+            )
+        signals.post_delete.connect(
+            handlers.redetect_on_group_deletion,
+            sender=openstack_models.SecurityGroup,
+            dispatch_uid="waldur_mastermind.infosystem.redetect_on_group_deletion",
+        )
+        for model in (openstack_models.Instance, openstack_models.Port):
+            signals.m2m_changed.connect(
+                handlers.redetect_on_held_groups_change,
+                sender=model.security_groups.through,
+                dispatch_uid=f"waldur_mastermind.infosystem.redetect_on_{model.__name__}_groups",
+            )
         structure_signals.project_moved.connect(
             handlers.retire_environments_of_moved_project,
             sender=structure_models.Project,

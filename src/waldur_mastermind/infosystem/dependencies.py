@@ -71,11 +71,13 @@ from collections import defaultdict, deque
 from django.contrib.contenttypes.models import ContentType
 from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.utils import timezone
 from django.utils.translation import gettext_lazy
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 from waldur_core.logging.enums import EventType
+from waldur_mastermind.marketplace.resources.models import Resource
 from waldur_openstack import models as openstack_models
 
 from . import bindings, enums, log, models
@@ -832,4 +834,78 @@ def detect_for_environment(environment):
                 "been detected in infosystem {infosystem_name}.",
                 **log.dependency_context(dependency),
             )
+        update_backing(environment, detection)
     return created, detection
+
+
+def update_backing(environment, detection):
+    """Mark the dependencies the rules once admitted and admit no longer, and
+    clear the mark on those they admit again.
+
+    A dependency is tracked when detection found it: one it suggested, or one
+    a user added that detection then matched, whose ``detail`` keeps the
+    rules. One a user added that no rule ever admitted is not tracked, so it
+    is never flagged. Dismissed ones are left alone. Returns the dependencies
+    that changed."""
+    found = {
+        (edge.from_key.pk, edge.to_key.pk, edge.port): edge for edge in detection.edges
+    }
+    now = timezone.now()
+    changed = []
+    tracked = models.Dependency.objects.filter(
+        environment=environment, dismissed=False
+    ).select_related("from_component", "to_component", "environment__infosystem")
+    for dependency in tracked:
+        edge = found.get(
+            (dependency.from_component_id, dependency.to_component_id, dependency.port)
+        )
+        if edge is not None and not dependency.detail.get("rules"):
+            # A user's dependency the rules now admit: tracked from here on.
+            dependency.detail = {**dependency.detail, **edge.detail}
+            dependency.save(update_fields=["detail"])
+        is_tracked = dependency.origin == enums.DependencyOrigins.DETECTED or bool(
+            dependency.detail.get("rules")
+        )
+        if not is_tracked:
+            continue
+        if edge is None and dependency.unbacked_since is None:
+            dependency.unbacked_since = now
+            dependency.save(update_fields=["unbacked_since"])
+            changed.append(dependency)
+            log.emit(
+                environment,
+                EventType.INFOSYSTEM_DEPENDENCY_UNBACKED,
+                "No security-group rule admits dependency {from_component_name} → "
+                "{to_component_name} in infosystem {infosystem_name} any more.",
+                **log.dependency_context(dependency),
+            )
+        elif edge is not None and dependency.unbacked_since is not None:
+            dependency.unbacked_since = None
+            dependency.save(update_fields=["unbacked_since"])
+            changed.append(dependency)
+            log.emit(
+                environment,
+                EventType.INFOSYSTEM_DEPENDENCY_BACKED,
+                "Security-group rules admit dependency {from_component_name} → "
+                "{to_component_name} in infosystem {infosystem_name} again.",
+                **log.dependency_context(dependency),
+            )
+    return changed
+
+
+def environments_in_tenants(tenant_ids):
+    """The environments whose components are bound to instances in these
+    tenants, or refer to components that are. A rule in a tenant can admit
+    any group of the tenant by reference, so a change to one may change the
+    dependencies of any instance there."""
+    instances = openstack_models.Instance.objects.filter(tenant_id__in=tenant_ids)
+    resources = Resource.objects.filter(
+        content_type=ContentType.objects.get_for_model(openstack_models.Instance),
+        object_id__in=instances.values("id"),
+    )
+    bound = models.Component.objects.filter(
+        bindings__resource__in=resources, bindings__unbound_at__isnull=True
+    )
+    return models.InfosystemEnvironment.objects.filter(
+        Q(components__in=bound) | Q(components__referenced__in=bound)
+    ).distinct()
