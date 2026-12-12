@@ -230,9 +230,11 @@ it a site agent on a staff session is indistinguishable from one on a scoped
 PAT, and a revoked PAT cannot be traced to the queues it backed. A non-PAT or
 staff-authorised registration is audited, on change only.
 
-Queues are provisioned with the hardened arguments the legacy path uses —
-`x-message-ttl` (1h), `x-max-length` (10 000), `reject-publish-dlx` overflow and
-a DLQ — and registration is idempotent, reconciling stale RMQ state.
+Queues are provisioned as quorum queues with the hardened arguments the legacy
+path uses — `x-message-ttl` (1h), `x-max-length` (10 000), `reject-publish`
+overflow and a DLQ — and registration is idempotent, reconciling stale RMQ
+state (a queue left with other arguments, such as an old classic queue, is
+replaced).
 
 Housekeeping tasks operate on `EventConsumer` regardless of binding:
 

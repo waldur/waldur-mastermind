@@ -52,6 +52,29 @@ else
     fi
 fi
 
+echo "INFO: Checking site agent subscription queues..."
+# Exit codes: 0 = up to date, 1 = migration needed, 2 = RabbitMQ could not be read.
+subscription_queues_check=0
+waldur migrate_subscription_queues --check-only || subscription_queues_check=$?
+case "$subscription_queues_check" in
+    0)
+        echo "INFO: Subscription queues already use quorum type"
+        ;;
+    1)
+        echo "INFO: Replacing classic subscription queues with quorum queues (pending messages will be deleted)"
+        if waldur migrate_subscription_queues; then
+            echo "INFO: Subscription queue migration completed"
+        else
+            echo "WARNING: Subscription queue migration failed for some queues"
+            echo "INFO: Remaining queues are replaced when their agents register again"
+        fi
+        ;;
+    *)
+        echo "WARNING: Could not check subscription queues in RabbitMQ, skipping their migration"
+        echo "INFO: Run 'waldur migrate_subscription_queues' once RabbitMQ is reachable"
+        ;;
+esac
+
 echo "INFO: Loading features..."
 waldur load_features /etc/waldur/features.json
 

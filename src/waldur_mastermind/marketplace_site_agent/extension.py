@@ -67,6 +67,13 @@ class MarketplaceSiteAgentExtension(WaldurExtension):
                 "schedule": timedelta(hours=6),
                 "args": (),
             },
+            # Temporary: reattaches site agents older than 1.0.8-rc.7, which
+            # never subscribe again after their queue is deleted.
+            "restore-event-consumer-queues": {
+                "task": "waldur_core.logging.restore_event_consumer_queues",
+                "schedule": timedelta(minutes=5),
+                "args": (),
+            },
             "cleanup-stale-agent-queues": {
                 "task": "waldur_mastermind.marketplace_site_agent.cleanup_stale_agent_queues",
                 "schedule": timedelta(hours=24),

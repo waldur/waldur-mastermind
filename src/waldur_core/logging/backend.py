@@ -10,16 +10,42 @@ from waldur_core.logging.exceptions import RabbitMQError
 
 logger = logging.getLogger(__name__)
 
-# Standard queue arguments for subscription queues.
+# Standard queue arguments for subscription and event consumer queues.
 # These arguments must be set when creating queues to avoid precondition_failed
 # errors when publishers send messages with these headers.
+#
+# The queues are quorum queues. A full queue rejects new messages with
+# ``reject-publish``, the overflow mode documented for quorum queues, rather
+# than ``reject-publish-dlx``. Nothing declares ``waldur.dlq.messages``, so
+# dead-lettered overflow was dropped before as well. The dead-letter routing is
+# kept for messages that expire. A queue's type cannot be changed in place:
+# queues created as classic before are replaced by the
+# ``migrate_subscription_queues`` command, or when the agent registers again
+# (see ``create_queue(replace_mismatched=True)``).
+SUBSCRIPTION_QUEUE_TYPE = "quorum"
 SUBSCRIPTION_QUEUE_ARGUMENTS = {
+    "x-queue-type": SUBSCRIPTION_QUEUE_TYPE,
     "x-message-ttl": 60 * 60 * 1000,  # one hour in milliseconds
     "x-max-length": 10000,
-    "x-overflow": "reject-publish-dlx",
+    "x-overflow": "reject-publish",
     "x-dead-letter-exchange": "",
     "x-dead-letter-routing-key": "waldur.dlq.messages",
 }
+
+
+def queue_mismatches(queue: dict, arguments: dict) -> bool:
+    """Whether an existing queue differs from the requested arguments.
+
+    Args:
+        queue: The queue as the management API describes it (``type`` and
+            ``arguments`` keys).
+        arguments: The arguments the queue should have.
+    """
+    wanted_type = arguments.get("x-queue-type", "classic")
+    if (queue.get("type") or "classic") != wanted_type:
+        return True
+    current = queue.get("arguments") or {}
+    return any(current.get(key) != value for key, value in arguments.items())
 
 
 class RabbitMQManagementBackend:
@@ -101,19 +127,28 @@ class RabbitMQManagementBackend:
         logger.info("Virtual host %s deleted successfully.", vhost_name)
         return True
 
-    def list_rabbitmq_virtual_hosts(self) -> list[str]:
+    def list_rabbitmq_virtual_hosts(self, strict: bool = False) -> list[str]:
         """List all virtual hosts in RabbitMQ.
+
+        Args:
+            strict: Raise RabbitMQError when the list cannot be read, instead of
+                returning an empty list.
 
         Returns:
             List[str]: List of virtual host names
         """
         url = f"{self.rmq_management_url}/vhosts"
 
+        def fail() -> list[str]:
+            if strict:
+                raise RabbitMQError("Failed to list virtual hosts")
+            return []
+
         try:
             response = requests.get(url, auth=self.rmq_auth, timeout=10)
         except requests.RequestException as exc:
             logger.error("Unable to list virtual hosts in RabbitMQ, error: %s", exc)
-            return []
+            return fail()
 
         if response.status_code != status.HTTP_200_OK:
             logger.error(
@@ -121,7 +156,7 @@ class RabbitMQManagementBackend:
                 response.status_code,
                 response.text,
             )
-            return []
+            return fail()
 
         try:
             vhosts = response.json()
@@ -131,7 +166,7 @@ class RabbitMQManagementBackend:
                 "Failed to parse JSON response while listing virtual hosts, response: %s",
                 response.text,
             )
-            return []
+            return fail()
 
     def list_rabbitmq_vhost_permissions(self, vhost_name: str) -> list[str]:
         """List all permissions for a virtual host in RabbitMQ.
@@ -656,6 +691,13 @@ class RabbitMQManagementBackend:
                         "max_priority": q.get("arguments", {}).get("x-max-priority"),
                         "queue_mode": q.get("arguments", {}).get("x-queue-mode"),
                         "queue_type": q.get("arguments", {}).get("x-queue-type"),
+                        # Actual queue type reported by the broker. Unlike
+                        # queue_type it is set for queues declared without
+                        # an x-queue-type argument (they are classic).
+                        "type": q.get("type"),
+                        # Raw queue arguments, for comparing with the
+                        # arguments a queue should have (queue_mismatches).
+                        "arguments": q.get("arguments") or {},
                     }
                     for q in queues
                 ]
@@ -765,6 +807,7 @@ class RabbitMQManagementBackend:
         durable: bool = True,
         auto_delete: bool = False,
         arguments: dict | None = None,
+        replace_mismatched: bool = False,
     ) -> bool:
         """Create a queue in RabbitMQ with specified arguments.
 
@@ -778,6 +821,10 @@ class RabbitMQManagementBackend:
             durable: Whether the queue survives broker restart (default: True)
             auto_delete: Whether queue is deleted when last consumer disconnects (default: False)
             arguments: Additional queue arguments (x-max-length, x-dead-letter-exchange, etc.)
+            replace_mismatched: If the queue already exists with a different type or
+                different arguments, delete it and create it again. Messages in the
+                old queue are lost. RabbitMQ cannot change a queue's type in place,
+                so this is how existing classic queues become quorum queues.
 
         Returns:
             bool: True if queue was created successfully or already exists with matching args,
@@ -794,6 +841,205 @@ class RabbitMQManagementBackend:
         if arguments:
             payload["arguments"] = arguments
 
+        if replace_mismatched and not arguments:
+            # Without arguments the wanted type reads as classic, so a quorum
+            # queue would be "replaced" by a classic one.
+            raise ValueError("replace_mismatched requires the queue's arguments")
+
+        if self._put_queue(url, payload, vhost, queue_name, arguments):
+            return True
+        if not replace_mismatched:
+            return False
+
+        try:
+            existing = self.get_queue(vhost, queue_name)
+        except RabbitMQError:
+            return False
+        if existing is None or not queue_mismatches(existing, arguments or {}):
+            return False
+
+        logger.warning(
+            "Queue '%s' in vhost '%s' exists with type %s and arguments %s; "
+            "replacing it with arguments %s (%s messages are dropped)",
+            queue_name,
+            vhost,
+            existing.get("type"),
+            existing.get("arguments"),
+            arguments,
+            existing.get("messages", 0),
+        )
+        try:
+            # False means it is already gone, e.g. another replacer deleted it.
+            self.delete_queue(vhost, queue_name)
+        except RabbitMQError:
+            return False
+        if self._put_queue(url, payload, vhost, queue_name, arguments):
+            self._disconnect_consumers(vhost, queue_name, existing)
+            return True
+        return self._recover_failed_replace(vhost, queue_name, arguments, existing)
+
+    def _recover_failed_replace(
+        self, vhost: str, queue_name: str, arguments: dict | None, old: dict
+    ) -> bool:
+        """Handle a replacement whose new queue could not be created.
+
+        Another replacer (an API replica, or the migration command running while
+        an agent registers) may have created the new queue in the meantime; that
+        counts as success. If the queue is missing, the old queue is restored so
+        its consumers keep working.
+        """
+        try:
+            current = self.get_queue(vhost, queue_name)
+        except RabbitMQError:
+            current = None
+        if current is not None:
+            if not queue_mismatches(current, arguments or {}):
+                logger.info(
+                    "Queue '%s' in vhost '%s' was replaced concurrently",
+                    queue_name,
+                    vhost,
+                )
+                self._disconnect_consumers(vhost, queue_name, old)
+                return True
+            logger.error(
+                "Queue '%s' in vhost '%s' was declared again with type %s and "
+                "arguments %s while it was being replaced",
+                queue_name,
+                vhost,
+                current.get("type"),
+                current.get("arguments"),
+            )
+            return False
+
+        vhost_encoded = requests.utils.quote(vhost, safe="")
+        queue_encoded = requests.utils.quote(queue_name, safe="")
+        url = f"{self.rmq_management_url}/queues/{vhost_encoded}/{queue_encoded}"
+        old_arguments = dict(old.get("arguments") or {})
+        if old.get("type") and "x-queue-type" not in old_arguments:
+            old_arguments["x-queue-type"] = old["type"]
+        payload = {
+            "durable": old.get("durable", True),
+            "auto_delete": old.get("auto_delete", False),
+            "arguments": old_arguments,
+        }
+        restored = self._put_queue(url, payload, vhost, queue_name, old_arguments)
+        logger.error(
+            "Failed to replace queue '%s' in vhost '%s' with arguments %s; "
+            "the old queue was %s",
+            queue_name,
+            vhost,
+            arguments,
+            "restored" if restored else "NOT restored",
+        )
+        if restored:
+            # Deleting the queue cancelled its subscriptions; reattach them to
+            # the restored one.
+            self._disconnect_consumers(vhost, queue_name, old)
+        return False
+
+    def _disconnect_consumers(self, vhost: str, queue_name: str, old: dict) -> None:
+        """Close the connections that consumed from a queue that was deleted.
+
+        Deleting a queue cancels its STOMP subscriptions, but RabbitMQ keeps the
+        connections open. Site agents older than 1.0.8-rc.7 only log that
+        cancellation and stay subscribed to nothing; they do reconnect and
+        subscribe again when their connection drops. Call this only once the
+        queue exists again: a consumer that reconnects before then gets
+        ``not_found``.
+
+        Args:
+            old: The deleted queue as ``get_queue`` described it; its
+                ``consumer_details`` name the consumers' connections.
+        """
+        names = {
+            (consumer.get("channel_details") or {}).get("connection_name")
+            for consumer in old.get("consumer_details") or []
+        }
+        for name in sorted(n for n in names if n):
+            try:
+                self.close_connection(
+                    name, reason=f"Queue {queue_name} was replaced; reconnect"
+                )
+            except RabbitMQError:
+                logger.warning(
+                    "Could not close connection '%s' of replaced queue '%s' in "
+                    "vhost '%s'; its consumer must reconnect by itself",
+                    name,
+                    queue_name,
+                    vhost,
+                )
+
+    def close_connection(self, name: str, reason: str = "") -> bool:
+        """Close a client connection.
+
+        Returns:
+            bool: True if it was closed, False if it no longer exists.
+
+        Raises:
+            RabbitMQError: the management API refused or could not be reached.
+        """
+        url = f"{self.rmq_management_url}/connections/{requests.utils.quote(name, safe='')}"
+        headers = {"X-Reason": reason} if reason else {}
+        try:
+            response = requests.delete(
+                url, auth=self.rmq_auth, headers=headers, timeout=10
+            )
+        except requests.RequestException as exc:
+            logger.error("Unable to close RabbitMQ connection '%s': %s", name, exc)
+            raise RabbitMQError(f"Failed to close connection {name}")
+        if response.status_code == status.HTTP_204_NO_CONTENT:
+            logger.info("Closed RabbitMQ connection '%s'", name)
+            return True
+        if response.status_code == status.HTTP_404_NOT_FOUND:
+            return False
+        logger.error(
+            "Failed to close RabbitMQ connection '%s', status code: %s, response: %s",
+            name,
+            response.status_code,
+            response.text,
+        )
+        raise RabbitMQError(f"Failed to close connection {name}")
+
+    def get_queue(self, vhost: str, queue_name: str) -> dict | None:
+        """Return the broker's description of a queue, or None if it does not exist.
+
+        Raises:
+            RabbitMQError: the management API could not be read.
+        """
+        vhost_encoded = requests.utils.quote(vhost, safe="")
+        queue_encoded = requests.utils.quote(queue_name, safe="")
+        url = f"{self.rmq_management_url}/queues/{vhost_encoded}/{queue_encoded}"
+        try:
+            response = requests.get(url, auth=self.rmq_auth, timeout=10)
+        except requests.RequestException as exc:
+            logger.error(
+                "Unable to read queue '%s' in vhost '%s': %s", queue_name, vhost, exc
+            )
+            raise RabbitMQError(f"Failed to read queue {queue_name} in vhost {vhost}")
+        if response.status_code == status.HTTP_404_NOT_FOUND:
+            return None
+        if response.status_code != status.HTTP_200_OK:
+            logger.error(
+                "Failed to read queue '%s' in vhost '%s', status code: %s, response: %s",
+                queue_name,
+                vhost,
+                response.status_code,
+                response.text,
+            )
+            raise RabbitMQError(f"Failed to read queue {queue_name} in vhost {vhost}")
+        try:
+            return response.json()
+        except requests.JSONDecodeError:
+            raise RabbitMQError(f"Failed to read queue {queue_name} in vhost {vhost}")
+
+    def _put_queue(
+        self,
+        url: str,
+        payload: dict,
+        vhost: str,
+        queue_name: str,
+        arguments: dict | None,
+    ) -> bool:
         try:
             logger.info(
                 "Creating queue '%s' in vhost '%s' with arguments %s",
@@ -867,8 +1113,51 @@ class RabbitMQManagementBackend:
             logger.error("Failed to decode the RabbitMQ queue listing")
             raise RabbitMQError("Failed to list queues")
 
-    def list_all_subscription_queues(self) -> list[dict]:
+    def list_connections(self) -> list[dict]:
+        """Every client connection on the broker, in one request.
+
+        Returns:
+            list[dict]: ``name``, ``user``, ``vhost`` and ``connected_at``
+            (milliseconds since the epoch) of each connection.
+
+        Raises:
+            RabbitMQError: the management API could not be read.
+        """
+        url = f"{self.rmq_management_url}/connections"
+        try:
+            response = requests.get(
+                url,
+                params={"columns": "name,user,vhost,connected_at"},
+                auth=self.rmq_auth,
+                timeout=30,
+            )
+        except requests.RequestException as exc:
+            logger.error("Unable to list connections from RabbitMQ, error: %s", exc)
+            raise RabbitMQError("Failed to list connections")
+
+        if response.status_code != status.HTTP_200_OK:
+            logger.error(
+                "Failed to list connections, status code: %s, response: %s",
+                response.status_code,
+                response.text,
+            )
+            raise RabbitMQError("Failed to list connections")
+        try:
+            connections = response.json()
+        except requests.JSONDecodeError:
+            logger.error("Failed to decode the RabbitMQ connection listing")
+            raise RabbitMQError("Failed to list connections")
+        if not isinstance(connections, list):
+            raise RabbitMQError("Failed to list connections")
+        return connections
+
+    def list_all_subscription_queues(self, strict: bool = False) -> list[dict]:
         """List all subscription queues across all vhosts.
+
+        Args:
+            strict: Raise RabbitMQError when the vhosts or any vhost's queues
+                cannot be read, instead of skipping them. Use it when a partial
+                listing would give a wrong answer, e.g. "nothing to migrate".
 
         Returns:
             list[dict]: List of vhost information with their queues:
@@ -877,7 +1166,7 @@ class RabbitMQManagementBackend:
                 - total_messages: Total messages in vhost
         """
         result = []
-        vhosts = self.list_rabbitmq_virtual_hosts()
+        vhosts = self.list_rabbitmq_virtual_hosts(strict=strict)
 
         for vhost in vhosts:
             # Skip default vhost
@@ -903,6 +1192,8 @@ class RabbitMQManagementBackend:
                         }
                     )
             except RabbitMQError:
+                if strict:
+                    raise
                 logger.warning("Failed to list queues for vhost %s, skipping", vhost)
                 continue
 
