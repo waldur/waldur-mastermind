@@ -37,6 +37,11 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
+        "openstack_emulator: requires a running openstack-emulator. Opt-in via "
+        "-m openstack_emulator; the sharded unit suite skips by default.",
+    )
+    config.addinivalue_line(
+        "markers",
         "access_coverage: lists API routes that declare nothing about who may "
         "call them. Opt-in via -m access_coverage; runs in its own CI job.",
     )

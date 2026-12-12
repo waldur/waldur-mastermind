@@ -21,6 +21,9 @@ from waldur_mastermind.demo_presets import (
     proposal_history,
     settings_reset,
 )
+from waldur_mastermind.demo_presets import (
+    openstack_emulators as openstack_emulators_module,
+)
 from waldur_mastermind.demo_presets.credit_history import (
     generate_credit_history,
 )
@@ -212,6 +215,7 @@ class DemoPresetManager:
         dry_run: bool = False,
         skip_users: bool = False,
         skip_roles: bool = False,
+        openstack_emulators: dict | None = None,
     ) -> dict:
         """
         Load a preset into the database.
@@ -226,6 +230,10 @@ class DemoPresetManager:
             dry_run: Preview changes without applying
             skip_users: Skip user import/cleanup
             skip_roles: Skip role import/cleanup
+            openstack_emulators: The emulators the preset's clouds load into, by
+                name; the deployment's DEMO_PRESETS_OPENSTACK_EMULATORS when None.
+                A cleanup load resets each and loads its clouds before anything
+                is deleted -- see demo_presets/openstack_emulators.py.
 
         Returns:
             dict with 'success', 'message', and 'output' keys
@@ -258,6 +266,25 @@ class DemoPresetManager:
 
         output = StringIO()
 
+        emulators = (
+            openstack_emulators
+            if openstack_emulators is not None
+            else openstack_emulators_module.configured()
+        )
+        seeded = None
+        if cleanup_first and not dry_run and emulators:
+            # Before anything is deleted: an emulator that can't take the
+            # preset fails the load with the database as it was.
+            seeded = cls.load_preset_data(name) or {}
+            try:
+                openstack_emulators_module.seed(seeded, emulators, name, output)
+            except openstack_emulators_module.EmulatorError as e:
+                return {
+                    "success": False,
+                    "message": str(e),
+                    "output": output.getvalue(),
+                }
+
         try:
             # Nothing in a load may notify anyone, publish to site agents or
             # queue billing: the generators below save orders, usages and
@@ -271,7 +298,11 @@ class DemoPresetManager:
                     skip_users,
                     skip_roles,
                     overlay_path=overlay_path,
+                    emulators=emulators if seeded is not None else None,
                 )
+            if seeded is not None:
+                # Outside skip_side_effects, which would drop the tasks.
+                openstack_emulators_module.queue_pulls(seeded, output)
             # After the load: its own Matrix rooms invite who the new data
             # puts in them.
             matrix_links.queue_member_syncs(kept_rooms)
@@ -345,6 +376,7 @@ class DemoPresetManager:
         skip_users,
         skip_roles,
         overlay_path=None,
+        emulators=None,
     ):
         matrix = None
         if cleanup_first:
@@ -379,7 +411,9 @@ class DemoPresetManager:
             cls._ensure_system_roles_exist(output)
 
         try:
-            cls._import(file_path, output, dry_run, skip_users, skip_roles)
+            cls._import(
+                file_path, output, dry_run, skip_users, skip_roles, emulators=emulators
+            )
             # The overlay goes in before the generators, which work on the whole
             # database: run after them, it would bill everything a second time.
             # Imported last, its settings and features win over the preset's.
@@ -413,10 +447,13 @@ class DemoPresetManager:
         return kept_rooms
 
     @classmethod
-    def _import(cls, file_path, output, dry_run, skip_users, skip_roles):
+    def _import(
+        cls, file_path, output, dry_run, skip_users, skip_roles, emulators=None
+    ):
         # With its billing history moved onto the current month and its
-        # relative end dates resolved -- see demo_presets/time_shift.py.
-        with cls._rebased_preset_file(file_path) as import_path:
+        # relative end dates resolved -- see demo_presets/time_shift.py -- and
+        # its clouds pointing at the emulators they were loaded into.
+        with cls._rebased_preset_file(file_path, emulators) as import_path:
             call_command(
                 "import_structure",
                 input=str(import_path),
@@ -460,9 +497,10 @@ class DemoPresetManager:
 
     @staticmethod
     @contextlib.contextmanager
-    def _rebased_preset_file(file_path: Path):
-        """Yield a preset file whose billing history ends this month and
-        whose relative end dates count from today.
+    def _rebased_preset_file(file_path: Path, emulators: dict | None = None):
+        """Yield a preset file whose billing history ends this month, whose
+        relative end dates count from today and, given emulators, whose clouds
+        connect to them.
 
         The committed file is never rewritten: a preset that needs no shift
         is imported as it stands, and one that does is written to a
@@ -470,6 +508,8 @@ class DemoPresetManager:
         """
         data = json.loads(file_path.read_text())
         rebased = resolve_relative_dates(rebase_to_current_month(data))
+        if emulators:
+            rebased = openstack_emulators_module.point_at_emulators(rebased, emulators)
         if rebased is data:
             yield file_path
             return
