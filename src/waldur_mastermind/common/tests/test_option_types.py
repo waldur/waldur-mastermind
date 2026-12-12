@@ -5,14 +5,20 @@ from django.test import SimpleTestCase
 from rest_framework import serializers
 
 from waldur_mastermind.common import option_types
+from waldur_mastermind.common.cidr import CIDR_POLICY_KEYS, CidrOptionPolicySerializer
+from waldur_mastermind.common.ipsec import IPSEC_POLICY_KEYS, IpsecPolicySerializer
+from waldur_mastermind.common.secrets import SECRET_POLICY_KEYS, SecretPolicySerializer
 from waldur_mastermind.common.serializers import (
-    CIDR_POLICY_KEYS,
-    IPSEC_POLICY_KEYS,
-    SECRET_POLICY_KEYS,
     StringListSerializer,
     validate_options,
 )
-from waldur_mastermind.marketplace.catalog.serializers import OptionFieldSerializer
+from waldur_mastermind.marketplace.catalog.serializers import (
+    OptionFieldSerializer,
+    option_default_configs_serializer,
+)
+from waldur_mastermind.marketplace_k8s.serializers import (
+    K8sDefaultConfigurationSerializer,
+)
 from waldur_mastermind.marketplace_support import utils as support_utils
 
 # The type enum of an offering's option definitions in the API, in its order.
@@ -277,6 +283,114 @@ class OptionTypeHooksTest(SimpleTestCase):
     def test_no_type_backfills_an_offering_without_paired_options(self):
         offering = mock.Mock(resource_options={"options": {"n": {"type": "integer"}}})
         self.assertIsNone(option_types.resource_backfill(offering))
+
+    def test_policy_serializers_keep_pinned_api_schema_order(self):
+        self.assertEqual(
+            option_types.policy_serializers(),
+            (
+                K8sDefaultConfigurationSerializer,
+                CidrOptionPolicySerializer,
+                SecretPolicySerializer,
+                IpsecPolicySerializer,
+            ),
+        )
+        policy_fields = list(option_default_configs_serializer()().fields)
+        self.assertIn("default_controller_vcpus", policy_fields)
+        self.assertIn("ip_version", policy_fields)
+        self.assertIn("secret_source", policy_fields)
+        self.assertIn("no_overlap_with", policy_fields)
+        self.assertLess(
+            policy_fields.index("default_controller_vcpus"),
+            policy_fields.index("ip_version"),
+        )
+        self.assertLess(
+            policy_fields.index("ip_version"),
+            policy_fields.index("secret_source"),
+        )
+        self.assertLess(
+            policy_fields.index("secret_source"),
+            policy_fields.index("no_overlap_with"),
+        )
+
+    def test_can_seed_resource_option_dispatches_to_type(self):
+        self.assertTrue(option_types.can_seed_resource_option({"type": "string"}, None))
+        self.assertFalse(option_types.can_seed_resource_option({"type": "cidr"}, None))
+        self.assertFalse(
+            option_types.can_seed_resource_option({"type": "cidr"}, {"type": "string"})
+        )
+        self.assertTrue(
+            option_types.can_seed_resource_option({"type": "cidr"}, {"type": "cidr"})
+        )
+        self.assertFalse(
+            option_types.can_seed_resource_option(
+                {"type": "ipsec_vpn_config"}, {"type": "cidr"}
+            )
+        )
+        self.assertTrue(
+            option_types.can_seed_resource_option(
+                {"type": "ipsec_vpn_config"}, {"type": "ipsec_vpn_config"}
+            )
+        )
+        ref_cfg = {"offering_uuids": ["abc"]}
+        self.assertTrue(
+            option_types.can_seed_resource_option(
+                {"type": "resource_reference", "resource_reference_config": ref_cfg},
+                {"type": "resource_reference", "resource_reference_config": ref_cfg},
+            )
+        )
+        self.assertFalse(
+            option_types.can_seed_resource_option(
+                {"type": "resource_reference", "resource_reference_config": ref_cfg},
+                {
+                    "type": "resource_reference",
+                    "resource_reference_config": {"offering_uuids": ["other"]},
+                },
+            )
+        )
+
+    def test_cross_value_and_option_reference_runners_call_hooks(self):
+        calls = []
+
+        with option_types.temporary():
+
+            class CrossChecked(option_types.OptionType, name="test_cross_checked"):
+                def check_values(self, options, validated_data, stored):
+                    calls.append(("values", tuple(options), dict(validated_data)))
+
+                def check_option_references(
+                    self, options, order_options=None, *, field="options"
+                ):
+                    calls.append(("refs", tuple(options), field))
+
+            validate_options({"a": {"type": "test_cross_checked"}}, {"a": "ok"})
+            option_types.run_option_reference_checks(
+                {"a": {"type": "test_cross_checked"}}, field="resource_options"
+            )
+
+        self.assertIn(("values", ("a",), {"a": "ok"}), calls)
+        self.assertIn(("refs", ("a",), "resource_options"), calls)
+
+    def test_ipsec_option_reference_check_requires_cidr_target(self):
+        options = {
+            "vpn": {
+                "type": "ipsec_vpn_config",
+                "default_configs": {"no_overlap_with": ["missing"]},
+            }
+        }
+        with self.assertRaises(serializers.ValidationError) as caught:
+            option_types.run_option_reference_checks(options, field="resource_options")
+        self.assertIn("resource_options", caught.exception.detail)
+
+        option_types.run_option_reference_checks(
+            options, order_options={"missing": {"type": "cidr"}}
+        )
+
+    def test_secret_check_definition_refuses_default(self):
+        with self.assertRaises(serializers.ValidationError) as caught:
+            option_types.by_name("secret").check_definition(
+                {"type": "secret", "default": "plain"}
+            )
+        self.assertIn("default", caught.exception.detail)
 
 
 class ResourcePickerTypesTest(SimpleTestCase):

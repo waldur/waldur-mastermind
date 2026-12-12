@@ -55,7 +55,7 @@ from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import offering_checks
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
-from waldur_mastermind.marketplace.catalog.options import network_options
+from waldur_mastermind.marketplace.catalog.options import secret_options
 from waldur_mastermind.marketplace.catalog.serializers import (
     BasePublicPlanSerializer,
     LimitBoundField,
@@ -1697,7 +1697,7 @@ class CallResourceTemplateSerializer(
                 if "attributes" in attrs:
                     # A template is copied into every request made from it, so
                     # it never keeps the value of a secret option.
-                    attrs["attributes"] = network_options.strip_secrets(
+                    attrs["attributes"] = secret_options.strip_secrets(
                         offering, attrs["attributes"]
                     )
                 _validate_prepaid_duration(attributes, offering, None)

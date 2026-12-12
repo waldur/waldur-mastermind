@@ -31,7 +31,7 @@ from waldur_mastermind.common.serializers import (
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import services as catalog_services
-from waldur_mastermind.marketplace.catalog.options import network_options
+from waldur_mastermind.marketplace.catalog.options import secret_options
 from waldur_mastermind.marketplace.enums import OrderStates
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
@@ -1864,7 +1864,7 @@ def normalize_option_values(attributes, offering):
     if not options or not attributes:
         # Stored as sent, so without the value of a secret option, which a
         # request never carries over to the resource.
-        return network_options.strip_secrets(offering, attributes)
+        return secret_options.strip_secrets(offering, attributes)
     try:
         values = validate_options(options, attributes, optional=True)
     except serializers.ValidationError as e:

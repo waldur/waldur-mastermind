@@ -74,16 +74,10 @@ from waldur_mastermind.common.serializers import (
     RESOURCE_REFERENCE_SCOPE_PROJECT,
     RESOURCE_REFERENCE_SCOPES,
     RESOURCE_REFERENCE_STATES,
-    SECRET_FIELD_TYPE,
     TRANSFORM_CASES,
     VISIBLE_IF_OPERATOR_IN,
     VISIBLE_IF_OPERATOR_NOT_EMPTY,
     VISIBLE_IF_OPERATORS,
-    CidrOptionPolicySerializer,
-    CidrPolicySerializer,
-    IpsecPhase1PolicySerializer,
-    IpsecPhase2PolicySerializer,
-    SecretPolicySerializer,
     compile_option_pattern,
     option_pattern_matches,
     split_visible_if_field,
@@ -118,7 +112,6 @@ from waldur_mastermind.marketplace.catalog.fields import PublicPlanField
 from waldur_mastermind.marketplace.catalog.options import (
     derived_limits,
     display_limits,
-    network_options,
     option_order,
     resource_references,
 )
@@ -2899,75 +2892,25 @@ class CascadeConfigSerializer(serializers.Serializer):
         return attrs
 
 
-class BuiltinOptionPoliciesSerializer(
-    CidrOptionPolicySerializer,
-    SecretPolicySerializer,
-):
-    """The policies of the built-in option types: a cidr option the network
-    rules, a secret option the secret rules, an ipsec_vpn_config option the
-    VPN rules below. option_default_configs_serializer() adds the policies
-    of the types apps declare (OptionType.Policy).
-    """
-
-    # IPsec VPN policy (ipsec_vpn_config)
-    ikev1_allowed = serializers.BooleanField(
-        required=False, help_text=_("Whether IKEv1 is accepted. Off when omitted.")
-    )
-    allow_private_peer = serializers.BooleanField(
-        required=False,
-        help_text=_(
-            "Whether the customer's gateway may have a private, loopback, "
-            "link-local, multicast, reserved or CGNAT address. Off when omitted."
-        ),
-    )
-    provider_gateway_ip = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        help_text=_("The provider's end of new tunnels: its gateway's IP address."),
-    )
-    provider_local_subnets = serializers.ListField(
-        child=serializers.CharField(),
-        required=False,
-        help_text=_("The provider's end of new tunnels: the networks behind it."),
-    )
-    remote_subnets = CidrPolicySerializer(
-        required=False,
-        help_text=_("Rules for the networks behind the customer's gateway."),
-    )
-    no_overlap_with = serializers.ListField(
-        child=serializers.CharField(),
-        required=False,
-        help_text=_(
-            "Names of cidr options whose networks the remote subnets must not "
-            "overlap. A resource option may name order options too."
-        ),
-    )
-    phase1 = IpsecPhase1PolicySerializer(
-        required=False, help_text=_("Allowed IKE (phase 1) proposals and defaults.")
-    )
-    phase2 = IpsecPhase2PolicySerializer(
-        required=False, help_text=_("Allowed ESP (phase 2) proposals and defaults.")
-    )
-
-    def validate(self, attrs):
-        # Checked by OptionFieldSerializer, which knows the option's type.
-        return attrs
-
-
 @functools.cache
 def option_default_configs_serializer() -> type[serializers.Serializer]:
     """The default_configs object of an option definition: every type's
     policy. Keys of another type are dropped when the offering is saved
     (OptionFieldSerializer._validate_default_configs).
 
-    The types apps declare come first, so the object keeps the order the API
-    has always had. Built once, after the apps are ready: one class, so the
-    API schema names one component.
+    Built once, after the apps are ready: one class, so the API schema names
+    one component.
     """
+
+    def _validate(self, attrs):
+        # Checked by OptionFieldSerializer, which knows the option's type.
+        return attrs
+
+    bases = option_types.policy_serializers() or (serializers.Serializer,)
     return type(
         "OptionDefaultConfigsSerializer",
-        (*option_types.policy_serializers(), BuiltinOptionPoliciesSerializer),
-        {"__module__": __name__, "__doc__": BuiltinOptionPoliciesSerializer.__doc__},
+        bases,
+        {"__module__": __name__, "__doc__": "", "validate": _validate},
     )
 
 
@@ -3298,7 +3241,7 @@ class OptionFieldSerializer(serializers.Serializer):
         help_text=_("For a resource_reference input: which resources it accepts."),
     )
     # Every type's policy; replaced in get_fields once the types are declared.
-    default_configs = BuiltinOptionPoliciesSerializer(required=False)
+    default_configs = serializers.Serializer(required=False)
     k8s_config_option = serializers.CharField(
         read_only=True,
         help_text=_(
@@ -3359,11 +3302,6 @@ class OptionFieldSerializer(serializers.Serializer):
         self._validate_pattern(attrs)
         self._validate_transform(attrs)
         self._validate_default_configs(attrs)
-        if field_type == SECRET_FIELD_TYPE and attrs.get("default"):
-            # It would be stored in plain text in the offering.
-            raise serializers.ValidationError(
-                {"default": _("A secret option has no default value.")}
-            )
 
         if attrs.get("unique") and not option_types.by_name(field_type).can_be_unique:
             raise serializers.ValidationError(
@@ -3583,7 +3521,7 @@ class OfferingOptionsSerializer(serializers.Serializer):
             derived_limits.validate_derived_options(options)
             display_limits.validate_order_options(options)
             option_types.run_order_option_checks(options)
-            network_options.validate_option_references(options)
+            option_types.run_option_reference_checks(options)
         else:
             display_limits.validate_resource_options(options)
         for name, option in options.items():
@@ -5414,7 +5352,7 @@ class OfferingCreateSerializer(
                 ),
                 options,
             )
-            network_options.validate_option_references(
+            option_types.run_option_reference_checks(
                 attrs["resource_options"].get("options"),
                 options,
                 field="resource_options",
@@ -5647,8 +5585,8 @@ class OfferingOptionsUpdateSerializer(
             ),
             options.get("options"),
         )
-        # A resource option may name an order cidr option, which must stay.
-        network_options.validate_option_references(
+        # A resource option may name an order option, which must stay.
+        option_types.run_option_reference_checks(
             (self.instance.resource_options or {}).get("options"),
             options.get("options"),
         )
@@ -5699,7 +5637,7 @@ class OfferingResourceOptionsUpdateSerializer(
             derived_limits.pair_resource_options(resource_options, order_options),
             order_options,
         )
-        network_options.validate_option_references(
+        option_types.run_option_reference_checks(
             resource_options.get("options"), order_options
         )
         usage_components = self.instance.components.filter(

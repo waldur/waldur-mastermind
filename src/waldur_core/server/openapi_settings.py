@@ -372,16 +372,16 @@ SPECTACULAR_SETTINGS = {
         ),
         "RbacPolicyDirectionEnum": ["outbound", "inbound"],
         # Network options (cidr, ipsec_vpn_config): their policies and values.
-        "CidrIpVersionEnum": "waldur_mastermind.common.serializers.IP_VERSIONS",
+        "CidrIpVersionEnum": "waldur_mastermind.common.cidr.IP_VERSIONS",
         "IpsecEncryptionEnum": (
-            "waldur_mastermind.common.serializers.IPSEC_ENCRYPTION_ALGORITHMS"
+            "waldur_mastermind.common.ipsec.IPSEC_ENCRYPTION_ALGORITHMS"
         ),
         "IpsecIntegrityEnum": (
-            "waldur_mastermind.common.serializers.IPSEC_INTEGRITY_ALGORITHMS"
+            "waldur_mastermind.common.ipsec.IPSEC_INTEGRITY_ALGORITHMS"
         ),
-        "IpsecDhGroupEnum": "waldur_mastermind.common.serializers.IPSEC_DH_GROUPS",
+        "IpsecDhGroupEnum": "waldur_mastermind.common.ipsec.IPSEC_DH_GROUPS",
         # Who sets a secret option's value, in its policy and in its status.
-        "OptionSecretSourceEnum": "waldur_mastermind.common.serializers.SECRET_SOURCES",
+        "OptionSecretSourceEnum": "waldur_mastermind.common.secrets.SECRET_SOURCES",
     },
     "VERSION": None,
 }

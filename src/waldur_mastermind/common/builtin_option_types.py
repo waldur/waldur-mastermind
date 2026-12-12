@@ -6,30 +6,46 @@ marketplace's Kubernetes types); ``API_TYPE_ORDER`` keeps every type where the
 API has always listed it, wherever it is declared.
 """
 
+from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from waldur_mastermind.common.option_types import OptionType, pin_order
-from waldur_mastermind.common.serializers import (
+from waldur_mastermind.common.cidr import (
     CIDR_FIELD_TYPE,
     CIDR_POLICY_KEYS,
+    CidrField,
+    CidrOptionPolicySerializer,
+    validate_cidr_policy,
+)
+from waldur_mastermind.common.ipsec import (
     IPSEC_POLICY_KEYS,
     IPSEC_VPN_CONFIG_FIELD_TYPE,
-    RELEASE_FIELD_TYPE,
-    RESOURCE_REFERENCE_FIELD_TYPE,
+    IpsecPolicySerializer,
+    IpsecVpnConfigField,
+    check_ipsec_overlaps,
+    validate_ipsec_option_references,
+    validate_ipsec_policy,
+)
+from waldur_mastermind.common.option_types import (
+    OptionType,
+    pin_order,
+    pin_policy_order,
+)
+from waldur_mastermind.common.secrets import (
     SECRET_FIELD_TYPE,
     SECRET_POLICY_KEYS,
-    CidrField,
-    ConditionalCascadeField,
-    EmailListSerializer,
-    IpsecVpnConfigField,
-    OptionPatternValidator,
-    ResourceReferenceField,
     SecretField,
     SecretPolicy,
-    StorageFolderManagerField,
-    validate_cidr_policy,
-    validate_ipsec_policy,
+    SecretPolicySerializer,
     validate_secret_policy,
+)
+from waldur_mastermind.common.serializers import (
+    RELEASE_FIELD_TYPE,
+    RESOURCE_REFERENCE_FIELD_TYPE,
+    ConditionalCascadeField,
+    EmailListSerializer,
+    OptionPatternValidator,
+    ResourceReferenceField,
+    StorageFolderManagerField,
 )
 
 # The type enum's order, as the API has always listed it. A type declared in an
@@ -63,6 +79,14 @@ API_TYPE_ORDER = (
     RELEASE_FIELD_TYPE,
 )
 pin_order(API_TYPE_ORDER)
+pin_policy_order(
+    (
+        "k8s_cluster_config",
+        CIDR_FIELD_TYPE,
+        SECRET_FIELD_TYPE,
+        IPSEC_VPN_CONFIG_FIELD_TYPE,
+    )
+)
 
 # -- Shared behaviour ---------------------------------------------------------
 
@@ -166,6 +190,15 @@ class ResourceReference(OptionType, name=RESOURCE_REFERENCE_FIELD_TYPE):
     def field_kwargs(self, name, option, *, stored, trust_provider_end):
         return {"config": option.get("resource_reference_config")}
 
+    def can_seed_from(self, resource_option, order_option):
+        # A reference to existing resources takes the ordered value only from
+        # an order option that checked it by the same rules; anything else in
+        # the order's attributes was never looked up.
+        return order_option.get("type") == self.name and (
+            order_option.get("resource_reference_config")
+            == resource_option.get("resource_reference_config")
+        )
+
 
 class Date(OptionType, name="date"):
     value_field = serializers.DateField
@@ -201,14 +234,19 @@ class StorageFolderManager(OptionType, name="storage_folder_manager"):
 class Cidr(WithPolicy, name=CIDR_FIELD_TYPE):
     value_field = CidrField
     policy_keys = CIDR_POLICY_KEYS
+    Policy = CidrOptionPolicySerializer
 
     def validate_policy(self, configs):
         return validate_cidr_policy(configs)
+
+    def can_seed_from(self, resource_option, order_option):
+        return order_option.get("type") == self.name
 
 
 class IpsecVpnConfig(WithPolicy, name=IPSEC_VPN_CONFIG_FIELD_TYPE):
     value_field = IpsecVpnConfigField
     policy_keys = IPSEC_POLICY_KEYS
+    Policy = IpsecPolicySerializer
 
     def field_kwargs(self, name, option, *, stored, trust_provider_end):
         return {
@@ -224,6 +262,15 @@ class IpsecVpnConfig(WithPolicy, name=IPSEC_VPN_CONFIG_FIELD_TYPE):
     def validate_policy(self, configs):
         return validate_ipsec_policy(configs)
 
+    def can_seed_from(self, resource_option, order_option):
+        return order_option.get("type") == self.name
+
+    def check_option_references(self, options, order_options=None, *, field="options"):
+        validate_ipsec_option_references(options, order_options, field=field)
+
+    def check_values(self, options, validated_data, stored):
+        check_ipsec_overlaps(options, validated_data, stored)
+
 
 class Secret(OptionType, name=SECRET_FIELD_TYPE):
     """Never stored with the other values: the caller stores it encrypted."""
@@ -231,6 +278,7 @@ class Secret(OptionType, name=SECRET_FIELD_TYPE):
     value_field = SecretField
     stored_with_values = False
     policy_keys = SECRET_POLICY_KEYS
+    Policy = SecretPolicySerializer
 
     def build_field(self, name, option, *, optional, stored, trust_provider_end):
         # Never a default value; and a secret the provider sets is not the
@@ -245,6 +293,14 @@ class Secret(OptionType, name=SECRET_FIELD_TYPE):
                 and SecretPolicy(default_configs).customer_sets
             ),
         )
+
+    def check_definition(self, option):
+        if option.get("default"):
+            # It would be stored in plain text in the offering.
+            raise serializers.ValidationError(
+                {"default": _("A secret option has no default value.")}
+            )
+        return option
 
     def validate_policy(self, configs):
         return validate_secret_policy(configs)

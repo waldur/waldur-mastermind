@@ -10,6 +10,7 @@ takes a pattern, a transform, a visibility rule and so on::
         value_field = CidrField
         stores_cleaned = True
         policy_keys = CIDR_POLICY_KEYS
+        Policy = CidrOptionPolicySerializer
 
         def validate_policy(self, configs):
             return validate_cidr_policy(configs)
@@ -50,6 +51,8 @@ _discovered = False
 _frozen = False
 # The names listed first in the type enum, whichever module declares them.
 _pinned_order: tuple[str, ...] = ()
+# The order of Policy serializers merged into default_configs in the API schema.
+_pinned_policy_order: tuple[str, ...] = ()
 
 
 class OptionType:
@@ -88,8 +91,7 @@ class OptionType:
     # type claims.
     policy_keys: ClassVar[tuple[str, ...]] = ()
     # The serializer of what a provider configures for this type, merged into
-    # the default_configs object of an option definition in the API. The
-    # built-in types' policies are catalog's (BuiltinOptionPoliciesSerializer).
+    # the default_configs object of an option definition in the API.
     Policy: ClassVar[type[serializers.Serializer] | None] = None
 
     def __init_subclass__(
@@ -176,6 +178,26 @@ class OptionType:
     def check_value(self, value, option: dict) -> None:
         """Check an accepted value against what its field cannot see (the
         database); raise serializers.ValidationError with a message."""
+
+    def check_values(self, options: dict, validated_data: dict, stored: dict) -> None:
+        """Check accepted values against other options in the same form
+        (``options`` are the visible option definitions by name; ``stored``
+        holds stored values for options not submitted)."""
+
+    def check_option_references(
+        self,
+        options: dict,
+        order_options: dict | None = None,
+        *,
+        field: str = "options",
+    ) -> None:
+        """Check references from this type's options to other options of the
+        offering (for resource options, ``order_options`` are also in scope)."""
+
+    def can_seed_from(self, resource_option: dict, order_option: dict) -> bool:
+        """Whether a new resource's option of this type may take its initial
+        value from the order attribute of the same name."""
+        return True
 
     def check_offering(self, options, customer, *, resource_options: bool) -> None:
         """Check an offering's options (or resource_options) against its
@@ -276,10 +298,25 @@ def names(where: Callable[[OptionType], bool] = lambda t: True) -> tuple[str, ..
     return tuple(name for name, t in _types().items() if where(t))
 
 
+def pin_policy_order(type_names) -> None:
+    """List these types' ``Policy`` serializers first in ``policy_serializers()``,
+    so the API's ``default_configs`` schema keeps its field order when policies
+    move between modules."""
+    global _pinned_policy_order
+    _pinned_policy_order = tuple(type_names)
+
+
 def policy_serializers() -> tuple[type[serializers.Serializer], ...]:
-    """The ``Policy`` serializers of the declared types, in declaration order."""
+    """The ``Policy`` serializers of the declared types, in API schema order."""
+    types_by_name = _types()
+    ordered = [
+        types_by_name[name] for name in _pinned_policy_order if name in types_by_name
+    ]
+    ordered.extend(
+        t for name, t in types_by_name.items() if name not in _pinned_policy_order
+    )
     found: list[type[serializers.Serializer]] = []
-    for option_type in all_types():
+    for option_type in ordered:
         if option_type.Policy is not None and option_type.Policy not in found:
             found.append(option_type.Policy)
     return tuple(found)
@@ -330,6 +367,27 @@ def run_value_checks(options: dict, validated_data: dict) -> None:
             of(option).check_value(value, option)
         except serializers.ValidationError as e:
             raise serializers.ValidationError({name: e.detail})
+
+
+def run_cross_value_checks(options: dict, validated_data: dict, stored: dict) -> None:
+    """Each type's cross-option checks on accepted values."""
+    for option_type in all_types():
+        option_type.check_values(options, validated_data, stored)
+
+
+def run_option_reference_checks(
+    options, order_options=None, *, field: str = "options"
+) -> None:
+    """Each type's cross-option reference checks on offering option definitions."""
+    if not options:
+        return
+    for option_type in all_types():
+        option_type.check_option_references(options, order_options, field=field)
+
+
+def can_seed_resource_option(resource_option: dict, order_option: dict | None) -> bool:
+    """Whether a new resource's option may take the ordered attribute value."""
+    return of(resource_option).can_seed_from(resource_option, order_option or {})
 
 
 def run_offering_checks(options, customer, *, resource_options: bool = False) -> None:

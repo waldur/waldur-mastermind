@@ -50,7 +50,7 @@ from waldur_mastermind.marketplace.catalog import offering_checks
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog.options import (
     derived_limits,
-    network_options,
+    secret_options,
 )
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
@@ -583,7 +583,7 @@ def clean_pending_order_edit(
             changes["attributes"] = catalog_releases.with_edited_order_release(
                 order.offering, order.attributes, changes["attributes"]
             )
-        changes["attributes"] = network_options.strip_secrets(
+        changes["attributes"] = secret_options.strip_secrets(
             order.offering, changes["attributes"]
         )
         changes["attributes"] = orders_utils.keep_renewal_order_attributes(
@@ -839,7 +839,7 @@ def clean_submitted_provider_attributes(
             attributes[catalog_releases.RELEASE_ATTRIBUTE] = ""
         catalog_releases.lock_release(order.offering, release)
         _check_unique_provider_create_values(order, attributes)
-    return network_options.strip_secrets(order.offering, attributes)
+    return secret_options.strip_secrets(order.offering, attributes)
 
 
 def _check_unique_provider_create_values(

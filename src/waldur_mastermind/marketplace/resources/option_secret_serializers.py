@@ -3,8 +3,8 @@
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from waldur_mastermind.common.serializers import SECRET_SOURCES
-from waldur_mastermind.marketplace.catalog.options import network_options
+from waldur_mastermind.common.secrets import SECRET_SOURCES
+from waldur_mastermind.marketplace.catalog.options import secret_options
 
 
 class ResourceOptionSecretStatusSerializer(serializers.Serializer):
@@ -41,7 +41,7 @@ class ResourceOptionSecretNameSerializer(serializers.Serializer):
 
     def validate_option_name(self, value):
         resource = self.context["resource"]
-        policy = network_options.secret_policy(resource.offering, value)
+        policy = secret_options.secret_policy(resource.offering, value)
         if policy is None:
             raise serializers.ValidationError(
                 _("The offering has no secret option of this name.")
