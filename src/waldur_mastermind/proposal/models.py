@@ -44,8 +44,8 @@ from waldur_core.permissions.mixins import PermissionMixin
 from waldur_core.permissions.models import Role, UserRole
 from waldur_core.permissions.utils import get_users
 from waldur_core.structure import models as structure_models
+from waldur_mastermind.common import option_types
 from waldur_mastermind.common.serializers import (
-    NON_INPUT_FIELD_TYPES,
     get_hidden_options,
 )
 from waldur_mastermind.marketplace import billing_mode
@@ -4573,7 +4573,7 @@ def _asks_for_an_answer(option) -> bool:
         and bool(option.get("required"))
         and not option.get("default")
         and option.get("type") != "boolean"
-        and option.get("type") not in NON_INPUT_FIELD_TYPES
+        and option_types.of(option).takes_input
     )
 
 

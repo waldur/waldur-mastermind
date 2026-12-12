@@ -900,6 +900,8 @@ Run type checkings:
         src/waldur_mastermind/invoices/checks.py \
         src/waldur_core/users/checks.py \
         src/waldur_mastermind/marketplace_openstack/k8s_site_infrastructure.py \
+        src/waldur_mastermind/common/option_types.py \
+        src/waldur_mastermind/common/builtin_option_types.py \
         src/waldur_mastermind/analytics/apps.py \
         src/waldur_mastermind/policy/apps.py \
         src/waldur_mastermind/promotions/apps.py \
