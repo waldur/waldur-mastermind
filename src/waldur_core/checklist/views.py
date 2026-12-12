@@ -11,7 +11,7 @@ from waldur_core.core import views as core_views
 from waldur_core.structure import filters as structure_filters
 
 # Structure models imported dynamically to avoid circular dependencies
-from . import filters, models, serializers, utils
+from . import copying, filters, models, serializers, utils
 
 
 def get_score(num, den):
@@ -110,6 +110,24 @@ class ChecklistAdminView(core_views.ActionsViewSet):
         )
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    @extend_schema(
+        description=(
+            "Copy the checklist, with its questions, their options and their "
+            "conditions, as '<name> (copy)'. Answers are not copied."
+        ),
+        request=None,
+        responses={201: serializers.ChecklistSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def duplicate(self, request, uuid=None):
+        checklist = self.get_object()
+        suffix = " (copy)"
+        max_length = models.Checklist._meta.get_field("name").max_length
+        name = checklist.name[: max_length - len(suffix)] + suffix
+        copy = copying.copy_checklist(checklist, name)
+        serializer = serializers.ChecklistSerializer(copy, context={"request": request})
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
 
 class QuestionsAdminView(ChecklistEditGuardMixin, core_views.ActionsViewSet):
     queryset = (
@@ -127,6 +145,26 @@ class QuestionsAdminView(ChecklistEditGuardMixin, core_views.ActionsViewSet):
     filterset_class = filters.QuestionFilter
     destroy_validators = [validate_question_unanswered]
     checklist_field = "checklist"
+
+    @extend_schema(
+        description=(
+            "Copy the question right after it in its checklist, as "
+            "'<text> (copy)', with its "
+            "options and its own conditions; a repeating group is copied with "
+            "its questions. Conditions of other questions on it are not copied."
+        ),
+        request=None,
+        responses={201: serializers.QuestionAdminSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def duplicate(self, request, uuid=None):
+        question = self.get_object()
+        utils.validate_checklist_editable(question.checklist)
+        copy = copying.copy_question(question)
+        serializer = serializers.QuestionAdminSerializer(
+            copy, context={"request": request}
+        )
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
 class QuestionOptionAdminViewSet(ChecklistEditGuardMixin, core_views.ActionsViewSet):

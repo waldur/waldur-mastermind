@@ -451,6 +451,13 @@ aliases: `step` for `key` (read and write), `responsible_role` for
 `completer`, and `?step=<key>` next to `?step_uuid=` on the step checklist
 actions.
 
+A duplicated call uses the source call's step forms and application form
+(`compliance_checklist`). With `copy_forms` on the duplicate request it gets
+its own copies instead, named `<form> (<new call>)` and owned by the call's
+organization: the application form always, the step forms when
+`copy_workflow_steps` is set. A form two steps use is copied once and both
+steps use the copy. Answers are never copied.
+
 Each step also carries notification rules (`CallWorkflowStepNotificationRule`):
 on a trigger (`step_started`, `step_completed`, `step_rejected`,
 `step_expired`, `deadline_approaching`) mail an audience. A rule addressed to
