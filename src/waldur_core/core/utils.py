@@ -362,6 +362,62 @@ def build_email(
     return email
 
 
+# What the email log keeps in place of a secret the mail carried.
+REDACTED = "[removed]"
+
+# Shorter values are left alone: a secret is a password, a token or a link
+# carrying one, and replacing a short word everywhere would garble the copy.
+MIN_SECRET_LENGTH = 8
+
+# In a list of dicts such as a rating scale's links, only these keys are
+# secret; the labels beside them are not.
+_SECRET_KEY = re.compile(r"link|token|password|url", re.IGNORECASE)
+
+
+def _secret_strings(value):
+    if isinstance(value, str):
+        if len(value) >= MIN_SECRET_LENGTH:
+            yield value
+    elif isinstance(value, uuid.UUID):
+        # Both spellings: StringUUID prints as hex, a template may print the
+        # hyphenated form.
+        yield value.hex
+        yield str(uuid.UUID(int=value.int))
+    elif isinstance(getattr(value, "uuid", None), uuid.UUID):
+        # An object whose uuid is the secret: an invitation, a change request.
+        yield from _secret_strings(value.uuid)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if _SECRET_KEY.search(str(key)):
+                yield from _secret_strings(item)
+    elif isinstance(value, list | tuple):
+        for item in value:
+            yield from _secret_strings(item)
+
+
+def notification_secrets(app, event_type, context) -> list[str]:
+    """The values in ``context`` of the fields the notification marks secret
+    (``SECRET`` in the registry): what the email log must not keep."""
+    for section in core_hooks.get_notifications().get(app) or []:
+        if section.get("path") == event_type:
+            return list(
+                {
+                    secret
+                    for name in section.get("secret_fields", [])
+                    for secret in _secret_strings((context or {}).get(name))
+                }
+            )
+    return []
+
+
+def redact(text: str, secrets) -> str:
+    """``text`` with every value in ``secrets`` replaced by ``REDACTED``,
+    longest first, so a link is removed whole before a token inside it."""
+    for secret in sorted(secrets or [], key=len, reverse=True):
+        text = text.replace(secret, REDACTED)
+    return text
+
+
 def send_mail(
     subject: str,
     body: str,
@@ -378,6 +434,7 @@ def send_mail(
     headers: dict[str, str] | None = None,
     cc: list[str] | None = None,
     attachments: list[tuple[str, bytes, str]] | None = None,
+    log_redactions: list[str] | None = None,
 ) -> int:
     """Send one message.
 
@@ -387,6 +444,9 @@ def send_mail(
     :param cc: addresses copied on the message, seen by every recipient.
     :param attachments: ``(filename, content, mimetype)`` of each file to
         attach, besides the single ``filename``/``attachment``.
+    :param log_redactions: secrets the message carries -- a password, a token,
+        a link with one -- which the email log keeps as ``REDACTED``. The
+        message itself goes out unchanged.
     """
     from waldur_core.logging.models import EmailLog
 
@@ -416,8 +476,8 @@ def send_mail(
         logged_emails.extend(bcc)
 
     EmailLog.objects.create(
-        subject=subject,
-        body=email.body,
+        subject=redact(subject, log_redactions),
+        body=redact(email.body, log_redactions),
         emails=logged_emails,
     )
     return result
@@ -588,6 +648,9 @@ def broadcast_mail(
             subject, text_message, html_message = render_mail(
                 app, event_type, context, template_variant
             )
+        # A call's own wording (``rendered``) prints the same values, so the
+        # context's secrets are removed from it as well.
+        secrets = notification_secrets(app, event_type, context)
 
         if single_message or cc:
             to, copied = split_cc(recipient_list, cc)
@@ -604,6 +667,7 @@ def broadcast_mail(
                 bcc=bcc,
                 headers=headers,
                 attachments=attachments,
+                log_redactions=secrets,
             )
 
         # One shared SMTP connection for the whole batch (a fresh connection
@@ -628,6 +692,7 @@ def broadcast_mail(
                         connection=connection,
                         headers=headers,
                         attachments=attachments,
+                        log_redactions=secrets,
                     )
                 except Exception:
                     logger.exception(

@@ -309,6 +309,15 @@ def _send_email(
 
     logger.info("About to send an issue update notification to %s" % receiver.email)
 
+    # The feedback mail's links carry a token that leaves feedback as the
+    # caller: the email log keeps them removed.
+    log_options = {}
+    if notification_key:
+        app, event_type = notification_key.split(".", 1)
+        secrets = core_utils.notification_secrets(app, event_type, context)
+        if secrets:
+            log_options["log_redactions"] = secrets
+
     try:
         core_utils.send_mail(
             subject,
@@ -316,6 +325,7 @@ def _send_email(
             [receiver.email],
             html_message=html_message,
             headers=get_issue_thread_headers(issue.uuid),
+            **log_options,
         )
     except SMTPException as e:
         error_message = str(e)
