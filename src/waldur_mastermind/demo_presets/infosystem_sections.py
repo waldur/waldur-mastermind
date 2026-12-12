@@ -14,6 +14,7 @@ from decimal import Decimal
 from django.db import transaction
 
 from waldur_core.structure.models import Customer, Project
+from waldur_mastermind.demo_presets import dr_sections
 from waldur_mastermind.infosystem import bindings, template_library
 from waldur_mastermind.infosystem import models as infosystem_models
 from waldur_mastermind.marketplace.catalog.models import Category, Offering, Plan
@@ -27,6 +28,7 @@ SECTIONS = (
     "infosystem_environments",
     "infosystem_components",
     "infosystem_dependencies",
+    *dr_sections.SECTIONS,
 )
 
 
@@ -34,7 +36,7 @@ def _decimal(value):
     return None if value in (None, "") else Decimal(str(value))
 
 
-class InfosystemSections:
+class InfosystemSections(dr_sections.DRSections):
     def import_infosystem_sections(self, data):
         self._safe_import(
             "infosystem_templates",
@@ -78,6 +80,8 @@ class InfosystemSections:
                 data.get("infosystem_environments", [])
             ),
         )
+        # After the bindings, which the operations' manifests are built from.
+        self.import_dr_sections(data)
 
     def import_infosystem_templates(self, keys):
         """The shipped templates of ``keys``, published, as

@@ -2,12 +2,13 @@
   "_metadata": {
     "title": "OpenStack Cloud",
     "description": "Two OpenStack clouds (alpha, beta) with tenants, instances, volumes, networks, security groups and floating IPs. Demonstrates marketplace resource management with real backend model scope linking; with emulators mapped, both clouds load into openstack-emulators under the preset's backend IDs.",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "scenarios": [
       "OpenStack cloud management demo",
       "Marketplace resource lifecycle",
       "Multi-tenant cloud environment",
-      "Infosystem resilience and availability"
+      "Infosystem resilience and availability",
+      "Infosystem disaster recovery history"
     ]
   },
   "user_agreements": [
@@ -88,6 +89,44 @@
       "phone_number": "+37256001005",
       "organization": "Demo Organization",
       "job_title": "Software Developer",
+      "agreement_date": "2025-01-01T00:00:00Z"
+    },
+    {
+      "uuid": "00000000000000000000000000000006",
+      "username": "security-officer",
+      "email": "security-officer@demo.waldur.com",
+      "first_name": "Security",
+      "last_name": "Officer",
+      "is_active": true,
+      "password": "demo",
+      "phone_number": "+37256001006",
+      "organization": "Demo Organization",
+      "job_title": "Information Security Officer",
+      "agreement_date": "2025-01-01T00:00:00Z"
+    },
+    {
+      "uuid": "00000000000000000000000000000007",
+      "username": "service-owner",
+      "email": "service-owner@demo.waldur.com",
+      "first_name": "Service",
+      "last_name": "Owner",
+      "is_active": true,
+      "password": "demo",
+      "phone_number": "+37256001007",
+      "organization": "Demo Organization",
+      "job_title": "Analytics Service Owner",
+      "agreement_date": "2025-01-01T00:00:00Z"
+    },
+    {
+      "uuid": "00000000000000000000000000000008",
+      "username": "dr-agent",
+      "email": "dr-agent@demo.waldur.com",
+      "first_name": "DR",
+      "last_name": "Agent",
+      "is_active": true,
+      "phone_number": "+37256001008",
+      "organization": "Demo Organization",
+      "job_title": "Disaster recovery service account",
       "agreement_date": "2025-01-01T00:00:00Z"
     }
   ],
@@ -3922,6 +3961,44 @@
       "scope_type": "infosystem.infosystemenvironment",
       "scope_uuid": "16000000000000000000000000000001",
       "is_active": true
+    },
+    {
+      "uuid": "ae000000000000000000000000000012",
+      "user_uuid": "00000000000000000000000000000006",
+      "role_name": "INFOSYSTEM.DR_APPROVER",
+      "scope_type": "infosystem.infosystemenvironment",
+      "scope_uuid": "16000000000000000000000000000001",
+      "is_active": true
+    },
+    {
+      "uuid": "ae000000000000000000000000000013",
+      "user_uuid": "00000000000000000000000000000007",
+      "role_name": "INFOSYSTEM.DR_APPROVER",
+      "scope_type": "infosystem.infosystemenvironment",
+      "scope_uuid": "16000000000000000000000000000001",
+      "is_active": true
+    },
+    {
+      "uuid": "ae000000000000000000000000000014",
+      "user_uuid": "00000000000000000000000000000008",
+      "role_name": "INFOSYSTEM.DR_SERVICE",
+      "scope_type": "infosystem.infosystemenvironment",
+      "scope_uuid": "16000000000000000000000000000001",
+      "is_active": true
+    },
+    {
+      "uuid": "ae000000000000000000000000000015",
+      "user_uuid": "00000000000000000000000000000006",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "uuid": "ae000000000000000000000000000016",
+      "user_uuid": "00000000000000000000000000000007",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     }
   ],
   "infosystem_templates": [
@@ -4378,6 +4455,440 @@
     {
       "key": "infosystem.disaster_recovery",
       "value": true
+    }
+  ],
+  "dr_stores": [
+    {
+      "uuid": "18000000000000000000000000000001",
+      "customer_uuid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "Site B backup store",
+      "endpoint": "https://s3.site-b.example.org",
+      "bucket": "analytics-dr",
+      "region": "site-b",
+      "access_key": "DEMO-ACCESS-KEY",
+      "secret_key": "demo-secret-key-not-a-real-credential",
+      "encryption": "client-side",
+      "object_lock_days": 30
+    }
+  ],
+  "dr_profiles": [
+    {
+      "uuid": "19000000000000000000000000000001",
+      "customer_uuid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "Site B",
+      "target_offering_uuid": "f3000000000000000000000000000008",
+      "target_project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  ],
+  "dr_policies": [
+    {
+      "environment_uuid": "16000000000000000000000000000001",
+      "store_uuid": "18000000000000000000000000000001",
+      "profile_uuids": [
+        "19000000000000000000000000000001"
+      ],
+      "schedule": "0 1 * * *",
+      "retention": {
+        "daily": 7,
+        "weekly": 4
+      },
+      "rpo_seconds": 86400,
+      "rto_seconds": 28800,
+      "validate_every_seconds": null,
+      "consistency": "crash",
+      "address_mode": "static-remap",
+      "application_checks": [
+        {
+          "type": "http",
+          "from": "dr-service",
+          "target": "analytics-gateway:443/"
+        },
+        {
+          "type": "tcp",
+          "from": "dr-service",
+          "target": "analytics-db-primary:5432"
+        }
+      ],
+      "created": "-30d"
+    }
+  ],
+  "dr_gates": [
+    {
+      "uuid": "1b000000000000000000000000000001",
+      "environment_uuid": "16000000000000000000000000000001",
+      "kind": "approval",
+      "operation": "recover",
+      "title": "Approve failover to Site B",
+      "approvals_required": 2,
+      "order": 0,
+      "instructions": "Confirm that Site A is down and that the analytics team is ready to work from Site B."
+    }
+  ],
+  "dr_operations": [
+    {
+      "uuid": "1c000000000000000000000000000001",
+      "environment_uuid": "16000000000000000000000000000001",
+      "operation": "backup",
+      "state": "COMPLETED",
+      "requested_by_uuid": "00000000000000000000000000000004",
+      "claimed_by_uuid": "00000000000000000000000000000008",
+      "created": "-3000m",
+      "claimed": "-2999m",
+      "finished": "-2960m",
+      "stage": "upload",
+      "events": [
+        {
+          "event": "accepted",
+          "at": "-3000m"
+        },
+        {
+          "event": "started",
+          "at": "-2999m",
+          "payload": {
+            "stage": "snapshot"
+          }
+        },
+        {
+          "event": "progress",
+          "at": "-2990m",
+          "payload": {
+            "stage": "artifact-capture",
+            "progressPercent": 30
+          }
+        },
+        {
+          "event": "progress",
+          "at": "-2975m",
+          "payload": {
+            "stage": "upload",
+            "progressPercent": 70
+          }
+        },
+        {
+          "event": "package-stored",
+          "at": "-2960m",
+          "payload": {
+            "indexChecksum": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+          }
+        },
+        {
+          "event": "completed",
+          "at": "-2960m"
+        }
+      ],
+      "package": {
+        "uuid": "1d000000000000000000000000000001",
+        "created": "-2960m",
+        "index_checksum": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "size_bytes": 51539607552
+      }
+    },
+    {
+      "uuid": "1c000000000000000000000000000002",
+      "environment_uuid": "16000000000000000000000000000001",
+      "operation": "validate",
+      "state": "COMPLETED",
+      "requested_by_uuid": "00000000000000000000000000000004",
+      "claimed_by_uuid": "00000000000000000000000000000008",
+      "created": "-2880m",
+      "claimed": "-2879m",
+      "finished": "-2825m",
+      "stage": "verify",
+      "package_of": "1c000000000000000000000000000001",
+      "events": [
+        {
+          "event": "accepted",
+          "at": "-2880m"
+        },
+        {
+          "event": "started",
+          "at": "-2879m",
+          "payload": {
+            "stage": "restore"
+          }
+        },
+        {
+          "event": "progress",
+          "at": "-2850m",
+          "payload": {
+            "stage": "verify",
+            "progressPercent": 60
+          }
+        },
+        {
+          "event": "validation-summary",
+          "at": "-2825m",
+          "payload": {
+            "verdict": "passed"
+          }
+        },
+        {
+          "event": "completed",
+          "at": "-2825m"
+        }
+      ],
+      "validation": {
+        "uuid": "1e000000000000000000000000000001",
+        "number": 1,
+        "verdict": "passed",
+        "started": "-2879m",
+        "finished": "-2825m",
+        "clone_seconds": 402,
+        "level_seconds": {
+          "package": 212,
+          "infrastructure": 95,
+          "connectivity": 71,
+          "application": 38
+        },
+        "report_sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+        "public_key_fingerprint": "SHA256:demoPresetKey0="
+      }
+    },
+    {
+      "uuid": "1c000000000000000000000000000003",
+      "environment_uuid": "16000000000000000000000000000001",
+      "operation": "recover",
+      "state": "FAILED",
+      "requested_by_uuid": "00000000000000000000000000000004",
+      "claimed_by_uuid": "00000000000000000000000000000008",
+      "created": "-1800m",
+      "claimed": "-1799m",
+      "finished": "-1705m",
+      "reason_code": "internal-error",
+      "stage": "verify",
+      "progress_percent": 65,
+      "package_of": "1c000000000000000000000000000001",
+      "parameters": {
+        "profile": "site-b"
+      },
+      "events": [
+        {
+          "event": "accepted",
+          "at": "-1800m"
+        },
+        {
+          "event": "started",
+          "at": "-1799m",
+          "payload": {
+            "stage": "restore"
+          }
+        },
+        {
+          "event": "progress",
+          "at": "-1730m",
+          "payload": {
+            "stage": "verify",
+            "progressPercent": 65
+          }
+        },
+        {
+          "event": "failed",
+          "at": "-1705m",
+          "payload": {
+            "reasonCode": "internal-error",
+            "detail": {
+              "cause": "boot-timeout"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "uuid": "1c000000000000000000000000000004",
+      "environment_uuid": "16000000000000000000000000000001",
+      "operation": "recover",
+      "state": "COMPLETED",
+      "requested_by_uuid": "00000000000000000000000000000004",
+      "claimed_by_uuid": "00000000000000000000000000000008",
+      "created": "-1200m",
+      "claimed": "-1199m",
+      "finished": "-1050m",
+      "stage": "verify",
+      "package_of": "1c000000000000000000000000000001",
+      "parameters": {
+        "profile": "site-b"
+      },
+      "events": [
+        {
+          "event": "accepted",
+          "at": "-1200m"
+        },
+        {
+          "event": "started",
+          "at": "-1199m",
+          "payload": {
+            "stage": "restore"
+          }
+        },
+        {
+          "event": "progress",
+          "at": "-1130m",
+          "payload": {
+            "stage": "verify",
+            "progressPercent": 70
+          }
+        },
+        {
+          "event": "state-changed",
+          "at": "-1130m",
+          "payload": {
+            "state": "WAITING_INPUT"
+          }
+        },
+        {
+          "event": "state-changed",
+          "at": "-1075m",
+          "payload": {
+            "state": "RUNNING"
+          }
+        },
+        {
+          "event": "completed",
+          "at": "-1050m"
+        }
+      ],
+      "gate_runs": [
+        {
+          "uuid": "1f000000000000000000000000000001",
+          "gate_uuid": "1b000000000000000000000000000001",
+          "state": "cleared",
+          "opened": "-1130m",
+          "cleared": "-1075m",
+          "actions": [
+            {
+              "user_uuid": "00000000000000000000000000000006",
+              "kind": "approve",
+              "at": "-1110m",
+              "comment": "Site A is unreachable; failover approved."
+            },
+            {
+              "user_uuid": "00000000000000000000000000000007",
+              "kind": "approve",
+              "at": "-1075m",
+              "comment": "Analytics team informed."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "uuid": "1c000000000000000000000000000005",
+      "environment_uuid": "16000000000000000000000000000001",
+      "operation": "backup",
+      "state": "COMPLETED",
+      "requested_by_uuid": "00000000000000000000000000000004",
+      "claimed_by_uuid": "00000000000000000000000000000008",
+      "created": "-240m",
+      "claimed": "-239m",
+      "finished": "-200m",
+      "stage": "upload",
+      "events": [
+        {
+          "event": "accepted",
+          "at": "-240m"
+        },
+        {
+          "event": "started",
+          "at": "-239m",
+          "payload": {
+            "stage": "snapshot"
+          }
+        },
+        {
+          "event": "progress",
+          "at": "-230m",
+          "payload": {
+            "stage": "artifact-capture",
+            "progressPercent": 30
+          }
+        },
+        {
+          "event": "progress",
+          "at": "-215m",
+          "payload": {
+            "stage": "upload",
+            "progressPercent": 70
+          }
+        },
+        {
+          "event": "package-stored",
+          "at": "-200m",
+          "payload": {
+            "indexChecksum": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+          }
+        },
+        {
+          "event": "completed",
+          "at": "-200m"
+        }
+      ],
+      "package": {
+        "uuid": "1d000000000000000000000000000002",
+        "created": "-200m",
+        "index_checksum": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "size_bytes": 54760833024
+      }
+    },
+    {
+      "uuid": "1c000000000000000000000000000006",
+      "environment_uuid": "16000000000000000000000000000001",
+      "operation": "validate",
+      "state": "COMPLETED",
+      "requested_by_uuid": "00000000000000000000000000000004",
+      "claimed_by_uuid": "00000000000000000000000000000008",
+      "created": "-180m",
+      "claimed": "-179m",
+      "finished": "-125m",
+      "stage": "verify",
+      "package_of": "1c000000000000000000000000000005",
+      "events": [
+        {
+          "event": "accepted",
+          "at": "-180m"
+        },
+        {
+          "event": "started",
+          "at": "-179m",
+          "payload": {
+            "stage": "restore"
+          }
+        },
+        {
+          "event": "progress",
+          "at": "-150m",
+          "payload": {
+            "stage": "verify",
+            "progressPercent": 60
+          }
+        },
+        {
+          "event": "validation-summary",
+          "at": "-125m",
+          "payload": {
+            "verdict": "passed"
+          }
+        },
+        {
+          "event": "completed",
+          "at": "-125m"
+        }
+      ],
+      "validation": {
+        "uuid": "1e000000000000000000000000000002",
+        "number": 2,
+        "verdict": "passed",
+        "started": "-179m",
+        "finished": "-125m",
+        "clone_seconds": 402,
+        "level_seconds": {
+          "package": 212,
+          "infrastructure": 95,
+          "connectivity": 71,
+          "application": 38
+        },
+        "report_sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+        "public_key_fingerprint": "SHA256:demoPresetKey0="
+      }
     }
   ]
 }
