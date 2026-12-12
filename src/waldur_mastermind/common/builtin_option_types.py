@@ -44,7 +44,6 @@ from waldur_mastermind.common.serializers import (
     ConditionalCascadeField,
     EmailListSerializer,
     OptionPatternValidator,
-    ResourceReferenceField,
     StorageFolderManagerField,
 )
 
@@ -91,7 +90,7 @@ pin_policy_order(
 # -- Shared behaviour ---------------------------------------------------------
 
 
-class _Number(OptionType, abstract=True):
+class NumberOption(OptionType, abstract=True):
     """An integer the provider may bound with min and max."""
 
     value_field = serializers.IntegerField
@@ -154,11 +153,11 @@ class Boolean(OptionType, name="boolean"):
     controls_visibility = True
 
 
-class Integer(_Number, name="integer"):
+class Integer(NumberOption, name="integer"):
     can_be_unique = True
 
 
-class Money(_Number, name="money"):
+class Money(NumberOption, name="money"):
     pass
 
 
@@ -183,23 +182,6 @@ class SelectStringMulti(_Choice, name="select_string_multi"):
     value_field = serializers.MultipleChoiceField
 
 
-class ResourceReference(OptionType, name=RESOURCE_REFERENCE_FIELD_TYPE):
-    value_field = ResourceReferenceField
-    stores_cleaned = True
-
-    def field_kwargs(self, name, option, *, stored, trust_provider_end):
-        return {"config": option.get("resource_reference_config")}
-
-    def can_seed_from(self, resource_option, order_option):
-        # A reference to existing resources takes the ordered value only from
-        # an order option that checked it by the same rules; anything else in
-        # the order's attributes was never looked up.
-        return order_option.get("type") == self.name and (
-            order_option.get("resource_reference_config")
-            == resource_option.get("resource_reference_config")
-        )
-
-
 class Date(OptionType, name="date"):
     value_field = serializers.DateField
 
@@ -211,24 +193,32 @@ class Time(OptionType, name="time"):
 class ConditionalCascade(OptionType, name="conditional_cascade"):
     value_field = ConditionalCascadeField
 
+    def check_definition(self, attrs):
+        if not attrs.get("cascade_config"):
+            raise serializers.ValidationError(
+                "cascade_config is required for conditional_cascade type"
+            )
+        return attrs
 
-class ComponentMultiplier(_Number, name="component_multiplier"):
-    pass
 
-
-class ComponentFormula(_Number, name="component_formula"):
-    pass
-
-
-class ComponentSum(OptionType, name="component_sum"):
-    """Calculated from the order's limits; the customer never fills it in."""
-
-    takes_input = False
-    stored_with_values = False
+class ComponentMultiplier(NumberOption, name="component_multiplier"):
+    def check_definition(self, attrs):
+        if not attrs.get("component_multiplier_config"):
+            raise serializers.ValidationError(
+                "component_multiplier_config is required for component_multiplier type"
+            )
+        return attrs
 
 
 class StorageFolderManager(OptionType, name="storage_folder_manager"):
     value_field = StorageFolderManagerField
+
+    def check_definition(self, attrs):
+        if not attrs.get("storage_folder_config"):
+            raise serializers.ValidationError(
+                "storage_folder_config is required for storage_folder_manager type"
+            )
+        return attrs
 
 
 class Cidr(WithPolicy, name=CIDR_FIELD_TYPE):

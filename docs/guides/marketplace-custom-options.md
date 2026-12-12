@@ -68,6 +68,7 @@ The class attributes say what the type takes part in:
 | `references_offering_type` | For a picker of existing resources: the offering type whose resources its backend IDs name |
 | `Policy` | The serializer of what a provider configures for the type, merged into the `default_configs` object of an option definition in the API |
 | `policy_keys`, `validate_policy()` | The `default_configs` keys the type validates itself when an offering is saved |
+| `exclusive_config_key` | Top-level config key on `OptionFieldSerializer` exclusive to this type; stripped from definitions of any other type |
 
 `build_field()` makes the value's field from `value_field`, the option's
 `default`/`required` and `field_kwargs()`. Override `build_field()` only for a
@@ -104,14 +105,15 @@ offering's options to pick its own type's:
 
 | Hook | When it runs | Runner |
 |------|--------------|--------|
-| `check_definition(attrs)` | The provider saves one option of this type (`OptionFieldSerializer`) | called on the option's own type |
+| `check_definition(attrs)` | The provider saves one option of this type (`OptionFieldSerializer`) | `check_option_definition` |
 | `check_value(value, option)` | A value the field accepted (`validate_options`) | `run_value_checks` |
 | `check_values(options, validated_data, stored)` | Accepted values checked across options in the same form (`validate_options`) | `run_cross_value_checks` |
 | `check_option_references(options, order_options, *, field)` | Cross-option references when an offering's options or resource options are saved | `run_option_reference_checks` |
 | `can_seed_from(resource_option, order_option)` | Whether a new resource's option may take its initial value from an order attribute of the same name | `can_seed_resource_option` |
 | `check_offering(options, customer, *, resource_options)` | An offering's options or resource options are saved or imported | `run_offering_checks` |
 | `check_order_options(options)` | An offering's order options are saved | `run_order_option_checks` |
-| `check_in_project(options, attributes, project, *, enforce_limits)` | An order is placed, edited or approved: checks against the ordering project | `run_project_checks` |
+| `check_in_project(options, attributes, project, *, enforce_limits, provider, user, stored)` | An order or resource option change is checked against the project | `run_project_checks` |
+| `check_without_project(options, values)` | A request without a project (call, proposal, template) refuses project-bound options | `run_without_project_checks` |
 | `project_checked_options(options)` | Names of options checked in a project, which cannot be requested through a call | `project_checked_options` |
 
 A resource option that takes its value from an order option subclasses

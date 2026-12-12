@@ -217,10 +217,21 @@ class OptionTypeHooksTest(SimpleTestCase):
                     calls.append(("order_options", tuple(options)))
 
                 def check_in_project(
-                    self, options, attributes, project, *, enforce_limits
+                    self,
+                    options,
+                    attributes,
+                    project,
+                    *,
+                    enforce_limits,
+                    provider=None,
+                    user=None,
+                    stored=None,
                 ):
-                    calls.append(("project", project, enforce_limits))
+                    calls.append(("project", project, enforce_limits, provider, user))
                     return {**attributes, "checked": True}
+
+                def check_without_project(self, options, values):
+                    calls.append(("without_project", tuple(options), dict(values)))
 
                 def project_checked_options(self, options):
                     return ["r"]
@@ -238,10 +249,16 @@ class OptionTypeHooksTest(SimpleTestCase):
             option_types.run_order_option_checks({"a": {}})
             self.assertEqual(
                 option_types.run_project_checks(
-                    {}, {"x": 1}, "project", enforce_limits=False
+                    {},
+                    {"x": 1},
+                    "project",
+                    enforce_limits=False,
+                    provider="cust",
+                    user="alice",
                 ),
                 {"x": 1, "checked": True},
             )
+            option_types.run_without_project_checks({"a": {}}, {"a": 1})
             self.assertEqual(option_types.project_checked_options({}), ["r"])
             self.assertEqual(
                 option_types.pair_resource_options({"options": {}}, {}),
@@ -262,7 +279,8 @@ class OptionTypeHooksTest(SimpleTestCase):
 
         self.assertIn(("offering", "customer", True), calls)
         self.assertIn(("order_options", ("a",)), calls)
-        self.assertIn(("project", "project", False), calls)
+        self.assertIn(("project", "project", False, "cust", "alice"), calls)
+        self.assertIn(("without_project", ("a",), {"a": 1}), calls)
 
     def test_a_value_check_error_is_keyed_by_the_option(self):
         with option_types.temporary():
@@ -391,6 +409,68 @@ class OptionTypeHooksTest(SimpleTestCase):
                 {"type": "secret", "default": "plain"}
             )
         self.assertIn("default", caught.exception.detail)
+
+    def test_marketplace_types_are_declared_by_marketplace_and_keep_their_place(self):
+        for name in ("resource_reference", "component_formula", "component_sum"):
+            self.assertEqual(
+                type(option_types.get(name)).__module__,
+                "waldur_mastermind.marketplace.option_types",
+            )
+        self.assertEqual(option_types.declarable_names(), API_TYPE_ENUM)
+
+    def test_check_option_definition_validates_required_configs_and_strips_exclusive_keys(
+        self,
+    ):
+        for option_type, missing_key in (
+            ("conditional_cascade", "cascade_config"),
+            ("component_multiplier", "component_multiplier_config"),
+            ("component_sum", "component_sum_config"),
+            ("storage_folder_manager", "storage_folder_config"),
+            ("resource_reference", "resource_reference_config"),
+        ):
+            with self.assertRaises(serializers.ValidationError):
+                option_types.check_option_definition({"type": option_type})
+            accepted = option_types.check_option_definition(
+                {"type": option_type, missing_key: {"ok": True}}
+            )
+            self.assertIn(missing_key, accepted)
+
+        cleaned = option_types.check_option_definition(
+            {"type": "string", "resource_reference_config": {"offering_uuids": ["x"]}}
+        )
+        self.assertNotIn("resource_reference_config", cleaned)
+
+    def test_component_formula_pairs_and_seeds_via_option_types_runners(self):
+        with self.assertRaises(serializers.ValidationError):
+            option_types.run_order_option_checks(
+                {"nodes": {"type": "component_formula"}}
+            )
+
+        order_options = {
+            "nodes": {
+                "type": "component_formula",
+                "min": 2,
+                "max": 10,
+                "component_formula_config": {"formulas": {"cpu": "input * 4"}},
+            }
+        }
+        resource_options = {
+            "order": ["nodes"],
+            "options": {
+                "nodes": {
+                    "type": "component_formula",
+                    "label": "Nodes",
+                    "min": 1,
+                }
+            },
+        }
+        paired = option_types.pair_resource_options(resource_options, order_options)
+        self.assertEqual(paired["options"]["nodes"]["min"], 2)
+        self.assertEqual(paired["options"]["nodes"]["max"], 10)
+        self.assertEqual(
+            option_types.ordered_resource_values(paired["options"], {"nodes": 4}),
+            {"nodes": 4},
+        )
 
 
 class ResourcePickerTypesTest(SimpleTestCase):

@@ -93,6 +93,9 @@ class OptionType:
     # The serializer of what a provider configures for this type, merged into
     # the default_configs object of an option definition in the API.
     Policy: ClassVar[type[serializers.Serializer] | None] = None
+    # Top-level config key on OptionFieldSerializer exclusive to this type;
+    # stripped from definitions of any other type by check_option_definition.
+    exclusive_config_key: ClassVar[str | None] = None
 
     def __init_subclass__(
         cls, *, name: str | None = None, abstract: bool = False, **kwargs
@@ -214,10 +217,17 @@ class OptionType:
         project,
         *,
         enforce_limits: bool,
+        provider=None,
+        user=None,
+        stored=None,
     ):
         """``attributes`` with this type's values checked against the
         ordering ``project``; others are left as they are."""
         return attributes
+
+    def check_without_project(self, options: dict, values: dict) -> None:
+        """Refuse options of this type that cannot be requested before an
+        ordering project exists (for example through a call or proposal)."""
 
     def project_checked_options(self, options: dict) -> list[str]:
         """Names of this type's options that check_in_project checks, so that
@@ -359,6 +369,15 @@ def _paired_types() -> list[PairedResourceOption]:
     return [t for t in all_types() if isinstance(t, PairedResourceOption)]
 
 
+def check_option_definition(attrs: dict) -> dict:
+    """Drop other types' exclusive config keys, then run this type's check_definition."""
+    option_type = by_name(attrs.get("type"))
+    for other in all_types():
+        if other is not option_type and other.exclusive_config_key:
+            attrs.pop(other.exclusive_config_key, None)
+    return option_type.check_definition(attrs)
+
+
 def run_value_checks(options: dict, validated_data: dict) -> None:
     """Each accepted value checked by its type, errors under its option name."""
     for name, value in validated_data.items():
@@ -400,12 +419,33 @@ def run_order_option_checks(options: dict) -> None:
         option_type.check_order_options(options)
 
 
-def run_project_checks(options, attributes, project, *, enforce_limits=True):
+def run_project_checks(
+    options,
+    attributes,
+    project,
+    *,
+    enforce_limits: bool = True,
+    provider=None,
+    user=None,
+    stored=None,
+):
     for option_type in all_types():
         attributes = option_type.check_in_project(
-            options, attributes, project, enforce_limits=enforce_limits
+            options,
+            attributes,
+            project,
+            enforce_limits=enforce_limits,
+            provider=provider,
+            user=user,
+            stored=stored,
         )
     return attributes
+
+
+def run_without_project_checks(options: dict, values: dict) -> None:
+    """Refuse options that cannot be requested before a project exists."""
+    for option_type in all_types():
+        option_type.check_without_project(options or {}, values or {})
 
 
 def project_checked_options(options) -> list[str]:

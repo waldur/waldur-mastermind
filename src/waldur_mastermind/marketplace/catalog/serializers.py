@@ -69,7 +69,6 @@ from waldur_mastermind.common.serializers import (
     OPTION_GROUPS,
     RELEASE_FIELD_TYPE,
     RESOURCE_REFERENCE_DEFAULT_STATES,
-    RESOURCE_REFERENCE_FIELD_TYPE,
     RESOURCE_REFERENCE_MAX_COUNT,
     RESOURCE_REFERENCE_SCOPE_PROJECT,
     RESOURCE_REFERENCE_SCOPES,
@@ -113,7 +112,6 @@ from waldur_mastermind.marketplace.catalog.options import (
     derived_limits,
     display_limits,
     option_order,
-    resource_references,
 )
 from waldur_mastermind.marketplace.enums import (
     DEPLOYMENT_MODE_MANAGED,
@@ -3313,45 +3311,8 @@ class OptionFieldSerializer(serializers.Serializer):
                 }
             )
 
-        if field_type == "conditional_cascade":
-            if not attrs.get("cascade_config"):
-                raise serializers.ValidationError(
-                    "cascade_config is required for conditional_cascade type"
-                )
-
-        if field_type == "component_multiplier":
-            if not attrs.get("component_multiplier_config"):
-                raise serializers.ValidationError(
-                    "component_multiplier_config is required for component_multiplier type"
-                )
-
-        if field_type == "component_sum":
-            if not attrs.get("component_sum_config"):
-                raise serializers.ValidationError(
-                    "component_sum_config is required for component_sum type"
-                )
-
-        if field_type == RESOURCE_REFERENCE_FIELD_TYPE:
-            if not attrs.get("resource_reference_config"):
-                raise serializers.ValidationError(
-                    {
-                        "resource_reference_config": _(
-                            "Choose the offerings whose resources this input accepts."
-                        )
-                    }
-                )
-        else:
-            attrs.pop("resource_reference_config", None)
-
-        if field_type == "storage_folder_manager":
-            if not attrs.get("storage_folder_config"):
-                raise serializers.ValidationError(
-                    "storage_folder_config is required for storage_folder_manager type"
-                )
-
-        # The rules of the option's own type (e.g. a Kubernetes cluster's
-        # fixed sites and worker bounds).
-        attrs = option_types.by_name(field_type).check_definition(attrs)
+        # Drop other types' exclusive config keys, then run this type's rules.
+        attrs = option_types.check_option_definition(attrs)
 
         return attrs
 
@@ -3505,20 +3466,6 @@ class OfferingOptionsSerializer(serializers.Serializer):
         self._validate_release_option(options)
         self._validate_visible_if(options, attrs.get("order") or [])
         if not self.for_resource:
-            for name, option in options.items():
-                if option.get("type") == derived_limits.FORMULA_TYPE and not (
-                    option.get("component_formula_config")
-                ):
-                    raise serializers.ValidationError(
-                        {
-                            "options": _(
-                                "Option %s: component_formula_config is required "
-                                "for component_formula type."
-                            )
-                            % name
-                        }
-                    )
-            derived_limits.validate_derived_options(options)
             display_limits.validate_order_options(options)
             option_types.run_order_option_checks(options)
             option_types.run_option_reference_checks(options)
@@ -5347,10 +5294,7 @@ class OfferingCreateSerializer(
             derived_limits.validate_derived_components(options, limit_types)
         if attrs.get("resource_options"):
             attrs["resource_options"] = option_types.pair_resource_options(
-                derived_limits.pair_resource_options(
-                    attrs["resource_options"], options
-                ),
-                options,
+                attrs["resource_options"], options
             )
             option_types.run_option_reference_checks(
                 attrs["resource_options"].get("options"),
@@ -5449,7 +5393,6 @@ class OfferingCreateSerializer(
                 option_types.run_offering_checks(
                     attrs[key], customer, resource_options=key == "resource_options"
                 )
-                resource_references.check_offering_references(attrs[key], customer)
             except serializers.ValidationError as e:
                 raise serializers.ValidationError({key: e.detail})
 
@@ -5564,7 +5507,6 @@ class OfferingOptionsUpdateSerializer(
 
     def validate_options(self, options):
         option_types.run_offering_checks(options, self.instance.customer)
-        resource_references.check_offering_references(options, self.instance.customer)
         # Plain limit components only: a prepaid one is priced per period in
         # a table of its own, where a calculated quantity has no place.
         derived_limits.validate_derived_components(
@@ -5575,15 +5517,11 @@ class OfferingOptionsUpdateSerializer(
                 ).values_list("type", flat=True)
             ),
         )
-        # A resource option changing a formula input takes its formulas from
-        # the order option, which therefore has to stay, and its bounds, which
-        # follow the order option's. catalog.services pairs them when it
-        # writes; pairing here refuses what cannot be paired.
+        # Paired resource options follow their order options (formula inputs,
+        # egress rules). catalog.services pairs them when it writes; pairing
+        # here refuses what cannot be paired.
         option_types.pair_resource_options(
-            derived_limits.pair_resource_options(
-                self.instance.resource_options, options.get("options")
-            ),
-            options.get("options"),
+            self.instance.resource_options, options.get("options")
         )
         # A resource option may name an order option, which must stay.
         option_types.run_option_reference_checks(
@@ -5629,13 +5567,9 @@ class OfferingResourceOptionsUpdateSerializer(
         option_types.run_offering_checks(
             resource_options, self.instance.customer, resource_options=True
         )
-        resource_references.check_offering_references(
-            resource_options, self.instance.customer
-        )
         order_options = (self.instance.options or {}).get("options")
         resource_options = option_types.pair_resource_options(
-            derived_limits.pair_resource_options(resource_options, order_options),
-            order_options,
+            resource_options, order_options
         )
         option_types.run_option_reference_checks(
             resource_options.get("options"), order_options
