@@ -236,11 +236,16 @@ def service_categories() -> list:
 
 
 @transaction.atomic
-def load(publish=True) -> list[tuple[models.InfosystemTemplate, bool]]:
-    """Create the shipped templates that are missing. A template already
-    loaded is left as staff edited it."""
+def load(publish=True, keys=None) -> list[tuple[models.InfosystemTemplate, bool]]:
+    """Create the shipped templates that are missing, or only those of
+    ``keys``. A template already loaded is left as staff edited it."""
+    unknown = set(keys or ()) - {entry["key"] for entry in LIBRARY}
+    if unknown:
+        raise ValueError(f"No shipped template {', '.join(sorted(unknown))}.")
     loaded = []
     for entry in LIBRARY:
+        if keys is not None and entry["key"] not in keys:
+            continue
         template, created = models.InfosystemTemplate.objects.get_or_create(
             key=entry["key"],
             defaults={

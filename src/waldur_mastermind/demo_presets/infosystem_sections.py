@@ -1,5 +1,6 @@
-"""Preset sections for the infosystems: the sites and availability promises of
-offerings, the systems with their environments, components and dependencies.
+"""Preset sections for the infosystems: the shipped templates the calculator
+quotes, the sites and availability promises of offerings, the systems with
+their environments, components and dependencies.
 
 Mixed into ``import_structure``'s command, whose ``_import_plain_rows``,
 ``_row_of`` and ``stats`` they use. Imported after resources and orders, so
@@ -13,12 +14,13 @@ from decimal import Decimal
 from django.db import transaction
 
 from waldur_core.structure.models import Customer, Project
-from waldur_mastermind.infosystem import bindings
+from waldur_mastermind.infosystem import bindings, template_library
 from waldur_mastermind.infosystem import models as infosystem_models
 from waldur_mastermind.marketplace.catalog.models import Category, Offering, Plan
 
 # In import order: each section's rows reference the ones before it.
 SECTIONS = (
+    "infosystem_templates",
     "offering_sites",
     "offering_promises",
     "infosystems",
@@ -34,6 +36,12 @@ def _decimal(value):
 
 class InfosystemSections:
     def import_infosystem_sections(self, data):
+        self._safe_import(
+            "infosystem_templates",
+            lambda: self.import_infosystem_templates(
+                data.get("infosystem_templates", [])
+            ),
+        )
         self._safe_import(
             "offering_sites",
             lambda: self.import_offering_sites(data.get("offering_sites", [])),
@@ -70,6 +78,20 @@ class InfosystemSections:
                 data.get("infosystem_environments", [])
             ),
         )
+
+    def import_infosystem_templates(self, keys):
+        """The shipped templates of ``keys``, published, as
+        ``load_infosystem_templates`` loads them: after the categories, which
+        their functions are priced in."""
+        if not keys:
+            return
+        self.stdout.write("Loading infosystem templates...")
+        stats = self.stats["infosystem_templates"]
+        if self.dry_run:
+            stats["created"] += len(keys)
+            return
+        for _template, created in template_library.load(keys=keys):
+            stats["created" if created else "skipped"] += 1
 
     def import_offering_sites(self, rows):
         """The site an offering's resources run in. Keyed by offering: a site

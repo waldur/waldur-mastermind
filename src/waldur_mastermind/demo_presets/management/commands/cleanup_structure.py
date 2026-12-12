@@ -204,6 +204,7 @@ class Command(BaseCommand):
             "infosystems": {"deleted": 0, "errors": 0},
             "offering_sites": {"deleted": 0, "errors": 0},
             "offering_promises": {"deleted": 0, "errors": 0},
+            "infosystem_templates": {"deleted": 0, "errors": 0},
             # OpenStack backend model stats
             "openstack_volumes": {"deleted": 0, "errors": 0},
             "openstack_instances": {"deleted": 0, "errors": 0},
@@ -524,6 +525,9 @@ class Command(BaseCommand):
             ("infosystems", "infosystem_infosystem"),
             ("offering_sites", "infosystem_offeringsite"),
             ("offering_promises", "infosystem_offeringpromise"),
+            # Templates go too: truncating the categories takes their
+            # functions with it, which would leave a reloaded template empty.
+            ("infosystem_templates", "infosystem_infosystemtemplate"),
             # OpenStack backend models (before resources, reverse dependency order)
             ("openstack_volumes", "openstack_volume"),
             ("openstack_instances", "openstack_instance"),

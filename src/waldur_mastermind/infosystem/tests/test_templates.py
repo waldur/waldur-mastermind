@@ -150,6 +150,51 @@ class TemplateQuoteTest(QuoteFixture):
         self.assertEqual(Decimal(row["monthly"]), Decimal(dear))
         self.assertEqual(Decimal(row["cheapest_monthly"]), Decimal(cheap))
 
+    def private_cloud(self, prices):
+        """A private cloud of another category, billed for the capacity it
+        reserves: its RAM is stored in MB and priced per GB."""
+        offering = marketplace_factories.OfferingFactory(
+            name="Private cloud",
+            type="OpenStack.Tenant",
+            category=marketplace_factories.CategoryFactory(title="Private clouds"),
+            billable=True,
+            shared=True,
+            state=OfferingStates.ACTIVE,
+        )
+        plan = marketplace_factories.PlanFactory(offering=offering, unit="month")
+        for type_, parent in (("cores", self.vcpu), ("ram", self.ram)):
+            component = marketplace_factories.OfferingComponentFactory(
+                offering=offering,
+                type=type_,
+                billing_type=BillingTypes.LIMIT,
+                parent=parent,
+            )
+            marketplace_factories.PlanComponentFactory(
+                plan=plan, component=component, price=Decimal(prices[type_])
+            )
+        return offering
+
+    def test_a_private_cloud_linked_to_the_category_quotes_its_capacity(self):
+        self.private_cloud({"cores": "1", "ram": "1"})
+
+        response = self.quote()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        _, candidates = self.candidates(response, "app")
+        cloud = candidates["Private cloud"]
+        self.assertTrue(cloud["fits"], cloud["problem"])
+        # Ordered in the unit the cloud stores, priced per GB.
+        self.assertEqual(cloud["limits"], {"cores": 4, "ram": 8 * 1024})
+        self.assertEqual(Decimal(cloud["unit_monthly"]), Decimal(4 + 8))
+
+    def test_a_private_cloud_with_no_linked_component_is_not_a_candidate(self):
+        offering = self.private_cloud({"cores": "1", "ram": "1"})
+        offering.components.update(parent=None)
+
+        _, candidates = self.candidates(self.quote(), "app")
+
+        self.assertNotIn("Private cloud", candidates)
+
     def test_a_plan_that_prices_none_of_the_sizing_does_not_fit(self):
         offering = marketplace_factories.OfferingFactory(
             name="Network only",

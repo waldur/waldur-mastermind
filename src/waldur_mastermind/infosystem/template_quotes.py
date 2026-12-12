@@ -3,13 +3,16 @@ portal, and start an environment from it.
 
 A template names functions (marketplace categories) and their sizing in the
 category's components, never an offering. For each function, the offerings
-of its category the organization may order are candidates; an offering
-covers the sizing when every sized component maps onto one of its own:
-through ``OfferingComponent.parent`` (the category component it is linked
-to) or, failing that, by the same component type. A limit component takes
-the amount as its limit; a fixed component needs a plan of at least that
-amount, and the cheapest such plan is taken. Usage-billed components cannot
-be priced ahead and are reported as such.
+the organization may order of its category, and those of another category
+whose components are linked to its own (a private cloud billed for the
+capacity it reserves, quoting virtual machines), are candidates; an
+offering covers the sizing when every sized component maps onto one of its
+own: through ``OfferingComponent.parent`` (the category component it is
+linked to) or, failing that, by the same component type. A limit component
+takes the amount as its limit, in the unit the offering's plugin stores it
+in (megabytes for a component priced per gigabyte); a fixed component needs
+a plan of at least that amount, and the cheapest such plan is taken.
+Usage-billed components cannot be priced ahead and are reported as such.
 
 Each candidate is priced by the billing simulation for the organization, as
 the estimate of an infosystem prices an addition.
@@ -23,6 +26,7 @@ import math
 from decimal import Decimal
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils.translation import gettext as _
 
 from waldur_core.structure import models as structure_models
@@ -170,8 +174,10 @@ def _offerings(component: models.TemplateComponent, customer):
     if component.category_id is None:
         return catalog_models.Offering.objects.none()
     offerings = catalog_models.Offering.objects.filter(
-        category=component.category, state__in=ORDERABLE_OFFERING_STATES
-    )
+        Q(category=component.category)
+        | Q(components__parent__category=component.category),
+        state__in=ORDERABLE_OFFERING_STATES,
+    ).distinct()
     if component.offering_type:
         offerings = offerings.filter(type=component.offering_type)
     if customer is None:
@@ -293,6 +299,7 @@ def candidate(offering, component, sizing, pricer: Pricer | ListPricer) -> Candi
     # Every sized component must be priced by the plan, or the plan says
     # nothing about what it costs.
     priced = {}
+    factors = offering.component_factors
     for key, amount in sizing.items():
         offering_component = by_type.get(key)
         if offering_component is None:
@@ -300,7 +307,9 @@ def candidate(offering, component, sizing, pricer: Pricer | ListPricer) -> Candi
             return result
         priced[offering_component.pk] = key
         if offering_component.billing_type == BillingTypes.LIMIT:
-            limits[offering_component.type] = amount
+            limits[offering_component.type] = amount * factors.get(
+                offering_component.type, 1
+            )
         elif offering_component.billing_type == BillingTypes.FIXED:
             fixed[offering_component.pk] = amount
         elif offering_component.billing_type == BillingTypes.USAGE:

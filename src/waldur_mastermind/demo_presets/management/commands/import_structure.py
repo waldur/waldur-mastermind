@@ -90,6 +90,7 @@ from waldur_mastermind.marketplace.accounts.models import (
 from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.catalog.models import (
     Category,
+    CategoryComponent,
     CategoryGroup,
     Offering,
     OfferingAccessEndpoint,
@@ -470,6 +471,12 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
             "projects": {"created": 0, "updated": 0, "skipped": 0, "errors": 0},
             "category_groups": {"created": 0, "updated": 0, "skipped": 0, "errors": 0},
             "categories": {"created": 0, "updated": 0, "skipped": 0, "errors": 0},
+            "category_components": {
+                "created": 0,
+                "updated": 0,
+                "skipped": 0,
+                "errors": 0,
+            },
             "offerings": {"created": 0, "updated": 0, "skipped": 0, "errors": 0},
             "project_estimated_cost_policies": {
                 "created": 0,
@@ -1239,6 +1246,12 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
         )
         self._safe_import(
             "categories", lambda: self.import_categories(data.get("categories", []))
+        )
+        self._safe_import(
+            "category_components",
+            lambda: self.import_category_components(
+                data.get("category_components", [])
+            ),
         )
 
         # Import OpenStack backend models (before offerings, so offering scope linking works)
@@ -3663,6 +3676,57 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                 )
                 self.stats["categories"]["errors"] += 1
 
+    def import_category_components(self, components_data):
+        """Import the components a category defines, which offering
+        components of any category may link to (``parent_uuid``) so their
+        offerings are priced as that category's."""
+        self.stdout.write("Importing category components...")
+        stats = self.stats["category_components"]
+
+        for component_data in components_data:
+            try:
+                uuid = component_data.get("uuid")
+                component_type = component_data.get("type")
+                category = Category.objects.filter(
+                    uuid=component_data.get("category_uuid")
+                ).first()
+                if not uuid or not component_type or category is None:
+                    self.stdout.write(
+                        self.style.WARNING(
+                            f"Skipping category component {uuid}: no type or "
+                            "no such category"
+                        )
+                    )
+                    stats["errors"] += 1
+                    continue
+
+                defaults = {
+                    "category": category,
+                    "type": component_type,
+                    "name": component_data.get("name", component_type),
+                    "description": component_data.get("description", ""),
+                    "measured_unit": component_data.get("measured_unit", ""),
+                }
+                existing = CategoryComponent.objects.filter(uuid=uuid).exists()
+                if existing and not self.update_existing:
+                    stats["skipped"] += 1
+                    continue
+                if not self.dry_run:
+                    if existing:
+                        CategoryComponent.objects.filter(uuid=uuid).update(**defaults)
+                    else:
+                        CategoryComponent.objects.create(uuid=uuid, **defaults)
+                stats["updated" if existing else "created"] += 1
+
+            except Exception as e:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Failed to import category component "
+                        f"{component_data.get('uuid')}: {e}"
+                    )
+                )
+                stats["errors"] += 1
+
     def _imported_agent_configuration(self, uuid, offering_data):
         """The agent configuration to store for an imported offering.
 
@@ -5291,8 +5355,21 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     self.stats["offering_components"]["errors"] += 1
                     continue
 
+                parent = None
+                parent_uuid = component_data.get("parent_uuid")
+                if parent_uuid:
+                    parent = CategoryComponent.objects.filter(uuid=parent_uuid).first()
+                    if parent is None:
+                        self.stdout.write(
+                            self.style.WARNING(
+                                f"Category component {parent_uuid} not found "
+                                f"for offering component {uuid}"
+                            )
+                        )
+
                 defaults = {
                     "offering": offering,
+                    "parent": parent,
                     "type": component_type,
                     "name": component_data.get("name", ""),
                     "description": component_data.get("description", ""),
