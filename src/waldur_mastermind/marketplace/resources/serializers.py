@@ -51,15 +51,11 @@ from waldur_core.structure.managers import (
     get_read_only_only_project_ids,
 )
 from waldur_mastermind.common.serializers import (
-    get_hidden_options,
-    get_submitted_secrets,
     strip_hidden_options,
-    validate_options,
 )
 from waldur_mastermind.marketplace import (
     billing_mode,
     hooks,
-    model_lists,
     plugins,
 )
 from waldur_mastermind.marketplace.accounts import models as accounts_models
@@ -90,6 +86,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.managers import OfferingQuerySet
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import option_validation
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import queries as order_queries
 from waldur_mastermind.marketplace.orders.serializers import OrderDetailsSerializer
@@ -99,7 +96,6 @@ from waldur_mastermind.marketplace.resource_projects import (
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import (
-    option_references,
     option_secrets,
     resource_api_keys,
     resource_checks,
@@ -2603,40 +2599,29 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
             )
 
         options = resource_options["options"]
-        hidden = get_hidden_options(options, {**(self.instance.options or {}), **attrs})
-        submitted = attrs
-        # Store the values as validate_options returns them, transformed, and
-        # check those for uniqueness, as they are what other resources hold.
-        attrs = validate_options(
-            model_lists.selection_options(resource.offering, options),
+        validated = option_validation.validate_resource_options(
+            resource.offering,
             attrs,
-            optional=True,
-            hidden=hidden,
-            # An IPsec option keeps its provider end, and is checked against
-            # the networks of the order options the resource was created with.
-            stored={**(resource.attributes or {}), **(resource.options or {})},
-            trust_provider_end=self.is_provider_update,
-        )
-        # A customer may send a new secret with the values; the view
-        # stores it encrypted once the change is accepted.
-        self.option_secrets = get_submitted_secrets(options, submitted, hidden)
-        model_lists.validate_selection(resource.offering, attrs)
-        attrs = option_references.check_resource_references(
-            options,
-            attrs,
-            resource.project,
-            provider=resource.offering.customer,
+            project=resource.project,
+            current_options=resource.options,
+            resource_attributes=resource.attributes,
             # A customer refers only to resources it can see; the provider
             # to its own offerings' resources in the resource's scope.
             user=None
             if self.is_provider_update
             or getattr(self.context.get("view"), "acts_as_provider", False)
             else getattr(self.context.get("request"), "user", None),
-            stored=resource.options,
+            trust_provider_end=self.is_provider_update,
+            check_unique=False,
         )
-        self._validate_unique_options(attrs)
+        # A customer may send a new secret with the values; the view
+        # stores it encrypted once the change is accepted.
+        self.option_secrets = validated.secrets
+        self._validate_unique_options(validated.values)
         return strip_hidden_options(
-            options, {**(self.instance.options or {}), **attrs}, hidden
+            options,
+            {**(self.instance.options or {}), **validated.values},
+            validated.hidden,
         )
 
     def _validate_unique_options(self, values):

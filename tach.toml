@@ -1222,7 +1222,6 @@ depends_on = [
     "waldur_mastermind.marketplace.filter_mixins",
     "waldur_mastermind.marketplace.hooks",
     "waldur_mastermind.marketplace.managers",
-    "waldur_mastermind.marketplace.model_lists",
     "waldur_mastermind.marketplace.orders",
     "waldur_mastermind.marketplace.permissions",
     "waldur_mastermind.marketplace.plugins",

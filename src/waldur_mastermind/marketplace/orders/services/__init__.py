@@ -24,6 +24,14 @@ that write its resource, so a command holding the order alone would wait on the
 resource while settlement, holding the resource, waits on the order.
 """
 
+from waldur_mastermind.marketplace.orders.option_validation import (  # noqa: F401
+    ValidatedOptions,
+    check_order_project_options,
+    strip_option_secrets,
+    validate_deferred_order_options,
+    validate_order_options,
+    validate_resource_options,
+)
 from waldur_mastermind.marketplace.orders.order_checks import (  # noqa: F401
     CheckedNewOrder,
     CheckedOrderEdit,
