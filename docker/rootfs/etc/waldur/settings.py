@@ -1,5 +1,6 @@
 # Django settings for Waldur
 import copy
+import json
 import os
 
 from django.core.exceptions import ImproperlyConfigured
@@ -132,6 +133,10 @@ WALDUR_CORE.update(
         "DEMO_PRESETS_OVERLAY": env.get("WALDUR_DEMO_PRESETS_OVERLAY", "").strip(),
         "DEMO_PRESETS_STAFF_PASSWORD": env.get(
             "WALDUR_DEMO_PRESETS_STAFF_PASSWORD", ""
+        ),
+        # JSON: {"alpha": {"keystone_url": ..., "status_url": ..., ...}}
+        "DEMO_PRESETS_OPENSTACK_EMULATORS": json.loads(
+            env.get("WALDUR_DEMO_PRESETS_OPENSTACK_EMULATORS", "").strip() or "{}"
         ),
     }
 )

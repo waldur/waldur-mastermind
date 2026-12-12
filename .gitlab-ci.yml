@@ -687,6 +687,76 @@ Run demo presets tests:
     POSTGRES_PASSWORD: waldur
     DJANGO_SETTINGS_MODULE: waldur_mastermind.test_settings
 
+# The OpenStack demo presets loaded into a real openstack-emulator and pulled
+# back, as the periodic tasks pull (#1634): any object the emulator holds
+# differently from the preset shows up as a lost, erred or changed record.
+# The test is excluded from the sharded suite by a collection-time skip in
+# src/waldur_mastermind/demo_presets/tests/conftest.py, so it needs this job.
+# Both of the preset's clouds go into the one emulator, as on a dev stack.
+#
+# The emulator tag is pinned: it must carry the preset fields and the inline
+# load endpoint the conversion uses (0.7.0 and later).
+Test demo presets against openstack-emulator:
+  extends: .Unit test runner
+  rules:
+    - if: '$SKIP_TESTS == "true" || $SKIP_TESTS == "yes"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+    - if: '$CI_COMMIT_TAG =~ /^\d+\.\d+\.\d+$/'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - src/waldur_mastermind/demo_presets/**/*
+        - src/waldur_openstack/**/*
+        - .gitlab-ci.yml
+  script:
+    - |
+      echo "[+] Setting up test database configuration..."
+      cat > src/waldur_mastermind/test_settings.py <<-EOF
+      from waldur_core.server.test_settings import *
+      from django.db.backends.base.schema import BaseDatabaseSchemaEditor
+
+      # Using UNLOGGED tables in PostgreSQL is a significant performance boost for
+      # tests, as it reduces disk I/O by not writing to the WAL.
+      BaseDatabaseSchemaEditor.sql_create_table = "CREATE UNLOGGED TABLE %(table)s (%(definition)s)"
+
+      DATABASES = {
+          'default': {
+              'ENGINE': 'django.db.backends.postgresql',
+              'NAME': 'test_waldur',
+              'USER': 'runner',
+              'HOST': 'postgres',
+              'PORT': 5432,
+              'PASSWORD': 'waldur',
+          }
+      }
+      EOF
+    - uv run pytest --no-migrations -m openstack_emulator src/waldur_mastermind/demo_presets/tests/test_openstack_emulator_round_trip.py -v
+  services:
+    - name: "registry.hpc.ut.ee/mirror/library/postgres:15-alpine"
+      alias: postgres
+      command:
+        [
+          "postgres",
+          "-cfsync=off",
+          "-cfull_page_writes=off",
+          "-cmax_connections=1000",
+          "-cshared_buffers=1GB",
+          "-ceffective_cache_size=4GB",
+          "-cwork_mem=32MB",
+          "-cmaintenance_work_mem=32MB",
+          "-ctemp_buffers=16MB",
+          "-cwal_buffers=48MB",
+        ]
+    - name: "registry.hpc.ut.ee/mirror/opennode/openstack-emulator:0.7.0"
+      alias: openstack-emulator
+  variables:
+    POSTGRES_DB: test_waldur
+    POSTGRES_USER: runner
+    POSTGRES_PASSWORD: waldur
+    DJANGO_SETTINGS_MODULE: waldur_mastermind.test_settings
+    OPENSTACK_EMULATOR_KEYSTONE_URL: http://openstack-emulator:5000/v3
+    OPENSTACK_EMULATOR_STATUS_URL: http://openstack-emulator:10000
+
 # The VMware plugin is validated against vcsim, VMware's vCenter simulator
 # (shipped inside govmomi, VMware's official Go SDK). These tests are excluded
 # from the sharded suite by a collection-time skip in

@@ -1,8 +1,8 @@
 {
   "_metadata": {
     "title": "OpenStack Cloud",
-    "description": "A complete OpenStack cloud environment with tenants, instances, volumes, networks, security groups and floating IPs. Demonstrates marketplace resource management with real backend model scope linking.",
-    "version": "1.1.0",
+    "description": "Two OpenStack clouds (alpha, beta) with tenants, instances, volumes, networks, security groups and floating IPs. Demonstrates marketplace resource management with real backend model scope linking; with emulators mapped, both clouds load into openstack-emulators under the preset's backend IDs.",
+    "version": "1.2.0",
     "scenarios": [
       "OpenStack cloud management demo",
       "Marketplace resource lifecycle",
@@ -167,7 +167,7 @@
   "openstack_service_settings": [
     {
       "uuid": "aa000000000000000000000000000001",
-      "name": "Demo OpenStack",
+      "name": "Demo OpenStack Alpha",
       "type": "OpenStack",
       "backend_url": "https://cloud.demo.waldur.com:5000/v3",
       "username": "admin",
@@ -177,7 +177,23 @@
       "is_active": true,
       "state": 2,
       "options": {},
-      "customer_uuid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      "customer_uuid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "emulator": "alpha"
+    },
+    {
+      "uuid": "aa000000000000000000000000000002",
+      "name": "Demo OpenStack Beta",
+      "type": "OpenStack",
+      "backend_url": "https://beta.cloud.demo.waldur.com:5000/v3",
+      "username": "admin",
+      "password": "demo",
+      "domain": "Default",
+      "shared": true,
+      "is_active": true,
+      "state": 2,
+      "options": {},
+      "customer_uuid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "emulator": "beta"
     }
   ],
   "openstack_flavors": [
@@ -219,6 +235,39 @@
         "ab000000000000000000000000000002",
         "ab000000000000000000000000000003"
       ]
+    },
+    {
+      "name": "m1.small",
+      "backend_id": "flavor-small-001",
+      "cores": 1,
+      "ram": 2048,
+      "disk": 20480,
+      "settings_uuid": "aa000000000000000000000000000002",
+      "tenant_uuids": [
+        "ab000000000000000000000000000004"
+      ]
+    },
+    {
+      "name": "m1.medium",
+      "backend_id": "flavor-medium-001",
+      "cores": 2,
+      "ram": 4096,
+      "disk": 40960,
+      "settings_uuid": "aa000000000000000000000000000002",
+      "tenant_uuids": [
+        "ab000000000000000000000000000004"
+      ]
+    },
+    {
+      "name": "m1.large",
+      "backend_id": "flavor-large-001",
+      "cores": 4,
+      "ram": 8192,
+      "disk": 81920,
+      "settings_uuid": "aa000000000000000000000000000002",
+      "tenant_uuids": [
+        "ab000000000000000000000000000004"
+      ]
     }
   ],
   "openstack_images": [
@@ -245,6 +294,26 @@
         "ab000000000000000000000000000002",
         "ab000000000000000000000000000003"
       ]
+    },
+    {
+      "name": "Ubuntu 22.04",
+      "backend_id": "image-ubuntu-2204",
+      "min_disk": 10240,
+      "min_ram": 1024,
+      "settings_uuid": "aa000000000000000000000000000002",
+      "tenant_uuids": [
+        "ab000000000000000000000000000004"
+      ]
+    },
+    {
+      "name": "Rocky Linux 9",
+      "backend_id": "image-rocky-9",
+      "min_disk": 10240,
+      "min_ram": 1024,
+      "settings_uuid": "aa000000000000000000000000000002",
+      "tenant_uuids": [
+        "ab000000000000000000000000000004"
+      ]
     }
   ],
   "openstack_volume_types": [
@@ -268,6 +337,24 @@
         "ab000000000000000000000000000001",
         "ab000000000000000000000000000002",
         "ab000000000000000000000000000003"
+      ]
+    },
+    {
+      "name": "ssd",
+      "description": "Fast SSD-backed storage",
+      "backend_id": "volume-type-ssd",
+      "settings_uuid": "aa000000000000000000000000000002",
+      "tenant_uuids": [
+        "ab000000000000000000000000000004"
+      ]
+    },
+    {
+      "name": "hdd",
+      "description": "Bulk HDD-backed storage",
+      "backend_id": "volume-type-hdd",
+      "settings_uuid": "aa000000000000000000000000000002",
+      "tenant_uuids": [
+        "ab000000000000000000000000000004"
       ]
     }
   ],
@@ -374,6 +461,49 @@
       "scope_type": "openstack.tenant",
       "scope_uuid": "ab000000000000000000000000000003",
       "description": "Block storage volumes in the Dev Sandbox tenant"
+    },
+    {
+      "uuid": "f3000000000000000000000000000008",
+      "name": "OpenStack Cloud Beta",
+      "type": "OpenStack.Tenant",
+      "state": 2,
+      "shared": true,
+      "billable": true,
+      "category_uuid": "e3000000000000000000000000000001",
+      "customer_uuid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "scope_type": "structure.servicesettings",
+      "scope_uuid": "aa000000000000000000000000000002",
+      "description": "OpenStack tenants at the second site"
+    },
+    {
+      "uuid": "f3000000000000000000000000000009",
+      "name": "Virtual machine in Standby",
+      "type": "OpenStack.Instance",
+      "state": 2,
+      "shared": false,
+      "billable": false,
+      "category_uuid": "e3000000000000000000000000000002",
+      "customer_uuid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "parent_uuid": "f3000000000000000000000000000008",
+      "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "scope_type": "openstack.tenant",
+      "scope_uuid": "ab000000000000000000000000000004",
+      "description": "Virtual machines in the Web Production tenant"
+    },
+    {
+      "uuid": "f300000000000000000000000000000a",
+      "name": "Volume in Standby",
+      "type": "OpenStack.Volume",
+      "state": 2,
+      "shared": false,
+      "billable": false,
+      "category_uuid": "e3000000000000000000000000000003",
+      "customer_uuid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "parent_uuid": "f3000000000000000000000000000008",
+      "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "scope_type": "openstack.tenant",
+      "scope_uuid": "ab000000000000000000000000000004",
+      "description": "Block storage volumes in the Web Production tenant"
     }
   ],
   "offering_components": [
@@ -403,6 +533,33 @@
       "description": "Storage capacity in GB",
       "billing_type": "limit",
       "measured_unit": "GB"
+    },
+    {
+      "uuid": "c3000000000000000000000000000004",
+      "offering_uuid": "f3000000000000000000000000000008",
+      "type": "cores",
+      "name": "CPU Cores",
+      "description": "Number of virtual CPU cores",
+      "billing_type": "limit",
+      "measured_unit": "cores"
+    },
+    {
+      "uuid": "c3000000000000000000000000000005",
+      "offering_uuid": "f3000000000000000000000000000008",
+      "type": "ram",
+      "name": "RAM",
+      "description": "Amount of RAM in GB",
+      "billing_type": "limit",
+      "measured_unit": "GB"
+    },
+    {
+      "uuid": "c3000000000000000000000000000006",
+      "offering_uuid": "f3000000000000000000000000000008",
+      "type": "storage",
+      "name": "Storage",
+      "description": "Storage capacity in GB",
+      "billing_type": "limit",
+      "measured_unit": "GB"
     }
   ],
   "plans": [
@@ -417,6 +574,20 @@
       "uuid": "b3000000000000000000000000000002",
       "name": "Large Cloud",
       "offering_uuid": "f3000000000000000000000000000001",
+      "unit": "month",
+      "description": "Large cloud environment for production workloads"
+    },
+    {
+      "uuid": "b3000000000000000000000000000003",
+      "name": "Small Cloud",
+      "offering_uuid": "f3000000000000000000000000000008",
+      "unit": "month",
+      "description": "Small cloud environment for development and testing"
+    },
+    {
+      "uuid": "b3000000000000000000000000000004",
+      "name": "Large Cloud",
+      "offering_uuid": "f3000000000000000000000000000008",
       "unit": "month",
       "description": "Large cloud environment for production workloads"
     }
@@ -457,6 +628,42 @@
       "component_uuid": "c3000000000000000000000000000003",
       "price": "0.08",
       "amount": 0
+    },
+    {
+      "plan_uuid": "b3000000000000000000000000000003",
+      "component_uuid": "c3000000000000000000000000000004",
+      "price": "5.00",
+      "amount": 0
+    },
+    {
+      "plan_uuid": "b3000000000000000000000000000003",
+      "component_uuid": "c3000000000000000000000000000005",
+      "price": "2.00",
+      "amount": 0
+    },
+    {
+      "plan_uuid": "b3000000000000000000000000000003",
+      "component_uuid": "c3000000000000000000000000000006",
+      "price": "0.10",
+      "amount": 0
+    },
+    {
+      "plan_uuid": "b3000000000000000000000000000004",
+      "component_uuid": "c3000000000000000000000000000004",
+      "price": "4.00",
+      "amount": 0
+    },
+    {
+      "plan_uuid": "b3000000000000000000000000000004",
+      "component_uuid": "c3000000000000000000000000000005",
+      "price": "1.60",
+      "amount": 0
+    },
+    {
+      "plan_uuid": "b3000000000000000000000000000004",
+      "component_uuid": "c3000000000000000000000000000006",
+      "price": "0.08",
+      "amount": 0
     }
   ],
   "openstack_tenants": [
@@ -488,7 +695,7 @@
         {
           "name": "storage",
           "limit": 102400,
-          "usage": 71680
+          "usage": 92160
         },
         {
           "name": "instances",
@@ -498,7 +705,7 @@
         {
           "name": "volumes",
           "limit": 20,
-          "usage": 2
+          "usage": 3
         },
         {
           "name": "snapshots",
@@ -565,7 +772,7 @@
         {
           "name": "storage",
           "limit": 2048000,
-          "usage": 1280000
+          "usage": 1320960
         },
         {
           "name": "instances",
@@ -575,7 +782,7 @@
         {
           "name": "volumes",
           "limit": 40,
-          "usage": 18
+          "usage": 20
         },
         {
           "name": "snapshots",
@@ -642,7 +849,7 @@
         {
           "name": "storage",
           "limit": 102400,
-          "usage": 61440
+          "usage": 81920
         },
         {
           "name": "instances",
@@ -652,7 +859,7 @@
         {
           "name": "volumes",
           "limit": 10,
-          "usage": 2
+          "usage": 3
         },
         {
           "name": "snapshots",
@@ -687,6 +894,83 @@
         {
           "name": "floating_ip_count",
           "limit": 2,
+          "usage": 1
+        }
+      ]
+    },
+    {
+      "uuid": "ab000000000000000000000000000004",
+      "name": "Standby",
+      "description": "Standby tenant at the second site",
+      "backend_id": "tenant-standby-001",
+      "state": 3,
+      "runtime_state": "",
+      "service_settings_uuid": "aa000000000000000000000000000002",
+      "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "internal_network_id": "net-internal-standby-001",
+      "external_network_id": "net-external-beta-001",
+      "availability_zone": "nova",
+      "user_username": "standby-user",
+      "user_password": "demo",
+      "quotas": [
+        {
+          "name": "vcpu",
+          "limit": 4,
+          "usage": 1
+        },
+        {
+          "name": "ram",
+          "limit": 8192,
+          "usage": 2048
+        },
+        {
+          "name": "storage",
+          "limit": 51200,
+          "usage": 20480
+        },
+        {
+          "name": "instances",
+          "limit": 4,
+          "usage": 1
+        },
+        {
+          "name": "volumes",
+          "limit": 8,
+          "usage": 1
+        },
+        {
+          "name": "snapshots",
+          "limit": 10,
+          "usage": 0
+        },
+        {
+          "name": "security_group_count",
+          "limit": 10,
+          "usage": 3
+        },
+        {
+          "name": "security_group_rule_count",
+          "limit": 50,
+          "usage": 4
+        },
+        {
+          "name": "network_count",
+          "limit": 5,
+          "usage": 1
+        },
+        {
+          "name": "subnet_count",
+          "limit": 5,
+          "usage": 1
+        },
+        {
+          "name": "port_count",
+          "limit": 50,
+          "usage": 1
+        },
+        {
+          "name": "floating_ip_count",
+          "limit": 5,
           "usage": 1
         }
       ]
@@ -730,6 +1014,19 @@
       "is_external": false,
       "type": "vxlan",
       "segmentation_id": 1003,
+      "mtu": 1450
+    },
+    {
+      "uuid": "ae000000000000000000000000000004",
+      "name": "standby-int-net",
+      "description": "Internal network of the Standby tenant",
+      "backend_id": "net-internal-standby-001",
+      "state": 3,
+      "runtime_state": "ACTIVE",
+      "tenant_uuid": "ab000000000000000000000000000004",
+      "is_external": false,
+      "type": "vxlan",
+      "segmentation_id": 1004,
       "mtu": 1450
     }
   ],
@@ -788,6 +1085,26 @@
         {
           "start": "192.168.30.10",
           "end": "192.168.30.200"
+        }
+      ],
+      "ip_version": 4,
+      "enable_dhcp": true,
+      "dns_nameservers": []
+    },
+    {
+      "uuid": "af000000000000000000000000000004",
+      "name": "standby-sub-net",
+      "description": "",
+      "backend_id": "subnet-standby-001",
+      "state": 3,
+      "tenant_uuid": "ab000000000000000000000000000004",
+      "network_uuid": "ae000000000000000000000000000004",
+      "cidr": "192.168.40.0/24",
+      "gateway_ip": "192.168.40.1",
+      "allocation_pools": [
+        {
+          "start": "192.168.40.10",
+          "end": "192.168.40.200"
         }
       ],
       "ip_version": 4,
@@ -1046,6 +1363,72 @@
           "protocol": "icmp",
           "from_port": null,
           "to_port": null,
+          "cidr": "0.0.0.0/0",
+          "description": ""
+        }
+      ]
+    },
+    {
+      "uuid": "a600000000000000000000000000000d",
+      "name": "default",
+      "description": "Allows all outgoing traffic",
+      "backend_id": "sg-standby-default",
+      "state": 3,
+      "tenant_uuid": "ab000000000000000000000000000004",
+      "rules": [
+        {
+          "direction": "egress",
+          "ethertype": "IPv4",
+          "protocol": "",
+          "from_port": null,
+          "to_port": null,
+          "cidr": "0.0.0.0/0",
+          "description": ""
+        }
+      ]
+    },
+    {
+      "uuid": "a600000000000000000000000000000e",
+      "name": "ssh",
+      "description": "Allows SSH from anywhere",
+      "backend_id": "sg-standby-ssh",
+      "state": 3,
+      "tenant_uuid": "ab000000000000000000000000000004",
+      "rules": [
+        {
+          "direction": "ingress",
+          "ethertype": "IPv4",
+          "protocol": "tcp",
+          "from_port": 22,
+          "to_port": 22,
+          "cidr": "0.0.0.0/0",
+          "description": ""
+        }
+      ]
+    },
+    {
+      "uuid": "a600000000000000000000000000000f",
+      "name": "web",
+      "description": "Allows HTTP and HTTPS from anywhere",
+      "backend_id": "sg-standby-web",
+      "state": 3,
+      "tenant_uuid": "ab000000000000000000000000000004",
+      "rules": [
+        {
+          "direction": "ingress",
+          "ethertype": "IPv4",
+          "protocol": "tcp",
+          "from_port": 80,
+          "to_port": 80,
+          "cidr": "0.0.0.0/0",
+          "description": ""
+        },
+        {
+          "direction": "ingress",
+          "ethertype": "IPv4",
+          "protocol": "tcp",
+          "from_port": 443,
+          "to_port": 443,
           "cidr": "0.0.0.0/0",
           "description": ""
         }
@@ -1493,6 +1876,30 @@
         "a6000000000000000000000000000009",
         "a600000000000000000000000000000a"
       ]
+    },
+    {
+      "uuid": "ac000000000000000000000000000014",
+      "name": "standby-web-01",
+      "description": "Warm standby of the web frontend",
+      "backend_id": "instance-standby-web-001",
+      "state": 3,
+      "runtime_state": "ACTIVE",
+      "tenant_uuid": "ab000000000000000000000000000004",
+      "cores": 1,
+      "ram": 2048,
+      "disk": 20480,
+      "image_name": "Ubuntu 22.04",
+      "flavor_name": "m1.small",
+      "flavor_disk": 20480,
+      "hypervisor_hostname": "hypervisor-b01.demo",
+      "key_name": "",
+      "key_fingerprint": "",
+      "directly_connected_ips": "",
+      "security_group_uuids": [
+        "a600000000000000000000000000000d",
+        "a600000000000000000000000000000e",
+        "a600000000000000000000000000000f"
+      ]
     }
   ],
   "openstack_volumes": [
@@ -1802,6 +2209,76 @@
       "bootable": false,
       "device": "/dev/vdb",
       "image_name": ""
+    },
+    {
+      "uuid": "ad000000000000000000000000000017",
+      "name": "web-backend-01-system",
+      "description": "System volume for web-backend-01",
+      "backend_id": "vol-web-be-001-sys",
+      "state": 3,
+      "runtime_state": "in-use",
+      "tenant_uuid": "ab000000000000000000000000000001",
+      "instance_uuid": "ac000000000000000000000000000002",
+      "size": 20480,
+      "bootable": true,
+      "device": "/dev/vda",
+      "image_name": "Ubuntu 22.04"
+    },
+    {
+      "uuid": "ad000000000000000000000000000018",
+      "name": "analytics-worker-01-system",
+      "description": "System volume for analytics-worker-01",
+      "backend_id": "vol-analytics-w1-001-sys",
+      "state": 3,
+      "runtime_state": "in-use",
+      "tenant_uuid": "ab000000000000000000000000000002",
+      "instance_uuid": "ac000000000000000000000000000003",
+      "size": 20480,
+      "bootable": true,
+      "device": "/dev/vda",
+      "image_name": "Rocky Linux 9"
+    },
+    {
+      "uuid": "ad000000000000000000000000000019",
+      "name": "analytics-worker-02-system",
+      "description": "System volume for analytics-worker-02",
+      "backend_id": "vol-analytics-w2-001-sys",
+      "state": 3,
+      "runtime_state": "in-use",
+      "tenant_uuid": "ab000000000000000000000000000002",
+      "instance_uuid": "ac000000000000000000000000000004",
+      "size": 20480,
+      "bootable": true,
+      "device": "/dev/vda",
+      "image_name": "Rocky Linux 9"
+    },
+    {
+      "uuid": "ad00000000000000000000000000001a",
+      "name": "dev-build-server-system",
+      "description": "System volume for dev-build-server",
+      "backend_id": "vol-dev-build-001-sys",
+      "state": 3,
+      "runtime_state": "in-use",
+      "tenant_uuid": "ab000000000000000000000000000003",
+      "instance_uuid": "ac000000000000000000000000000006",
+      "size": 20480,
+      "bootable": true,
+      "device": "/dev/vda",
+      "image_name": "Ubuntu 22.04"
+    },
+    {
+      "uuid": "ad00000000000000000000000000001b",
+      "name": "standby-web-01-system",
+      "description": "System volume for standby-web-01",
+      "backend_id": "vol-standby-web-01-sys",
+      "state": 3,
+      "runtime_state": "in-use",
+      "tenant_uuid": "ab000000000000000000000000000004",
+      "instance_uuid": "ac000000000000000000000000000014",
+      "size": 20480,
+      "bootable": true,
+      "device": "/dev/vda",
+      "image_name": "Ubuntu 22.04"
     }
   ],
   "openstack_ports": [
@@ -2283,6 +2760,32 @@
         "a6000000000000000000000000000009",
         "a600000000000000000000000000000a"
       ]
+    },
+    {
+      "uuid": "a7000000000000000000000000000014",
+      "name": "standby-web-01-port",
+      "description": "",
+      "backend_id": "port-instance-standby-web-001",
+      "state": 3,
+      "tenant_uuid": "ab000000000000000000000000000004",
+      "network_uuid": "ae000000000000000000000000000004",
+      "subnet_uuid": "af000000000000000000000000000004",
+      "instance_uuid": "ac000000000000000000000000000014",
+      "mac_address": "fa:16:3e:04:00:0b",
+      "fixed_ips": [
+        {
+          "ip_address": "192.168.40.11",
+          "subnet_id": "subnet-standby-001"
+        }
+      ],
+      "device_id": "instance-standby-web-001",
+      "device_owner": "compute:nova",
+      "status": "ACTIVE",
+      "security_group_uuids": [
+        "a600000000000000000000000000000d",
+        "a600000000000000000000000000000e",
+        "a600000000000000000000000000000f"
+      ]
     }
   ],
   "openstack_floating_ips": [
@@ -2357,6 +2860,18 @@
       "address": "203.0.113.41",
       "backend_network_id": "net-external-001",
       "port_uuid": null
+    },
+    {
+      "uuid": "a8000000000000000000000000000007",
+      "name": "198.51.100.21",
+      "description": "",
+      "backend_id": "fip-198-51-100-21",
+      "state": 3,
+      "runtime_state": "ACTIVE",
+      "tenant_uuid": "ab000000000000000000000000000004",
+      "address": "198.51.100.21",
+      "backend_network_id": "net-external-beta-001",
+      "port_uuid": "a7000000000000000000000000000014"
     }
   ],
   "resources": [
@@ -2379,7 +2894,7 @@
       "current_usages": {
         "cores": 4,
         "ram": 8192,
-        "storage": 71680
+        "storage": 92160
       }
     },
     {
@@ -2401,7 +2916,7 @@
       "current_usages": {
         "cores": 43,
         "ram": 88064,
-        "storage": 1280000
+        "storage": 1320960
       }
     },
     {
@@ -2423,7 +2938,7 @@
       "current_usages": {
         "cores": 3,
         "ram": 6144,
-        "storage": 61440
+        "storage": 81920
       }
     },
     {
@@ -2917,6 +3432,100 @@
       "backend_id": "vol-dev-build-data-001",
       "scope_type": "openstack.volume",
       "scope_uuid": "ad000000000000000000000000000006"
+    },
+    {
+      "uuid": "d300000000000000000000000000002d",
+      "name": "web-backend-01-system",
+      "state": 2,
+      "offering_uuid": "f3000000000000000000000000000005",
+      "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "attributes": {},
+      "limits": {},
+      "backend_id": "vol-web-be-001-sys",
+      "scope_type": "openstack.volume",
+      "scope_uuid": "ad000000000000000000000000000017"
+    },
+    {
+      "uuid": "d300000000000000000000000000002e",
+      "name": "analytics-worker-01-system",
+      "state": 2,
+      "offering_uuid": "f3000000000000000000000000000006",
+      "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "attributes": {},
+      "limits": {},
+      "backend_id": "vol-analytics-w1-001-sys",
+      "scope_type": "openstack.volume",
+      "scope_uuid": "ad000000000000000000000000000018"
+    },
+    {
+      "uuid": "d300000000000000000000000000002f",
+      "name": "analytics-worker-02-system",
+      "state": 2,
+      "offering_uuid": "f3000000000000000000000000000006",
+      "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "attributes": {},
+      "limits": {},
+      "backend_id": "vol-analytics-w2-001-sys",
+      "scope_type": "openstack.volume",
+      "scope_uuid": "ad000000000000000000000000000019"
+    },
+    {
+      "uuid": "d3000000000000000000000000000030",
+      "name": "dev-build-server-system",
+      "state": 2,
+      "offering_uuid": "f3000000000000000000000000000007",
+      "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "attributes": {},
+      "limits": {},
+      "backend_id": "vol-dev-build-001-sys",
+      "scope_type": "openstack.volume",
+      "scope_uuid": "ad00000000000000000000000000001a"
+    },
+    {
+      "uuid": "d3000000000000000000000000000031",
+      "name": "Standby",
+      "state": 2,
+      "offering_uuid": "f3000000000000000000000000000008",
+      "plan_uuid": "b3000000000000000000000000000003",
+      "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "attributes": {},
+      "limits": {
+        "cores": 4,
+        "ram": 8192,
+        "storage": 51200
+      },
+      "backend_id": "tenant-standby-001",
+      "scope_type": "openstack.tenant",
+      "scope_uuid": "ab000000000000000000000000000004",
+      "current_usages": {
+        "cores": 1,
+        "ram": 2048,
+        "storage": 20480
+      }
+    },
+    {
+      "uuid": "d3000000000000000000000000000032",
+      "name": "standby-web-01",
+      "state": 2,
+      "offering_uuid": "f3000000000000000000000000000009",
+      "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "attributes": {},
+      "limits": {},
+      "backend_id": "instance-standby-web-001",
+      "scope_type": "openstack.instance",
+      "scope_uuid": "ac000000000000000000000000000014"
+    },
+    {
+      "uuid": "d3000000000000000000000000000033",
+      "name": "standby-web-01-system",
+      "state": 2,
+      "offering_uuid": "f300000000000000000000000000000a",
+      "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "attributes": {},
+      "limits": {},
+      "backend_id": "vol-standby-web-01-sys",
+      "scope_type": "openstack.volume",
+      "scope_uuid": "ad00000000000000000000000000001b"
     }
   ],
   "user_roles": [

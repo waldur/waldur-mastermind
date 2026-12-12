@@ -418,6 +418,16 @@ class WaldurCore(BaseModel):
         description="Password every staff and support user of a loaded preset gets "
         "in place of the one the preset publishes. Never shown by the API.",
     )
+    DEMO_PRESETS_OPENSTACK_EMULATORS: dict[str, dict[str, str]] = Field(
+        {},
+        description="openstack-emulators the presets' OpenStack clouds load into, by "
+        "the name a preset's service settings give in `emulator`: each with "
+        "`keystone_url`, `status_url` (the emulator's status UI), `username`, "
+        "`password`, `domain` and `project` of its admin. A load that cleans up "
+        "first resets every one of them and loads its clouds before anything is "
+        "deleted. Empty leaves the presets' clouds at their placeholder hosts. Never "
+        "shown by the API.",
+    )
 
     class Meta:
         public_settings: list[str] = [
