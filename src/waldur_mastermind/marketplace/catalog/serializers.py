@@ -61,13 +61,9 @@ from waldur_core.structure.managers import (
 )
 from waldur_mastermind.common import formula as common_formula
 from waldur_mastermind.common import mixins as common_mixins
+from waldur_mastermind.common import option_types
 from waldur_mastermind.common.serializers import (
-    CIDR_FIELD_TYPE,
-    CIDR_POLICY_KEYS,
-    IPSEC_POLICY_KEYS,
-    IPSEC_VPN_CONFIG_FIELD_TYPE,
     K8S_CLUSTER_CONFIG_FIELD_TYPE,
-    K8S_EGRESS_RULES_FIELD_TYPE,
     K8S_INFRASTRUCTURE_MODES,
     K8S_NODE_CONFIGURATION_MODES,
     K8S_TOPOLOGY_DATACENTER_COUNTS,
@@ -75,7 +71,6 @@ from waldur_mastermind.common.serializers import (
     MAX_PATTERN_LENGTH,
     MAX_TRANSFORM_AFFIX_LENGTH,
     OPTION_GROUPS,
-    PATTERN_FIELD_TYPES,
     RELEASE_FIELD_TYPE,
     RESOURCE_REFERENCE_DEFAULT_STATES,
     RESOURCE_REFERENCE_FIELD_TYPE,
@@ -84,16 +79,10 @@ from waldur_mastermind.common.serializers import (
     RESOURCE_REFERENCE_SCOPES,
     RESOURCE_REFERENCE_STATES,
     SECRET_FIELD_TYPE,
-    SECRET_POLICY_KEYS,
     TRANSFORM_CASES,
-    TRANSFORM_FIELD_TYPES,
-    VISIBLE_IF_FIELD_TYPES,
-    VISIBLE_IF_NOT_EMPTY_EXCLUDED_TYPES,
     VISIBLE_IF_OPERATOR_IN,
     VISIBLE_IF_OPERATOR_NOT_EMPTY,
     VISIBLE_IF_OPERATORS,
-    VISIBLE_IF_STRUCTURED_FIELD_KEYS,
-    VISIBLE_IF_STRUCTURED_FIELD_TYPES,
     CidrOptionPolicySerializer,
     CidrPolicySerializer,
     IpsecPhase1PolicySerializer,
@@ -104,9 +93,6 @@ from waldur_mastermind.common.serializers import (
     option_pattern_matches,
     split_visible_if_field,
     strip_option_affixes,
-    validate_cidr_policy,
-    validate_ipsec_policy,
-    validate_secret_policy,
 )
 from waldur_mastermind.marketplace import (
     attribute_types,
@@ -2747,36 +2733,6 @@ class ScreenshotSerializer(
         return attrs
 
 
-FIELD_TYPES = (
-    "boolean",
-    "integer",
-    "money",
-    "string",
-    "text",
-    "html_text",
-    "select_string",
-    "select_string_multi",
-    "select_openstack_tenant",
-    "select_multiple_openstack_tenants",
-    "select_openstack_instance",
-    "select_multiple_openstack_instances",
-    RESOURCE_REFERENCE_FIELD_TYPE,
-    "date",
-    "time",
-    "conditional_cascade",
-    "component_multiplier",
-    "component_formula",
-    "component_sum",
-    K8S_CLUSTER_CONFIG_FIELD_TYPE,
-    K8S_EGRESS_RULES_FIELD_TYPE,
-    "storage_folder_manager",
-    CIDR_FIELD_TYPE,
-    IPSEC_VPN_CONFIG_FIELD_TYPE,
-    SECRET_FIELD_TYPE,
-    RELEASE_FIELD_TYPE,
-)
-
-
 # Storage folder permission choices - exported via OpenAPI as StorageFolderPermissionEnum
 STORAGE_FOLDER_PERMISSIONS = (
     ("2770", "2770 - Group write, setgid (recommended for shared projects)"),
@@ -3272,14 +3228,6 @@ class OptionDefaultConfigsSerializer(
         return attrs
 
 
-# The policy keys of each option type that has its own.
-OPTION_POLICY_KEYS = {
-    CIDR_FIELD_TYPE: (CIDR_POLICY_KEYS, validate_cidr_policy),
-    IPSEC_VPN_CONFIG_FIELD_TYPE: (IPSEC_POLICY_KEYS, validate_ipsec_policy),
-    SECRET_FIELD_TYPE: (SECRET_POLICY_KEYS, validate_secret_policy),
-}
-
-
 class ComponentMultiplierConfigSerializer(serializers.Serializer):
     component_type = serializers.CharField()
     factor = serializers.IntegerField(min_value=1)
@@ -3529,7 +3477,6 @@ class OptionVisibleIfSerializer(serializers.Serializer):
 
 
 # Option types whose value can be required to be unique across an offering.
-UNIQUE_OPTION_FIELD_TYPES = ("string", "text", "integer", "select_string")
 
 
 class OptionTransformSerializer(serializers.Serializer):
@@ -3564,7 +3511,15 @@ class OptionTransformSerializer(serializers.Serializer):
 
 
 class OptionFieldSerializer(serializers.Serializer):
-    type = serializers.ChoiceField(choices=FIELD_TYPES)
+    # The declared option types; filled in by get_fields, as the types are
+    # only all declared once the apps are ready.
+    type = serializers.ChoiceField(choices=())
+
+    def get_fields(self):
+        fields = super().get_fields()
+        fields["type"].choices = option_types.declarable_names()
+        return fields
+
     label = serializers.CharField()
     group = serializers.ChoiceField(
         choices=OPTION_GROUPS,
@@ -3665,7 +3620,7 @@ class OptionFieldSerializer(serializers.Serializer):
                 {"default": _("A secret option has no default value.")}
             )
 
-        if attrs.get("unique") and field_type not in UNIQUE_OPTION_FIELD_TYPES:
+        if attrs.get("unique") and not option_types.by_name(field_type).can_be_unique:
             raise serializers.ValidationError(
                 {
                     "unique": _(
@@ -3758,7 +3713,7 @@ class OptionFieldSerializer(serializers.Serializer):
                     {"pattern_error": _("pattern_error requires a pattern.")}
                 )
             return
-        if attrs.get("type") not in PATTERN_FIELD_TYPES:
+        if not option_types.by_name(attrs.get("type")).accepts_pattern:
             raise serializers.ValidationError(
                 {"pattern": _("A pattern is only allowed for string and text options.")}
             )
@@ -3793,21 +3748,22 @@ class OptionFieldSerializer(serializers.Serializer):
         configs = attrs.get("default_configs")
         if configs is None:
             return
-        keys, check = OPTION_POLICY_KEYS.get(attrs.get("type"), ((), None))
-        if check is None:
-            # Other types keep what they always had: the Kubernetes keys.
-            others = {
-                key
-                for type_keys, _check in OPTION_POLICY_KEYS.values()
-                for key in type_keys
-            }
+        option_type = option_types.by_name(attrs.get("type"))
+        if not option_type.policy_keys:
+            # A type without keys of its own keeps what it always had: the
+            # keys no other type claims (the Kubernetes ones).
+            others = {key for t in option_types.all_types() for key in t.policy_keys}
             attrs["default_configs"] = {
                 key: value for key, value in configs.items() if key not in others
             }
             return
         try:
-            attrs["default_configs"] = check(
-                {key: value for key, value in configs.items() if key in keys}
+            attrs["default_configs"] = option_type.validate_policy(
+                {
+                    key: value
+                    for key, value in configs.items()
+                    if key in option_type.policy_keys
+                }
             )
         except serializers.ValidationError as e:
             raise serializers.ValidationError({"default_configs": e.detail})
@@ -3817,7 +3773,10 @@ class OptionFieldSerializer(serializers.Serializer):
             # Cleared, or every key blank.
             del attrs["transform"]
             return
-        if "transform" in attrs and attrs.get("type") not in TRANSFORM_FIELD_TYPES:
+        if (
+            "transform" in attrs
+            and not option_types.by_name(attrs.get("type")).accepts_transform
+        ):
             raise serializers.ValidationError(
                 {
                     "transform": _(
@@ -3976,7 +3935,7 @@ class OfferingOptionsSerializer(serializers.Serializer):
             if keys:
                 self._validate_nested_visible_if(parent_type, keys, values, params)
                 continue
-            if parent_type not in VISIBLE_IF_FIELD_TYPES:
+            if not option_types.by_name(parent_type).controls_visibility:
                 raise self._visible_if_error(
                     _(
                         "Option %(field)s referenced by option %(name)s must be "
@@ -4023,7 +3982,7 @@ class OfferingOptionsSerializer(serializers.Serializer):
                 ),
                 params,
             )
-        if parent_type in VISIBLE_IF_NOT_EMPTY_EXCLUDED_TYPES:
+        if not option_types.by_name(parent_type).stored_with_values:
             raise self._visible_if_error(
                 _(
                     "Option %(field)s referenced by option %(name)s cannot "
@@ -4037,7 +3996,8 @@ class OfferingOptionsSerializer(serializers.Serializer):
         """A rule on a key inside a structured option: the option must hold an
         object, the key be one a rule may name, and the values all booleans
         (a flag) or all strings."""
-        if parent_type not in VISIBLE_IF_STRUCTURED_FIELD_TYPES:
+        allowed_keys = option_types.by_name(parent_type).visible_if_keys
+        if not allowed_keys:
             raise self._visible_if_error(
                 _(
                     "Option %(name)s can name a key inside %(field)s only when "
@@ -4045,7 +4005,7 @@ class OfferingOptionsSerializer(serializers.Serializer):
                 ),
                 params,
             )
-        if ".".join(keys) not in VISIBLE_IF_STRUCTURED_FIELD_KEYS[parent_type]:
+        if ".".join(keys) not in allowed_keys:
             raise self._visible_if_error(
                 _(
                     "Option %(name)s refers to %(field)s, which is not one of "
@@ -4053,7 +4013,7 @@ class OfferingOptionsSerializer(serializers.Serializer):
                 ),
                 {
                     **params,
-                    "keys": ", ".join(VISIBLE_IF_STRUCTURED_FIELD_KEYS[parent_type]),
+                    "keys": ", ".join(allowed_keys),
                 },
             )
         if not (

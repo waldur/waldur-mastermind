@@ -9,6 +9,7 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 from waldur_core.logging.sentry import register_secret_value
+from waldur_mastermind.common import option_types
 
 logger = logging.getLogger(__name__)
 
@@ -1726,76 +1727,17 @@ class ResourceReferenceField(serializers.Field):
         return value
 
 
-FIELD_CLASSES = {
-    "integer": serializers.IntegerField,
-    "date": serializers.DateField,
-    "time": serializers.TimeField,
-    "money": serializers.IntegerField,
-    "boolean": serializers.BooleanField,
-    "select_string": serializers.ChoiceField,
-    "select_string_multi": serializers.MultipleChoiceField,
-    "select_openstack_tenant": serializers.CharField,
-    "select_multiple_openstack_tenants": StringListSerializer,
-    "select_openstack_instance": serializers.CharField,
-    "select_multiple_openstack_instances": StringListSerializer,
-    "select_multiple_emails": EmailListSerializer,
-    "conditional_cascade": ConditionalCascadeField,
-    "component_multiplier": serializers.IntegerField,
-    "component_formula": serializers.IntegerField,
-    "storage_folder_manager": StorageFolderManagerField,
-    K8S_CLUSTER_CONFIG_FIELD_TYPE: K8sConfigField,
-    K8S_EGRESS_RULES_FIELD_TYPE: K8sEgressRulesField,
-    CIDR_FIELD_TYPE: CidrField,
-    IPSEC_VPN_CONFIG_FIELD_TYPE: IpsecVpnConfigField,
-    SECRET_FIELD_TYPE: SecretField,
-    RESOURCE_REFERENCE_FIELD_TYPE: ResourceReferenceField,
-}
-
-
-# Fields whose cleaned value is stored instead of the submitted one.
-CLEANED_FIELD_CLASSES = (
-    K8sConfigField,
-    K8sEgressRulesField,
-    CidrField,
-    IpsecVpnConfigField,
-    ResourceReferenceField,
-)
-# Fields that take the option's policy from its default_configs.
-POLICY_FIELD_CLASSES = (*CLEANED_FIELD_CLASSES, SecretField)
-
-# Option types the customer never fills in; any value sent for one is dropped.
-NON_INPUT_FIELD_TYPES = frozenset({"component_sum"})
-
-# The order form's pick of an offering release. Its value is a version, which
-# the offering's release rules check: whether the offering takes releases at
-# all, whether one is required, and whether that one may be ordered
-# (marketplace.catalog.releases). Here it is only a string, never required.
+# The order form's pick of an offering release (see builtin_option_types).
 RELEASE_FIELD_TYPE = "release"
 
-
-# Option types whose value can decide whether another option is shown.
-VISIBLE_IF_FIELD_TYPES = ("boolean", "select_string", "select_string_multi")
+# What each option type accepts, takes and stores is declared on its
+# OptionType (waldur_mastermind.common.option_types).
 
 # How a visible_if rule reads the option it refers to: "in" shows the option
 # when that one has one of the rule's values, "not_empty" when it has any.
 VISIBLE_IF_OPERATOR_IN = "in"
 VISIBLE_IF_OPERATOR_NOT_EMPTY = "not_empty"
 VISIBLE_IF_OPERATORS = (VISIBLE_IF_OPERATOR_IN, VISIBLE_IF_OPERATOR_NOT_EMPTY)
-
-# Option types that cannot decide whether another option has a value: a
-# secret is never stored with the other values, so a stored order or
-# resource would read as having none.
-VISIBLE_IF_NOT_EMPTY_EXCLUDED_TYPES = NON_INPUT_FIELD_TYPES | {SECRET_FIELD_TYPE}
-
-# Option types whose value is an object: a visible_if rule may name a key
-# inside it with a dotted path, such as "k8s_cluster.install_longhorn". The
-# keys a rule may name, per type: those whose meaning is settled.
-# load_balancer is left out, as clusters ordered before it existed lack it
-# and had one, which a boolean rule would read as unticked.
-VISIBLE_IF_STRUCTURED_FIELD_KEYS = {
-    K8S_CLUSTER_CONFIG_FIELD_TYPE: ("install_longhorn", "topology"),
-}
-VISIBLE_IF_STRUCTURED_FIELD_TYPES = tuple(VISIBLE_IF_STRUCTURED_FIELD_KEYS)
 
 
 def split_visible_if_field(field, options):
@@ -1848,7 +1790,6 @@ def _nested_value_matches(value, values):
 
 
 # Option types whose value can be checked against a provider-defined pattern.
-PATTERN_FIELD_TYPES = ("string", "text")
 MAX_PATTERN_LENGTH = 500
 # Patterns come from providers and run on every order, so a pathological one
 # (catastrophic backtracking) must give up instead of hanging a worker.
@@ -1916,7 +1857,6 @@ class OptionPatternValidator:
 
 
 # Option types whose value can be rewritten before it is stored.
-TRANSFORM_FIELD_TYPES = PATTERN_FIELD_TYPES
 TRANSFORM_CASES = ("lower", "upper")
 
 # Groups an offering's order inputs fall into, in the order the order form
@@ -2012,7 +1952,7 @@ def get_option_transforms(options, values, hidden=()):
         name: option["transform"]
         for name, option in options.items()
         if name not in hidden
-        and option.get("type") in TRANSFORM_FIELD_TYPES
+        and option_types.of(option).accepts_transform
         and option.get("transform")
         and isinstance(values.get(name), str)
         and values[name] != ""
@@ -2123,7 +2063,7 @@ def get_hidden_options(options, values):
             elif keys:
                 parent_option = as_dict(options[parent])
                 result = (
-                    parent_option.get("type") in VISIBLE_IF_STRUCTURED_FIELD_TYPES
+                    bool(option_types.of(parent_option).visible_if_keys)
                     and is_visible(parent, path | {name})
                     and _nested_value_matches(
                         _nested_value(values.get(parent), keys), rule_values
@@ -2212,72 +2152,19 @@ def validate_options(
             raise serializers.ValidationError(affix_only)
     fields = {}
 
+    stored = stored if isinstance(stored, dict) else {}
     for name, option in options.items():
         if name in hidden:
             continue
-        params = {}
-        field_type = option.get("type", "")
-        if field_type in NON_INPUT_FIELD_TYPES:
-            continue
-        if field_type == RELEASE_FIELD_TYPE:
-            # Null, like empty, names no release.
-            fields[name] = serializers.CharField(
-                required=False, allow_blank=True, allow_null=True
-            )
-            continue
-        field_class = FIELD_CLASSES.get(field_type, serializers.CharField)
-
-        default_value = option.get("default")
-        if default_value:
-            params["default"] = default_value
-        else:
-            params["required"] = option.get("required", False)
-        if optional:
-            params["required"] = False
-
-        if field_class == serializers.IntegerField:
-            if "min" in option:
-                params["min_value"] = option.get("min")
-
-            if "max" in option:
-                params["max_value"] = option.get("max")
-
-        if "choices" in option:
-            # Only add choices parameter to field types that support it
-            if field_class in (
-                serializers.ChoiceField,
-                serializers.MultipleChoiceField,
-            ):
-                params["choices"] = option["choices"]
-
-        if field_type in PATTERN_FIELD_TYPES and option.get("pattern"):
-            params["validators"] = [
-                OptionPatternValidator(
-                    name, option["pattern"], option.get("pattern_error")
-                )
-            ]
-            # The submitted value is stored as is, so check it untrimmed.
-            params["trim_whitespace"] = False
-
-        if field_class is ResourceReferenceField:
-            params["config"] = option.get("resource_reference_config")
-        elif issubclass(field_class, POLICY_FIELD_CLASSES):
-            params["default_configs"] = option.get("default_configs")
-        if field_class is IpsecVpnConfigField:
-            params["stored_value"] = (stored or {}).get(name)
-            params["trust_provider_end"] = trust_provider_end
-        if field_class is SecretField:
-            params["trust_provider_end"] = trust_provider_end
-            # Never a default value; and a secret the provider sets is not
-            # the customer's to give, required or not.
-            params.pop("default", None)
-            params["required"] = (
-                bool(option.get("required"))
-                and not optional
-                and SecretPolicy(option.get("default_configs")).customer_sets
-            )
-
-        fields[name] = field_class(**params)
+        field = option_types.of(option).build_field(
+            name,
+            option,
+            optional=optional,
+            stored=stored,
+            trust_provider_end=trust_provider_end,
+        )
+        if field is not None:
+            fields[name] = field
 
     validators = []
     for name, option in options.items():
@@ -2329,7 +2216,7 @@ def validate_options(
     # Values whose field cleans them are stored cleaned, so that consumers
     # such as a provider's automation get the checked shape.
     for name, field in serializer.fields.items():
-        if isinstance(field, CLEANED_FIELD_CLASSES) and name in values:
+        if option_types.of(options[name]).stores_cleaned and name in values:
             values[name] = serializer.validated_data.get(name, values[name])
     # A secret is never stored with the values; the caller takes it from the
     # submitted ones (get_submitted_secrets) and stores it encrypted.
@@ -2346,7 +2233,7 @@ def strip_non_input_options(options, values):
     return {
         key: value
         for key, value in values.items()
-        if (options.get(key) or {}).get("type") not in NON_INPUT_FIELD_TYPES
+        if option_types.of(options.get(key)).takes_input
     }
 
 
