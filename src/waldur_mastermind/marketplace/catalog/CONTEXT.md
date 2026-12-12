@@ -38,6 +38,7 @@ Catalog is the root context of the marketplace. It owns what a service provider 
   - `catalog.offering_resources.OfferingResources` (answered by `resources.offering_resources`)
   - `catalog.role_scopes.RoleScope` (answered by `resources.role_scope` and `resource_projects.role_scope`)
   - `catalog.detail_loaders.register` / `catalog.detail_loaders.apply` (prefetch hooks for composed detail serializers)
+- **Option types** (declared outside catalog, in `waldur_mastermind.common.option_types`): `catalog.serializers.OptionFieldSerializer` takes its `type` choices and its `default_configs` object from the declared types (`catalog.serializers.option_default_configs_serializer`, built on `catalog.serializers.BuiltinOptionPoliciesSerializer`), and runs a type's `check_definition`; the offering serializers and `catalog.services.importing` run the offering checks and resource-option pairing through the option-type runners, so catalog names no app that declares a type.
 - **Events**: `catalog.events.OfferingMoved` and `catalog.events.OfferingResourceOptionsChanged`, published by `catalog.services` inside the command's transaction.
 - **Guards**: pre-mutation checks via `dependents.guard`, `dependents.component_renamed`, `dependents.components_removed`.
 - **Base viewsets for route composition**: `catalog.views.BaseProviderOfferingViewSet`, `catalog.views.BaseServiceProviderViewSet`, `catalog.views.BaseProviderPlanViewSet`.
@@ -50,7 +51,7 @@ Catalog is the root context of the marketplace. It owns what a service provider 
 
 ## Core invariants
 
-- **Catalog never imports downstream contexts**: cross-context queries and refusals go exclusively through the four ports above and `dependents.guard`.
+- **Catalog never imports downstream contexts**: cross-context queries and refusals go exclusively through the four ports above, `dependents.guard` and the option-type runners.
 - **Dependent protection on destructive edits**: withdrawing or deleting an offering, archiving or deleting a plan, changing plan units, switching billing modes, or removing/changing components must pass `dependents.guard`: inside `catalog.services`, so programmatic callers are refused as the API refuses them.
 - **Component renames and removals propagate atomically**: renaming `OfferingComponent.type` calls `dependents.component_renamed`; deleting components calls `dependents.components_removed` in the same transaction (`catalog.services.components.update_offering_component`, `catalog.services.components.remove_offering_component`).
 - **Secret options are encrypted at rest and hidden without permission**: `catalog.handlers.encrypt_secret_options_on_raw_save` encrypts raw saves, and `catalog.permissions.can_see_secret_options` gates secret read access.

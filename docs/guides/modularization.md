@@ -396,6 +396,8 @@ pairing, ...) instead of naming the app. The built-in types are declared in
 `marketplace_k8s.option_types` declares the Kubernetes cluster types, whose
 rules (`marketplace_k8s.sites`, `marketplace_k8s.egress`) read OpenStack
 directly.
+How to declare a type, its attributes and its hooks:
+`docs/guides/marketplace-custom-options.md`.
 
 **Domain events.** The upstream domain publishes a frozen dataclass with
 `waldur_core.core.events.publish(event)`, and the downstream one subscribes in

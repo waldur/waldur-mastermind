@@ -1,6 +1,6 @@
 # Implementing Custom Marketplace Option Types
 
-This guide explains how to add new option types to Waldur's marketplace offering system, using the `conditional_cascade` implementation as a reference.
+This guide explains how to add new option types to Waldur's marketplace offering system. Each type is declared once, as an `OptionType` subclass; the `conditional_cascade` frontend serves as a reference for the UI side.
 
 ## Overview
 
@@ -10,86 +10,117 @@ Waldur marketplace options allow service providers to define custom form fields 
 
 The marketplace options system consists of several components:
 
-- **Backend**: Option type validation, serialization, and storage
+- **Backend**: The `OptionType` declaration: value validation, provider configuration, storage and the rules catalog and orders run
 - **Admin Interface**: Configuration UI for service providers
 - **User Interface**: Form fields displayed to users during ordering
 - **Form Processing**: Attribute handling during order creation
 
 ## Implementation Steps
 
-### 1. Backend: Add Field Type Constant
+### 1. Backend: Declare the option type
 
-Add your new type to the `FIELD_TYPES` constant:
+Each option type is one subclass of
+`waldur_mastermind.common.option_types.OptionType`, declared in the `option_types`
+module of the app that owns it. A type whose rules need nothing beyond `common`
+is a built-in, in `common/builtin_option_types.py`. The class keyword `name=`
+is the value of `"type"` in an offering's options; `abstract=True` shares
+behaviour without declaring a type.
 
-**File**: `src/waldur_mastermind/marketplace/catalog/serializers.py`
-
-```python
-FIELD_TYPES = (
-    "boolean",
-    "integer",
-    "string",
-    # ... existing types ...
-    "your_custom_type",  # Add your new type here
-)
-```
-
-### 2. Backend: Create Configuration Serializers
-
-Define serializers for validating your option configuration:
-
-**File**: `src/waldur_mastermind/marketplace/catalog/serializers.py`
+**File**: `src/waldur_mastermind/your_custom_app/option_types.py`
 
 ```python
-class YourCustomConfigSerializer(serializers.Serializer):
-    # Define configuration fields specific to your type
-    custom_param = serializers.CharField(required=False)
-    custom_choices = serializers.ListField(child=serializers.DictField(), required=False)
+from waldur_mastermind.common.option_types import OptionType
 
-    def validate(self, attrs):
-        # Add custom validation logic
-        return attrs
+from .fields import YourCustomField
+from .serializers import YourCustomPolicySerializer
 
-class OptionFieldSerializer(serializers.Serializer):
-    # ... existing fields ...
-    your_custom_config = YourCustomConfigSerializer(required=False)
 
-    def validate(self, attrs):
-        field_type = attrs.get("type")
+class YourCustomType(OptionType, name="your_custom_type"):
+    value_field = YourCustomField
+    # The value is stored as the field cleaned it, not as submitted.
+    stores_cleaned = True
+    # What a provider configures for it, in the option's default_configs.
+    Policy = YourCustomPolicySerializer
 
-        if field_type == "your_custom_type":
-            if not attrs.get("your_custom_config"):
-                raise serializers.ValidationError(
-                    "your_custom_config is required for your_custom_type"
-                )
-
-        return attrs
+    def field_kwargs(self, name, option, *, stored, trust_provider_end):
+        # What YourCustomField is built with besides default and required.
+        return {"default_configs": option.get("default_configs")}
 ```
 
-### 3. Backend: Add Order Validation Support
+`option_types.autodiscover()`, run from `MarketplaceConfig.ready()`, imports the
+built-ins and then every app's `option_types` module, and freezes the registry.
+Declaring a type anywhere else raises `ImproperlyConfigured`, and so does
+reading the registry before discovery. Read it when a request or check runs,
+never at import time.
 
-Register your field type for order processing:
+The class attributes say what the type takes part in:
 
-**File**: `src/waldur_mastermind/common/serializers.py`
+| Attribute | Meaning |
+|-----------|---------|
+| `value_field` | The serializer field that checks the customer's value (default `CharField`) |
+| `declarable` | Offered to providers; `False` keeps a legacy type checked without offering it |
+| `takes_input` | `False` for a type the customer never fills in; its value is dropped |
+| `stored_with_values` | `False` when the value is not stored with the order's other values, so a "not empty" visibility rule cannot read it |
+| `stores_cleaned` | The value is stored as the field cleaned it |
+| `accepts_pattern`, `accepts_transform`, `can_be_unique` | The option may have a `pattern`, a `transform`, `unique` |
+| `controls_visibility` | Its value can decide, by a rule on given values, whether another option is shown |
+| `visible_if_keys` | Keys inside an object value that a visibility rule may name |
+| `references_offering_type` | For a picker of existing resources: the offering type whose resources its backend IDs name |
+| `Policy` | The serializer of what a provider configures for the type, merged into the `default_configs` object of an option definition in the API |
+| `policy_keys`, `validate_policy()` | The `default_configs` keys the type validates itself when an offering is saved |
+
+`build_field()` makes the value's field from `value_field`, the option's
+`default`/`required` and `field_kwargs()`. Override `build_field()` only for a
+field that ignores those, as `secret` and `release` do.
+
+### 2. Backend: Validate the value
+
+The field does what it can see: the value and the option's configuration.
+
+**File**: `src/waldur_mastermind/your_custom_app/fields.py`
 
 ```python
 class YourCustomField(serializers.Field):
-    """Custom field for handling your specific data format"""
+    def __init__(self, *args, **kwargs):
+        self.default_configs = kwargs.pop("default_configs", None) or {}
+        super().__init__(*args, **kwargs)
 
     def to_internal_value(self, data):
-        # Validate and process the incoming data
-        if not self.is_valid_format(data):
+        if not isinstance(data, dict):
             raise serializers.ValidationError("Invalid format for your_custom_type")
         return data
-
-    def is_valid_format(self, data):
-        # Implement your validation logic
-        return isinstance(data, dict)  # Example validation
-
-FIELD_CLASSES = {
-    # ... existing mappings ...
-    "your_custom_type": YourCustomField,
-}
 ```
+
+`validate_options` builds one field per visible option from its type and
+returns the values to store.
+
+### 3. Backend: Rules beyond the field
+
+A rule that needs the database, the provider, the ordering project or another
+option is a hook on the type. Catalog and orders call the runners in
+`common.option_types`, never your app, so the marketplace keeps no list of
+types or modules. Every hook is a no-op by default, and receives all of an
+offering's options to pick its own type's:
+
+| Hook | When it runs | Runner |
+|------|--------------|--------|
+| `check_definition(attrs)` | The provider saves one option of this type (`OptionFieldSerializer`) | called on the option's own type |
+| `check_value(value, option)` | A value the field accepted (`validate_options`) | `run_value_checks` |
+| `check_offering(options, customer, *, resource_options)` | An offering's options or resource options are saved or imported | `run_offering_checks` |
+| `check_order_options(options)` | An offering's order options are saved | `run_order_option_checks` |
+| `check_in_project(options, attributes, project, *, enforce_limits)` | An order is placed, edited or approved: checks against the ordering project | `run_project_checks` |
+| `project_checked_options(options)` | Names of options checked in a project, which cannot be requested through a call | `project_checked_options` |
+
+A resource option that takes its value from an order option subclasses
+`PairedResourceOption` and implements `pair()` (pairing when the offering is
+saved), `ordered_values()` (the value of a new resource) and `backfill()` (the
+value of a resource created before the option was added). The Kubernetes types
+in `marketplace_k8s/option_types.py` use most of these hooks.
+
+**The type enum.** The API lists the declarable types in the order
+`API_TYPE_ORDER` pins in `common/builtin_option_types.py`, wherever each type
+is declared. A new type goes after those: do not add it to the pinned list,
+which only keeps existing types in place.
 
 ### 4. Frontend: Add Type Constant
 
@@ -303,46 +334,33 @@ const formatAttributes = (props): OrderCreateRequest["attributes"] => {
 
 Create comprehensive tests for your new option type:
 
-**File**: `src/waldur_mastermind/marketplace/tests/test_your_custom_type.py`
+**File**: `src/waldur_mastermind/your_custom_app/tests/test_your_custom_type.py`
 
 ```python
 from rest_framework import test
-from waldur_mastermind.marketplace import serializers
+
 from waldur_mastermind.common.serializers import validate_options
+from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+
 
 class YourCustomTypeTest(test.APITestCase):
     def test_valid_configuration(self):
-        """Test that valid configurations are accepted"""
-        option_data = {
-            "type": "your_custom_type",
-            "label": "Custom Field",
-            "your_custom_config": {
-                "custom_param": "value"
-            },
-        }
-
-        serializer = serializers.OptionFieldSerializer(data=option_data)
+        serializer = catalog_serializers.OptionFieldSerializer(
+            data={"type": "your_custom_type", "label": "Custom Field"}
+        )
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def test_order_validation(self):
-        """Test that order attributes are validated correctly"""
-        options = {
-            'custom_field': {
-                'type': 'your_custom_type',
-                'label': 'Custom Field',
-                'required': True,
-            }
-        }
-
-        attributes = {
-            'custom_field': 'valid_value'  # Or whatever format your type expects
-        }
-
-        try:
-            validate_options(options, attributes)
-        except Exception as e:
-            self.fail(f"validate_options should accept your_custom_type: {e}")
+        options = {"custom_field": {"type": "your_custom_type", "required": True}}
+        self.assertEqual(
+            validate_options(options, {"custom_field": {"a": 1}}),
+            {"custom_field": {"a": 1}},
+        )
 ```
+
+A test that needs a type of its own declares it inside
+`option_types.temporary()`, which removes it when the block ends (see
+`common/tests/test_option_types.py`).
 
 ## Key Considerations
 
@@ -370,29 +388,6 @@ class YourCustomTypeTest(test.APITestCase):
 - Avoid object dependencies in `useEffect` that cause infinite loops
 - Memoize expensive computations
 
-## Example: Conditional Cascade Implementation
-
-The `conditional_cascade` type demonstrates all these concepts:
-
-### Backend Components
-
-- `CascadeStepSerializer` - Validates individual steps with JSON parsing
-- `CascadeConfigSerializer` - Validates overall configuration with dependency checking
-- `ConditionalCascadeField` (in common/serializers.py) - Handles order validation
-
-### Frontend Components
-
-- `ConditionalCascadeConfiguration` - Admin configuration interface
-- `ConditionalCascadeWidget` - Admin form component
-- `ConditionalCascadeField` - User order form component
-
-### Key Features
-
-- **Cascading Dependencies**: Dropdowns that depend on previous selections
-- **JSON Configuration**: Complex configuration stored as JSON strings
-- **Object Preservation**: Keeps selection objects intact through form processing
-- **Bidirectional Sync**: Proper state management between form and component
-
 ## Testing Strategy
 
 Create tests covering:
@@ -417,7 +412,7 @@ Create tests covering:
 2. **Infinite Re-renders** - Avoid objects in useEffect dependencies
 3. **Form Integration Issues** - Ensure proper `input` prop handling
 4. **Data Format Mismatches** - Handle format differences between config/display/submission
-5. **Validation Bypass** - Don't forget to add your type to `FIELD_CLASSES` mapping
+5. **Import-time reads** - Never read the option types at import time (a module-level list of type names): the registry is complete only after `autodiscover()`, and reading it earlier raises
 
 ### Update Frontend Type Handlers
 
