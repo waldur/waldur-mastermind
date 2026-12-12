@@ -448,6 +448,30 @@ class EventSubscriptionCreateQueueActionTest(test.APITestCase):
         self.assertEqual(response2.status_code, status.HTTP_200_OK)
         self.assertEqual(models.EventSubscriptionQueue.objects.count(), 1)
 
+    @patch("waldur_core.logging.backend.RabbitMQManagementBackend")
+    def test_existing_queue_not_ensured_returns_503(self, mock_backend_class):
+        from waldur_mastermind.marketplace.tests import (
+            factories as marketplace_factories,
+        )
+
+        mock_backend = mock_backend_class.return_value
+        mock_backend.create_queue.return_value = True
+        offering = marketplace_factories.OfferingFactory(customer=self.fixture.customer)
+        payload = {"offering_uuid": str(offering.uuid), "object_type": "resource"}
+
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.post(self.url, payload)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        # The queue exists in the database but cannot be ensured in RabbitMQ,
+        # e.g. replacing an old classic queue failed: the agent must retry.
+        mock_backend.create_queue.return_value = False
+        response = self.client.post(self.url, payload)
+        self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertTrue(
+            mock_backend.create_queue.call_args.kwargs["replace_mismatched"]
+        )
+
     def test_create_queue_unauthorized(self):
         from waldur_mastermind.marketplace.tests import (
             factories as marketplace_factories,

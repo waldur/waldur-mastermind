@@ -28,6 +28,7 @@ from waldur_core.core.views import ActionsViewSet
 from waldur_core.logging import backend as logging_backend
 from waldur_core.logging import enums as logging_enums
 from waldur_core.logging import event_dispatch
+from waldur_core.logging import exceptions as logging_exceptions
 from waldur_core.logging import models as logging_models
 from waldur_core.logging import serializers as logging_serializers
 from waldur_core.logging import utils as logging_utils
@@ -517,6 +518,27 @@ class AgentIdentityViewSet(ActionsViewSet):
             if rmq_user_info is not None:
                 rmq_vhost_users = rmq_backend.list_rabbitmq_vhost_permissions(vhost)
                 if consumer.rmq_username in rmq_vhost_users:
+                    # The user is intact, but the queue may not be: it can be
+                    # missing (a failed replacement) or have an old type or
+                    # arguments (a classic queue the migration command missed).
+                    # An agent registers again exactly when its queue is
+                    # missing, so returning 200 without the queue would keep it
+                    # retrying forever. 503 makes it retry; the user is fine, so
+                    # this is not a case for the full recreate below.
+                    if not rmq_backend.create_queue(
+                        vhost,
+                        queue_name,
+                        arguments=logging_backend.SUBSCRIPTION_QUEUE_ARGUMENTS,
+                        replace_mismatched=True,
+                    ):
+                        logger.error(
+                            "Unable to ensure RabbitMQ queue '%s' in vhost '%s' "
+                            "for consumer %s",
+                            queue_name,
+                            vhost,
+                            consumer,
+                        )
+                        raise logging_exceptions.QueueNotEnsured()
                     # PUT /api/users/{username} is an upsert; refresh the RMQ
                     # password so it keeps matching the presented credential.
                     password_refreshed = rmq_backend.create_rabbitmq_user(

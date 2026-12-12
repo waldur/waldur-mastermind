@@ -8,6 +8,7 @@ from rest_framework.reverse import reverse
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.authentication import refresh_token
 from waldur_core.core.tests.helpers import create_pat
+from waldur_core.logging import backend as logging_backend
 from waldur_core.logging import enums as logging_enums
 from waldur_core.logging import models as logging_models
 from waldur_core.logging import tasks as logging_tasks
@@ -213,6 +214,72 @@ class AgentQueueRegistrationTest(test.APITestCase):
             response2.json()["rmq_username"],
             response1.json()["rmq_username"],
         )
+
+    def _register_twice(self, mock_get_user, mock_list_permissions):
+        """Register, then make the RMQ user look intact so the next call takes
+        the fast path; returns the URL for that call."""
+        self.client.force_login(self.fixture.staff)
+        agent_identity = self._create_agent_identity()
+        url = self._get_register_queue_url(agent_identity)
+        self.assertEqual(self.client.post(url, {}).status_code, 201)
+        agent_identity.refresh_from_db()
+        rmq_username = agent_identity.event_consumer.rmq_username
+        mock_get_user.return_value = {"name": rmq_username}
+        mock_list_permissions.return_value = [rmq_username]
+        return url, agent_identity.event_consumer
+
+    @mock.patch("waldur_core.logging.backend.RabbitMQManagementBackend.get_user")
+    @mock.patch(
+        "waldur_core.logging.backend.RabbitMQManagementBackend.list_rabbitmq_vhost_permissions"
+    )
+    def test_reregistration_ensures_queue(
+        self,
+        mock_list_permissions,
+        mock_get_user,
+        mock_create_queue,
+        mock_assign_permissions,
+        mock_create_user,
+        mock_create_vhost,
+    ):
+        # An agent registers again when its queue is missing; the queue must be
+        # recreated (and an outdated one replaced), not just the user refreshed.
+        url, consumer = self._register_twice(mock_get_user, mock_list_permissions)
+        mock_create_queue.reset_mock()
+
+        response = self.client.post(url, {})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        mock_create_queue.assert_called_once_with(
+            consumer.vhost,
+            consumer.queue_name,
+            arguments=logging_backend.SUBSCRIPTION_QUEUE_ARGUMENTS,
+            replace_mismatched=True,
+        )
+
+    @mock.patch("waldur_core.logging.backend.RabbitMQManagementBackend.get_user")
+    @mock.patch(
+        "waldur_core.logging.backend.RabbitMQManagementBackend.list_rabbitmq_vhost_permissions"
+    )
+    def test_reregistration_returns_503_when_queue_not_ensured(
+        self,
+        mock_list_permissions,
+        mock_get_user,
+        mock_create_queue,
+        mock_assign_permissions,
+        mock_create_user,
+        mock_create_vhost,
+    ):
+        url, consumer = self._register_twice(mock_get_user, mock_list_permissions)
+        mock_create_queue.return_value = False
+        mock_create_user.reset_mock()
+
+        response = self.client.post(url, {})
+
+        # 5xx: the agent retries, where a 4xx would read as a refusal.
+        self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        mock_create_user.assert_not_called()
+        consumer.refresh_from_db()
+        self.assertTrue(consumer.queue_created)
 
     @mock.patch("waldur_core.logging.backend.RabbitMQManagementBackend.get_user")
     @mock.patch(

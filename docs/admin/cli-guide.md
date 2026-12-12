@@ -1280,6 +1280,24 @@ options:
 
 ```
 
+## migrate_subscription_queues
+
+Replace classic event subscription and consumer queues with quorum queues
+
+```bash
+
+usage: waldur migrate_subscription_queues [--check-only] [--dry-run]
+                                          [--vhost VHOSTS]
+
+options:
+  --check-only    Only check whether any queue needs migration (exit code 0 =
+                  no migration needed, 1 = migration needed, 2 = RabbitMQ
+                  could not be read)
+  --dry-run       List the queues that would be replaced without changing them
+  --vhost VHOSTS  Only migrate queues in this virtual host (can be repeated)
+
+```
+
 ## move_project
 
 Move Waldur project to a different organization.
