@@ -1921,6 +1921,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             "update",
             "partial_update",
             "start_application_form",
+            "start_form_workflow_step",
             "workflow_steps",
             "workflow_step_detail",
             "proposal_roles",
@@ -2586,6 +2587,49 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         core_validators.StateValidator(CallStates.DRAFT, CallStates.ACTIVE)
     ]
     start_application_form_serializer_class = serializers.StartApplicationFormSerializer
+
+    @extend_schema(
+        operation_id="proposal_protected_calls_workflow_steps_start_form",
+        description=(
+            "Give a workflow step a form of the call's own: a copy of a "
+            "template, a copy of a step's form (of this call, the step itself "
+            "included, or of another call the user may update), or a blank "
+            "form. Questions, options, sections and conditions are copied; "
+            "answers never are. A step that has a form needs replace=true: "
+            "the replaced form is deleted when it was the call's own, nothing "
+            "else uses it and it holds no answers, and only detached "
+            "otherwise. Refused once "
+            "proposals have reached the step, or when its form changed since "
+            "the request was checked."
+        ),
+        request=serializers.StartStepFormSerializer,
+        responses={200: serializers.CallWorkflowStepSerializer},
+    )
+    def start_form_workflow_step(self, request, uuid=None, obj_uuid=None):
+        call = self.get_object()
+        # A route of its own, not an @action: its validators are not run for it.
+        core_validators.StateValidator(CallStates.DRAFT, CallStates.ACTIVE)(call)
+        step = get_object_or_404(
+            call.workflow_steps.select_related("call__manager", "checklist"),
+            uuid=obj_uuid,
+        )
+        payload = serializers.StartStepFormSerializer(
+            data=request.data,
+            context={**self.get_serializer_context(), "step": step},
+        )
+        payload.is_valid(raise_exception=True)
+        data = payload.validated_data
+        step = utils.start_step_form(
+            step, data["form"], data["name"], data["replacing_id"]
+        )
+        return response.Response(
+            serializers.CallWorkflowStepSerializer(
+                step, context=self.get_serializer_context()
+            ).data,
+            status=status.HTTP_200_OK,
+        )
+
+    start_form_workflow_step_serializer_class = serializers.StartStepFormSerializer
 
     @extend_schema(
         summary="Export call configuration",
