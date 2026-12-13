@@ -156,6 +156,69 @@
       "description": "OpenStack block storage volumes",
       "group_uuid": "a1b2c3d4e5f6789012345678abcdef01",
       "default_volume_category": true
+    },
+    {
+      "uuid": "e3000000000000000000000000000004",
+      "title": "Managed databases",
+      "description": "Databases run and backed up by the provider",
+      "group_uuid": "a1b2c3d4e5f6789012345678abcdef01"
+    },
+    {
+      "uuid": "e3000000000000000000000000000005",
+      "title": "Object storage",
+      "description": "S3-compatible buckets for files and backups",
+      "group_uuid": "a1b2c3d4e5f6789012345678abcdef01"
+    }
+  ],
+  "category_components": [
+    {
+      "uuid": "e5000000000000000000000000000001",
+      "category_uuid": "e3000000000000000000000000000002",
+      "type": "vcpu",
+      "name": "vCPU",
+      "measured_unit": "cores"
+    },
+    {
+      "uuid": "e5000000000000000000000000000002",
+      "category_uuid": "e3000000000000000000000000000002",
+      "type": "ram",
+      "name": "RAM",
+      "measured_unit": "GB"
+    },
+    {
+      "uuid": "e5000000000000000000000000000003",
+      "category_uuid": "e3000000000000000000000000000002",
+      "type": "storage",
+      "name": "Storage",
+      "measured_unit": "GB"
+    },
+    {
+      "uuid": "e5000000000000000000000000000004",
+      "category_uuid": "e3000000000000000000000000000004",
+      "type": "vcpu",
+      "name": "vCPU",
+      "measured_unit": "cores"
+    },
+    {
+      "uuid": "e5000000000000000000000000000005",
+      "category_uuid": "e3000000000000000000000000000004",
+      "type": "ram",
+      "name": "RAM",
+      "measured_unit": "GB"
+    },
+    {
+      "uuid": "e5000000000000000000000000000006",
+      "category_uuid": "e3000000000000000000000000000004",
+      "type": "storage",
+      "name": "Storage",
+      "measured_unit": "GB"
+    },
+    {
+      "uuid": "e5000000000000000000000000000007",
+      "category_uuid": "e3000000000000000000000000000005",
+      "type": "storage",
+      "name": "Storage",
+      "measured_unit": "GB"
     }
   ],
   "service_providers": [
@@ -505,6 +568,28 @@
       "scope_type": "openstack.tenant",
       "scope_uuid": "ab000000000000000000000000000004",
       "description": "Block storage volumes in the Web Production tenant"
+    },
+    {
+      "uuid": "f300000000000000000000000000000b",
+      "name": "Managed PostgreSQL",
+      "type": "Marketplace.Basic",
+      "state": 2,
+      "shared": true,
+      "billable": true,
+      "category_uuid": "e3000000000000000000000000000004",
+      "customer_uuid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "description": "PostgreSQL run by the provider, with daily backups and a standby replica."
+    },
+    {
+      "uuid": "f300000000000000000000000000000c",
+      "name": "Object Storage",
+      "type": "Marketplace.Basic",
+      "state": 2,
+      "shared": true,
+      "billable": true,
+      "category_uuid": "e3000000000000000000000000000005",
+      "customer_uuid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "description": "S3-compatible buckets, replicated across two sites."
     }
   ],
   "offering_components": [
@@ -515,7 +600,8 @@
       "name": "CPU Cores",
       "description": "Number of virtual CPU cores",
       "billing_type": "limit",
-      "measured_unit": "cores"
+      "measured_unit": "cores",
+      "parent_uuid": "e5000000000000000000000000000001"
     },
     {
       "uuid": "c3000000000000000000000000000002",
@@ -524,7 +610,8 @@
       "name": "RAM",
       "description": "Amount of RAM in GB",
       "billing_type": "limit",
-      "measured_unit": "GB"
+      "measured_unit": "GB",
+      "parent_uuid": "e5000000000000000000000000000002"
     },
     {
       "uuid": "c3000000000000000000000000000003",
@@ -533,7 +620,8 @@
       "name": "Storage",
       "description": "Storage capacity in GB",
       "billing_type": "limit",
-      "measured_unit": "GB"
+      "measured_unit": "GB",
+      "parent_uuid": "e5000000000000000000000000000003"
     },
     {
       "uuid": "c3000000000000000000000000000004",
@@ -542,7 +630,8 @@
       "name": "CPU Cores",
       "description": "Number of virtual CPU cores",
       "billing_type": "limit",
-      "measured_unit": "cores"
+      "measured_unit": "cores",
+      "parent_uuid": "e5000000000000000000000000000001"
     },
     {
       "uuid": "c3000000000000000000000000000005",
@@ -551,7 +640,8 @@
       "name": "RAM",
       "description": "Amount of RAM in GB",
       "billing_type": "limit",
-      "measured_unit": "GB"
+      "measured_unit": "GB",
+      "parent_uuid": "e5000000000000000000000000000002"
     },
     {
       "uuid": "c3000000000000000000000000000006",
@@ -560,7 +650,44 @@
       "name": "Storage",
       "description": "Storage capacity in GB",
       "billing_type": "limit",
-      "measured_unit": "GB"
+      "measured_unit": "GB",
+      "parent_uuid": "e5000000000000000000000000000003"
+    },
+    {
+      "uuid": "c40000000000000000000000000000b1",
+      "offering_uuid": "f300000000000000000000000000000b",
+      "type": "vcpu",
+      "name": "vCPU",
+      "billing_type": "limit",
+      "measured_unit": "cores",
+      "parent_uuid": "e5000000000000000000000000000004"
+    },
+    {
+      "uuid": "c40000000000000000000000000000b2",
+      "offering_uuid": "f300000000000000000000000000000b",
+      "type": "ram",
+      "name": "RAM",
+      "billing_type": "limit",
+      "measured_unit": "GB",
+      "parent_uuid": "e5000000000000000000000000000005"
+    },
+    {
+      "uuid": "c40000000000000000000000000000b3",
+      "offering_uuid": "f300000000000000000000000000000b",
+      "type": "storage",
+      "name": "Storage",
+      "billing_type": "limit",
+      "measured_unit": "GB",
+      "parent_uuid": "e5000000000000000000000000000006"
+    },
+    {
+      "uuid": "c40000000000000000000000000000c1",
+      "offering_uuid": "f300000000000000000000000000000c",
+      "type": "storage",
+      "name": "Storage",
+      "billing_type": "limit",
+      "measured_unit": "GB",
+      "parent_uuid": "e5000000000000000000000000000007"
     }
   ],
   "plans": [
@@ -591,6 +718,20 @@
       "offering_uuid": "f3000000000000000000000000000008",
       "unit": "month",
       "description": "Large cloud environment for production workloads"
+    },
+    {
+      "uuid": "b40000000000000000000000000000b1",
+      "name": "Standard",
+      "offering_uuid": "f300000000000000000000000000000b",
+      "unit": "month",
+      "description": "Daily backups and a standby replica"
+    },
+    {
+      "uuid": "b40000000000000000000000000000c1",
+      "name": "Standard",
+      "offering_uuid": "f300000000000000000000000000000c",
+      "unit": "month",
+      "description": "Pay for the space reserved"
     }
   ],
   "plan_components": [
@@ -664,6 +805,30 @@
       "plan_uuid": "b3000000000000000000000000000004",
       "component_uuid": "c3000000000000000000000000000006",
       "price": "0.08",
+      "amount": 0
+    },
+    {
+      "plan_uuid": "b40000000000000000000000000000b1",
+      "component_uuid": "c40000000000000000000000000000b1",
+      "price": "9.00",
+      "amount": 0
+    },
+    {
+      "plan_uuid": "b40000000000000000000000000000b1",
+      "component_uuid": "c40000000000000000000000000000b2",
+      "price": "3.00",
+      "amount": 0
+    },
+    {
+      "plan_uuid": "b40000000000000000000000000000b1",
+      "component_uuid": "c40000000000000000000000000000b3",
+      "price": "0.20",
+      "amount": 0
+    },
+    {
+      "plan_uuid": "b40000000000000000000000000000c1",
+      "component_uuid": "c40000000000000000000000000000c1",
+      "price": "0.03",
       "amount": 0
     }
   ],
@@ -3568,6 +3733,11 @@
       "is_active": true
     }
   ],
+  "infosystem_templates": [
+    "three-tier-web",
+    "internal-application",
+    "document-archive"
+  ],
   "offering_sites": [
     {
       "offering_uuid": "f3000000000000000000000000000001",
@@ -3853,6 +4023,40 @@
       "expected_min": 1,
       "expected_max": 1,
       "description": "Web and application server together, for release tests."
+    },
+    {
+      "uuid": "1700000000000000000000000000000c",
+      "environment_uuid": "16000000000000000000000000000001",
+      "name": "Cloud capacity",
+      "role": "other",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000001",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "Data Analytics"
+      },
+      "expected_min": 1,
+      "expected_max": 1,
+      "critical": false,
+      "description": "The Data Analytics tenant: the cores, RAM and storage reserved for this environment."
+    },
+    {
+      "uuid": "1700000000000000000000000000000d",
+      "environment_uuid": "16000000000000000000000000000002",
+      "name": "Cloud capacity",
+      "role": "other",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000001",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "Web Production"
+      },
+      "expected_min": 1,
+      "expected_max": 1,
+      "critical": false,
+      "description": "The Web Production tenant: the cores, RAM and storage reserved for this environment."
     }
   ],
   "infosystem_dependencies": [

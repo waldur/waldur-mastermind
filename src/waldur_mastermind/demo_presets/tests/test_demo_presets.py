@@ -1297,6 +1297,57 @@ class OpenStackCloudPresetTest(test.APITestCase):
         self.assertEqual(response.data["sites"], ["Data center North"])
         self.assertTrue(response.data["single_points_of_failure"])
 
+    def test_production_estimates_bill_the_tenant_each_runs_in(self):
+        """OpenStack is billed on its tenants only, so each production
+        environment binds its tenant and its estimate shows that cost."""
+        self.client.force_authenticate(User.objects.get(username="owner"))
+        for environment in infosystem_models.InfosystemEnvironment.objects.filter(
+            kind="production"
+        ):
+            response = self.client.post(
+                reverse(
+                    "infosystem-environment-estimate",
+                    kwargs={"uuid": environment.uuid.hex},
+                ),
+                {"changes": []},
+                format="json",
+            )
+            with self.subTest(environment=str(environment)):
+                self.assertEqual(
+                    response.status_code, status.HTTP_200_OK, response.data
+                )
+                self.assertGreater(
+                    decimal.Decimal(response.data["environment_current_monthly"]), 0
+                )
+
+    def test_the_calculator_quotes_a_shipped_template_on_the_preset(self):
+        template = infosystem_models.InfosystemTemplate.objects.get(
+            key="three-tier-web"
+        )
+        environment = infosystem_models.InfosystemEnvironment.objects.filter(
+            kind="production"
+        ).first()
+        self.client.force_authenticate(User.objects.get(username="owner"))
+        response = self.client.post(
+            reverse("infosystem-template-quote", kwargs={"uuid": template.uuid.hex}),
+            {
+                "customer": environment.customer.uuid.hex,
+                "project": environment.project.uuid.hex,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(response.data["complete"], response.data)
+        self.assertGreater(decimal.Decimal(response.data["monthly"]), 0)
+        # Compute is quoted as capacity of the private clouds.
+        clouds = set(
+            Offering.objects.filter(type="OpenStack.Tenant").values_list(
+                "uuid", flat=True
+            )
+        )
+        chosen = {row["chosen_offering_uuid"] for row in response.data["components"]}
+        self.assertTrue(chosen & {cloud.hex for cloud in clouds}, chosen)
+
     def test_infosystem_roles_and_features_are_loaded(self):
         environment = infosystem_models.InfosystemEnvironment.objects.get(
             infosystem__name="Analytics Platform", name="Production"
