@@ -80,6 +80,15 @@ class ValidateOrderOptionsTest(SimpleTestCase):
         self.assertEqual(result.values, {"name": "demo"})
         self.assertEqual(result.secrets, {})
 
+    def test_empty_option_schema_accepts_missing_attributes(self):
+        # An offering whose options metadata names no option takes an order
+        # without attributes; validating against an empty schema used to
+        # refuse it with "No data provided".
+        offering = _offering(options={"order": [], "options": {}})
+        result = option_validation.validate_order_options(offering, None)
+        self.assertIsNone(result.values)
+        self.assertEqual(result.secrets, {})
+
     def test_model_list_wildcard_accepted_alone_and_rejected_with_other(self):
         offering = _offering(
             options={

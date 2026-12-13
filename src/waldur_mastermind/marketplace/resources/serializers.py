@@ -2612,20 +2612,16 @@ class ResourceOptionsSerializer(serializers.ModelSerializer):
             or getattr(self.context.get("view"), "acts_as_provider", False)
             else getattr(self.context.get("request"), "user", None),
             trust_provider_end=self.is_provider_update,
-            check_unique=False,
+            exclude_resource=resource,
         )
         # A customer may send a new secret with the values; the view
         # stores it encrypted once the change is accepted.
         self.option_secrets = validated.secrets
-        self._validate_unique_options(validated.values)
         return strip_hidden_options(
             options,
             {**(self.instance.options or {}), **validated.values},
             validated.hidden,
         )
-
-    def _validate_unique_options(self, values):
-        resource_checks.check_unique_option_changes(self.instance, values)
 
     @property
     def submitted_options(self) -> list[str]:

@@ -26,7 +26,7 @@ from waldur_mastermind.common.serializers import (
     validate_options,
 )
 from waldur_mastermind.marketplace import model_lists
-from waldur_mastermind.marketplace.catalog import releases as catalog_releases
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.catalog.options import secret_options
 from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
 from waldur_mastermind.marketplace.resources import option_references
@@ -191,7 +191,6 @@ def validate_resource_options(
     resource_attributes: dict[str, Any] | None = None,
     user: User | None = None,
     trust_provider_end: bool = False,
-    check_unique: bool = True,
     lock_unique: bool = False,
     exclude_resource: Any = None,
 ) -> ValidatedOptions:
@@ -215,21 +214,20 @@ def validate_resource_options(
         trust_provider_end=trust_provider_end,
         strip_secrets=True,
     )
-    if check_unique:
-        if lock_unique:
-            orders_unique_options.lock_offering_for_unique_options(offering, options)
-        changed = {
-            key: value
-            for key, value in result.values.items()
-            if current.get(key) != value
-        }
-        orders_unique_options.validate_unique_options(
-            offering,
-            options,
-            changed,
-            "options",
-            exclude_resource=exclude_resource,
-        )
+    if lock_unique:
+        orders_unique_options.lock_offering_for_unique_options(offering, options)
+    # Only values that change are checked: a client may send the whole option
+    # set, and a value the resource already holds must not block the change.
+    changed = {
+        key: value for key, value in result.values.items() if current.get(key) != value
+    }
+    orders_unique_options.validate_unique_options(
+        offering,
+        options,
+        changed,
+        "options",
+        exclude_resource=exclude_resource,
+    )
     return result
 
 
@@ -252,8 +250,7 @@ def validate_deferred_order_options(
         values = validate_order_options(offering, attributes, optional=True).values
     except serializers.ValidationError as error:
         raise serializers.ValidationError({"attributes": error.detail})
-    if not catalog_releases.ReleaseSettings.of(offering).enabled:
-        values = catalog_releases.without_release(values)
+    values = catalog_services.without_unpublished_release(offering, values)
     for name in option_types.project_checked_options(options):
         if values.get(name) is not None:
             raise serializers.ValidationError(
