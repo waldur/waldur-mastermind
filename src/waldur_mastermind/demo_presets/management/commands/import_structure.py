@@ -3712,10 +3712,15 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     stats["skipped"] += 1
                     continue
                 if not self.dry_run:
-                    if existing:
-                        CategoryComponent.objects.filter(uuid=uuid).update(**defaults)
-                    else:
-                        CategoryComponent.objects.create(uuid=uuid, **defaults)
+                    # A savepoint per row: a failed row must not abort the
+                    # section's transaction for the rows after it.
+                    with transaction.atomic():
+                        if existing:
+                            CategoryComponent.objects.filter(uuid=uuid).update(
+                                **defaults
+                            )
+                        else:
+                            CategoryComponent.objects.create(uuid=uuid, **defaults)
                 stats["updated" if existing else "created"] += 1
 
             except Exception as e:
