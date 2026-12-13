@@ -19,8 +19,10 @@ class MarketplaceConfig(AppConfig):
         from waldur_core.structure import models as structure_models
         from waldur_core.structure import signals as structure_signals
         from waldur_core.structure.serializers import BaseResourceSerializer
-        from waldur_mastermind.common import option_types
-        from waldur_mastermind.marketplace import checks  # noqa: F401
+        from waldur_mastermind.marketplace import (
+            checks,  # noqa: F401
+            option_registry,
+        )
         from waldur_mastermind.marketplace.accounts import handlers as accounts_handlers
         from waldur_mastermind.marketplace.accounts import (
             policy as accounts_policy,
@@ -111,7 +113,7 @@ class MarketplaceConfig(AppConfig):
         from . import signals as marketplace_signals
 
         # Every option type is declared before anything reads them.
-        option_types.autodiscover()
+        option_registry.autodiscover()
 
         # Imported for the serializer-field hooks they register when first
         # loaded, so every process has them.

@@ -476,6 +476,12 @@ def queue_pulls(data: dict, output) -> None:
     rather than at the next periodic pull."""
     uuids = [row["uuid"] for rows in clouds(data).values() for row in rows]
     for service_settings in ServiceSettings.objects.filter(uuid__in=uuids):
+        # The import keeps the state the cloud was exported in, often UPDATING,
+        # and a pull can only be scheduled from OK or ERRED. Nothing is pulling
+        # a cloud the cleanup load has just created.
+        if service_settings.state not in (CoreStates.OK, CoreStates.ERRED):
+            service_settings.set_ok()
+            service_settings.save(update_fields=["state"])
         structure_executors.ServiceSettingsPullExecutor.execute(service_settings)
     tenants = Tenant.objects.filter(
         service_settings__uuid__in=uuids, state=CoreStates.OK

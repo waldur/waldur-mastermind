@@ -2,9 +2,9 @@ from ddt import data, ddt, unpack
 from rest_framework import status, test
 from rest_framework.exceptions import ValidationError
 
-from waldur_mastermind.common.serializers import validate_options
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import OfferingStates
+from waldur_mastermind.marketplace.option_registry import validate_options
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.test_order_crud import BaseOrderCreateTest
 

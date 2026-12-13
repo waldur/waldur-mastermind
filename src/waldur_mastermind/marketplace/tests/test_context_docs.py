@@ -15,7 +15,7 @@ MODULARIZATION_DOC = ROOT / "docs" / "guides" / "modularization.md"
 CODEOWNERS_FILE = ROOT / "CODEOWNERS"
 
 MAX_CONTEXT_DOC_LINES = 150
-SHARED_PACKAGES = {"shared"}
+SHARED_PACKAGES = {"shared", "option_registry"}
 EXTRA_CONTEXT_LEADS = {"Pricing": "pricing"}
 REQUIRED_SECTIONS = (
     "## Owns",

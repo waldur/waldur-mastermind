@@ -2239,7 +2239,7 @@ class PersonalAccessTokenCreateSerializer(
     # Use ``Serializer(many=True)`` (a ListSerializer under the hood) rather
     # than ``ListField(child=Serializer())`` — the latter reports per-item
     # validation errors as ``OrderedDict[int, ...]`` (index keys), which the
-    # orjson renderer rejects with ``TypeError: Dict key must be str``.
+    # JSON renderer rejects with ``TypeError: Dict key must be str``.
     allowed_scopes = AllowedScopeInputSerializer(
         many=True,
         required=False,

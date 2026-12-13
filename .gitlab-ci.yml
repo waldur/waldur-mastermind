@@ -969,8 +969,7 @@ Run type checkings:
         src/waldur_mastermind/marketplace/checks.py \
         src/waldur_mastermind/invoices/checks.py \
         src/waldur_core/users/checks.py \
-        src/waldur_mastermind/common/option_types.py \
-        src/waldur_mastermind/common/builtin_option_types.py \
+        src/waldur_mastermind/marketplace/option_registry/ \
         src/waldur_mastermind/marketplace/option_types.py \
         src/waldur_mastermind/marketplace_k8s/option_types.py \
         src/waldur_mastermind/marketplace_openstack/option_types.py \

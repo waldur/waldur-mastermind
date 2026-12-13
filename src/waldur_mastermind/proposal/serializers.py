@@ -9695,6 +9695,117 @@ class DuplicateCallRequestSerializer(serializers.Serializer):
     )
 
 
+class UpdatableCallField(serializers.SlugRelatedField):
+    """A call named by UUID, among those the requesting user may update."""
+
+    def get_queryset(self):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if user is None or not user.is_authenticated:
+            return models.Call.objects.none()
+
+        queryset = super().get_queryset()
+        if user.is_staff:
+            return queryset
+        return queryset.filter(pk__in=proposal_permissions.configurable_call_ids(user))
+
+
+class StartApplicationFormSerializer(serializers.Serializer):
+    """Request body for the protected-calls start_application_form action.
+    The call being changed is passed in the context as ``call``."""
+
+    SOURCE_TEMPLATE = "template"
+    SOURCE_CALL = "call"
+    SOURCE_BLANK = "blank"
+
+    source = serializers.ChoiceField(
+        choices=[SOURCE_TEMPLATE, SOURCE_CALL, SOURCE_BLANK],
+        help_text=(
+            "What the form starts from: a template (a form the call may "
+            "use), the application form of another call, or nothing."
+        ),
+    )
+    checklist = CallFormField(
+        slug_field="uuid",
+        queryset=checklist_models.Checklist.objects.filter(
+            checklist_type=checklist_enums.ChecklistTypes.PROPOSAL_COMPLIANCE
+        ),
+        required=False,
+        help_text=(
+            "The template, with source=template: a form the portal shares or "
+            "one of the call's organization, which no other call owns. The "
+            "call's current form is accepted too."
+        ),
+    )
+    call = UpdatableCallField(
+        slug_field="uuid",
+        # Narrowed to the calls the user may update by the field.
+        queryset=models.Call.objects.all(),
+        required=False,
+        help_text=(
+            "The call whose application form is copied, with source=call: one "
+            "the user may update."
+        ),
+    )
+    name = serializers.CharField(
+        max_length=checklist_models.Checklist._meta.get_field("name").max_length,
+        allow_blank=False,
+        trim_whitespace=True,
+    )
+    replace = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "Confirms replacing the form the call uses now. The replaced form "
+            "is deleted when it was the call's own and nothing else uses it, "
+            "and only detached otherwise."
+        ),
+    )
+
+    def validate(self, attrs):
+        call: models.Call = self.context["call"]
+        if call.has_proposals():
+            raise serializers.ValidationError(utils.APPLICATION_FORM_LOCKED_MESSAGE)
+        source = attrs["source"]
+        if source == self.SOURCE_TEMPLATE:
+            checklist = attrs.get("checklist")
+            if checklist is None:
+                raise serializers.ValidationError(
+                    {"checklist": _("Choose the template to copy.")}
+                )
+            refuse_form_of_another_organisation(checklist, call.manager, "checklist")
+            refuse_form_of_another_call(
+                checklist, call, call.compliance_checklist, "checklist"
+            )
+            attrs["form"] = checklist
+        elif source == self.SOURCE_CALL:
+            other = attrs.get("call")
+            if other is None:
+                raise serializers.ValidationError(
+                    {"call": _("Choose the call whose form to copy.")}
+                )
+            if other.compliance_checklist is None:
+                raise serializers.ValidationError(
+                    {"call": _("This call has no application form.")}
+                )
+            attrs["form"] = other.compliance_checklist
+        else:
+            attrs["form"] = None
+        # What the user agreed to replace: the action refuses if the call
+        # uses another form by the time it holds the call.
+        attrs["replacing_id"] = call.compliance_checklist_id
+        if call.compliance_checklist_id and not attrs["replace"]:
+            raise serializers.ValidationError(
+                {
+                    "replace": _(
+                        "This call already has an application form. Confirm "
+                        "replacing it."
+                    )
+                }
+            )
+        return attrs
+
+
 class CallExportParametersSerializer(serializers.Serializer):
     """Request body for the protected-calls export_call action.
 
@@ -16856,6 +16967,15 @@ class WorkflowDryRunParametersSerializer(serializers.Serializer):
         many=True, required=False, max_length=DRY_RUN_MAX_ACTIONS
     )
     view_as = DryRunViewAsSerializer(required=False, allow_null=True)
+    round = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "A round of the call whose settings and step schedule -- its "
+            "durations and fixed due dates -- the run follows; the latest "
+            "round by default."
+        ),
+    )
 
 
 class DryRunAudienceSerializer(serializers.Serializer):
@@ -16926,6 +17046,24 @@ class DryRunStepStateSerializer(serializers.Serializer):
     condition = serializers.DictField(allow_null=True)
     started_day = serializers.IntegerField(allow_null=True)
     deadline_day = serializers.IntegerField(allow_null=True)
+    deadline = serializers.DateTimeField(
+        allow_null=True,
+        help_text=(
+            "The step's deadline in the run, as the call would set it on the "
+            "day the step starts: on its working calendar, from the round's "
+            "fixed date or duration, else the call's."
+        ),
+    )
+    deadline_source = serializers.ChoiceField(
+        choices=ScheduleSources.CHOICES, allow_null=True
+    )
+    duration_in_days = serializers.IntegerField(
+        allow_null=True,
+        help_text=(
+            "The duration counted to the deadline: working days when the "
+            "call's organization counts them."
+        ),
+    )
     ended_day = serializers.IntegerField(allow_null=True)
     is_allocation_decision = serializers.BooleanField()
     decides_automatically = serializers.BooleanField()
@@ -17033,10 +17171,28 @@ class ProposalPreviewAsSerializer(serializers.Serializer):
     )
 
 
+class DryRunRoundSerializer(serializers.Serializer):
+    uuid = serializers.UUIDField()
+    name = serializers.CharField(allow_blank=True)
+
+
 class WorkflowDryRunSerializer(serializers.Serializer):
     proposal_state = serializers.CharField()
     decision_held = serializers.BooleanField()
     day = serializers.IntegerField()
+    started_at = serializers.DateTimeField(
+        help_text="Day 0 of the run: the round's cut-off, when evaluation starts."
+    )
+    working_days = serializers.BooleanField(
+        help_text="Whether deadlines count working days on the call's calendar."
+    )
+    timezone = serializers.CharField(
+        help_text="The time zone the calendar reads days in."
+    )
+    round = DryRunRoundSerializer(
+        allow_null=True,
+        help_text="The round whose step schedule the run follows.",
+    )
     requested_offerings = DryRunRequestedOfferingSerializer(many=True)
     steps = DryRunStepStateSerializer(many=True)
     next = DryRunNextSerializer()
@@ -17480,6 +17636,14 @@ class NotificationPreviewParametersSerializer(serializers.Serializer):
     days_before = serializers.IntegerField(required=False, min_value=0, max_value=365)
     mail_type = serializers.CharField(required=False, allow_blank=True)
     variant = serializers.CharField(required=False, allow_blank=True)
+    round = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "A round of the call whose schedule gives the example deadline; "
+            "the latest round by default."
+        ),
+    )
 
     def validate(self, attrs):
         if not attrs.get("step") and not attrs.get("mail_type"):
@@ -17564,6 +17728,20 @@ class NotificationPreviewSerializer(serializers.Serializer):
     step = serializers.CharField(allow_null=True)
     trigger = serializers.CharField(allow_null=True)
     recipient = serializers.CharField(allow_null=True)
+    deadline = serializers.DateTimeField(
+        allow_null=True,
+        help_text=(
+            "The step's deadline the mail names: its due date in the round's "
+            "schedule, on the call's working calendar."
+        ),
+    )
+    deadline_source = serializers.ChoiceField(
+        choices=[
+            *ScheduleSources.CHOICES,
+            ("example", "No duration or fixed date: an example date"),
+        ],
+        allow_null=True,
+    )
     subject = serializers.CharField()
     text = serializers.CharField(allow_blank=True)
     html = serializers.CharField(allow_blank=True)

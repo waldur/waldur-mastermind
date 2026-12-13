@@ -4,7 +4,7 @@ from unittest import mock
 from django.test import SimpleTestCase
 from rest_framework import serializers
 
-from waldur_mastermind.common import option_types
+from waldur_mastermind.marketplace import option_registry as option_types
 from waldur_mastermind.marketplace.orders import option_validation
 from waldur_mastermind.marketplace.orders import services as orders_services
 

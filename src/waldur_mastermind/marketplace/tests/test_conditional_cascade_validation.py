@@ -1,6 +1,6 @@
 from rest_framework import test
 
-from waldur_mastermind.common.serializers import validate_options
+from waldur_mastermind.marketplace.option_registry import validate_options
 
 
 class ConditionalCascadeValidationTest(test.APITestCase):

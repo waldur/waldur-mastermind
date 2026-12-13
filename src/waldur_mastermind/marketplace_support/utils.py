@@ -20,7 +20,6 @@ from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.models import UserRole
 from waldur_core.permissions.utils import get_users
 from waldur_core.structure.exceptions import ServiceBackendError
-from waldur_mastermind.common import option_types
 from waldur_mastermind.common.serializers import (
     OPTION_GROUP_MAIN,
     OPTION_GROUPS,
@@ -28,7 +27,7 @@ from waldur_mastermind.common.serializers import (
     get_option_group,
     order_by_option_group,
 )
-from waldur_mastermind.marketplace import billing_mode
+from waldur_mastermind.marketplace import billing_mode, option_registry
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
@@ -116,7 +115,7 @@ def get_project_team(order):
 def picked_offering_type(option_type) -> str | None:
     """The offering type of the resources a picker option names; None for an
     option that is no picker."""
-    return option_types.by_name(option_type).references_offering_type
+    return option_registry.by_name(option_type).references_offering_type
 
 
 def get_picked_resource_names(order, option_type, backend_ids):

@@ -19,6 +19,8 @@ from decimal import Decimal, InvalidOperation
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
+from waldur_mastermind.marketplace.option_registry import OptionSchema
+
 CONFIG_KEY = "display_limit_config"
 # The value is a quantity, so the option has to be a number.
 OPTION_TYPES = ("integer",)
@@ -31,7 +33,7 @@ def _target(option):
 def display_limit_options(resource_options):
     """Map each component type to the name of the resource option shown as its limit."""
     result = {}
-    for name, option in ((resource_options or {}).get("options") or {}).items():
+    for name, option in OptionSchema.from_raw(resource_options).items():
         component_type = _target(option)
         if component_type:
             result.setdefault(component_type, name)

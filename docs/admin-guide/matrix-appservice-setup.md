@@ -593,6 +593,8 @@ Rooms are created unfederated (`m.federate: false`): only accounts on this homes
 
 The room alias is automatically generated as `#waldur-<project UUID hex>:<homeserver domain>`, with the whole UUID.
 
+A project that gets a new room, for example after a demo preset load or a restore from a backup, asks for the alias its earlier room still holds. When no Waldur room uses that earlier room any more, the new room takes the alias over: the earlier room keeps its history but can no longer be reached through the alias. When a Waldur room still uses it, including a room parked by a preset load, the new room is created without an alias.
+
 ### Room states
 
 | State | Description |
@@ -1416,8 +1418,8 @@ Restored alone to an older dump, Waldur's database is older than the homeserver:
 - Exports made after the dump are gone, and exports deleted after it, by
   retention or with their room, come back.
 - Rooms created after the dump exist on the homeserver, and Waldur does not know
-  them. Creating the project's room again makes a new room, without the alias,
-  which the old room still holds.
+  them. Creating the project's room again makes a new room, which takes the
+  alias over from the old one.
 - Account locks no longer match. Users deactivated or deleted after the dump are
   active again in Waldur, but their Matrix account stays locked, and their chat
   answers "Your chat account is locked; ask your administrator." until you

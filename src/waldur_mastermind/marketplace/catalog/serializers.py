@@ -62,7 +62,6 @@ from waldur_core.structure.managers import (
 )
 from waldur_mastermind.common import formula as common_formula
 from waldur_mastermind.common import mixins as common_mixins
-from waldur_mastermind.common import option_types
 from waldur_mastermind.common.serializers import (
     MAX_PATTERN_LENGTH,
     MAX_TRANSFORM_AFFIX_LENGTH,
@@ -89,6 +88,7 @@ from waldur_mastermind.marketplace import (
     hooks,
     plugins,
 )
+from waldur_mastermind.marketplace import option_registry as option_types
 from waldur_mastermind.marketplace.catalog import (
     agent_configuration as agent_configuration_policy,
 )

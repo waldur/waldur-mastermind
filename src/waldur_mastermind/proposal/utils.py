@@ -16,6 +16,7 @@ from django.utils.translation import gettext_lazy
 from rest_framework import serializers
 
 from waldur_core.checklist import copying as checklist_copying
+from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
 from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
@@ -27,10 +28,13 @@ from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.utils import get_users
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.common.serializers import transform_option_values
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import OrderStates
+from waldur_mastermind.marketplace.option_registry import (
+    OptionSchema,
+    transform_option_values,
+)
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders.queries import error_text as _error_text
@@ -705,7 +709,7 @@ def provision_awarded_item(
         # Values requested before transforms were applied on request are
         # stored as an order would store them; others are kept.
         attributes = transform_option_values(
-            (offering.options or {}).get("options") or {},
+            OptionSchema.of_order(offering).options,
             awarded.attributes,
         )
         # Hand the purchase order to the order, so the approval gate in
@@ -1320,6 +1324,82 @@ def _copy_call_forms(form_ids, source, new_call):
         proposal_models.CallOwnedForm.objects.create(call=new_call, checklist=copy)
         copies[form.pk] = copy
     return copies
+
+
+APPLICATION_FORM_LOCKED_MESSAGE = gettext_lazy(
+    "This call already has proposals, so its application form can no longer "
+    "change. Duplicate the call to run a round with another form."
+)
+
+
+def _form_kept_elsewhere(call, checklist_id) -> bool:
+    """Whether the form ``checklist_id``, which ``call`` stops applying with,
+    must stay: it is not the call's own, another call uses it, or one of the
+    call's workflow steps does."""
+    from waldur_mastermind.proposal import permissions as proposal_permissions
+
+    return (
+        proposal_permissions.is_shared_form(call, checklist_id)
+        or call.workflow_steps.filter(checklist_id=checklist_id).exists()
+    )
+
+
+FORM_CHANGED_MESSAGE = gettext_lazy(
+    "The call's application form changed meanwhile. Reload and try again."
+)
+
+
+@transaction.atomic
+def start_application_form(call, source, name, replacing_id):
+    """Give ``call`` an application form of its own named ``name``: a copy of
+    the form ``source``, or a blank one when ``source`` is None.
+
+    ``replacing_id`` is the form the request was checked against (None for
+    none): if the call uses another one by now, nothing changes, so a form
+    nobody agreed to replace is never deleted. The form replaced is deleted
+    when it was the call's own and nothing else uses it, and only detached
+    otherwise. Refused once the call has proposals.
+
+    A name already taken by a form the call can use gets the call's name, as
+    the copies duplication and import make do: two forms of one name would
+    look alike in the pickers and make an import naming them ambiguous.
+    """
+    call = proposal_models.Call.objects.select_for_update().get(pk=call.pk)
+    if call.has_proposals():
+        raise serializers.ValidationError(APPLICATION_FORM_LOCKED_MESSAGE)
+    previous_id = call.compliance_checklist_id  # type: ignore
+    if previous_id != replacing_id:
+        raise serializers.ValidationError(FORM_CHANGED_MESSAGE)
+    # Only a form that goes frees its name; a shared one stays.
+    deleting = previous_id is not None and not _form_kept_elsewhere(call, previous_id)
+    organization_id = call.manager.customer_id  # type: ignore
+    taken = (
+        checklist_models.Checklist.objects.filter(
+            Q(organization__isnull=True) | Q(organization_id=organization_id),
+            name=name,
+        )
+        .exclude(pk=previous_id if deleting else None)
+        .exists()
+    )
+    if taken:
+        name = call_form_name(name, call)
+    if source is None:
+        form = checklist_models.Checklist.objects.create(
+            name=name,
+            checklist_type=checklist_enums.ChecklistTypes.PROPOSAL_COMPLIANCE,
+            organization_id=organization_id,
+        )
+    else:
+        form = checklist_copying.copy_checklist(source, name)
+        form.organization_id = organization_id
+        form.save(update_fields=["organization"])
+    proposal_models.CallOwnedForm.objects.create(call=call, checklist=form)
+
+    call.compliance_checklist = form
+    call.save(update_fields=["compliance_checklist"])
+    if deleting:
+        checklist_models.Checklist.objects.filter(pk=previous_id).delete()
+    return call
 
 
 def _clone_concrete_fields(instance, exclude: frozenset[str]) -> dict:

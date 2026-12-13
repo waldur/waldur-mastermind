@@ -9,12 +9,12 @@ imports this module.
 
 from rest_framework import serializers
 
-from waldur_mastermind.common.option_types import OptionType
 from waldur_mastermind.common.serializers import StringListSerializer
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     OPENSTACK_TENANT_OFFERING,
 )
+from waldur_mastermind.marketplace.option_registry import OptionType
 
 
 class SelectOpenStackTenant(OptionType, name="select_openstack_tenant"):

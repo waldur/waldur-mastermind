@@ -70,7 +70,7 @@ MODEL_MODULES = {
 # Domain packages that are not a context of their own: helpers every context
 # shares. A package missing from both this set and the context table is
 # reported, and counted as a context of its own.
-KERNEL_PACKAGES = {"shared", "pricing"}
+KERNEL_PACKAGES = {"shared", "pricing", "option_registry"}
 
 # Contexts that exist without a row in the context table. Pricing (#1476) is a
 # set of rules over values rather than a context with data, so the table
@@ -107,6 +107,7 @@ PUBLIC_SURFACE = {
     "order_checks",
     "resource_checks",
     "offering_checks",
+    "option_registry",
 }
 
 # Kernel modules that are public as a whole (#1495). Matched by their full
