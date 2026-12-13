@@ -38,6 +38,7 @@ from waldur_core.core.utils import (
     format_homeport_link,
     get_system_robot,
     month_start,
+    one_per_address,
     serialize_instance,
 )
 from waldur_core.logging.enums import EventType
@@ -809,11 +810,15 @@ def notify_resource_end_date_pulled_from_remote(
     )
 
     # Determine recipients: users with APPROVE_ORDER permission on the project/customer
-    recipients = set()
-    for scope in [resource.project, resource.project.customer]:
-        users = get_users_with_permission(scope, PermissionEnum.APPROVE_ORDER)
-        for user in users.exclude(email="").exclude(notifications_enabled=False):
-            recipients.add(user.email)
+    # One account per address, as when this collected a set of addresses.
+    recipients = one_per_address(
+        user
+        for scope in [resource.project, resource.project.customer]
+        for user in get_users_with_permission(scope, PermissionEnum.APPROVE_ORDER)
+        .exclude(email="")
+        .exclude(notifications_enabled=False)
+        .order_by("id")
+    )
 
     if not recipients:
         logger.info(
@@ -840,7 +845,8 @@ def notify_resource_end_date_pulled_from_remote(
         "marketplace_remote",
         "resource_end_date_pulled_from_remote",
         context,
-        list(recipients),
+        recipients,
+        scope=resource,
     )
 
 
@@ -1982,7 +1988,11 @@ def notify_about_pending_project_update_requests():
     )
 
     for pending_project_update_request in pending_project_update_requests:
-        mails = pending_project_update_request.project.customer.get_owner_mails()
+        owners = list(
+            pending_project_update_request.project.customer.get_mailable_owners().order_by(
+                "email", "id"
+            )
+        )
         project_url = format_homeport_link(
             "projects/{project_uuid}/marketplace-project-update-requests/",
             project_uuid=pending_project_update_request.project.uuid.hex,
@@ -1995,7 +2005,8 @@ def notify_about_pending_project_update_requests():
             "marketplace_remote",
             "notification_about_pending_project_updates",
             context,
-            mails,
+            owners,
+            scope=pending_project_update_request.project,
         )
 
 
@@ -2038,16 +2049,20 @@ def notify_about_project_details_update(serialized_project_update):
         "projects/{project_uuid}/",
         project_uuid=review_request.project.uuid.hex,
     )
-    mails = [
-        review_request.reviewed_by,
-        review_request.created_by,
-    ]
+    # Like the other mails: active accounts with an address and
+    # notifications on, each mailed once.
+    recipients = one_per_address(
+        user
+        for user in (review_request.reviewed_by, review_request.created_by)
+        if user and user.email and user.is_active and user.notifications_enabled
+    )
 
     broadcast_mail(
         "marketplace_remote",
         "notification_about_project_details_update",
         context,
-        mails,
+        recipients,
+        scope=review_request.project,
     )
 
 

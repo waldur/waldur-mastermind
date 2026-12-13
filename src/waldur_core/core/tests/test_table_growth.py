@@ -1,6 +1,7 @@
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
+from django.core import mail
 from django.db import IntegrityError
 from django.test import TestCase
 from django.utils import timezone
@@ -8,8 +9,13 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from waldur_core.configuration.testing import override_config
-from waldur_core.core.models import DailyTableSizeHistory
+from waldur_core.core.models import DailyTableSizeHistory, User
 from waldur_core.core.tasks import check_table_growth_alerts, sample_table_sizes
+from waldur_core.core.tests.helpers import (
+    enable_notifications,
+    mailed_addresses,
+    recorded_recipients,
+)
 from waldur_core.structure.tests import fixtures
 
 
@@ -494,6 +500,71 @@ class CheckTableGrowthAlertsTaskTest(TestCase):
         self.assertEqual(context["alerts"][0]["table_name"], "monthly_growing_table")
         self.assertEqual(context["alerts"][0]["period"], "monthly")
         self.assertEqual(context["alerts"][0]["growth_percent"], 250.0)
+
+
+class TableGrowthAlertRecipientsTest(APITestCase):
+    """The alert is recorded against each staff and support account
+    (waldur/waldur-mastermind#1654)."""
+
+    @override_config(
+        TABLE_GROWTH_MONITORING_ENABLED=True,
+        TABLE_GROWTH_WEEKLY_THRESHOLD_PERCENT=50,
+        TABLE_GROWTH_MONTHLY_THRESHOLD_PERCENT=200,
+    )
+    # The alert has no templates on develop, so it is rendered here.
+    @patch(
+        "waldur_core.core.utils.render_mail",
+        return_value=("Table growth", "Tables grew", "<p>Tables grew</p>"),
+    )
+    def test_mailable_staff_and_support_are_recorded_once_per_address(self, _):
+        enable_notifications("core.table_growth_alert")
+        today = timezone.now().date()
+        for date, size in ((today, 2000000), (today - timedelta(days=7), 1000000)):
+            DailyTableSizeHistory.objects.create(
+                table_name="fast_growing_table",
+                date=date,
+                total_size=size,
+                data_size=size,
+                row_estimate=size,
+            )
+        staff = User.objects.create(
+            username="staff", email="staff@example.com", is_staff=True
+        )
+        support = User.objects.create(
+            username="support", email="support@example.com", is_support=True
+        )
+        # Not mailed: notifications off, inactive, no address, not staff.
+        User.objects.create(
+            username="off",
+            email="off@example.com",
+            is_staff=True,
+            notifications_enabled=False,
+        )
+        User.objects.create(
+            username="gone", email="gone@example.com", is_staff=True, is_active=False
+        )
+        User.objects.create(username="blank", email="", is_staff=True)
+        User.objects.create(username="plain", email="plain@example.com")
+        # A second account on an address like the staff user's is mailed
+        # too, as it was before: one mail per account.
+        twin = User.objects.create(
+            username="twin", email="STAFF@example.com", is_staff=True
+        )
+
+        check_table_growth_alerts()
+
+        self.assertEqual(
+            mailed_addresses(mail.outbox),
+            ["STAFF@example.com", "staff@example.com", "support@example.com"],
+        )
+        self.assertEqual(
+            recorded_recipients("core.table_growth_alert"),
+            {
+                (staff, "staff@example.com"),
+                (support, "support@example.com"),
+                (twin, "STAFF@example.com"),
+            },
+        )
 
 
 class TableGrowthTriggerAPITest(APITestCase):

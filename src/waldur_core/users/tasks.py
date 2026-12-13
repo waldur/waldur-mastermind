@@ -18,6 +18,7 @@ from waldur_core.core.utils import (
     broadcast_mail,
     format_homeport_link,
     is_robot_user,
+    one_per_address,
     pwgen,
 )
 from waldur_core.structure import models as structure_models
@@ -104,9 +105,8 @@ def cancel_expired_invitations(invitations=None):
             "users",
             "invitation_expired",
             context,
-            [
-                invitation.created_by.email,
-            ],
+            [invitation.created_by],
+            scope=invitation.scope,
         )
 
 
@@ -232,7 +232,13 @@ def send_invitation_requested(invitation_uuid, sender):
         context = dict(
             approve_link=approve_link, reject_link=reject_link, **base_context
         )
-        broadcast_mail("users", "invitation_requested", context, [user.email])
+        broadcast_mail(
+            "users",
+            "invitation_requested",
+            context,
+            [user],
+            scope=invitation.scope,
+        )
 
 
 @shared_task(name="waldur_core.users.send_invitation_rejected")
@@ -253,7 +259,11 @@ def send_invitation_rejected(invitation_uuid, sender):
 
     context = utils.get_invitation_context(invitation, sender)
     broadcast_mail(
-        "users", "invitation_rejected", context, [invitation.created_by.email]
+        "users",
+        "invitation_rejected",
+        context,
+        [invitation.created_by],
+        scope=invitation.scope,
     )
 
 
@@ -475,20 +485,23 @@ def send_mail_notification_about_permission_request_has_been_submitted(
         permission_request
     )
     customer = permission_request.invitation.customer
-    emails = [u.email for u in users if u.email]
-    emails += utils.get_customer_notification_emails(customer)
+    # The approvers as users, then the customer's configured addresses.
+    recipients = [u for u in users if u.email]
+    recipients += utils.get_customer_notification_emails(customer)
     # Fall back to staff when there are no approvers and no customer emails.
-    if not any(email for email in emails):
-        emails = [u.email for u in utils.get_staff_users_for_notification() if u.email]
-    # Preserve order while dropping blanks and duplicates.
-    emails = list(dict.fromkeys(email for email in emails if email))
+    if not any(recipients):
+        recipients = [u for u in utils.get_staff_users_for_notification() if u.email]
+    # Preserve order while dropping blanks and duplicates: an address that is
+    # also an approver's is mailed to the approver alone.
+    recipients = one_per_address(recipients)
 
-    if emails:
+    if recipients:
         broadcast_mail(
             "users",
             "permission_request_submitted",
             {"permission_request": permission_request, "requests_link": requests_link},
-            emails,
+            recipients,
+            scope=customer,
         )
     else:
         logger.warning(
@@ -518,7 +531,8 @@ def send_mail_notification_about_permission_request_has_been_rejected(
         "users",
         "permission_request_rejected",
         {"permission_request": permission_request},
-        [requester.email],
+        [requester],
+        scope=permission_request.invitation.customer,
     )
 
 

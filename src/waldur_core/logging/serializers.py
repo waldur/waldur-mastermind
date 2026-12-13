@@ -485,9 +485,12 @@ NOTIFICATION_SCOPE_MODELS = frozenset(
     {
         "invoices.invoice",
         "marketplace.order",
+        "marketplace.resource",
         "proposal.proposal",
         "proposal.review",
         "structure.customer",
+        "structure.project",
+        "support.issue",
     }
 )
 

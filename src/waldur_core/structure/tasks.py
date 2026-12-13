@@ -270,6 +270,8 @@ def send_change_email_notification(request_serialized):
         "user_email_change/{code}/", code=request.uuid.hex
     )
     context = {"request": request, "link": link}
+    # The new address, not the account's: it is the address being confirmed,
+    # and the request is no scope, since its uuid is the confirmation code.
     core_utils.broadcast_mail(
         "structure", "change_email_request", context, [request.email]
     )
@@ -347,7 +349,7 @@ def send_structure_role_granted_notification(
 
     context = {"permission": permission, "structure": structure}
     core_utils.broadcast_mail(
-        "structure", "structure_role_granted", context, [user.email]
+        "structure", "structure_role_granted", context, [user], scope=structure
     )
 
 
@@ -366,8 +368,10 @@ def send_project_end_date_change_request_notification(request_uuid):
         )
         return
 
-    mails = request.project.customer.get_owner_mails()
-    if not mails:
+    owners = list(
+        request.project.customer.get_mailable_owners().order_by("email", "id")
+    )
+    if not owners:
         logger.info(
             "No owner emails for customer %s, skipping project end date change request notification",
             request.project.customer.uuid,
@@ -377,7 +381,7 @@ def send_project_end_date_change_request_notification(request_uuid):
     logger.info(
         "Sending project end date change request notification for request %s to %d recipient(s)",
         request_uuid,
-        len(mails),
+        len(owners),
     )
     project_url = core_utils.format_homeport_link(
         "projects/{project_uuid}/manage/?tab=end-date-change-requests",
@@ -391,7 +395,8 @@ def send_project_end_date_change_request_notification(request_uuid):
         "structure",
         "notification_project_end_date_change_request_created",
         context,
-        mails,
+        owners,
+        scope=request.project,
     )
 
 
@@ -440,7 +445,8 @@ def send_project_end_date_change_request_approved_notification(request_uuid):
         "structure",
         "notification_project_end_date_change_request_approved",
         context,
-        [request.created_by.email],
+        [request.created_by],
+        scope=request.project,
     )
 
 
@@ -489,5 +495,6 @@ def send_project_end_date_change_request_rejected_notification(request_uuid):
         "structure",
         "notification_project_end_date_change_request_rejected",
         context,
-        [request.created_by.email],
+        [request.created_by],
+        scope=request.project,
     )

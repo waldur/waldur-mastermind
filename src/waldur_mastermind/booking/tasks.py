@@ -20,9 +20,17 @@ def send_notifications_about_upcoming_bookings():
     """Send email notifications to users about their upcoming bookings."""
     for info in utils.get_info_about_upcoming_bookings():
         user = info["user"]
+        # One user without mail must not cost the others theirs.
         if not user.email or not user.notifications_enabled:
-            return
-        core_utils.broadcast_mail("booking", "notification", info, [user.email])
+            continue
+        resources = info["resources"]
+        core_utils.broadcast_mail(
+            "booking",
+            "notification",
+            info,
+            [user],
+            scope=resources[0] if len(resources) == 1 else None,
+        )
 
 
 @shared_task(name="waldur_mastermind.booking.reject_past_bookings")
