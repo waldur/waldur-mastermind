@@ -257,6 +257,18 @@ FORM_PICKED_FOR_CALL = OpenApiParameter(
     extensions={"x-waldur-operation-id": "proposal_protected_calls_list"},
 )
 
+PREVIEWED_ROUND = OpenApiParameter(
+    name="round",
+    type=OpenApiTypes.UUID,
+    location=OpenApiParameter.QUERY,
+    description=(
+        "A round of the call whose schedule gives the example deadline; the "
+        "latest round by default."
+    ),
+    required=False,
+    extensions={"x-waldur-operation-id": "proposal_protected_calls_rounds_list"},
+)
+
 
 def _form_picked_for_call(request):
     """The ``call_uuid`` query parameter (FORM_PICKED_FOR_CALL), or None."""
@@ -3231,7 +3243,10 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             "and no real person is named. For those who configure the call, "
             "staff and support."
         ),
-        parameters=[serializers.NotificationPreviewParametersSerializer],
+        parameters=[
+            serializers.NotificationPreviewParametersSerializer,
+            PREVIEWED_ROUND,
+        ],
         request=None,
         responses={200: serializers.NotificationPreviewSerializer},
     )
