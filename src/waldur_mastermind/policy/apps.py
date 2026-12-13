@@ -121,11 +121,26 @@ class PolicyConfig(AppConfig):
             dispatch_uid="customer_credit_offerings_list_changed_handler",
         )
 
-        signals.pre_delete.connect(
-            handlers.run_reset_actions_upon_cost_policy_deletion,
-            sender=models.ProjectEstimatedCostPolicy,
-            dispatch_uid="waldur_mastermind.policy.run_reset_actions_upon_cost_policy_deletion",
-        )
+        # Every policy class whose actions can pause, downscale or restrict
+        # gets its resets run when it is deleted. Offering policies are left
+        # out: their actions have no reset. SLURM periodic usage policies lift
+        # their flags in lift_slurm_actions_upon_policy_deletion below.
+        # After the delete, not before: Django sends every pre_delete of a
+        # bulk delete before it removes any row, so each policy would still
+        # find the others it is deleted with, and keep their flags on.
+        for policy_class in (
+            models.ProjectEstimatedCostPolicy,
+            models.CustomerEstimatedCostPolicy,
+            models.CustomerComponentUsagePolicy,
+        ):
+            signals.post_delete.connect(
+                handlers.run_reset_actions_upon_cost_policy_deletion,
+                sender=policy_class,
+                dispatch_uid=(
+                    "waldur_mastermind.policy.run_reset_actions_upon_cost_policy_deletion"
+                    f"_{policy_class.__name__}"
+                ),
+            )
 
         # Connect to marketplace resource creation validation signal
         from waldur_mastermind.marketplace import signals as marketplace_signals

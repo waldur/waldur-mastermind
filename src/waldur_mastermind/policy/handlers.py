@@ -535,17 +535,25 @@ def customer_credit_offerings_list_changed_handler(
 
 
 def run_reset_actions_upon_cost_policy_deletion(
-    sender, instance: ProjectEstimatedCostPolicy, **kwargs
+    sender, instance: models.Policy, **kwargs
 ) -> None:
     """
-    Execute reset actions when a cost policy is deleted.
+    Execute reset actions when a project or organisation policy is deleted.
+
+    Runs once the policy is gone. Only what the policy itself set is lifted:
+    nothing for a policy that has not fired, and on each resource only a flag
+    whose last write was this policy's request, or that of a policy that no
+    longer exists or no longer fires. A pause or downscale staff set by hand
+    stays.
 
     Args:
         sender: The model class that sent the signal
-        instance: The policy instance being deleted
+        instance: The policy instance that was deleted
         kwargs: Additional keyword arguments
     """
-    policy: models.ProjectEstimatedCostPolicy = instance
+    policy = instance
+    if not policy.has_fired:
+        return
 
     # Everything here, the event context included, stays inside the guard: a
     # failure must only be logged, never abort the delete this runs for.
@@ -567,7 +575,7 @@ def run_reset_actions_upon_cost_policy_deletion(
                         policy_uuid,
                     )
                     try:
-                        reset_method(policy)
+                        reset_method(policy, own_flags_only=True)
                     except Exception as e:
                         logger.exception(
                             "Failed to execute reset method %s: %s",
