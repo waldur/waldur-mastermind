@@ -136,6 +136,16 @@ A type with `controls_visibility = True` overrides `visible_if_values_valid`
 and `visible_if_matches`, as `boolean`, `select_string` and
 `select_string_multi` do in `marketplace/option_registry/builtins.py`.
 
+**Rendering.** A type whose value needs more than its stored form to be read by
+a person renders it itself, in the app that owns the type, so the documents that
+show option values name no type:
+
+| Method | Used by | Default | Overridden by |
+|--------|---------|---------|---------------|
+| `value_as_text(value)` | The proposal PDF, for a scalar value | `None`: the value as it is | `html_text` (without its tags), `date` |
+| `value_for_provider(option, value, order)` | The YAML create-order ticket | The value | OpenStack pickers (`{backend_id, name}`), `k8s_cluster_config` (sites and VPCs named, `marketplace_k8s/tickets.py`) |
+| `provider_text(label, option, value, order)` | The text create-order ticket | `None`: the ticket writes a nested value as YAML and any other as `label: 'value'` | OpenStack pickers (`ID (name)`), `resource_reference` (one resource per line) |
+
 **The type enum.** The API lists the declarable types in the order
 `API_TYPE_ORDER` pins in `marketplace/option_registry/builtins.py`, wherever each type
 is declared. A new type goes after those: do not add it to the pinned list,

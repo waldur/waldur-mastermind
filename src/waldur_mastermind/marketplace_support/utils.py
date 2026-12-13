@@ -1,21 +1,18 @@
-import copy
 import html
 import logging
 import re
 import textwrap
-import uuid
 from decimal import Decimal
 
 import yaml
 from django.contrib.contenttypes.models import ContentType
-from django.db.models import Q
 from django.template import Context
 from django.template.loader import get_template
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
 
 from waldur_core.configuration import config
-from waldur_core.core.utils import format_homeport_link, is_uuid_like, text2html
+from waldur_core.core.utils import format_homeport_link, text2html
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.models import UserRole
 from waldur_core.permissions.utils import get_users
@@ -23,16 +20,12 @@ from waldur_core.structure.exceptions import ServiceBackendError
 from waldur_mastermind.common.serializers import (
     OPTION_GROUP_MAIN,
     OPTION_GROUPS,
-    RESOURCE_REFERENCE_FIELD_TYPE,
     get_option_group,
     order_by_option_group,
 )
 from waldur_mastermind.marketplace import billing_mode, option_registry
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
-    OPENSTACK_INSTANCE_OFFERING,
-    OPENSTACK_TENANT_OFFERING,
-    OPENSTACK_VOLUME_OFFERING,
     OrderTypes,
     ResourceStates,
 )
@@ -40,7 +33,6 @@ from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders.utils import format_limits_list, get_order_url
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import services as resources_services
-from waldur_mastermind.marketplace_k8s.constants import K8S_CLUSTER_CONFIG_FIELD_TYPE
 from waldur_mastermind.proposal import models as proposal_models
 from waldur_mastermind.support import backend as support_backend
 from waldur_mastermind.support import exceptions as support_exceptions
@@ -106,64 +98,6 @@ def get_project_team(order):
         .select_related("user", "role")
         .order_by("user__first_name", "user__last_name", "user__username")
     )
-
-
-# A resource picker (an option type with references_offering_type, such as
-# the OpenStack ones) submits bare backend IDs. Providers often act on the
-# ticket from a machine without copy-paste, so the ticket names each resource
-# rather than leaving them to retype and cross-check UUIDs.
-def picked_offering_type(option_type) -> str | None:
-    """The offering type of the resources a picker option names; None for an
-    option that is no picker."""
-    return option_registry.by_name(option_type).references_offering_type
-
-
-def get_picked_resource_names(order, option_type, backend_ids):
-    # Scoped to the ordering customer, as the picker is, so a colliding or
-    # crafted ID cannot put another organization's resource name in the ticket.
-    return dict(
-        resources_models.Resource.objects.filter(
-            project__customer_id=order.project.customer_id,
-            offering__type=picked_offering_type(option_type),
-            backend_id__in=[backend_id for backend_id in backend_ids if backend_id],
-        ).values_list("backend_id", "name")
-    )
-
-
-def format_picked_resources_option(order, label, option_type, value):
-    backend_ids = value if isinstance(value, list) else [value]
-    names = get_picked_resource_names(order, option_type, backend_ids)
-    entries = [
-        f"{backend_id} ({names[backend_id]})" if backend_id in names else backend_id
-        for backend_id in backend_ids
-    ]
-    if isinstance(value, list):
-        return f"{label}:\n" + "\n".join(f"- {entry}" for entry in entries)
-    return f"{label}: '{entries[0]}'"
-
-
-def format_resource_reference_option(label, value):
-    """A reference to existing resources, one line each, with the names
-    Waldur stored when it checked them."""
-    entries = []
-    for item in value if isinstance(value, list) else [value]:
-        if not isinstance(item, dict):
-            entries.append(str(item))
-            continue
-        context = ", ".join(
-            part
-            for part in (
-                item.get("offering_name"),
-                item.get("project_name") and f"project {item['project_name']}",
-            )
-            if part
-        )
-        # One line per resource, whatever its name holds.
-        name = " ".join(str(item.get("name") or item.get("uuid")).split())
-        entries.append(
-            f"{name} ({context}) {item.get('uuid')}" if context else str(name)
-        )
-    return f"{label}:\n" + "\n".join(f"- {entry}" for entry in entries)
 
 
 # Characters YAML treats as line breaks. A string holding one is written
@@ -297,163 +231,6 @@ def _uuid(instance):
     return instance.uuid.hex
 
 
-def _site_vpcs(order, site_offering):
-    """The order's project's tenants of ``site_offering``, each with the
-    Instance and Volume offerings Waldur made for it.
-
-    Only the ordering project's are listed: the ticket goes to the provider of
-    the cluster offering, who need not see another organization's tenants.
-    """
-    vpcs = list(
-        resources_models.Resource.objects.filter(
-            offering=site_offering, project=order.project
-        )
-        .exclude(state=resources_models.Resource.States.TERMINATED)
-        .order_by("created")
-    )
-    if not vpcs:
-        return []
-    # A tenant's own offerings share its scope (the tenant), so they are
-    # matched by it without reaching into the OpenStack app.
-    derived = {}
-    for offering in catalog_models.Offering.objects.filter(
-        parent=site_offering,
-        project=order.project,
-        type__in=(OPENSTACK_INSTANCE_OFFERING, OPENSTACK_VOLUME_OFFERING),
-    ).exclude(state=catalog_models.Offering.States.ARCHIVED):
-        key = (offering.content_type_id, offering.object_id, offering.type)
-        derived[key] = {"uuid": _uuid(offering), "name": offering.name}
-
-    result = []
-    for vpc in vpcs:
-        scope = (vpc.content_type_id, vpc.object_id)
-        result.append(
-            {
-                "uuid": _uuid(vpc),
-                "name": vpc.name,
-                "backend_id": vpc.backend_id,
-                "state": vpc.get_state_display(),
-                "url": vpc.get_homeport_link(),
-                "instance_offering": derived.get((*scope, OPENSTACK_INSTANCE_OFFERING)),
-                "volume_offering": derived.get((*scope, OPENSTACK_VOLUME_OFFERING)),
-            }
-        )
-    return result
-
-
-#: The order a datacenter's keys are written in: where it runs first, then
-#: what runs there. Keys not listed follow, as sent.
-DATACENTER_KEY_ORDER = (
-    "id",
-    "name",
-    "openstack_infrastructure",
-    "vpc",
-    "vpcs",
-    "network",
-    "subnet",
-    "instance_offering",
-    "volume_offering",
-    "node_groups",
-)
-
-
-def _ordered_datacenter(datacenter):
-    ordered = {
-        key: datacenter[key] for key in DATACENTER_KEY_ORDER if key in datacenter
-    }
-    ordered.update(
-        (key, value) for key, value in datacenter.items() if key not in ordered
-    )
-    return ordered
-
-
-def _resolve_k8s_sites(order, value):
-    """A Kubernetes cluster configuration with each datacenter's site named.
-
-    The order holds a site as the UUID of an OpenStack tenant offering, which
-    an agent cannot look up from a tenant's page. Each datacenter's
-    ``openstack_infrastructure`` gets the offering's name, provider and link,
-    and, unless the order names its VPC, the project's VPCs there.
-    """
-    if not isinstance(value, dict) or not isinstance(value.get("datacenters"), list):
-        return value
-    value = copy.deepcopy(value)
-
-    def site_key(datacenter):
-        """The datacenter's site UUID as hex, or None when it holds none."""
-        if not isinstance(datacenter, dict):
-            return None
-        infrastructure = datacenter.get("openstack_infrastructure")
-        site_uuid = (
-            infrastructure.get("uuid") if isinstance(infrastructure, dict) else None
-        )
-        if not isinstance(site_uuid, str) or not is_uuid_like(site_uuid):
-            return None
-        return uuid.UUID(site_uuid).hex
-
-    customer = order.project.customer
-    # Only sites the ordering organization could pick, or has a VPC on, are
-    # named: a crafted UUID must not put another organization's private
-    # offering in the ticket.
-    sites = {
-        _uuid(offering): offering
-        for offering in catalog_models.Offering.objects.filter(
-            Q(
-                pk__in=catalog_models.Offering.objects.all()
-                .filter_for_customer(customer.uuid.hex)
-                .values("pk")
-            )
-            | Q(
-                pk__in=resources_models.Resource.objects.filter(
-                    project=order.project
-                ).values("offering_id")
-            ),
-            uuid__in=list(filter(None, map(site_key, value["datacenters"]))),
-            type=OPENSTACK_TENANT_OFFERING,
-        )
-        .select_related("customer")
-        .distinct()
-    }
-    datacenters = []
-    for datacenter in value["datacenters"]:
-        if not isinstance(datacenter, dict):
-            datacenters.append(datacenter)
-            continue
-        site = sites.get(site_key(datacenter))
-        if site is not None:
-            # The site's owner is its provider: customer_name says the same.
-            datacenter["openstack_infrastructure"] = {
-                "uuid": _uuid(site),
-                "name": site.name,
-                "provider": site.customer.name,
-                "url": format_homeport_link(
-                    "marketplace-public-offering/{offering_uuid}/",
-                    offering_uuid=_uuid(site),
-                ),
-            }
-            # A cluster ordered into the project's VPCs names its own; listing
-            # the project's other VPCs there would only blur which one it is.
-            if "vpc" not in datacenter:
-                datacenter["vpcs"] = _site_vpcs(order, site)
-        datacenters.append(_ordered_datacenter(datacenter))
-    value["datacenters"] = datacenters
-    return value
-
-
-def _yaml_option_value(order, option_type, value):
-    if picked_offering_type(option_type):
-        backend_ids = value if isinstance(value, list) else [value]
-        names = get_picked_resource_names(order, option_type, backend_ids)
-        entries = [
-            {"backend_id": backend_id, "name": names.get(backend_id)}
-            for backend_id in backend_ids
-        ]
-        return entries if isinstance(value, list) else entries[0]
-    if option_type == K8S_CLUSTER_CONFIG_FIELD_TYPE:
-        return _resolve_k8s_sites(order, value)
-    return value
-
-
 def _plan_components(plan):
     """What the plan charges for, as the text ticket's plan details list it:
     each component with its billing type, the amount the plan includes and
@@ -582,8 +359,12 @@ def build_create_ticket_document(order):
     options = {}
     for key in order_by_option_group(option_specs, offering.options.get("order") or []):
         if key in order.attributes:
-            option_type = option_specs.get(key, {}).get("type")
-            options[key] = _yaml_option_value(order, option_type, order.attributes[key])
+            # Names for the IDs a value holds, a cluster's sites: the type
+            # gives its value as the provider needs it.
+            option = option_specs.get(key, {})
+            options[key] = option_registry.of(option).value_for_provider(
+                option, order.attributes[key], order
+            )
     document["options"] = options
     if order.attributes.get("description"):
         document["description"] = order.attributes["description"]
@@ -645,19 +426,15 @@ def format_create_description(order):
             result.append(f"\n{group_labels[group]}")
             current_group = group
 
-        label = option_specs.get(key, {})
-        label_value = label.get("label", key)
-        option_type = label.get("type")
-        if picked_offering_type(option_type):
-            result.append(
-                format_picked_resources_option(
-                    order, label_value, option_type, order.attributes[key]
-                )
-            )
-        elif option_type == RESOURCE_REFERENCE_FIELD_TYPE:
-            result.append(
-                format_resource_reference_option(label_value, order.attributes[key])
-            )
+        option = option_specs.get(key, {})
+        label_value = option.get("label", key)
+        # A picker names its resources, a reference lists them: the type
+        # writes its own lines, or leaves the value to the ticket.
+        text = option_registry.of(option).provider_text(
+            label_value, option, order.attributes[key], order
+        )
+        if text is not None:
+            result.append(text)
         elif isinstance(order.attributes[key], (dict, list)):
             result.append(format_structured_option(label_value, order.attributes[key]))
         else:

@@ -78,6 +78,9 @@ class ResourceReference(OptionType, name=RESOURCE_REFERENCE_FIELD_TYPE):
             stored=stored,
         )
 
+    def provider_text(self, label, option, value, order):
+        return option_references.format_resource_reference_option(label, value)
+
     def check_without_project(self, options, values):
         for name in option_references.get_resource_reference_options(options):
             if values.get(name) or options[name].get("required"):

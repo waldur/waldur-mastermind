@@ -1,8 +1,10 @@
+import datetime
 from types import SimpleNamespace
 from unittest import mock
 
 from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase
+from django.utils import formats
 from rest_framework import serializers
 
 from waldur_mastermind.common.cidr import CIDR_POLICY_KEYS, CidrOptionPolicySerializer
@@ -23,7 +25,6 @@ from waldur_mastermind.marketplace.option_registry import registry as registry_m
 from waldur_mastermind.marketplace_k8s.serializers import (
     K8sDefaultConfigurationSerializer,
 )
-from waldur_mastermind.marketplace_support import utils as support_utils
 
 # The type enum of an offering's option definitions in the API, in its order.
 API_TYPE_ENUM = (
@@ -540,13 +541,39 @@ class ResourcePickerTypesTest(SimpleTestCase):
             )
             self.assertEqual(option_type.references_offering_type, offering_type)
             self.assertIs(option_type.value_field, value_field)
-            self.assertEqual(support_utils.picked_offering_type(name), offering_type)
         self.assertEqual(
             set(option_types.names(lambda t: t.references_offering_type)),
             set(expected),
         )
-        self.assertIsNone(support_utils.picked_offering_type("string"))
-        self.assertIsNone(support_utils.picked_offering_type("no_such_type"))
+        self.assertIsNone(option_types.by_name("string").references_offering_type)
+        self.assertIsNone(option_types.by_name("no_such_type").references_offering_type)
+
+
+class ValueRenderingTest(SimpleTestCase):
+    """A type with a rendering of its own answers how its value reads; any
+    other leaves the value to the document."""
+
+    def test_rich_text_reads_without_its_tags(self):
+        html_text = option_types.by_name("html_text")
+        self.assertEqual(
+            html_text.value_as_text("<p>Line one</p><p>Line <b>two</b></p>"),
+            "Line one Line two",
+        )
+        self.assertEqual(html_text.value_as_text("<p></p>"), "")
+
+    def test_a_date_reads_as_a_date(self):
+        date_type = option_types.by_name("date")
+        self.assertEqual(
+            date_type.value_as_text("2026-12-14"),
+            formats.date_format(datetime.date(2026, 12, 14), "DATE_FORMAT"),
+        )
+        self.assertIsNone(date_type.value_as_text("not a date"))
+
+    def test_other_types_leave_the_value_to_the_document(self):
+        string = option_types.by_name("string")
+        self.assertIsNone(string.value_as_text("a"))
+        self.assertEqual(string.value_for_provider({}, "a", None), "a")
+        self.assertIsNone(string.provider_text("Label", {}, "a", None))
 
 
 class OptionSchemaTest(SimpleTestCase):

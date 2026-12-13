@@ -7,6 +7,11 @@
 wherever it is declared.
 """
 
+import re
+
+from django.utils import formats
+from django.utils.dateparse import parse_date, parse_datetime
+from django.utils.html import strip_tags
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
@@ -200,8 +205,15 @@ class Text(_Text, name="text"):
     pass
 
 
+# Ends of blocks and lines become spaces before the tags go, so
+# "<p>Line one</p><p>Line two</p>" reads "Line one Line two".
+_BLOCK_BOUNDARY = re.compile(r"</(p|div|li|h[1-6])\s*>|<br\s*/?>", re.IGNORECASE)
+
+
 class HtmlText(OptionType, name="html_text"):
-    pass
+    def value_as_text(self, value):
+        spaced = _BLOCK_BOUNDARY.sub(lambda match: match.group(0) + " ", str(value))
+        return " ".join(strip_tags(spaced).split())
 
 
 class SelectString(_Choice, name="select_string"):
@@ -225,6 +237,17 @@ class SelectStringMulti(_Choice, name="select_string_multi"):
 
 class Date(OptionType, name="date"):
     value_field = serializers.DateField
+
+    def value_as_text(self, value):
+        # A date that does not parse is shown as it is.
+        if not value:
+            return None
+        if isinstance(value, str):
+            parsed = parse_datetime(value)
+            value = parsed.date() if parsed else parse_date(value)
+            if value is None:
+                return None
+        return formats.date_format(value, "DATE_FORMAT")
 
 
 class Time(OptionType, name="time"):
