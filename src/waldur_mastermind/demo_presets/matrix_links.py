@@ -5,7 +5,7 @@ profiles, rooms and room memberships Waldur keeps. The homeserver keeps the
 accounts and rooms. A profile is Waldur's only record that it created an
 account, so without one it refuses to provision the user again ("already
 belongs to an account this Waldur did not create"), and a project's room is
-created anew, without its alias, which the old room still holds.
+created anew, without the history of the old one.
 
 So the links are copied before the cleanup and put back after the import, for
 whatever the new data has again: a user by username, a room's scope by its
