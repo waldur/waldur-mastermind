@@ -1363,5 +1363,8 @@ from .backend_sync import (  # noqa: E402
     hand_over_pause_to_grace_period as hand_over_pause_to_grace_period,
 )
 from .backend_sync import (  # noqa: E402
+    record_sync_requests as record_sync_requests,
+)
+from .backend_sync import (  # noqa: E402
     sync_resource_from_backend as sync_resource_from_backend,
 )
