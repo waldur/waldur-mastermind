@@ -3907,6 +3907,10 @@ class Command(BaseCommand):
                         "from_port": rule.from_port,
                         "to_port": rule.to_port,
                         "cidr": rule.cidr,
+                        "remote_group_uuid": rule.remote_group.uuid.hex
+                        if rule.remote_group
+                        else None,
+                        "backend_id": rule.backend_id,
                         "description": rule.description,
                     }
                     for rule in security_group.rules.all()
@@ -3914,7 +3918,7 @@ class Command(BaseCommand):
             }
             for security_group in SecurityGroup.objects.select_related(
                 "tenant"
-            ).prefetch_related("rules")
+            ).prefetch_related("rules__remote_group")
         ]
 
     def export_openstack_ports(self):

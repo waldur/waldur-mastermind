@@ -35,6 +35,7 @@ from waldur_mastermind.demo_presets.time_shift import (
     rebase_to_current_month,
     resolve_relative_dates,
 )
+from waldur_mastermind.infosystem import dependencies as infosystem_dependencies
 from waldur_mastermind.infosystem import models as infosystem_models
 from waldur_mastermind.invoices.models import Invoice, InvoiceItem
 from waldur_mastermind.marketplace.enums import (
@@ -1296,6 +1297,28 @@ class OpenStackCloudPresetTest(test.APITestCase):
         self.assertEqual(response.data["availability"]["status"], "known")
         self.assertEqual(response.data["sites"], ["Data center North"])
         self.assertTrue(response.data["single_points_of_failure"])
+
+    def test_security_group_rules_reproduce_the_dependencies(self):
+        """Every dependency on a network port is one the security-group rules
+        admit, and detection finds nothing the preset does not declare."""
+        for environment in infosystem_models.InfosystemEnvironment.objects.all():
+            declared = set(
+                infosystem_models.Dependency.objects.filter(
+                    environment=environment, port__isnull=False
+                ).values_list("from_component__name", "to_component__name", "port")
+            )
+            detection = infosystem_dependencies.detect(
+                infosystem_dependencies.bound_groups(environment)
+            )
+            detected = {
+                (edge.from_key.name, edge.to_key.name, edge.port)
+                for edge in detection.edges
+            }
+            with self.subTest(environment=str(environment)):
+                self.assertEqual(detected, declared)
+                self.assertTrue(all(edge.specific for edge in detection.edges))
+                created, _ = infosystem_dependencies.detect_for_environment(environment)
+                self.assertEqual(created, [])
 
     def test_production_estimates_bill_the_tenant_each_runs_in(self):
         """OpenStack is billed on its tenants only, so each production
