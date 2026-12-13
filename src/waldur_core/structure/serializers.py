@@ -2425,6 +2425,17 @@ class ProjectPermissionLogSerializer(
         }
 
 
+# What PermissionSerializer reads beyond a scope's own row (customer_name,
+# project_uuid, resource_uuid), for scopes that reach it through other rows.
+# Without these every call or proposal grant costs its own queries.
+PERMISSION_SCOPE_RELATED = {
+    "call": ("manager__customer",),
+    "proposal": ("round__call__manager__customer",),
+    "resource": ("project__customer",),
+    "resourceproject": ("resource__project__customer",),
+}
+
+
 class UserListSerializer(serializers.ListSerializer):
     """Resolves permission scopes for the whole page before serializing it.
 
@@ -2504,6 +2515,9 @@ class UserSerializer(
             qs = model_class.objects.filter(id__in=obj_ids)
             if hasattr(model_class, "customer_id"):
                 qs = qs.select_related("customer")
+            related = PERMISSION_SCOPE_RELATED.get(ct.model)
+            if related:
+                qs = qs.select_related(*related)
             for obj in qs:
                 scope_objects[(ct_id, obj.id)] = obj
         return scope_objects

@@ -10,9 +10,11 @@ from django.core import exceptions
 from django.db.models import (
     Case,
     DateField,
+    Exists,
     F,
     FloatField,
     IntegerField,
+    OuterRef,
     Q,
     Value,
     When,
@@ -22,7 +24,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django_filters.widgets import BooleanWidget
 from drf_spectacular.plumbing import build_parameter_type
-from drf_spectacular.utils import OpenApiParameter
+from drf_spectacular.utils import OpenApiParameter, extend_schema_field
 from rest_framework import filters as rf_filters
 from rest_framework.filters import BaseFilterBackend
 
@@ -38,10 +40,11 @@ from waldur_core.core.utils import get_ordering, is_uuid_like, order_with_nulls
 from waldur_core.permissions.enums import (
     SYSTEM_CUSTOMER_ROLES,
     SYSTEM_PROJECT_ROLES,
+    TYPE_MAP,
     PermissionEnum,
     RoleEnum,
 )
-from waldur_core.permissions.models import UserRole
+from waldur_core.permissions.models import Role, UserRole
 from waldur_core.structure import hooks as structure_hooks
 from waldur_core.structure import models
 from waldur_core.structure.managers import (
@@ -887,6 +890,51 @@ class BaseUserFilter(django_filters.FilterSet):
         ]
 
 
+def _scope_q(scope_uuid, content_type_ids=None):
+    """Grants on the entity with this UUID, whatever its scope type.
+
+    A UUID does not say which table it belongs to, so the grant's
+    (content_type, object_id) is matched against every role scope type, each a
+    subquery of the same SQL statement. ``content_type_ids`` narrows that to
+    the scope types of the roles being filtered by.
+    """
+    q = Q(pk__in=[])
+    for app_label, model_name in TYPE_MAP.values():
+        try:
+            content_type = ContentType.objects.get_by_natural_key(app_label, model_name)
+        except ContentType.DoesNotExist:
+            continue
+        if content_type_ids is not None and content_type.id not in content_type_ids:
+            continue
+        model_class = content_type.model_class()
+        if model_class is None or not hasattr(model_class, "uuid"):
+            continue
+        q |= Q(
+            content_type_id=content_type.id,
+            object_id__in=model_class.objects.filter(uuid=scope_uuid).values("id"),
+        )
+    return q
+
+
+def active_grants(roles=None, scope_uuid=None):
+    """Active, unexpired grants of the user in the outer query.
+
+    Role and scope constrain the same row, so "reviewer on call A" does not
+    match a user who reviews call B and manages call A.
+    """
+    grants = UserRole.objects.filter(user=OuterRef("pk"), is_active=True).filter(
+        Q(expiration_time__isnull=True) | Q(expiration_time__gt=timezone.now())
+    )
+    content_type_ids = None
+    if roles:
+        roles = list(roles)
+        grants = grants.filter(role__in=roles)
+        content_type_ids = {role.content_type_id for role in roles}
+    if scope_uuid:
+        grants = grants.filter(_scope_q(scope_uuid, content_type_ids))
+    return grants
+
+
 class UserFilter(BaseUserFilter):
     is_staff = django_filters.BooleanFilter(
         widget=BooleanWidget, method="filter_is_staff", label="Is staff"
@@ -902,6 +950,22 @@ class UserFilter(BaseUserFilter):
     )
     project_roles = django_filters.CharFilter(
         method="filter_project_roles", label="Project roles"
+    )
+    # Applied together in filter_queryset, so that both match the same grant.
+    role = core_filters.ModelMultipleChoiceFilter(
+        method="filter_role",
+        label="Role UUID",
+        to_field_name="uuid",
+        queryset=Role.objects.all(),
+        view_name="role-detail",
+    )
+    role_scope_uuid = django_filters.UUIDFilter(
+        method="filter_noop",
+        label=(
+            "Holds an active, unexpired grant on this scope: a call, organization, "
+            "project, proposal, offering or other role scope. With role, the same "
+            "grant must be of one of those roles."
+        ),
     )
     query = django_filters.CharFilter(
         method="filter_query",
@@ -934,6 +998,29 @@ class UserFilter(BaseUserFilter):
         ),
         label="Ordering",
     )
+
+    @extend_schema_field(
+        {
+            "type": "string",
+            "format": "uuid",
+            "description": "Holds an active, unexpired grant of any of these roles. "
+            "With role_scope_uuid, on that scope.",
+        }
+    )
+    def filter_role(self, queryset, name, value):
+        # Applied in filter_queryset, together with role_scope_uuid.
+        return queryset
+
+    def filter_noop(self, queryset, name, value):
+        return queryset
+
+    def filter_queryset(self, queryset):
+        queryset = super().filter_queryset(queryset)
+        roles = self.form.cleaned_data.get("role")
+        scope_uuid = self.form.cleaned_data.get("role_scope_uuid")
+        if not roles and not scope_uuid:
+            return queryset
+        return queryset.filter(Exists(active_grants(roles, scope_uuid)))
 
     def filter_is_staff(self, queryset, name, value):
         if self.request.user.is_staff or self.request.user.is_support:
