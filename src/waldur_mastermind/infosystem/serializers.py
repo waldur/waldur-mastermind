@@ -1606,6 +1606,15 @@ class DependencySerializer(
         ),
     )
     detail = DetectionDetailField(read_only=True)
+    unbacked_since = serializers.DateTimeField(
+        read_only=True,
+        allow_null=True,
+        help_text=_(
+            "When the security-group rules stopped admitting this dependency, "
+            "though they once did; null while they admit it, or for one no "
+            "rule ever backed."
+        ),
+    )
 
     class Meta:
         model = models.Dependency
@@ -1626,6 +1635,7 @@ class DependencySerializer(
             "confirmed",
             "dismissed",
             "detail",
+            "unbacked_since",
             "created",
             "modified",
         )

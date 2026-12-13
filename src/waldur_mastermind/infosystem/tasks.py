@@ -1,7 +1,7 @@
 from celery import shared_task
 from django.db.models import Q
 
-from . import bindings, enums, gating, models
+from . import bindings, dependencies, enums, gating, models
 from .drim import gates, protection, protocol, validation
 
 
@@ -57,3 +57,15 @@ def check_dr_gate_timeouts():
     if not gating.is_on_for_anyone(enums.DISASTER_RECOVERY):
         return
     gates.expire()
+
+
+@shared_task(name="waldur_mastermind.infosystem.redetect_dependencies")
+def redetect_dependencies(environment_uuid):
+    """Detect an environment's dependencies again after a security-group
+    change: new suggestions, and tracked ones marked or cleared as the rules
+    admit them (see dependencies.update_backing)."""
+    environment = models.InfosystemEnvironment.objects.filter(
+        uuid=environment_uuid
+    ).first()
+    if environment is not None:
+        dependencies.detect_for_environment(environment)

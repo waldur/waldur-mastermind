@@ -1,3 +1,5 @@
+from django.core.cache import cache
+from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import ValidationError
 
@@ -14,8 +16,9 @@ from waldur_core.permissions.utils import (
 )
 from waldur_mastermind.marketplace.resources import events as resource_events
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_openstack import models as openstack_models
 
-from . import bindings, enums, gating, models
+from . import bindings, dependencies, enums, gating, models, tasks
 
 
 def _has_work(resource_id, customer_id) -> bool:
@@ -149,3 +152,58 @@ def guard_environment_role_escalation(
     raise ValidationError(
         _("Only the organization's owners or staff manage this role.")
     )
+
+
+# Seconds between a security-group change and the re-detection it queues: a
+# tenant pull that touches many rules runs one detection per environment.
+REDETECT_DELAY = 60
+
+
+def schedule_redetection(tenant_ids):
+    """Queue a re-detection of the dependencies of every environment bound to
+    instances in these tenants, at most one per environment per delay."""
+    tenant_ids = {tenant_id for tenant_id in tenant_ids if tenant_id}
+    if (
+        not tenant_ids
+        or get_skip_side_effects()
+        or not gating.is_on_for_anyone(enums.FEATURE)
+    ):
+        return
+
+    def queue():
+        for environment in dependencies.environments_in_tenants(tenant_ids).only(
+            "uuid"
+        ):
+            if cache.add(
+                f"infosystem:redetect:{environment.uuid.hex}", True, REDETECT_DELAY
+            ):
+                tasks.redetect_dependencies.apply_async(
+                    args=(environment.uuid.hex,), countdown=REDETECT_DELAY
+                )
+
+    transaction.on_commit(queue)
+
+
+def redetect_on_rule_change(sender, instance, **kwargs):
+    tenant_id = (
+        openstack_models.SecurityGroup.objects.filter(pk=instance.security_group_id)
+        .values_list("tenant_id", flat=True)
+        .first()
+    )
+    schedule_redetection([tenant_id])
+
+
+def redetect_on_group_deletion(sender, instance, **kwargs):
+    schedule_redetection([instance.tenant_id])
+
+
+def redetect_on_held_groups_change(sender, instance, action, reverse, pk_set, **kwargs):
+    """The groups an instance or a port holds changed. From the group's side
+    (``reverse``) the instance or port is in ``pk_set``; from the other side
+    it is ``instance``. Either way the tenant is the group's."""
+    if action not in ("post_add", "post_remove", "post_clear"):
+        return
+    if reverse:
+        schedule_redetection([instance.tenant_id])
+    else:
+        schedule_redetection([getattr(instance, "tenant_id", None)])

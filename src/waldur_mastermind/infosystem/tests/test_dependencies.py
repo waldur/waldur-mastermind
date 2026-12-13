@@ -364,7 +364,7 @@ class SecurityGroupTestBase(DependencyTestBase):
         ]
 
 
-class SecurityGroupDetectionTest(SecurityGroupTestBase):
+class SecurityGroupScenario(SecurityGroupTestBase):
     """api and worker reach db on 5432: api through its security group, the
     worker through a rule for its address. A load balancer reaches api on
     443."""
@@ -418,6 +418,10 @@ class SecurityGroupDetectionTest(SecurityGroupTestBase):
             factories.InfosystemEnvironmentFactory.get_url(self.environment)
             + "detect_dependencies/"
         )
+
+
+class SecurityGroupDetectionTest(SecurityGroupScenario):
+    """Detection over the scenario's rules."""
 
     def test_edges_from_remote_groups_and_addresses(self):
         self.bind_all()
