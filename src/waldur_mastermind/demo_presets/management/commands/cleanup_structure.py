@@ -38,6 +38,7 @@ from waldur_mastermind.feedback.models import (
     FeedbackCollector,
     FeedbackReport,
 )
+from waldur_mastermind.infosystem.models import InfosystemTemplate
 from waldur_mastermind.invoices import handlers as invoice_handlers
 from waldur_mastermind.invoices.models import (
     CustomerCredit,
@@ -445,6 +446,10 @@ class Command(BaseCommand):
             self._safe_cleanup(self.cleanup_offerings)
             self._safe_cleanup(self.cleanup_service_providers)
             self._safe_cleanup(self.cleanup_projects)
+            # Shipped templates before the categories their functions name:
+            # deleting a category only unsets the link, and a template that
+            # is still there is not loaded again.
+            self._safe_cleanup(self.cleanup_infosystem_templates)
             self._safe_cleanup(self.cleanup_categories)
             self._safe_cleanup(self.cleanup_category_groups)
             self._safe_cleanup(self.cleanup_user_agreements)
@@ -902,6 +907,20 @@ class Command(BaseCommand):
         except Exception as e:
             self.stdout.write(self.style.WARNING(f"Failed to delete projects: {e}"))
             self.stats["projects"]["errors"] += 1
+
+    def cleanup_infosystem_templates(self):
+        """Delete the infosystem templates, with their functions."""
+        self.stdout.write("Deleting infosystem templates...")
+        stats = self.stats["infosystem_templates"]
+        try:
+            stats["deleted"] = InfosystemTemplate.objects.count()
+            if not self.dry_run:
+                InfosystemTemplate.objects.all().delete()
+        except Exception as e:
+            self.stdout.write(
+                self.style.WARNING(f"Failed to delete infosystem templates: {e}")
+            )
+            stats["errors"] += 1
 
     def cleanup_categories(self):
         """Delete all marketplace category data."""

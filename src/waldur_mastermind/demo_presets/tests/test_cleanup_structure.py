@@ -9,6 +9,8 @@ from waldur_core.logging import models as logging_models
 from waldur_core.permissions.models import Role
 from waldur_core.structure.models import Customer
 from waldur_core.structure.tests import factories as structure_factories
+from waldur_mastermind.infosystem import template_library
+from waldur_mastermind.infosystem.models import InfosystemTemplate, TemplateComponent
 
 
 class CleanupStructureStandardTest(TestCase):
@@ -114,3 +116,14 @@ class CleanupStructureFastTest(TransactionTestCase):
         )
         call_command("cleanup_structure", "--fast")
         self.assertEqual(core_models.User.all_objects.count(), 0)
+
+
+class CleanupInfosystemTemplatesTest(TestCase):
+    def test_standard_cleanup_removes_the_shipped_templates(self):
+        # Left behind, a template would keep functions whose category the
+        # cleanup unset, and the next load would skip it as already there.
+        template_library.load()
+        self.assertTrue(InfosystemTemplate.objects.exists())
+        call_command("cleanup_structure", stdout=StringIO())
+        self.assertFalse(InfosystemTemplate.objects.exists())
+        self.assertFalse(TemplateComponent.objects.exists())
