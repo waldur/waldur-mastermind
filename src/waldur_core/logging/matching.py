@@ -320,6 +320,9 @@ def _email_log_row(log, address, seen_at):
         status=NotificationDelivery.Status.SENT,
         seen_at=seen_at,
         email_log_id=log.pk,
+        # The log keeps the marker where it removed a secret. Rows showing it
+        # are kept out (``may_carry_secret``) as long as their flag is current.
+        redacted=REDACTED in log.subject or REDACTED in log.body,
     )
     row.created = log.sent_at
     row.notification_source = NotificationSource.EMAIL_LOG
