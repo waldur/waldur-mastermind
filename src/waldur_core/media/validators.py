@@ -1,4 +1,5 @@
 import os
+import struct
 
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
@@ -169,6 +170,142 @@ def document_format(file_name) -> str | None:
     extension = os.path.splitext(str(file_name or "").lower())[1]
     for name, (_types, extensions) in DOCUMENT_FORMATS.items():
         if extension in extensions:
+            return name
+    return None
+
+
+# The types libmagic reports an OLE compound file by. Excel, PowerPoint and
+# installer packages are compound files too, so only the root entries tell
+# a Word document from them.
+OLE_TYPES = ("application/msword", "application/x-ole-storage")
+OLE_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+WORD_DOCUMENT_STREAM = "WordDocument"
+_OLE_MAX_SECTOR = 0xFFFFFFFA
+_OLE_NO_STREAM = 0xFFFFFFFF
+_OLE_STREAM = 2
+_OLE_ROOT = 5
+
+
+def ole_root_entries(fileobj) -> dict[str, int] | None:
+    """The entries directly under a compound file's root storage, as name ->
+    object type (1 a storage, 2 a stream), or None when ``fileobj`` is not a
+    compound file this can read.
+
+    Reads only the header, the FAT and the directory (MS-CFB 2.2-2.6), and
+    stops at a cycle or a sector past the end, so a crafted file cannot make
+    it loop or read out of bounds.
+    """
+
+    def read_sector(number):
+        if number > _OLE_MAX_SECTOR:
+            raise ValueError("Not a regular sector.")
+        fileobj.seek((number + 1) * sector_size)
+        data = fileobj.read(sector_size)
+        if len(data) != sector_size:
+            raise ValueError("Sector past the end of the file.")
+        return data
+
+    try:
+        fileobj.seek(0)
+        header = fileobj.read(512)
+        if len(header) < 512 or header[:8] != OLE_SIGNATURE:
+            return None
+        sector_shift = struct.unpack_from("<H", header, 30)[0]
+        if sector_shift not in (9, 12):
+            return None
+        sector_size = 1 << sector_shift
+        per_sector = sector_size // 4
+        (fat_count, first_directory, _, _, _, first_difat, difat_count) = (
+            struct.unpack_from("<7I", header, 44)
+        )
+
+        # The FAT's own sectors: 109 listed in the header, the rest in a
+        # chain of DIFAT sectors whose last entry points to the next one.
+        fat_sectors = list(struct.unpack_from("<109I", header, 76))
+        difat, seen = first_difat, set()
+        while difat <= _OLE_MAX_SECTOR and len(seen) < difat_count:
+            if difat in seen:
+                return None
+            seen.add(difat)
+            listed = struct.unpack(f"<{per_sector}I", read_sector(difat))
+            fat_sectors.extend(listed[:-1])
+            difat = listed[-1]
+        fat_sectors = fat_sectors[:fat_count]
+
+        def next_sector(number):
+            # Read from the one FAT sector that lists it, not the whole FAT.
+            fat_sector = fat_sectors[number // per_sector]
+            data = read_sector(fat_sector)
+            return struct.unpack_from("<I", data, (number % per_sector) * 4)[0]
+
+        directory, sector, seen = bytearray(), first_directory, set()
+        while sector <= _OLE_MAX_SECTOR:
+            if sector in seen:
+                return None
+            seen.add(sector)
+            directory += read_sector(sector)
+            sector = next_sector(sector)
+
+        def entry(number):
+            offset = number * 128
+            if number == _OLE_NO_STREAM or offset + 128 > len(directory):
+                return None
+            name_size, kind, _, left, right, child = struct.unpack_from(
+                "<HBBIII", directory, offset + 64
+            )
+            name = bytes(directory[offset : offset + min(name_size, 64)])
+            return (
+                name.decode("utf-16-le", "replace").rstrip("\0"),
+                kind,
+                (
+                    left,
+                    right,
+                    child,
+                ),
+            )
+
+        root = entry(0)
+        if root is None or root[1] != _OLE_ROOT:
+            return None
+        # The root's children are a tree joined by their left and right links.
+        entries, pending, seen = {}, [root[2][2]], set()
+        while pending:
+            number = pending.pop()
+            if number in seen:
+                continue
+            seen.add(number)
+            child = entry(number)
+            if child is None:
+                continue
+            name, kind, (left, right, _) = child
+            entries[name] = kind
+            pending.extend((left, right))
+        return entries
+    except (IndexError, ValueError, struct.error):
+        return None
+    finally:
+        fileobj.seek(0)
+
+
+def is_word_document(fileobj) -> bool:
+    """Whether a compound file holds a Word document: its root storage has
+    the WordDocument stream, which an Excel workbook or an installer lacks."""
+    entries = ole_root_entries(fileobj) or {}
+    return entries.get(WORD_DOCUMENT_STREAM) == _OLE_STREAM
+
+
+def document_content_format(fileobj) -> str | None:
+    """The ``DOCUMENT_FORMATS`` key a file's content belongs to, judged from
+    its bytes and not its name; None when it is none of them."""
+    import magic
+
+    fileobj.seek(0)
+    detected_type = magic.from_buffer(fileobj.read(READ_SIZE), mime=True)
+    fileobj.seek(0)
+    if detected_type in OLE_TYPES:
+        return "doc" if is_word_document(fileobj) else None
+    for name, (types, _extensions) in DOCUMENT_FORMATS.items():
+        if detected_type in types:
             return name
     return None
 

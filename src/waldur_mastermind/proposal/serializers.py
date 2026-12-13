@@ -41,6 +41,7 @@ from waldur_core.media.validators import (
     DOCUMENT_FORMAT_CHOICES,
     DocumentValidator,
     ImageValidator,
+    document_content_format,
     document_format,
     document_validator,
 )
@@ -5555,6 +5556,21 @@ class ProposalDocumentationSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     models.supporting_document_format_message(formats)
                 )
+        # The checks above compare the content and the name each against the
+        # accepted formats; they must also be the same format, or a DOCX
+        # renamed .pdf passes a call that accepts both.
+        named_format = document_format(upload.name)
+        content_format = document_content_format(upload)
+        if content_format != named_format:
+            if content_format is None:
+                raise serializers.ValidationError(
+                    models.disguised_supporting_document_message(named_format)
+                )
+            raise serializers.ValidationError(
+                models.mismatched_supporting_document_message(
+                    named_format, content_format
+                )
+            )
         # Hashed in chunks from the start, whatever an earlier validator left
         # the position at, and rewound for the storage that saves it.
         upload.seek(0)
