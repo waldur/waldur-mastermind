@@ -379,6 +379,7 @@ WALDUR_CORE = {'ATTACHMENT_LINK_MAX_AGE': datetime.timedelta(seconds=3600),
                                               'phone_number',
                                               'job_title'),
                                    'OPERATOR_NOTIFICATION_EMAILS': []},
+ 'NOTIFICATION_DELIVERY_RETENTION_DAYS': 365,
  'NOTIFICATION_SUBJECT': 'Notifications from Waldur',
  'OECD_FOS_2007_CODE_MANDATORY': False,
  'ONLY_STAFF_CAN_INVITE_USERS': False,
@@ -711,6 +712,12 @@ URL base is used by Matomo analytics application.
 **Type:** Mapping[str, Any]
 
 Configure notifications about profile changes of organization owners.
+
+#### NOTIFICATION_DELIVERY_RETENTION_DAYS
+
+**Type:** int
+
+Delete the per-recipient record of notifications (what each user was sent, or would have been, and whether they read it in the portal) older than this many days, in a daily background job. 0 or a negative value keeps the records forever. The period is a policy decision for the deployment. Set by the deployment (in the container image through the WALDUR_NOTIFICATION_DELIVERY_RETENTION_DAYS environment variable); staff cannot change it at runtime.
 
 #### NOTIFICATION_SUBJECT
 
