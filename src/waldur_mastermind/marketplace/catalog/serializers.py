@@ -3526,108 +3526,20 @@ class OfferingOptionsSerializer(serializers.Serializer):
                     ),
                     params,
                 )
+            # What a rule on the option may say is its type's to answer.
             parent = options[field]
-            parent_type = parent.get("type")
-            operator = rule.get("operator") or VISIBLE_IF_OPERATOR_IN
-            if operator == VISIBLE_IF_OPERATOR_NOT_EMPTY:
-                self._validate_not_empty_visible_if(parent_type, keys, params)
-                continue
-            values = rule["values"]
-            if keys:
-                self._validate_nested_visible_if(parent_type, keys, values, params)
-                continue
-            if not option_types.by_name(parent_type).controls_visibility:
+            parent_type = option_types.of(parent)
+            message = parent_type.visible_if_error(
+                parent,
+                rule.get("operator") or VISIBLE_IF_OPERATOR_IN,
+                keys,
+                rule.get("values") or [],
+            )
+            if message:
                 raise self._visible_if_error(
-                    _(
-                        "Option %(field)s referenced by option %(name)s must be "
-                        "a boolean, select_string or select_string_multi option."
-                    ),
-                    params,
+                    message,
+                    {**params, "keys": ", ".join(parent_type.visible_if_keys)},
                 )
-            if parent_type == "boolean":
-                valid = all(isinstance(value, bool) for value in values)
-            else:
-                choices = parent.get("choices") or []
-                valid = all(
-                    isinstance(value, str) and value in choices for value in values
-                )
-            if not valid:
-                raise self._visible_if_error(
-                    _(
-                        "Values of the visibility rule of option %(name)s "
-                        "are not valid for option %(field)s."
-                    ),
-                    params,
-                )
-
-    def _validate_not_empty_visible_if(self, parent_type, keys, params):
-        """A rule on whether an option has a value: any input may control
-        it, as a whole, except a switch, whose "off" may or may not be sent,
-        and one whose value is not kept with the others."""
-        if keys:
-            raise self._visible_if_error(
-                _(
-                    "Option %(name)s can name a key inside %(field)s only to "
-                    "check it for given values."
-                ),
-                params,
-            )
-        if parent_type == "boolean":
-            # A switch the customer never touched sends nothing, one ticked
-            # and unticked sends false: the same "off" would hide the option
-            # in one case and show it in the other.
-            raise self._visible_if_error(
-                _(
-                    "Option %(field)s referenced by option %(name)s is a "
-                    "switch: list the values that show the option instead."
-                ),
-                params,
-            )
-        if not option_types.by_name(parent_type).stored_with_values:
-            raise self._visible_if_error(
-                _(
-                    "Option %(field)s referenced by option %(name)s cannot "
-                    "decide whether it is shown: its value is not kept with "
-                    "the order."
-                ),
-                params,
-            )
-
-    def _validate_nested_visible_if(self, parent_type, keys, values, params):
-        """A rule on a key inside a structured option: the option must hold an
-        object, the key be one a rule may name, and the values all booleans
-        (a flag) or all strings."""
-        allowed_keys = option_types.by_name(parent_type).visible_if_keys
-        if not allowed_keys:
-            raise self._visible_if_error(
-                _(
-                    "Option %(name)s can name a key inside %(field)s only when "
-                    "that option is a Kubernetes cluster option."
-                ),
-                params,
-            )
-        if ".".join(keys) not in allowed_keys:
-            raise self._visible_if_error(
-                _(
-                    "Option %(name)s refers to %(field)s, which is not one of "
-                    "the answers a rule can use: %(keys)s."
-                ),
-                {
-                    **params,
-                    "keys": ", ".join(allowed_keys),
-                },
-            )
-        if not (
-            all(isinstance(value, bool) for value in values)
-            or all(isinstance(value, str) for value in values)
-        ):
-            raise self._visible_if_error(
-                _(
-                    "Values of the visibility rule of option %(name)s must be "
-                    "all booleans or all strings for %(field)s."
-                ),
-                params,
-            )
 
     @staticmethod
     def _visible_if_error(message, params):

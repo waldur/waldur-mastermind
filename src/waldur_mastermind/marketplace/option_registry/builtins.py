@@ -37,6 +37,7 @@ from waldur_mastermind.common.secrets import (
 from waldur_mastermind.common.serializers import (
     RELEASE_FIELD_TYPE,
     RESOURCE_REFERENCE_FIELD_TYPE,
+    VISIBLE_IF_OPERATOR_NOT_EMPTY,
     ConditionalCascadeField,
     EmailListSerializer,
     OptionPatternValidator,
@@ -136,6 +137,10 @@ class _Choice(OptionType, abstract=True):
             return {"choices": option["choices"]}
         return {}
 
+    def visible_if_values_valid(self, option, values):
+        choices = option.get("choices") or []
+        return all(isinstance(value, str) and value in choices for value in values)
+
 
 class WithPolicy(OptionType, abstract=True):
     """A field that takes the option's policy from its default_configs."""
@@ -152,6 +157,31 @@ class WithPolicy(OptionType, abstract=True):
 class Boolean(OptionType, name="boolean"):
     value_field = serializers.BooleanField
     controls_visibility = True
+
+    def visible_if_error(self, option, operator, keys, values):
+        if operator == VISIBLE_IF_OPERATOR_NOT_EMPTY and not keys:
+            # A switch the customer never touched sends nothing, one ticked
+            # and unticked sends false: the same "off" would hide the option
+            # in one case and show it in the other.
+            return _(
+                "Option %(field)s referenced by option %(name)s is a "
+                "switch: list the values that show the option instead."
+            )
+        return super().visible_if_error(option, operator, keys, values)
+
+    def visible_if_values_valid(self, option, values):
+        return all(isinstance(value, bool) for value in values)
+
+    def visible_if_matches(self, option, value, values):
+        # An unticked checkbox is not submitted at all, so a missing value
+        # means false; otherwise a "show when unchecked" rule never matches.
+        if value is None:
+            value = False
+        try:
+            value = serializers.BooleanField().to_internal_value(value)
+        except serializers.ValidationError:
+            return False
+        return any(isinstance(item, bool) and item is value for item in values)
 
 
 class Integer(NumberOption, name="integer"):
@@ -178,9 +208,19 @@ class SelectString(_Choice, name="select_string"):
     value_field = serializers.ChoiceField
     can_be_unique = True
 
+    def visible_if_matches(self, option, value, values):
+        return isinstance(value, str) and value in values
+
 
 class SelectStringMulti(_Choice, name="select_string_multi"):
     value_field = serializers.MultipleChoiceField
+
+    def visible_if_matches(self, option, value, values):
+        if isinstance(value, str):
+            value = [value]
+        if not isinstance(value, list | tuple | set):
+            return False
+        return any(isinstance(item, str) and item in values for item in value)
 
 
 class Date(OptionType, name="date"):
