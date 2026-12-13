@@ -257,8 +257,27 @@ def _is_valid_trigger_value(
 def is_valid_condition_value(
     answer_data: list[str] | str | int | float | bool | datetime.date,
     question_type: str,
+    operator: str | None = None,
 ) -> bool:
-    """Validates values used in question dependencies and conditions, allowing text lists for text inputs."""
+    """Validates values used in question dependencies and conditions, allowing text lists for text inputs.
+
+    An answer to a single-select question is one option, but the value of an
+    ``in`` / ``not_in`` condition on it is the set of options to match, so it
+    may name several.
+    """
+    if (
+        operator in ("in", "not_in")
+        and question_type == enums.QuestionTypes.SINGLE_SELECT
+    ):
+        return (
+            isinstance(answer_data, list)
+            and bool(answer_data)
+            and all(
+                isinstance(item, str) and core_utils.is_uuid_like(item)
+                for item in answer_data
+            )
+        )
+
     if (
         isinstance(answer_data, list)
         and question_type

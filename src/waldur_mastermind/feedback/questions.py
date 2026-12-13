@@ -150,7 +150,7 @@ def _validate_condition(values, condition, by_key):
             value = checklist_utils.map_option_references(value, placeholders)
         except KeyError as e:
             _refuse(f"Question '{parent['description']}' has no option {e.args[0]!r}.")
-    if not checklist_utils.is_valid_condition_value(value, parent_type):
+    if not checklist_utils.is_valid_condition_value(value, parent_type, operator):
         _refuse(
             f"Required answer value {condition['required_answer_value']!r} is not "
             f"valid for question '{parent['description']}' (type: {parent_type})."
