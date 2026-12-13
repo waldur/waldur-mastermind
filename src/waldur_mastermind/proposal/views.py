@@ -1908,6 +1908,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         {
             "update",
             "partial_update",
+            "start_application_form",
             "workflow_steps",
             "workflow_step_detail",
             "proposal_roles",
@@ -2532,6 +2533,47 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         permission_factory(PermissionEnum.CREATE_CALL, ["manager"])
     ]
     duplicate_serializer_class = serializers.DuplicateCallRequestSerializer
+
+    @extend_schema(
+        operation_id="proposal_protected_calls_start_application_form",
+        description=(
+            "Give the call an application form of its own: a copy of a "
+            "template, a copy of another call's application form, or a blank "
+            "form. Questions, options, sections and conditions are copied; "
+            "answers never are. A call that already has a form needs "
+            "replace=true: the replaced form is deleted when it was the "
+            "call's own and nothing else uses it, and only detached "
+            "otherwise. A name another form the call can use has already "
+            "gets the call's name appended. Refused once the call has "
+            "proposals, or when its form changed since the request was "
+            "checked."
+        ),
+        request=serializers.StartApplicationFormSerializer,
+        responses={200: serializers.ProtectedCallSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def start_application_form(self, request, uuid=None):
+        call = self.get_object()
+        payload = serializers.StartApplicationFormSerializer(
+            data=request.data,
+            context={**self.get_serializer_context(), "call": call},
+        )
+        payload.is_valid(raise_exception=True)
+        data = payload.validated_data
+        call = utils.start_application_form(
+            call, data["form"], data["name"], data["replacing_id"]
+        )
+        return response.Response(
+            serializers.ProtectedCallSerializer(
+                call, context=self.get_serializer_context()
+            ).data,
+            status=status.HTTP_200_OK,
+        )
+
+    start_application_form_validators = [
+        core_validators.StateValidator(CallStates.DRAFT, CallStates.ACTIVE)
+    ]
+    start_application_form_serializer_class = serializers.StartApplicationFormSerializer
 
     @extend_schema(
         summary="Export call configuration",
