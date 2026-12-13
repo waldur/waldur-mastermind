@@ -7,6 +7,7 @@ the payload. Each transition must produce exactly one message per consumer.
 
 from unittest import mock
 
+from ddt import data, ddt
 from django.db import transaction
 from rest_framework import test
 
@@ -45,6 +46,7 @@ class StateChangeEventTestBase(test.APITestCase):
         ]
 
 
+@ddt
 class OrderStateChangeEventTest(StateChangeEventTestBase):
     """These exercise the handler's payload logic, not the on_commit deferral.
 
@@ -96,23 +98,54 @@ class OrderStateChangeEventTest(StateChangeEventTestBase):
         self.order.save()
         self.assertEqual(len(self._consumer_messages(mock_publish)), 0)
 
-    @mock.patch(PUBLISH)
-    def test_order_creation_is_silent(self, mock_publish):
-        # Creation is not a transition; the initial state is delivered by the
-        # first real transition (or fetched by the consumer directly).
-        marketplace_factories.OrderFactory(
-            project=self.order.project,
-            offering=self.offering,
-            state=OrderStates.PENDING_CONSUMER,
-        )
+    def _order_messages(self, mock_publish):
         # The factory also creates a Resource, which legitimately emits a
-        # resource-creation event — only order events must stay silent.
-        order_messages = [
+        # resource-creation event; only order events are counted.
+        return [
             m
             for m in self._consumer_messages(mock_publish)
             if '"object_type": "order"' in m["payload"]
         ]
-        self.assertEqual(len(order_messages), 0)
+
+    @data(
+        OrderStates.PENDING_CONSUMER,
+        OrderStates.PENDING_PROJECT,
+        OrderStates.PENDING_START_DATE,
+        OrderStates.DONE,
+        OrderStates.CANCELED,
+    )
+    @mock.patch(PUBLISH)
+    def test_order_creation_in_a_state_no_agent_acts_on_is_silent(
+        self, state, mock_publish
+    ):
+        # The initial state is delivered by the first real transition (or
+        # fetched by the consumer directly).
+        marketplace_factories.OrderFactory(
+            project=self.order.project,
+            offering=self.offering,
+            state=state,
+        )
+        self.assertEqual(len(self._order_messages(mock_publish)), 0)
+
+    @data(OrderStates.PENDING_PROVIDER, OrderStates.EXECUTING)
+    @mock.patch(PUBLISH)
+    def test_order_creation_in_an_actionable_state_is_emitted_exactly_once(
+        self, state, mock_publish
+    ):
+        # A policy or an integration places an order already pending-provider
+        # or executing; no later transition may come before the agent acts.
+        self.offering.type = enums.SITE_AGENT_OFFERING
+        self.offering.save()
+        order = marketplace_factories.OrderFactory(
+            project=self.order.project,
+            offering=self.offering,
+            state=state,
+        )
+        order.save()
+
+        messages = self._order_messages(mock_publish)
+        self.assertEqual(len(messages), 1)
+        self.assertIn(order.uuid.hex, messages[0]["payload"])
 
 
 class ResourceStateChangeEventTest(StateChangeEventTestBase):
@@ -167,3 +200,26 @@ class OrderEventDeferralTest(StateChangeEventTestBase):
             callback()
 
         self.assertEqual(len(self._consumer_messages(mock_publish)), 1)
+
+    @mock.patch(PUBLISH)
+    def test_publish_of_a_created_order_is_deferred_until_commit(self, mock_publish):
+        callbacks = []
+        with mock.patch.object(transaction, "on_commit", side_effect=callbacks.append):
+            order = marketplace_factories.OrderFactory(
+                project=self.order.project,
+                offering=self.offering,
+                state=OrderStates.EXECUTING,
+            )
+
+        mock_publish.assert_not_called()
+
+        for callback in callbacks:
+            callback()
+
+        order_messages = [
+            m
+            for m in self._consumer_messages(mock_publish)
+            if '"object_type": "order"' in m["payload"]
+        ]
+        self.assertEqual(len(order_messages), 1)
+        self.assertIn(order.uuid.hex, order_messages[0]["payload"])

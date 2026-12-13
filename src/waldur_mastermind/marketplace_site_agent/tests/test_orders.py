@@ -9,6 +9,7 @@ from waldur_core.logging import enums as logging_enums
 from waldur_core.logging.tests import factories as logging_factories
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import (
+    BASIC_OFFERING,
     SITE_AGENT_OFFERING,
     OrderStates,
     OrderTypes,
@@ -67,6 +68,87 @@ class SendMessagesAboutPendingOrdersTest(test.APITestCase):
 
         # Assert
         mocked_publish_messages.assert_called_once()
+
+    def _age(self, **fields):
+        marketplace_models.Order.objects.filter(pk=self.order.pk).update(**fields)
+
+    @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
+    def test_executing_order_unchanged_for_an_hour_is_resent(
+        self, mocked_publish_messages
+    ):
+        # An order placed executing (a cost policy's termination) is told to
+        # the agent once, on creation. If that message is lost, nothing else
+        # would tell the agent about it.
+        a_while_ago = timezone.now() - datetime.timedelta(hours=1, minutes=1)
+        self._age(
+            state=OrderStates.EXECUTING, created=a_while_ago, modified=a_while_ago
+        )
+
+        tasks.send_messages_about_pending_orders()
+
+        mocked_publish_messages.assert_called_once()
+        payload = mocked_publish_messages.call_args.args[0][0]["payload"]
+        self.assertIn(self.order.uuid.hex, payload)
+        self.assertIn('"order_state": "executing"', payload)
+
+    @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
+    def test_executing_order_changed_within_the_hour_is_not_resent(
+        self, mocked_publish_messages
+    ):
+        # The agent may be working on it; created long ago is not enough.
+        self._age(
+            state=OrderStates.EXECUTING,
+            created=timezone.now() - datetime.timedelta(days=1),
+            modified=timezone.now() - datetime.timedelta(minutes=10),
+        )
+
+        tasks.send_messages_about_pending_orders()
+
+        mocked_publish_messages.assert_not_called()
+
+    @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
+    def test_unchanged_executing_order_is_not_resent_within_the_dedup_window(
+        self, mocked_publish_messages
+    ):
+        a_while_ago = timezone.now() - datetime.timedelta(hours=2)
+        self._age(
+            state=OrderStates.EXECUTING, created=a_while_ago, modified=a_while_ago
+        )
+
+        tasks.send_messages_about_pending_orders()
+        tasks.send_messages_about_pending_orders()
+
+        mocked_publish_messages.assert_called_once()
+
+    @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
+    def test_executing_order_older_than_the_resend_window_is_not_resent(
+        self, mocked_publish_messages
+    ):
+        long_ago = (
+            timezone.now()
+            - tasks.EXECUTING_ORDER_RESEND_WINDOW
+            - datetime.timedelta(days=1)
+        )
+        self._age(state=OrderStates.EXECUTING, created=long_ago, modified=long_ago)
+
+        tasks.send_messages_about_pending_orders()
+
+        mocked_publish_messages.assert_not_called()
+
+    @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
+    def test_executing_order_of_another_offering_type_is_not_resent(
+        self, mocked_publish_messages
+    ):
+        self.offering.type = BASIC_OFFERING
+        self.offering.save()
+        a_while_ago = timezone.now() - datetime.timedelta(hours=2)
+        self._age(
+            state=OrderStates.EXECUTING, created=a_while_ago, modified=a_while_ago
+        )
+
+        tasks.send_messages_about_pending_orders()
+
+        mocked_publish_messages.assert_not_called()
 
     @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
     def test_send_messages_about_done_orders(

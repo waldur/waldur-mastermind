@@ -136,7 +136,8 @@ components:
     OrderMessage:
       name: OrderMessage
       title: OrderMessage
-      summary: Sent on every state transition of an order.
+      summary: Sent on every state transition of an order, and on the creation of one placed
+        pending-provider or executing.
       contentType: application/json
       payload:
         allOf:
@@ -191,7 +192,8 @@ components:
     PendingOrderMessage:
       name: PendingOrderMessage
       title: PendingOrderMessage
-      summary: Periodic resend of pending orders (hourly task).
+      summary: Periodic resend (hourly task) of pending-provider orders and of executing orders
+        unchanged for an hour.
       contentType: application/json
       payload:
         allOf:
