@@ -1354,6 +1354,29 @@ class OpenStackCloudPresetTest(test.APITestCase):
                 )
                 self.assertLessEqual(operation.created, operation.finished_at)
 
+    def test_each_operation_carries_what_the_service_would_have_sent(self):
+        environment = self._protected_environment()
+        gate = environment.dr_policy.gates.get()
+        for operation in environment.dr_operations.all():
+            with self.subTest(operation=operation.operation, state=operation.state):
+                spec = operation.manifest["spec"]
+                if operation.operation == "backup":
+                    self.assertEqual(operation.gate_specs, {})
+                    continue
+                self.assertTrue(operation.parameters["indexChecksum"])
+                # An operation names only its own gates.
+                self.assertEqual(
+                    {g["operation"] for g in spec.get("gates", [])}
+                    - {operation.operation},
+                    set(),
+                )
+                if operation.operation == "recover":
+                    self.assertEqual(operation.parameters["profile"], "site-b")
+                    self.assertEqual([p["name"] for p in spec["profiles"]], ["site-b"])
+                    self.assertEqual(list(operation.gate_specs), [gate.uuid.hex])
+                else:
+                    self.assertEqual(operation.gate_specs, {})
+
     def test_the_protection_is_current_and_validated_at_every_level(self):
         environment = self._protected_environment()
         self.client.force_authenticate(User.objects.get(username="owner"))
@@ -1384,6 +1407,9 @@ class OpenStackCloudPresetTest(test.APITestCase):
                 )
                 for level in run.levels.all():
                     self.assertTrue(level.checks, level.level)
+                self.assertEqual(
+                    run.executed, sum(len(level.checks) for level in run.levels.all())
+                )
 
     def test_every_recovery_was_approved_by_two_others(self):
         for run in infosystem_models.DRGateRun.objects.filter(

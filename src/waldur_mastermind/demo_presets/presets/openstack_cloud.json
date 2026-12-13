@@ -4658,9 +4658,7 @@
       "stage": "verify",
       "progress_percent": 65,
       "package_of": "1c000000000000000000000000000001",
-      "parameters": {
-        "profile": "site-b"
-      },
+      "profile_uuid": "19000000000000000000000000000001",
       "events": [
         {
           "event": "accepted",
@@ -4705,9 +4703,7 @@
       "finished": "-1050m",
       "stage": "verify",
       "package_of": "1c000000000000000000000000000001",
-      "parameters": {
-        "profile": "site-b"
-      },
+      "profile_uuid": "19000000000000000000000000000001",
       "events": [
         {
           "event": "accepted",

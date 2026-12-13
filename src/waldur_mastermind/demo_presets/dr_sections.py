@@ -282,16 +282,9 @@ class DRSections:
         self._dr_rows("dr_gates", rows, write)
 
     def _dr_manifest(self, environment):
+        """What a backup captures: the infosystem as it is."""
         if environment.pk not in self._dr_manifests:
-            manifest = dr_manifest.build(environment)
-            gates = list(
-                infosystem_models.DRGate.objects.filter(
-                    policy__environment=environment, is_enabled=True
-                ).order_by("order", "pk")
-            )
-            self._dr_manifests[environment.pk] = (
-                dr_gates.apply(manifest, gates) if gates else manifest
-            )
+            self._dr_manifests[environment.pk] = dr_manifest.build(environment)
         return self._dr_manifests[environment.pk]
 
     def import_dr_operations(self, rows):
@@ -309,7 +302,6 @@ class DRSections:
                 "environment",
             )
             policy = environment.dr_policy
-            manifest = self._dr_manifest(environment)
             if row.get("state") not in infosystem_enums.DRStates.TERMINAL:
                 raise ValueError("a preset operation must be over")
             # Rewritten whole: its events, run and gate runs go with it, and
@@ -319,17 +311,32 @@ class DRSections:
             ).delete()
             infosystem_models.DROperation.objects.filter(uuid=row["uuid"]).delete()
 
-            parameters = dict(row.get("parameters", {}))
+            # As the service requests each (drim.service): a backup carries
+            # the infosystem as it is; a validation or a recovery the
+            # package it restores, with only its own gates, and a recovery
+            # its target too.
             source = row.get("package_of")
             if source:
                 package = infosystem_models.DRPackage.objects.get(
                     operation__uuid=source
                 )
-                parameters.update(
-                    revision=package.revision, indexChecksum=package.index_checksum
+                operation_gates = dr_gates.of_policy(policy, row["operation"])
+                manifest = dr_manifest.for_operation(
+                    package, policy, row["operation"], operation_gates
                 )
+                gate_specs = dr_gates.snapshot(operation_gates)
+                parameters = {
+                    "revision": package.revision,
+                    "indexChecksum": package.index_checksum,
+                }
+                if row["operation"] == infosystem_enums.DROperations.RECOVER:
+                    target = policy.profiles.get(uuid=row["profile_uuid"])
+                    parameters["profile"] = dr_manifest.slug(target.name, "profile")
             else:
                 package = None
+                manifest = self._dr_manifest(environment)
+                gate_specs = {}
+                parameters = {}
             created = self._dr_when(row["created"])
             finished = self._dr_when(row["finished"])
             operation = infosystem_models.DROperation.objects.create(
@@ -339,11 +346,7 @@ class DRSections:
                 state=row["state"],
                 parameters=parameters,
                 manifest=manifest,
-                gate_specs=dr_gates.snapshot(
-                    infosystem_models.DRGate.objects.filter(
-                        policy=policy, operation=row["operation"], is_enabled=True
-                    )
-                ),
+                gate_specs=gate_specs,
                 stage=row.get("stage", ""),
                 progress_percent=row.get("progress_percent", 100),
                 reason_code=row.get("reason_code", ""),
@@ -437,7 +440,7 @@ class DRSections:
             verdict=verdict,
             started_at=started,
             finished_at=finished,
-            executed=True,
+            executed=sum(len(level) for level in checks.values()),
             clone_seconds=row.get("clone_seconds"),
             torn_down=True,
             # The uuid is still the preset's string until the row is reread.
@@ -492,6 +495,7 @@ class DRSections:
                 user=user,
                 user_name=user.full_name if user else "",
                 kind=action["kind"],
+                secret_name=action.get("secret_name", ""),
                 comment=action.get("comment", ""),
                 created=self._dr_when(action["at"]),
             )
