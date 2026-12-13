@@ -118,6 +118,16 @@ class WaldurCore(BaseModel):
         "image through the WALDUR_EVENT_RETENTION_DAYS environment variable); "
         "staff cannot change it at runtime.",
     )
+    NOTIFICATION_DELIVERY_RETENTION_DAYS: int = Field(
+        365,
+        description="Delete the per-recipient record of notifications (what "
+        "each user was sent, or would have been, and whether they read it in "
+        "the portal) older than this many days, in a daily background job. 0 "
+        "or a negative value keeps the records forever. The period is a policy "
+        "decision for the deployment. Set by the deployment (in the container "
+        "image through the WALDUR_NOTIFICATION_DELIVERY_RETENTION_DAYS "
+        "environment variable); staff cannot change it at runtime.",
+    )
     HTTP_CHUNK_SIZE: int = Field(
         50,
         description="Chunk size for resource fetching from backend API. "

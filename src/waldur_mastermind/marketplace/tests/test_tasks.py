@@ -130,7 +130,7 @@ class NotificationTest(test.APITestCase):
         self.assertEqual(len(recipients), 1, "There should be exactly one recipient")
         self.assertEqual(
             recipients[0],
-            order.created_by.email,
+            order.created_by,
             "Notification was not sent to the user who created the order",
         )
 

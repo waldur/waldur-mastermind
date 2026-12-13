@@ -233,11 +233,12 @@ def _applicant_users(proposal, roles=()):
 applicant_users = _applicant_users
 
 
-def applicant_cc_emails(proposal, addressed=()):
-    """Addresses copied on a mail to the applicant about ``proposal``: the
+def applicant_cc_users(proposal, addressed=()):
+    """Users copied on a mail to the applicant about ``proposal``: the
     holders of the proposal roles its call copies (``Call.applicant_cc_roles``)
     -- the principal investigator, the proposal administrators -- on the
-    proposal's team now, mail-eligible, and not already among ``addressed``.
+    proposal's team now, mail-eligible, and whose address is not already among
+    ``addressed`` (addresses or users), one per address, by address.
     Someone removed from the team is no longer copied."""
     roles = proposal.round.call.applicant_cc_roles or []
     if not roles:
@@ -245,19 +246,27 @@ def applicant_cc_emails(proposal, addressed=()):
     ids = permissions_models.UserRole.objects.filter(
         scope=proposal, is_active=True, role__name__in=roles
     ).values_list("user_id", flat=True)
-    emails = (
+    users = (
         User.objects.filter(id__in=ids, is_active=True)
         .exclude(email="")
         .exclude(notifications_enabled=False)
-        .values_list("email", flat=True)
     )
-    seen = {address.lower() for address in addressed if address}
+    seen = {
+        str(getattr(address, "email", address)).lower()
+        for address in addressed
+        if getattr(address, "email", address)
+    }
     result = []
-    for email in sorted(set(emails)):
-        if email.lower() not in seen:
-            seen.add(email.lower())
-            result.append(email)
+    for user in sorted(users, key=lambda user: (user.email, user.id)):
+        if user.email.lower() not in seen:
+            seen.add(user.email.lower())
+            result.append(user)
     return result
+
+
+def applicant_cc_emails(proposal, addressed=()):
+    """The addresses of ``applicant_cc_users``."""
+    return [user.email for user in applicant_cc_users(proposal, addressed)]
 
 
 # Who a call manager's own message to a proposal reaches.

@@ -359,6 +359,36 @@ class EmailLogFilter(django_filters.FilterSet):
         ]
 
 
+class MyNotificationFilter(django_filters.FilterSet):
+    notification_key = django_filters.CharFilter(
+        help_text="Notification key, as app.event_type."
+    )
+    status = django_filters.MultipleChoiceFilter(
+        choices=models.NotificationDelivery.Status.choices, distinct=False
+    )
+    unseen = django_filters.BooleanFilter(
+        method="filter_unseen",
+        widget=BooleanWidget,
+        help_text="Only notifications not yet opened (true), or only opened ones (false).",
+    )
+    created_from = core_filters.TimestampFilter(field_name="created", lookup_expr="gte")
+    created_to = core_filters.TimestampFilter(field_name="created", lookup_expr="lt")
+
+    class Meta:
+        model = models.NotificationDelivery
+        fields = []
+
+    def filter_unseen(self, queryset, name, value):
+        return queryset.filter(seen_at__isnull=value)
+
+
+class NotificationDeliveryFilter(MyNotificationFilter):
+    user_uuid = core_filters.RelatedUUIDFilter(
+        view_name="user-detail", field_name="user__uuid"
+    )
+    email = django_filters.CharFilter(lookup_expr="icontains")
+
+
 class SystemLogFilter(django_filters.FilterSet):
     source = django_filters.ChoiceFilter(choices=models.SystemLog.SourceChoices.choices)
     instance = django_filters.CharFilter(lookup_expr="exact")

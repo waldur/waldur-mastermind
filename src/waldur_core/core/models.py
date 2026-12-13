@@ -410,6 +410,12 @@ class User(
             "Designates whether the user is allowed to receive email notifications."
         ),
     )
+    notifications_seen_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text=_("When the user last opened their list of notifications."),
+    )
     date_joined = models.DateTimeField(_("date joined"), default=django_timezone.now)
     modified = AutoLastModifiedField(_("modified"))
     registration_method = models.CharField(

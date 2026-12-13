@@ -5,8 +5,11 @@ from django.core import mail
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from freezegun import freeze_time
+from rest_framework import test
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.models import Notification
+from waldur_core.logging.models import NotificationDelivery
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.invoices import models, tasks
@@ -123,6 +126,22 @@ class AutomaticSendingTest(TestCase):
         invoice.refresh_from_db()
         self.assertEqual(invoice.state, models.Invoice.States.CREATED)
         self.assertEqual(len(mail.outbox), 1)
+
+    @override_config(SEND_INVOICES_ON_FINALIZATION=True)
+    def test_the_hourly_run_records_nothing_while_the_mail_is_switched_off(self):
+        # The run repeats until each invoice is sent, which a switched-off
+        # mail never is: each run would record every owner again.
+        Notification.objects.filter(key="invoices.notification").update(enabled=False)
+        with freeze_time("2020-01-10"):
+            self.create_invoice()
+        self.finalize()
+
+        for hour in ("2020-02-02 01:30", "2020-02-02 02:30"):
+            with freeze_time(hour), inline_tasks():
+                tasks.send_new_invoices_notification()
+
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertFalse(NotificationDelivery.objects.exists())
 
     @override_config(SEND_INVOICES_ON_FINALIZATION=True)
     def test_zero_total_invoice_is_not_sent(self):
@@ -285,3 +304,41 @@ class ManualSendingTest(TestCase):
 
             tasks.send_invoice_notification(self.invoice.uuid.hex)
         self.assertEqual(len(mail.outbox), 2)
+
+
+@override_settings(WALDUR_INVOICES=INVOICE_SETTINGS)
+class InvoiceNotificationRecordTest(test.APITestCase):
+    """Invoice mails are recorded per owner, about the invoice; configured
+    invoice addresses stay addresses (waldur/waldur-mastermind#1645)."""
+
+    def setUp(self):
+        structure_factories.NotificationFactory(key="invoices.notification")
+        self.fixture = structure_fixtures.CustomerFixture()
+        self.customer = self.fixture.customer
+        self.owner = self.fixture.owner
+        self.invoice = factories.InvoiceFactory(customer=self.customer)
+
+    def send(self):
+        with mock.patch.object(
+            tasks.utils, "create_invoice_pdf", return_value=b"%PDF-"
+        ):
+            tasks.send_invoice_notification(self.invoice.uuid.hex)
+
+    def test_the_owners_are_recorded_as_users(self):
+        self.send()
+
+        row = NotificationDelivery.objects.get()
+        self.assertEqual(row.user, self.owner)
+        self.assertEqual(row.scope, self.invoice)
+        self.assertEqual(row.notification_key, "invoices.notification")
+
+    def test_configured_invoice_addresses_are_recorded_without_a_user(self):
+        self.customer.invoice_emails = "billing@example.com"
+        self.customer.save()
+
+        self.send()
+
+        self.assertEqual(mail.outbox[0].to, ["billing@example.com"])
+        row = NotificationDelivery.objects.get()
+        self.assertIsNone(row.user)
+        self.assertEqual(row.email, "billing@example.com")

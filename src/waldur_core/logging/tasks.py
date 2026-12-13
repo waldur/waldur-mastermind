@@ -882,6 +882,69 @@ def delete_expired_events(batch_size: int = EVENT_RETENTION_BATCH_SIZE) -> int:
     return deleted
 
 
+# Notification records deleted per transaction by
+# delete_expired_notification_deliveries.
+NOTIFICATION_RETENTION_BATCH_SIZE = 5000
+
+
+@shared_task(name="waldur_core.logging.delete_expired_notification_deliveries")
+def delete_expired_notification_deliveries(
+    batch_size: int = NOTIFICATION_RETENTION_BATCH_SIZE,
+) -> int:
+    """Delete per-recipient notification records older than
+    NOTIFICATION_DELIVERY_RETENTION_DAYS.
+
+    WALDUR_CORE["NOTIFICATION_DELIVERY_RETENTION_DAYS"] is a deployment
+    setting, not a runtime one; 0 keeps the records forever. Rows are deleted
+    oldest first in batches, each in its own transaction, skipping rows
+    another run holds. A deleted user's records go with the user.
+
+    Returns the number of records deleted.
+    """
+    retention_days = settings.WALDUR_CORE["NOTIFICATION_DELIVERY_RETENTION_DAYS"]
+    if not retention_days or retention_days < 0:
+        logger.debug(
+            "NOTIFICATION_DELIVERY_RETENTION_DAYS is %s, skipping cleanup",
+            retention_days,
+        )
+        return 0
+
+    try:
+        cutoff = timezone.now() - timedelta(days=retention_days)
+    except OverflowError:
+        logger.warning(
+            "NOTIFICATION_DELIVERY_RETENTION_DAYS is %s, which is too long to "
+            "compute a cutoff date; no notification records are deleted.",
+            retention_days,
+        )
+        return 0
+
+    expired = models.NotificationDelivery.objects.filter(created__lt=cutoff).order_by(
+        "created", "id"
+    )
+    deleted = 0
+    while True:
+        with transaction.atomic():
+            batch = list(
+                expired.select_for_update(skip_locked=True).values_list(
+                    "id", flat=True
+                )[:batch_size]
+            )
+            if not batch:
+                break
+            count, _ = models.NotificationDelivery.objects.filter(id__in=batch).delete()
+        deleted += count
+
+    logger.info(
+        "Deleted %d notification records created before %s "
+        "(NOTIFICATION_DELIVERY_RETENTION_DAYS is %s).",
+        deleted,
+        cutoff.isoformat(),
+        retention_days,
+    )
+    return deleted
+
+
 @shared_task(name="waldur_core.logging.delete_dangling_event_subscriptions")
 def delete_dangling_event_subscriptions() -> None:
     event_subscriptions = models.EventSubscription.objects.all()

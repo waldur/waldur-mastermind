@@ -407,6 +407,8 @@ def offering_orders_need_provider_action(
 
 
 def get_consumer_approvers(order):
+    """Users to tell of an order awaiting the consumer's approval: those who
+    may approve it, mail-eligible only."""
     users = User.objects.none()
 
     if config.NOTIFY_STAFF_ABOUT_APPROVALS:
@@ -418,14 +420,7 @@ def get_consumer_approvers(order):
 
     users |= get_users_with_permission(order.project, PermissionEnum.APPROVE_ORDER)
 
-    approvers = (
-        users.distinct()
-        .exclude(email="")
-        .exclude(notifications_enabled=False)
-        .values_list("email", flat=True)
-    )
-
-    return approvers
+    return users.distinct().exclude(email="").exclude(notifications_enabled=False)
 
 
 def get_resource_end_date_approvers(resource):
@@ -454,6 +449,8 @@ def get_resource_end_date_approvers(resource):
 
 
 def get_provider_approvers(order):
+    """Users to tell of an order awaiting the provider's approval: those who
+    may approve it, mail-eligible only."""
     users = User.objects.none()
 
     if config.NOTIFY_STAFF_ABOUT_APPROVALS:
@@ -472,14 +469,7 @@ def get_provider_approvers(order):
 
     users |= get_users_with_permission(order.offering, PermissionEnum.APPROVE_ORDER)
 
-    approvers = (
-        users.distinct()
-        .exclude(email="")
-        .exclude(notifications_enabled=False)
-        .values_list("email", flat=True)
-    )
-
-    return approvers
+    return users.distinct().exclude(email="").exclude(notifications_enabled=False)
 
 
 def _as_string_list(value, option_name: str) -> list[str]:
@@ -509,13 +499,15 @@ def _get_users_holding_roles(scope, role_names) -> QuerySet:
     return User.objects.filter(id__in=user_ids)
 
 
-def get_new_order_notification_recipients(order) -> list[str]:
-    """Addresses configured on the offering to be notified about a new order.
+def get_new_order_notification_recipients(order) -> list:
+    """Recipients configured on the offering to be notified about a new order:
+    users, then addresses.
 
     Explicit addresses are taken as configured: there is no user behind them, so
     they cannot be filtered by notifications_enabled. Role names are resolved on
     the provider organization and on the offering itself, and the users behind
-    them are filtered like in get_provider_approvers.
+    them are filtered like in get_provider_approvers. An explicit address that
+    is also such a user's is mailed to the user alone.
     """
     secret_options = order.offering.secret_options or {}
     emails = set(
@@ -528,19 +520,25 @@ def get_new_order_notification_recipients(order) -> list[str]:
         secret_options.get("order_notification_roles"), "order_notification_roles"
     )
 
+    users = []
     if role_names:
-        users = _get_users_holding_roles(
+        holders = _get_users_holding_roles(
             order.offering.customer, role_names
         ) | _get_users_holding_roles(order.offering, role_names)
-
-        emails.update(
-            users.distinct()
+        # One account per address, the first by id: accounts that share an
+        # address get the mail once, as when this returned addresses.
+        by_address = {}
+        for user in (
+            holders.distinct()
             .exclude(email="")
             .exclude(notifications_enabled=False)
-            .values_list("email", flat=True)
-        )
+            .order_by("id")
+        ):
+            by_address.setdefault(user.email.lower(), user)
+        users = sorted(by_address.values(), key=lambda user: (user.email, user.id))
 
-    return sorted(emails)
+    user_emails = {user.email.lower() for user in users}
+    return users + sorted(email for email in emails if email.lower() not in user_emails)
 
 
 def get_pending_consumer_terminate_order(resource):

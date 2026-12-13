@@ -577,6 +577,73 @@ class EmailLog(UuidMixin):
         indexes = [models.Index(fields=["-sent_at"])]
 
 
+class NotificationDelivery(UuidMixin):
+    """One notification as one recipient received it, or would have.
+
+    ``broadcast_mail`` writes a row per recipient whatever the outcome: handed
+    to the mail server, failed, or not sent because the notification is
+    switched off on this site. A recipient given as a ``User`` is recorded
+    with the user, who reads the row in the portal; a bare address has no
+    user, and no user's list shows it. A notification that carries a secret
+    (a password, a token, a link with one) is stored with it removed, as in
+    the email log.
+    """
+
+    class Status(models.TextChoices):
+        SENT = "sent", _("Sent")
+        FAILED = "failed", _("Failed")
+        DISABLED = "disabled", _("Disabled on this site")
+        OPTED_OUT = "opted_out", _("Opted out by the user")
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="notification_deliveries",
+        # Covered by the (user, created) index.
+        db_index=False,
+    )
+    email = models.CharField(max_length=320, blank=True)
+    notification_key = models.CharField(max_length=255)
+    subject = models.CharField(max_length=255, blank=True)
+    body_text = models.TextField(blank=True)
+    # As rendered; sanitised when it is served.
+    body_html = models.TextField(blank=True)
+    content_type = models.ForeignKey(
+        ct_models.ContentType, on_delete=models.CASCADE, null=True, blank=True
+    )
+    object_id = models.PositiveIntegerField(null=True, blank=True)
+    scope = ct_fields.GenericForeignKey("content_type", "object_id")
+    email_log = models.ForeignKey(
+        EmailLog,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="notification_deliveries",
+    )
+    message_id = models.CharField(max_length=255, blank=True)
+    status = models.CharField(max_length=20, choices=Status.choices)
+    seen_at = models.DateTimeField(null=True, blank=True)
+    created = AutoCreatedField()
+
+    class Meta:
+        ordering = ["-created", "-id"]
+        indexes = [
+            models.Index(fields=["user", "-created"], name="logging_notif_user_idx"),
+            models.Index(
+                fields=["user"],
+                condition=models.Q(seen_at__isnull=True),
+                name="logging_notif_unseen_idx",
+            ),
+            # The daily retention cleanup deletes by age.
+            models.Index(fields=["created"], name="logging_notif_created_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.notification_key} to {self.email} ({self.status})"
+
+
 class SystemLog(TimeStampedModel):
     """Stores system logs from API, Worker, and Beat processes for staff viewing."""
 

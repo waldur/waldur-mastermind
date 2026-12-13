@@ -226,7 +226,7 @@ class OfferingTeamViewTest(ProviderTeamBase):
             recipient="responsible_role",
         )
         mails = tasks.step_event_mails(self.instance, "step_started", [rule])
-        sent = next(m for m in mails if self.manager_a.email in m.recipients)
+        sent = next(m for m in mails if self.manager_a in m.recipients)
         # Not the call managers' page, which the offering's managers
         # cannot open.
         self.assertEqual(sent.context["proposal_url"], self.provider_url())
