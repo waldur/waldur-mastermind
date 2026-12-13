@@ -32,7 +32,7 @@ from django.core.mail.utils import DNS_NAME
 from django.core.management.base import BaseCommand
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
-from django.db.models import F, Subquery
+from django.db.models import CharField, F, Func, Subquery, Value
 from django.db.models.fields import PositiveIntegerField
 from django.db.models.sql.query import get_order_dir
 from django.http import HttpRequest, QueryDict
@@ -370,6 +370,53 @@ def build_email(
 
 # What the email log keeps in place of a secret the mail carried.
 REDACTED = "[removed]"
+
+# The paths of the links that carry a secret, and the phrase before a
+# generated password: what the email log held before such mails were logged
+# redacted. A logged mail containing any of them, or REDACTED, may have
+# carried a secret. The migration that cleaned the old rows (logging 0034)
+# keeps its own copy, as migrations do.
+SECRET_LINK_PATHS = (
+    "invitation/",
+    "invitation_approve/",
+    "invitation_reject/",
+    "user_email_change/",
+    "reviewer-invitation/",
+    "chat-email/unsubscribe/",
+    "support/feedback/?token=",
+)
+SECRET_MARKERS = (REDACTED, *SECRET_LINK_PATHS, "Your password is ")
+
+
+ASCII_UPPERCASE = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+ASCII_LOWERCASE = "abcdefghijklmnopqrstuvwxyz"
+_ASCII_LOWER = str.maketrans(ASCII_UPPERCASE, ASCII_LOWERCASE)
+
+
+def fold_address_case(address: str) -> str:
+    """``address`` with A-Z lower-cased and every other character kept.
+
+    Unicode case mapping folds some characters into ASCII (the Kelvin sign
+    U+212A lowers to ``k``), and Python and the database do not fold alike,
+    so two different addresses could compare equal on one side only. Only
+    ASCII letters are folded, the same way in Python and in SQL
+    (``translate(x, ASCII_UPPERCASE, ASCII_LOWERCASE)``).
+    """
+    return (address or "").translate(_ASCII_LOWER)
+
+
+def fold_address_case_sql(field: str) -> Func:
+    """``field`` folded in SQL exactly as ``fold_address_case`` folds in
+    Python: ``translate()`` lower-cases A-Z and keeps every other character,
+    whatever the database's collation makes of ``UPPER()``."""
+    return Func(
+        F(field),
+        Value(ASCII_UPPERCASE),
+        Value(ASCII_LOWERCASE),
+        function="translate",
+        output_field=CharField(),
+    )
+
 
 # Shorter values are left alone: a secret is a password, a token or a link
 # carrying one, and replacing a short word everywhere would garble the copy.

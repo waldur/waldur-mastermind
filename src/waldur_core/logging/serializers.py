@@ -538,12 +538,41 @@ class NotificationDeliveryListSerializer(serializers.ListSerializer):
         return super().to_representation(items)
 
 
+class NotificationUrlField(serializers.HyperlinkedIdentityField):
+    """Links a row by its uuid. An email log row matched by address is shown
+    as a record that is never saved, so it has no pk, which would make the
+    default field give no link."""
+
+    def get_url(self, obj, view_name, request, format):
+        return self.reverse(
+            view_name,
+            kwargs={self.lookup_url_kwarg: getattr(obj, self.lookup_field)},
+            request=request,
+            format=format,
+        )
+
+
 class MyNotificationSerializer(serializers.HyperlinkedModelSerializer):
     """A notification as its recipient sees it in the portal."""
+
+    serializer_url_field = NotificationUrlField
 
     body_html = serializers.SerializerMethodField()
     scope_type = serializers.SerializerMethodField()
     scope_uuid = serializers.SerializerMethodField()
+    source = serializers.ChoiceField(
+        source="notification_source",
+        choices=models.NotificationSource.choices,
+        read_only=True,
+        help_text="The per-recipient record, or the email log for mail sent "
+        "before the records were kept or without one.",
+    )
+    matched_by_address = serializers.BooleanField(
+        read_only=True,
+        help_text="Shown because it was sent to the user's address, not "
+        "recorded for the user: read-only, and its email is the user's own "
+        "address, whoever else received it.",
+    )
 
     class Meta:
         model = models.NotificationDelivery
@@ -561,6 +590,8 @@ class MyNotificationSerializer(serializers.HyperlinkedModelSerializer):
             "seen_at",
             "scope_type",
             "scope_uuid",
+            "source",
+            "matched_by_address",
         )
         read_only_fields = fields
         extra_kwargs = {
@@ -609,6 +640,10 @@ class MyNotificationSerializer(serializers.HyperlinkedModelSerializer):
 class NotificationDeliverySerializer(MyNotificationSerializer):
     """A notification record as staff and support see it."""
 
+    # Every row here is a record as it is: nothing is matched by address.
+    source = None
+    matched_by_address = None
+
     user_uuid = serializers.SlugRelatedField(
         source="user", slug_field="uuid", read_only=True, allow_null=True
     )
@@ -621,7 +656,11 @@ class NotificationDeliverySerializer(MyNotificationSerializer):
 
     class Meta(MyNotificationSerializer.Meta):
         fields = (
-            *MyNotificationSerializer.Meta.fields,
+            *(
+                field
+                for field in MyNotificationSerializer.Meta.fields
+                if field not in ("source", "matched_by_address")
+            ),
             "user_uuid",
             "user_username",
             "email_log_uuid",
