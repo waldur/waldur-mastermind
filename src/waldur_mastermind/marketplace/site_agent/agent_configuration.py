@@ -310,6 +310,94 @@ def _strip_secrets(schema: dict[str, Any]) -> dict[str, Any]:
     return schema
 
 
+# Context key of AgentConfigurationSerializer: the backend_settings paths, as
+# lists of segments, whose value is supplied later -- by an offering template's
+# parameter -- so the catalogue's "required" does not apply to them yet.
+DEFERRED_SETTINGS = "deferred_settings"
+# Deeper than any plugin schema nests; bounds a $ref that refers to itself.
+_SCHEMA_MAX_DEPTH = 20
+
+
+def without_required(
+    schema: dict[str, Any], paths: Iterable[list[str | int]]
+) -> dict[str, Any]:
+    """A settings JSON Schema that does not require the settings at the given
+    paths, at any depth: a copy, or the schema itself when there is nothing
+    to relax (every ordinary configuration write), which is never mutated.
+
+    A path is followed as ``_drop_required`` describes, so a setting required
+    inside an optional block, such as SLURM's rest_api.url, is found under its
+    Optional[...] wrapper.
+    """
+    relaxed = [list(path) for path in paths if path]
+    if not relaxed:
+        return schema
+    schema = copy.deepcopy(schema)
+    for path in relaxed:
+        _drop_required(schema, schema, path, 0)
+    return schema
+
+
+def required_settings(
+    configuration: dict[str, Any], paths: Iterable[list[str | int]]
+) -> list[list[str | int]]:
+    """Those of the backend_settings paths that a catalogue backend of the
+    configuration requires: the ones ``without_required`` would relax.
+    Custom backends declare no schema, so they require nothing here."""
+    schemas = []
+    for field in ROLE_FIELDS:
+        plugin = get_plugin(configuration.get(field) or "")
+        if plugin and plugin.get("settings_schema"):
+            schemas.append(_strip_secrets(plugin["settings_schema"]))
+    return [
+        list(path)
+        for path in paths
+        if path
+        and any(without_required(schema, [path]) != schema for schema in schemas)
+    ]
+
+
+def _drop_required(
+    root: dict[str, Any], node: Any, segments: list[str | int], depth: int
+) -> None:
+    """Drop the path's last segment from ``required`` wherever it applies.
+
+    Followed: ``properties``, ``additionalProperties`` (a mapping of entries),
+    ``items`` (an integer segment), ``#/$defs/...`` references and every branch
+    of ``anyOf``/``oneOf``/``allOf``. Relaxing a list item, or a field of a
+    shared ``$defs`` entry, relaxes it for every item and wherever that entry
+    is used. That is wider than the one path, but only for the template check:
+    the offering imported from the filled-in template is validated against the
+    full schema. Anything else -- ``patternProperties``, ``prefixItems``,
+    ``if``/``then``, a reference outside ``#/$defs`` -- is not followed, so the
+    setting stays required there: it fails closed.
+    """
+    if depth > _SCHEMA_MAX_DEPTH or not isinstance(node, dict):
+        return
+    ref = node.get("$ref")
+    if isinstance(ref, str) and ref.startswith("#/$defs/"):
+        definition = (root.get("$defs") or {}).get(ref.rsplit("/", 1)[-1])
+        _drop_required(root, definition, segments, depth + 1)
+    for key in ("anyOf", "oneOf", "allOf"):
+        for option in node.get(key) or []:
+            _drop_required(root, option, segments, depth + 1)
+    head, rest = segments[0], segments[1:]
+    if isinstance(head, int):
+        if rest:
+            _drop_required(root, node.get("items"), rest, depth + 1)
+        return
+    if not rest:
+        required = node.get("required")
+        if isinstance(required, list) and head in required:
+            node["required"] = [name for name in required if name != head]
+        return
+    properties = node.get("properties")
+    if isinstance(properties, dict) and head in properties:
+        _drop_required(root, properties[head], rest, depth + 1)
+    elif isinstance(node.get("additionalProperties"), dict):
+        _drop_required(root, node["additionalProperties"], rest, depth + 1)
+
+
 def _is_secret(prop: object) -> bool:
     return isinstance(prop, dict) and prop.get("secret") is True
 
@@ -604,8 +692,11 @@ class AgentConfigurationSerializer(serializers.Serializer):
         settings = attrs.get("backend_settings") or {}
         settings_errors = self._secret_errors(settings)
         if not settings_errors:
+            deferred = list(self.context.get(DEFERRED_SETTINGS) or ())
             schemas = {
-                name: _strip_secrets(plugin["settings_schema"])
+                name: without_required(
+                    _strip_secrets(plugin["settings_schema"]), deferred
+                )
                 for name, plugin in plugins.items()
                 if plugin.get("settings_schema")
             }

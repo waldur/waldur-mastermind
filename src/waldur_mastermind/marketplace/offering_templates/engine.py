@@ -179,7 +179,6 @@ SECRET_MESSAGE = (
     "they belong to."
 )
 
-REQUIRED_SETTING_MESSAGE = "This setting is required."
 NAME_TAKEN = "An offering template with this name already exists."
 
 
@@ -465,37 +464,56 @@ def _leaves(segments: list[str | int]) -> frozenset | None:
     return frozenset()
 
 
+BACKEND_SETTINGS_PREFIX = "agent_configuration.backend_settings."
+
+
 def _check_agent_configuration(configuration, targets: set[str]) -> dict:
     """Validate the agent configuration as an offering's would be.
 
     A setting a parameter fills is missing from the document by design, so
-    the catalogue's "required" does not apply to it.
+    the catalogue's "required" does not apply to it, at any depth: a template
+    may hold rest_api without its url when a parameter fills
+    agent_configuration.backend_settings.rest_api.url. Everything else in the
+    block is checked as usual, and the offering created from the template is
+    checked whole once the parameter has filled it.
     """
+    deferred = [
+        split_path(target[len(BACKEND_SETTINGS_PREFIX) :])
+        for target in sorted(targets)
+        if target.startswith(BACKEND_SETTINGS_PREFIX)
+    ]
     serializer = site_agent_configuration.AgentConfigurationSerializer(
-        data=configuration
+        data=configuration,
+        context={site_agent_configuration.DEFERRED_SETTINGS: deferred},
     )
-    if serializer.is_valid():
-        return serializer.validated_data
-    errors = copy.deepcopy(serializer.errors)
-    settings_errors = errors.get("backend_settings")
-    if isinstance(settings_errors, dict):
-        for name in list(settings_errors):
-            if f"agent_configuration.backend_settings.{name}" not in targets:
-                continue
-            remaining = [
-                message
-                for message in settings_errors[name]
-                if not str(message).endswith(REQUIRED_SETTING_MESSAGE)
-            ]
-            if remaining:
-                settings_errors[name] = remaining
-            else:
-                del settings_errors[name]
-        if not settings_errors:
-            del errors["backend_settings"]
-    if errors:
-        raise serializers.ValidationError({"agent_configuration": errors})
-    return configuration
+    if not serializer.is_valid():
+        raise serializers.ValidationError({"agent_configuration": serializer.errors})
+    return serializer.validated_data
+
+
+def _check_optional_parameters(configuration: dict, parameters: list[dict]) -> None:
+    """Refuse an optional parameter without a default that fills a setting
+    the agent requires: left without a value, the offering would lack it, and
+    the import would refuse it in words that name neither."""
+    for index, parameter in enumerate(parameters):
+        if parameter["required"] or parameter.get("default") is not None:
+            continue
+        paths = [
+            path
+            for path in parameter["paths"]
+            if path.startswith(BACKEND_SETTINGS_PREFIX)
+        ]
+        required = site_agent_configuration.required_settings(
+            configuration,
+            [split_path(path[len(BACKEND_SETTINGS_PREFIX) :]) for path in paths],
+        )
+        if required:
+            path = BACKEND_SETTINGS_PREFIX + ".".join(str(s) for s in required[0])
+            raise _error(
+                f"{PARAMETERS_KEY}.{index}.required",
+                f"{path} is a setting the agent requires: make parameter "
+                f"{parameter['key']} required, or give it a default.",
+            )
 
 
 def find_secrets(document: dict) -> list[str]:
@@ -671,6 +689,7 @@ def check_document(document, offering_type: str) -> dict:
     if "agent_configuration" in document:
         if not isinstance(document["agent_configuration"], dict):
             raise _error("agent_configuration", "Expected a mapping.")
+        _check_optional_parameters(document["agent_configuration"], parameters)
         _check_agent_configuration(
             document["agent_configuration"], parameter_targets(parameters)
         )
