@@ -1132,6 +1132,7 @@ class Command(BaseCommand):
                     if user_role.expiration_time
                     else None,
                     "is_active": user_role.is_active,
+                    "grant_reason": user_role.grant_reason,
                     "created": user_role.created.isoformat()
                     if user_role.created
                     else None,

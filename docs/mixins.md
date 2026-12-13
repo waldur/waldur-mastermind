@@ -10,12 +10,14 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`DependenciesInfoMixin`](#dependenciesinfomixin) | `waldur_core.checklist.serializers` | Serves a question's ``dependencies_info``: the conditions on other questions'... |
 | [`ColumnRuleMixin`](#columnrulemixin) | `waldur_core.checklist.tests.test_column_rules` | No description available |
 | [`CountLimitMixin`](#countlimitmixin) | `waldur_core.checklist.tests.test_count_limits` | No description available |
+| [`FormMixin`](#formmixin) | `waldur_core.checklist.tests.test_duplicate` | A form with a select question, a question shown for one of its options, a sec... |
 | [`LatestAnswerTestMixin`](#latestanswertestmixin) | `waldur_core.checklist.tests.test_latest_answers` | No description available |
 | [`LayoutMixin`](#layoutmixin) | `waldur_core.checklist.tests.test_layout_elements` | No description available |
 | [`PageCountCacheMixin`](#pagecountcachemixin) | `waldur_core.checklist.tests.test_pdf_page_limit` | Each test counts afresh: the page counts of a process are kept |
 | [`RepeatingGroupMixin`](#repeatinggroupmixin) | `waldur_core.checklist.tests.test_repeating_group` | No description available |
 | [`TopLevelRuleMixin`](#toplevelrulemixin) | `waldur_core.checklist.tests.test_repeating_group` | A group whose required "Cores" column is shown only while the top-level quest... |
 | [`ChecklistEditGuardMixin`](#checklisteditguardmixin) | `waldur_core.checklist.views` | Runs the checklist edit guards before a question, option or dependency is wri... |
+| [`ChecklistEditorMixin`](#checklisteditormixin) | `waldur_core.checklist.views` | Staff reach every checklist |
 | [`ConstanceTableMixin`](#constancetablemixin) | `waldur_core.configuration.tests.utils` | Gives a test django-constance's settings table |
 | [`ExcludedFieldsAdminMixin`](#excludedfieldsadminmixin) | `waldur_core.core.admin` | This mixin allows to toggle display of fields in Django model admin according... |
 | [`ExtraActionsMixin`](#extraactionsmixin) | `waldur_core.core.admin` | Allows to add extra actions to admin list page |
@@ -161,8 +163,6 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`AgentConfigurationTrustTestMixin`](#agentconfigurationtrusttestmixin) | `waldur_mastermind.marketplace.tests.test_agent_configuration_trust` | An offering with a SLURM agent configuration, its owner, service provider man... |
 | [`CustomerRuleMixin`](#customerrulemixin) | `waldur_mastermind.marketplace.tests.test_customer_order_auto_approval` | An offering whose plan costs 50 a month, and helpers for both rules |
 | [`DerivedLimitsOrderMixin`](#derivedlimitsordermixin) | `waldur_mastermind.marketplace.tests.test_derived_limits` | No description available |
-| [`CustomerVpcMixin`](#customervpcmixin) | `waldur_mastermind.marketplace.tests.test_k8s_customer_vpc` | No description available |
-| [`SitesMixin`](#sitesmixin) | `waldur_mastermind.marketplace.tests.test_k8s_sites` | Three OpenStack tenant offerings with overlapping flavors |
 | [`LimitChangeOrderQuoteMixin`](#limitchangeorderquotemixin) | `waldur_mastermind.marketplace.tests.test_limit_change_order_quote` | No description available |
 | [`SecretAbsenceMixin`](#secretabsencemixin) | `waldur_mastermind.marketplace.tests.test_network_options` | No description available |
 | [`LimitActionPermissionMixin`](#limitactionpermissionmixin) | `waldur_mastermind.marketplace.tests.test_order_creation_permission` | No description available |
@@ -175,6 +175,8 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`OrderValidationTokenScopeMixin`](#ordervalidationtokenscopemixin) | `waldur_mastermind.marketplace.tests.test_token_scope_order_validation` | A subclass builds the offering and says how the limit refuses an order (``ref... |
 | [`OfferingUsageMixin`](#offeringusagemixin) | `waldur_mastermind.marketplace.usage.views` | Shared logic for customer/project per-offering usage ViewSets |
 | [`ProviderPlanUsageMixin`](#providerplanusagemixin) | `waldur_mastermind.marketplace.usage.views` | Usage reported against the provider's plans |
+| [`CustomerVpcMixin`](#customervpcmixin) | `waldur_mastermind.marketplace_k8s.tests.test_k8s_customer_vpc` | No description available |
+| [`SitesMixin`](#sitesmixin) | `waldur_mastermind.marketplace_k8s.tests.test_k8s_sites` | Three OpenStack tenant offerings with overlapping flavors |
 | [`TenantMixin`](#tenantmixin) | `waldur_mastermind.marketplace_openstack.processors` | No description available |
 | [`AggregateFixtureMixin`](#aggregatefixturemixin) | `waldur_mastermind.marketplace_openstack.tests.test_aggregate_offerings` | No description available |
 | [`ConcealmentMixin`](#concealmentmixin) | `waldur_mastermind.marketplace_openstack.tests.test_plugin_resource_concealment` | No description available |
@@ -205,6 +207,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ApplicantIdentityTestMixin`](#applicantidentitytestmixin) | `waldur_mastermind.proposal.tests.test_applicant_identity_paths` | No description available |
 | [`TeamTestMixin`](#teamtestmixin) | `waldur_mastermind.proposal.tests.test_applicant_team` | A proposal whose author manages it, with a second manager and a member, on a ... |
 | [`AssignmentBatchTestMixin`](#assignmentbatchtestmixin) | `waldur_mastermind.proposal.tests.test_assignment_batch_notifications` | No description available |
+| [`OwnedFormsMixin`](#ownedformsmixin) | `waldur_mastermind.proposal.tests.test_call_owned_forms` | No description available |
 | [`PanelsTestMixin`](#panelstestmixin) | `waldur_mastermind.proposal.tests.test_call_panels` | Two panels, physics and chemistry, each with a chair and members; a chair ass... |
 | [`CallStepsTestMixin`](#callstepstestmixin) | `waldur_mastermind.proposal.tests.test_call_steps` | No description available |
 | [`HeldDecisionMixin`](#helddecisionmixin) | `waldur_mastermind.proposal.tests.test_call_workflow_reads` | A proposal whose approved allocation decision is held for the round's publica... |
@@ -347,6 +350,15 @@ questions' answers that show it. Declare the field as a
 
 **Description:** No description available.
 
+### FormMixin
+
+**Module:** `waldur_core.checklist.tests.test_duplicate`
+
+**Description:**
+
+A form with a select question, a question shown for one of its
+options, a section and a repeating group with rules across rows.
+
 ### LatestAnswerTestMixin
 
 **Module:** `waldur_core.checklist.tests.test_latest_answers`
@@ -392,6 +404,18 @@ top-level question "Runs in parallel" is answered yes.
 
 Runs the checklist edit guards before a question, option or dependency
 is written, so a checklist an app has locked can't be changed from here.
+
+**Base classes:** `ChecklistEditorMixin`
+
+### ChecklistEditorMixin
+
+**Module:** `waldur_core.checklist.views`
+
+**Description:**
+
+Staff reach every checklist. Anyone else reaches, through the view's
+``editor_actions``, only the checklists an app lets them read, changes
+only those it lets them edit, and changes none that has answers.
 
 ### ConstanceTableMixin
 
@@ -2141,24 +2165,6 @@ An offering whose plan costs 50 a month, and helpers for both rules.
 
 **Description:** No description available.
 
-### CustomerVpcMixin
-
-**Module:** `waldur_mastermind.marketplace.tests.test_k8s_customer_vpc`
-
-**Description:** No description available.
-
-### SitesMixin
-
-**Module:** `waldur_mastermind.marketplace.tests.test_k8s_sites`
-
-**Description:**
-
-Three OpenStack tenant offerings with overlapping flavors.
-
-m1.small and m1.large exist on every site with the same size; m1.odd
-exists everywhere but is bigger on the third site; only-first exists on
-the first site alone.
-
 ### LimitChangeOrderQuoteMixin
 
 **Module:** `waldur_mastermind.marketplace.tests.test_limit_change_order_quote`
@@ -2254,6 +2260,24 @@ Usage reported against the provider's plans.
 Its action is served under /api/marketplace-plans/: the composition root,
 waldur_mastermind.marketplace.provider_plans, mixes it into
 ProviderPlanViewSet.
+
+### CustomerVpcMixin
+
+**Module:** `waldur_mastermind.marketplace_k8s.tests.test_k8s_customer_vpc`
+
+**Description:** No description available.
+
+### SitesMixin
+
+**Module:** `waldur_mastermind.marketplace_k8s.tests.test_k8s_sites`
+
+**Description:**
+
+Three OpenStack tenant offerings with overlapping flavors.
+
+m1.small and m1.large exist on every site with the same size; m1.odd
+exists everywhere but is bigger on the third site; only-first exists on
+the first site alone.
 
 ### TenantMixin
 
@@ -2613,6 +2637,12 @@ member, on a call whose first step after the check is the applicant's.
 ### AssignmentBatchTestMixin
 
 **Module:** `waldur_mastermind.proposal.tests.test_assignment_batch_notifications`
+
+**Description:** No description available.
+
+### OwnedFormsMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_call_owned_forms`
 
 **Description:** No description available.
 

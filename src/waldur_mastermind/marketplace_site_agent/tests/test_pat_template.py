@@ -1100,6 +1100,27 @@ class MultiOfferingAgentUserTest(MultiOfferingAgentMixin, test.APITestCase):
             2,
         )
 
+    def test_long_offering_names_are_cut_to_the_last_name_column(self):
+        offerings = [self.offering, self.sibling] + [
+            marketplace_factories.OfferingFactory(
+                customer=self.offering.customer,
+                type=marketplace_enums.SITE_AGENT_OFFERING,
+            )
+            for _ in range(3)
+        ]
+        for offering in offerings:
+            offering.name = "E2E Cluster Monthly"
+            offering.save(update_fields=["name"])
+        names = ", ".join(offering.name for offering in offerings)
+        max_length = User._meta.get_field("last_name").max_length
+        self.assertGreater(len(names), max_length)
+
+        response = self.create_agent(*offerings)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        agent = User.objects.get(uuid=response.data["user_uuid"])
+        self.assertEqual(agent.last_name, names[:max_length])
+
     def test_an_offering_that_cannot_be_a_target_leaves_nothing_behind(self):
         # Its organization is no service provider: the agent could not start.
         stray = marketplace_factories.OfferingFactory(

@@ -37,7 +37,6 @@ from waldur_mastermind.marketplace.catalog import serializers as catalog_seriali
 from waldur_mastermind.marketplace.catalog.options import (
     display_limits,
     option_order,
-    resource_references,
 )
 from waldur_mastermind.marketplace.catalog.services._common import OfferingActor
 from waldur_mastermind.marketplace.enums import BillingTypes, normalize_offering_type
@@ -786,9 +785,6 @@ def _import_option_forms(offering, offering_data, import_data):
                 getattr(offering, key),
                 offering.customer,
                 resource_options=key == "resource_options",
-            )
-            resource_references.check_offering_references(
-                getattr(offering, key), offering.customer
             )
         except rf_exceptions.ValidationError as e:
             raise rf_exceptions.ValidationError({key: e.detail})

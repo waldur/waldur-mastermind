@@ -7214,15 +7214,25 @@ class ProposalViewSet(
                 }
             )
 
+    def can_see_grant_reasons(self, request, scope):
+        # Those overseeing the call manage the proposal team (see
+        # can_manage_role_by_oversight), so they see why its roles were granted.
+        return super().can_see_grant_reasons(
+            request, scope
+        ) or proposal_permissions.oversees_proposal_call(request, scope)
+
     def filter_user_roles_representation(self, data, scope, request):
+        data = super().filter_user_roles_representation(data, scope, request)
         concealed = self._concealed_team_attributes(scope, request)
         if concealed is None:
             return data
-        # Reviewer-only viewer. Role expiration is team-admin metadata
-        # irrelevant to evaluation; identity follows the call's applicant
-        # visibility config, exactly as on the proposal itself.
+        # Reviewer-only viewer. Role expiration and the reason a role was
+        # granted are team-admin metadata irrelevant to evaluation; identity
+        # follows the call's applicant visibility config, exactly as on the
+        # proposal itself.
         for item in data:
             item.pop("expiration_time", None)
+            item.pop("grant_reason", None)
         return serializers.filter_team_member_fields(data, concealed)
 
     def filter_checklist_response(self, data, obj, request):

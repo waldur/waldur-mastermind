@@ -3,13 +3,19 @@ from decimal import Decimal
 
 from ddt import data, ddt
 from rest_framework import serializers, status, test
+from rest_framework.request import ForcedAuthentication, Request
+from rest_framework.test import APIRequestFactory
 
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace import models, offering_templates
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.enums import BASIC_OFFERING, SITE_AGENT_OFFERING
+from waldur_mastermind.marketplace.site_agent import (
+    agent_configuration as site_agent_configuration,
+)
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.test_offering_templates import (
     LIST_URL,
@@ -888,3 +894,190 @@ class DocumentDiffTest(test.APITestCase):
         self.assertEqual(self.paths(expected, actual), [])
         actual["plans"].reverse()
         self.assertEqual(self.paths(expected, actual), [])
+
+
+def actor_for(user):
+    request = Request(
+        APIRequestFactory().post("/"),
+        authenticators=[ForcedAuthentication(user, None)],
+    )
+    return catalog_services.OfferingActor.from_request(request)
+
+
+NO_FORM = "slurm: Does not match any allowed form of this setting."
+
+
+def rest_api_document(rest_api=None, username_parameter=False):
+    """A SLURM template over slurmrestd whose endpoint a parameter fills:
+    rest_api.url and rest_api.username are required inside the block."""
+    document = priced_document()
+    settings = document["agent_configuration"]["backend_settings"]
+    settings["execution_mode"] = "rest"
+    settings["rest_api"] = (
+        {"username": "slurm", "api_version": "v0.0.43"}
+        if rest_api is None
+        else rest_api
+    )
+    document["parameters"].append(
+        {
+            "key": "rest_api_url",
+            "label": "slurmrestd URL",
+            "paths": ["agent_configuration.backend_settings.rest_api.url"],
+        }
+    )
+    if username_parameter:
+        document["parameters"].append(
+            {
+                "key": "rest_api_username",
+                "label": "slurmrestd user",
+                "paths": ["agent_configuration.backend_settings.rest_api.username"],
+            }
+        )
+    return document
+
+
+class NestedRequiredSettingParameterTest(BaseCreateOfferingTest):
+    """A parameter may fill a setting required inside a nested block."""
+
+    def setUp(self):
+        super().setUp()
+        self.template = make_template(rest_api_document(), name="SLURM REST")
+
+    def test_template_leaves_nested_required_setting_to_a_parameter(self):
+        document = offering_templates.check_document(
+            rest_api_document(), SITE_AGENT_OFFERING
+        )
+        self.assertNotIn(
+            "url", document["agent_configuration"]["backend_settings"]["rest_api"]
+        )
+
+    def test_every_required_setting_of_a_block_may_be_a_parameter(self):
+        offering_templates.check_document(
+            rest_api_document(rest_api={}, username_parameter=True),
+            SITE_AGENT_OFFERING,
+        )
+
+    def rest_api_errors(self, document):
+        with self.assertRaises(serializers.ValidationError) as context:
+            offering_templates.check_document(document, SITE_AGENT_OFFERING)
+        return context.exception.detail["agent_configuration"]["backend_settings"]
+
+    def test_nested_required_setting_no_parameter_fills_is_refused(self):
+        document = rest_api_document()
+        document["parameters"].pop()
+        self.assertEqual(self.rest_api_errors(document), {"rest_api": [NO_FORM]})
+
+    def test_other_problems_of_the_block_are_still_refused(self):
+        valid = rest_api_document(rest_api={"username": "slurm", "timeout": 10})
+        offering_templates.check_document(valid, SITE_AGENT_OFFERING)
+        document = rest_api_document(rest_api={"username": "slurm", "timeout": "soon"})
+        self.assertEqual(self.rest_api_errors(document), {"rest_api": [NO_FORM]})
+
+    def test_optional_parameter_without_default_is_refused(self):
+        document = rest_api_document()
+        document["parameters"][-1]["required"] = False
+        index = len(document["parameters"]) - 1
+        with self.assertRaises(serializers.ValidationError) as context:
+            offering_templates.check_document(document, SITE_AGENT_OFFERING)
+        messages = context.exception.detail[f"parameters.{index}.required"]
+        self.assertIn(
+            "agent_configuration.backend_settings.rest_api.url", str(messages[0])
+        )
+        self.assertIn("rest_api_url", str(messages[0]))
+
+    def test_optional_parameter_with_default_is_accepted(self):
+        document = rest_api_document()
+        document["parameters"][-1].update(
+            required=False, default="http://slurmrestd:6820"
+        )
+        offering_templates.check_document(document, SITE_AGENT_OFFERING)
+
+    def test_template_check_leaves_the_catalogue_schema_alone(self):
+        offering_templates.check_document(rest_api_document(), SITE_AGENT_OFFERING)
+        configuration = rest_api_document()["agent_configuration"]
+        serializer = site_agent_configuration.AgentConfigurationSerializer(
+            data=configuration
+        )
+        self.assertFalse(serializer.is_valid())
+        self.assertIn(NO_FORM, serializer.errors["backend_settings"]["rest_api"])
+        with self.assertRaises(serializers.ValidationError) as context:
+            catalog_services.import_offering_document(
+                import_data={
+                    "offering": {"name": "Alps", "type": SITE_AGENT_OFFERING},
+                    "agent_configuration": configuration,
+                },
+                params={"customer": self.customer, "category": self.category},
+                actor=actor_for(self.staff),
+            )
+        self.assertIn("rest_api", str(context.exception.detail))
+        self.assertFalse(models.Offering.objects.exists())
+
+    def test_creating_without_the_parameter_names_it(self):
+        response = self.create_offering()
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            response.data["parameters"],
+            {"rest_api_url": [offering_templates.REQUIRED_PARAMETER_MESSAGE]},
+        )
+        self.assertFalse(models.Offering.objects.exists())
+
+    def test_creating_with_the_parameter_fills_the_block(self):
+        response = self.create_offering(
+            parameters={**PARAMETERS, "rest_api_url": "http://slurmrestd:6820"}
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        offering = models.Offering.objects.get(uuid=response.data["offering_uuid"])
+        self.assertEqual(
+            offering.agent_configuration["backend_settings"]["rest_api"],
+            {
+                "username": "slurm",
+                "api_version": "v0.0.43",
+                "url": "http://slurmrestd:6820",
+            },
+        )
+
+
+class WithoutRequiredTest(test.APITestCase):
+    SCHEMA = {
+        "type": "object",
+        "properties": {
+            "block": {"anyOf": [{"$ref": "#/$defs/Block"}, {"type": "null"}]},
+            "entries": {"type": "array", "items": {"$ref": "#/$defs/Block"}},
+            "loop": {"$ref": "#/$defs/Loop"},
+        },
+        "required": ["top"],
+        "$defs": {
+            "Block": {
+                "type": "object",
+                "properties": {"url": {"type": "string"}},
+                "required": ["url", "user"],
+            },
+            "Loop": {"$ref": "#/$defs/Loop"},
+        },
+    }
+
+    def relax(self, *paths):
+        schema = copy.deepcopy(self.SCHEMA)
+        relaxed = site_agent_configuration.without_required(schema, paths)
+        self.assertEqual(schema, self.SCHEMA)
+        return relaxed
+
+    def test_nothing_to_relax_returns_the_schema_itself(self):
+        self.assertIs(
+            site_agent_configuration.without_required(self.SCHEMA, []), self.SCHEMA
+        )
+
+    def test_ref_through_any_of(self):
+        relaxed = self.relax(["block", "url"])
+        self.assertEqual(relaxed["$defs"]["Block"]["required"], ["user"])
+        self.assertEqual(relaxed["required"], ["top"])
+
+    def test_list_items(self):
+        relaxed = self.relax(["entries", 0, "user"])
+        self.assertEqual(relaxed["$defs"]["Block"]["required"], ["url"])
+
+    def test_self_referencing_ref_ends(self):
+        self.assertEqual(self.relax(["loop", "x"]), self.SCHEMA)
+
+    def test_top_level(self):
+        self.assertEqual(self.relax(["top"])["required"], [])

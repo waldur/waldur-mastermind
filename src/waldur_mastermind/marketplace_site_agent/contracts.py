@@ -239,7 +239,8 @@ def _offering_user_state_fields():
 CONTRACTS = [
     MessageContract(
         name="OrderMessage",
-        description="Sent on every state transition of an order.",
+        description="Sent on every state transition of an order, and on the "
+        "creation of one placed pending-provider or executing.",
         producers=[
             "marketplace/site_agent/handlers.py:send_order_state_change_to_message_queue",
         ],
@@ -254,7 +255,8 @@ CONTRACTS = [
     ),
     MessageContract(
         name="PendingOrderMessage",
-        description="Periodic resend of pending orders (hourly task).",
+        description="Periodic resend (hourly task) of pending-provider orders "
+        "and of executing orders unchanged for an hour.",
         producers=[
             "marketplace_site_agent/tasks.py:send_messages_about_pending_orders",
         ],

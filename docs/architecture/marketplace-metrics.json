@@ -75,13 +75,13 @@
       "target": "0 unignored",
       "ratchet": {
         "bypass_imports": {
-          "value": 218,
+          "value": 215,
           "better": "lower"
         }
       },
       "info": {
-        "read_model_imports": 445,
-        "public_imports": 451
+        "read_model_imports": 448,
+        "public_imports": 452
       }
     },
     "M6": {
@@ -162,7 +162,7 @@
       "target": "all services, events, pricing",
       "ratchet": {
         "pyright_files": {
-          "value": 29,
+          "value": 31,
           "better": "higher"
         }
       },

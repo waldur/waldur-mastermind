@@ -474,10 +474,7 @@ def update_offering_resource_options(
 
 def _paired(resource_options, order_options):
     """``resource_options`` with the options that follow ``order_options``."""
-    return option_types.pair_resource_options(
-        derived_limits.pair_resource_options(resource_options, order_options),
-        order_options,
-    )
+    return option_types.pair_resource_options(resource_options, order_options)
 
 
 def normalize_offering_options(data: dict[str, Any]) -> dict[str, Any]:

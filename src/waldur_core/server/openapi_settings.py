@@ -175,6 +175,12 @@ SPECTACULAR_SETTINGS = {
         # The site agent's log level keeps the name it had before another
         # field named "level" (a DR validation level) joined the schema.
         "LevelEnum": LogLevel.CHOICES,
+        # A per-recipient notification record's outcome.
+        "NotificationDeliveryStatusEnum": (
+            "waldur_core.logging.models.NotificationDelivery.Status"
+        ),
+        # Where a row of a user's notification list comes from.
+        "NotificationSourceEnum": "waldur_core.logging.models.NotificationSource",
         # Who of a project's users sees its costs: on the organization and,
         # as customer_project_billing_visibility, on its projects.
         "ProjectBillingVisibilityEnum": (

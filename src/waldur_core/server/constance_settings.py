@@ -1446,6 +1446,18 @@ CONSTANCE_CONFIG = {
         "How maintenance notifications are delivered.",
         "multiple_choice_field",
     ),
+    "NOTIFICATIONS_MATCH_BY_ADDRESS": (
+        False,
+        "Show each user, in their list of notifications, the mail sent to "
+        "their address before it was recorded against their account: only "
+        "mail sent since they took the address, while no other account has "
+        "it, and never sensitive mail or mail that carried a secret. Mail sent "
+        "to a wrong address can then be read by whoever holds that address. "
+        "It trusts the addresses accounts hold, including those set by identity "
+        "providers or staff without proof that the user owns the mailbox: turn "
+        "it on only where every source of addresses verifies them. "
+        "Turning it off deletes what users have marked as read of that mail.",
+    ),
     "ENFORCE_USER_CONSENT_FOR_OFFERINGS": (
         False,
         "If True, users must have active consent to access offerings that have active Terms of Service.",
@@ -2353,6 +2365,7 @@ CONSTANCE_CONFIG_FIELDSETS = {
         "MAINTENANCE_ANNOUNCEMENT_NOTIFY_BEFORE_MINUTES",
         "MAINTENANCE_ANNOUNCEMENT_TRAILING_BUFFER_MINUTES",
         "MAINTENANCE_ANNOUNCEMENT_NOTIFY_SYSTEM",
+        "NOTIFICATIONS_MATCH_BY_ADDRESS",
     ),
     "Links": (
         "DOCS_URL",

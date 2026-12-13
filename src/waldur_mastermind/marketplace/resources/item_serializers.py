@@ -7,13 +7,11 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework import serializers
 
 from waldur_core.core import serializers as core_serializers
-from waldur_mastermind.common.serializers import get_submitted_secrets, validate_options
-from waldur_mastermind.marketplace import model_lists
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.fields import PublicPlanField
-from waldur_mastermind.marketplace.catalog.options import secret_options
 from waldur_mastermind.marketplace.enums import OfferingStates
+from waldur_mastermind.marketplace.orders import option_validation
 from waldur_mastermind.marketplace.resources import limits as resources_limits
 
 
@@ -139,27 +137,21 @@ class BaseItemSerializer(
             validate_plan(plan)
 
         if offering.options:
-            attributes = validate_options(
-                model_lists.selection_options(
-                    offering, offering.options.get("options", {})
-                ),
-                attrs.get("attributes"),
+            validated = option_validation.validate_order_options(
+                offering, attrs.get("attributes")
             )
-            model_lists.validate_selection(offering, attributes)
             # Pre-shared keys sent with the values: stored encrypted against
             # the order's resource once it exists, never in its attributes.
-            self._option_secrets = get_submitted_secrets(
-                offering.options.get("options", {}), attrs.get("attributes")
-            )
+            self._option_secrets = validated.secrets
             if "attributes" in attrs:
-                attrs["attributes"] = attributes
+                attrs["attributes"] = validated.values
             limits = catalog_limits.apply_derived_limits(
-                attrs.get("limits"), offering, attributes, plan=plan
+                attrs.get("limits"), offering, validated.values, plan=plan
             )
             if limits is not attrs.get("limits"):
                 attrs["limits"] = limits
-        if "attributes" in attrs:
-            attrs["attributes"] = secret_options.strip_secrets(
+        elif "attributes" in attrs:
+            attrs["attributes"] = option_validation.strip_option_secrets(
                 offering, attrs["attributes"]
             )
 

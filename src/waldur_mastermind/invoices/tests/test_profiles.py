@@ -369,6 +369,8 @@ class ProfileProcessingTest(test.APITestCase):
     def test_that_invoice_notifications_are_not_sent_if_customer_has_a_fixed_price_payment_profile(
         self, mock_send_invoice_notification
     ):
+        # Only a switched-on notification is sent at all.
+        structure_factories.NotificationFactory(key="invoices.notification")
         with freeze_time("2020-01-01"):
             invoice = self.create_invoice()
         factories.InvoiceItemFactory(invoice=invoice, unit_price=10, quantity=1)

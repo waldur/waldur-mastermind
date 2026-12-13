@@ -3,11 +3,8 @@
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from waldur_mastermind.common.serializers import get_hidden_options, validate_options
-from waldur_mastermind.marketplace import model_lists
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
-from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
-from waldur_mastermind.marketplace.resources import option_references
+from waldur_mastermind.marketplace.orders import option_validation
 
 
 def clean_option_change(order, new_options, lock=True, user=None):
@@ -49,44 +46,13 @@ def clean_option_change(order, new_options, lock=True, user=None):
     new_options = catalog_releases.check_options_keep_release(
         current_options, new_options
     )
-    resource_options = order.offering.resource_options
-    if not resource_options or not resource_options.get("options"):
-        raise serializers.ValidationError(
-            _("Metadata for resource options is not defined.")
-        )
-    options = resource_options["options"]
-    hidden = get_hidden_options(options, {**current_options, **new_options})
-    cleaned = validate_options(
-        model_lists.selection_options(order.offering, options),
-        new_options,
-        optional=True,
-        hidden=hidden,
-        stored={
-            **((order.resource.attributes if order.resource else None) or {}),
-            **current_options,
-        },
-    )
-    model_lists.validate_selection(order.offering, new_options)
-    cleaned = option_references.check_resource_references(
-        options,
-        cleaned,
-        order.project,
-        provider=order.offering.customer,
-        # The customer's edit refers only to resources its user can see.
-        user=user,
-        stored=current_options,
-    )
-    if lock:
-        orders_unique_options.lock_offering_for_unique_options(order.offering, options)
-    orders_unique_options.validate_unique_options(
+    return option_validation.validate_resource_options(
         order.offering,
-        options,
-        {
-            key: value
-            for key, value in cleaned.items()
-            if current_options.get(key) != value
-        },
-        "options",
+        new_options,
+        project=order.project,
+        current_options=current_options,
+        resource_attributes=order.resource.attributes if order.resource else None,
+        user=user,
+        lock_unique=lock,
         exclude_resource=order.resource,
-    )
-    return cleaned
+    ).values

@@ -11,7 +11,9 @@ import time
 import unicodedata
 import uuid
 import warnings
+from collections.abc import Callable
 from decimal import Decimal
+from email.utils import make_msgid
 from itertools import chain, groupby
 from secrets import choice
 from string import ascii_letters, digits
@@ -23,11 +25,14 @@ import textile
 from dateutil.relativedelta import relativedelta
 from django.apps import apps
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import EmailMultiAlternatives, get_connection
+from django.core.mail.utils import DNS_NAME
 from django.core.management.base import BaseCommand
 from django.core.serializers.json import DjangoJSONEncoder
-from django.db.models import F, Subquery
+from django.db import transaction
+from django.db.models import CharField, F, Func, Subquery, Value
 from django.db.models.fields import PositiveIntegerField
 from django.db.models.sql.query import get_order_dir
 from django.http import HttpRequest, QueryDict
@@ -36,6 +41,7 @@ from django.template.loader import get_template, render_to_string
 from django.urls import resolve
 from django.utils import timezone
 from django.utils.crypto import get_random_string
+from django.utils.html import escape
 from requests.packages.urllib3 import exceptions
 from rest_framework.fields import BooleanField
 from rest_framework.serializers import ValidationError
@@ -365,6 +371,53 @@ def build_email(
 # What the email log keeps in place of a secret the mail carried.
 REDACTED = "[removed]"
 
+# The paths of the links that carry a secret, and the phrase before a
+# generated password: what the email log held before such mails were logged
+# redacted. A logged mail containing any of them, or REDACTED, may have
+# carried a secret. The migration that cleaned the old rows (logging 0034)
+# keeps its own copy, as migrations do.
+SECRET_LINK_PATHS = (
+    "invitation/",
+    "invitation_approve/",
+    "invitation_reject/",
+    "user_email_change/",
+    "reviewer-invitation/",
+    "chat-email/unsubscribe/",
+    "support/feedback/?token=",
+)
+SECRET_MARKERS = (REDACTED, *SECRET_LINK_PATHS, "Your password is ")
+
+
+ASCII_UPPERCASE = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+ASCII_LOWERCASE = "abcdefghijklmnopqrstuvwxyz"
+_ASCII_LOWER = str.maketrans(ASCII_UPPERCASE, ASCII_LOWERCASE)
+
+
+def fold_address_case(address: str) -> str:
+    """``address`` with A-Z lower-cased and every other character kept.
+
+    Unicode case mapping folds some characters into ASCII (the Kelvin sign
+    U+212A lowers to ``k``), and Python and the database do not fold alike,
+    so two different addresses could compare equal on one side only. Only
+    ASCII letters are folded, the same way in Python and in SQL
+    (``translate(x, ASCII_UPPERCASE, ASCII_LOWERCASE)``).
+    """
+    return (address or "").translate(_ASCII_LOWER)
+
+
+def fold_address_case_sql(field: str) -> Func:
+    """``field`` folded in SQL exactly as ``fold_address_case`` folds in
+    Python: ``translate()`` lower-cases A-Z and keeps every other character,
+    whatever the database's collation makes of ``UPPER()``."""
+    return Func(
+        F(field),
+        Value(ASCII_UPPERCASE),
+        Value(ASCII_LOWERCASE),
+        function="translate",
+        output_field=CharField(),
+    )
+
+
 # Shorter values are left alone: a secret is a password, a token or a link
 # carrying one, and replacing a short word everywhere would garble the copy.
 MIN_SECRET_LENGTH = 8
@@ -435,6 +488,7 @@ def send_mail(
     cc: list[str] | None = None,
     attachments: list[tuple[str, bytes, str]] | None = None,
     log_redactions: list[str] | None = None,
+    on_logged: Callable[[object, str], None] | None = None,
 ) -> int:
     """Send one message.
 
@@ -447,6 +501,9 @@ def send_mail(
     :param log_redactions: secrets the message carries -- a password, a token,
         a link with one -- which the email log keeps as ``REDACTED``. The
         message itself goes out unchanged.
+    :param on_logged: called as ``on_logged(email_log, message_id)`` once the
+        message is handed to the mail server and logged, with the
+        ``EmailLog`` row written for it and the message's ``Message-ID``.
     """
     from waldur_core.logging.models import EmailLog
 
@@ -466,6 +523,20 @@ def send_mail(
         cc=cc,
         attachments=attachments,
     )
+    # The Message-ID Django would make while sending, made here so that it is
+    # known: a later bounce names it. A caller's own is kept. The headers are
+    # copied, not changed in place: a caller may share them between messages.
+    message_id = next(
+        (
+            value
+            for name, value in email.extra_headers.items()
+            if name.lower() == "message-id"
+        ),
+        None,
+    )
+    if message_id is None:
+        message_id = make_msgid(domain=DNS_NAME)
+        email.extra_headers = {**email.extra_headers, "Message-ID": message_id}
     result = email.send(fail_silently=fail_silently)
 
     # Extend emails with Cc and BCC recipients if provided
@@ -475,63 +546,134 @@ def send_mail(
     if bcc is not None:
         logged_emails.extend(bcc)
 
-    EmailLog.objects.create(
+    email_log = EmailLog.objects.create(
         subject=redact(subject, log_redactions),
         body=redact(email.body, log_redactions),
         emails=logged_emails,
     )
+    if on_logged is not None:
+        on_logged(email_log, str(message_id))
     return result
+
+
+def _is_user(recipient) -> bool:
+    return isinstance(recipient, get_user_model())
+
+
+def _address(recipient):
+    """What a recipient is mailed at: a user's email, anything else as given."""
+    return recipient.email if _is_user(recipient) else recipient
+
+
+def _mailable(recipient_list) -> list:
+    """Recipients without users who have no address: they are not mailed."""
+    return [r for r in recipient_list if not (_is_user(r) and not r.email)]
 
 
 def _unique_recipients(recipient_list) -> list:
     """Recipients without blanks or repeats, compared case-insensitively.
 
-    Recipients are compared by their string form, which is what the mail
-    backend makes of a recipient that is not an address string.
+    Recipients are compared by the address they are mailed at: a user's email,
+    and the string form of anything else, which is what the mail backend makes
+    of a recipient that is not an address string.
     """
     seen = set()
     result = []
     for recipient in recipient_list:
-        key = str(recipient).lower() if recipient else ""
+        address = _address(recipient) if recipient else ""
+        key = str(address).lower() if address else ""
         if key and key not in seen:
             seen.add(key)
             result.append(recipient)
     return result
 
 
-def _send_single_message(
-    event_type, subject, text_message, html_message, to, cc=None, **kwargs
-):
-    """Send one message to everyone in ``to``, copying ``cc``; return them
-    all, or [] if it failed."""
-    if not to:
-        return []
-    logger.info(f"About to send {event_type} notification to {to} in one message")
+def _send_recorded(event_type, subject, text_message, html_message, to, **kwargs):
+    """Send one message to the addresses in ``to``; ``(sent, email_log,
+    message_id)`` of the attempt. A failure is logged, not raised."""
+    logged = {}
+
+    def on_logged(email_log, message_id):
+        logged["email_log"] = email_log
+        logged["message_id"] = message_id
+
     try:
         send_mail(
             subject,
             text_message,
             to=to,
             html_message=html_message,
-            cc=cc or None,
+            on_logged=on_logged,
             **kwargs,
         )
     except Exception:
         logger.exception(f"Failed to send {event_type} notification to {to}")
-        return []
-    return list(to) + list(cc or [])
+        return False, None, ""
+    return True, logged.get("email_log"), logged.get("message_id", "")
 
 
 def split_cc(to, cc):
     """``(to, cc)`` without blanks or repeats, compared case-insensitively:
     an address in To is not copied again, and with nobody in To the copied
-    addresses are addressed instead."""
+    addresses are addressed instead. Users are compared by their email."""
     to = _unique_recipients(to)
-    addressed = {str(r).lower() for r in to}
-    cc = [r for r in _unique_recipients(cc or []) if str(r).lower() not in addressed]
+    addressed = {str(_address(r)).lower() for r in to}
+    cc = [
+        r
+        for r in _unique_recipients(cc or [])
+        if str(_address(r)).lower() not in addressed
+    ]
     if not to:
         return cc, []
     return to, cc
+
+
+def _record_deliveries(
+    notification_key,
+    recipients,
+    status,
+    content,
+    secrets,
+    scope=None,
+    email_log=None,
+    message_id="",
+):
+    """Write the per-recipient record of a notification: one row per
+    recipient, with its user where the recipient is one, and the subject and
+    bodies without the notification's secrets."""
+    recipients = [r for r in recipients if r and _address(r)]
+    if not recipients:
+        return
+    delivery_model = apps.get_model("logging", "NotificationDelivery")
+    subject, text_message, html_message = content
+    # In HTML a link's "&" is written "&amp;": both spellings go.
+    html_secrets = set(secrets or []) | {escape(secret) for secret in secrets or []}
+    scope_type = object_id = None
+    if scope is not None and isinstance(scope.pk, int):
+        content_types = apps.get_model("contenttypes", "ContentType").objects
+        scope_type = content_types.get_for_model(scope)
+        object_id = scope.pk
+    stored = {
+        "subject": redact(subject or "", secrets)[:255],
+        "body_text": redact(text_message or "", secrets),
+        "body_html": redact(html_message or "", html_secrets),
+    }
+    delivery_model.objects.bulk_create(
+        [
+            delivery_model(
+                user=recipient if _is_user(recipient) else None,
+                email=str(_address(recipient))[:320],
+                notification_key=notification_key,
+                content_type=scope_type,
+                object_id=object_id,
+                email_log=email_log,
+                message_id=(message_id or "")[:255],
+                status=status,
+                **stored,
+            )
+            for recipient in recipients
+        ]
+    )
 
 
 def render_mail(app, event_type, context, template_variant=None):
@@ -576,6 +718,7 @@ def broadcast_mail(
     cc=None,
     rendered=None,
     attachments=None,
+    scope=None,
 ):
     """
     Shorthand to format email message from template file and sent it to all recipients.
@@ -592,10 +735,18 @@ def broadcast_mail(
     Contrary to this, we're using explicit loop in order to ensure that
     recipients would NOT see the other recipients.
 
+    Every recipient of a registered notification gets a row in the
+    per-recipient record (``NotificationDelivery``), whatever the outcome:
+    ``sent``, ``failed``, or ``disabled`` when the notification is switched
+    off on this site -- it is then rendered and recorded, and not sent. A
+    ``User`` recipient is recorded with the user, who reads the row in the
+    portal; a bare address is recorded without one.
+
     :param app: prefix for template filename.
     :param event_type: postfix for template filename.
     :param context: dictionary passed to the template for rendering.
-    :param recipient_list: list of strings, each an email address.
+    :param recipient_list: recipients, each an email address or a ``User``.
+        A user is mailed at their email; one without an email is skipped.
     :param filename: name of the attached file
     :param attachment: content of attachment
     :param content_type: the content type of attachment
@@ -608,19 +759,22 @@ def broadcast_mail(
     :param single_message: send one message with every recipient in To, so
         each sees who else received it, instead of a private copy each. Each
         mailbox is addressed once, compared case-insensitively.
-    :param cc: addresses copied on the message. Implies ``single_message``;
-        an address already in To is not copied again (``split_cc``).
+    :param cc: addresses or users copied on the message. Implies
+        ``single_message``; an address already in To is not copied again
+        (``split_cc``).
     :param attachments: ``(filename, content, mimetype)`` of each file to
         attach, as ``send_mail`` takes them.
     :param rendered: ``(subject, text, html)`` worded by the caller -- a
         call's own wording of the mail -- instead of the templates; the
         notification's switch still decides whether it is sent.
-    :returns: the recipients the mail was handed to the mail server for,
-        copied ones included. Sending is isolated per recipient and failures
-        are only logged, so a caller that records who was told must record
-        these, not ``recipient_list``. Empty when the notification is
-        unregistered or disabled. A bounce after the server accepted the mail
-        is not seen here.
+    :param scope: the object the notification is about, kept on the
+        per-recipient record.
+    :returns: the addresses the mail was handed to the mail server for,
+        copied ones included; a ``User`` recipient as its email. Sending is
+        isolated per recipient and failures are only logged, so a caller that
+        records who was told must record these, not ``recipient_list``. Empty
+        when the notification is unregistered or disabled. A bounce after the
+        server accepted the mail is not seen here.
     """
     from .models import Notification
 
@@ -641,69 +795,56 @@ def broadcast_mail(
         )
         return []
 
-    if notification.enabled:
-        if rendered is not None:
-            subject, text_message, html_message = rendered
-        else:
-            subject, text_message, html_message = render_mail(
-                app, event_type, context, template_variant
-            )
-        # A call's own wording (``rendered``) prints the same values, so the
-        # context's secrets are removed from it as well.
-        secrets = notification_secrets(app, event_type, context)
-
-        if single_message or cc:
-            to, copied = split_cc(recipient_list, cc)
-            return _send_single_message(
-                event_type,
-                subject,
-                text_message,
-                html_message,
-                to,
-                cc=copied,
-                filename=filename,
-                attachment=attachment,
-                content_type=content_type,
-                bcc=bcc,
-                headers=headers,
-                attachments=attachments,
-                log_redactions=secrets,
-            )
-
-        # One shared SMTP connection for the whole batch (a fresh connection
-        # per recipient can trip relay rate limits), and per-recipient error
-        # isolation so one undeliverable address cannot block the rest.
-        sent = []
-        connection = get_connection()
-        try:
-            connection.open()
-            for recipient in recipient_list:
-                logger.info(f"About to send {event_type} notification to {recipient}")
-                try:
-                    send_mail(
-                        subject,
-                        text_message,
-                        to=[recipient],
-                        html_message=html_message,
-                        filename=filename,
-                        attachment=attachment,
-                        content_type=content_type,
-                        bcc=bcc,
-                        connection=connection,
-                        headers=headers,
-                        attachments=attachments,
-                        log_redactions=secrets,
-                    )
-                except Exception:
-                    logger.exception(
-                        f"Failed to send {event_type} notification to {recipient}"
-                    )
-                else:
-                    sent.append(recipient)
-        finally:
-            connection.close()
-        return sent
+    if single_message or cc:
+        to, copied = split_cc(recipient_list, cc)
     else:
+        to, copied = _mailable(recipient_list), []
+
+    try:
+        if rendered is not None:
+            content = tuple(rendered)
+        else:
+            content = render_mail(app, event_type, context, template_variant)
+    except Exception:
+        if notification.enabled:
+            raise
+        # Nothing is sent either way; a broken template of a switched-off
+        # notification costs its record, not the caller.
+        logger.warning(
+            "Notification '%s' is disabled and could not be rendered for the "
+            "per-recipient record.",
+            notification_key,
+        )
+        return []
+    subject, text_message, html_message = content
+    # A call's own wording (``rendered``) prints the same values, so the
+    # context's secrets are removed from it as well.
+    secrets = notification_secrets(app, event_type, context)
+    statuses = apps.get_model("logging", "NotificationDelivery").Status
+
+    def record(recipients, status, email_log=None, message_id=""):
+        # The record never costs a mail: a failed write is logged, and in a
+        # savepoint so that a caller's transaction survives it.
+        try:
+            with transaction.atomic():
+                _record_deliveries(
+                    notification_key,
+                    recipients,
+                    status,
+                    content,
+                    secrets,
+                    scope=scope,
+                    email_log=email_log,
+                    message_id=message_id,
+                )
+        except Exception:
+            logger.exception(
+                "Could not record notification '%s' for %s recipient(s).",
+                notification_key,
+                len(recipients),
+            )
+
+    if not notification.enabled:
         logger.info(
             "Notification '%s' is disabled, so no %s mail was sent to %s "
             "recipient(s). Enable it under Administration -> Notifications, or "
@@ -712,7 +853,81 @@ def broadcast_mail(
             event_type,
             len(recipient_list),
         )
+        record(to + copied, statuses.DISABLED)
         return []
+
+    if single_message or cc:
+        if not to:
+            return []
+        logger.info(
+            f"About to send {event_type} notification to {[_address(r) for r in to]} "
+            "in one message"
+        )
+        sent, email_log, message_id = _send_recorded(
+            event_type,
+            subject,
+            text_message,
+            html_message,
+            [_address(r) for r in to],
+            cc=[_address(r) for r in copied] or None,
+            filename=filename,
+            attachment=attachment,
+            content_type=content_type,
+            bcc=bcc,
+            headers=headers,
+            attachments=attachments,
+            log_redactions=secrets,
+        )
+        record(
+            to + copied,
+            statuses.SENT if sent else statuses.FAILED,
+            email_log=email_log,
+            message_id=message_id,
+        )
+        return [_address(r) for r in to + copied] if sent else []
+
+    # One shared SMTP connection for the whole batch (a fresh connection
+    # per recipient can trip relay rate limits), and per-recipient error
+    # isolation so one undeliverable address cannot block the rest.
+    sent_to = []
+    connection = get_connection()
+    try:
+        try:
+            connection.open()
+        except Exception:
+            # Nobody is reached: each is recorded as failed, and the caller
+            # sees the error as before.
+            record(to, statuses.FAILED)
+            raise
+        for recipient in to:
+            address = _address(recipient)
+            logger.info(f"About to send {event_type} notification to {address}")
+            sent, email_log, message_id = _send_recorded(
+                event_type,
+                subject,
+                text_message,
+                html_message,
+                [address],
+                filename=filename,
+                attachment=attachment,
+                content_type=content_type,
+                bcc=bcc,
+                connection=connection,
+                headers=headers,
+                attachments=attachments,
+                log_redactions=secrets,
+            )
+            record(
+                [recipient],
+                statuses.SENT if sent else statuses.FAILED,
+                email_log=email_log,
+                message_id=message_id,
+            )
+            if sent:
+                sent_to.append(address)
+    finally:
+        connection.close()
+    return sent_to
 
 
 def get_ordering(request):

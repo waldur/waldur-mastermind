@@ -9,6 +9,7 @@ Run with:
 
 from __future__ import annotations
 
+import subprocess
 import sys
 import textwrap
 from pathlib import Path
@@ -911,7 +912,7 @@ from select_tests import select_e2e_suites  # noqa: E402
             "slurm vmware",
         ),
         (["src/waldur_mastermind/matrix_chat/views.py"], "matrix"),
-        (["src/waldur_mastermind/marketplace_site_agent/views.py"], "firecrest"),
+        (["src/waldur_firecrest/client.py"], "firecrest"),
         (["src/waldur_mastermind/proposal/models.py"], "calls"),
         (["src/waldur_auth_social/views.py"], "oidc"),
         # a plugin's migrations reach the database every suite runs on
@@ -953,6 +954,182 @@ def test_shared_code_and_image_changes_select_all(changed):
 )
 def test_changes_no_suite_exercises_select_none(changed):
     assert select_e2e_suites(changed) == "none"
+
+
+@pytest.mark.parametrize(
+    "changed,expected",
+    [
+        # The three suites that run a site agent: FirecREST identity, SLURM
+        # multi-offering and "site agent configured from Waldur".
+        (["src/waldur_mastermind/marketplace_site_agent/views.py"], "site_agent"),
+        (["src/waldur_mastermind/marketplace_site_agent/handlers.py"], "site_agent"),
+        (["src/waldur_mastermind/marketplace/stats/views.py"], "reporting"),
+        (["src/waldur_openstack/instance_reports.py"], "openstack reporting"),
+        (
+            ["src/waldur_mastermind/demo_presets/presets/minimal_quickstart.json"],
+            "a11y",
+        ),
+        (["src/waldur_mastermind/invoices/topups.py"], "credits"),
+        (
+            ["src/waldur_mastermind/demo_presets/presets/credit_management.json"],
+            "credits",
+        ),
+        (["src/waldur_core/users/scim/server/users_view.py"], "scim"),
+        (["src/waldur_mastermind/marketplace_metrics/rollups.py"], "metrics openstack"),
+        (["src/waldur_mastermind/marketplace_metrics/views.py"], "metrics openstack"),
+        (
+            [
+                "src/waldur_mastermind/demo_presets/management/commands/"
+                "export_structure.py"
+            ],
+            "robot",
+        ),
+        (
+            ["src/waldur_mastermind/demo_presets/presets/call_management.json"],
+            "calls",
+        ),
+        (
+            ["src/waldur_mastermind/demo_presets/presets/openstack_cloud.json"],
+            "openstack",
+        ),
+    ],
+)
+def test_new_areas_are_selected_by_their_paths(changed, expected):
+    assert select_e2e_suites(changed) == expected
+
+
+def test_a_site_agent_change_no_longer_selects_firecrest_alone():
+    """marketplace_site_agent/ used to select FirecREST alone (#1653)."""
+    assert (
+        select_e2e_suites(["src/waldur_mastermind/marketplace_site_agent/views.py"])
+        == "site_agent"
+    )
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        ["src/waldur_mastermind/marketplace/orders/views.py"],
+        ["src/waldur_mastermind/marketplace/orders/services/review.py"],
+        ["src/waldur_core/core/utils.py"],
+        ["src/waldur_core/core/views.py"],
+        # The parts of the new areas' code that every suite reaches.
+        ["src/waldur_mastermind/marketplace/stats/serializers.py"],
+        ["src/waldur_mastermind/invoices/ledger.py"],
+        ["src/waldur_core/users/scim/handlers.py"],
+        ["src/waldur_mastermind/marketplace/posix/glauth.py"],
+        # Connected to every order, resource and user save by marketplace/apps.py.
+        ["src/waldur_mastermind/marketplace/site_agent/handlers.py"],
+        ["src/waldur_mastermind/marketplace/site_agent/views.py"],
+        # Adds has_metrics to every project response; runs on every migrate.
+        ["src/waldur_mastermind/marketplace_metrics/apps.py"],
+        ["src/waldur_mastermind/marketplace_metrics/handlers.py"],
+        ["src/waldur_mastermind/marketplace_metrics/models.py"],
+        # The preset loader and what it runs.
+        ["src/waldur_mastermind/demo_presets/manifest.py"],
+        ["src/waldur_mastermind/demo_presets/management/commands/import_structure.py"],
+        ["src/waldur_mastermind/demo_presets/management/commands/cleanup_structure.py"],
+        ["src/waldur_mastermind/demo_presets/management/commands/demo_presets.py"],
+        # Commands the code itself calls: a Celery task, the preset loader.
+        [
+            "src/waldur_mastermind/marketplace/management/commands/"
+            "init_component_usage_reporting.py"
+        ],
+        ["src/waldur_core/permissions/management/commands/import_roles.py"],
+        # Settings the image does load.
+        ["src/waldur_core/server/base_settings.py"],
+        # A dev-only file does not hide a shared one beside it.
+        [
+            "src/waldur_core/server/dev_settings.py",
+            "src/waldur_mastermind/marketplace/models.py",
+        ],
+    ],
+)
+def test_shared_paths_still_select_all(changed):
+    assert select_e2e_suites(changed) == "all"
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        # Commands the stack never runs, and no code calls or imports.
+        ["src/waldur_core/core/management/commands/print_settings.py"],
+        ["src/waldur_mastermind/marketplace/management/commands/archive_offering.py"],
+        [
+            "src/waldur_mastermind/invoices/management/commands/"
+            "backfill_credit_ledger.py"
+        ],
+        # Also inside a plugin area: the stack does not run it there either.
+        [
+            "src/waldur_mastermind/marketplace_openstack/management/commands/"
+            "import_tenant_quotas.py"
+        ],
+        # Presets no job loads, or that the suite replaces with fixtures/.
+        ["src/waldur_mastermind/demo_presets/presets/efp.json"],
+        ["src/waldur_mastermind/demo_presets/presets/e2e_testing.json"],
+        # Settings the image never loads, and the unit suite's conftest.
+        ["src/waldur_core/server/dev_settings.py"],
+        ["src/waldur_core/server/dev_settings_glauth.py"],
+        ["src/waldur_core/server/dev_matrix_settings.py"],
+        ["src/waldur_core/server/test_settings_local.py"],
+        ["src/waldur_core/server/doc_settings.py"],
+        ["src/waldur_core/server/support_validation_settings.py"],
+        ["src/waldur_core/server/conftest.py"],
+        # Already outside src/ and the image files.
+        ["scripts/generate_preset_billing_data.py"],
+    ],
+)
+def test_dev_only_paths_select_none(changed):
+    assert select_e2e_suites(changed) == "none"
+
+
+def test_dev_only_paths_do_not_hide_an_area():
+    changed = [
+        "src/waldur_core/core/management/commands/print_settings.py",
+        "src/waldur_mastermind/marketplace_metrics/views.py",
+    ]
+    assert select_e2e_suites(changed) == "metrics openstack"
+
+
+def test_no_command_is_inert_when_one_is_called_by_expression(monkeypatch):
+    import select_tests
+
+    monkeypatch.setattr(select_tests, "e2e_reachable_commands", lambda: None)
+    changed = ["src/waldur_core/core/management/commands/print_settings.py"]
+    assert select_e2e_suites(changed) == "all"
+
+
+def test_reachable_commands_follow_call_command_and_imports():
+    import select_tests
+
+    reachable = select_tests.e2e_reachable_commands()
+    # call_command in marketplace/usage/tasks.py and demo_presets/manifest.py
+    assert "init_component_usage_reporting" in reachable
+    assert "import_structure" in reachable
+    # imported by create_provider.py
+    assert "load_categories" in reachable
+    assert "print_settings" not in reachable
+
+
+def test_every_command_the_stack_runs_exists():
+    """A renamed command would leave a stale name in E2E_STACK_COMMANDS."""
+    import select_tests
+
+    commands = {
+        path.stem for path in select_tests.SRC_ROOT.glob("**/management/commands/*.py")
+    }
+    django_builtins = {"createcachetable", "migrate", "shell"}
+    assert select_tests.E2E_STACK_COMMANDS - django_builtins <= commands
+
+
+def test_every_file_mapped_to_an_e2e_area_exists():
+    """A single file moved away would leave its area with nothing to select it."""
+    import select_tests
+
+    for roots in select_tests.E2E_AREAS.values():
+        for root in roots:
+            if not root.endswith("/"):
+                assert (select_tests.PROJECT_ROOT / root).is_file(), root
 
 
 def test_e2e_runs_everything_outside_merge_requests(monkeypatch, capsys):
@@ -1098,3 +1275,71 @@ def test_flag_default_change_still_fans_out_and_runs_every_suite(features_diff):
 def test_features_change_without_endpoints_is_treated_as_shared():
     assert select_e2e_suites([FEATURES_FILE]) == "all"
     assert "src/waldur_core/structure" in select_paths([FEATURES_FILE], GRAPH, None)
+
+
+def _reachable_from(monkeypatch, tmp_path, source):
+    import select_tests
+
+    (tmp_path / "module.py").write_text(source)
+    monkeypatch.setattr(select_tests, "SRC_ROOT", tmp_path)
+    select_tests.e2e_reachable_commands.cache_clear()
+    try:
+        return select_tests.e2e_reachable_commands()
+    finally:
+        select_tests.e2e_reachable_commands.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "source,command",
+    [
+        ("from django.core.management import call_command\ncall_command('a')", "a"),
+        ("from django.core import management\nmanagement.call_command('b')", "b"),
+        (
+            "from django.core.management import call_command as run\nrun('c')",
+            "c",
+        ),
+        ("from .commands.d import Command", "d"),
+        ("from .commands import e", "e"),
+        ("import app.management.commands.f", "f"),
+        (
+            "import importlib\nimportlib.import_module('app.management.commands.g')",
+            "g",
+        ),
+    ],
+)
+def test_reachable_commands_are_found_however_they_are_referenced(
+    monkeypatch, tmp_path, source, command
+):
+    assert command in _reachable_from(monkeypatch, tmp_path, source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from django.core.management import call_command\ncall_command(name)",
+        "from django.core.management import call_command as run\nrun(name)",
+        "call_command(  # unparsable\n",
+    ],
+)
+def test_no_command_is_reachable_by_name_when_one_cannot_be_read(
+    monkeypatch, tmp_path, source
+):
+    assert _reachable_from(monkeypatch, tmp_path, source) is None
+
+
+def test_a_rename_is_diffed_under_both_paths(monkeypatch):
+    """A renamed preset must still show its old, loaded path."""
+    import select_tests
+
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(
+        select_tests, "get_diff_endpoints", lambda: ("a" * 40, "b" * 40)
+    )
+    monkeypatch.setattr(select_tests.subprocess, "run", run)
+    select_tests.get_changed_files()
+    assert "--no-renames" in calls[0]

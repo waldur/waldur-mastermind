@@ -1,4 +1,5 @@
 from typing import Literal
+from urllib.parse import urlsplit
 
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
@@ -6,6 +7,7 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework import serializers
 
 from waldur_core.core import serializers as core_serializers
+from waldur_core.core.validators import BackendURLValidator
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import (
     has_permission,
@@ -366,9 +368,13 @@ class SiteAgentConfigGenerationSerializer(SiteAgentOfferingSelectionSerializer):
         default=True,
         help_text="Include SLURM periodic usage policy settings in configuration",
     )
-    waldur_api_url = serializers.URLField(
+    # BackendURLValidator, not URLField: a site agent next to Waldur reaches
+    # it by a Docker Compose or Kubernetes service name, such as
+    # http://waldur-api:8080/api/, which has no top-level domain.
+    waldur_api_url = serializers.CharField(
         required=False,
         allow_blank=True,
+        validators=[BackendURLValidator(schemes=["http", "https"])],
         help_text="Waldur API URL (defaults to current server URL)",
     )
     timezone = serializers.CharField(
@@ -398,6 +404,24 @@ class SiteAgentConfigGenerationSerializer(SiteAgentOfferingSelectionSerializer):
             "does not apply, as Waldur always serves them."
         ),
     )
+
+    def validate_waldur_api_url(self, value):
+        # The URL is written into the agent's configuration file; credentials
+        # do not belong there, the agent authenticates with its token.
+        if not value:
+            return value
+        parts = urlsplit(value)
+        if "@" in parts.netloc:
+            raise serializers.ValidationError(
+                _("The URL must not contain a user name or password.")
+            )
+        # The validator takes up to five digits; urlsplit refuses a port
+        # above 65535.
+        try:
+            parts.port
+        except ValueError:
+            raise serializers.ValidationError(_("Enter a valid port."))
+        return value
 
     def validate(self, attrs):
         if not (

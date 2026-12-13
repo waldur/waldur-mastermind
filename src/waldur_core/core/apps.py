@@ -37,6 +37,19 @@ class CoreConfig(AppConfig):
             dispatch_uid="waldur_core.core.handlers.preserve_fields_before_update",
         )
 
+        # After preserve_fields_before_update, whose snapshot it reads.
+        signals.pre_save.connect(
+            handlers.track_email_change,
+            sender=User,
+            dispatch_uid="waldur_core.core.handlers.track_email_change",
+        )
+
+        signals.post_save.connect(
+            handlers.apply_email_change,
+            sender=User,
+            dispatch_uid="waldur_core.core.handlers.apply_email_change",
+        )
+
         signals.post_save.connect(
             handlers.create_auth_token,
             sender=User,
@@ -53,6 +66,12 @@ class CoreConfig(AppConfig):
             handlers.set_default_token_lifetime,
             sender=User,
             dispatch_uid="waldur_core.core.handlers.set_default_token_lifetime",
+        )
+
+        signals.post_delete.connect(
+            handlers.release_address_of_deleted_user,
+            sender=User,
+            dispatch_uid="waldur_core.core.handlers.release_address_of_deleted_user",
         )
 
         signals.post_delete.connect(

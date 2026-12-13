@@ -542,6 +542,62 @@ the app because CI selects tests by the app a change touches.
 - Expiration checking is explicit via `has_user(expiration_time=False)`, not implicit in `has_permission()`
 - Use `has_user(expiration_time=current_time)` for time-based validation
 
+### Grant reason
+
+A grant can record why it was made, for example the signed contract a
+reviewer's access to a call rests on ("Contract EHPC-2026-123 signed on
+2026-12-01"). Every `add_user` action of a scope using `UserRoleMixin`
+(organisations, projects, offerings, calls, ...) and the site-wide
+`/api/global-user-roles/` accept an optional `reason` (at most 500
+characters). It is stored on the grant as `UserRole.grant_reason` and returned
+by `list_users`. It is kept out of the audit events: project and proposal event
+feeds reach members who may not see it, so the `role_granted` event says "Manual
+role assignment via API" as before. Nor is it in `/api/user-permissions/`, whose
+serializer is also every user's `permissions` in `/api/users/`.
+
+In code, `permissions.utils.add_user(..., grant_reason=...)` stores a reason
+without logging it. A system's own account of a grant, `reason=...` ("SRAM
+project rule …", "Accepted the call's reviewer pool invitation."), goes into
+the event as before and is stored as the grant's reason when no `grant_reason`
+is given. Copying a call team to another round, or moving it between the call
+and its rounds, keeps each grant's reason; a move that merges several rounds'
+grants joins their different reasons with "; ".
+
+The portal asks for and shows a reason only in call and proposal teams, and
+only while the `marketplace.show_call_grant_reason` feature is on, which it is
+by default. Turned off, the add-member dialog has no reason field and the team
+list no column. Organization, project and offering teams have neither. The API
+accepts and returns reasons for every scope either way, so integrations and
+auto-provisioning rules can still record one.
+
+Without a reason the grant's `grant_reason` stays empty. The event's generic
+"Manual role assignment via API" or "System-initiated role assignment" is not
+stored.
+
+A reason is changed in two places, and kept everywhere else:
+
+- `update_user` with a non-empty `reason` replaces it; the `role_updated`
+  event does not record it. Left out or blank, the grant keeps its reason. The
+  action sets `expiration_time` as sent, so send it along.
+- `/api/user-permissions/<uuid>/restore/` with a non-empty `grant_reason`
+  replaces it. Its `reason` says why the grant is restored, for the event, and
+  leaves the stored reason alone. Without a `grant_reason` the restored grant
+  keeps the reason it was first made for. A rule of auto-provisioning that
+  restores a grant it revoked stores its own reason, as on a fresh grant.
+
+`export_structure` / `import_structure` carry it in `user_roles`.
+
+**Who sees it.** A reason may name a contract or another private
+arrangement, so `list_users` shows other members' reasons only to those who
+manage the team: staff, support, and holders of the scope's add-member
+permission (`CREATE_PERMISSIONS` for the scope type) on its organization, on
+the scope or on a management parent. Everyone else who may list the team sees
+the reason on their own grant only; the others' read as empty, the same as a
+grant made without one. A viewset extends this through
+`UserRoleMixin.can_see_grant_reasons`; the proposal team adds those overseeing
+the call. Reviewer-only viewers of a proposal team get no `grant_reason`
+field at all, as they get no expiry.
+
 ### Error Handling
 
 - `permission_factory` doesn't catch `AttributeError` and convert to `PermissionDenied`

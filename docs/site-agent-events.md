@@ -33,7 +33,7 @@ The dispatcher adds these fields to every message.
 
 #### OrderMessage
 
-Sent on every state transition of an order.
+Sent on every state transition of an order, and on the creation of one placed pending-provider or executing.
 
 Sent by:
 
@@ -55,7 +55,7 @@ Sent by:
 
 #### PendingOrderMessage
 
-Periodic resend of pending orders (hourly task).
+Periodic resend (hourly task) of pending-provider orders and of executing orders unchanged for an hour.
 
 Sent by:
 

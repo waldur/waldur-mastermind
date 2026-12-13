@@ -9,6 +9,7 @@ from waldur_core.logging.enums import ObservableObjectType
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.enums import OrderStates
 from waldur_mastermind.marketplace.orders import events as orders_events
 from waldur_mastermind.marketplace.orders.models import Order
 from waldur_mastermind.marketplace.resources.models import (
@@ -366,6 +367,14 @@ def send_user_account_status_message(sender, instance, created=False, **kwargs):
             )
 
 
+# The states in which an agent acts on an order: it approves or rejects a
+# pending-provider one and carries out an executing one.
+ORDER_STATES_PUBLISHED_ON_CREATION = (
+    OrderStates.PENDING_PROVIDER,
+    OrderStates.EXECUTING,
+)
+
+
 def send_order_state_change_to_message_queue(
     sender, instance: Order, created=False, **kwargs
 ):
@@ -375,13 +384,20 @@ def send_order_state_change_to_message_queue(
     order_state and skip non-actionable ones; UI clients use the events as
     cache-invalidation hints. Payloads are enriched with resource, project
     and plan context by the ORDER enricher.
+
+    An order placed through review is created pending-consumer and reaches
+    the agent by its later transitions. One created already actionable (a
+    cost policy's termination, billing, provider integrations) may never
+    change state again before the agent acts on it, so its creation is
+    published too. Creation in any other state stays silent.
     """
     if get_skip_side_effects():
         return
     order = instance
     if created:
-        return
-    if not order.tracker.has_changed("state"):
+        if order.state not in ORDER_STATES_PUBLISHED_ON_CREATION:
+            return
+    elif not order.tracker.has_changed("state"):
         return
 
     payload = {"order_uuid": order.uuid.hex, "order_state": order.get_state_display()}

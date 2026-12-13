@@ -920,6 +920,50 @@ class CustomerComponentUsagePolicySerializer(PolicySerializer):
         return super().update(policy, validated_data)
 
 
+def period_for_limit_periods(limit_periods: set[str], period, creating: bool):
+    """The period a SLURM periodic usage policy takes from the limit_period of
+    its offering's limit-based components: derived when it is created without
+    one, refused when it differs or when the components disagree. Returns the
+    period, or None where the components set no rule."""
+    if not limit_periods:
+        return period
+    if len(limit_periods) > 1:
+        raise serializers.ValidationError(
+            {
+                "period": _(
+                    "Offering has multiple limit-based components with "
+                    "different limit_period values: %(periods)s. "
+                    "All must use the same limit_period."
+                )
+                % {"periods": ", ".join(sorted(limit_periods))}
+            }
+        )
+
+    limit_period = next(iter(limit_periods))
+    expected_period = LIMIT_PERIOD_TO_POLICY_PERIOD.get(limit_period)
+    if expected_period is None:
+        return period
+
+    if period is None and creating:
+        # Auto-set period on create when not explicitly provided
+        return expected_period
+    if period is not None and period != expected_period:
+        raise serializers.ValidationError(
+            {
+                "period": _(
+                    "Period must match the offering component's limit_period "
+                    "(%(limit_period)s). Expected %(expected)s, got %(actual)s."
+                )
+                % {
+                    "limit_period": limit_period,
+                    "expected": dict(PeriodMixin.Periods.CHOICES).get(expected_period),
+                    "actual": dict(PeriodMixin.Periods.CHOICES).get(period),
+                }
+            }
+        )
+    return period
+
+
 class SlurmPeriodicUsagePolicySerializer(OfferingUsagePolicySerializer):
     warnings = serializers.ListField(
         child=serializers.CharField(),
@@ -1017,45 +1061,11 @@ class SlurmPeriodicUsagePolicySerializer(OfferingUsagePolicySerializer):
             .values_list("limit_period", flat=True)
             .distinct()
         )
-        if not limit_periods:
-            return attrs
-        if len(limit_periods) > 1:
-            raise serializers.ValidationError(
-                {
-                    "period": _(
-                        "Offering has multiple limit-based components with "
-                        "different limit_period values: %(periods)s. "
-                        "All must use the same limit_period."
-                    )
-                    % {"periods": ", ".join(sorted(limit_periods))}
-                }
-            )
-
-        limit_period = limit_periods.pop()
-        expected_period = LIMIT_PERIOD_TO_POLICY_PERIOD.get(limit_period)
-        if expected_period is None:
-            return attrs
-
-        period = attrs.get("period")
-        if period is None and self.instance is None:
-            # Auto-set period on create when not explicitly provided
-            attrs["period"] = expected_period
-        elif period is not None and period != expected_period:
-            raise serializers.ValidationError(
-                {
-                    "period": _(
-                        "Period must match the offering component's limit_period "
-                        "(%(limit_period)s). Expected %(expected)s, got %(actual)s."
-                    )
-                    % {
-                        "limit_period": limit_period,
-                        "expected": dict(PeriodMixin.Periods.CHOICES).get(
-                            expected_period
-                        ),
-                        "actual": dict(PeriodMixin.Periods.CHOICES).get(period),
-                    }
-                }
-            )
+        period = period_for_limit_periods(
+            limit_periods, attrs.get("period"), creating=self.instance is None
+        )
+        if period is not None:
+            attrs["period"] = period
         return attrs
 
     def to_representation(self, instance):

@@ -3,7 +3,7 @@ import logging
 
 from celery import shared_task
 from django.contrib.contenttypes.models import ContentType
-from django.db.models import Count, Max
+from django.db.models import Count, Max, Q
 from django.utils import timezone
 
 from waldur_core.configuration import config
@@ -177,26 +177,45 @@ def sync_resource(serialized_instance):
     utils.push_resource_update_message(resource, force=True)
 
 
+# How long after its creation an executing order is still resent to agents.
+EXECUTING_ORDER_RESEND_WINDOW = datetime.timedelta(days=7)
+
+
 @shared_task(
     name="waldur_mastermind.marketplace_site_agent.send_messages_about_pending_orders"
 )
 def send_messages_about_pending_orders():
-    """Send a message about pending orders created 1 hour ago.
+    """Resend the orders a site agent has yet to act on.
+
+    Covers pending-provider orders created over an hour ago and executing
+    orders left unchanged for over an hour: an executing order placed by a
+    policy or an integration is published once on creation, and if that
+    message is lost nothing else would tell the agent about it.
+
+    Executing orders are resent only within EXECUTING_ORDER_RESEND_WINDOW of
+    their creation. An order stuck in executing for longer is left to the
+    provider: resending it would have an agent that takes events only act on
+    it now, terminating or creating an allocation long after it was asked.
 
     Uses MessageStateTracker to skip sending if order state hasn't changed
-    since the last notification, preventing redundant messages from hourly
-    task execution.
+    since the last notification: an unchanged order is retried at most once
+    per the tracker's cache lifetime, not on every hourly run.
     """
     offering_ids = get_offering_ids_for_active_subscriptions(
         logging_enums.ObservableObjectType.ORDER.value
     )
 
-    one_hour_ago = timezone.now() - datetime.timedelta(hours=1)
+    now = timezone.now()
+    one_hour_ago = now - datetime.timedelta(hours=1)
     pending_orders = orders_models.Order.objects.filter(
-        state=OrderStates.PENDING_PROVIDER,
+        Q(state=OrderStates.PENDING_PROVIDER, created__lt=one_hour_ago)
+        | Q(
+            state=OrderStates.EXECUTING,
+            modified__lt=one_hour_ago,
+            created__gte=now - EXECUTING_ORDER_RESEND_WINDOW,
+        ),
         offering__id__in=offering_ids,
-        created__lt=one_hour_ago,
-    )
+    ).select_related("offering")
 
     for order in pending_orders:
         payload = {

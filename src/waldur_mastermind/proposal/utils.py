@@ -27,15 +27,9 @@ from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.utils import get_users
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.common import option_types
-from waldur_mastermind.common.serializers import (
-    transform_option_values,
-    validate_options,
-)
+from waldur_mastermind.common.serializers import transform_option_values
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.catalog import services as catalog_services
-from waldur_mastermind.marketplace.catalog.options import secret_options
 from waldur_mastermind.marketplace.enums import OrderStates
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
@@ -44,7 +38,7 @@ from waldur_mastermind.marketplace.orders.queries import (
     order_problem,
     validate_orderable_limits,
 )
-from waldur_mastermind.marketplace.resources import option_references, resource_checks
+from waldur_mastermind.marketplace.resources import resource_checks
 from waldur_mastermind.matrix_chat import matrix_client
 from waldur_mastermind.proposal import (
     activity,
@@ -1924,47 +1918,7 @@ def normalize_option_values(attributes, offering):
     with a transform are stored transformed, so the request, the award and the
     resource allocated from it carry what the order form previewed.
     """
-    options = (offering.options or {}).get("options")
-    if not options or not attributes:
-        # Stored as sent, so without the value of a secret option, which a
-        # request never carries over to the resource.
-        return secret_options.strip_secrets(offering, attributes)
-    try:
-        values = validate_options(options, attributes, optional=True)
-    except serializers.ValidationError as e:
-        raise serializers.ValidationError({"attributes": e.detail})
-    # Nothing to pick from: the order placed on award would refuse it.
-    values = catalog_services.without_unpublished_release(offering, values)
-    # Such a cluster is checked against the project ordering it, which a
-    # request does not have yet: its VPCs, or the sites its organization can
-    # order.
-    for name in option_types.project_checked_options(options):
-        if values.get(name) is not None:
-            raise serializers.ValidationError(
-                {
-                    "attributes": {
-                        name: gettext_lazy(
-                            "A cluster on sites or VPCs the customer picks cannot "
-                            "be requested through a call."
-                        )
-                    }
-                }
-            )
-    # References to existing resources are checked against the ordering
-    # project too; a required one could never be given through a call.
-    for name in option_references.get_resource_reference_options(options):
-        if values.get(name) or options[name].get("required"):
-            raise serializers.ValidationError(
-                {
-                    "attributes": {
-                        name: gettext_lazy(
-                            "A reference to existing resources cannot be "
-                            "requested through a call."
-                        )
-                    }
-                }
-            )
-    return values
+    return orders_services.validate_deferred_order_options(offering, attributes)
 
 
 def template_request_values(template):

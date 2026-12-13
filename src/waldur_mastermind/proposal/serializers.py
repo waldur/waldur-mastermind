@@ -55,7 +55,6 @@ from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import offering_checks
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
-from waldur_mastermind.marketplace.catalog.options import secret_options
 from waldur_mastermind.marketplace.catalog.serializers import (
     BasePublicPlanSerializer,
     LimitBoundField,
@@ -66,6 +65,7 @@ from waldur_mastermind.marketplace.catalog.serializers import (
 from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes
 from waldur_mastermind.marketplace.managers import filter_orders_for_user
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.shared.fields import LimitValueField
 from waldur_mastermind.matrix_chat import managers as matrix_managers
@@ -347,7 +347,7 @@ def _is_reviewer_only_view(user, proposal) -> bool:
 # UUID is the identity link and follows username, and the avatar image follows
 # full_name because it identifies the person as much as the name does. Row keys
 # absent from this map (uuid, created, role_*, source) describe the grant, not
-# the person; expiration_time is concealed separately.
+# the person; expiration_time and grant_reason are concealed separately.
 TEAM_MEMBER_FIELD_MAP: dict[str, list[str]] = {
     "full_name": ["user_full_name", "created_by_full_name", "user_image"],
     "username": ["user_username", "user_uuid", "created_by_uuid"],
@@ -1697,7 +1697,7 @@ class CallResourceTemplateSerializer(
                 if "attributes" in attrs:
                     # A template is copied into every request made from it, so
                     # it never keeps the value of a secret option.
-                    attrs["attributes"] = secret_options.strip_secrets(
+                    attrs["attributes"] = orders_services.strip_option_secrets(
                         offering, attrs["attributes"]
                     )
                 _validate_prepaid_duration(attributes, offering, None)

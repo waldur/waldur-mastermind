@@ -278,6 +278,76 @@ class SiteAgentConfigGenerationTest(test.APITestCase):
 
         self.assertEqual(config["offerings"][0]["waldur_api_url"], custom_url)
 
+    @data(
+        "http://waldur-api:8080/api/",
+        "https://waldur-mastermind-api.waldur.svc/api/",
+        "http://localhost:8000/api/",
+        "http://10.0.0.5/api/",
+        "http://waldur-api:65535/api/",
+    )
+    def test_generate_config_accepts_service_name_api_url(self, api_url):
+        # A site agent next to Waldur reaches it by a Docker Compose or
+        # Kubernetes service name, which has no top-level domain.
+        self.client.force_authenticate(self.fixture.offering_owner)
+        response = self.client.post(
+            self._get_url(),
+            {
+                "offering_uuids": [str(self.slurm_offering.uuid)],
+                "waldur_api_url": api_url,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.content)
+        config = yaml.safe_load(response.content.decode("utf-8"))
+        self.assertEqual(config["offerings"][0]["waldur_api_url"], api_url)
+
+    @data(
+        "ftp://waldur-api/api/",
+        "ldap://waldur-api/",
+        "waldur-api:8080/api/",
+        "http://",
+        "http://waldur api/api/",
+        "http://waldur-api/api/\nfoo: bar",
+        "http://waldur-api/api/ x",
+        "http://user:secret@waldur-api/api/",
+        "http://waldur_api/api/",
+        "http://waldur-api:99999999/api/",
+        "http://waldur-api:65536/api/",
+        "http://waldur-api:99999/api/",
+    )
+    def test_generate_config_refuses_invalid_api_url(self, api_url):
+        self.client.force_authenticate(self.fixture.offering_owner)
+        for action in ("generate_site_agent_config", "site_agent_config_secrets"):
+            response = self.client.post(
+                factories.ServiceProviderFactory.get_url(
+                    self.fixture.service_provider, action
+                ),
+                {
+                    "offering_uuids": [str(self.slurm_offering.uuid)],
+                    "waldur_api_url": api_url,
+                },
+                format="json",
+            )
+            self.assertEqual(
+                response.status_code, status.HTTP_400_BAD_REQUEST, (action, api_url)
+            )
+            self.assertIn("waldur_api_url", response.data)
+
+    def test_secrets_accept_service_name_api_url(self):
+        self.client.force_authenticate(self.fixture.offering_owner)
+        response = self.client.post(
+            factories.ServiceProviderFactory.get_url(
+                self.fixture.service_provider, "site_agent_config_secrets"
+            ),
+            {
+                "offering_uuids": [str(self.slurm_offering.uuid)],
+                "waldur_api_url": "http://waldur-api:8080/api/",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
     def test_generate_config_custom_timezone(self):
         """Test that custom timezone is respected."""
         self.client.force_authenticate(self.fixture.offering_owner)

@@ -35,7 +35,7 @@ from waldur_core.permissions.utils import (
     get_scope_customer,
     get_update_permission,
     has_permission,
-    has_unexpired_permission,
+    has_scope_team_permission,
     validate_role_change,
     validate_role_grant,
 )
@@ -538,6 +538,7 @@ class UserRoleDetailsSerializer(serializers.ModelSerializer):
     created_by_full_name = serializers.ReadOnlyField(source="created_by.full_name")
     created_by_uuid = serializers.UUIDField(read_only=True, source="created_by.uuid")
     source = serializers.CharField(read_only=True)
+    grant_reason = serializers.CharField(read_only=True)
 
     class Meta:
         model = models.UserRole
@@ -556,6 +557,7 @@ class UserRoleDetailsSerializer(serializers.ModelSerializer):
             "created_by_full_name",
             "created_by_uuid",
             "source",
+            "grant_reason",
         )
 
 
@@ -817,10 +819,7 @@ class UserRoleMutateSerializer(serializers.Serializer):
         parents = get_parents(scope) if get_parents else []
 
         if not has_permission(request, permission, customer):
-            if not has_permission(request, permission, scope) and not any(
-                has_unexpired_permission(request, permission, parent)
-                for parent in parents
-            ):
+            if not has_scope_team_permission(request, permission, scope, parents):
                 # UserRoleMixin views may admit someone without the scope's
                 # team permission for particular roles, e.g. those overseeing
                 # the scope.
@@ -842,8 +841,21 @@ class UserRoleMutateSerializer(serializers.Serializer):
         return data
 
 
+def grant_reason_field(help_text):
+    """The optional ``reason`` a grant is made, restored or renewed for,
+    stored as ``UserRole.grant_reason``."""
+    return serializers.CharField(
+        required=False, allow_blank=True, max_length=500, help_text=help_text
+    )
+
+
 class UserRoleCreateSerializer(UserRoleMutateSerializer):
     change = RoleChange.GRANT
+
+    reason = grant_reason_field(
+        "Why the role is granted, e.g. 'Contract EHPC-2026-123 signed on "
+        "2026-12-01'. Stored on the grant and recorded in the audit event."
+    )
 
     def get_permission(self, scope):
         return get_create_permission(scope)
@@ -868,6 +880,13 @@ class UserRoleCreateSerializer(UserRoleMutateSerializer):
 class UserRoleUpdateSerializer(UserRoleMutateSerializer):
     change = RoleChange.UPDATE
 
+    reason = grant_reason_field(
+        "New reason for the grant, e.g. the contract it now rests on. Replaces "
+        "the stored reason and is recorded in the audit event; left out or "
+        "blank, the stored reason is kept. expiration_time is set as sent, "
+        "so send it along to keep it."
+    )
+
     def get_permission(self, scope):
         return get_update_permission(scope)
 
@@ -890,6 +909,9 @@ class GlobalUserRoleCreateSerializer(serializers.Serializer):
     user = serializers.UUIDField()
     expiration_time = serializers.DateTimeField(
         required=False, allow_null=True, input_formats=["%Y-%m-%d", "iso-8601"]
+    )
+    reason = grant_reason_field(
+        "Why the role is granted. Stored on the grant and recorded in the audit event."
     )
 
     def validate_role(self, value):
@@ -932,6 +954,16 @@ class UserRolePermissionActionSerializer(serializers.Serializer):
     """Input for revoke/restore actions on a specific user role grant."""
 
     reason = serializers.CharField(required=False, allow_blank=True, max_length=255)
+
+
+class UserRoleRestoreSerializer(UserRolePermissionActionSerializer):
+    """Input for restoring a grant: why, for the audit event, and what the
+    grant now rests on."""
+
+    grant_reason = grant_reason_field(
+        "Replaces the reason stored on the grant, e.g. the contract it now "
+        "rests on. Left out or blank, the grant keeps its reason."
+    )
 
 
 class RoleHygieneFindingSerializer(serializers.Serializer):

@@ -7,6 +7,8 @@ from cryptography.fernet import InvalidToken
 from django.core.exceptions import ValidationError
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
+from django.db.models import F, Value
+from django.db.models.functions import Greatest
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
@@ -353,3 +355,44 @@ class YearMonthField(serializers.CharField):
         if not 0 < month < 13:
             raise serializers.ValidationError(_("Month has to be from 1 to 12."))
         return year, month
+
+
+# Set on a user by core.handlers.track_email_change for the save that dates
+# the email; read by the fields below.
+DATING_EMAIL = "_dating_email"
+
+
+class EmailDatingFieldMixin:
+    """A field of the date a user took their email, written only by the save
+    that dates it (``DATING_EMAIL`` set on the instance). Every other save of
+    an existing row keeps what the database holds, so a stale instance cannot
+    set it back over a date another account's change has just moved forward.
+    Raw saves (fixtures, reversion) write the instance's value, which the
+    pre_save handler has already checked."""
+
+    def pre_save(self, model_instance, add):
+        value = super().pre_save(model_instance, add)
+        if add:
+            return value
+        if not getattr(model_instance, DATING_EMAIL, False):
+            return F(self.attname)
+        return self.dated_value(value)
+
+    def dated_value(self, value):
+        return value
+
+
+class EmailChangedAtField(EmailDatingFieldMixin, models.DateTimeField):
+    """Only ever moves forward in the database: ``GREATEST`` of the stored
+    date and the new one, which Postgres takes over a NULL."""
+
+    def dated_value(self, value):
+        if value is None:
+            return F(self.attname)
+        return Greatest(
+            F(self.attname), Value(value, output_field=models.DateTimeField())
+        )
+
+
+class EmailChangedForField(EmailDatingFieldMixin, models.CharField):
+    pass

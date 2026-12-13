@@ -70,13 +70,32 @@ class K8sClusterConfig(WithPolicy, name=K8S_CLUSTER_CONFIG_FIELD_TYPE):
     def check_offering(self, options, customer, *, resource_options):
         sites.check_offering_sites(options, customer, resource_options=resource_options)
 
-    def check_in_project(self, options, attributes, project, *, enforce_limits):
+    def check_in_project(
+        self,
+        options,
+        attributes,
+        project,
+        *,
+        enforce_limits,
+        provider=None,
+        user=None,
+        stored=None,
+    ):
         return sites.check_k8s_clusters(
             options, attributes, project, enforce_limits=enforce_limits
         )
 
-    def project_checked_options(self, options):
-        return sites.project_checked_options(options)
+    def check_without_project(self, options, values):
+        for name in sites.project_checked_options(options):
+            if values.get(name) is not None:
+                raise serializers.ValidationError(
+                    {
+                        name: _(
+                            "A cluster on sites or VPCs the customer picks cannot "
+                            "be requested through a call."
+                        )
+                    }
+                )
 
 
 class K8sEgressRules(

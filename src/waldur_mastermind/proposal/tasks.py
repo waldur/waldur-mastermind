@@ -102,11 +102,17 @@ class Mail:
     # The step of the call a step mail is about: its own wording of the
     # mail, if any, is sent in place of the call's.
     call_step: Any = dataclasses.field(default=None, compare=False)
+    # The object the mail is about, kept on each recipient's record of it;
+    # the logged proposal when not given.
+    scope: Any = dataclasses.field(default=None, compare=False)
 
 
 def deliver(mail: Mail) -> int:
     """Send a built mail, in its call's own wording where the call has one;
     how many recipients it reached."""
+    scope = mail.scope
+    if scope is None and mail.log is not None:
+        scope = mail.log.get("proposal")
     reached = core_utils.broadcast_mail(
         mail.app,
         mail.event_type,
@@ -116,8 +122,19 @@ def deliver(mail: Mail) -> int:
         single_message=mail.single_message,
         cc=mail.cc or None,
         rendered=notification_overrides.call_override_render(mail),
+        scope=scope,
     )
     return len(reached)
+
+
+def _users_by_email(users, emails):
+    """``emails`` as the users of ``users`` they were taken from, in their
+    order, so that each recipient's record names the user; an address none of
+    them has stays an address."""
+    by_email = {}
+    for user in users.filter(email__in=emails).order_by("id"):
+        by_email.setdefault(user.email, user)
+    return [by_email.get(email, email) for email in emails]
 
 
 def deliver_all(mails):
@@ -407,7 +424,7 @@ def proposal_state_update_mails(proposal, previous_state, new_state):
         context["duration"] = granted_duration
 
     recipients = (
-        [proposal.created_by.email]
+        [proposal.created_by]
         if proposal.created_by and proposal.created_by.email
         else []
     )
@@ -416,7 +433,7 @@ def proposal_state_update_mails(proposal, previous_state, new_state):
             "proposal_state_changed",
             context,
             recipients,
-            cc=notification_rules.applicant_cc_emails(proposal, recipients),
+            cc=notification_rules.applicant_cc_users(proposal, recipients),
             audience="applicant",
             template_variant=template_variant,
             call=proposal.round.call,
@@ -458,7 +475,7 @@ def new_submission_mails(proposal):
         "submission_date": proposal.modified,
     }
 
-    recipients = list(proposal.round.call.call_managers.values_list("email", flat=True))
+    recipients = list(proposal.round.call.call_managers.order_by("email", "id"))
     return [
         Mail(
             "new_proposal_submitted",
@@ -562,7 +579,7 @@ def round_report_mails(reports, days_left=None):
             Mail(
                 "round_report_requested",
                 context,
-                [author.email],
+                [author],
                 audience="round_report_author",
                 call=report.round.call,
             )
@@ -955,7 +972,9 @@ def review_assigned_mails(review):
         Mail(
             "review_assigned",
             context,
-            [review.reviewer.email],
+            [review.reviewer],
+            # A reviewer holds no role on the proposal: the review is theirs.
+            scope=review,
             audience="reviewers",
             call=review.proposal.round.call,
         )
@@ -1054,7 +1073,8 @@ def reviewer_decision_mails(proposal):
                 Mail(
                     "proposal_decision_for_reviewer",
                     context,
-                    [review.reviewer.email],
+                    [review.reviewer],
+                    scope=review,
                     audience="reviewers",
                     call=proposal.round.call,
                 )
@@ -2386,17 +2406,17 @@ def step_event_mails(instance, trigger, rules, days_before=None):
         cc = []
         if is_applicant:
             cc = [
-                email
-                for email in notification_rules.applicant_cc_emails(
+                user
+                for user in notification_rules.applicant_cc_users(
                     instance.proposal, emails
                 )
-                if email not in already_addressed
+                if user.email not in already_addressed
             ]
-            already_addressed.update(cc)
+            already_addressed.update(user.email for user in cc)
         counted = trigger == NotificationRuleTriggers.CONTRIBUTION_SUBMITTED
         as_offering_team = _addresses_offering_team_members(rule, instance)
         if is_applicant:
-            batches = {(None, "", False, None): emails}
+            batches = {(None, "", False, None): _users_by_email(users, emails)}
         else:
             # Private copies each, grouped by what each recipient may read
             # of the outcome, and of the step's counts.
@@ -2419,7 +2439,7 @@ def step_event_mails(instance, trigger, rules, days_before=None):
                     counted and _reads_step_counts(user, instance),
                     provider,
                 )
-                batches.setdefault(key, []).append(user.email)
+                batches.setdefault(key, []).append(user)
         log = {
             "proposal": instance.proposal,
             "template": "workflow_step_event",
@@ -2567,7 +2587,7 @@ def proposal_role_mails(assignment, assigned):
         Mail(
             template,
             context,
-            [user.email],
+            [user],
             audience="proposal_role",
             audience_detail=assignment.role.key,
             call=proposal.round.call,
@@ -2657,7 +2677,7 @@ def contribution_delegated_mails(contribution, event, recipient, actor):
         Mail(
             "contribution_delegated",
             context,
-            [recipient.email],
+            [recipient],
             audience="delegation",
             audience_detail=event,
             call=proposal.round.call,
@@ -2904,7 +2924,7 @@ def changes_submitted_mails(closed):
     # email -> (requests concerning them, whether only as an evaluator)
     recipients = {}
     # email -> the account it was addressed through
-    user_ids = {}
+    accounts = {}
     for change_request in closed:
         for users, _is_applicant, evaluators, _audience in _change_request_audiences(
             change_request, NotificationRuleTriggers.CHANGES_SUBMITTED
@@ -2913,14 +2933,14 @@ def changes_submitted_mails(closed):
                 users.filter(is_active=True)
                 .exclude(email="")
                 .exclude(notifications_enabled=False)
-                .values_list("id", "email")
             )
-            for user_id, email in addressed:
+            for user in addressed:
+                email = user.email
                 requests, only_evaluator = recipients.get(email, ([], True))
                 if change_request not in requests:
                     requests.append(change_request)
                 recipients[email] = (requests, only_evaluator and evaluators)
-                user_ids.setdefault(email, user_id)
+                accounts.setdefault(email, user)
     # One logged audience per (first request, as evaluators).
     logs = {}
     mails = []
@@ -2932,11 +2952,9 @@ def changes_submitted_mails(closed):
             evaluators
             and first.call_step.completer == ResponsibleRoles.OFFERING_MANAGER
         ):
-            user = User.objects.filter(id=user_ids.get(email)).first()
-            if user is not None:
-                provider = contributions.offering_team_provider_uuid(
-                    user, first.proposal
-                )
+            provider = contributions.offering_team_provider_uuid(
+                accounts[email], first.proposal
+            )
         context = _step_event_context(
             first,
             NotificationRuleTriggers.CHANGES_SUBMITTED,
@@ -2977,7 +2995,7 @@ def changes_submitted_mails(closed):
             Mail(
                 "workflow_step_event",
                 context,
-                [email],
+                [accounts[email]],
                 audience=audience,
                 log=log,
                 call=requests[0].proposal.round.call,
@@ -3025,14 +3043,12 @@ def change_request_mails(change_request, event):
     for users, is_applicant, evaluators, audience in _change_request_audiences(
         change_request, event
     ):
-        emails = sorted(
-            set(
-                users.filter(is_active=True)
-                .exclude(email="")
-                .exclude(notifications_enabled=False)
-                .values_list("email", flat=True)
-            )
+        eligible = (
+            users.filter(is_active=True)
+            .exclude(email="")
+            .exclude(notifications_enabled=False)
         )
+        emails = sorted(set(eligible.values_list("email", flat=True)))
         if not emails:
             continue
         reopened = change_request.contribution
@@ -3083,12 +3099,12 @@ def change_request_mails(change_request, event):
                 Mail(
                     "workflow_step_event",
                     context,
-                    group,
+                    _users_by_email(eligible, group),
                     audience=audience,
                     single_message=is_applicant,
                     call=change_request.proposal.round.call,
                     call_step=change_request.step_instance.call_step,
-                    cc=notification_rules.applicant_cc_emails(
+                    cc=notification_rules.applicant_cc_users(
                         change_request.proposal, group
                     )
                     if is_applicant
