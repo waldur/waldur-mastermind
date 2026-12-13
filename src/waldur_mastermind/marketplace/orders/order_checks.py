@@ -34,16 +34,12 @@ from waldur_core.core.permissions import has_support_access
 from waldur_core.permissions import models as permission_models
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import utils as structure_utils
-from waldur_mastermind.common import option_types
 from waldur_mastermind.common.exceptions import TransactionRollback
 from waldur_mastermind.common.serializers import (
-    get_hidden_options,
-    get_submitted_secrets,
     strip_hidden_options,
     strip_non_input_options,
-    validate_options,
 )
-from waldur_mastermind.marketplace import model_lists, plugins
+from waldur_mastermind.marketplace import plugins
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import offering_checks
@@ -58,6 +54,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
+from waldur_mastermind.marketplace.orders import option_validation
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import queries as order_queries
 from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
@@ -136,14 +133,11 @@ def clean_new_order(
 ) -> CheckedNewOrder:
     """The order form values and spending limits of a new resource, checked
     against its project, offering and plan, with its release settled."""
-    options = (offering.options or {}).get("options")
     if not skip & OrderCheckSkip.ORDER_FORM:
-        attributes = option_types.run_project_checks(options, attributes, project)
-        attributes = option_references.check_resource_references(
-            options,
+        attributes = option_validation.check_order_project_options(
+            offering,
             attributes,
             project,
-            provider=offering.customer,
             user=actor.user,
         )
     if not skip & OrderCheckSkip.AVAILABILITY:
@@ -608,25 +602,15 @@ def _clean_edited_attributes(order, actor, options, attributes):
             strip_non_input_options(options, strip_hidden_options(options, attributes)),
             None,
         )
-    submitted = attributes
-    attributes = validate_options(
-        model_lists.selection_options(order.offering, options),
+    validated = option_validation.validate_order_options(
+        order.offering,
         attributes,
         optional=True,
         stored=order.attributes,
-    )
-    model_lists.validate_selection(order.offering, attributes)
-    attributes = option_types.run_project_checks(options, attributes, order.project)
-    attributes = option_references.check_resource_references(
-        options,
-        attributes,
-        order.project,
-        provider=order.offering.customer,
+        project=order.project,
         user=actor.user,
-        stored=order.attributes,
     )
-    secrets = get_submitted_secrets(options, submitted)
-    return attributes, secrets
+    return validated.values, validated.secrets
 
 
 def _clean_edited_limits(order, options, changes) -> None:
@@ -806,29 +790,14 @@ def clean_submitted_provider_attributes(
     if new_options:
         attributes["new_options"] = clean_option_change(order, new_options)
     if order.type == OrderTypes.CREATE:
-        options = (order.offering.options or {}).get("options")
-        if options:
-            hidden = get_hidden_options(
-                options, {**(order.attributes or {}), **attributes}
-            )
-            attributes = validate_options(
-                model_lists.selection_options(order.offering, options),
-                attributes,
-                optional=True,
-                hidden=hidden,
-                stored=order.attributes,
-            )
-            model_lists.validate_selection(order.offering, attributes)
-            attributes = option_types.run_project_checks(
-                options, attributes, order.project
-            )
-            attributes = option_references.check_resource_references(
-                options,
-                attributes,
-                order.project,
-                provider=order.offering.customer,
-                stored=order.attributes,
-            )
+        attributes = option_validation.validate_order_options(
+            order.offering,
+            attributes,
+            optional=True,
+            base_values=order.attributes or {},
+            stored=order.attributes,
+            project=order.project,
+        ).values
         cleared = catalog_releases.RELEASE_ATTRIBUTE in attributes
         attributes = catalog_releases.with_edited_order_release(
             order.offering, order.attributes, attributes
@@ -868,17 +837,11 @@ def clean_references_on_approval(
 ) -> dict[str, Any] | None:
     options = (order.offering.options or {}).get("options")
     merged = {**(order.attributes or {}), **(attributes or {})}
-    option_types.run_project_checks(
-        options,
+    checked = option_validation.check_order_project_options(
+        order.offering,
         merged,
         order.project,
         enforce_limits=False,
-    )
-    checked = option_references.check_resource_references(
-        options,
-        merged,
-        order.project,
-        provider=order.offering.customer,
     )
     described = {
         name: checked[name]

@@ -43,6 +43,7 @@ from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.site_agent import agent_configuration
 from waldur_mastermind.marketplace_site_agent import (
+    config_drift,
     filters,
     models,
     serializers,
@@ -275,9 +276,9 @@ class AgentIdentityViewSet(ActionsViewSet):
     # serializer additionally pins `offering` on update (see validate_offering).
     partial_update_permissions = update_permissions = destroy_permissions = (
         register_event_subscription_permissions
-    ) = register_service_permissions = register_queue_permissions = [
-        _check_agent_identity_permission
-    ]
+    ) = register_service_permissions = register_queue_permissions = (
+        report_configuration_permissions
+    ) = configuration_status_permissions = [_check_agent_identity_permission]
 
     @extend_schema(
         deprecated=True,
@@ -646,6 +647,66 @@ class AgentIdentityViewSet(ActionsViewSet):
             service, context={"request": request}
         )
         return Response(output_serializer.data, status=status_code)
+
+    @extend_schema(
+        summary="Report the configuration version an agent process loaded",
+        description=(
+            "Called by a site agent that takes its configuration from Waldur "
+            "(configuration_source: waldur), at start and then periodically: "
+            "records the version of site_agent_config the agent process loaded, "
+            "and answers whether Waldur now serves another one and what changed "
+            "since, by key only. The agent keeps what it loaded until restarted. "
+            "Site agent offerings only."
+        ),
+        request=serializers.AgentConfigurationReportRequestSerializer,
+        responses={200: serializers.AgentConfigurationStatusSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def report_configuration(self, request, uuid=None):
+        agent_identity = self.get_object()
+        if agent_identity.offering.type != marketplace_enums.SITE_AGENT_OFFERING:
+            raise ValidationError(
+                "Only site agent offerings have a site agent configuration."
+            )
+        serializer = serializers.AgentConfigurationReportRequestSerializer(
+            data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+        status_data = config_drift.report_loaded_version(
+            agent_identity,
+            serializer.validated_data["agent_mode"],
+            serializer.validated_data["configuration_version"],
+        )
+        return Response(
+            serializers.AgentConfigurationStatusSerializer(status_data).data
+        )
+
+    report_configuration_serializer_class = (
+        serializers.AgentConfigurationReportRequestSerializer
+    )
+
+    @extend_schema(
+        summary="Configuration versions the agent's processes run",
+        description=(
+            "For each agent process of this identity that reported the "
+            "configuration version it loaded: that version, the one Waldur "
+            "serves now, whether a restart is needed, and what changed since, "
+            "by key only: role backends by name, settings, component fields "
+            "and the periodic usage policy without their values."
+        ),
+        responses={200: serializers.AgentConfigurationStatusSerializer(many=True)},
+        filters=False,
+    )
+    @action(detail=True, methods=["get"], pagination_class=None)
+    def configuration_status(self, request, uuid=None):
+        agent_identity = self.get_object()
+        if agent_identity.offering.type != marketplace_enums.SITE_AGENT_OFFERING:
+            return Response([])
+        return Response(
+            serializers.AgentConfigurationStatusSerializer(
+                config_drift.identity_status(agent_identity), many=True
+            ).data
+        )
 
     cleanup_orphaned_permissions = [structure_permissions.is_staff]
 

@@ -3245,11 +3245,15 @@ class PersonalAccessTokenViewSet(ActionsViewSet):
             ),
             transaction.atomic(),
         ):
+            # Cut to the columns' own lengths: several long target names
+            # joined would otherwise fail the insert.
             user = models.User(
                 username=username,
-                first_name=template.name,
+                first_name=template.name[
+                    : models.User._meta.get_field("first_name").max_length
+                ],
                 last_name=", ".join(getattr(target, "name", "") for target in targets)[
-                    :150
+                    : models.User._meta.get_field("last_name").max_length
                 ],
                 registration_method="dedicated_token_user",
                 can_use_personal_access_tokens=True,

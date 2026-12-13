@@ -9,7 +9,11 @@ terms of service -- extended with two sections:
 - ``parameters``: the values a provider supplies when an offering is created
   from the template. Each parameter names the document paths it fills, such
   as ``offering.backend_id`` or ``agent_configuration.backend_settings.
-  default_account``; the document leaves those paths empty.
+  default_account``; the document leaves those paths empty;
+- ``slurm_periodic_usage_policy`` (optional): the SLURM periodic usage policy
+  an offering created from the template gets, as the policy app checks and
+  creates it (``hooks.PolicyProvider``): its settings and component limits
+  by component type, without organization groups or action options.
 
 A document never carries a customer, secrets, resources or people: those
 sections are refused on write. Staff author templates, save one from an
@@ -30,6 +34,7 @@ from django.db import models as django_models
 from rest_framework import serializers
 
 from waldur_core.core.yaml_utils import json_size, too_large_message
+from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
@@ -59,6 +64,9 @@ SUPPORTED_SCHEMA_VERSIONS = (1,)
 OFFERING_TYPES = (SITE_AGENT_OFFERING,)
 
 PARAMETERS_KEY = "parameters"
+# An optional section, so version 1 documents stay valid without it; a
+# deployment that predates it refuses it as an unknown section.
+POLICY_SECTION = "slurm_periodic_usage_policy"
 
 # Sections a document may hold. Each is optional.
 SECTIONS = (
@@ -72,8 +80,9 @@ SECTIONS = (
     "endpoints",
     "terms_of_service",
     PARAMETERS_KEY,
+    POLICY_SECTION,
 )
-MAPPING_SECTIONS = ("offering", "resource_options", "plugin_options")
+MAPPING_SECTIONS = ("offering", "resource_options", "plugin_options", POLICY_SECTION)
 LIST_SECTIONS = ("components", "plans", "endpoints", "terms_of_service")
 
 # Sections an export may hold that a template does not, with the reason.
@@ -179,7 +188,6 @@ SECRET_MESSAGE = (
     "they belong to."
 )
 
-REQUIRED_SETTING_MESSAGE = "This setting is required."
 NAME_TAKEN = "An offering template with this name already exists."
 
 
@@ -465,37 +473,56 @@ def _leaves(segments: list[str | int]) -> frozenset | None:
     return frozenset()
 
 
+BACKEND_SETTINGS_PREFIX = "agent_configuration.backend_settings."
+
+
 def _check_agent_configuration(configuration, targets: set[str]) -> dict:
     """Validate the agent configuration as an offering's would be.
 
     A setting a parameter fills is missing from the document by design, so
-    the catalogue's "required" does not apply to it.
+    the catalogue's "required" does not apply to it, at any depth: a template
+    may hold rest_api without its url when a parameter fills
+    agent_configuration.backend_settings.rest_api.url. Everything else in the
+    block is checked as usual, and the offering created from the template is
+    checked whole once the parameter has filled it.
     """
+    deferred = [
+        split_path(target[len(BACKEND_SETTINGS_PREFIX) :])
+        for target in sorted(targets)
+        if target.startswith(BACKEND_SETTINGS_PREFIX)
+    ]
     serializer = site_agent_configuration.AgentConfigurationSerializer(
-        data=configuration
+        data=configuration,
+        context={site_agent_configuration.DEFERRED_SETTINGS: deferred},
     )
-    if serializer.is_valid():
-        return serializer.validated_data
-    errors = copy.deepcopy(serializer.errors)
-    settings_errors = errors.get("backend_settings")
-    if isinstance(settings_errors, dict):
-        for name in list(settings_errors):
-            if f"agent_configuration.backend_settings.{name}" not in targets:
-                continue
-            remaining = [
-                message
-                for message in settings_errors[name]
-                if not str(message).endswith(REQUIRED_SETTING_MESSAGE)
-            ]
-            if remaining:
-                settings_errors[name] = remaining
-            else:
-                del settings_errors[name]
-        if not settings_errors:
-            del errors["backend_settings"]
-    if errors:
-        raise serializers.ValidationError({"agent_configuration": errors})
-    return configuration
+    if not serializer.is_valid():
+        raise serializers.ValidationError({"agent_configuration": serializer.errors})
+    return serializer.validated_data
+
+
+def _check_optional_parameters(configuration: dict, parameters: list[dict]) -> None:
+    """Refuse an optional parameter without a default that fills a setting
+    the agent requires: left without a value, the offering would lack it, and
+    the import would refuse it in words that name neither."""
+    for index, parameter in enumerate(parameters):
+        if parameter["required"] or parameter.get("default") is not None:
+            continue
+        paths = [
+            path
+            for path in parameter["paths"]
+            if path.startswith(BACKEND_SETTINGS_PREFIX)
+        ]
+        required = site_agent_configuration.required_settings(
+            configuration,
+            [split_path(path[len(BACKEND_SETTINGS_PREFIX) :]) for path in paths],
+        )
+        if required:
+            path = BACKEND_SETTINGS_PREFIX + ".".join(str(s) for s in required[0])
+            raise _error(
+                f"{PARAMETERS_KEY}.{index}.required",
+                f"{path} is a setting the agent requires: make parameter "
+                f"{parameter['key']} required, or give it a default.",
+            )
 
 
 def find_secrets(document: dict) -> list[str]:
@@ -671,15 +698,35 @@ def check_document(document, offering_type: str) -> dict:
     if "agent_configuration" in document:
         if not isinstance(document["agent_configuration"], dict):
             raise _error("agent_configuration", "Expected a mapping.")
+        _check_optional_parameters(document["agent_configuration"], parameters)
         _check_agent_configuration(
             document["agent_configuration"], parameter_targets(parameters)
         )
+    if POLICY_SECTION in document:
+        normalized[POLICY_SECTION] = _check_policy(document)
     # After the agent configuration's own check, which explains a secret in
     # its backend settings in its own words.
     secrets = find_secrets(document)
     if secrets:
         raise _error(secrets[0], SECRET_MESSAGE)
     return normalized
+
+
+def _check_policy(document: dict) -> dict:
+    """The policy section, normalised by the policy app: every setting
+    filled in, limits only on the template's components, the period theirs."""
+    components = [
+        {key: component.get(key) for key in ("type", "billing_type", "limit_period")}
+        for component in document.get("components") or []
+    ]
+    try:
+        return marketplace_hooks.check_template_policy(
+            document[POLICY_SECTION], components
+        )
+    except LookupError as e:
+        raise _error(POLICY_SECTION, str(e))
+    except serializers.ValidationError as e:
+        raise serializers.ValidationError({POLICY_SECTION: e.detail})
 
 
 # Creating an offering -----------------------------------------------------
@@ -798,10 +845,13 @@ def _merged(base: dict, override: dict) -> dict:
 # no drift and a changed item is reported under its own name.
 ITEM_KEYS = {
     "components": "type",
+    f"{POLICY_SECTION}.component_limits_set": "type",
     "plans": "name",
     "endpoints": "name",
     "terms_of_service": "version",
 }
+# Mappings compared as a whole: a key the offering adds is drift too.
+WHOLE_VALUE_PATHS = frozenset({f"{POLICY_SECTION}.tres_billing_weights"})
 PLAN_COMPONENT_KEY = "component_type"
 # The import's numeric model fields, which an export may write as strings.
 NUMERIC_FIELDS = frozenset(
@@ -865,6 +915,10 @@ def _item_key(path: str) -> str | None:
 
 def _diff(expected, actual, path: str, differences: list[dict]) -> None:
     if path in UNCOMPARED_PATHS:
+        return
+    if path in WHOLE_VALUE_PATHS:
+        if expected is not None and expected != actual:
+            differences.append({"path": path, "template": expected, "offering": actual})
         return
     if isinstance(expected, dict):
         # A list item the offering does not have is one difference, not one
@@ -930,6 +984,10 @@ def document_diff(expected: dict, actual: dict) -> list[dict]:
     differences: list[dict] = []
     for section, value in expected.items():
         if section not in actual:
+            continue
+        if section == POLICY_SECTION and actual[section] is None:
+            # The offering has no policy: one difference, not one per field.
+            differences.append({"path": section, "template": value, "offering": None})
             continue
         _diff(value, actual[section], section, differences)
     return differences

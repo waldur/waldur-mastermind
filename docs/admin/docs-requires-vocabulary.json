@@ -43,6 +43,7 @@
     "marketplace.lexis_links",
     "marketplace.offering_data_quality",
     "marketplace.realtime_updates",
+    "marketplace.show_call_grant_reason",
     "marketplace.show_call_management_functionality",
     "marketplace.show_experimental_ui_components",
     "marketplace.show_managed_projects",

@@ -182,6 +182,30 @@ if event_retention_days:
         )
     WALDUR_CORE["EVENT_RETENTION_DAYS"] = parsed_retention_days
 
+# Days; unset or empty keeps the default from WaldurCore (365). Like the event
+# retention above, the deployment's decision and capped at a century; 0 keeps
+# the per-recipient notification records forever.
+notification_retention_days = env.get(
+    "WALDUR_NOTIFICATION_DELIVERY_RETENTION_DAYS", ""
+).strip()
+if notification_retention_days:
+    try:
+        parsed_notification_retention_days = int(notification_retention_days)
+    except ValueError:
+        parsed_notification_retention_days = None
+    if (
+        parsed_notification_retention_days is None
+        or parsed_notification_retention_days > EVENT_RETENTION_DAYS_MAX
+    ):
+        raise ImproperlyConfigured(
+            "WALDUR_NOTIFICATION_DELIVERY_RETENTION_DAYS must be a whole number "
+            f"of days, at most {EVENT_RETENTION_DAYS_MAX} (0 keeps them "
+            f"forever), got {notification_retention_days!r}"
+        )
+    WALDUR_CORE["NOTIFICATION_DELIVERY_RETENTION_DAYS"] = (
+        parsed_notification_retention_days
+    )
+
 # Sentry integration
 # See also: https://docs.sentry.io/platforms/python/guides/django/
 sentry_dsn = env.get("SENTRY_DSN")

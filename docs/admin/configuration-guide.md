@@ -342,6 +342,7 @@ WALDUR_CORE = {'ATTACHMENT_LINK_MAX_AGE': datetime.timedelta(seconds=3600),
  'DEMO_PRESETS_ALLOWED': [],
  'DEMO_PRESETS_ENABLED': False,
  'DEMO_PRESETS_EXTRA_DIRS': [],
+ 'DEMO_PRESETS_OPENSTACK_EMULATORS': {},
  'DEMO_PRESETS_OVERLAY': '',
  'DEMO_PRESETS_STAFF_PASSWORD': '',
  'EMAIL_CHANGE_MAX_AGE': datetime.timedelta(days=1),
@@ -512,6 +513,12 @@ Let staff list, preview and load demo presets through the API and the portal. Lo
 **Type:** List[str]
 
 Directories with the deployment's own demo presets, one JSON file per preset, read by the API and the `waldur demo_presets` command alike. A preset here replaces a built-in one of the same name.
+
+#### DEMO_PRESETS_OPENSTACK_EMULATORS
+
+**Type:** Mapping[str, dict[str, str]]
+
+openstack-emulators the presets' OpenStack clouds load into, by the name a preset's service settings give in `emulator`: each with `keystone_url`, `status_url` (the emulator's status UI), `username`, `password`, `domain` and `project` of its admin. A load that cleans up first resets every one of them and loads its clouds before anything is deleted. Empty leaves the presets' clouds at their placeholder hosts. Never shown by the API.
 
 #### DEMO_PRESETS_OVERLAY
 
@@ -1752,6 +1759,12 @@ Minutes the announcement banner stays visible after maintenance completes
 **Default value:** ['AdminAnnouncement']
 
 How maintenance notifications are delivered.
+
+#### NOTIFICATIONS_MATCH_BY_ADDRESS
+
+**Type:** bool
+
+Show each user, in their list of notifications, the mail sent to their address before it was recorded against their account: only mail sent since they took the address, while no other account has it, and never sensitive mail or mail that carried a secret. Mail sent to a wrong address can then be read by whoever holds that address. It trusts the addresses accounts hold, including those set by identity providers or staff without proof that the user owns the mailbox: turn it on only where every source of addresses verifies them. Turning it off deletes what users have marked as read of that mail.
 
 ### Links
 

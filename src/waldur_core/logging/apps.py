@@ -71,6 +71,14 @@ class EventsConfig(AppConfig):
 
         APIView.initial = _patched_api_view_initial
 
+        from waldur_core.configuration.signals import setting_updated
+        from waldur_core.logging import matching
+
+        setting_updated.connect(
+            matching.forget_all_matched_reads,
+            dispatch_uid="waldur_core.logging.matching.forget_all_matched_reads",
+        )
+
         autodiscover_modules("log")
         event_emitted.connect(
             handlers.process_hook,

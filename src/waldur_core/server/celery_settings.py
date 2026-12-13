@@ -377,6 +377,13 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": crontab(hour=4, minute=30),
         "args": (),
     },
+    # Delete per-recipient notification records older than
+    # NOTIFICATION_DELIVERY_RETENTION_DAYS daily at 4:45 AM, after the events
+    "delete-expired-notification-deliveries": {
+        "task": "waldur_core.logging.delete_expired_notification_deliveries",
+        "schedule": crontab(hour=4, minute=45),
+        "args": (),
+    },
     # Cleanup expired personal access tokens every 6 hours
     "cleanup-expired-pats": {
         "task": "waldur_core.core.cleanup_expired_personal_access_tokens",

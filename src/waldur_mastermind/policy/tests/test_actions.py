@@ -1,3 +1,4 @@
+import json
 import threading
 from unittest import mock
 
@@ -9,12 +10,15 @@ from freezegun import freeze_time
 from rest_framework import status, test
 
 from waldur_core.core import utils as core_utils
+from waldur_core.logging import enums as logging_enums
 from waldur_core.logging import models as logging_models
+from waldur_core.logging.tests import factories as logging_factories
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.invoices.tests import factories as invoices_factories
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
+    SITE_AGENT_OFFERING,
     BillingTypes,
     OrderStates,
     OrderTypes,
@@ -421,6 +425,54 @@ class ActionsTest(test.APITestCase):
 
         self.assertEqual(order.created_by, core_utils.get_system_robot())
         self.assertFalse(order.placed_automatically)
+
+    @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
+    def test_terminate_resources_tells_the_site_agent_about_the_order(
+        self, mocked_publish_messages
+    ):
+        # The termination order is placed executing: no later state change
+        # would tell an agent taking events over STOMP about it, so placing it
+        # must.
+        offering = self.fixture.offering
+        offering.type = SITE_AGENT_OFFERING
+        offering.save()
+        subscription = logging_factories.EventSubscriptionFactory(
+            user=self.fixture.offering_owner,
+            observable_objects=[
+                {"object_type": logging_enums.ObservableObjectType.ORDER.value}
+            ],
+        )
+        logging_factories.EventSubscriptionQueueFactory(
+            event_subscription=subscription,
+            offering_uuid=offering.uuid,
+            object_type=logging_enums.ObservableObjectType.ORDER.value,
+        )
+        resource = self.fixture.resource
+        resource.state = ResourceStates.OK
+        resource.save()
+        self.project_policy.actions = "terminate_resources"
+        self.project_policy.save()
+
+        self.create_invoice_item(self.project_policy.limit_cost + 1)
+
+        order = marketplace_models.Order.objects.get(
+            resource=resource, type=OrderTypes.TERMINATE
+        )
+        self.assertEqual(order.state, OrderStates.EXECUTING)
+        order_payloads = [
+            json.loads(message["payload"])
+            for call in mocked_publish_messages.call_args_list
+            for message in call.args[0]
+            if message["topic"].endswith("/order")
+        ]
+        self.assertEqual(
+            [
+                payload["order_state"]
+                for payload in order_payloads
+                if payload["order_uuid"] == order.uuid.hex
+            ],
+            ["executing"],
+        )
 
     def test_terminate_resources_of_a_blocked_organization(self):
         # The policy decided: neither a blocked organization nor anything a

@@ -203,6 +203,15 @@ class UserRole(TimeStampedModel, ScopeMixin, UuidMixin):
         related_name="+",
     )
     revoke_reason = models.CharField(max_length=255, blank=True, default="")
+    grant_reason = models.TextField(
+        blank=True,
+        default="",
+        help_text=(
+            "Why the role was granted, as given by whoever granted it, e.g. "
+            "the signed contract a reviewer's access rests on. Empty when no "
+            "reason was given."
+        ),
+    )
     source = models.CharField(
         max_length=150,
         blank=True,
@@ -262,7 +271,10 @@ class UserRole(TimeStampedModel, ScopeMixin, UuidMixin):
             reason=reason,
         )
 
-    def restore(self, current_user=None, reason=None):
+    def restore(self, current_user=None, reason=None, grant_reason=None):
+        """Reactivate a revoked grant. ``reason`` goes to the audit event;
+        ``grant_reason``, when given, replaces the reason stored on the grant,
+        which otherwise still says why it was first made."""
         if self.is_active:
             # user role is already active
             return
@@ -270,14 +282,11 @@ class UserRole(TimeStampedModel, ScopeMixin, UuidMixin):
         self.expiration_time = None
         self.revoked_by = None
         self.revoke_reason = ""
-        self.save(
-            update_fields=[
-                "is_active",
-                "expiration_time",
-                "revoked_by",
-                "revoke_reason",
-            ]
-        )
+        update_fields = ["is_active", "expiration_time", "revoked_by", "revoke_reason"]
+        if grant_reason:
+            self.grant_reason = grant_reason
+            update_fields.append("grant_reason")
+        self.save(update_fields=update_fields)
         signals.role_granted.send(
             sender=self.__class__,
             instance=self,

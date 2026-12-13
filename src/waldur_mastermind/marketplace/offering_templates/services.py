@@ -8,11 +8,13 @@ import uuid
 from typing import Any, cast
 
 from django.db import transaction
+from rest_framework import serializers
 
 from waldur_core.core.middleware import skip_side_effects
+from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace.catalog import services as catalog_services
 
-from . import models
+from . import engine, models
 
 
 class _DryRunRollback(Exception):
@@ -40,7 +42,8 @@ def create_offering_from_template(
 ) -> TemplateOffering:
     """Import ``document``, the template filled in with ``parameters``, as a
     draft offering of ``customer`` in ``category``, and record the template
-    and version it came from.
+    and version it came from. The SLURM periodic usage policy the document
+    holds, if any, is created with it, in the same transaction.
 
     The offering is imported as any other (``catalog.services.
     import_offering_document``), so ``actor`` is checked as an import checks
@@ -52,8 +55,13 @@ def create_offering_from_template(
     side_effects = skip_side_effects() if dry_run else contextlib.nullcontext()
     try:
         with side_effects, transaction.atomic():
+            policy = document.get(engine.POLICY_SECTION)
             imported = catalog_services.import_offering_document(
-                import_data=document,
+                import_data={
+                    key: value
+                    for key, value in document.items()
+                    if key != engine.POLICY_SECTION
+                },
                 params={"customer": customer, "category": category},
                 actor=actor,
             )
@@ -70,9 +78,22 @@ def create_offering_from_template(
                     "template_parameters",
                 ]
             )
+            if policy is not None:
+                warnings = [*warnings, *_create_policy(offering, policy, actor)]
             offering_uuid = offering.uuid
             if dry_run:
                 raise _DryRunRollback
     except _DryRunRollback:
         offering_uuid = None
     return TemplateOffering(offering_uuid=offering_uuid, warnings=warnings)
+
+
+def _create_policy(offering, policy: dict[str, Any], actor) -> list[str]:
+    try:
+        return marketplace_hooks.create_template_policy(
+            offering, policy, actor.user, actor.request
+        )
+    except LookupError as e:
+        raise serializers.ValidationError({engine.POLICY_SECTION: [str(e)]})
+    except serializers.ValidationError as e:
+        raise serializers.ValidationError({engine.POLICY_SECTION: e.detail})

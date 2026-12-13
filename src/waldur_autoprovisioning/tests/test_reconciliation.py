@@ -7,6 +7,7 @@ from django.test.utils import CaptureQueriesContext
 
 from waldur_autoprovisioning import models
 from waldur_autoprovisioning.reconciliation import (
+    GRANT_REASON,
     REVOKE_REASON,
     reconcile_autoprovisioned_roles,
 )
@@ -216,7 +217,9 @@ class ReconciliationTest(TestCase):
         `validate_role_grant` refuses a second one — and `User` follows the same
         reactivate-in-place convention when it regains a role.
         """
-        self._rule(user_claims={"roles": ["acme-owner"]}, revoke_when_unmatched=True)
+        rule = self._rule(
+            user_claims={"roles": ["acme-owner"]}, revoke_when_unmatched=True
+        )
         user = _user(details={"roles": ["acme-owner"]})
         first = UserRole.objects.get(user=user, is_active=True)
 
@@ -237,6 +240,7 @@ class ReconciliationTest(TestCase):
         # The revocation is cleared, so the row does not claim to be both.
         self.assertEqual(restored.revoke_reason, "")
         self.assertIsNone(restored.revoked_by)
+        self.assertEqual(restored.grant_reason, GRANT_REASON.format(name=rule.name))
 
     def test_restoring_respects_concealment_added_meanwhile(self, _):
         """restore() skips the org-scoping policy, so reconciliation checks it:

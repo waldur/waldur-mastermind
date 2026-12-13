@@ -876,17 +876,27 @@ class Customer(
                     }
                 )
 
-    def get_owner_mails(self):
+    def get_mailable_owners(self):
+        """The owners who may be mailed: with an address, notifications on."""
         return (
             self.get_users(RoleEnum.CUSTOMER_OWNER)
             .exclude(email="")
             .exclude(notifications_enabled=False)
-            .values_list("email", flat=True)
         )
+
+    def get_owner_mails(self):
+        return self.get_mailable_owners().values_list("email", flat=True)
 
     def get_invoice_mails(self):
         """Explicit invoice recipients when configured, otherwise the owners."""
         return parse_email_list(self.invoice_emails) or list(self.get_owner_mails())
+
+    def get_invoice_recipients(self) -> list:
+        """As ``get_invoice_mails``, with the owners as users: explicit
+        invoice addresses when configured, otherwise the owners."""
+        return parse_email_list(self.invoice_emails) or list(
+            self.get_mailable_owners().order_by("email", "id")
+        )
 
     def get_users(self, role=None):
         """Return all connected to customer users"""

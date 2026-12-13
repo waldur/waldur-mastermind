@@ -42,6 +42,7 @@ class PermissionMixin:
         force=False,
         source="",
         reason=None,
+        grant_reason=None,
     ):
         role = self.get_or_create_role(role)
         permission = add_user(
@@ -53,6 +54,7 @@ class PermissionMixin:
             force=force,
             source=source,
             reason=reason,
+            grant_reason=grant_reason,
         )
         return permission
 

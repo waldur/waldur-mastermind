@@ -463,6 +463,7 @@ class PanelMemberApplicantVisibilityTest(test.APITestCase):
         for row in rows:
             self.assertNotIn("user_email", row)
             self.assertNotIn("expiration_time", row)
+            self.assertNotIn("grant_reason", row)
             self.assertIn("user_full_name", row)
 
     def test_call_manager_who_is_also_panel_member_keeps_full_data(self):
@@ -473,6 +474,7 @@ class PanelMemberApplicantVisibilityTest(test.APITestCase):
         self.assertEqual(data["applicant_civil_number"], "38001010000")
         for row in self._team_rows(user):
             self.assertIn("user_email", row)
+            self.assertIn("grant_reason", row)
 
     def test_call_organiser_who_is_also_panel_member_keeps_full_data(self):
         user = self.fixture.call_organizer_user

@@ -7,8 +7,11 @@ from django.conf import settings
 from django.contrib.contenttypes import fields as ct_fields
 from django.contrib.contenttypes import models as ct_models
 from django.contrib.postgres.fields import ArrayField
+from django.contrib.postgres.indexes import GinIndex
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import models
+from django.db.models import Value
+from django.db.models.functions import Upper
 from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -19,7 +22,12 @@ from waldur_core.core import auth_utils
 from waldur_core.core import models as core_models
 from waldur_core.core.fields import JSONField, UUIDField
 from waldur_core.core.managers import GenericKeyMixin
-from waldur_core.core.utils import send_mail, validate_outbound_url
+from waldur_core.core.utils import (
+    SECRET_MARKERS,
+    fold_address_case,
+    send_mail,
+    validate_outbound_url,
+)
 from waldur_core.logging.enums import ConsumerAuthorization, ObservableObjectType
 from waldur_core.logging.log import event_context_for, scrub_sensitive
 
@@ -564,6 +572,27 @@ class EmailLog(UuidMixin):
     subject = models.CharField(max_length=255)
     body = models.TextField()
     emails = ArrayField(models.EmailField())
+    # Derived from the fields above whenever a row is saved, so that a user
+    # who matches notifications by address (logging.matching) finds the rows
+    # sent to it through an index rather than by reading every recipient
+    # list and body. A row written without save() -- bulk_create, or a
+    # process still running the code from before these columns -- gets the
+    # defaults, kept in the database too, which match nobody.
+    recipients_folded = ArrayField(
+        models.CharField(max_length=320),
+        default=list,
+        db_default=Value([], output_field=ArrayField(models.CharField(max_length=320))),
+        blank=True,
+        editable=False,
+        help_text="The recipients with A-Z lower-cased (fold_address_case).",
+    )
+    may_carry_secret = models.BooleanField(
+        default=True,
+        db_default=True,
+        editable=False,
+        help_text="Whether the subject or body shows a removed secret or a "
+        "link that carried one (SECRET_MARKERS).",
+    )
 
     def __str__(self):
         return f"Email to {self.emails} at {self.sent_at}"
@@ -574,7 +603,165 @@ class EmailLog(UuidMixin):
         # so both the log listing and the email diagnostics — which read the
         # most recent row and count the last week — would otherwise sort or
         # scan the whole of it.
-        indexes = [models.Index(fields=["-sent_at"])]
+        indexes = [
+            models.Index(fields=["-sent_at"]),
+            GinIndex(fields=["recipients_folded"], name="logging_emaillog_rcpt_gin"),
+        ]
+
+    def save(self, *args, **kwargs):
+        self.recipients_folded = sorted(
+            {fold_address_case(str(address)) for address in self.emails or []}
+        )
+        self.may_carry_secret = any(
+            marker in (self.subject or "") or marker in (self.body or "")
+            for marker in SECRET_MARKERS
+        )
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            kwargs["update_fields"] = {
+                *update_fields,
+                "recipients_folded",
+                "may_carry_secret",
+            }
+        super().save(*args, **kwargs)
+
+
+class NotificationSource(models.TextChoices):
+    """Where a row of a user's notification list comes from."""
+
+    RECORD = "record", _("Per-recipient record")
+    EMAIL_LOG = "email_log", _("Email log")
+
+
+class NotificationDelivery(UuidMixin):
+    """One notification as one recipient received it, or would have.
+
+    ``broadcast_mail`` writes a row per recipient whatever the outcome: handed
+    to the mail server, failed, or not sent because the notification is
+    switched off on this site. A recipient given as a ``User`` is recorded
+    with the user, who reads the row in the portal; a bare address has no
+    user, and no user's list shows it. A notification that carries a secret
+    (a password, a token, a link with one) is stored with it removed, as in
+    the email log.
+    """
+
+    class Status(models.TextChoices):
+        SENT = "sent", _("Sent")
+        FAILED = "failed", _("Failed")
+        DISABLED = "disabled", _("Disabled on this site")
+        OPTED_OUT = "opted_out", _("Opted out by the user")
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="notification_deliveries",
+        # Covered by the (user, created) index.
+        db_index=False,
+    )
+    email = models.CharField(max_length=320, blank=True)
+    notification_key = models.CharField(max_length=255)
+    subject = models.CharField(max_length=255, blank=True)
+    body_text = models.TextField(blank=True)
+    # As rendered; sanitised when it is served.
+    body_html = models.TextField(blank=True)
+    content_type = models.ForeignKey(
+        ct_models.ContentType, on_delete=models.CASCADE, null=True, blank=True
+    )
+    object_id = models.PositiveIntegerField(null=True, blank=True)
+    scope = ct_fields.GenericForeignKey("content_type", "object_id")
+    email_log = models.ForeignKey(
+        EmailLog,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="notification_deliveries",
+    )
+    message_id = models.CharField(max_length=255, blank=True)
+    status = models.CharField(max_length=20, choices=Status.choices)
+    seen_at = models.DateTimeField(null=True, blank=True)
+    created = AutoCreatedField()
+
+    # A row of a user's list is their own record unless it is shown because
+    # it was sent to their address (``logging.matching``), which sets these.
+    notification_source = NotificationSource.RECORD
+    matched_by_address = False
+
+    class Meta:
+        ordering = ["-created", "-id"]
+        indexes = [
+            models.Index(fields=["user", "-created"], name="logging_notif_user_idx"),
+            models.Index(
+                fields=["user"],
+                condition=models.Q(seen_at__isnull=True),
+                name="logging_notif_unseen_idx",
+            ),
+            # The daily retention cleanup deletes by age.
+            models.Index(fields=["created"], name="logging_notif_created_idx"),
+            # A user who matches notifications by address reads the rows sent
+            # to it without a user (email__iexact compares upper-cased).
+            models.Index(
+                Upper("email"),
+                condition=models.Q(user__isnull=True),
+                name="logging_notif_address_idx",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.notification_key} to {self.email} ({self.status})"
+
+
+class MatchedNotificationSeen(models.Model):
+    """When a user opened a notification their list shows only because it
+    was sent to their address: a record without a user, or an email log row.
+
+    Those rows are not the user's, so their read state is kept here. A
+    user's rows are deleted when their address changes or another account
+    takes or leaves it, and every row when staff turn matching off
+    (NOTIFICATIONS_MATCH_BY_ADDRESS).
+    """
+
+    # Indexed on its own: the partial unique constraints below cannot serve
+    # "every row of this user", which a change of the address deletes.
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+"
+    )
+    delivery = models.ForeignKey(
+        NotificationDelivery,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    email_log = models.ForeignKey(
+        EmailLog, on_delete=models.CASCADE, null=True, blank=True, related_name="+"
+    )
+    seen_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(delivery__isnull=False, email_log__isnull=True)
+                    | models.Q(delivery__isnull=True, email_log__isnull=False)
+                ),
+                name="logging_matched_seen_one_row",
+            ),
+            models.UniqueConstraint(
+                fields=["user", "delivery"],
+                condition=models.Q(delivery__isnull=False),
+                name="logging_matched_seen_delivery",
+            ),
+            models.UniqueConstraint(
+                fields=["user", "email_log"],
+                condition=models.Q(email_log__isnull=False),
+                name="logging_matched_seen_email_log",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.user_id} saw {self.delivery_id or self.email_log_id}"
 
 
 class SystemLog(TimeStampedModel):

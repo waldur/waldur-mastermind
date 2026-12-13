@@ -9,6 +9,30 @@ def _sets_backend_limits(offering) -> bool:
     return models.SlurmPeriodicUsagePolicy.objects.filter(scope=offering).exists()
 
 
+def _check_template_policy(section, components):
+    from waldur_mastermind.policy import template_policy
+
+    return template_policy.check_template_policy(section, components)
+
+
+def _may_see_template_policy(request, offering):
+    from waldur_mastermind.policy import template_policy
+
+    return template_policy.may_see_template_policy(request, offering)
+
+
+def _template_policy(offering):
+    from waldur_mastermind.policy import template_policy
+
+    return template_policy.template_policy(offering)
+
+
+def _create_template_policy(offering, section, user, request):
+    from waldur_mastermind.policy import template_policy
+
+    return template_policy.create_template_policy(offering, section, user, request)
+
+
 def _snapshot_estimated_cost_policies(resource):
     from waldur_mastermind.policy import rebill_helpers
 
@@ -158,6 +182,10 @@ class PolicyConfig(AppConfig):
         marketplace_hooks.policy.register(
             marketplace_hooks.PolicyProvider(
                 sets_backend_limits=_sets_backend_limits,
+                check_template_policy=_check_template_policy,
+                template_policy=_template_policy,
+                may_see_template_policy=_may_see_template_policy,
+                create_template_policy=_create_template_policy,
             )
         )
         invoices_hooks.policy.register(

@@ -3993,6 +3993,68 @@ Tells the managers of an offering a call took in that the call's limits or pools
 
 ```
 
+### proposal.conflict_reported
+
+Notifies call managers that the holder of an evaluator role reported a conflict of interest with a proposal.
+
+#### Templates
+
+=== "proposal/conflict_reported_subject.txt"
+
+```txt
+
+    Conflict of interest reported: {{ proposal_name }}
+
+```
+
+=== "proposal/conflict_reported_message.txt"
+
+```txt
+
+    Dear call manager,
+
+    {{ reported_by }}, {{ role_name }} of the proposal "{{ proposal_name }}" in the call "{{ call_name }}", round "{{ round_name }}", reported a conflict of interest with it ({{ coi_type }}):
+
+    {{ description }}
+
+    Their role gives them no access to the proposal while the conflict stands. Recuse them to take the role away, or dismiss or waive the conflict to give it back.
+
+    You can view the proposal here:
+    {{ proposal_url }}
+
+    This is an automated message from the {{ site_name }}. Please do not reply to this email.
+
+```
+
+=== "proposal/conflict_reported_message.html"
+
+```txt
+
+    <html>
+    <head>
+        <meta charset="UTF-8">
+    </head>
+    <body>
+        <p>Dear call manager,</p>
+        <p>
+            {{ reported_by }}, {{ role_name }} of the proposal "{{ proposal_name }}" in the call "{{ call_name }}", round "{{ round_name }}", reported a conflict of interest with it ({{ coi_type }}):
+        </p>
+        <blockquote>{{ description|linebreaksbr }}</blockquote>
+        <p>
+            Their role gives them no access to the proposal while the conflict stands. Recuse them to take the role away, or dismiss or waive the conflict to give it back.
+        </p>
+        <p>
+            You can view the proposal here:<br>
+            <a href="{{ proposal_url }}">{{ proposal_url }}</a>
+        </p>
+        <p>
+            This is an automated message from the {{ site_name }}. Please do not reply to this email.
+        </p>
+    </body>
+    </html>
+
+```
+
 ### proposal.contribution_delegated
 
 Tells an evaluator or provider that a contribution slot of a workflow step -- a technical assessment, a report -- was handed to them or taken back, or that the person they handed it to accepted or declined it.

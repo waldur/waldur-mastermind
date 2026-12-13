@@ -240,6 +240,12 @@ Enable push-driven UI updates over the event-consumer WebSocket (experimental). 
 
 Scope: user (can also be turned on for selected users by feature rules)
 
+## marketplace.show_call_grant_reason
+
+In call and proposal teams, let whoever adds a member record why the role is granted, such as the expert's signed contract, and show it in the team list.
+
+Scope: deployment (one value for the whole portal)
+
 ## marketplace.show_call_management_functionality
 
 Show call management: the call-managing organization's workspace, providers' requests for offerings, and proposal reports. Independent of SERVICE_ACCESS_MODE, which governs how applicants reach services.

@@ -6,6 +6,8 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
 from django.db import connection, transaction
 from django.db.models import Count, Max
+from django.http import Http404
+from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import (
     OpenApiExample,
@@ -43,6 +45,7 @@ from waldur_core.core.permissions import (
     has_support_access,
 )
 from waldur_core.core.serializers import StatusSerializer
+from waldur_core.core.views import no_count_action
 from waldur_core.logging import (
     backend,
     enums,
@@ -50,6 +53,7 @@ from waldur_core.logging import (
     event_logger,
     exceptions,
     filters,
+    matching,
     models,
     serializers,
     utils,
@@ -596,6 +600,192 @@ class EmailLogView(viewsets.ReadOnlyModelViewSet):
     )
     filterset_class = filters.EmailLogFilter
     serializer_class = serializers.EmailLogSerializer
+
+
+OWN_NOTIFICATIONS = access.owned("The caller's own notifications.")
+
+
+def _notification_summary(user) -> dict:
+    """Two indexed counts: unopened rows (the partial index on unseen rows)
+    and rows since the last visit (the index on user and created); and,
+    while notifications are matched by address, the matched rows too."""
+    own = models.NotificationDelivery.objects.filter(user=user)
+    unseen = own.filter(seen_at__isnull=True).count()
+    if user.notifications_seen_at is None:
+        new = own.count()
+    else:
+        new = own.filter(created__gt=user.notifications_seen_at).count()
+    result = {"unseen": unseen, "new_since_last_visit": new}
+    address = matching.matching_address(user)
+    if address:
+        for key, count in matching.summary(user, address).items():
+            result[key] += count
+    return result
+
+
+class MyNotificationViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
+):
+    """The notifications Waldur sent the signed-in user, or would have sent
+    had they not been switched off on this site, newest first.
+
+    Each lists the object it is about (``scope_type``, ``scope_uuid``) only
+    where the user may see that object.
+
+    While staff turn on NOTIFICATIONS_MATCH_BY_ADDRESS, the user also sees,
+    read-only and marked ``matched_by_address``, the notifications sent to
+    their address before they were linked to them (``logging.matching``).
+    """
+
+    queryset = models.NotificationDelivery.objects.all()
+    lookup_field = "uuid"
+    serializer_class = serializers.MyNotificationSerializer
+    filterset_class = filters.MyNotificationFilter
+    # The records are read through the user, not filter_queryset, so a token
+    # bound to some organizations or projects would read mail about the rest.
+    permission_classes = (
+        permissions.IsAuthenticated,
+        core_permissions.TokenNotBound,
+    )
+    access_declarations = {
+        # Each looks the caller's own rows up in get_queryset or by user.
+        "mark_seen": [OWN_NOTIFICATIONS],
+        "mark_all_seen": [OWN_NOTIFICATIONS],
+        "visit": [OWN_NOTIFICATIONS],
+        "summary": [OWN_NOTIFICATIONS],
+    }
+
+    @access.shows("The caller's own notifications.")
+    def get_queryset(self):
+        return super().get_queryset().filter(user=self.request.user)
+
+    def list(self, request, *args, **kwargs):
+        address = matching.matching_address(request.user)
+        if address is None:
+            return super().list(request, *args, **kwargs)
+        own = self.filter_queryset(self.get_queryset())
+        # Valid: filter_queryset has refused the request otherwise.
+        params = self.filterset_class(
+            request.query_params, queryset=own, request=request
+        )
+        params.is_valid()
+        page = self.paginate_queryset(
+            matching.merged_rows(own, request.user, address, params.form.cleaned_data)
+        )
+        rows = matching.load_rows(page, request.user, address)
+        return self.get_paginated_response(self.get_serializer(rows, many=True).data)
+
+    def get_object(self):
+        try:
+            return super().get_object()
+        except Http404:
+            address = matching.matching_address(self.request.user)
+            if address:
+                row = matching.find_matched(
+                    self.request.user, address, self.kwargs[self.lookup_field]
+                )
+                if row is not None:
+                    return row
+            raise
+
+    @extend_schema(
+        summary="Mark a notification as seen",
+        request=None,
+        responses={200: serializers.MyNotificationSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def mark_seen(self, request, uuid=None):
+        """Record that the user opened the notification. The first opening
+        is kept."""
+        delivery = self.get_object()
+        if delivery.matched_by_address:
+            matching.mark_seen(request.user, delivery)
+        elif delivery.seen_at is None:
+            models.NotificationDelivery.objects.filter(
+                pk=delivery.pk, seen_at__isnull=True
+            ).update(seen_at=timezone.now())
+            delivery.refresh_from_db(fields=["seen_at"])
+        return response.Response(
+            self.get_serializer(delivery).data, status=status.HTTP_200_OK
+        )
+
+    @extend_schema(
+        summary="Mark every notification as seen",
+        request=None,
+        responses={200: serializers.NotificationSummarySerializer},
+    )
+    @decorators.action(detail=False, methods=["post"], filter_backends=[])
+    def mark_all_seen(self, request):
+        """Mark every unopened notification of the user as seen, and the list
+        as visited now."""
+        now = timezone.now()
+        models.NotificationDelivery.objects.filter(
+            user=request.user, seen_at__isnull=True
+        ).update(seen_at=now)
+        address = matching.matching_address(request.user)
+        if address:
+            matching.mark_all_seen(request.user, address, now)
+        self._visit(request.user, now)
+        return response.Response(
+            serializers.NotificationSummarySerializer(
+                _notification_summary(request.user)
+            ).data
+        )
+
+    @extend_schema(
+        summary="Record a visit to the notification list",
+        request=None,
+        responses={200: serializers.NotificationSummarySerializer},
+    )
+    @decorators.action(detail=False, methods=["post"], filter_backends=[])
+    def visit(self, request):
+        """Record that the user opened their notification list now: the
+        notifications before it are no longer new, and stay unseen until
+        opened."""
+        self._visit(request.user, timezone.now())
+        return response.Response(
+            serializers.NotificationSummarySerializer(
+                _notification_summary(request.user)
+            ).data
+        )
+
+    @extend_schema(
+        summary="Count unseen and new notifications",
+        responses={200: serializers.NotificationSummarySerializer},
+    )
+    @no_count_action
+    @decorators.action(detail=False, methods=["get"], filter_backends=[])
+    def summary(self, request):
+        """How many notifications the user has not opened, and how many
+        arrived since they last opened the list."""
+        return response.Response(
+            serializers.NotificationSummarySerializer(
+                _notification_summary(request.user)
+            ).data
+        )
+
+    @staticmethod
+    def _visit(user, now):
+        # An update, not save(): nothing else of the user is written, and no
+        # profile-change handler runs for it.
+        core_models.User.objects.filter(pk=user.pk).update(notifications_seen_at=now)
+        user.notifications_seen_at = now
+
+
+class NotificationDeliveryViewSet(viewsets.ReadOnlyModelViewSet):
+    """Every user's notification records, for staff and support diagnosing a
+    notification that did not arrive. Filter by ``user_uuid``."""
+
+    queryset = models.NotificationDelivery.objects.select_related("user", "email_log")
+    lookup_field = "uuid"
+    serializer_class = serializers.NotificationDeliverySerializer
+    filterset_class = filters.NotificationDeliveryFilter
+    permission_classes = (
+        permissions.IsAuthenticated,
+        core_permissions.IsSupport,
+    )
 
 
 class SystemLogViewSet(viewsets.ReadOnlyModelViewSet):

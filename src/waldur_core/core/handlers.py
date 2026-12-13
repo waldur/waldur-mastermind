@@ -6,16 +6,20 @@ from django.contrib.admin.models import ADDITION, CHANGE, DELETION, LogEntry
 from django.contrib.auth.hashers import is_password_usable
 from django.core.cache import cache
 from django.db import transaction
+from django.db.models import F, Value
 from django.db.models.fields.files import FieldFile
+from django.db.models.functions import Greatest
 from django.forms import model_to_dict
+from django.utils import timezone
 from rest_framework.authtoken.models import Token
 
 from waldur_core.configuration.models import Source
 from waldur_core.core import hooks as core_hooks
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
+from waldur_core.core.fields import DATING_EMAIL
 from waldur_core.core.models import SshPublicKey, User
-from waldur_core.logging import event_logger
+from waldur_core.logging import event_logger, matching
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.middleware import get_event_context
 from waldur_core.permissions.enums import RoleEnum
@@ -27,6 +31,9 @@ logger = logging.getLogger(__name__)
 # just never open one, otherwise each login would produce a revision.
 REVISION_IGNORED_USER_FIELDS = {
     "attribute_sources",
+    # Set with every change of the email, which is recorded itself.
+    "email_changed_at",
+    "email_changed_for",
     "last_login",
     "last_sync",
     "modified",
@@ -221,8 +228,17 @@ def preserve_fields_before_update(sender, instance: User, **kwargs):
     if instance.pk is None:
         return
 
-    old_instance = instance._meta.model.all_objects.get(pk=instance.pk)
+    try:
+        old_instance = instance._meta.model.all_objects.get(pk=instance.pk)
+    except instance._meta.model.DoesNotExist:
+        # A deleted account restored with its old primary key (reversion's
+        # recovery in the admin): it takes its address now.
+        instance._stored_row_missing = True
+        return
     setattr(instance, "_old_values", get_field_snapshot(old_instance))
+    # Not editable, so not in the snapshot; track_email_change keeps them.
+    instance._stored_email_changed_at = old_instance.email_changed_at
+    instance._stored_email_changed_for = old_instance.email_changed_for
 
 
 def delete_error_message(sender, instance, name, source, target, **kwargs):
@@ -474,6 +490,118 @@ def log_token_create(sender, instance: Token, created=False, **kwargs):
             event_context={"affected_user": instance.user},
             scopes=[instance.user],
         )
+
+
+# What the save that dates the email writes.
+DATED_FIELDS = {"email_changed_at", "email_changed_for"}
+
+
+def track_email_change(sender, instance: User, update_fields=None, **kwargs):
+    """Date the user's taking of their email, whenever it differs from the
+    one last dated (``email_changed_for``): a change by any path that saves,
+    and on the next save also one that skipped this handler -- a queryset
+    update, or a process on older code during a rolling deploy. Until then
+    matching by address refuses the user (``logging.matching``).
+
+    Case alone is not a change (``fold_address_case``). Connected after
+    preserve_fields_before_update, whose snapshot of the stored row it
+    compares with. Only the save that dates the email writes the date and
+    the address it dates (``core.fields.EmailDatingFieldMixin``), and the
+    date never moves backwards.
+    """
+    instance._email_change = None
+    setattr(instance, DATING_EMAIL, False)
+    stored = getattr(instance, "_old_values", None) or {}
+    stored_for = instance.__dict__.pop("_stored_email_changed_for", "")
+    if instance.pk is not None and stored:
+        # What a raw save (reversion) writes unless the email is dated below.
+        instance.email_changed_for = stored_for
+        stored_changed_at = instance.__dict__.pop("_stored_email_changed_at", None)
+        if stored_changed_at and (
+            instance.email_changed_at is None
+            or instance.email_changed_at < stored_changed_at
+        ):
+            instance.email_changed_at = stored_changed_at
+    email_written = (
+        update_fields is None or "email" in update_fields
+    ) and "email" not in instance.get_deferred_fields()
+    row_missing = instance.__dict__.pop("_stored_row_missing", False)
+    if instance.pk is None or row_missing:
+        # A new account dates from date_joined; one restored after deletion
+        # takes its address now. Others with the address are dated now.
+        new = instance.email or ""
+        instance.email_changed_for = core_utils.fold_address_case(new)
+        setattr(instance, DATING_EMAIL, True)
+        if row_missing:
+            instance.email_changed_at = timezone.now()
+        if new:
+            instance._email_change = [new]
+        return
+    old = stored.get("email") or ""
+    new = (instance.email or "") if email_written else old
+    folded = core_utils.fold_address_case(new)
+    if core_utils.fold_address_case(old) == folded and stored_for == folded:
+        return
+    # Every address the user left or took, including one taken earlier
+    # without being dated.
+    instance._email_change = [old, stored_for, new]
+    instance.email_changed_at = timezone.now()
+    instance.email_changed_for = folded
+    setattr(instance, DATING_EMAIL, True)
+
+
+def apply_email_change(
+    sender, instance: User, created=False, update_fields=None, **kwargs
+):
+    """Persist the date of a change of the email, forget what the user read
+    of the mail matched to the address they left, and date every other
+    account with an address this one took or left."""
+    change = instance.__dict__.pop("_email_change", None)
+    setattr(instance, DATING_EMAIL, False)
+    if not change:
+        return
+    if not created:
+        if update_fields is not None and not DATED_FIELDS <= set(update_fields):
+            # save(update_fields=["email", ...]) leaves out what pre_save set.
+            User.all_objects.filter(pk=instance.pk).update(
+                email_changed_at=Greatest(
+                    F("email_changed_at"), Value(instance.email_changed_at)
+                ),
+                email_changed_for=instance.email_changed_for,
+            )
+        matching.forget_matched_reads(instance.pk)
+    addresses = {
+        core_utils.fold_address_case(address): address for address in change if address
+    }
+    date_other_holders(instance, list(addresses.values()))
+
+
+def date_other_holders(user: User, addresses) -> None:
+    """Date every other account, active or not, with one of ``addresses`` as
+    having taken it now, so that the mail ``user`` was sent there can never
+    be matched to that account, whatever user history is kept later; and
+    forget what those accounts read of the mail matched to them."""
+    now = timezone.now()
+    for address in addresses:
+        others = list(
+            User.holders_of_address(address)
+            .exclude(pk=user.pk)
+            .values_list("pk", flat=True)
+        )
+        if others:
+            User.all_objects.filter(pk__in=others).update(
+                email_changed_at=Greatest(F("email_changed_at"), Value(now))
+            )
+            matching.forget_matched_reads(*others)
+
+
+def release_address_of_deleted_user(sender, instance: User, **kwargs):
+    """A deleted account's notification records go with it, so the mail it
+    was sent becomes mail sent to its address alone. Every other account
+    with that address is dated as having taken it now, so that none of that
+    mail can be matched to it."""
+    if instance.email:
+        date_other_holders(instance, [instance.email])
 
 
 def revoke_user_pats_on_deactivation(sender, instance: User, **kwargs):
