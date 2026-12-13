@@ -233,9 +233,6 @@ class OptionTypeHooksTest(SimpleTestCase):
                 def check_without_project(self, options, values):
                     calls.append(("without_project", tuple(options), dict(values)))
 
-                def project_checked_options(self, options):
-                    return ["r"]
-
                 def pair(self, resource_options, order_options):
                     return {**resource_options, "paired": True}
 
@@ -259,7 +256,6 @@ class OptionTypeHooksTest(SimpleTestCase):
                 {"x": 1, "checked": True},
             )
             option_types.run_without_project_checks({"a": {}}, {"a": 1})
-            self.assertEqual(option_types.project_checked_options({}), ["r"])
             self.assertEqual(
                 option_types.pair_resource_options({"options": {}}, {}),
                 {"options": {}, "paired": True},

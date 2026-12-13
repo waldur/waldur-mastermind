@@ -245,8 +245,9 @@ def validate_deferred_order_options(
         return secret_options.strip_secrets(offering, attributes)
     try:
         values = validate_order_options(offering, attributes, optional=True).values
+        values = catalog_services.without_unpublished_release(offering, values)
+        option_types.run_without_project_checks(options, values)
     except serializers.ValidationError as error:
+        # The values are a request's attributes: key the errors as its field.
         raise serializers.ValidationError({"attributes": error.detail})
-    values = catalog_services.without_unpublished_release(offering, values)
-    option_types.run_without_project_checks(options, values)
     return values

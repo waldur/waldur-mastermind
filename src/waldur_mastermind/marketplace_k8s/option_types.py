@@ -86,21 +86,16 @@ class K8sClusterConfig(WithPolicy, name=K8S_CLUSTER_CONFIG_FIELD_TYPE):
         )
 
     def check_without_project(self, options, values):
-        for name in self.project_checked_options(options):
+        for name in sites.project_checked_options(options):
             if values.get(name) is not None:
                 raise serializers.ValidationError(
                     {
-                        "attributes": {
-                            name: _(
-                                "A cluster on sites or VPCs the customer picks cannot "
-                                "be requested through a call."
-                            )
-                        }
+                        name: _(
+                            "A cluster on sites or VPCs the customer picks cannot "
+                            "be requested through a call."
+                        )
                     }
                 )
-
-    def project_checked_options(self, options):
-        return sites.project_checked_options(options)
 
 
 class K8sEgressRules(

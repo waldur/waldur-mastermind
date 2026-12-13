@@ -113,8 +113,7 @@ offering's options to pick its own type's:
 | `check_offering(options, customer, *, resource_options)` | An offering's options or resource options are saved or imported | `run_offering_checks` |
 | `check_order_options(options)` | An offering's order options are saved | `run_order_option_checks` |
 | `check_in_project(options, attributes, project, *, enforce_limits, provider, user, stored)` | An order or resource option change is checked against the project | `run_project_checks` |
-| `check_without_project(options, values)` | A request without a project (call, proposal, template) refuses project-bound options | `run_without_project_checks` |
-| `project_checked_options(options)` | Names of options checked in a project, which cannot be requested through a call | `project_checked_options` |
+| `check_without_project(options, values)` | A request without a project (call, proposal, template) refuses project-bound options, raising errors keyed by option name | `run_without_project_checks` |
 
 A resource option that takes its value from an order option subclasses
 `PairedResourceOption` and implements `pair()` (pairing when the offering is

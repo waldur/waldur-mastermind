@@ -26,7 +26,7 @@ registry before then is an error, so no module can capture an incomplete list
 at import time.
 
 The hooks (``check_definition``, ``check_value``, ``check_offering``,
-``check_order_options``, ``check_in_project``, ``project_checked_options``, and
+``check_order_options``, ``check_in_project``, ``check_without_project``, and
 the resource-option pairing of ``PairedResourceOption``) let catalog and orders
 run a type's rules without naming the module that holds them: they call the
 runners at the bottom of this module. A hook receives all of an offering's
@@ -227,12 +227,8 @@ class OptionType:
 
     def check_without_project(self, options: dict, values: dict) -> None:
         """Refuse options of this type that cannot be requested before an
-        ordering project exists (for example through a call or proposal)."""
-
-    def project_checked_options(self, options: dict) -> list[str]:
-        """Names of this type's options that check_in_project checks, so that
-        are neither resource options nor requested without a project."""
-        return []
+        ordering project exists (for example through a call or proposal);
+        raise serializers.ValidationError keyed by option name."""
 
 
 class PairedResourceOption(OptionType, abstract=True):
@@ -446,14 +442,6 @@ def run_without_project_checks(options: dict, values: dict) -> None:
     """Refuse options that cannot be requested before a project exists."""
     for option_type in all_types():
         option_type.check_without_project(options or {}, values or {})
-
-
-def project_checked_options(options) -> list[str]:
-    return [
-        name
-        for option_type in all_types()
-        for name in option_type.project_checked_options(options or {})
-    ]
 
 
 def pair_resource_options(resource_options, order_options):

@@ -333,7 +333,7 @@ class ValidateDeferredOrderOptionsTest(SimpleTestCase):
                     for name, opt in options.items():
                         if opt.get("type") == self.name and values.get(name):
                             raise serializers.ValidationError(
-                                {"attributes": {name: "Requires a project."}}
+                                {name: "Requires a project."}
                             )
 
             proj_offering = _offering(

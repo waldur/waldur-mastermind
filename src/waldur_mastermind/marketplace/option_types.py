@@ -80,12 +80,10 @@ class ResourceReference(OptionType, name=RESOURCE_REFERENCE_FIELD_TYPE):
             if values.get(name) or options[name].get("required"):
                 raise serializers.ValidationError(
                     {
-                        "attributes": {
-                            name: _(
-                                "A reference to existing resources cannot be "
-                                "requested through a call."
-                            )
-                        }
+                        name: _(
+                            "A reference to existing resources cannot be "
+                            "requested through a call."
+                        )
                     }
                 )
 
