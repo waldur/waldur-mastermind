@@ -961,6 +961,69 @@ class DemoPresetLoadTest(test.APITestCase):
                 )
 
     @pytest.mark.nightly
+    def test_call_management_preset_gives_the_expert_workspace_its_experts(self):
+        """Every kind of expert the Expert workspace serves has a demo user
+        to log in as, with work waiting on its Tasks page."""
+        result = DemoPresetManager.load_preset(
+            "call_management",
+            cleanup_first=True,
+            dry_run=False,
+            skip_users=False,
+            skip_roles=False,
+        )
+        self.assertTrue(result["success"], result["message"])
+        battery = uuid.UUID("ca600000000000000000000000000002")
+        cryo_em = uuid.UUID("ca60000000000000000000000000000e")
+
+        def positions(username):
+            self.client.force_authenticate(User.objects.get(username=username))
+            response = self.client.get("/api/users/me/")
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            return response.data["call_positions"]
+
+        def tasks(username):
+            self.client.force_authenticate(User.objects.get(username=username))
+            response = self.client.get("/api/proposal-my-tasks/")
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            return {
+                (task["needed"], uuid.UUID(str(task["proposal_uuid"])))
+                for task in response.data
+                if task.get("proposal_uuid")
+            }
+
+        lead = proposal_models.ProposalRoleAssignment.objects.get(
+            proposal__uuid=battery, role__key="rapporteur", is_lead=True
+        )
+        self.assertEqual(lead.user.username, "reviewer_math")
+        for username in ("reviewer_math", "reviewer_materials"):
+            with self.subTest(rapporteur=username):
+                self.assertIn("evaluator_role", positions(username))
+                own = tasks(username)
+                self.assertIn(("contribute", battery), own)
+                # Not also reviewing the proposal they report on.
+                self.assertNotIn(("review", battery), own)
+
+        with self.subTest(awaiting_coi="reviewer_biology"):
+            self.assertIn(("confirm_no_coi", cryo_em), tasks("reviewer_biology"))
+
+        with self.subTest(contract="expert_nuclear"):
+            self.assertEqual(positions("expert_nuclear"), ["expert_contract"])
+            contract = proposal_models.ExpertContract.objects.get(
+                user__username="expert_nuclear"
+            )
+            self.assertIsNone(contract.signed_on)
+
+        with self.subTest(panel_chair="reviewer_chemistry"):
+            self.assertIn("panel_chair", positions("reviewer_chemistry"))
+        pool_member = proposal_models.CallReviewerPool.objects.filter(
+            invitation_status="accepted", reviewer__user__isnull=False
+        ).first()
+        with self.subTest(pool_member=pool_member.reviewer.user.username):
+            self.assertIn(
+                "reviewer_pool", positions(pool_member.reviewer.user.username)
+            )
+
+    @pytest.mark.nightly
     def test_call_management_accepted_proposals_are_provisioned_from_their_award(
         self,
     ):
