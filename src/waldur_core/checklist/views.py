@@ -1,4 +1,4 @@
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q, Value
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema
 from rest_framework import exceptions as rf_exceptions
@@ -13,7 +13,7 @@ from waldur_core.core import views as core_views
 from waldur_core.structure import filters as structure_filters
 
 # Structure models imported dynamically to avoid circular dependencies
-from . import copying, filters, models, serializers, utils
+from . import answered_changes, copying, filters, models, serializers, utils
 
 
 def get_score(num, den):
@@ -32,7 +32,8 @@ def validate_checklist_unanswered(checklist):
 def validate_question_unanswered(question):
     if models.Answer.objects.filter(question=question).exists():
         raise rf_exceptions.ValidationError(
-            "The question has answers, which deleting it would delete too."
+            f'Question "{question.description}" has answers, which deleting it '
+            "would delete too."
         )
 
 
@@ -97,8 +98,9 @@ class IsStaffOrChecklistEditor(rf_permissions.BasePermission):
 
 class ChecklistEditorMixin:
     """Staff reach every checklist. Anyone else reaches, through the view's
-    ``editor_actions``, only the checklists an app lets them read, changes
-    only those it lets them edit, and changes none that has answers."""
+    ``editor_actions``, only the checklists an app lets them read, and changes
+    only those it lets them edit; once people have answered one, only in the
+    ways ``answered_changes`` allows."""
 
     permission_classes = [rf_permissions.IsAuthenticated, IsStaffOrChecklistEditor]
     editor_actions = (
@@ -148,7 +150,7 @@ class ChecklistEditorMixin:
         "those it lets them edit, such as the call's own forms."
     )
     def get_queryset(self):
-        queryset = super().get_queryset()
+        queryset = self.annotate_queryset(super().get_queryset())
         reachable = self.reachable_checklists()
         if reachable is None:
             return queryset
@@ -156,21 +158,19 @@ class ChecklistEditorMixin:
             queryset = queryset.filter(**{f"{lookup}__in": reachable})
         return queryset
 
+    def annotate_queryset(self, queryset):
+        """What the view's serializer reads in one query for every row."""
+        return queryset
+
     def get_serializer_context(self):
         context = super().get_serializer_context()
         context["editable_checklists"] = self.editable_checklists()
         return context
 
-    def refuse_answered(self, checklist):
-        # Until it is settled which changes an answered form can take
-        # (waldur-mastermind#1586), only staff change one.
-        if (
-            self.editable_checklists() is not None
-            and models.Answer.objects.filter(question__checklist=checklist).exists()
-        ):
-            raise rf_exceptions.PermissionDenied(
-                "People have answered this form: only staff can change it."
-            )
+    def limits_answered_changes(self) -> bool:
+        """Whether a form people have answered takes only the changes that
+        keep their answers valid. Staff are not limited."""
+        return self.editable_checklists() is not None
 
 
 class ChecklistEditGuardMixin(ChecklistEditorMixin):
@@ -186,12 +186,22 @@ class ChecklistEditGuardMixin(ChecklistEditorMixin):
         return related if isinstance(related, models.Checklist) else related.checklist
 
     def _validate_editable(self, related):
-        checklist = self._checklist_of(related)
-        self.refuse_answered(checklist)
-        utils.validate_checklist_editable(checklist)
+        utils.validate_checklist_editable(self._checklist_of(related))
+
+    # Called for editors that ``limits_answered_changes``.
+    def check_answered_create(self, attrs):
+        pass
+
+    def check_answered_update(self, instance, attrs):
+        pass
+
+    def check_answered_destroy(self, instance):
+        pass
 
     def perform_create(self, serializer):
         self._validate_editable(serializer.validated_data[self.checklist_field])
+        if self.limits_answered_changes():
+            self.check_answered_create(serializer.validated_data)
         super().perform_create(serializer)
 
     def perform_update(self, serializer):
@@ -206,10 +216,14 @@ class ChecklistEditGuardMixin(ChecklistEditorMixin):
                     "Only staff can move it to another form."
                 )
             self._validate_editable(target)
+        if self.limits_answered_changes():
+            self.check_answered_update(serializer.instance, serializer.validated_data)
         super().perform_update(serializer)
 
     def perform_destroy(self, instance):
         self._validate_editable(getattr(instance, self.checklist_field))
+        if self.limits_answered_changes():
+            self.check_answered_destroy(instance)
         super().perform_destroy(instance)
 
 
@@ -227,6 +241,14 @@ class ChecklistAdminView(ChecklistEditorMixin, core_views.ActionsViewSet):
     editor_actions = ("list", "retrieve", "questions", "update", "partial_update")
     checklist_lookup = "pk"
 
+    def annotate_queryset(self, queryset):
+        editable = self.editable_checklists()
+        return answered_changes.with_answered_completions_count(queryset).annotate(
+            can_edit=Value(True)
+            if editable is None
+            else Exists(editable.filter(pk=OuterRef("pk")))
+        )
+
     def perform_update(self, serializer):
         checklist = serializer.instance
         if self.editable_checklists() is not None:
@@ -237,7 +259,6 @@ class ChecklistAdminView(ChecklistEditorMixin, core_views.ActionsViewSet):
                     raise rf_exceptions.PermissionDenied(
                         "Only staff can change a form's type or organization."
                     )
-        self.refuse_answered(checklist)
         utils.validate_checklist_editable(checklist)
         super().perform_update(serializer)
 
@@ -254,7 +275,7 @@ class ChecklistAdminView(ChecklistEditorMixin, core_views.ActionsViewSet):
     @action(detail=True, methods=["get"])
     def questions(self, request, uuid=None):
         checklist = self.get_object()
-        questions = (
+        questions = answered_changes.with_has_answers(
             checklist.questions.all()
             .order_by("order", "id")
             .select_related("section", "parent")
@@ -305,6 +326,10 @@ class QuestionsAdminView(ChecklistEditGuardMixin, core_views.ActionsViewSet):
     lookup_field = "uuid"
     filterset_class = filters.QuestionFilter
     destroy_validators = [validate_question_unanswered]
+
+    def annotate_queryset(self, queryset):
+        return answered_changes.with_has_answers(queryset)
+
     checklist_field = "checklist"
     checklist_lookup = "checklist"
     # A question's copy stays in its checklist.
@@ -323,8 +348,8 @@ class QuestionsAdminView(ChecklistEditGuardMixin, core_views.ActionsViewSet):
     @action(detail=True, methods=["post"])
     def duplicate(self, request, uuid=None):
         question = self.get_object()
-        if self.editable_checklists() is not None:
-            self.refuse_answered(question.checklist)
+        if self.limits_answered_changes():
+            answered_changes.check_question_copy(question)
             # The copy would keep it, as a condition of this form on another.
             if (
                 models.QuestionDependency.objects.filter(
@@ -343,6 +368,15 @@ class QuestionsAdminView(ChecklistEditGuardMixin, core_views.ActionsViewSet):
             copy, context={"request": request}
         )
         return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    def check_answered_create(self, attrs):
+        answered_changes.check_question_create(attrs["checklist"], attrs)
+
+    def check_answered_update(self, instance, attrs):
+        answered_changes.check_question_update(instance, attrs)
+
+    def check_answered_destroy(self, instance):
+        answered_changes.check_question_delete(instance)
 
     def perform_destroy(self, instance):
         # Deleting it would delete that form's condition too.
@@ -371,6 +405,11 @@ class QuestionOptionAdminViewSet(ChecklistEditGuardMixin, core_views.ActionsView
     lookup_field = "uuid"
     filterset_class = filters.QuestionOptionFilter
 
+    # Adding, relabelling and reordering options keep answers valid; an option
+    # cannot move to another question.
+    def check_answered_destroy(self, instance):
+        answered_changes.check_option_delete(instance)
+
 
 class QuestionDependencyViewSet(ChecklistEditGuardMixin, core_views.ActionsViewSet):
     serializer_class = serializers.QuestionDependencySerializer
@@ -380,3 +419,14 @@ class QuestionDependencyViewSet(ChecklistEditGuardMixin, core_views.ActionsViewS
     # A condition names the question it depends on, which staff may have
     # picked in another form.
     revealed_checklist_lookups = ("depends_on_question__checklist",)
+
+    def check_answered_create(self, attrs):
+        answered_changes.check_condition_change(attrs["question"])
+
+    def check_answered_update(self, instance, attrs):
+        answered_changes.check_condition_change(
+            instance.question, attrs.get("question", instance.question)
+        )
+
+    def check_answered_destroy(self, instance):
+        answered_changes.check_condition_change(instance.question)

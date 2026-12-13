@@ -507,9 +507,12 @@ class OwnedFormEditTest(OwnedFormsMixin, test.APITestCase):
         response = self.client.post(question_url(self.other_question) + "duplicate/")
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
+        # Once the form has answers, a copy must not add a required question.
         checklist_factories.AnswerFactory(question=self.question)
+        self.question.required = True
+        self.question.save(update_fields=["required"])
         response = self.client.post(url)
-        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(self.form.questions.count(), 2)
 
     def test_a_question_with_a_condition_on_another_form_is_copied_by_staff(self):
@@ -585,34 +588,6 @@ class OwnedFormEditTest(OwnedFormsMixin, test.APITestCase):
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-
-    def test_answered_form_is_left_to_staff(self):
-        checklist_factories.AnswerFactory(question=self.question)
-        attempts = (
-            ("patch", checklist_url(self.form), {"name": "Renamed"}),
-            ("patch", question_url(self.question), {"description": "Changed"}),
-            (
-                "post",
-                QUESTIONS_URL,
-                {
-                    "checklist": checklist_url(self.form),
-                    "description": "Added",
-                    "question_type": QuestionTypes.TEXT_INPUT,
-                },
-            ),
-        )
-        for method, url, payload in attempts:
-            response = getattr(self.client, method)(url, payload)
-            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN, url)
-            self.assertIn("answered", str(response.data))
-        self.client.force_authenticate(self.staff)
-        for method, url, payload in attempts:
-            response = getattr(self.client, method)(url, payload)
-            self.assertIn(
-                response.status_code,
-                (status.HTTP_200_OK, status.HTTP_201_CREATED),
-                response.data,
-            )
 
 
 @override_config(PAT_ENABLED=True)
