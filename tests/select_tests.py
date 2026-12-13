@@ -30,6 +30,7 @@ With --e2e it prints the E2E areas instead (see select_e2e_suites).
 """
 
 import ast
+import functools
 import os
 import re
 import subprocess
@@ -147,13 +148,45 @@ LOCAL_ONLY_DIRS = {"tests", "templates", "static"}
 # passed down as E2E_SUITES, and each downstream job runs only when one of its
 # areas, or "all", is named (its E2E_AREA variable there).
 #
-# A change confined to one of these plugins runs the suites of its area:
+# A change confined to these paths runs the suites of their areas. Matched by
+# prefix, and every matching area counts: a path listed under two areas runs
+# the suites of both. Nothing here may be a prefix of shared code -- a path
+# inside marketplace/ is listed on its own, and marketplace/ itself stays
+# unmapped, which means "all". A path belongs here only when what it changes
+# reaches no suite outside its areas.
+_PRESETS = "src/waldur_mastermind/demo_presets/presets/"
+# marketplace_metrics' API, ingest and rollups. Not apps.py, handlers.py,
+# models.py, enums.py or migrations: its app adds a has_metrics field, backed
+# by a query, to every project response and runs a post_migrate handler on
+# every stack, so those reach every suite.
+_METRICS = "src/waldur_mastermind/marketplace_metrics/"
+_METRICS_API = tuple(
+    _METRICS + name
+    for name in (
+        "views.py",
+        "urls.py",
+        "filters.py",
+        "serializers.py",
+        "query.py",
+        "ingest.py",
+        "otlp.py",
+        "rollups.py",
+        "retention.py",
+        "tasks.py",
+    )
+)
 E2E_AREAS = {
     "openstack": (
         "src/waldur_openstack/",
         "src/waldur_openstack_tenant/",
         "src/waldur_openstack_replication/",
         "src/waldur_mastermind/marketplace_openstack/",
+        # marketplace_openstack reports into marketplace_metrics and reads it
+        # back (metrics.py, views.py), so its API and storage modules count
+        # here too; see "metrics" below.
+        *_METRICS_API,
+        # Loaded by "E2E openstack cloud tests" alone.
+        _PRESETS + "openstack_cloud.json",
     ),
     "vmware": ("src/waldur_vmware/", "src/waldur_mastermind/marketplace_vmware/"),
     "matrix": ("src/waldur_mastermind/matrix_chat/",),
@@ -162,13 +195,50 @@ E2E_AREAS = {
         "src/waldur_mastermind/marketplace_openportal/",
         "src/waldur_mastermind/marketplace_openportal_remote/",
     ),
-    "firecrest": (
-        "src/waldur_firecrest/",
-        "src/waldur_mastermind/marketplace_site_agent/",
-    ),
+    "firecrest": ("src/waldur_firecrest/",),
+    # The site agent's API: FirecREST identity, SLURM multi-offering and "site
+    # agent configured from Waldur" run an agent. marketplace/site_agent/ is
+    # not here: marketplace/apps.py connects its handlers to every order,
+    # resource and user save, and provider offering views inherit its mixins,
+    # so it reaches every suite.
+    "site_agent": ("src/waldur_mastermind/marketplace_site_agent/",),
     "slurm": ("src/waldur_slurm/", "src/waldur_mastermind/marketplace_slurm/"),
-    "calls": ("src/waldur_mastermind/proposal/",),
+    "calls": (
+        "src/waldur_mastermind/proposal/",
+        # Loaded by "E2E call management tests" alone.
+        _PRESETS + "call_management.json",
+    ),
     "oidc": ("src/waldur_auth_social/",),
+    # The read-only suite is the only one that opens the reporting screens,
+    # and they are the only callers of /api/marketplace-stats/. The stats
+    # serializers and the provider stats modules are not here: provider
+    # endpoints every suite reaches import them.
+    "reporting": (
+        "src/waldur_mastermind/marketplace/stats/views.py",
+        "src/waldur_mastermind/marketplace/stats/urls.py",
+        "src/waldur_openstack/instance_reports.py",
+    ),
+    # Loaded by "E2E accessibility scan" alone.
+    "a11y": (_PRESETS + "minimal_quickstart.json",),
+    # The rest of credits lives in invoices and policy, which every order
+    # reaches. A top-up is recorded only through the credit endpoint.
+    "credits": (
+        "src/waldur_mastermind/invoices/topups.py",
+        _PRESETS + "credit_management.json",
+    ),
+    # The SCIM service provider (/scim/v2/). The outbound half of
+    # waldur_core/users/scim/ runs on every user change, so it is not here.
+    "scim": ("src/waldur_core/users/scim/server/",),
+    # No "glauth": its code is shared (marketplace/posix/glauth.py serves the
+    # offering-user and provider-account views, and marketplace/site_agent
+    # records its sync job's fetches), so no path selects that area alone.
+    "metrics": _METRICS_API,
+    # Only "E2E system robot structure tests" runs export_structure; the
+    # preset loader runs cleanup_structure and import_structure, so those
+    # stay shared.
+    "robot": (
+        "src/waldur_mastermind/demo_presets/management/commands/export_structure.py",
+    ),
 }
 # Backends no E2E suite exercises: a change confined to them runs none.
 E2E_UNCOVERED = (
@@ -184,6 +254,64 @@ E2E_UNCOVERED = (
 )
 # Outside src/, these change the image every suite runs on.
 E2E_IMAGE_FILES = ("docker/", "Dockerfile", "pyproject.toml", "uv.lock")
+
+# Dev-only paths: a change confined to them runs no suite, because the E2E
+# stack never executes them. What the stack does execute, in
+# waldur-integration-testing: docker-compose.e2e.yml starts the image with
+# `waldur createcachetable && waldur migrate --run-syncdb`, then `mastermind`
+# (gunicorn on waldur_core.server.settings, i.e. /etc/waldur/settings.py over
+# base_settings), `worker` and, with the matrix profile, `matrix-bot`;
+# run_e2e_docker.sh loads one preset with `waldur demo_presets load`; the
+# tests run Django-shell scripts and, for the robot structure suite,
+# export_structure / cleanup_structure / import_structure. The image's initdb
+# is not run there.
+E2E_INERT = (
+    # Settings modules the image never loads: local development, the unit
+    # suite, schema generation ("Generate OpenAPI schema" uses doc_settings,
+    # and the E2E ansible jobs fetch develop's schema, not this branch's) and
+    # the support-assistant harness. None is imported by base_settings.
+    "src/waldur_core/server/dev_settings",
+    "src/waldur_core/server/dev_matrix_settings.py",
+    "src/waldur_core/server/test_settings",
+    "src/waldur_core/server/doc_settings.py",
+    "src/waldur_core/server/support_validation_settings.py",
+    "src/waldur_core/server/settings.py.example",
+    # pytest configuration of the unit suite.
+    "src/waldur_core/server/conftest.py",
+)
+# Management commands the E2E stack runs by name: the preset loader, the robot
+# structure suite's three, ci/matrix/init-matrix.sh's two and the image's
+# matrix-bot entrypoint. Django imports a command module only to run it, so
+# every other command is inert unless non-test code reaches it --
+# call_command("<name>") or an import of the module, found by
+# e2e_reachable_commands(). Add a command here when waldur-integration-testing
+# starts running it.
+E2E_STACK_COMMANDS = frozenset(
+    {
+        "demo_presets",
+        "cleanup_structure",
+        "import_structure",
+        "export_structure",
+        "register_matrix_appservice",
+        "init_matrix_settings",
+        "matrix_bot",
+        # Django's own, run by the stack (docker-compose.e2e.yml, the tests'
+        # `waldur shell`): listed so that an override in src/ counts.
+        "createcachetable",
+        "migrate",
+        "shell",
+    }
+)
+E2E_COMMAND_FILE = re.compile(r"^src/.+/management/commands/([a-z_0-9]+)\.py$")
+# Built-in presets: run_e2e_docker.sh loads one per job, and only by name
+# (DemoPresetManager.get_preset_path); the endpoint that lists them all is
+# off on that stack (DEMO_PRESETS_ENABLED unset). A preset that some job loads
+# is mapped in E2E_AREAS; every other one is inert -- including those the
+# suite replaces with its own copy from fixtures/ (e2e_testing, glauth, ...).
+# Map a preset in E2E_AREAS when a job there starts loading it.
+E2E_PRESET_FILE = re.compile(
+    r"^src/waldur_mastermind/demo_presets/presets/[^/]+\.json$"
+)
 
 # .gitlab-ci.yml is treated specially — see ci_diff_affects_tests().
 # Only changes that touch test/build stages or test-related sections trigger
@@ -337,7 +465,10 @@ def get_changed_files() -> list[str]:
 
     try:
         diff_result = subprocess.run(
-            ["git", "diff", "--name-only", merge_base_sha, source_sha],
+            # --no-renames lists a renamed file under both its old and its
+            # new path: a rename of a preset or command the stack loads by
+            # name would otherwise show only the new, inert-looking path.
+            ["git", "diff", "--name-only", "--no-renames", merge_base_sha, source_sha],
             capture_output=True,
             text=True,
             check=True,
@@ -856,16 +987,109 @@ def select_paths(
     return extra_paths + test_paths
 
 
+def _command_reference(module: list[str], names: list[str]) -> set[str]:
+    """Commands an import of ``module`` (its dotted parts) names, if any."""
+    if "commands" not in module:
+        return set()
+    after = module[module.index("commands") + 1 :]
+    return {after[0]} if after else set(names)
+
+
+@functools.cache
+def e2e_reachable_commands() -> frozenset[str] | None:
+    """Commands that code outside the tests runs or imports, by name.
+
+    call_command("<name>") anywhere in src/ (a Celery task, the preset loader,
+    another command), also under an alias; command modules imported by other
+    modules, relatively too; and any string naming a command module
+    ("....management.commands.<name>", for import_module). None when some
+    call_command names its command with an expression, or a file that might
+    reference a command cannot be parsed: then any command may be reached,
+    and none is treated as inert.
+    """
+    names = set()
+    for file in sorted(SRC_ROOT.rglob("*.py")):
+        if "tests" in file.relative_to(SRC_ROOT).parts:
+            continue
+        text = file.read_text(encoding="utf-8")
+        if "call_command" not in text and "commands" not in text:
+            continue
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            log(f"E2E: cannot parse {file}; no command is inert.")
+            return None
+        callers = {"call_command"}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                callers.update(
+                    alias.asname
+                    for alias in node.names
+                    if alias.name == "call_command" and alias.asname
+                )
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                func = node.func
+                name = (
+                    func.id
+                    if isinstance(func, ast.Name)
+                    else getattr(func, "attr", None)
+                )
+                if name not in callers:
+                    continue
+                first = node.args[0] if node.args else None
+                if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                    names.add(first.value)
+                else:
+                    log(
+                        f"E2E: {file} calls a command by expression; no command is inert."
+                    )
+                    return None
+            elif isinstance(node, ast.ImportFrom):
+                names |= _command_reference(
+                    (node.module or "").split("."), [a.name for a in node.names]
+                )
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    names |= _command_reference(alias.name.split("."), [])
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                match = re.search(r"management\.commands\.([a-z_0-9]+)", node.value)
+                if match:
+                    names.add(match.group(1))
+    return frozenset(names)
+
+
+def e2e_path_is_inert(path: str) -> bool:
+    """Whether the E2E stack never executes this file (see E2E_INERT)."""
+    if path.startswith(E2E_INERT):
+        return True
+    if E2E_PRESET_FILE.match(path):
+        return not e2e_areas_of(path)
+    match = E2E_COMMAND_FILE.match(path)
+    if match:
+        name = match.group(1)
+        if name == "__init__" or name in E2E_STACK_COMMANDS:
+            return False
+        reachable = e2e_reachable_commands()
+        return reachable is not None and name not in reachable
+    return False
+
+
+def e2e_areas_of(path: str) -> set[str]:
+    return {area for area, roots in E2E_AREAS.items() if path.startswith(roots)}
+
+
 def select_e2e_suites(
     changed_files: list[str], endpoints: tuple[str, str] | None = None
 ) -> str:
     """Name the E2E areas a change can affect: "all", "none" or a list.
 
-    Anything in src/ outside the plugins in E2E_AREAS and E2E_UNCOVERED — core,
-    structure, marketplace, an app added later — can reach every suite, as can
-    the files the image is built from. Tests and translations cannot, nor can
-    new feature flags that start off (features_change_is_inert).
-    Migrations, unlike for the unit suite, count: E2E runs them.
+    Anything in src/ outside E2E_AREAS, E2E_UNCOVERED and the dev-only paths
+    of e2e_path_is_inert — core, structure, marketplace, an app added later —
+    can reach every suite, as can the files the image is built from. Tests and
+    translations cannot, nor can new feature flags that start off
+    (features_change_is_inert). Migrations, unlike for the unit suite, count:
+    E2E runs them.
     """
     areas = set()
     for path in filter(None, changed_files):
@@ -874,13 +1098,14 @@ def select_e2e_suites(
                 continue
             if path == FEATURES_FILE and features_diff_is_inert(endpoints):
                 continue
-            area = next(
-                (a for a, roots in E2E_AREAS.items() if path.startswith(roots)), None
-            )
-            if area:
-                areas.add(area)
+            if e2e_path_is_inert(path):
+                log(f"E2E: {path} is never run by the E2E stack.")
+                continue
+            path_areas = e2e_areas_of(path)
+            if path_areas:
+                areas |= path_areas
             elif not path.startswith(E2E_UNCOVERED):
-                log(f"E2E: {path} is outside the plugin areas; running every suite.")
+                log(f"E2E: {path} is outside the mapped areas; running every suite.")
                 return "all"
         elif path.startswith(E2E_IMAGE_FILES):
             log(f"E2E: {path} changes the image; running every suite.")
