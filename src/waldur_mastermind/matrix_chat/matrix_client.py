@@ -366,9 +366,58 @@ def _create_room_request(name, alias_localpart, is_private):
     )
 
 
-def create_room(name, alias_localpart=None, is_private=True):
-    """Create a Matrix room. Returns (room_id, alias_was_set)."""
+def _alias_path(alias_localpart):
+    alias = f"#{alias_localpart}:{config.MATRIX_HOMESERVER_DOMAIN}"
+    return f"/_matrix/client/v3/directory/room/{quote(alias, safe='')}"
+
+
+def _release_alias(alias_localpart, can_take_alias):
+    """Free an alias another room holds, when can_take_alias allows it.
+
+    The alias is derived from the scope's UUID, so a scope's second room asks
+    for the one its first room still holds. Returns whether it was freed.
+    """
+    try:
+        response = _homeserver_call(
+            "GET", _alias_path(alias_localpart), _get_as_token()
+        )
+        holder = _parse_json_response(response).get("room_id")
+        if not holder or not can_take_alias(holder):
+            return False
+        response = _homeserver_call(
+            "DELETE", _alias_path(alias_localpart), _get_as_token()
+        )
+    except MatrixClientError:
+        logger.warning(
+            "Could not look up room alias %s", alias_localpart, exc_info=True
+        )
+        return False
+    if response.status_code != 200:
+        logger.warning(
+            "Homeserver refused to release room alias %s: %s %s",
+            alias_localpart,
+            response.status_code,
+            response.text,
+        )
+        return False
+    logger.info("Moving room alias %s away from room %s", alias_localpart, holder)
+    return True
+
+
+def create_room(name, alias_localpart=None, is_private=True, can_take_alias=None):
+    """Create a Matrix room. Returns (room_id, alias_was_set).
+
+    can_take_alias(room_id) says whether the alias may be taken from the room
+    that holds it; without it a taken alias leaves the new room without one.
+    """
     response = _create_room_request(name, alias_localpart, is_private)
+    if (
+        alias_localpart
+        and can_take_alias
+        and _parse_json_response(response).get("errcode") == "M_ROOM_IN_USE"
+        and _release_alias(alias_localpart, can_take_alias)
+    ):
+        response = _create_room_request(name, alias_localpart, is_private)
     # If alias is taken or not in appservice namespace, retry without alias
     if alias_localpart and _parse_json_response(response).get("errcode") in (
         "M_ROOM_IN_USE",

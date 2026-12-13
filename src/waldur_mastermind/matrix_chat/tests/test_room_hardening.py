@@ -132,6 +132,120 @@ class CreateEventTest(TestCase):
             matrix_client.create_room("Project", alias_localpart="waldur-1")
 
 
+ALIAS_URL = "http://hs.test/_matrix/client/v3/directory/room/%23waldur-1%3Ahs.test"
+IN_USE = httpx.Response(
+    400, json={"errcode": "M_ROOM_IN_USE", "error": "Room alias already taken"}
+)
+
+
+@override_config(
+    MATRIX_HOMESERVER_URL="http://hs.test",
+    MATRIX_HOMESERVER_DOMAIN="hs.test",
+    MATRIX_APPSERVICE_AS_TOKEN="test-as-token",
+)
+class AliasTakeoverTest(TestCase):
+    def _homeserver(self, *responses):
+        return respx.post("http://hs.test/_matrix/client/v3/createRoom").mock(
+            side_effect=responses
+        )
+
+    @respx.mock
+    def test_an_alias_held_by_a_room_waldur_left_behind_moves_to_the_new_room(self):
+        # A project gets a second room (preset reload, reprovision) while its
+        # first still holds the alias derived from the project UUID.
+        route = self._homeserver(IN_USE, httpx.Response(200, json={"room_id": "!new"}))
+        respx.get(ALIAS_URL).mock(
+            return_value=httpx.Response(200, json={"room_id": "!old"})
+        )
+        delete = respx.delete(ALIAS_URL).mock(return_value=httpx.Response(200))
+        can_take = mock.Mock(return_value=True)
+
+        result = matrix_client.create_room(
+            "Project", alias_localpart="waldur-1", can_take_alias=can_take
+        )
+
+        self.assertEqual(result, ("!new", True))
+        can_take.assert_called_once_with("!old")
+        self.assertTrue(delete.called)
+        self.assertEqual(_created(route)[1]["room_alias_name"], "waldur-1")
+
+    @respx.mock
+    def test_an_alias_of_a_room_waldur_still_uses_is_left_alone(self):
+        self._homeserver(IN_USE, httpx.Response(200, json={"room_id": "!new"}))
+        respx.get(ALIAS_URL).mock(
+            return_value=httpx.Response(200, json={"room_id": "!old"})
+        )
+        delete = respx.delete(ALIAS_URL)
+
+        result = matrix_client.create_room(
+            "Project", alias_localpart="waldur-1", can_take_alias=lambda _: False
+        )
+
+        self.assertEqual(result, ("!new", False))
+        self.assertFalse(delete.called)
+
+    @respx.mock
+    def test_without_a_check_an_alias_in_use_is_never_taken(self):
+        self._homeserver(IN_USE, httpx.Response(200, json={"room_id": "!new"}))
+        lookup = respx.get(ALIAS_URL)
+
+        result = matrix_client.create_room("Project", alias_localpart="waldur-1")
+
+        self.assertEqual(result, ("!new", False))
+        self.assertFalse(lookup.called)
+
+    @respx.mock
+    def test_an_alias_outside_the_namespace_is_not_taken(self):
+        self._homeserver(
+            httpx.Response(400, json={"errcode": "M_EXCLUSIVE", "error": "Exclusive"}),
+            httpx.Response(200, json={"room_id": "!new"}),
+        )
+        lookup = respx.get(ALIAS_URL)
+
+        result = matrix_client.create_room(
+            "Project", alias_localpart="waldur-1", can_take_alias=lambda _: True
+        )
+
+        self.assertEqual(result, ("!new", False))
+        self.assertFalse(lookup.called)
+
+    @respx.mock
+    def test_a_refused_takeover_still_creates_the_room_without_an_alias(self):
+        route = self._homeserver(IN_USE, httpx.Response(200, json={"room_id": "!new"}))
+        respx.get(ALIAS_URL).mock(
+            return_value=httpx.Response(200, json={"room_id": "!old"})
+        )
+        respx.delete(ALIAS_URL).mock(
+            return_value=httpx.Response(
+                403, json={"errcode": "M_FORBIDDEN", "error": "Not yours"}
+            )
+        )
+
+        result = matrix_client.create_room(
+            "Project", alias_localpart="waldur-1", can_take_alias=lambda _: True
+        )
+
+        self.assertEqual(result, ("!new", False))
+        self.assertNotIn("room_alias_name", _created(route)[1])
+
+    @respx.mock
+    def test_an_alias_taken_again_meanwhile_falls_back_to_no_alias(self):
+        route = self._homeserver(
+            IN_USE, IN_USE, httpx.Response(200, json={"room_id": "!new"})
+        )
+        respx.get(ALIAS_URL).mock(
+            return_value=httpx.Response(200, json={"room_id": "!old"})
+        )
+        respx.delete(ALIAS_URL).mock(return_value=httpx.Response(200))
+
+        result = matrix_client.create_room(
+            "Project", alias_localpart="waldur-1", can_take_alias=lambda _: True
+        )
+
+        self.assertEqual(result, ("!new", False))
+        self.assertEqual(len(route.calls), 3)
+
+
 class MarkdownSafeTextTest(TestCase):
     def test_escaped_text_renders_without_links_or_images(self):
         html = matrix_client.render_markdown(formatting.escape_markdown(EVIL_NAME))

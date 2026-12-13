@@ -44,18 +44,16 @@ from waldur_core.permissions.mixins import PermissionMixin
 from waldur_core.permissions.models import Role, UserRole
 from waldur_core.permissions.utils import get_users
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.common import option_types
-from waldur_mastermind.common.serializers import (
-    get_hidden_options,
-)
 from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace import enums as marketplace_enums
+from waldur_mastermind.marketplace import option_registry as option_types
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.models import UserAttributeConfigBase
 from waldur_mastermind.marketplace.enums import BillingTypes
 from waldur_mastermind.marketplace.managers import (
     get_connected_offerings_by_permission,
 )
+from waldur_mastermind.marketplace.option_registry import get_hidden_options
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources.models import SafeAttributesMixin

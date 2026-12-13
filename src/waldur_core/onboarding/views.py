@@ -537,6 +537,10 @@ class OnboardingVerificationViewSet(UserChecklistMixin, core_views.ActionsViewSe
                 checklist_data = checklist_serializers.ChecklistSerializer(
                     checklist, context={"request": request}
                 ).data
+                # Whether and how far it is edited is for the checklist
+                # administration alone.
+                checklist_data.pop("answered_completions_count", None)
+                checklist_data.pop("can_edit", None)
 
                 # Get questions for this checklist
                 questions = checklist.get_questions()

@@ -385,17 +385,18 @@ kernel hook: the domain lists it in its own `SLOTS`, and `marketplace.checks.SLO
 adds those to the kernel's for `waldur.marketplace.E001`.
 
 **Option types.** An offering option's type (`string`, `cidr`,
-`k8s_cluster_config`, ...) is a subclass of `common.option_types.OptionType`,
-declared in an app's `option_types` module, which `option_types.autodiscover()`
+`k8s_cluster_config`, ...) is a subclass of `marketplace.option_registry.OptionType`,
+declared in an app's `option_types` module, which `option_registry.autodiscover()`
 imports from `MarketplaceConfig.ready()`. Its class attributes say what the
 type accepts and stores, its `Policy` what a provider configures for it, and
 its hooks the rules catalog and orders run through the runners in
-`common.option_types` (`check_offering`, `check_in_project`, resource-option
+`marketplace.option_registry` (`check_offering`, `check_in_project`, resource-option
 pairing, ...) instead of naming the app. The built-in types are declared in
-`common.builtin_option_types`, which pins the order of the API's type enum;
-`marketplace_k8s.option_types` declares the Kubernetes cluster types, whose
-rules (`marketplace_k8s.sites`, `marketplace_k8s.egress`) read OpenStack
-directly.
+`marketplace.option_registry.builtins`, which pins the order of the API's type enum;
+`marketplace.option_registry.OptionSchema` wraps an offering's `options` /
+`resource_options` JSON structure; `marketplace_k8s.option_types` declares the
+Kubernetes cluster types, whose rules (`marketplace_k8s.sites`, `marketplace_k8s.egress`)
+read OpenStack directly.
 How to declare a type, its attributes and its hooks:
 `docs/guides/marketplace-custom-options.md`.
 

@@ -2,6 +2,9 @@ import django_filters
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
 from django.db.models.fields.json import KT
+from django.utils.choices import BaseChoiceIterator
+from django.utils.functional import lazy
+from django.utils.text import format_lazy
 from django_filters.widgets import BooleanWidget
 from drf_spectacular.plumbing import build_parameter_type
 from drf_spectacular.utils import OpenApiParameter
@@ -13,7 +16,7 @@ from waldur_core.core import hooks as core_hooks
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import User
-from waldur_core.logging import models, utils
+from waldur_core.logging import matching, models, utils
 from waldur_core.logging.event_logger import expand_event_groups
 from waldur_core.logging.log import can_view_actor_details
 
@@ -359,9 +362,37 @@ class EmailLogFilter(django_filters.FilterSet):
         ]
 
 
+class NotificationSectionChoices(BaseChoiceIterator):
+    """The sections of the notification registry (``core_hooks.get_notifications``),
+    read whenever the choices are: the structure app registers it once the
+    apps are ready, which may be after this module is imported."""
+
+    def __iter__(self):
+        for key in sorted(core_hooks.get_notifications()):
+            yield key, key
+
+
+def _section_list():
+    return ", ".join(key for key, _ in NotificationSectionChoices())
+
+
 class MyNotificationFilter(django_filters.FilterSet):
     notification_key = django_filters.CharFilter(
         help_text="Notification key, as app.event_type."
+    )
+    section = django_filters.MultipleChoiceFilter(
+        choices=NotificationSectionChoices(),
+        method="filter_section",
+        distinct=False,
+        help_text="Notification section, the part of the key before the dot. "
+        "Several values match any of them.",
+        error_messages={
+            "invalid_choice": format_lazy(
+                "Select a valid choice. %(value)s is not one of the available "
+                "choices: {}.",
+                lazy(_section_list, str)(),
+            )
+        },
     )
     status = django_filters.MultipleChoiceFilter(
         choices=models.NotificationDelivery.Status.choices, distinct=False
@@ -380,6 +411,9 @@ class MyNotificationFilter(django_filters.FilterSet):
 
     def filter_unseen(self, queryset, name, value):
         return queryset.filter(seen_at__isnull=value)
+
+    def filter_section(self, queryset, name, value):
+        return queryset.filter(matching.notification_section_q(value))
 
 
 class NotificationDeliveryFilter(MyNotificationFilter):

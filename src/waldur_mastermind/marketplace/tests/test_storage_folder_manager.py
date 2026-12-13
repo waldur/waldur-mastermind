@@ -1,7 +1,7 @@
 from rest_framework import test
 
-from waldur_mastermind.common.serializers import validate_options
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.option_registry import validate_options
 
 
 class StorageFolderManagerTest(test.APITestCase):

@@ -653,11 +653,25 @@ def _record_deliveries(
         content_types = apps.get_model("contenttypes", "ContentType").objects
         scope_type = content_types.get_for_model(scope)
         object_id = scope.pk
+    subject, text_message, html_message = (
+        subject or "",
+        text_message or "",
+        html_message or "",
+    )
     stored = {
-        "subject": redact(subject or "", secrets)[:255],
-        "body_text": redact(text_message or "", secrets),
-        "body_html": redact(html_message or "", html_secrets),
+        "subject": redact(subject, secrets),
+        "body_text": redact(text_message, secrets),
+        "body_html": redact(html_message, html_secrets),
     }
+    # Every row of a call has the same content, so one value holds for all:
+    # whether a secret was there to remove, not merely whether the
+    # notification has one.
+    redacted = bool(secrets) and stored != {
+        "subject": subject,
+        "body_text": text_message,
+        "body_html": html_message,
+    }
+    stored["subject"] = stored["subject"][:255]
     delivery_model.objects.bulk_create(
         [
             delivery_model(
@@ -669,6 +683,7 @@ def _record_deliveries(
                 email_log=email_log,
                 message_id=(message_id or "")[:255],
                 status=status,
+                redacted=redacted,
                 **stored,
             )
             for recipient in recipients

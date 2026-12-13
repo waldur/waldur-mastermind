@@ -104,8 +104,8 @@ room memberships with the users, while the homeserver keeps the accounts and
 rooms. The load copies those records first and puts them back for what the new
 data has again: a user's account by username, a room by its project's UUID,
 which presets keep fixed. So a user who had chat before the load has it after,
-and a project's room keeps its alias, instead of Waldur refusing the account as
-one it did not create and making a room without an alias. A user of the same
+and a project keeps its room and its history, instead of Waldur refusing the
+account as one it did not create and making the project a new, empty room. A user of the same
 username in the new preset gets the account, as single sign-on would give it
 to them anyway.
 

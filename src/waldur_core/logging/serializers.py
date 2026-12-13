@@ -590,6 +590,7 @@ class MyNotificationSerializer(serializers.HyperlinkedModelSerializer):
             "seen_at",
             "scope_type",
             "scope_uuid",
+            "redacted",
             "source",
             "matched_by_address",
         )

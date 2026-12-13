@@ -27,7 +27,7 @@ from django.utils.html import strip_tags
 from django.utils.translation import gettext as _
 
 from waldur_core.core import pdf
-from waldur_mastermind.common.serializers import get_hidden_options
+from waldur_mastermind.marketplace.option_registry import get_hidden_options
 from waldur_mastermind.proposal.enums import (
     ContributionOutcomes,
     ProposalStates,

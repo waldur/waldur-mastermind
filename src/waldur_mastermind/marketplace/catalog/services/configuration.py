@@ -21,8 +21,8 @@ from waldur_core.core.models import User
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.executors import ServiceSettingsCreateExecutor
 from waldur_core.structure.serializers import get_options_serializer_class
-from waldur_mastermind.common import option_types
 from waldur_mastermind.marketplace import dependents, plugins
+from waldur_mastermind.marketplace import option_registry as option_types
 from waldur_mastermind.marketplace.catalog import (
     agent_configuration as agent_configuration_policy,
 )

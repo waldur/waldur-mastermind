@@ -50,9 +50,6 @@ from waldur_core.structure.managers import (
     filter_queryset_for_user,
     get_read_only_only_project_ids,
 )
-from waldur_mastermind.common.serializers import (
-    strip_hidden_options,
-)
 from waldur_mastermind.marketplace import (
     billing_mode,
     hooks,
@@ -85,6 +82,7 @@ from waldur_mastermind.marketplace.enums import (
     UsageLimitAction,
 )
 from waldur_mastermind.marketplace.managers import OfferingQuerySet
+from waldur_mastermind.marketplace.option_registry import strip_hidden_options
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import option_validation
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions

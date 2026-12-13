@@ -10,7 +10,7 @@ from waldur_core.core import serializers as core_serializers
 from waldur_core.core.openapi_extensions import AnyJSONField
 from waldur_core.structure import models as structure_models
 
-from . import enums, models, utils
+from . import answered_changes, enums, models, utils
 
 
 class _EditableOnly:
@@ -61,6 +61,19 @@ class ChecklistSerializer(
     customer_name = serializers.ReadOnlyField(
         source="organization.name", allow_null=True
     )
+    can_edit = serializers.SerializerMethodField(
+        help_text=(
+            "Whether the user may change the checklist here; false for one "
+            "they may only read, such as a form other calls use too."
+        )
+    )
+    answered_completions_count = serializers.SerializerMethodField(
+        help_text=(
+            "How many completions of the checklist have answers; null when "
+            "the user may not edit it. Once it is above zero, only staff may "
+            "change its questions freely."
+        )
+    )
 
     class Meta:
         model = models.Checklist
@@ -74,6 +87,8 @@ class ChecklistSerializer(
             "questions_count",
             "customer",
             "customer_name",
+            "can_edit",
+            "answered_completions_count",
         ]
 
         extra_kwargs = {
@@ -81,6 +96,23 @@ class ChecklistSerializer(
                 "lookup_field": "uuid",
             },
         }
+
+    def get_can_edit(self, checklist) -> bool:
+        # The admin views annotate it, so a list asks once.
+        can_edit = getattr(checklist, "can_edit", None)
+        if can_edit is None:
+            editable = self.context.get("editable_checklists")
+            can_edit = editable is None or editable.filter(pk=checklist.pk).exists()
+        return can_edit
+
+    def get_answered_completions_count(self, checklist) -> int | None:
+        # A form someone may only read can count other calls' applicants.
+        if not self.get_can_edit(checklist):
+            return None
+        count = getattr(checklist, "answered_completions_count", None)
+        if count is None:
+            count = answered_changes.answered_completions_count(checklist)
+        return count
 
     def validate_checklist_type(self, value):
         """
@@ -714,6 +746,20 @@ class QuestionAdminSerializer(QuestionSerializer):
     checklist_type = serializers.CharField(
         read_only=True, source="checklist.checklist_type"
     )
+    has_answers = serializers.SerializerMethodField(
+        help_text=(
+            "Whether the question, or the repeating group holding it, has "
+            "answers. Its answer type, limits and conditions then stay as they "
+            "are, unless staff change them."
+        )
+    )
+
+    def get_has_answers(self, question) -> bool:
+        # The admin views annotate it, so a list asks once.
+        answered = getattr(question, "has_answers", None)
+        if answered is None:
+            answered = answered_changes.has_answers(question)
+        return answered
 
     def validate(self, attrs):
         operator = attrs.get("operator")
@@ -948,6 +994,7 @@ class QuestionAdminSerializer(QuestionSerializer):
             "checklist_uuid",
             "checklist_type",
             "checklist",
+            "has_answers",
         ]
         extra_kwargs = {
             "url": {

@@ -433,8 +433,10 @@ given the request, it returns the checklists that request may edit. A grant in
 `CHECKLIST_READ_GRANTS` returns the checklists it may only read. Those users see
 only those checklists, their questions, options and dependencies. In the ones
 they may edit, they may rename a checklist, change and copy its questions, and
-change its options and dependencies, a dependency only within one checklist;
-and they change nothing in a checklist someone has answered. Creating and
+change its options and dependencies, a dependency only within one checklist.
+Once someone has answered a checklist, they change it only in ways that keep
+the answers valid (`waldur_core.checklist.answered_changes`; the rules are in
+[Proposals](proposals.md#a-calls-own-forms)). Creating and
 deleting a checklist, and changing its type or organization, stay with staff.
 The proposal app grants whoever may update a call the forms the call owns to
 edit, and the other forms it uses to read (see

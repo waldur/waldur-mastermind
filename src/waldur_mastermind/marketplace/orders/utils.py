@@ -16,9 +16,8 @@ from waldur_core.permissions.utils import (
     get_users_with_permission,
 )
 from waldur_core.structure import permissions as structure_permissions
-from waldur_mastermind.common import option_types
-from waldur_mastermind.common.serializers import strip_hidden_options
 from waldur_mastermind.marketplace import model_lists, plugins
+from waldur_mastermind.marketplace import option_registry as option_types
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog.options import secret_options
@@ -26,6 +25,10 @@ from waldur_mastermind.marketplace.enums import (
     SUPPORT_OFFERING,
     OrderStates,
     OrderTypes,
+)
+from waldur_mastermind.marketplace.option_registry import (
+    OptionSchema,
+    strip_hidden_options,
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_rules
@@ -125,8 +128,8 @@ def resource_options_from_attributes(offering, attributes):
     restrict seeding (cidr, ipsec_vpn_config, resource_reference) only take
     what their order option checked. A secret option's value is never copied:
     it is stored against the resource (see secret_options)."""
-    resource_options = (offering.resource_options or {}).get("options") or {}
-    order_options = (offering.options or {}).get("options") or {}
+    resource_options = OptionSchema.of_resource(offering).options
+    order_options = OptionSchema.of_order(offering).options
     attributes = attributes or {}
     options = strip_hidden_options(
         resource_options,
@@ -163,7 +166,7 @@ def copy_order_options_to_resource(order):
     resource = order.resource
     if not resource:
         return
-    if (order.offering.resource_options or {}).get("options"):
+    if OptionSchema.of_resource(order.offering):
         options = resource_options_from_attributes(order.offering, order.attributes)
     elif catalog_releases.release_of(order.attributes) != catalog_releases.release_of(
         resource.options
@@ -243,7 +246,7 @@ def format_order_attributes(order) -> list[tuple[str, str]]:
 
     Attributes declared secret by the plugin are left out.
     """
-    options = (order.offering.options or {}).get("options") or {}
+    options = OptionSchema.of_order(order.offering).options
     result = []
     for key, value in order.safe_attributes.items():
         option = options.get(key) or {}

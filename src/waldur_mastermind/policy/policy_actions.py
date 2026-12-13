@@ -779,7 +779,8 @@ def _resources_locked_by_other_policies(policy, field_name):
 
     base = resources_models.Resource.objects.filter(**{field_name: True})
     locked: set[int] = set()
-    for klass in _cost_policy_classes():
+    # An organisation's component usage policy requests the same flags.
+    for klass in _deletion_reset_classes():
         others = klass.objects.filter(has_fired=True, actions__contains=request_action)
         if isinstance(policy, klass):
             saved = others.filter(pk=policy.pk).first()
@@ -805,8 +806,46 @@ def _held_outside_cost_policies(resource, field_name, slurm_policies) -> bool:
     )
 
 
+def _cost_policy_set_it(resource, field_name, policy) -> bool:
+    """Whether a cost policy set ``resource``'s flag, and nobody else holds it now.
+
+    Read from ``attributes._policy_attribution``: the flag counts as this
+    policy's when the last write was a ``request_*`` action of this policy, or
+    of a policy that no longer exists or no longer fires, which wants it no
+    more. A staff entry, a SLURM policy's entry, a flag with no entry (set
+    before entries were kept, or by hand without one) and a flag a firing
+    policy set all stay.
+    """
+    entry = ((resource.attributes or {}).get("_policy_attribution") or {}).get(
+        field_name
+    )
+    if not entry or entry.get("action") != _FIELD_TO_REQUEST_ACTION[field_name]:
+        return False
+    policy_uuid = entry.get("policy_uuid")
+    if policy_uuid == policy.uuid.hex:
+        return True
+    klass = {k.__name__: k for k in _deletion_reset_classes()}.get(
+        entry.get("policy_class")
+    )
+    return (
+        klass is not None
+        and not klass.objects.filter(uuid=policy_uuid, has_fired=True).exists()
+    )
+
+
+def _deletion_reset_classes():
+    # The policy classes whose resets run when one of them is deleted.
+    return (*_cost_policy_classes(), models.CustomerComponentUsagePolicy)
+
+
 def _apply_generic_action(
-    policy, action_name, field_name, new_value, event_type, queryset
+    policy,
+    action_name,
+    field_name,
+    new_value,
+    event_type,
+    queryset,
+    own_flags_only=False,
 ):
     """Shared implementation for the 6 generic resource-modifying policy actions.
 
@@ -827,6 +866,9 @@ def _apply_generic_action(
     the single ``UPDATE ... WHERE has_fired=False`` above is. The lock makes
     the second transaction block until the first commits, then re-read the
     now-current value and take the ``current_value == new_value`` skip below.
+
+    With ``own_flags_only`` (a deleted policy's reset), a flag is cleared only
+    where ``_cost_policy_set_it`` says the policy set it.
     """
     resources = _filter_resources_by_scope(queryset, policy)
     if resources is None:
@@ -862,17 +904,22 @@ def _apply_generic_action(
                 continue
             if new_value is False and resource.pk in locked:
                 continue
+            if own_flags_only and not _cost_policy_set_it(resource, field_name, policy):
+                continue
             if slurm_policies is not None and _held_outside_cost_policies(
                 resource, field_name, slurm_policies
             ):
                 continue
             # A reset fires once per policy cycle, so a pause this policy set is
-            # handed to the grace period rather than left without an owner.
+            # handed to the grace period rather than left without an owner. A
+            # deleted policy's reset reached here only for a pause it owns,
+            # whichever gone policy's name the entry carries.
             if (
                 field_name == "paused"
                 and new_value is False
                 and _keep_paused_for_project_grace(
-                    resource, hand_over=_paused_by_policy(resource, policy)
+                    resource,
+                    hand_over=own_flags_only or _paused_by_policy(resource, policy),
                 )
             ):
                 continue
@@ -927,7 +974,7 @@ def request_downscaling(policy: models.Policy):
     )
 
 
-def reset_downscaling(policy: models.Policy):
+def reset_downscaling(policy: models.Policy, own_flags_only=False):
     _apply_generic_action(
         policy,
         action_name="reset_downscaling",
@@ -937,6 +984,7 @@ def reset_downscaling(policy: models.Policy):
         queryset=resources_models.Resource.objects.filter(
             offering__plugin_options__supports_downscaling=True
         ).exclude(state__in=(ResourceStates.TERMINATED, ResourceStates.TERMINATING)),
+        own_flags_only=own_flags_only,
     )
 
 
@@ -953,7 +1001,7 @@ def restrict_members(policy: models.Policy):
     )
 
 
-def reset_member_restriction(policy: models.Policy):
+def reset_member_restriction(policy: models.Policy, own_flags_only=False):
     _apply_generic_action(
         policy,
         action_name="reset_member_restriction",
@@ -963,6 +1011,7 @@ def reset_member_restriction(policy: models.Policy):
         queryset=resources_models.Resource.objects.filter(
             offering__plugin_options__service_provider_can_create_offering_user=True
         ).exclude(state__in=(ResourceStates.TERMINATED,)),
+        own_flags_only=own_flags_only,
     )
 
 
@@ -979,7 +1028,7 @@ def request_pausing(policy: models.Policy):
     )
 
 
-def reset_pausing(policy: models.Policy):
+def reset_pausing(policy: models.Policy, own_flags_only=False):
     _apply_generic_action(
         policy,
         action_name="reset_pausing",
@@ -989,6 +1038,7 @@ def reset_pausing(policy: models.Policy):
         queryset=resources_models.Resource.objects.filter(
             offering__plugin_options__supports_pausing=True
         ).exclude(state__in=(ResourceStates.TERMINATED,)),
+        own_flags_only=own_flags_only,
     )
 
 

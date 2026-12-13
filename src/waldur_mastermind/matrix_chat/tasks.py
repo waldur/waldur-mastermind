@@ -216,6 +216,15 @@ def create_room(room_uuid):
         _create_locked_room(room)
 
 
+def _is_left_behind(room_id):
+    """Whether no Waldur room is this homeserver room, so its alias is free to
+    move: a parked room gets its scope, and its alias, back on a preset load."""
+    return not (
+        models.MatrixRoom.objects.filter(room_id=room_id).exists()
+        or models.ParkedMatrixRoom.objects.filter(room_id=room_id).exists()
+    )
+
+
 def _create_locked_room(room):
     """create_room's work on a room row its transaction holds locked."""
     # Every dispatch moves the row to CREATING first, so any other state means
@@ -252,6 +261,7 @@ def _create_locked_room(room):
             room_id, alias_was_set = matrix_client.create_room(
                 name=room.room_name,
                 alias_localpart=alias_localpart,
+                can_take_alias=_is_left_behind,
             )
 
             room.room_id = room_id
