@@ -21,7 +21,8 @@ class BillingTypes:
         (LIMIT, "Limit-based"),
         # if billing type is one-time, billing is applied once on resource activation
         (ONE_TIME, "One-time"),
-        # applies fee on resource activation and every time a plan has changed, using pricing of a new plan
+        # applies fee every time the plan of an existing resource is changed, using pricing of the new plan;
+        # nothing is charged when the resource is first activated
         (ON_PLAN_SWITCH, "One-time on plan switch"),
     )
 
