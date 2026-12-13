@@ -17,6 +17,7 @@ from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 from rest_framework import test
 
+from waldur_core.core.enums import CoreStates
 from waldur_core.structure.models import Customer, ServiceSettings
 from waldur_mastermind.demo_presets import openstack_consistency, openstack_emulators
 from waldur_mastermind.demo_presets.manifest import DemoPresetManager
@@ -464,3 +465,30 @@ class QueuePullsTest(test.APITestCase):
             set(Tenant.objects.values_list("backend_id", flat=True)),
         )
         self.assertIn("Queued pulls of 2 cloud(s) and 4 tenant(s)", result["output"])
+
+    def test_clouds_imported_as_updating_can_be_pulled(self):
+        # Preset exports carry the cloud's state at export time, and the
+        # importer defaults to UPDATING; the pull's schedule_updating() only
+        # starts from OK or ERRED.
+        with (
+            mock.patch.object(requests, "post", side_effect=FakeEmulators()),
+            mock.patch("waldur_core.core.executors.transaction.on_commit"),
+        ):
+            result = DemoPresetManager.load_preset(
+                "openstack_cloud",
+                cleanup_first=True,
+                dry_run=False,
+                skip_users=False,
+                skip_roles=False,
+                openstack_emulators=EMULATORS,
+            )
+
+        self.assertTrue(result["success"], result["message"])
+        self.assertEqual(
+            set(
+                ServiceSettings.objects.filter(
+                    backend_url__in=[ALPHA["keystone_url"], BETA["keystone_url"]]
+                ).values_list("state", flat=True)
+            ),
+            {CoreStates.UPDATE_SCHEDULED},
+        )
