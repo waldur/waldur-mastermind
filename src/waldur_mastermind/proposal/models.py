@@ -209,6 +209,19 @@ def disguised_supporting_document_message(file_format):
     ) % {"format": media_validators.document_format_labels([file_format])}
 
 
+def mismatched_supporting_document_message(file_format, content_format):
+    """Why a file named as one accepted format but holding another is
+    refused: a call accepting both would otherwise take it as the first."""
+    return _(
+        "This file is named as a %(format)s file, but its content is a "
+        "%(content)s file. Save it in the format its extension names, or "
+        "rename it."
+    ) % {
+        "format": media_validators.document_format_labels([file_format]),
+        "content": media_validators.document_format_labels([content_format]),
+    }
+
+
 ROUND_STEPS_NEED_CUTOFF_MESSAGE = (
     "The call has steps run once per round, which need the round's cut-off: "
     "evaluation starts at the cut-off."

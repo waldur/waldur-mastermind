@@ -166,7 +166,10 @@ field, refuse a proposal whose required fields are empty.
   supporting documents to some of the formats accepted everywhere (`pdf`,
   `png`, `jpeg`, `doc`, `docx`, `odt`); empty, the default, accepts them all.
   An upload in another format is refused, and so is submitting a proposal that
-  holds one, with `can_submit` naming the files to remove.
+  holds one, with `can_submit` naming the files to remove. Whatever the
+  setting, a supporting document's content must be the format its extension
+  names: a DOCX renamed `.pdf` is refused even where both are accepted, and a
+  `.doc` must be a Word document, not another Office compound file.
 - **Tightening is locked once the call has proposals.** A field cannot be made
   required, the minimum cannot be raised, and the accepted formats cannot
   narrow, while the call has proposals:
