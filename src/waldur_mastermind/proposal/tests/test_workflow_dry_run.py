@@ -285,6 +285,12 @@ class TemplateSelectionTest(SimpleTestCase):
 WALKED_PATHS = {}
 
 
+def relative(steps):
+    """Steps as days of the run: their deadline instant counts from when
+    the run was made, and two runs are made apart."""
+    return [{k: v for k, v in step.items() if k != "deadline"} for step in steps]
+
+
 class DryRunMixin:
     # The dry run's own wall-clock budget, in seconds. These tests check what
     # a run shows, not how long it takes, and a loaded runner can stretch a
@@ -498,14 +504,14 @@ class TemplatePathTest(DryRunMixin, test.APITestCase):
             # Each request replays from scratch: the same path, the
             # same result.
             again = self.ok(call, actions[:upto])
-            self.assertEqual(again["steps"], prefix["steps"])
+            self.assertEqual(relative(again["steps"]), relative(prefix["steps"]))
 
     def test_view_as_at_stops_the_replay(self):
         call = self.import_template("ai_factory_large_scale")
         actions, _ = self.walk(call)
         stopped = self.ok(call, actions, view_as={"role": "applicant", "at": 1})
         prefix = self.ok(call, actions[:1])
-        self.assertEqual(stopped["steps"], prefix["steps"])
+        self.assertEqual(relative(stopped["steps"]), relative(prefix["steps"]))
 
 
 class EngineTest(DryRunMixin, test.APITestCase):
@@ -961,7 +967,7 @@ class ExposureTest(DryRunMixin, test.APITestCase):
         for user in managers:
             call.add_user(user, "CALL.MANAGER")
         actions, data = self.walk(call)
-        payloads = [json.dumps(data)]
+        payloads = [json.dumps(data, default=str)]
         for role in ("applicant", "call_manager", "offering_team", "reviewer"):
             payloads.append(
                 json.dumps(self.ok(call, actions, view_as={"role": role}), default=str)

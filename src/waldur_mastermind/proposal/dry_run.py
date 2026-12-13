@@ -48,11 +48,19 @@ end date an extension moves, and nothing is provisioned. The synthetic round
 falls under the budgets of the call's latest round; a run may take them as
 spent to see an award refused or deferred.
 
+Days are counted from day 0, the synthetic round's cut-off, and each day is
+a date. A step's deadline is the one the call would give it on the day the
+run has reached: from its round schedule (``round_schedule``) -- the step
+schedule of the round the team picks, the latest by default, copied onto the
+synthetic round -- on the call's working calendar. The deadline is stored on
+the synthetic step, so the mail rendered about it names that date.
+
 Features add their actions to ``ACTION_HANDLERS`` and their step fields to
 ``STEP_STATE_EXTENSIONS``.
 """
 
 import contextlib
+import dataclasses
 import decimal
 import json
 import logging
@@ -94,6 +102,7 @@ from waldur_mastermind.proposal import (
     proposal_roles,
     review_scale,
     round_reports,
+    round_schedule,
     round_steps,
     runs,
     step_inputs,
@@ -106,6 +115,7 @@ from waldur_mastermind.proposal.enums import (
     SCORE_SPREAD_ABOVE,
     ContributionOutcomes,
     ContributorSources,
+    DeadlineRules,
     DelegationTargets,
     EvaluationStart,
     NotificationRuleTriggers,
@@ -114,6 +124,7 @@ from waldur_mastermind.proposal.enums import (
     ProposalStates,
     RequestedOfferingStates,
     ResponsibleRoles,
+    ScheduleSources,
     StepContributionStatuses,
     StepKinds,
     WorkflowPhases,
@@ -121,6 +132,7 @@ from waldur_mastermind.proposal.enums import (
     WorkflowStepOutcomes,
     parse_contributor_source,
 )
+from waldur_mastermind.proposal.working_calendar import WorkingCalendar
 
 logger = logging.getLogger(__name__)
 
@@ -321,6 +333,16 @@ def _day(value):
     return None if value is None else int(value)
 
 
+@dataclasses.dataclass(frozen=True)
+class _Planned:
+    """A step's deadline in the run: when, where it comes from, and the
+    duration counted (working days when the calendar counts them)."""
+
+    at: object
+    source: str | None
+    duration_in_days: int | None
+
+
 class _Run:
     """One replay of a path on a fresh synthetic proposal."""
 
@@ -342,6 +364,7 @@ class _Run:
         self.counters = {}
         self.clock = 0
         self.days = {}
+        self.deadlines = {}
         self.reminded = set()
         self.allocated = False
         self.tried = {}
@@ -638,8 +661,9 @@ class _Run:
         logging_middleware.set_event_context(self.manager._get_log_context("user"))
         self.real_requested = self.requested_offerings()
         self.call = call = self.copy_call()
+        self.calendar = WorkingCalendar.for_call(self.real_call)
         now = timezone.now()
-        latest = self.real_call.round_set.order_by("-start_time", "-id").first()
+        self.source_round = latest = self.pick_round()
         self.round = models.Round.objects.create(
             call=call,
             start_time=now - timedelta(days=1),
@@ -651,7 +675,10 @@ class _Run:
             if latest
             else "",
         )
+        # Day 0: the cut-off, when evaluation starts.
+        self.origin = self.round.cutoff_time
         self.copy_round_team(latest)
+        self.copy_round_schedule(latest)
         self.applicant = self.person("applicant", single=True)
         self.proposal = models.Proposal.objects.create(
             round=self.round,
@@ -676,6 +703,37 @@ class _Run:
             )
         self.action_index = None
         self.submit()
+
+    def pick_round(self):
+        """The real round whose settings and step schedule the synthetic
+        round takes: the one the request names, else the latest."""
+        rounds = self.real_call.round_set.all()
+        wanted = self.data.get("round")
+        if wanted:
+            picked = rounds.filter(uuid=wanted).first()
+            if picked is None:
+                raise DryRunError("The call has no such round.")
+            return picked
+        return rounds.order_by("-start_time", "-id").first()
+
+    def copy_round_schedule(self, source):
+        """The round's own durations and fixed due dates of its steps, on
+        the synthetic round: its deadlines follow that round's plan."""
+        if source is None:
+            return
+        steps = {step.key: step for step in self.call.workflow_steps.all()}
+        for round_step in source.steps.select_related("call_step"):
+            if round_step.due_at is None and not round_step.duration_in_days:
+                continue
+            copy = steps.get(round_step.call_step.key)
+            if copy is None:
+                continue
+            models.RoundStep.objects.create(
+                round=self.round,
+                call_step=copy,
+                due_at=round_step.due_at,
+                duration_in_days=round_step.duration_in_days,
+            )
 
     @staticmethod
     def example_limits(offering):
@@ -774,6 +832,7 @@ class _Run:
             ):
                 # Started -- and, decided at once, maybe ended too.
                 self.days[instance.pk] = {"started": self.clock, "ended": None}
+                self.plan_deadline(instance)
                 if instance.step not in self.exercised:
                     self.exercised.append(instance.step)
                 self.log_entry(
@@ -906,12 +965,59 @@ class _Run:
 
     # -- timing -----------------------------------------------------------------
 
+    def moment(self, day):
+        """The instant of day ``day`` of the run."""
+        return self.origin + timedelta(days=day)
+
+    def day_of(self, moment):
+        """Which day of the run ``moment`` falls on, read in the calendar's
+        time zone."""
+        return (
+            self.calendar.local_date(moment) - self.calendar.local_date(self.origin)
+        ).days
+
+    def plan_deadline(self, instance):
+        """Give the step starting at the clock the deadline the call would
+        give it then: its round schedule on the working calendar. A step
+        started again keeps a deadline still ahead, as the engine does, and
+        counts its full duration again from the clock otherwise."""
+        previous = self.deadlines.get(instance.pk)
+        if previous is not None and (
+            previous.at is None or self.day_of(previous.at) >= self.clock
+        ):
+            return
+        call_step = instance.call_step
+        round_step = models.RoundStep.objects.filter(
+            round=self.round, call_step=call_step
+        ).first()
+        deadline = round_schedule.due(
+            self.calendar, call_step, round_step, self.moment(self.clock)
+        )
+        duration, source = round_schedule.duration_of(call_step, round_step)
+        if deadline.rule == DeadlineRules.FIXED:
+            source = ScheduleSources.FIXED
+        self.deadlines[instance.pk] = _Planned(
+            deadline.at, source if deadline.at is not None else None, duration
+        )
+        engine_deadline = instance.deadline
+        fields = round_schedule.assign(instance, deadline)
+        models.ProposalWorkflowStepInstance.objects.filter(pk=instance.pk).update(
+            **{name: getattr(instance, name) for name in fields}
+        )
+        # The work the step opened is due with it.
+        instance.contributions.filter(due_at=engine_deadline).update(due_at=deadline.at)
+
     def started_day(self, instance):
         return self.days.get(instance.pk, {}).get("started", self.clock)
 
+    def planned(self, instance):
+        return self.deadlines.get(instance.pk)
+
     def deadline_day(self, instance):
-        duration = instance.call_step.duration_in_days
-        return None if not duration else self.started_day(instance) + duration
+        planned = self.planned(instance)
+        if planned is None or planned.at is None:
+            return None
+        return self.day_of(planned.at)
 
     def at_step_end(self, instance):
         """An action ending ``instance`` comes at its deadline, the latest it
@@ -1762,9 +1868,9 @@ def _reject(run, action, index):
 
 def _expire(run, action, index):
     instance = run.active(action.get("step"), index)
-    if not instance.call_step.duration_in_days:
+    if run.deadline_day(instance) is None:
         raise DryRunError(
-            f"{run.label(instance)} has no duration: it does not lapse.",
+            f"{run.label(instance)} has no deadline: it does not lapse.",
             index,
             instance.step,
         )
@@ -2000,7 +2106,7 @@ def _step_state(run, instance):
     call_step = instance.call_step
     days = run.days.get(instance.pk, {})
     started = days.get("started")
-    duration = call_step.duration_in_days
+    planned = run.planned(instance)
     contribution_rows = []
     for position, contribution in enumerate(run.slots(instance)):
         contribution_rows.append(
@@ -2030,9 +2136,10 @@ def _step_state(run, instance):
         "skipped_reason": skipped_reason,
         "condition": condition or None,
         "started_day": started,
-        "deadline_day": started + duration
-        if started is not None and duration
-        else None,
+        "deadline_day": run.deadline_day(instance),
+        "deadline": planned.at if planned else None,
+        "deadline_source": planned.source if planned else None,
+        "duration_in_days": planned.duration_in_days if planned else None,
         "ended_day": days.get("ended"),
         "is_allocation_decision": instance.is_allocation_decision,
         "decides_automatically": bool(call_step.decides_automatically),
@@ -2084,7 +2191,7 @@ def _next_actions(run, states):
                     "contribution_outcomes": list(call_step.contribution_outcomes),
                     "open_slots": [row["slot"] for row in open_slots],
                     "can_reject": not waits,
-                    "can_expire": bool(call_step.duration_in_days) and not waits,
+                    "can_expire": run.deadline_day(instance) is not None and not waits,
                     "can_request_changes": bool(call_step.allows_change_requests)
                     and not instance.is_allocation_decision
                     and not waits,
@@ -2177,6 +2284,12 @@ def _result(run):
         "proposal_state": run.proposal.state,
         "decision_held": bool(run.proposal.decision_held),
         "day": run.clock,
+        "started_at": run.origin,
+        "working_days": run.calendar.enabled,
+        "timezone": str(run.calendar.tz),
+        "round": None
+        if run.source_round is None
+        else {"uuid": run.source_round.uuid.hex, "name": run.source_round.name},
         "requested_offerings": [
             {
                 "index": index,
@@ -2656,9 +2769,10 @@ def run(call, data, origin=None):
     return result
 
 
-def with_sample_proposal(call, build):
+def with_sample_proposal(call, build, data=None):
     """``build(run)`` called on the synthetic proposal of ``call`` just
-    submitted, as a run with no action leaves it, and its result returned.
+    submitted, as a run with no action leaves it, and its result returned;
+    ``data`` names the round it follows (``round``), as a run's does.
     Rolled back, armed and locked as a run is: nothing ``build`` does
     survives, and no side effect is reached."""
     deadline = time.monotonic() + TIMEOUT_SECONDS
@@ -2668,7 +2782,7 @@ def with_sample_proposal(call, build):
     try:
         with transaction.atomic():
             _lock(call)
-            the_run = _Run(call, {"actions": []}, deadline)
+            the_run = _Run(call, {**(data or {}), "actions": []}, deadline)
             with (
                 core_middleware.skip_side_effects(),
                 dry_run_context.collecting(the_run.collector),

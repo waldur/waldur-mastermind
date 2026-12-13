@@ -16967,6 +16967,15 @@ class WorkflowDryRunParametersSerializer(serializers.Serializer):
         many=True, required=False, max_length=DRY_RUN_MAX_ACTIONS
     )
     view_as = DryRunViewAsSerializer(required=False, allow_null=True)
+    round = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "A round of the call whose settings and step schedule -- its "
+            "durations and fixed due dates -- the run follows; the latest "
+            "round by default."
+        ),
+    )
 
 
 class DryRunAudienceSerializer(serializers.Serializer):
@@ -17037,6 +17046,24 @@ class DryRunStepStateSerializer(serializers.Serializer):
     condition = serializers.DictField(allow_null=True)
     started_day = serializers.IntegerField(allow_null=True)
     deadline_day = serializers.IntegerField(allow_null=True)
+    deadline = serializers.DateTimeField(
+        allow_null=True,
+        help_text=(
+            "The step's deadline in the run, as the call would set it on the "
+            "day the step starts: on its working calendar, from the round's "
+            "fixed date or duration, else the call's."
+        ),
+    )
+    deadline_source = serializers.ChoiceField(
+        choices=ScheduleSources.CHOICES, allow_null=True
+    )
+    duration_in_days = serializers.IntegerField(
+        allow_null=True,
+        help_text=(
+            "The duration counted to the deadline: working days when the "
+            "call's organization counts them."
+        ),
+    )
     ended_day = serializers.IntegerField(allow_null=True)
     is_allocation_decision = serializers.BooleanField()
     decides_automatically = serializers.BooleanField()
@@ -17144,10 +17171,28 @@ class ProposalPreviewAsSerializer(serializers.Serializer):
     )
 
 
+class DryRunRoundSerializer(serializers.Serializer):
+    uuid = serializers.UUIDField()
+    name = serializers.CharField(allow_blank=True)
+
+
 class WorkflowDryRunSerializer(serializers.Serializer):
     proposal_state = serializers.CharField()
     decision_held = serializers.BooleanField()
     day = serializers.IntegerField()
+    started_at = serializers.DateTimeField(
+        help_text="Day 0 of the run: the round's cut-off, when evaluation starts."
+    )
+    working_days = serializers.BooleanField(
+        help_text="Whether deadlines count working days on the call's calendar."
+    )
+    timezone = serializers.CharField(
+        help_text="The time zone the calendar reads days in."
+    )
+    round = DryRunRoundSerializer(
+        allow_null=True,
+        help_text="The round whose step schedule the run follows.",
+    )
     requested_offerings = DryRunRequestedOfferingSerializer(many=True)
     steps = DryRunStepStateSerializer(many=True)
     next = DryRunNextSerializer()
@@ -17591,6 +17636,14 @@ class NotificationPreviewParametersSerializer(serializers.Serializer):
     days_before = serializers.IntegerField(required=False, min_value=0, max_value=365)
     mail_type = serializers.CharField(required=False, allow_blank=True)
     variant = serializers.CharField(required=False, allow_blank=True)
+    round = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "A round of the call whose schedule gives the example deadline; "
+            "the latest round by default."
+        ),
+    )
 
     def validate(self, attrs):
         if not attrs.get("step") and not attrs.get("mail_type"):
@@ -17675,6 +17728,20 @@ class NotificationPreviewSerializer(serializers.Serializer):
     step = serializers.CharField(allow_null=True)
     trigger = serializers.CharField(allow_null=True)
     recipient = serializers.CharField(allow_null=True)
+    deadline = serializers.DateTimeField(
+        allow_null=True,
+        help_text=(
+            "The step's deadline the mail names: its due date in the round's "
+            "schedule, on the call's working calendar."
+        ),
+    )
+    deadline_source = serializers.ChoiceField(
+        choices=[
+            *ScheduleSources.CHOICES,
+            ("example", "No duration or fixed date: an example date"),
+        ],
+        allow_null=True,
+    )
     subject = serializers.CharField()
     text = serializers.CharField(allow_blank=True)
     html = serializers.CharField(allow_blank=True)
