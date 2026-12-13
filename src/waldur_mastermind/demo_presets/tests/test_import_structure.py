@@ -6940,6 +6940,157 @@ class ImportProposalHistoryTest(TestCase):
         self.assertFalse(RoundStep.objects.exists())
         self.assertFalse(Event.objects.filter(uuid=self.EVENT).exists())
 
+    HISTORY_SECTIONS = (
+        "round_steps",
+        "proposal_runs",
+        "proposal_role_assignments",
+        "proposal_change_requests",
+        "events",
+    )
+
+    @staticmethod
+    def _counts(output, section):
+        """A section's Created/Updated/Skipped/Errors from the summary."""
+        lines = output.splitlines()
+        start = lines.index(f"{section.replace('_', ' ').title()}:") + 1
+        counts = {"errors": 0}
+        for line in lines[start : start + 4]:
+            name, _, value = line.strip().partition(": ")
+            if name not in ("Created", "Updated", "Skipped", "Errors"):
+                break
+            counts[name.lower()] = int(value)
+        return counts
+
+    def _history_counts(self, output):
+        return {
+            section: self._counts(output, section) for section in self.HISTORY_SECTIONS
+        }
+
+    def _row_counts(self):
+        return {
+            "assignments": ProposalRoleAssignment.objects.count(),
+            "changes": ProposalChangeRequest.objects.count(),
+            "runs": ProposalRun.objects.count(),
+            "round_steps": RoundStep.objects.count(),
+            "events": Event.objects.filter(uuid=self.EVENT).count(),
+            "feeds": Feed.objects.filter(event__uuid=self.EVENT).count(),
+        }
+
+    def test_importing_again_creates_no_duplicates(self):
+        first = self._history_counts(self._import(self._history()))
+        rows = self._row_counts()
+
+        again = self._history_counts(self._import(self._history()))
+        changed = self._history()
+        changed["proposal_change_requests"][0]["message"] = "Attach the budget."
+        changed["round_steps"][0]["due_at"] = "2024-06-30T12:00:00+00:00"
+        updated = self._history_counts(self._import(changed, "--update"))
+
+        self.assertEqual(
+            first["proposal_role_assignments"],
+            {"created": 2, "updated": 0, "skipped": 0, "errors": 0},
+        )
+        for section in self.HISTORY_SECTIONS:
+            created = first[section]["created"]
+            self.assertGreater(created, 0, section)
+            self.assertEqual(
+                again[section],
+                {"created": 0, "updated": 0, "skipped": created, "errors": 0},
+                section,
+            )
+            self.assertEqual(
+                updated[section],
+                {"created": 0, "updated": created, "skipped": 0, "errors": 0},
+                section,
+            )
+        self.assertEqual(self._row_counts(), rows)
+        self.assertEqual(
+            ProposalChangeRequest.objects.get(uuid=self.CHANGES).message,
+            "Attach the budget.",
+        )
+        self.assertEqual(
+            RoundStep.objects.get(uuid=self.ROUND_STEP).due_at.isoformat(),
+            "2024-06-30T12:00:00+00:00",
+        )
+
+    def test_a_dry_run_counts_what_the_import_would_do(self):
+        dry = self._history_counts(self._import(self._history(), "--dry-run"))
+        self.assertEqual(
+            self._row_counts(),
+            {
+                "assignments": 0,
+                "changes": 0,
+                "runs": 0,
+                "round_steps": 0,
+                "events": 0,
+                "feeds": 0,
+            },
+        )
+
+        real = self._history_counts(self._import(self._history()))
+        self.assertEqual(dry, real)
+
+        self.assertEqual(
+            self._history_counts(self._import(self._history(), "--dry-run")),
+            {
+                section: {
+                    "created": 0,
+                    "updated": 0,
+                    "skipped": counts["created"],
+                    "errors": 0,
+                }
+                for section, counts in real.items()
+            },
+        )
+
+    def test_a_dry_run_reports_references_found_nowhere(self):
+        nowhere = "a7000000000000000000000000000001"
+        data = self._history()
+        data["proposal_role_assignments"][0]["user_uuid"] = nowhere
+        data["proposal_runs"][0]["proposal_uuid"] = nowhere
+        data["proposal_change_requests"][0]["closed_by_uuid"] = nowhere
+        data["round_steps"][0]["round_uuid"] = nowhere
+        data["events"][0]["scopes"].append(
+            {"type": "proposal.proposal", "uuid": nowhere}
+        )
+
+        output = self._import(data, "--dry-run")
+
+        self.assertIn(
+            f"Failed to import proposal_role_assignments entry {self.LEAD}: "
+            f"user {nowhere} not found",
+            output,
+        )
+        self.assertIn(f"proposal {nowhere} not found", output)
+        self.assertIn(f"closed_by_uuid {nowhere} not found", output)
+        self.assertIn(f"round {nowhere} not found", output)
+        self.assertIn(f"Event scope proposal.proposal {nowhere} not found", output)
+        counts = self._history_counts(output)
+        self.assertEqual(counts["proposal_role_assignments"]["errors"], 1)
+        # The revoked holder names only people and steps there are.
+        self.assertEqual(counts["proposal_role_assignments"]["created"], 1)
+        for section in ("proposal_runs", "proposal_change_requests", "round_steps"):
+            self.assertEqual(counts[section]["errors"], 1, section)
+        # A scope not found does not stop the event, on a dry run as on a real one.
+        self.assertEqual(
+            counts["events"], {"created": 1, "updated": 0, "skipped": 0, "errors": 0}
+        )
+
+    def test_a_dry_run_finds_the_round_step_the_round_has(self):
+        RoundStep.objects.create(
+            round=self.round,
+            call_step=CallWorkflowStep.objects.get(
+                call=self.call, key="committee_meeting"
+            ),
+        )
+
+        output = self._import(self._history(), "--dry-run")
+
+        self.assertEqual(
+            self._counts(output, "round_steps"),
+            {"created": 0, "updated": 0, "skipped": 1, "errors": 0},
+        )
+
     def test_people_who_have_left_keep_their_history(self):
         self._import(self._history())
         User.objects.filter(pk=self.former.pk).update(is_active=False)
