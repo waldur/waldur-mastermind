@@ -22,7 +22,8 @@
       "Quantum Access: a closed pilot whose accepted proposals were provisioned through their award, partly awarded and still with the provider",
       "AI Factory Fast Lane and Playground open for proposals; Large Scale drafted",
       "Draft proposals with multi-member teams, ready to submit",
-      "Open round with a scheduled next round: closing a round and carrying drafts over"
+      "Open round with a scheduled next round: closing a round and carrying drafts over",
+      "Regular Access experts for the Expert workspace: on Novel Battery Materials Discovery, reviewer_chemistry is the Domain Panel Chair and reviewer_math (lead) and reviewer_materials the rapporteurs writing their individual reports; on Cryo-EM Density Map Refinement, reviewer_biology is the Domain Panel Chair still to confirm having no conflict of interest; expert_nuclear holds a contract for the next cut-off, sent and not signed"
     ]
   },
   "features": [
@@ -311,6 +312,32 @@
       "is_active": true,
       "organization": "EuroHPC Joint Undertaking",
       "job_title": "Peer-review observer",
+      "password": "demo",
+      "agreement_date": "2025-01-01T00:00:00Z"
+    },
+    {
+      "uuid": "a4000000000000000000000000000017",
+      "username": "reviewer_materials",
+      "email": "materials.reviewer@expert.example.org",
+      "first_name": "Dorothy",
+      "last_name": "Hodgkin",
+      "is_active": true,
+      "phone_number": "+37256004017",
+      "organization": "University of Oxford",
+      "job_title": "Professor of Chemical Crystallography",
+      "password": "demo",
+      "agreement_date": "2025-01-01T00:00:00Z"
+    },
+    {
+      "uuid": "a4000000000000000000000000000016",
+      "username": "expert_nuclear",
+      "email": "nuclear.expert@expert.example.org",
+      "first_name": "Lise",
+      "last_name": "Meitner",
+      "is_active": true,
+      "phone_number": "+37256004016",
+      "organization": "Kaiser Wilhelm Institute",
+      "job_title": "Nuclear physicist, expert for the next Regular Access cut-off",
       "password": "demo",
       "agreement_date": "2025-01-01T00:00:00Z"
     }
@@ -3548,7 +3575,8 @@
       "description": "We will employ high-throughput density functional theory (DFT) calculations combined with machine learning models to screen thousands of candidate materials for next-generation lithium-ion and solid-state batteries. This computational approach significantly accelerates the materials discovery process compared to experimental trial-and-error methods.",
       "project_summary": "We propose to use high-throughput computational screening to discover new battery electrode materials. Our approach combines DFT calculations with machine learning to accelerate the discovery process. The interdisciplinary team includes computational chemists, materials scientists, and machine learning experts.",
       "oecd_fos_2007_code": "2.5",
-      "_team_comment": "PI: Linus Pauling (materials chemistry), Co-I: Rachel Carson (data modeling)"
+      "_team_comment": "PI: Linus Pauling (materials chemistry), Co-I: Rachel Carson (data modeling)",
+      "panel_key": "chemistry-materials"
     },
     {
       "uuid": "ca600000000000000000000000000003",
@@ -3669,7 +3697,8 @@
       "state": "in_review",
       "created_by_uuid": "a4000000000000000000000000000007",
       "project_summary": "GPU-accelerated cryo-EM density map refinement; currently at technical assessment awaiting the responsible role to complete the required feasibility checklist.",
-      "oecd_fos_2007_code": "1.6"
+      "oecd_fos_2007_code": "1.6",
+      "panel_key": "life-sciences"
     },
     {
       "uuid": "ca60000000000000000000000000000f",
@@ -5828,6 +5857,33 @@
       "scope_type": "structure.project",
       "scope_uuid": "c3c4b0f9b4ac33fa24e2703ad673be95",
       "is_active": true
+    },
+    {
+      "uuid": "04000000000000000000000000000200",
+      "user_uuid": "a4000000000000000000000000000017",
+      "user_username": "reviewer_materials",
+      "role_name": "CALL.PANEL_MEMBER",
+      "scope_type": "proposal.call",
+      "scope_uuid": "ca200000000000000000000000000001",
+      "is_active": true
+    },
+    {
+      "uuid": "83c499bd38fe039e71688828c43d8e2a",
+      "user_uuid": "a4000000000000000000000000000017",
+      "user_username": "reviewer_materials",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4b0f9b4ac33fa24e2703ad673be95",
+      "is_active": true
+    },
+    {
+      "uuid": "83c46ebe1dc7389258f44ab828cb0630",
+      "user_uuid": "a4000000000000000000000000000016",
+      "user_username": "expert_nuclear",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "c3c4b0f9b4ac33fa24e2703ad673be95",
+      "is_active": true
     }
   ],
   "call_panel_chairs": [
@@ -5861,7 +5917,8 @@
       "key": "chemistry-materials",
       "member_uuids": [
         "a4000000000000000000000000000004",
-        "a4000000000000000000000000000009"
+        "a4000000000000000000000000000009",
+        "a4000000000000000000000000000017"
       ],
       "chair_uuid": "a4000000000000000000000000000004"
     },
@@ -7728,16 +7785,19 @@
       "uuid": "cf000000000000000000000000001023",
       "proposal_uuid": "ca60000000000000000000000000000e",
       "step": "technical_assessment",
-      "status": "active",
-      "outcome": null,
-      "started_at": "relative:-72hours"
+      "status": "completed",
+      "outcome": "feasible",
+      "started_at": "relative:-72hours",
+      "completed_at": "relative:-24hours",
+      "completed_by_uuid": "a4000000000000000000000000000002"
     },
     {
       "uuid": "cf000000000000000000000000001024",
       "proposal_uuid": "ca60000000000000000000000000000e",
       "step": "domain_panel_chair_assignment",
-      "status": "pending",
-      "outcome": null
+      "status": "active",
+      "outcome": null,
+      "started_at": "relative:-24hours"
     },
     {
       "uuid": "cf000000000000000000000000001025",
@@ -8933,6 +8993,62 @@
       "provider_reviewed_by_uuid": "a400000000000000000000000000000d",
       "provider_reviewed_at": "2026-07-02T09:00:00+00:00",
       "completed_at": "2026-07-02T09:30:00+00:00"
+    }
+  ],
+  "proposal_role_assignments": [
+    {
+      "uuid": "e5000000000000000000000000000001",
+      "proposal_uuid": "ca600000000000000000000000000002",
+      "role": "domain_panel_chair",
+      "user_uuid": "a4000000000000000000000000000004",
+      "assigned_in_uuid": "cf00000000000000000000000000100e",
+      "coi_confirmation_required": true,
+      "coi_confirmed_at": "relative:-200hours",
+      "created": "relative:-216hours"
+    },
+    {
+      "uuid": "e5000000000000000000000000000002",
+      "proposal_uuid": "ca600000000000000000000000000002",
+      "role": "rapporteur",
+      "user_uuid": "a4000000000000000000000000000009",
+      "is_lead": true,
+      "assigned_by_uuid": "a4000000000000000000000000000004",
+      "assigned_in_uuid": "cf00000000000000000000000000100f",
+      "coi_confirmation_required": true,
+      "coi_confirmed_at": "relative:-130hours",
+      "created": "relative:-140hours"
+    },
+    {
+      "uuid": "e5000000000000000000000000000003",
+      "proposal_uuid": "ca600000000000000000000000000002",
+      "role": "rapporteur",
+      "user_uuid": "a4000000000000000000000000000017",
+      "assigned_by_uuid": "a4000000000000000000000000000004",
+      "assigned_in_uuid": "cf00000000000000000000000000100f",
+      "coi_confirmation_required": true,
+      "coi_confirmed_at": "relative:-110hours",
+      "created": "relative:-140hours"
+    },
+    {
+      "uuid": "e5000000000000000000000000000004",
+      "proposal_uuid": "ca60000000000000000000000000000e",
+      "role": "domain_panel_chair",
+      "user_uuid": "a400000000000000000000000000000a",
+      "assigned_in_uuid": "cf000000000000000000000000001024",
+      "coi_confirmation_required": true,
+      "created": "relative:-24hours"
+    }
+  ],
+  "expert_contracts": [
+    {
+      "uuid": "e6000000000000000000000000000001",
+      "call_uuid": "ca200000000000000000000000000001",
+      "round_uuid": "ca500000000000000000000000000002",
+      "user_uuid": "a4000000000000000000000000000016",
+      "signed_on": null,
+      "reference": "EUROHPC-RA-EXP-0001",
+      "notes": "Sent for the next cut-off; not signed yet.",
+      "created_by_uuid": "a4000000000000000000000000000002"
     }
   ]
 }
