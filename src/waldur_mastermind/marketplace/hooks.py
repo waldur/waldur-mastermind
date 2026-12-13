@@ -43,6 +43,8 @@ if TYPE_CHECKING:
     from django.db.models import Model, QuerySet
     from rest_framework.request import Request
 
+    from waldur_core.core.models import User
+
     # tach-ignore(type-only: hook signatures name tenancy models; nothing is imported at runtime)
     from waldur_core.structure.models import Customer, Project
 
@@ -100,6 +102,22 @@ class PolicyProvider:
     # backend limits from ``Resource.limits``, so that limits a backend
     # reports back are the policy's own output, not a change.
     sets_backend_limits: Callable[[Offering], bool]
+    # An offering template's SLURM periodic usage policy section: (section,
+    # the template's components) -> the section normalised, or raises a
+    # ValidationError.
+    check_template_policy: Callable[
+        [object, list[dict[str, object]]], dict[str, object]
+    ]
+    # offering -> its SLURM periodic usage policy as a template holds it.
+    template_policy: Callable[[Offering], dict[str, object] | None]
+    # (request, offering) -> whether the caller may see the offering's policy.
+    may_see_template_policy: Callable[[Request, Offering], bool]
+    # (offering created from a template, its policy section, user, request)
+    # -> warnings; creates the policy in the caller's transaction or raises a
+    # ValidationError.
+    create_template_policy: Callable[
+        [Offering, dict[str, object], User, Request], list[str]
+    ]
 
 
 # Queryset in, queryset out: generic so that a custom queryset class (and its
@@ -313,6 +331,45 @@ def policy_sets_backend_limits(offering: Offering) -> bool:
     if (provider := policy.get()) is None:
         return False
     return provider.sets_backend_limits(offering)
+
+
+TEMPLATE_POLICY_UNAVAILABLE = "Offering template policies need the policy app."
+
+
+def check_template_policy(
+    section: object, components: list[dict[str, object]]
+) -> dict[str, object]:
+    """An offering template's policy section, normalised. Without the policy
+    app, the only one that can create it, raises LookupError."""
+    if (provider := policy.get()) is None:
+        raise LookupError(TEMPLATE_POLICY_UNAVAILABLE)
+    return provider.check_template_policy(section, components)
+
+
+def template_policy(offering: Offering) -> dict[str, object] | None:
+    """The offering's SLURM periodic usage policy as a template holds it;
+    none without the policy app."""
+    if (provider := policy.get()) is None:
+        return None
+    return provider.template_policy(offering)
+
+
+def may_see_template_policy(request: Request, offering: Offering) -> bool:
+    """Whether the caller may see the offering's policy; nobody without the
+    policy app."""
+    if (provider := policy.get()) is None:
+        return False
+    return provider.may_see_template_policy(request, offering)
+
+
+def create_template_policy(
+    offering: Offering, section: dict[str, object], user: User, request: Request
+) -> list[str]:
+    """Create an offering's policy from its template. Without the policy app
+    raises LookupError."""
+    if (provider := policy.get()) is None:
+        raise LookupError(TEMPLATE_POLICY_UNAVAILABLE)
+    return provider.create_template_policy(offering, section, user, request)
 
 
 # proposal
