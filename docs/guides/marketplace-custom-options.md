@@ -20,16 +20,16 @@ The marketplace options system consists of several components:
 ### 1. Backend: Declare the option type
 
 Each option type is one subclass of
-`waldur_mastermind.common.option_types.OptionType`, declared in the `option_types`
+`waldur_mastermind.marketplace.option_registry.OptionType`, declared in the `option_types`
 module of the app that owns it. A type whose rules need nothing beyond `common`
-is a built-in, in `common/builtin_option_types.py`. The class keyword `name=`
+is a built-in, in `marketplace/option_registry/builtins.py`. The class keyword `name=`
 is the value of `"type"` in an offering's options; `abstract=True` shares
-behaviour without declaring a type.
+behavior without declaring a type.
 
 **File**: `src/waldur_mastermind/your_custom_app/option_types.py`
 
 ```python
-from waldur_mastermind.common.option_types import OptionType
+from waldur_mastermind.marketplace.option_registry import OptionType
 
 from .fields import YourCustomField
 from .serializers import YourCustomPolicySerializer
@@ -47,7 +47,7 @@ class YourCustomType(OptionType, name="your_custom_type"):
         return {"default_configs": option.get("default_configs")}
 ```
 
-`option_types.autodiscover()`, run from `MarketplaceConfig.ready()`, imports the
+`option_registry.autodiscover()`, run from `MarketplaceConfig.ready()`, imports the
 built-ins and then every app's `option_types` module, and freezes the registry.
 Declaring a type anywhere else raises `ImproperlyConfigured`, and so does
 reading the registry before discovery. Read it when a request or check runs,
@@ -99,7 +99,7 @@ returns the values to store.
 
 A rule that needs the database, the provider, the ordering project or another
 option is a hook on the type. Catalog and orders call the runners in
-`common.option_types`, never your app, so the marketplace keeps no list of
+`marketplace.option_registry`, never your app, so the marketplace keeps no list of
 types or modules. Every hook is a no-op by default, and receives all of an
 offering's options to pick its own type's:
 
@@ -122,7 +122,7 @@ value of a resource created before the option was added). The Kubernetes types
 in `marketplace_k8s/option_types.py` use most of these hooks.
 
 **The type enum.** The API lists the declarable types in the order
-`API_TYPE_ORDER` pins in `common/builtin_option_types.py`, wherever each type
+`API_TYPE_ORDER` pins in `marketplace/option_registry/builtins.py`, wherever each type
 is declared. A new type goes after those: do not add it to the pinned list,
 which only keeps existing types in place.
 
@@ -343,7 +343,7 @@ Create comprehensive tests for your new option type:
 ```python
 from rest_framework import test
 
-from waldur_mastermind.common.serializers import validate_options
+from waldur_mastermind.marketplace.option_registry import validate_options
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 
 

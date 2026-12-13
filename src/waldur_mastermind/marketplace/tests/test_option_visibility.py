@@ -8,7 +8,6 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.common.serializers import get_hidden_options
 from waldur_mastermind.marketplace import enums, models
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
@@ -16,6 +15,7 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.option_registry import get_hidden_options
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace.tests.test_order_crud import BaseOrderCreateTest

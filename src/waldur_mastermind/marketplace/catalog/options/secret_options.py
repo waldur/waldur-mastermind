@@ -13,10 +13,7 @@ from waldur_mastermind.common.secrets import (
     is_secret_option,
     strip_secret_options,
 )
-
-
-def _options(options_set):
-    return (options_set or {}).get("options") or {}
+from waldur_mastermind.marketplace.option_registry import OptionSchema
 
 
 def secret_options(offering):
@@ -26,13 +23,8 @@ def secret_options(offering):
     definition, the one a later change is checked against.
     """
     return {
-        name: option
-        for options in (
-            _options(offering.options),
-            _options(offering.resource_options),
-        )
-        for name, option in options.items()
-        if is_secret_option(option)
+        **OptionSchema.of_order(offering).matching(is_secret_option),
+        **OptionSchema.of_resource(offering).matching(is_secret_option),
     }
 
 

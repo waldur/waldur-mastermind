@@ -9,8 +9,6 @@ order validation invoke them solely through the ``option_types`` runners.
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from waldur_mastermind.common.builtin_option_types import NumberOption
-from waldur_mastermind.common.option_types import OptionType, PairedResourceOption
 from waldur_mastermind.common.serializers import (
     RESOURCE_REFERENCE_FIELD_TYPE,
     ResourceReferenceField,
@@ -19,6 +17,11 @@ from waldur_mastermind.marketplace.catalog.options import (
     derived_limits,
     resource_references,
 )
+from waldur_mastermind.marketplace.option_registry import (
+    OptionType,
+    PairedResourceOption,
+)
+from waldur_mastermind.marketplace.option_registry.builtins import NumberOption
 from waldur_mastermind.marketplace.resources import option_references
 
 

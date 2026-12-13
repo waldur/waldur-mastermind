@@ -4,7 +4,7 @@ The Kubernetes cluster options of an offering: the order form's cluster
 configuration (`k8s_cluster_config`) and the egress rules a resource changes
 after provisioning (`k8s_egress_rules`). An integration app above the
 marketplace: catalog and orders run its rules through the option-type runners
-in `waldur_mastermind.common.option_types` and never import it.
+in `waldur_mastermind.marketplace.option_registry` and never import it.
 
 ## Owns
 

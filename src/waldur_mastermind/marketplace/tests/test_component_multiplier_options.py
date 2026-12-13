@@ -192,7 +192,7 @@ class ComponentMultiplierOptionsIntegrationTest(test.APITestCase):
 
         # Test that component_multiplier field validates using ComponentMultiplierField
         # This tests the backend validation for the field type
-        from waldur_mastermind.common.serializers import validate_options
+        from waldur_mastermind.marketplace.option_registry import validate_options
 
         valid_options = offering.options["options"]
         valid_attributes = {"storage_size": "5"}  # Valid input

@@ -37,6 +37,7 @@ from waldur_mastermind.marketplace.catalog.limits import (
 )
 from waldur_mastermind.marketplace.catalog.options import derived_limits
 from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
+from waldur_mastermind.marketplace.option_registry import OptionSchema
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import permissions as orders_permissions
 from waldur_mastermind.marketplace.orders import queries as order_queries
@@ -310,7 +311,7 @@ def check_unique_option_changes(resource, values):
     current = resource.options or {}
     orders_unique_options.validate_unique_options(
         resource.offering,
-        (resource.offering.resource_options or {}).get("options"),
+        OptionSchema.of_resource(resource.offering).options,
         {key: value for key, value in values.items() if current.get(key) != value},
         "options",
         exclude_resource=resource,
@@ -340,7 +341,7 @@ def check_reallocation(
     source_limits = check_reallocation_source(source_resource)
 
     derived = derived_limits.derived_components(
-        (source_resource.offering.options or {}).get("options")
+        OptionSchema.of_order(source_resource.offering).options
     )
     increase_only = (
         set()

@@ -1,9 +1,10 @@
 """The option types Waldur ships with, and the order of the type enum.
 
-``option_types.autodiscover()`` imports this module before any app's
-``option_types``. Types whose rules live in an app are declared there (the
-marketplace's Kubernetes types); ``API_TYPE_ORDER`` keeps every type where the
-API has always listed it, wherever it is declared.
+``option_registry.autodiscover()`` imports this module before any app's
+``option_types``. Types whose rules live in an app are declared there
+(marketplace's own types, Kubernetes cluster types, OpenStack pickers);
+``API_TYPE_ORDER`` keeps every type where the API has always listed it,
+wherever it is declared.
 """
 
 from django.utils.translation import gettext_lazy as _
@@ -25,11 +26,6 @@ from waldur_mastermind.common.ipsec import (
     validate_ipsec_option_references,
     validate_ipsec_policy,
 )
-from waldur_mastermind.common.option_types import (
-    OptionType,
-    pin_order,
-    pin_policy_order,
-)
 from waldur_mastermind.common.secrets import (
     SECRET_FIELD_TYPE,
     SECRET_POLICY_KEYS,
@@ -45,6 +41,11 @@ from waldur_mastermind.common.serializers import (
     EmailListSerializer,
     OptionPatternValidator,
     StorageFolderManagerField,
+)
+from waldur_mastermind.marketplace.option_registry.registry import (
+    OptionType,
+    pin_order,
+    pin_policy_order,
 )
 
 # The type enum's order, as the API has always listed it. A type declared in an
@@ -87,7 +88,7 @@ pin_policy_order(
     )
 )
 
-# -- Shared behaviour ---------------------------------------------------------
+# -- Shared behavior ----------------------------------------------------------
 
 
 class NumberOption(OptionType, abstract=True):
@@ -284,33 +285,30 @@ class Secret(OptionType, name=SECRET_FIELD_TYPE):
             ),
         )
 
-    def check_definition(self, option):
-        if option.get("default"):
+    def check_definition(self, attrs):
+        if attrs.get("default"):
             # It would be stored in plain text in the offering.
             raise serializers.ValidationError(
                 {"default": _("A secret option has no default value.")}
             )
-        return option
+        return attrs
 
     def validate_policy(self, configs):
         return validate_secret_policy(configs)
 
 
 class Release(OptionType, name=RELEASE_FIELD_TYPE):
-    """The order form's pick of an offering release. Its value is a version,
-    which the offering's release rules check (marketplace.catalog.releases);
-    here it is only a string, never required."""
+    """Picked from the offering's published releases; catalog checks it."""
 
     def build_field(self, name, option, *, optional, stored, trust_provider_end):
-        # Null, like empty, names no release.
+        # Checked by catalog.releases once the offering is known; the field
+        # only accepts a string and lets a cleared value through.
         return serializers.CharField(required=False, allow_blank=True, allow_null=True)
 
 
-# -- Legacy -------------------------------------------------------------------
+# -- Legacy: still checked on existing offerings, not offered to new ones -----
 
 
 class SelectMultipleEmails(OptionType, name="select_multiple_emails"):
-    """Still checked for the offerings that have it; not offered for new ones."""
-
     value_field = EmailListSerializer
     declarable = False
