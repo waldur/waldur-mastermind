@@ -15,6 +15,7 @@ from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.enums import ReviewStates
+from waldur_core.core.tests.helpers import recorded_recipients, recorded_scopes
 from waldur_core.logging.enums import ObservableObjectType
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
@@ -761,6 +762,23 @@ class EndDateChangeRequestNotificationDispatchTest(BaseEndDateChangeRequestTest)
 
         # Only the owner holds SET_RESOURCE_END_DATE in the base setUp.
         self.assertEqual(self.recipients(), {self.fixture.owner.email})
+        # Recorded for the owner's account, about the resource
+        # (waldur/waldur-mastermind#1654).
+        key = "marketplace.notification_resource_end_date_change_request_created"
+        owner = self.fixture.owner
+        self.assertEqual(recorded_recipients(key), {(owner, owner.email)})
+        self.assertEqual(recorded_scopes(key), {self.resource})
+
+    def test_created_email_goes_to_each_account_sharing_an_address(self):
+        twin = structure_factories.UserFactory(email=self.fixture.owner.email)
+        self.fixture.customer.add_user(twin, CustomerRole.OWNER)
+        self.enable("created")
+        resources_tasks.send_resource_end_date_change_request_notification(
+            self.request_obj.uuid.hex
+        )
+
+        # One mail per account, as before.
+        self.assertEqual(len(mail.outbox), 2)
 
     def test_created_email_recipients_follow_the_permission_not_the_role(self):
         ProjectRole.MANAGER.add_permission(PermissionEnum.SET_RESOURCE_END_DATE)
@@ -838,6 +856,13 @@ class EndDateChangeRequestNotificationDispatchTest(BaseEndDateChangeRequestTest)
         body = mail.outbox[0].body
         self.assertIn(self.requested_end_date.isoformat(), body)
         self.assertIn("Fine by me", body)
+        member = self.fixture.member
+        self.assertEqual(
+            recorded_recipients(
+                "marketplace.notification_resource_end_date_change_request_approved"
+            ),
+            {(member, member.email)},
+        )
 
     def test_rejected_email_goes_to_requester(self):
         self.request_obj.reject(self.fixture.owner, "Budget ends earlier")

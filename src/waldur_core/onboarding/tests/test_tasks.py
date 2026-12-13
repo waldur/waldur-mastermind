@@ -5,6 +5,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
+from waldur_core.core.tests.helpers import recorded_recipients
 from waldur_core.onboarding import enums, tasks
 from waldur_core.onboarding.models import OnboardingVerification
 from waldur_core.structure.tests import factories as structure_factories
@@ -242,6 +243,12 @@ class SendJustificationReviewNotificationTest(APITestCase):
         self.assertEqual(sent_email.to, ["test@example.com"])
         self.assertIn("Test User", sent_email.body)
         self.assertIn("Test Company", sent_email.body)
+        # Recorded against the applicant's account
+        # (waldur/waldur-mastermind#1654).
+        self.assertEqual(
+            recorded_recipients("onboarding.justification_review_notification"),
+            {(self.user, "test@example.com")},
+        )
 
     @override_settings(task_always_eager=True)
     def test_send_notification_for_rejected_justification(self):

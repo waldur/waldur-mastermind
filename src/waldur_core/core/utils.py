@@ -570,6 +570,25 @@ def _mailable(recipient_list) -> list:
     return [r for r in recipient_list if not (_is_user(r) and not r.email)]
 
 
+def one_per_address(recipients) -> list:
+    """``recipients`` (users or addresses) with one per address, the first
+    in the order given, and none without one.
+
+    For a caller that used to mail a set of addresses: accounts that share an
+    address still get the mail once. Addresses are compared exactly, as the
+    set was, so that the same mails go out as before.
+    """
+    seen = set()
+    result = []
+    for recipient in recipients:
+        address = _address(recipient)
+        key = str(address) if address else ""
+        if key and key not in seen:
+            seen.add(key)
+            result.append(recipient)
+    return result
+
+
 def _unique_recipients(recipient_list) -> list:
     """Recipients without blanks or repeats, compared case-insensitively.
 

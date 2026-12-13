@@ -10,6 +10,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from waldur_core.configuration.forms import SettingsForm
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import Notification
+from waldur_core.core.tests.helpers import recorded_recipients
 from waldur_core.onboarding import enums, tasks, views
 from waldur_core.structure.tests import factories as structure_factories
 
@@ -63,6 +64,17 @@ class JustificationSubmittedNotificationTest(APITestCase):
         self.assertIn(
             f"support/onboarding/justifications/{response.data['uuid']}/",
             message.body,
+        )
+
+    @override_settings(task_always_eager=True)
+    def test_configured_addresses_stay_addresses_even_for_an_account(self):
+        # The address is a configured mailbox, not an account, even where an
+        # account shares it (waldur/waldur-mastermind#1654).
+        structure_factories.UserFactory(email="reviewers@example.com", is_staff=True)
+        self.submit()
+
+        self.assertEqual(
+            recorded_recipients(NOTIFICATION_KEY), {(None, "reviewers@example.com")}
         )
 
     @override_settings(task_always_eager=True)

@@ -14,6 +14,7 @@ from collections import defaultdict
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 
+from waldur_core.core import utils as core_utils
 from waldur_core.core.models import User
 from waldur_core.permissions import models as permissions_models
 from waldur_core.permissions.enums import RoleEnum
@@ -264,11 +265,6 @@ def applicant_cc_users(proposal, addressed=()):
     return result
 
 
-def applicant_cc_emails(proposal, addressed=()):
-    """The addresses of ``applicant_cc_users``."""
-    return [user.email for user in applicant_cc_users(proposal, addressed)]
-
-
 # Who a call manager's own message to a proposal reaches.
 MANAGER_MESSAGE_APPLICANT = "applicant"
 MANAGER_MESSAGE_TEAM = "team"
@@ -306,14 +302,15 @@ def manager_message_reviews(proposal):
     )
 
 
-def manager_message_emails(proposal, recipients):
-    """``(to, cc)`` of a call manager's message about ``proposal``.
+def manager_message_recipients(proposal, recipients):
+    """``(to, cc)`` of a call manager's message about ``proposal``, as users.
 
     ``applicant``: the proposal's creator while still on its team, else its
     managers, copied to the proposal roles the call copies on mail to the
-    applicant. ``team``: everyone on its team now. Mail-eligible addresses
-    only; someone removed from the team is no longer told. The reviewers are
-    written to one by one instead (``manager_message_reviews``).
+    applicant. ``team``: everyone on its team now. Mail-eligible users only,
+    one account per address, by address; someone removed from the team is no
+    longer told. The reviewers are written to one by one instead
+    (``manager_message_reviews``).
     """
     team = _applicant_users(proposal)
     if recipients == MANAGER_MESSAGE_TEAM:
@@ -327,17 +324,15 @@ def manager_message_emails(proposal, recipients):
                     "id"
                 )
             )
-    to = sorted(
-        set(
-            users.filter(is_active=True)
-            .exclude(email="")
-            .exclude(notifications_enabled=False)
-            .values_list("email", flat=True)
-        )
+    to = core_utils.one_per_address(
+        users.filter(is_active=True)
+        .exclude(email="")
+        .exclude(notifications_enabled=False)
+        .order_by("email", "id")
     )
     if not to or recipients == MANAGER_MESSAGE_TEAM:
         return to, []
-    return to, applicant_cc_emails(proposal, to)
+    return to, applicant_cc_users(proposal, to)
 
 
 responsible_users = _responsible_role_users

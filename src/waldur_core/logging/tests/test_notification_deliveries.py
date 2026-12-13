@@ -350,10 +350,23 @@ class MyNotificationsTest(test.APITestCase):
         self.assertIsNone(rows[hidden.uuid.hex]["scope_type"])
         self.assertIsNone(rows[hidden.uuid.hex]["scope_uuid"])
 
+    def test_a_project_scope_is_shown_only_to_who_may_see_the_project(self):
+        visible = self.make(self.user, scope=self.fixture.project)
+        foreign = self.make(self.user, scope=structure_factories.ProjectFactory())
+
+        self.client.force_authenticate(self.user)
+        rows = {row["uuid"]: row for row in self.client.get(MY_NOTIFICATIONS).data}
+        self.assertEqual(rows[visible.uuid.hex]["scope_type"], "structure.project")
+        self.assertEqual(
+            rows[visible.uuid.hex]["scope_uuid"], self.fixture.project.uuid.hex
+        )
+        self.assertIsNone(rows[foreign.uuid.hex]["scope_type"])
+        self.assertIsNone(rows[foreign.uuid.hex]["scope_uuid"])
+
     def test_a_scope_of_a_model_not_listed_is_never_shown(self):
-        # The project is the caller's own, but its model is not one whose
+        # The account is the caller's own, but its model is not one whose
         # rule has been checked for notification scopes.
-        row = self.make(self.user, scope=self.fixture.project)
+        row = self.make(self.user, scope=self.user)
         self.client.force_authenticate(self.user)
 
         [data] = self.client.get(MY_NOTIFICATIONS).data

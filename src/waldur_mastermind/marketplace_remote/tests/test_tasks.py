@@ -1585,7 +1585,9 @@ class NotificationAboutProjectUpdatesTest(testcases.TransactionTestCase):
         event_type = "notification_about_project_details_update"
         NotificationFactory(key=f"marketplace_remote.{event_type}")
         tasks.notify_about_project_details_update(serialized_project)
-        self.assertEqual(len(mail.outbox), 2)
+        # The owner both asked and reviewed: one mail, not two
+        # (waldur/waldur-mastermind#1654).
+        self.assertEqual([message.to for message in mail.outbox], [[self.owner.email]])
 
 
 class OfferingListPullTaskTest(testcases.TransactionTestCase):

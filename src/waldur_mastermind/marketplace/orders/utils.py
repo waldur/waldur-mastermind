@@ -424,7 +424,9 @@ def get_consumer_approvers(order):
 
 
 def get_resource_end_date_approvers(resource):
-    """Emails of everyone who may decide a resource end date change request.
+    """Everyone who may decide a resource end date change request, as users,
+    mail-eligible only, one mail per account (as the old address query sent:
+    it was distinct per account, not per address).
 
     Mirrors user_can_approve_resource_end_date_change_request: whoever holds
     SET_RESOURCE_END_DATE on the resource's project or its customer. Which roles
@@ -444,7 +446,7 @@ def get_resource_end_date_approvers(resource):
         users.distinct()
         .exclude(email="")
         .exclude(notifications_enabled=False)
-        .values_list("email", flat=True)
+        .order_by("id")
     )
 
 

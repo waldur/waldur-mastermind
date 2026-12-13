@@ -143,7 +143,9 @@ def send_justification_review_notification(justification_uuid):
         "onboarding",
         "justification_review_notification",
         context,
-        [user.email],
+        [user],
+        # The organization the approval created, if any.
+        scope=verification.customer,
     )
 
 

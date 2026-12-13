@@ -4,6 +4,7 @@ from unittest import mock
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
+from django.core import mail
 from django.db import connection
 from django.db.utils import IntegrityError
 from django.test import RequestFactory
@@ -15,6 +16,12 @@ from rest_framework.test import APITestCase
 
 from waldur_core.configuration.testing import (
     override_config as override_constance_config,
+)
+from waldur_core.core.tests.helpers import (
+    enable_notifications,
+    mailed_addresses,
+    recorded_recipients,
+    recorded_scopes,
 )
 from waldur_core.logging.models import Event, Feed
 from waldur_core.permissions.enums import PermissionEnum
@@ -4261,9 +4268,8 @@ class ToSConsentNotificationTest(APITestCase):
             "tos_consent_required",
         )
 
-        recipients = mock_broadcast_mail.call_args[0][3]
-        self.assertEqual(len(recipients), 1)
-        self.assertEqual(recipients[0], self.user.email)
+        # The account, so that the mail is recorded for it.
+        self.assertEqual(mock_broadcast_mail.call_args[0][3], [self.user])
 
         context = mock_broadcast_mail.call_args[0][2]
         self.assertIn("user", context)
@@ -4275,6 +4281,29 @@ class ToSConsentNotificationTest(APITestCase):
         self.assertIn("version", context)
         self.assertEqual(context["version"], "1.0")
         self.assertIn("site_name", context)
+
+    def test_the_consent_mails_are_recorded_for_the_user_with_the_offering(self):
+        # waldur/waldur-mastermind#1654
+        enable_notifications(
+            "marketplace.tos_consent_required", "marketplace.tos_reconsent_required"
+        )
+        catalog_tasks.send_tos_consent_notification(self.offering.uuid, self.user.uuid)
+        self.tos_config.requires_reconsent = True
+        self.tos_config.save()
+        models.OfferingUser.objects.get_or_create(
+            user=self.user, offering=self.offering
+        )
+        catalog_tasks.send_tos_reconsent_notification(self.offering.uuid, "1.0", "2.0")
+
+        self.assertEqual(
+            mailed_addresses(mail.outbox), [self.user.email, self.user.email]
+        )
+        for key in (
+            "marketplace.tos_consent_required",
+            "marketplace.tos_reconsent_required",
+        ):
+            self.assertEqual(recorded_recipients(key), {(self.user, self.user.email)})
+            self.assertEqual(recorded_scopes(key), {self.offering})
 
     @mock.patch("waldur_mastermind.marketplace.catalog.tasks.core_utils.broadcast_mail")
     def test_send_tos_consent_notification_not_sent_when_user_has_consent(
@@ -4396,9 +4425,8 @@ class ToSConsentNotificationTest(APITestCase):
         self.assertEqual(mock_broadcast_mail.call_args[0][0], "marketplace")
         self.assertEqual(mock_broadcast_mail.call_args[0][1], "tos_reconsent_required")
 
-        recipients = mock_broadcast_mail.call_args[0][3]
-        self.assertEqual(len(recipients), 1)
-        self.assertEqual(recipients[0], self.user.email)
+        # The account, so that the mail is recorded for it.
+        self.assertEqual(mock_broadcast_mail.call_args[0][3], [self.user])
 
         context = mock_broadcast_mail.call_args[0][2]
         self.assertIn("user", context)
@@ -4436,10 +4464,8 @@ class ToSConsentNotificationTest(APITestCase):
 
         self.assertEqual(mock_broadcast_mail.call_count, 3)
 
-        sent_emails = [call[0][3][0] for call in mock_broadcast_mail.call_args_list]
-        self.assertIn(self.user.email, sent_emails)
-        self.assertIn(user2.email, sent_emails)
-        self.assertIn(user3.email, sent_emails)
+        recipients = [call[0][3] for call in mock_broadcast_mail.call_args_list]
+        self.assertCountEqual(recipients, [[self.user], [user2], [user3]])
 
     @mock.patch("waldur_mastermind.marketplace.catalog.tasks.core_utils.broadcast_mail")
     def test_send_tos_reconsent_notification_not_sent_to_users_with_current_version(
@@ -4488,8 +4514,7 @@ class ToSConsentNotificationTest(APITestCase):
         catalog_tasks.send_tos_reconsent_notification(self.offering.uuid, "1.0", "2.0")
 
         mock_broadcast_mail.assert_called_once()
-        recipients = mock_broadcast_mail.call_args[0][3]
-        self.assertEqual(recipients[0], self.user.email)
+        self.assertEqual(mock_broadcast_mail.call_args[0][3], [self.user])
 
     @mock.patch(
         "waldur_mastermind.marketplace.catalog.tasks.send_tos_reconsent_notification.delay"

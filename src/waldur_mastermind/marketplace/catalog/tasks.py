@@ -176,7 +176,7 @@ def send_tos_consent_notification(offering_uuid, user_uuid):
     )
 
     core_utils.broadcast_mail(
-        "marketplace", "tos_consent_required", context, [user.email]
+        "marketplace", "tos_consent_required", context, [user], scope=offering
     )
 
 
@@ -236,7 +236,11 @@ def send_tos_reconsent_notification(offering_uuid, old_version, new_version):
         )
 
         core_utils.broadcast_mail(
-            "marketplace", "tos_reconsent_required", context, [user.email]
+            "marketplace",
+            "tos_reconsent_required",
+            context,
+            [user],
+            scope=offering,
         )
 
 

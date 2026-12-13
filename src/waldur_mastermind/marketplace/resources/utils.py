@@ -1485,7 +1485,8 @@ def notification_about_project_ending(end_date):
             "marketplace",
             "notification_about_project_ending",
             context,
-            [user.email],
+            [user],
+            scope=projects[0] if len(projects) == 1 else None,
         )
 
 

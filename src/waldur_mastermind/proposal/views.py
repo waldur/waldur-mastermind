@@ -6696,7 +6696,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             elif to_reviewers:
                 reason = self._reviewers_skip_reason(proposal)
             else:
-                to, _cc = notification_rules.manager_message_emails(
+                to, _cc = notification_rules.manager_message_recipients(
                     proposal, recipients
                 )
                 reason = "" if to else _("Nobody it is addressed to receives mail.")

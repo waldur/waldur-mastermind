@@ -3,8 +3,6 @@ reviewers holding work on the proposal, never the applicant team on an
 evaluator's audience, never someone a conflict of interest stands against,
 and the applicant only about the steps they are told of."""
 
-from unittest import mock
-
 from django.core import mail
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.test import override_settings
@@ -12,6 +10,12 @@ from django.utils import timezone
 from rest_framework import test
 
 from waldur_core.core.models import Notification
+from waldur_core.core.tests.helpers import (
+    enable_notifications,
+    mailed_addresses,
+    recorded_recipients,
+    recorded_scopes,
+)
 from waldur_core.permissions.fixtures import CallRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import call_templates, models, tasks
@@ -185,24 +189,31 @@ class ReviewMailsSkipApplicantTeamTest(StepInputsTestMixin, test.APITestCase):
     def test_reviews_complete_mail_skips_the_applicant_team(self):
         [message] = tasks.reviews_completed_mails(self.proposal)
 
-        self.assertIn(self.manager.email, message.recipients)
-        self.assertNotIn(self.applicant.email, message.recipients)
+        self.assertIn(self.manager, message.recipients)
+        self.assertNotIn(self.applicant, message.recipients)
 
-    @mock.patch("waldur_mastermind.proposal.tasks.core_utils.broadcast_mail")
-    def test_new_review_mail_skips_the_applicant_team(self, broadcast_mail):
-        tasks.notify_call_managers_about_new_review(self.review.uuid.hex)
+    def mailed_for(self, key, task):
+        enable_notifications(key)
+        mail.outbox = []
+        task(self.review.uuid.hex)
+        return mailed_addresses(mail.outbox)
 
-        recipients = broadcast_mail.call_args.args[3]
-        self.assertIn(self.manager.email, recipients)
-        self.assertNotIn(self.applicant.email, recipients)
+    def test_new_review_mail_skips_the_applicant_team(self):
+        key = "proposal.new_review_submitted"
+        mailed = self.mailed_for(key, tasks.notify_call_managers_about_new_review)
 
-    @mock.patch("waldur_mastermind.proposal.tasks.core_utils.broadcast_mail")
-    def test_rejected_review_mail_skips_the_applicant_team(self, broadcast_mail):
-        tasks.notify_call_managers_about_rejected_review(self.review.uuid.hex)
+        self.assertIn(self.manager.email, mailed)
+        self.assertNotIn(self.applicant.email, mailed)
+        self.assertIn((self.manager, self.manager.email), recorded_recipients(key))
+        self.assertEqual(recorded_scopes(key), {self.proposal})
 
-        recipients = broadcast_mail.call_args.args[3]
-        self.assertIn(self.manager.email, recipients)
-        self.assertNotIn(self.applicant.email, recipients)
+    def test_rejected_review_mail_skips_the_applicant_team(self):
+        key = "proposal.review_rejected"
+        mailed = self.mailed_for(key, tasks.notify_call_managers_about_rejected_review)
+
+        self.assertIn(self.manager.email, mailed)
+        self.assertNotIn(self.applicant.email, mailed)
+        self.assertEqual(recorded_scopes(key), {self.proposal})
 
 
 class ApplicantNeverToldOfInternalStepsTest(StepMailAudienceTestBase):

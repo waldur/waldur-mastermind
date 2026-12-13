@@ -1336,8 +1336,14 @@ def send_project_updates(now):
         for allocation in allocations:
             total_spend += float(allocation.node_usage)
 
-        emails = sorted({user.email for user in project.get_users() if user.email})
-        if not emails:
+        # Every member with an address, one account per address.
+        recipients = core_utils.one_per_address(
+            sorted(
+                (user for user in project.get_users() if user.email),
+                key=lambda user: (user.email, user.id),
+            )
+        )
+        if not recipients:
             continue
 
         context = _project_update_context(
@@ -1352,7 +1358,7 @@ def send_project_updates(now):
         # returns who it was sent to: only a sent update starts a new period,
         # so switching the notification on does not hold projects back.
         sent = core_utils.broadcast_mail(
-            "openportal", PROJECT_UPDATE_EVENT, context, emails
+            "openportal", PROJECT_UPDATE_EVENT, context, recipients, scope=project
         )
         if not sent:
             continue
@@ -2558,7 +2564,8 @@ def notify_users_about_rejected_allocation(serialized_managed_project):
             "openportal",
             "managed_project_rejected",
             context,
-            [user.email],
+            [user],
+            scope=project,
         )
 
 

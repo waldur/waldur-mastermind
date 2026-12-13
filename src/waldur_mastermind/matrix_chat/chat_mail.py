@@ -569,7 +569,9 @@ def send(pending: PendingMail, now: datetime.datetime) -> bool:
             NOTIFICATION_APP,
             NOTIFICATION_EVENT,
             _context(pending, token),
-            [user.email],
+            # The account, so that the mail is recorded for it; its
+            # unsubscribe link is a secret field and is not kept.
+            [user],
             headers=unsubscribe.one_click_headers(token) or None,
         )
     if not sent_to:

@@ -43,8 +43,8 @@ logger = logging.getLogger(__name__)
 @shared_task(name=task_name("tasks.notify_about_resource_change"))
 def notify_about_resource_change(event_type, context, resource_uuid):
     resource = resources_models.Resource.objects.get(uuid=resource_uuid)
-    emails = resource.project.get_user_mails()
-    core_utils.broadcast_mail("marketplace", event_type, context, emails)
+    users = list(resource.project.get_mailable_users())
+    core_utils.broadcast_mail("marketplace", event_type, context, users, scope=resource)
 
 
 @shared_task(name=task_name("tasks.terminate_resource"))
@@ -470,32 +470,45 @@ def notify_about_stale_resource():
         .exclude(offering__billable=False)
         .select_related("project__customer")
     )
-    user_resources = collections.defaultdict(list)
-    owner_mails = {}
+    # One mail per address, as before. It is recorded against the account
+    # only when one account owns everything listed: accounts that share an
+    # address may be different people, and one must not read the other's
+    # resources in their notifications.
+    address_resources = collections.defaultdict(list)
+    address_owners = collections.defaultdict(dict)
+    customer_owners = {}
 
     for resource in resources:
         customer = resource.project.customer
-        if customer.id not in owner_mails:
-            owner_mails[customer.id] = list(customer.get_owner_mails())
-        mails = owner_mails[customer.id]
+        if customer.id not in customer_owners:
+            customer_owners[customer.id] = list(
+                customer.get_mailable_owners().order_by("id")
+            )
         resource_url = core_utils.format_homeport_link(
             "resource-details/{resource_uuid}/",
             project_uuid=resource.project.uuid.hex,
             resource_uuid=resource.uuid.hex,
         )
 
-        for mail in mails:
-            user_resources[mail].append(
+        for owner in customer_owners[customer.id]:
+            address_owners[owner.email][owner.pk] = owner
+            address_resources[owner.email].append(
                 {"resource": resource, "resource_url": resource_url}
             )
 
-    for key, value in user_resources.items():
+    for address, value in address_resources.items():
         core_utils.broadcast_mail(
             "marketplace",
             "notification_about_stale_resources",
             {"resources": value},
-            [key],
+            [_only_owner(address, address_owners[address])],
         )
+
+
+def _only_owner(address, owners):
+    """The account a stale-resources mail to ``address`` is recorded
+    against: the one owner, or none (the address) when several share it."""
+    return next(iter(owners.values())) if len(owners) == 1 else address
 
 
 @shared_task(name=task_name("delete_expired_project"))
@@ -640,9 +653,14 @@ def terminate_expired_resources():
 def notify_about_resource_termination(resource_uuid, user_uuid, is_staff_action=None):
     resource = resources_models.Resource.objects.get(uuid=resource_uuid)
     user = User.objects.get(uuid=user_uuid)
-    admin_emails = set(resource.project.get_user_mails(ProjectRole.ADMIN))
-    manager_emails = set(resource.project.get_user_mails(ProjectRole.MANAGER))
-    emails = admin_emails | manager_emails
+    # Admins and managers, one account per address.
+    recipients = core_utils.one_per_address(
+        [
+            *resource.project.get_mailable_users(ProjectRole.ADMIN),
+            *resource.project.get_mailable_users(ProjectRole.MANAGER),
+        ]
+    )
+    # The terminating user is copied blind, as an address: not recorded.
     bcc = []
     if user.email and user.notifications_enabled:
         bcc.append(user.email)
@@ -658,16 +676,18 @@ def notify_about_resource_termination(resource_uuid, user_uuid, is_staff_action=
             "marketplace",
             "marketplace_resource_termination_scheduled_staff",
             context,
-            emails,
+            recipients,
             bcc=bcc,
+            scope=resource,
         )
     else:
         core_utils.broadcast_mail(
             "marketplace",
             "marketplace_resource_termination_scheduled",
             context,
-            emails,
+            recipients,
             bcc=bcc,
+            scope=resource,
         )
 
 
@@ -856,7 +876,8 @@ def notification_about_resource_ending():
                 "marketplace",
                 "notification_about_resource_ending",
                 context,
-                [user.email],
+                [user],
+                scope=resource,
             )
 
 
@@ -926,8 +947,10 @@ def send_resource_limit_change_request_notification(request_uuid):
         )
         return
 
-    mails = request.resource.project.customer.get_owner_mails()
-    if not mails:
+    owners = list(
+        request.resource.project.customer.get_mailable_owners().order_by("email", "id")
+    )
+    if not owners:
         logger.info(
             "No owner emails for customer %s, skipping resource limit change request notification",
             request.resource.project.customer.uuid,
@@ -946,7 +969,8 @@ def send_resource_limit_change_request_notification(request_uuid):
         "marketplace",
         "notification_resource_limit_change_request_created",
         context,
-        mails,
+        owners,
+        scope=request.resource,
     )
 
 
@@ -982,7 +1006,8 @@ def send_resource_limit_change_request_approved_notification(request_uuid):
         "marketplace",
         "notification_resource_limit_change_request_approved",
         context,
-        [request.created_by.email],
+        [request.created_by],
+        scope=request.resource,
     )
 
 
@@ -1018,7 +1043,8 @@ def send_resource_limit_change_request_rejected_notification(request_uuid):
         "marketplace",
         "notification_resource_limit_change_request_rejected",
         context,
-        [request.created_by.email],
+        [request.created_by],
+        scope=request.resource,
     )
 
 
@@ -1051,8 +1077,8 @@ def send_resource_end_date_change_request_notification(request_uuid):
         # Decided or withdrawn before the task ran: nothing left to review.
         return
 
-    mails = orders_utils.get_resource_end_date_approvers(request.resource)
-    if not mails:
+    approvers = orders_utils.get_resource_end_date_approvers(request.resource)
+    if not approvers:
         logger.info(
             "No approvers for resource %s, skipping resource end date change request notification",
             request.resource.uuid,
@@ -1063,7 +1089,8 @@ def send_resource_end_date_change_request_notification(request_uuid):
         "marketplace",
         "notification_resource_end_date_change_request_created",
         _get_resource_end_date_change_request_context(request),
-        mails,
+        approvers,
+        scope=request.resource,
     )
 
 
@@ -1088,7 +1115,8 @@ def _notify_resource_end_date_change_request_requester(request_uuid, event):
         "marketplace",
         f"notification_resource_end_date_change_request_{event}",
         _get_resource_end_date_change_request_context(request),
-        [requester.email],
+        [requester],
+        scope=request.resource,
     )
 
 

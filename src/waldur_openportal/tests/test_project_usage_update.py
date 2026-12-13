@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import Notification
+from waldur_core.core.tests.helpers import recorded_recipients, recorded_scopes
 from waldur_core.structure.notifications import NOTIFICATIONS
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
@@ -75,6 +76,10 @@ class ProjectUsageUpdateTest(TestCase):
     def test_it_is_sent_to_each_member_with_the_usage(self):
         message, text, html = self.message()
         self.assertEqual(message.to, [self.member.email])
+        # Recorded for the member's account, about the project
+        # (waldur/waldur-mastermind#1654).
+        self.assertEqual(recorded_recipients(KEY), {(self.member, self.member.email)})
+        self.assertEqual(recorded_scopes(KEY), {self.project})
         self.assertIn(
             "To date, 125.00 node hours have been used, leaving 875.00 remaining",
             text,
