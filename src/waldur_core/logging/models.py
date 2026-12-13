@@ -681,6 +681,15 @@ class NotificationDelivery(UuidMixin):
     message_id = models.CharField(max_length=255, blank=True)
     status = models.CharField(max_length=20, choices=Status.choices)
     seen_at = models.DateTimeField(null=True, blank=True)
+    # The default is kept in the database too, so that a process still on
+    # the code from before the column can insert a row.
+    redacted = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="Whether a secret the notification carried (a password, a "
+        "token, a link with one) was removed from the subject or a body "
+        "stored here: the mail itself has it.",
+    )
     created = AutoCreatedField()
 
     # A row of a user's list is their own record unless it is shown because
