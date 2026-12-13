@@ -238,6 +238,13 @@ urlpatterns += [
 ]
 urlpatterns += [
     re_path(
+        r"^api/proposal-protected-calls/(?P<uuid>[a-f0-9]+)/workflow_steps/(?P<obj_uuid>[a-f0-9]+)/start_form/$",
+        views.ProtectedCallViewSet.as_view({"post": "start_form_workflow_step"}),
+        name="proposal-call-start_form_workflow_step",
+    ),
+]
+urlpatterns += [
+    re_path(
         r"^api/proposal-protected-calls/(?P<uuid>[a-f0-9]+)/rounds/(?P<obj_uuid>[a-f0-9]+)/schedule/$",
         views.ProtectedCallViewSet.as_view(
             {"get": "schedule_round", "patch": "schedule_round"}

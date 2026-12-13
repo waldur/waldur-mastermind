@@ -296,6 +296,16 @@ def is_shared_form(call, checklist_id) -> bool:
     )
 
 
+def unshared_own_form_ids(calls):
+    """Ids of the own forms of ``calls`` that no other call uses: those of
+    their forms that are not shared (``is_shared_form``)."""
+    return (
+        _unshared_own_forms()
+        .filter(call__in=calls)
+        .values_list("checklist_id", flat=True)
+    )
+
+
 def annotate_compliance_checklist_shared(calls):
     """``calls`` with ``compliance_checklist_shared_annotated`` on each:
     ``is_shared_form`` for its application form, asked once for a list of

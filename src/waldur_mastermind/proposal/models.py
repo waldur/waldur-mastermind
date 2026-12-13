@@ -1767,7 +1767,7 @@ class CallWorkflowStep(
     # Protected: a step without its form loses what its contributors filled
     # in. Detach the form from the step first.
     checklist = models.ForeignKey(
-        "checklist.Checklist",
+        checklist_models.Checklist,
         on_delete=models.PROTECT,
         null=True,
         blank=True,

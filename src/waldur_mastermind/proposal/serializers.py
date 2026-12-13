@@ -9806,6 +9806,112 @@ class StartApplicationFormSerializer(serializers.Serializer):
         return attrs
 
 
+class StepOfUpdatableCallField(serializers.SlugRelatedField):
+    """A workflow step named by UUID, of a call the requesting user may
+    update."""
+
+    def get_queryset(self):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if user is None or not user.is_authenticated:
+            return models.CallWorkflowStep.objects.none()
+        queryset = super().get_queryset()
+        if user.is_staff:
+            return queryset
+        return queryset.filter(
+            call_id__in=proposal_permissions.configurable_call_ids(user)
+        )
+
+
+class StartStepFormSerializer(serializers.Serializer):
+    """Request body for the protected-calls workflow step start_form action.
+    The step being changed is passed in the context as ``step``."""
+
+    SOURCE_TEMPLATE = "template"
+    SOURCE_STEP = "step"
+    SOURCE_BLANK = "blank"
+
+    source = serializers.ChoiceField(
+        choices=[SOURCE_TEMPLATE, SOURCE_STEP, SOURCE_BLANK],
+        help_text=(
+            "What the form starts from: a template (a step form the call may "
+            "use), the form of a workflow step, or nothing."
+        ),
+    )
+    checklist = CallFormField(
+        slug_field="uuid",
+        queryset=checklist_models.Checklist.objects.filter(
+            checklist_type=checklist_enums.ChecklistTypes.WORKFLOW_STEP
+        ),
+        required=False,
+        help_text=(
+            "The template, with source=template: a step form the portal "
+            "shares or one of the call's organization, which no other call "
+            "owns. The step's current form is accepted too."
+        ),
+    )
+    step = StepOfUpdatableCallField(
+        slug_field="uuid",
+        # Narrowed to the steps of calls the user may update by the field.
+        queryset=models.CallWorkflowStep.objects.select_related("checklist"),
+        required=False,
+        help_text=(
+            "The step whose form is copied, with source=step: a step of this "
+            "call, this one included, or of another call the user may update."
+        ),
+    )
+    name = serializers.CharField(
+        max_length=checklist_models.Checklist._meta.get_field("name").max_length,
+        allow_blank=False,
+        trim_whitespace=True,
+    )
+    replace = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "Confirms replacing the form the step uses now. The replaced form "
+            "is deleted when it was the call's own, nothing else uses it and "
+            "it holds no answers, and only detached otherwise."
+        ),
+    )
+
+    def validate(self, attrs):
+        step: models.CallWorkflowStep = self.context["step"]
+        call = step.call
+        if utils.step_form_locked(step):
+            raise serializers.ValidationError(utils.STEP_FORM_LOCKED_MESSAGE)
+        source = attrs["source"]
+        if source == self.SOURCE_TEMPLATE:
+            checklist = attrs.get("checklist")
+            if checklist is None:
+                raise serializers.ValidationError(
+                    {"checklist": _("Choose the template to copy.")}
+                )
+            refuse_form_of_another_organisation(checklist, call.manager, "checklist")
+            refuse_form_of_another_call(checklist, call, step.checklist, "checklist")
+            attrs["form"] = checklist
+        elif source == self.SOURCE_STEP:
+            other = attrs.get("step")
+            if other is None:
+                raise serializers.ValidationError(
+                    {"step": _("Choose the step whose form to copy.")}
+                )
+            if other.checklist is None:
+                raise serializers.ValidationError({"step": _("This step has no form.")})
+            refuse_form_of_another_organisation(other.checklist, call.manager, "step")
+            attrs["form"] = other.checklist
+        else:
+            attrs["form"] = None
+        # What the user agreed to replace: the action refuses if the step
+        # uses another form by the time it holds the step.
+        attrs["replacing_id"] = step.checklist_id
+        if step.checklist_id and not attrs["replace"]:
+            raise serializers.ValidationError(
+                {"replace": _("This step already has a form. Confirm replacing it.")}
+            )
+        return attrs
+
+
 class CallExportParametersSerializer(serializers.Serializer):
     """Request body for the protected-calls export_call action.
 
@@ -12372,6 +12478,18 @@ class CallWorkflowStepSerializer(
     )
     input_steps_names = serializers.SerializerMethodField()
     is_mandatory = serializers.SerializerMethodField()
+    checklist_shared = serializers.SerializerMethodField(
+        help_text=(
+            "Whether the step's form is shared: not the call's own, or used "
+            "by another call too. Only staff change it. Null without a form."
+        )
+    )
+    checklist_locked = serializers.SerializerMethodField(
+        help_text=(
+            "Whether proposals have reached the step, so its form can no "
+            "longer be replaced."
+        )
+    )
     contributor_source = serializers.CharField(
         max_length=64,
         required=False,
@@ -12465,6 +12583,8 @@ class CallWorkflowStepSerializer(
             "checklist",
             "checklist_name",
             "checklist_required",
+            "checklist_shared",
+            "checklist_locked",
             "blind_review",
             "requires_coi_confirmation",
             "coi_declaration_text",
@@ -12532,6 +12652,39 @@ class CallWorkflowStepSerializer(
             "min_contributions": {"max_value": models.MAX_STEP_PEOPLE},
             "max_contributions": {"max_value": models.MAX_STEP_PEOPLE},
         }
+
+    def _call_form_facts(self, call_id):
+        """The call's own forms no other call uses, and its steps proposals
+        have reached: read once per call, not once per step of a list."""
+        cache = self.root.__dict__.setdefault("_call_form_facts_cache", {})
+        if call_id not in cache:
+            cache[call_id] = (
+                set(
+                    proposal_permissions.unshared_own_form_ids(
+                        models.Call.objects.filter(pk=call_id)
+                    )
+                ),
+                set(
+                    utils.reached_steps(
+                        models.CallWorkflowStep.objects.filter(call_id=call_id)
+                    ).values_list("pk", flat=True)
+                ),
+            )
+        return cache[call_id]
+
+    @extend_schema_field(serializers.BooleanField(allow_null=True))
+    def get_checklist_shared(self, obj):
+        if obj.checklist_id is None:
+            return None
+        unshared, _reached = self._call_form_facts(obj.call_id)
+        return obj.checklist_id not in unshared
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_checklist_locked(self, obj):
+        if obj.pk is None:
+            return False
+        _unshared, reached = self._call_form_facts(obj.call_id)
+        return obj.pk in reached
 
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_checklist_name(self, obj):
@@ -13093,33 +13246,15 @@ class CallWorkflowStepSerializer(
         )
 
     def _refuse_form_change_once_reached(self, attrs):
-        """Keep a step's form once proposals have reached the step.
-
-        Answers are read through the step's current form: swapping or
-        dropping it would hide what the step's contributors already answered,
-        on the proposals at the step and on those past it. A step no proposal
-        has reached yet takes another form freely.
-        """
+        """Keep a step's form once proposals have reached the step
+        (``utils.reached_steps``). A step no proposal has reached yet takes
+        another form freely."""
         instance = self.instance
         if "checklist" not in attrs or attrs["checklist"] == instance.checklist:
             return
-        reached = models.ProposalWorkflowStepInstance.objects.filter(
-            call_step=instance
-        ).exclude(
-            status__in=(
-                WorkflowStepInstanceStatuses.PENDING,
-                WorkflowStepInstanceStatuses.SKIPPED,
-            )
-        )
-        if reached.exists():
+        if utils.step_form_locked(instance):
             raise serializers.ValidationError(
-                {
-                    "checklist": _(
-                        "Proposals have reached this step and its form holds "
-                        "their answers; it can no longer change. Add a new step "
-                        "with the other form instead."
-                    )
-                }
+                {"checklist": utils.STEP_FORM_LOCKED_MESSAGE}
             )
 
     def _refuse_criteria_change_once_scored(self, attrs):
