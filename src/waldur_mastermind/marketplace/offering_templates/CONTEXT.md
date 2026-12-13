@@ -22,7 +22,7 @@ Operations contains administrative and analytical tools that act across all upst
 - **Template engine & views**:
   - `offering_templates.engine`: `check_parameters`, `find_secrets`, `check_document`, `resolve_parameters`, `fill_document`, `document_diff`, `public_document`
   - `offering_templates.views.OfferingTemplateViewSet`, `offering_templates.views.ProviderOfferingTemplatesMixin` (composed in `provider_offerings`)
-  - `offering_templates.services.create_offering_from_template`: imports the filled-in document through `catalog.services.importing.import_offering_document` and records the template version; a dry run rolls back
+  - `offering_templates.services.create_offering_from_template`: imports the filled-in document through `catalog.services.importing.import_offering_document` and records the template version, creates the document's SLURM periodic usage policy (if any) through `hooks.PolicyProvider` in the same transaction; a dry run rolls back
 - **Merge engine, tasks & views**:
   - `offering_merge.engine`: `preview`, `suggest_mapping`, `execute`, `undo_blockers`, `undo`, `OfferingMergeError`
   - `offering_merge.coverage`: `discover_relations`, `find_uncovered_relations`, `find_stale_entries`

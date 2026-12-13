@@ -1132,6 +1132,7 @@ depends_on = [
     "waldur_core.structure",
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.enums",
+    "waldur_mastermind.marketplace.hooks",
     "waldur_mastermind.marketplace.import_fields",
     "waldur_mastermind.marketplace.shared",
     "waldur_mastermind.marketplace.site_agent",

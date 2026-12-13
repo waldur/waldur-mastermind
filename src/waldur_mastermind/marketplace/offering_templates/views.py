@@ -12,6 +12,7 @@ from waldur_core.core.permissions import has_staff_access
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission, permission_factory
 from waldur_core.structure import permissions as structure_permissions
+from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace import offering_templates
 from waldur_mastermind.marketplace.catalog import exporting as catalog_exporting
 from waldur_mastermind.marketplace.catalog import models as catalog_models
@@ -327,8 +328,9 @@ class ProviderOfferingTemplatesMixin:
         description=(
             "Save the offering's setup -- options, plugin options, agent "
             "configuration, components, plans, endpoints and terms of service "
-            "-- as a new, unpublished offering template. Secrets, organization "
-            "groups, screenshots and files are left out. The values that tie "
+            "-- and its SLURM periodic usage policy, as a new, unpublished "
+            "offering template. Secrets, organization groups, screenshots, "
+            "files and the policy's action options are left out. The values that tie "
             "the offering to its site (its backend ID, access and endpoint "
             "URLs, the cluster name, account prefixes and service URLs in the "
             "agent configuration) are removed and declared as required "
@@ -358,6 +360,9 @@ class ProviderOfferingTemplatesMixin:
             },
             request=request,
         )
+        policy = marketplace_hooks.template_policy(offering)
+        if policy is not None:
+            export_data[offering_templates.POLICY_SECTION] = policy
         template = serializers.OfferingTemplateSerializer(
             data={
                 "name": params.validated_data.get("name") or offering.name,
@@ -413,6 +418,12 @@ class ProviderOfferingTemplatesMixin:
         actual = catalog_exporting.export_offering_document(
             offering, TEMPLATE_DIFF_EXPORT, request=request
         )
+        # The policy is compared only for who may see it through the policy
+        # API; for anyone else it is left out, as an unseen section is.
+        if marketplace_hooks.may_see_template_policy(request, offering):
+            actual[offering_templates.POLICY_SECTION] = (
+                marketplace_hooks.template_policy(offering)
+            )
         values = offering.template_parameters or {}
         # Who may not see the template now sees no comparison with it.
         latest_visible = template.is_published or has_staff_access(request)
