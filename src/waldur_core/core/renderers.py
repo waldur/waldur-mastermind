@@ -4,29 +4,24 @@ import uuid
 from decimal import Decimal
 from typing import Any
 
-import django
-import orjson
+import meteorjson
+from django.db.models.enums import ChoicesType
 from django.utils.functional import Promise
-from drf_orjson_renderer.renderers import ORJSONRenderer as BaseORJSONRenderer
 from rest_framework import renderers
 from rest_framework.settings import api_settings
 
 from waldur_core import __version__
 from waldur_core.core.fields import StringUUID
 
-# ChoicesType: drf_orjson uses django.VERSION <= (6, 0) which fails for 6.0.x
-if django.VERSION < (5, 0):
-    from django.db.models.enums import ChoicesMeta as ChoicesType
-else:
-    from django.db.models.enums import ChoicesType
+# JSON is encoded and decoded with meteorjson, Trail of Bits' patched fork of
+# orjson: upstream orjson has unpatched vulnerabilities (CVE-2026-111182 and
+# others), and the fork is maintained only until 2027-05-31 (#1652).
 
 
-def _orjson_default(obj: Any) -> Any:
-    """
-    Handle types that orjson cannot serialize natively.
-    Reimplements drf_orjson_renderer logic to avoid ChoicesType NameError.
-    """
+def _json_default(obj: Any) -> Any:
+    """Convert the types meteorjson does not serialize natively."""
     if isinstance(obj, StringUUID):
+        # meteorjson raises for uuid.UUID subclasses.
         return str(obj)
     if isinstance(obj, dict):
         return dict(obj)
@@ -43,13 +38,14 @@ def _orjson_default(obj: Any) -> Any:
         return list(obj)
 
 
-class WaldurORJSONRenderer(BaseORJSONRenderer):
-    """
-    ORJSON renderer with support for Waldur's StringUUID and Django 6.0.x.
+class WaldurJSONRenderer(renderers.BaseRenderer):
+    """JSON renderer backed by meteorjson, with support for StringUUID."""
 
-    - orjson raises for uuid.UUID subclasses like StringUUID
-    - drf_orjson_renderer has ChoicesType NameError on Django 6.0.2
-    """
+    format = "json"
+    media_type = "application/json"
+    html_media_type = "text/html"
+    charset = None
+    options = meteorjson.OPT_SERIALIZE_NUMPY
 
     def render(
         self,
@@ -61,14 +57,14 @@ class WaldurORJSONRenderer(BaseORJSONRenderer):
             return b""
 
         # OPT_NON_STR_KEYS coerces non-string dict keys (int, uuid, enum, ...)
-        # to strings, matching stdlib json.dumps. Without it orjson raises
+        # to strings, matching stdlib json.dumps. Without it the encoder raises
         # "Dict key must be str", turning e.g. a DRF ListField validation error
         # (keyed by integer item index) into a 500 instead of a clean 400.
-        options = self.options | orjson.OPT_NON_STR_KEYS
+        options = self.options | meteorjson.OPT_NON_STR_KEYS
         if media_type and self.html_media_type in media_type:
-            options |= orjson.OPT_INDENT_2
+            options |= meteorjson.OPT_INDENT_2
 
-        return orjson.dumps(data, default=_orjson_default, option=options)
+        return meteorjson.dumps(data, default=_json_default, option=options)
 
 
 class BrowsableAPIRenderer(renderers.BrowsableAPIRenderer):

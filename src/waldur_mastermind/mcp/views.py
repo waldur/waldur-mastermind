@@ -7,7 +7,6 @@ from django.db import transaction
 from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.utils.html import format_html
 from django.views import View
-from drf_orjson_renderer.parsers import ORJSONParser
 from drf_spectacular.utils import extend_schema
 from oauth2_provider import views as oauth2_views
 from oauth2_provider.exceptions import OAuthToolkitError
@@ -22,6 +21,7 @@ from rest_framework.response import Response
 from waldur_core.core import access
 from waldur_core.core.auth_utils import is_delegated
 from waldur_core.core.cors import add_public_cors_headers
+from waldur_core.core.parsers import WaldurJSONParser
 from waldur_core.core.utils import format_homeport_link
 from waldur_core.core.views import ActionsViewSet
 from waldur_core.logging import event_logger
@@ -294,7 +294,7 @@ class ConsentView(views.APIView):
 
     permission_classes = [permissions.IsAuthenticated, IsOwnSignIn]
     # A form without allow would read as false, so as a denial nobody made.
-    parser_classes = [ORJSONParser]
+    parser_classes = [WaldurJSONParser]
 
     def initial(self, request, *args, **kwargs):
         if not is_mcp_enabled():
