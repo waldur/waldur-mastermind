@@ -37,6 +37,10 @@ from waldur_mastermind.demo_presets.time_shift import (
 )
 from waldur_mastermind.infosystem import dependencies as infosystem_dependencies
 from waldur_mastermind.infosystem import models as infosystem_models
+from waldur_mastermind.infosystem.drim import gates as dr_gates
+from waldur_mastermind.infosystem.drim import protection as dr_protection
+from waldur_mastermind.infosystem.drim import protocol as dr_protocol
+from waldur_mastermind.infosystem.drim import validation as dr_validation
 from waldur_mastermind.invoices.models import Invoice, InvoiceItem
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
@@ -1319,6 +1323,119 @@ class OpenStackCloudPresetTest(test.APITestCase):
                 self.assertTrue(all(edge.specific for edge in detection.edges))
                 created, _ = infosystem_dependencies.detect_for_environment(environment)
                 self.assertEqual(created, [])
+
+    def _protected_environment(self):
+        return infosystem_models.InfosystemEnvironment.objects.get(
+            infosystem__name="Analytics Platform", name="Production"
+        )
+
+    def test_the_dr_history_targets_the_beta_cloud(self):
+        policy = self._protected_environment().dr_policy
+        self.assertEqual(policy.rpo_seconds, 24 * 3600)
+        self.assertEqual(policy.rto_seconds, 8 * 3600)
+        self.assertIsNone(policy.validate_every_seconds)
+        self.assertTrue(policy.store.secret_key)
+        profile = policy.profiles.get()
+        self.assertEqual(profile.target_offering.name, "OpenStack Cloud Beta")
+        operations = policy.environment.dr_operations.all()
+        self.assertEqual(
+            collections.Counter((o.operation, o.state) for o in operations),
+            {
+                ("backup", "COMPLETED"): 2,
+                ("validate", "COMPLETED"): 2,
+                ("recover", "FAILED"): 1,
+                ("recover", "COMPLETED"): 1,
+            },
+        )
+        for operation in operations:
+            with self.subTest(operation=operation.operation, state=operation.state):
+                self.assertEqual(
+                    operation.last_seq, operation.events.order_by("-seq").first().seq
+                )
+                self.assertLessEqual(operation.created, operation.finished_at)
+
+    def test_each_operation_carries_what_the_service_would_have_sent(self):
+        environment = self._protected_environment()
+        gate = environment.dr_policy.gates.get()
+        for operation in environment.dr_operations.all():
+            with self.subTest(operation=operation.operation, state=operation.state):
+                spec = operation.manifest["spec"]
+                if operation.operation == "backup":
+                    self.assertEqual(operation.gate_specs, {})
+                    continue
+                self.assertTrue(operation.parameters["indexChecksum"])
+                # An operation names only its own gates.
+                self.assertEqual(
+                    {g["operation"] for g in spec.get("gates", [])}
+                    - {operation.operation},
+                    set(),
+                )
+                if operation.operation == "recover":
+                    self.assertEqual(operation.parameters["profile"], "site-b")
+                    self.assertEqual([p["name"] for p in spec["profiles"]], ["site-b"])
+                    self.assertEqual(list(operation.gate_specs), [gate.uuid.hex])
+                else:
+                    self.assertEqual(operation.gate_specs, {})
+
+    def test_the_protection_is_current_and_validated_at_every_level(self):
+        environment = self._protected_environment()
+        self.client.force_authenticate(User.objects.get(username="owner"))
+        response = self.client.get(
+            reverse(
+                "infosystem-environment-dr-policy",
+                kwargs={"uuid": environment.uuid.hex},
+            )
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["protection_status"]["status"], "ok")
+        self.assertEqual(response.data["last_validation"]["verdict"], "passed")
+        self.assertEqual(response.data["last_validation"]["number"], 2)
+        for run in infosystem_models.DRValidationRun.objects.filter(
+            environment=environment
+        ):
+            with self.subTest(run=run.number):
+                self.assertEqual(
+                    list(
+                        run.levels.order_by("position").values_list("level", "verdict")
+                    ),
+                    [
+                        ("package", "passed"),
+                        ("infrastructure", "passed"),
+                        ("connectivity", "passed"),
+                        ("application", "passed"),
+                    ],
+                )
+                for level in run.levels.all():
+                    self.assertTrue(level.checks, level.level)
+                self.assertEqual(
+                    run.executed, sum(len(level.checks) for level in run.levels.all())
+                )
+
+    def test_every_recovery_was_approved_by_two_others(self):
+        for run in infosystem_models.DRGateRun.objects.filter(
+            operation__operation="recover"
+        ):
+            with self.subTest(run=run.uuid):
+                self.assertEqual(run.state, "cleared")
+                approvers = {action.user for action in run.actions.all()}
+                self.assertEqual(len(approvers), 2)
+                self.assertNotIn(run.operation.requested_by, approvers)
+                for user in approvers:
+                    self.assertTrue(
+                        UserRole.objects.filter(
+                            user=user,
+                            role__name="INFOSYSTEM.DR_APPROVER",
+                            object_id=run.operation.environment_id,
+                            is_active=True,
+                        ).exists()
+                    )
+
+    def test_the_periodic_dr_tasks_find_nothing_to_do(self):
+        policy = self._protected_environment().dr_policy
+        self.assertIsNone(dr_protection.check(policy))
+        self.assertEqual(dr_protocol.fail_stale(), [])
+        self.assertEqual(dr_validation.schedule(), [])
+        self.assertEqual(dr_gates.expire(), [])
 
     def test_production_estimates_bill_the_tenant_each_runs_in(self):
         """OpenStack is billed on its tenants only, so each production
