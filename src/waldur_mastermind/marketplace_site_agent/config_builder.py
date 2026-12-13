@@ -28,6 +28,8 @@ from waldur_mastermind.policy.models import SlurmPeriodicUsagePolicy
 # could be set. Once one role is set, an unset role stays off: the agent
 # skips a role whose backend is empty.
 DEFAULT_AGENT_BACKEND = "slurm"
+# Every role field of an agent configuration, username management included.
+ROLE_FIELDS = tuple(site_agent_configuration.ROLE_FIELDS)
 # The roles an offering runs; username management is set on its own.
 AGENT_ROLE_FIELDS = tuple(
     field

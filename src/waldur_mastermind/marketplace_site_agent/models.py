@@ -136,3 +136,55 @@ class SiteAgentLog(core_models.UuidMixin, TimeStampedModel):
     class Meta:
         verbose_name = _("Site agent log")
         ordering = ["-timestamp", "id"]
+
+
+class AgentConfigurationSnapshot(TimeStampedModel):
+    """What Waldur served as one version of an offering's agent configuration.
+
+    Kept so that the version an agent loaded can be compared with the one
+    Waldur serves now. Only a digest is kept, never the values: role
+    backends as they are (plugin names), and of every other setting, each
+    component field and the policy a hash of the value. The served
+    configuration holds no secret, but a plugin may keep a credential under
+    a key no schema marks as one; the digest tells that it changed, not what
+    it is.
+    """
+
+    offering = models.ForeignKey(
+        catalog_models.Offering, on_delete=models.CASCADE, related_name="+"
+    )
+    version = models.CharField(max_length=64)
+    digest = models.JSONField(default=dict)
+    last_served = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        verbose_name = _("Agent configuration snapshot")
+        ordering = ["created", "id"]
+        unique_together = ("offering", "version")
+
+    def __str__(self) -> str:
+        return f"{self.offering_id} - {self.version}"
+
+
+class AgentConfigurationReport(TimeStampedModel):
+    """The configuration version a running agent process loaded.
+
+    One per agent mode of an identity: the processes of one offering share
+    the identity (order processing, usage reporting and membership sync run
+    as separate processes) and each is restarted on its own.
+    """
+
+    identity = models.ForeignKey(
+        AgentIdentity, on_delete=models.CASCADE, related_name="configuration_reports"
+    )
+    agent_mode = models.CharField(max_length=100)
+    configuration_version = models.CharField(max_length=64)
+    reported_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        verbose_name = _("Agent configuration report")
+        ordering = ["agent_mode", "id"]
+        unique_together = ("identity", "agent_mode")
+
+    def __str__(self) -> str:
+        return f"{self.identity} - {self.agent_mode}: {self.configuration_version}"

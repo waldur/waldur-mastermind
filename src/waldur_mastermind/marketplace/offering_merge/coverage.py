@@ -683,6 +683,13 @@ MERGE_COVERAGE: dict[str, CoverageEntry] = _entries(
         area=AREA_OFFERING_CONFIGURATION,
     ),
     E(
+        "marketplace_site_agent.AgentConfigurationSnapshot.offering",
+        KEEP_ON_SOURCE,
+        "Versions of the agent configuration served for the source; the "
+        "target's agents fetch their own.",
+        area=AREA_OFFERING_CONFIGURATION,
+    ),
+    E(
         "booking.BusySlot.offering",
         KEEP_ON_SOURCE,
         "Busy slots of the source's calendar.",

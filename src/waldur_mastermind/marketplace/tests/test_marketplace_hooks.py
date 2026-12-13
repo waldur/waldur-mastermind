@@ -70,7 +70,7 @@ from waldur_mastermind.marketplace_openstack import (
     executors as marketplace_openstack_executors,
 )
 from waldur_mastermind.marketplace_rancher import const as rancher_const
-from waldur_mastermind.marketplace_site_agent import config_builder
+from waldur_mastermind.marketplace_site_agent import config_builder, config_drift
 from waldur_mastermind.marketplace_site_agent import (
     handlers as site_agent_module_handlers,
 )
@@ -568,13 +568,18 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
         provider = marketplace_hooks.site_agent.get()
         self.assertIsNotNone(provider)
         sentinel_offering = mock.MagicMock(type=marketplace_enums.SITE_AGENT_OFFERING)
-        with mock.patch.object(
-            config_builder, "offering_agent_config", return_value={"offerings": []}
-        ) as config_mock:
+        with (
+            mock.patch.object(
+                config_builder, "offering_agent_config", return_value={"offerings": []}
+            ) as config_mock,
+            mock.patch.object(config_drift, "record_served") as record_mock,
+        ):
             self.assertEqual(
                 provider.offering_agent_config(sentinel_offering), {"offerings": []}
             )
             config_mock.assert_called_once_with(sentinel_offering)
+            # The served version is kept, to tell its agent later what changed.
+            record_mock.assert_called_once_with(sentinel_offering, {"offerings": []})
 
         offering_view = provider_offerings.ProviderOfferingViewSet()
         with (

@@ -83,6 +83,8 @@ class SiteAgentProvider:
 
     # (offerings, validated request, Waldur API URL) -> the agent's config
     generate_agent_config: Callable[[list[Offering], dict[str, Any], str], Any]
+    # offering -> what site_agent_config serves; the provider also keeps a
+    # digest of the version, to tell a running agent what changed since
     offering_agent_config: Callable[[Offering], dict[str, Any]]
     # (request, view, offering, validated request) -> the import's response data
     import_agent_configuration: Callable[

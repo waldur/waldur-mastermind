@@ -28,9 +28,13 @@ def _generate_agent_config(validated_offerings, validated_data, waldur_api_url: 
 
 
 def _offering_agent_config(offering):
-    from waldur_mastermind.marketplace_site_agent import config_builder
+    from waldur_mastermind.marketplace_site_agent import config_builder, config_drift
 
-    return config_builder.offering_agent_config(offering)
+    served = config_builder.offering_agent_config(offering)
+    # Kept so that an agent that loads this version can later be told what
+    # changed since (#1641).
+    config_drift.record_served(offering, served)
+    return served
 
 
 def _import_agent_configuration(request, view, offering, data):
