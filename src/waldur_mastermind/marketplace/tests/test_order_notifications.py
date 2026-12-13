@@ -5,6 +5,7 @@ from django.core import mail
 from rest_framework import status, test
 
 from waldur_core.core.utils import get_system_robot
+from waldur_core.logging.models import NotificationDelivery
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -501,3 +502,63 @@ class OrderNotificationOptionsValidationTest(test.APITestCase):
         )
         self.assertFalse(serializer.is_valid())
         self.assertIn("order_notification_emails", serializer.errors)
+
+
+class OrderNotificationRecordTest(test.APITestCase):
+    """Order mails are recorded per user, about the order
+    (waldur/waldur-mastermind#1645)."""
+
+    def setUp(self):
+        self.fixture = marketplace_fixtures.MarketplaceFixture()
+        self.order = self.fixture.order
+
+    def test_the_rejected_order_mail_records_its_author_and_the_order(self):
+        structure_factories.NotificationFactory(
+            key="marketplace.notification_to_user_that_order_been_rejected"
+        )
+
+        orders_tasks.notify_user_that_order_been_rejected(self.order.uuid.hex)
+
+        row = NotificationDelivery.objects.get()
+        self.assertEqual(row.user, self.order.created_by)
+        self.assertEqual(row.scope, self.order)
+        self.assertEqual(row.status, NotificationDelivery.Status.SENT)
+
+    def test_configured_addresses_stay_addresses_and_role_holders_are_users(self):
+        structure_factories.NotificationFactory(
+            key="marketplace.notify_about_new_order"
+        )
+        owner = self.fixture.offering_owner
+        self.fixture.offering.secret_options.update(
+            order_notification_emails=["ops@example.com", owner.email],
+            order_notification_roles=[RoleEnum.CUSTOMER_OWNER],
+        )
+        self.fixture.offering.save(update_fields=["secret_options"])
+
+        orders_tasks.notify_about_new_order(self.order.uuid.hex)
+
+        self.assertEqual(
+            sorted(message.to[0] for message in mail.outbox),
+            sorted(["ops@example.com", owner.email]),
+        )
+        self.assertEqual(
+            {(row.user, row.email) for row in NotificationDelivery.objects.all()},
+            {(owner, owner.email), (None, "ops@example.com")},
+        )
+
+    def test_accounts_sharing_an_address_get_the_new_order_mail_once(self):
+        structure_factories.NotificationFactory(
+            key="marketplace.notify_about_new_order"
+        )
+        owner = self.fixture.offering_owner
+        twin = structure_factories.UserFactory(email=owner.email.upper())
+        self.fixture.offering.customer.add_user(twin, CustomerRole.OWNER)
+        self.fixture.offering.secret_options.update(
+            order_notification_roles=[RoleEnum.CUSTOMER_OWNER],
+        )
+        self.fixture.offering.save(update_fields=["secret_options"])
+
+        orders_tasks.notify_about_new_order(self.order.uuid.hex)
+
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(NotificationDelivery.objects.count(), 1)

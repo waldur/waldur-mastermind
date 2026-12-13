@@ -1256,6 +1256,12 @@ def send_project_updates(now):
         logger.debug("Not sending notifications - outside office hours")
         return 0
 
+    # A project's period starts only when its update is sent, so a
+    # switched-off notification would otherwise be rendered and recorded for
+    # every member on every run.
+    if not core_utils.notification_enabled("openportal", PROJECT_UPDATE_EVENT):
+        return 0
+
     today = now.date()
 
     num_emails_sent = 0

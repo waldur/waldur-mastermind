@@ -126,6 +126,10 @@ SPECTACULAR_SETTINGS = {
     "COMPONENT_SPLIT_REQUEST": True,
     "SCHEMA_PATH_PREFIX": "/api/",
     "ENUM_NAME_OVERRIDES": {
+        # A per-recipient notification record's outcome.
+        "NotificationDeliveryStatusEnum": (
+            "waldur_core.logging.models.NotificationDelivery.Status"
+        ),
         # Who of a project's users sees its costs: on the organization and,
         # as customer_project_billing_visibility, on its projects.
         "ProjectBillingVisibilityEnum": (

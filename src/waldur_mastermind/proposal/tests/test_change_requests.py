@@ -19,7 +19,7 @@ from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.core.models import Notification
 from waldur_core.logging.enums import EventType
-from waldur_core.logging.models import Event
+from waldur_core.logging.models import Event, NotificationDelivery
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ProposalRole
 from waldur_core.permissions.utils import RoleChange
@@ -585,6 +585,23 @@ class ChangeRequestNotificationTest(ChangeRequestBase):
         self.assertEqual(message.to, [self.applicant.email])
         self.assertIn("Attach the signed form", message.body)
         self.assertIn("project summary", message.body)
+
+    def test_the_record_names_the_account_the_mail_was_meant_for(self):
+        # A team member's second account shares their address; the first,
+        # older one has notifications off and gets no mail, so no record.
+        twin = structure_factories.UserFactory(email=self.applicant.email)
+        self.proposal.add_user(twin, ProposalRole.MANAGER)
+        self.applicant.notifications_enabled = False
+        self.applicant.save(update_fields=["notifications_enabled"])
+
+        with run_now(tasks.notify_change_request):
+            self.request_changes()
+
+        self.assertEqual(mail.outbox[0].to, [twin.email])
+        [row] = NotificationDelivery.objects.filter(
+            notification_key="proposal.workflow_step_event"
+        )
+        self.assertEqual(row.user, twin)
 
     def test_call_team_is_told_of_the_changes_submitted(self):
         self.request_changes()

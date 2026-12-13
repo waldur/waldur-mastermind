@@ -200,8 +200,9 @@ def refresh_vat_rates():
         logger.exception("Unable to refresh EU VAT rates.")
 
 
-def _send_invoice_mail(invoice: models.Invoice, emails) -> list:
-    """Email the invoice; returns the addresses the mail server accepted."""
+def _send_invoice_mail(invoice: models.Invoice, recipients) -> list:
+    """Email the invoice to its recipients (addresses or users); returns the
+    addresses the mail server accepted."""
     filename = "{}_{}_{}.pdf".format(
         config.SITE_NAME.replace(" ", "_"),
         invoice.year,
@@ -225,15 +226,19 @@ def _send_invoice_mail(invoice: models.Invoice, emails) -> list:
         "attached": attachment is not None,
     }
 
-    logger.info(f"About to send invoice {invoice} notification to {emails}")
+    logger.info(
+        f"About to send invoice {invoice} notification to "
+        f"{[getattr(recipient, 'email', recipient) for recipient in recipients]}"
+    )
     return core_utils.broadcast_mail(
         "invoices",
         "notification",
         context,
-        emails,
+        recipients,
         filename=filename,
         attachment=attachment,
         content_type="application/pdf",
+        scope=invoice,
     )
 
 
@@ -249,7 +254,7 @@ def send_invoice_notification(invoice_uuid, automatic=False):
     """
     if not automatic:
         invoice = models.Invoice.objects.get(uuid=invoice_uuid)
-        sent = _send_invoice_mail(invoice, invoice.customer.get_invoice_mails())
+        sent = _send_invoice_mail(invoice, invoice.customer.get_invoice_recipients())
         if sent:
             models.Invoice.objects.filter(pk=invoice.pk).update(
                 notification_sent_at=timezone.now()
@@ -269,11 +274,11 @@ def send_invoice_notification(invoice_uuid, automatic=False):
         )
         if invoice is None:
             return
-        emails = invoice.customer.get_invoice_mails()
-        if not emails:
+        recipients = invoice.customer.get_invoice_recipients()
+        if not recipients:
             logger.warning(f"Invoice {invoice} has no recipients, not sending it.")
             return
-        if _send_invoice_mail(invoice, emails):
+        if _send_invoice_mail(invoice, recipients):
             invoice.notification_sent_at = timezone.now()
             invoice.save(update_fields=["notification_sent_at"])
 
@@ -418,6 +423,10 @@ def send_new_invoices_notification():
     """
     if not is_automatic_sending_enabled():
         return
+    # The run repeats hourly until each invoice is sent, so a switched-off
+    # notification would otherwise be recorded for every owner on every run.
+    if not core_utils.notification_enabled("invoices", "notification"):
+        return
 
     earliest = timezone.localdate() - datetime.timedelta(
         days=AUTOMATIC_SENDING_WINDOW_DAYS
@@ -463,12 +472,12 @@ def send_notifications_about_upcoming_ends():
             "end": utils.get_end_date_for_profile(profile),
             "contract_number": profile.attributes.get("contract_number", ""),
         }
-        emails = profile.organization.get_invoice_mails()
         core_utils.broadcast_mail(
             "invoices",
             "upcoming_ends_notification",
             context,
-            emails,
+            profile.organization.get_invoice_recipients(),
+            scope=profile.organization,
         )
 
 
@@ -491,7 +500,8 @@ def send_invoice_emails_changed_notification(
         "invoices",
         "invoice_emails_changed",
         context,
-        list(customer.get_owner_mails()),
+        list(customer.get_mailable_owners().order_by("email", "id")),
+        scope=customer,
     )
 
 

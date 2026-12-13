@@ -39,7 +39,7 @@ def process_order(serialized_order, serialized_user):
 @shared_task(name=task_name("tasks.notify_consumer_about_pending_order"))
 def notify_consumer_about_pending_order(uuid):
     order = orders_models.Order.objects.get(uuid=uuid)
-    approvers = orders_utils.get_consumer_approvers(order)
+    approvers = list(orders_utils.get_consumer_approvers(order))
 
     if not approvers:
         return
@@ -60,11 +60,15 @@ def notify_consumer_about_pending_order(uuid):
         "About to send email regarding order (%s) %s to approvers: %s",
         order.uuid,
         order,
-        approvers,
+        [approver.email for approver in approvers],
     )
 
     core_utils.broadcast_mail(
-        "marketplace", "notify_consumer_about_pending_order", context, approvers
+        "marketplace",
+        "notify_consumer_about_pending_order",
+        context,
+        approvers,
+        scope=order,
     )
 
 
@@ -72,7 +76,7 @@ def notify_consumer_about_pending_order(uuid):
 def notify_provider_about_pending_order(order_uuid):
     order = orders_models.Order.objects.get(uuid=order_uuid)
 
-    approvers = orders_utils.get_provider_approvers(order)
+    approvers = list(orders_utils.get_provider_approvers(order))
     if not approvers:
         return
 
@@ -90,11 +94,15 @@ def notify_provider_about_pending_order(order_uuid):
     logger.info(
         "About to send email regarding order %s to approvers: %s",
         order,
-        approvers,
+        [approver.email for approver in approvers],
     )
 
     core_utils.broadcast_mail(
-        "marketplace", "notify_provider_about_pending_order", context, approvers
+        "marketplace",
+        "notify_provider_about_pending_order",
+        context,
+        approvers,
+        scope=order,
     )
 
 
@@ -169,11 +177,11 @@ def notify_about_new_order(order_uuid):
     logger.info(
         "About to send email regarding new order %s to recipients: %s",
         order,
-        recipients,
+        [getattr(recipient, "email", recipient) for recipient in recipients],
     )
 
     core_utils.broadcast_mail(
-        "marketplace", "notify_about_new_order", context, recipients
+        "marketplace", "notify_about_new_order", context, recipients, scope=order
     )
 
 
@@ -184,15 +192,17 @@ def notify_consumer_about_provider_info(order_uuid):
     if not order.offering.plugin_options.get("notify_about_provider_consumer_messages"):
         return
 
-    recipients = set()
+    recipients = []
     if order.created_by and order.created_by.email:
-        recipients.add(order.created_by.email)
+        recipients.append(order.created_by)
     if (
         order.consumer_reviewed_by
-        and order.consumer_reviewed_by.email
         and order.consumer_reviewed_by.notifications_enabled
+        and order.consumer_reviewed_by.email
+        and order.consumer_reviewed_by.email
+        not in {recipient.email for recipient in recipients}
     ):
-        recipients.add(order.consumer_reviewed_by.email)
+        recipients.append(order.consumer_reviewed_by)
 
     if not recipients:
         return
@@ -211,14 +221,15 @@ def notify_consumer_about_provider_info(order_uuid):
     logger.info(
         "Sending provider info notification for order %s to %s",
         order,
-        recipients,
+        [recipient.email for recipient in recipients],
     )
 
     core_utils.broadcast_mail(
         "marketplace",
         "notify_consumer_about_provider_info",
         context,
-        list(recipients),
+        recipients,
+        scope=order,
     )
 
 
@@ -229,7 +240,7 @@ def notify_provider_about_consumer_info(order_uuid):
     if not order.offering.plugin_options.get("notify_about_provider_consumer_messages"):
         return
 
-    approvers = orders_utils.get_provider_approvers(order)
+    approvers = list(orders_utils.get_provider_approvers(order))
     if not approvers:
         return
 
@@ -247,14 +258,15 @@ def notify_provider_about_consumer_info(order_uuid):
     logger.info(
         "Sending consumer info notification for order %s to %s",
         order,
-        approvers,
+        [approver.email for approver in approvers],
     )
 
     core_utils.broadcast_mail(
         "marketplace",
         "notify_provider_about_consumer_info",
         context,
-        list(approvers),
+        approvers,
+        scope=order,
     )
 
 
@@ -368,5 +380,6 @@ def notify_user_that_order_been_rejected(order_uuid):
         "marketplace",
         "notification_to_user_that_order_been_rejected",
         context,
-        [order.created_by.email],
+        [order.created_by],
+        scope=order,
     )

@@ -26,6 +26,14 @@ def register_in(router):
         basename="event-consumer",
     )
     router.register(r"email-logs", views.EmailLogView, basename="email-log")
+    router.register(
+        r"my-notifications", views.MyNotificationViewSet, basename="my-notification"
+    )
+    router.register(
+        r"notification-deliveries",
+        views.NotificationDeliveryViewSet,
+        basename="notification-delivery",
+    )
     router.register(r"system-logs", views.SystemLogViewSet, basename="system-log")
     router.register(
         r"data-access-logs",
