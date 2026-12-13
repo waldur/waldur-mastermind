@@ -12,6 +12,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.site_agent import agent_configuration
 from waldur_mastermind.marketplace_site_agent import (
+    config_drift,
     enums,
     models,
 )
@@ -793,3 +794,66 @@ class AgentPluginSerializer(serializers.Serializer):
         child=serializers.CharField(),
         help_text="Dotted paths of settings that stay in the agent configuration file",
     )
+
+
+class AgentConfigurationReportRequestSerializer(serializers.Serializer):
+    """The configuration version an agent process loaded at start."""
+
+    agent_mode = serializers.ChoiceField(
+        choices=config_drift.AGENT_MODES,
+        help_text="The agent process that loaded it. Each is kept on its own, "
+        "as each is restarted on its own.",
+    )
+    configuration_version = serializers.RegexField(
+        r"^[0-9a-f]{64}$",
+        help_text="The version site_agent_config served when the agent loaded it.",
+    )
+
+
+class AgentConfigurationDriftItemSerializer(serializers.Serializer):
+    """One part of an agent configuration that changed. Never a value."""
+
+    section = serializers.ChoiceField(
+        choices=config_drift.SECTIONS,
+        help_text="offering: the offering's own fields (name). role: an agent "
+        "role's backend. setting: an event or agent setting. backend_setting: "
+        "a backend setting, nested keys dotted. component: a component, with "
+        "the fields that changed. policy: the periodic usage policy.",
+    )
+    key = serializers.CharField()
+    change = serializers.ChoiceField(choices=config_drift.CHANGE_KINDS)
+    fields = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="Of a changed component, the fields that changed.",
+    )
+    old_backend = serializers.CharField(
+        allow_null=True, help_text="Of a role, the backend the agent runs."
+    )
+    new_backend = serializers.CharField(
+        allow_null=True, help_text="Of a role, the backend Waldur serves now."
+    )
+
+
+class AgentConfigurationStatusSerializer(serializers.Serializer):
+    """Whether an agent process runs the configuration Waldur serves."""
+
+    agent_mode = serializers.CharField()
+    loaded_version = serializers.CharField(
+        help_text="The version the agent process loaded at start."
+    )
+    current_version = serializers.CharField(
+        help_text="The version site_agent_config serves now."
+    )
+    reported_at = serializers.DateTimeField(
+        help_text="When the agent process last reported; one that stopped "
+        "running stops reporting."
+    )
+    restart_needed = serializers.BooleanField(
+        help_text="The agent runs another version than Waldur serves. It keeps "
+        "it until restarted."
+    )
+    changes_known = serializers.BooleanField(
+        help_text="Whether Waldur still holds the loaded version, so that "
+        "changes lists what changed; false for a version it no longer keeps."
+    )
+    changes = AgentConfigurationDriftItemSerializer(many=True)
