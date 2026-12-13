@@ -10,6 +10,7 @@ class ChecklistTypes:
     ONBOARDING_INTENT_DATA = "onboarding_intent"
     WORKFLOW_STEP = "workflow_step"
     FEEDBACK = "feedback"
+    RESOURCE_REQUEST = "resource_request"
 
     CHOICES = [
         (PROJECT_COMPLIANCE, _("Project compliance")),
@@ -20,10 +21,11 @@ class ChecklistTypes:
         (ONBOARDING_INTENT_DATA, _("Onboarding intent/purpose data")),
         (WORKFLOW_STEP, _("Workflow step evaluation")),
         (FEEDBACK, _("Feedback survey")),
+        (RESOURCE_REQUEST, _("Resource request")),
     ]
 
     # The forms of a call, the only ones that show layout elements.
-    CALL_FORM_TYPES = (PROPOSAL_COMPLIANCE, WORKFLOW_STEP)
+    CALL_FORM_TYPES = (PROPOSAL_COMPLIANCE, WORKFLOW_STEP, RESOURCE_REQUEST)
 
 
 class QuestionTypes:

@@ -246,6 +246,12 @@ def _resource_row(item: dict) -> list[list[str]]:
     requested = _component_lines(offering, item.get("limits")) + option_summary(
         offering.get("options"), item.get("attributes")
     )
+    # The answers to the questions the call offering asks of each request.
+    for answer in item.get("request_answers") or []:
+        question = _text(answer.get("question"))
+        value = _text(answer.get("answer"))
+        if question and value:
+            requested.append(f"{question}: {value}")
     return [
         [_or_empty(offering.get("offering_name") or offering.get("name"))],
         requested or [EMPTY],

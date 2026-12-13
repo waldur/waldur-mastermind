@@ -661,6 +661,21 @@ class CallManagingOrganisationSerializer(
             raise serializers.ValidationError({"closures": e.messages})
 
 
+class CallFormField(serializers.SlugRelatedField):
+    """A form (checklist) named by UUID, among those the requesting user may
+    see: the forms the whole portal shares and those of the user's own
+    organisations. Whether the form fits the call it is attached to is
+    checked by the serializer, which knows the call."""
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if user is None or not user.is_authenticated:
+            return queryset.none()
+        return proposal_permissions.forms_visible_to(user, queryset)
+
+
 class NestedRequestedOfferingSerializer(serializers.HyperlinkedModelSerializer):
     state = serializers.ReadOnlyField()
     offering_name = serializers.ReadOnlyField(source="offering.name")
@@ -680,6 +695,18 @@ class NestedRequestedOfferingSerializer(serializers.HyperlinkedModelSerializer):
     plan_details = BasePublicPlanSerializer(read_only=True, source="plan")
     components = OfferingComponentSerializer(
         source="offering.components", many=True, read_only=True
+    )
+    request_checklist = serializers.SlugRelatedField(
+        slug_field="uuid",
+        read_only=True,
+        allow_null=True,
+        help_text=(
+            "The form asked on each resource request for this offering; null "
+            "when the offering asks no questions of a request."
+        ),
+    )
+    request_checklist_name = serializers.CharField(
+        source="request_checklist.name", read_only=True, allow_null=True
     )
 
     class Meta:
@@ -701,6 +728,8 @@ class NestedRequestedOfferingSerializer(serializers.HyperlinkedModelSerializer):
             "options",
             "components",
             "require_purchase_order",
+            "request_checklist",
+            "request_checklist_name",
             "created",
         ]
         extra_kwargs = {
@@ -2760,6 +2789,19 @@ class RequestedOfferingSerializer(
             "rules can no longer change."
         )
     )
+    request_checklist = CallFormField(
+        slug_field="uuid",
+        queryset=checklist_models.Checklist.objects.filter(
+            checklist_type=checklist_enums.ChecklistTypes.RESOURCE_REQUEST
+        ),
+        required=False,
+        allow_null=True,
+        help_text=(
+            "The form asked on each resource request for this offering, a "
+            "resource_request checklist; null asks nothing. Set or changed "
+            "only while no proposal has a request on the offering."
+        ),
+    )
 
     class Meta(NestedRequestedOfferingSerializer.Meta):
         fields = NestedRequestedOfferingSerializer.Meta.fields + [
@@ -2854,6 +2896,12 @@ class RequestedOfferingSerializer(
         return attributes
 
     def validate(self, attrs):
+        if "request_checklist" in attrs:
+            validate_request_checklist(
+                attrs["request_checklist"],
+                attrs.get("call") or getattr(self.instance, "call", None),
+                self.instance,
+            )
         # A rule names a component the plan prices: a plan that does not
         # would leave the rule bounding nothing.
         plan = attrs.get("plan")
@@ -3882,21 +3930,6 @@ class CallApplicantVisibilityConfigSerializer(UserAttributeConfigBaseSerializer)
         model = models.CallApplicantVisibilityConfig
 
 
-class CallFormField(serializers.SlugRelatedField):
-    """A form (checklist) named by UUID, among those the requesting user may
-    see: the forms the whole portal shares and those of the user's own
-    organisations. Whether the form fits the call it is attached to is
-    checked by the serializer, which knows the call."""
-
-    def get_queryset(self):
-        queryset = super().get_queryset()
-        request = self.context.get("request")
-        user = getattr(request, "user", None)
-        if user is None or not user.is_authenticated:
-            return queryset.none()
-        return proposal_permissions.forms_visible_to(user, queryset)
-
-
 def refuse_form_of_another_organisation(checklist, manager, field):
     """Refuse attaching ``checklist`` to a call run by the call managing
     organisation ``manager`` when the form is another organisation's own."""
@@ -3918,6 +3951,88 @@ def refuse_form_of_another_call(checklist, call, current, field):
         raise serializers.ValidationError(
             {field: _("This form belongs to another call.")}
         )
+
+
+REQUEST_CHECKLIST_LOCKED_MESSAGE = _(
+    "Proposals have already requested this offering: its request checklist "
+    "can no longer change."
+)
+
+
+def validate_request_checklist(checklist, call, requested_offering=None):
+    """Refuse ``checklist`` as the request checklist of ``requested_offering``
+    (None for one yet to be added to ``call``): once a proposal has a request
+    on the offering its answers are kept against the form in place, and a
+    form of another organisation or another call is refused as a call's
+    application form is."""
+    current = requested_offering.request_checklist if requested_offering else None
+    if checklist == current:
+        return
+    if requested_offering is not None and requested_offering.has_requests():
+        raise serializers.ValidationError(
+            {"request_checklist": REQUEST_CHECKLIST_LOCKED_MESSAGE}
+        )
+    if checklist is None or call is None:
+        return
+    refuse_form_of_another_organisation(checklist, call.manager, "request_checklist")
+    refuse_form_of_another_call(checklist, call, current, "request_checklist")
+
+
+class RequestChecklistSerializer(serializers.Serializer):
+    """The request checklist of a call offering, set apart from the rest of
+    the offering so that it can be chosen once the provider has accepted."""
+
+    request_checklist = CallFormField(
+        slug_field="uuid",
+        queryset=checklist_models.Checklist.objects.filter(
+            checklist_type=checklist_enums.ChecklistTypes.RESOURCE_REQUEST
+        ),
+        allow_null=True,
+        help_text=(
+            "A resource_request checklist asked on each resource request for "
+            "the offering; null asks nothing."
+        ),
+    )
+
+    def validate(self, attrs):
+        requested_offering = self.instance
+        validate_request_checklist(
+            attrs["request_checklist"], requested_offering.call, requested_offering
+        )
+        return attrs
+
+    def update(self, instance, validated_data):
+        instance.request_checklist = validated_data["request_checklist"]
+        instance.save(update_fields=["request_checklist", "modified"])
+        return instance
+
+
+class RequestChecklistFormSerializer(serializers.Serializer):
+    """The questions a call offering asks of each resource request, before
+    any request exists: the shape of a request's ``checklist`` answer, with
+    no completion and no answers."""
+
+    checklist = serializers.SerializerMethodField()
+    completion = serializers.SerializerMethodField(
+        help_text="Always null: no request, and so no answers, yet."
+    )
+    questions = checklist_serializers.QuestionWithAnswerSerializer(many=True)
+
+    @extend_schema_field(checklist_serializers.ChecklistShortSerializer)
+    def get_checklist(self, obj):
+        checklist = obj["checklist"]
+        return {
+            "uuid": str(checklist.uuid),
+            "name": checklist.name,
+            "description": checklist.description,
+            "checklist_type": checklist.checklist_type,
+        }
+
+    @extend_schema_field(
+        checklist_serializers.ChecklistCompletionSerializer(allow_null=True)
+    )
+    def get_completion(self, obj) -> None:
+        return None
 
 
 class CallReviewerEligibilitySerializer(serializers.ModelSerializer):

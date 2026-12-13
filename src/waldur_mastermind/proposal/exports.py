@@ -34,6 +34,7 @@ from waldur_mastermind.marketplace.enums import BillingTypes
 from waldur_mastermind.proposal import (
     contributions,
     models,
+    request_checklists,
     review_scale,
     science_fields,
     utils,
@@ -471,6 +472,102 @@ def proposal_rows(schema: CallExportSchema, queryset) -> Iterator[list[str]]:
                 )
                 for key, _header in schema.criterion_columns
             ),
+        ]
+
+
+REQUEST_HEADERS = [
+    "Proposal ID",
+    "Proposal name",
+    "Round",
+    "Offering",
+    "Plan",
+    # Each requested amount, e.g. "CPU hours: 1000 h; Storage: 10 TB".
+    "Limits",
+]
+REQUEST_SHEET_TITLE = "Resource requests"
+
+
+def call_asks_request_questions(call: models.Call) -> bool:
+    """Whether an offering of ``call`` asks questions of each resource
+    request: the call's export then holds a sheet of the requests."""
+    return call.requestedoffering_set.filter(request_checklist__isnull=False).exists()
+
+
+def _limits_text(requested_resource) -> str:
+    components = {
+        component.type: component
+        for component in requested_resource.requested_offering.offering.components.all()
+    }
+    parts = []
+    for component_type, amount in sorted((requested_resource.limits or {}).items()):
+        if amount in (None, ""):
+            continue
+        component = components.get(component_type)
+        name = component.name if component else component_type
+        unit = (
+            f" {component.measured_unit}"
+            if component and component.measured_unit
+            else ""
+        )
+        try:
+            amount = _format_amount(Decimal(str(amount)))
+        except (TypeError, ValueError, InvalidOperation):
+            pass
+        parts.append(f"{name}: {amount}{unit}")
+    return "; ".join(parts)
+
+
+def request_rows(call: models.Call, proposals) -> Iterator[list]:
+    """One row per resource request of the ``proposals`` export covers: the
+    proposal, the offering, the requested amounts, and a column per question
+    the call's offerings ask of each request (the form's name before it when
+    the call uses more than one form). A fixed number of queries."""
+    checklist_ids = set(
+        call.requestedoffering_set.filter(request_checklist__isnull=False).values_list(
+            "request_checklist_id", flat=True
+        )
+    )
+    questions = list(request_checklists.request_questions(checklist_ids))
+    several_forms = len(checklist_ids) > 1
+    yield [
+        *REQUEST_HEADERS,
+        *(
+            f"{question.checklist.name}: {question.description}"
+            if several_forms
+            else question.description
+            for question in questions
+        ),
+    ]
+    requests = list(
+        models.RequestedResource.objects.filter(
+            proposal__in=proposals.order_by().values("pk")
+        )
+        .select_related(
+            "proposal",
+            "proposal__round",
+            "requested_offering",
+            "requested_offering__offering",
+            "requested_offering__plan",
+        )
+        .prefetch_related("requested_offering__offering__components")
+        .order_by("proposal__round__cutoff_time", "proposal__slug", "created", "id")
+    )
+    answers = request_checklists.answers_by_request(requests)
+    for requested_resource in requests:
+        proposal = requested_resource.proposal
+        requested_offering = requested_resource.requested_offering
+        given = {
+            question.pk: text
+            for question, text in answers.get(requested_resource.pk, [])
+        }
+        yield [
+            proposal.slug,
+            proposal.name,
+            proposal.round.slug or proposal.round.name,
+            requested_offering.offering.name,
+            _text(requested_offering.plan and requested_offering.plan.name),
+            _limits_text(requested_resource),
+            *(given.get(question.pk, "") for question in questions),
         ]
 
 

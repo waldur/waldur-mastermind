@@ -1335,7 +1335,8 @@ def validate_display_only(attrs, instance=None):
     ):
         raise serializers.ValidationError(
             "A title, instructions or section can only be used in the forms of "
-            "a call: a proposal compliance or workflow step checklist."
+            "a call: a proposal compliance, workflow step or resource request "
+            "checklist."
         )
     if _effective(attrs, instance, "required"):
         raise serializers.ValidationError(
