@@ -181,6 +181,11 @@ class ProposalConfig(AppConfig):
             sender=models.Proposal,
             dispatch_uid="waldur_mastermind.proposal.close_open_reviews_on_decision",
         )
+        signals.post_save.connect(
+            handlers.create_request_checklist_completion,
+            sender=models.RequestedResource,
+            dispatch_uid="waldur_mastermind.proposal.create_request_checklist_completion",
+        )
         signals.pre_delete.connect(
             handlers.delete_checklist_completion,
             sender=models.Proposal,

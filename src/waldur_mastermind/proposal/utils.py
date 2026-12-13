@@ -1566,6 +1566,13 @@ def duplicate_call(
             form_ids.update(
                 source.workflow_steps.values_list("checklist_id", flat=True)  # type: ignore
             )
+        if opts["copy_offerings"]:
+            # The forms asked on each request go with the offerings.
+            form_ids.update(
+                source.requestedoffering_set.values_list(  # type: ignore
+                    "request_checklist_id", flat=True
+                )
+            )
         form_copies = _copy_call_forms(form_ids, source, new_call)
         if application_form_id in form_copies:
             new_call.compliance_checklist = form_copies[application_form_id]
@@ -1584,6 +1591,10 @@ def duplicate_call(
             src_ro.call = new_call
             src_ro.state = RequestedOfferingStates.REQUESTED
             src_ro.approved_by = None
+            # The copy asks its own copy of the request form, when the forms
+            # are copied; the source's otherwise.
+            if src_ro.request_checklist_id in form_copies:
+                src_ro.request_checklist = form_copies[src_ro.request_checklist_id]
             src_ro.save()
             requested_offering_map[src_pk] = src_ro
 

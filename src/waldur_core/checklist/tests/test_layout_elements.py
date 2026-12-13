@@ -362,7 +362,7 @@ class LayoutAdminTest(LayoutMixin, test.APITestCase):
         created = self.post(checklist=url, question_type=TITLE)
         changed = self.patch(question, {"question_type": SECTION})
         moved = self.patch(self.instructions, {"checklist": url})
-        if checklist_type in ("proposal_compliance", "workflow_step"):
+        if checklist_type in enums.ChecklistTypes.CALL_FORM_TYPES:
             self.assertEqual(created.status_code, status.HTTP_201_CREATED)
             self.assertEqual(changed.status_code, status.HTTP_200_OK)
             self.assertEqual(moved.status_code, status.HTTP_200_OK)

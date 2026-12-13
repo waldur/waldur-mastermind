@@ -107,8 +107,12 @@ class UserChecklistMixin(BaseChecklistMixin):
     def checklist(self, request, uuid=None):
         """Get checklist questions with existing answers for the current user."""
         obj = self.get_object()
+        return self.checklist_response(request, obj, self.get_checklist_completion(obj))
 
-        completion = self.get_checklist_completion(obj)
+    def checklist_response(self, request, obj, completion):
+        """The ``checklist`` answer for ``completion``, the answers kept for
+        ``obj``: for an action serving the answers of something other than
+        the viewset's own object, such as a row nested under it."""
         if not completion:
             return response.Response(
                 {"detail": "No checklist configured for this object"},
@@ -160,8 +164,12 @@ class UserChecklistMixin(BaseChecklistMixin):
     def completion_status(self, request, uuid=None):
         """Get checklist completion status."""
         obj = self.get_object()
+        return self.completion_status_response(
+            request, self.get_checklist_completion(obj)
+        )
 
-        completion = self.get_checklist_completion(obj)
+    def completion_status_response(self, request, completion):
+        """The ``completion_status`` answer for ``completion``."""
         if not completion:
             return response.Response(
                 {"detail": "No checklist configured for this object"},
@@ -187,8 +195,11 @@ class UserChecklistMixin(BaseChecklistMixin):
     def submit_answers(self, request, uuid=None):
         """Submit checklist answers."""
         obj = self.get_object()
+        return self.submit_answers_response(request, self.get_checklist_completion(obj))
 
-        completion = self.get_checklist_completion(obj)
+    def submit_answers_response(self, request, completion):
+        """Save the answers ``request`` sends to ``completion``, and answer
+        as ``submit_answers`` does."""
         if not completion:
             return response.Response(
                 {"detail": "No checklist configured for this object"},

@@ -8,6 +8,7 @@ from decimal import Decimal
 from typing import Literal, cast
 
 from django.conf import settings
+from django.contrib.contenttypes.fields import GenericRelation
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ObjectDoesNotExist
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -3842,7 +3843,28 @@ class RequestedOffering(
         ),
     )
 
+    request_checklist = models.ForeignKey(
+        checklist_models.Checklist,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        limit_choices_to={
+            "checklist_type": checklist_enums.ChecklistTypes.RESOURCE_REQUEST
+        },
+        help_text=(
+            "Questions asked on each resource request for this offering, "
+            "answered per request. Set or changed only while no proposal has "
+            "a request on the offering."
+        ),
+    )
+
     objects = managers.RequestedOfferingQuerySet.as_manager()
+
+    def has_requests(self) -> bool:
+        """Whether a proposal has a request on this call offering: its
+        request checklist is then fixed, as answers are kept against it."""
+        return RequestedResource.objects.filter(requested_offering=self).exists()
 
     def save(self, *args, **kwargs):
         # Seed from the offering the first time only. The offering flag gates
@@ -4411,11 +4433,23 @@ def call_has_resource_templates_expression():
     )
 
 
+def has_request_questions_expression():
+    """``Exists`` over a proposal's requests on call offerings that ask
+    questions of each request (``RequestedOffering.request_checklist``)."""
+    return models.Exists(
+        RequestedResource.objects.filter(
+            proposal=models.OuterRef("pk"),
+            requested_offering__request_checklist__isnull=False,
+        )
+    )
+
+
 def can_submit_annotations():
     """What ``Proposal.can_submit`` would otherwise query once per proposal."""
     return {
         "_has_proposal_manager": has_proposal_manager_expression(),
         "_call_has_resource_templates": call_has_resource_templates_expression(),
+        "_has_request_questions": has_request_questions_expression(),
         "_minimum_supporting_documents": minimum_supporting_documents_expression(),
         "_supporting_documents_count": supporting_documents_count_expression(),
         # NULL for a call without a config row, which has the defaults.
@@ -4588,6 +4622,9 @@ REQUIRED_OPTIONS_MISSING_MESSAGE = _(
     "Required options are missing for the following offerings: %(offerings)s."
 )
 REQUIRED_OPTIONS_MISSING_FIELD_MESSAGE = _("Required options are missing: %(options)s.")
+REQUEST_QUESTIONS_UNANSWERED_MESSAGE = _(
+    "Answer the required questions of the resource requests: %(requests)s."
+)
 
 
 def _asks_for_an_answer(option) -> bool:
@@ -4996,6 +5033,45 @@ class Proposal(
         """
         return offerings_missing_options(self.requestedresource_set.all())
 
+    def requests_missing_answers(self) -> list[str]:
+        """``"Offering (Question, …)"`` for each request leaving a required
+        question of its call offering's request checklist unanswered, in the
+        order the requests were made. A call offering without a request
+        checklist asks nothing."""
+        # Annotated for lists (can_submit_annotations): most proposals ask
+        # nothing of their requests, and are then answered without a query.
+        if not getattr(self, "_has_request_questions", True):
+            return []
+        missing = []
+        questions_of = {}
+        requests = (
+            self.requestedresource_set.filter(
+                requested_offering__request_checklist__isnull=False
+            )
+            .select_related(
+                "requested_offering__offering",
+                "requested_offering__request_checklist",
+            )
+            .prefetch_related("checklist_completions")
+            .order_by("created", "id")
+        )
+        for requested_resource in requests:
+            checklist = requested_resource.requested_offering.request_checklist
+            if checklist.pk not in questions_of:
+                questions_of[checklist.pk] = list(checklist.get_visibility_questions())
+            unanswered = requested_resource.unanswered_request_questions(
+                questions_of[checklist.pk]
+            )
+            if unanswered:
+                missing.append(
+                    "%s (%s)"
+                    % (
+                        requested_resource.requested_offering.offering.name,
+                        ", ".join(question.description for question in unanswered),
+                    )
+                )
+        return missing
+
     def offerings_missing_awarded_options(self) -> list[str]:
         """The award's counterpart of :meth:`offerings_missing_required_options`.
 
@@ -5173,6 +5249,12 @@ class Proposal(
                 "offerings": ", ".join(missing_options)
             }
 
+        missing_answers = self.requests_missing_answers()
+        if missing_answers:
+            return False, REQUEST_QUESTIONS_UNANSWERED_MESSAGE % {
+                "requests": "; ".join(missing_answers)
+            }
+
         missing_orders = self.offerings_missing_purchase_orders()
         if missing_orders:
             return False, _(
@@ -5230,6 +5312,11 @@ class Proposal(
             if missing_options:
                 return False, REQUIRED_OPTIONS_MISSING_MESSAGE % {
                     "offerings": ", ".join(missing_options)
+                }
+            missing_answers = self.requests_missing_answers()
+            if missing_answers:
+                return False, REQUEST_QUESTIONS_UNANSWERED_MESSAGE % {
+                    "requests": "; ".join(missing_answers)
                 }
             missing_orders = self.offerings_missing_purchase_orders()
             if missing_orders:
@@ -5468,9 +5555,78 @@ class RequestedResource(
         null=True,
     )
     proposal = models.ForeignKey(Proposal, on_delete=models.CASCADE)
+    # The answers to the call offering's request checklist, scoped to this
+    # request; deleted with it.
+    checklist_completions = GenericRelation(
+        checklist_models.ChecklistCompletion,
+        content_type_field="scope_content_type",
+        object_id_field="scope_object_id",
+    )
 
     requested_offering_id: int
     awarded_resources: models.Manager["AwardedResource"]
+
+    def get_request_completion(self):
+        """This request's answers to its call offering's request checklist,
+        or None: none asked, or none created yet (``ensure_request_completion``).
+
+        Read off ``checklist_completions.all()``, so a prefetch serves a list.
+        """
+        checklist_id = self.requested_offering.request_checklist_id
+        if checklist_id is None:
+            return None
+        for completion in self.checklist_completions.all():
+            if completion.checklist_id == checklist_id:
+                return completion
+        return None
+
+    def ensure_request_completion(self):
+        """Get-or-create this request's completion of its call offering's
+        request checklist; None when the offering asks no questions. A request
+        made before the offering had a checklist gets one here, on first read."""
+        checklist_id = self.requested_offering.request_checklist_id
+        if checklist_id is None:
+            return None
+        completion, _ = checklist_models.ChecklistCompletion.objects.get_or_create(
+            scope_content_type=ContentType.objects.get_for_model(RequestedResource),
+            scope_object_id=self.id,
+            checklist_id=checklist_id,
+        )
+        return completion
+
+    def unanswered_request_questions(self, questions=None) -> list:
+        """The required questions of the request checklist this request has
+        left unanswered, among those its answers show, in the form's order.
+        ``questions`` from ``get_visibility_questions()`` when checking many
+        requests of one checklist."""
+        checklist = self.requested_offering.request_checklist
+        if checklist is None:
+            return []
+        completion = self.get_request_completion()
+        answers = completion.get_latest_answers() if completion else {}
+        if questions is None:
+            questions = list(checklist.get_visibility_questions())
+        ids = checklist.get_progress(
+            answers, questions
+        ).unanswered_required_question_ids
+        return [question for question in questions if question.id in ids]
+
+    def user_can_read_checklist(self, user) -> bool:
+        """Whoever reads the request reads its answers and opens the files
+        attached to them (read by the checklist media access rule): the
+        proposal must be one the user sees, and a provider who reads only its
+        own offerings' part reads only those offerings' requests."""
+        from waldur_core.structure.managers import filter_queryset_for_user
+        from waldur_mastermind.proposal import permissions as proposal_permissions
+
+        if user is None or user.is_anonymous:
+            return False
+        if not filter_queryset_for_user(
+            Proposal.objects.filter(pk=self.proposal_id), user
+        ).exists():
+            return False
+        scope = proposal_permissions.offering_scope(user, self.proposal)
+        return scope is None or self.requested_offering.offering_id in scope
 
     @property
     def purchase_order_required(self) -> bool:
