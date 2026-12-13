@@ -1860,9 +1860,28 @@ form or a step's, archived calls included, and see no other form.
 - A call's `compliance_checklist_shared` says whether its application form is
   shared: not the call's own, or used by another call too. Only staff edit a
   shared form.
-- The forms of an archived call, and forms people have answered, stay with
-  staff. So do creating, copying and deleting forms, changing a form's type
-  or organization, and moving a question to another form.
+- The forms of an archived call stay with staff. So do creating, copying and
+  deleting forms, changing a form's type or organization, and moving a
+  question to another form.
+- Once someone has answered a form, its editors change it only in ways that
+  keep the answers valid. A refusal is a 400 naming the question. Staff are
+  not limited, except that nobody deletes an answered question.
+
+  | Change | Once the form has answers |
+  |---|---|
+  | Wording, help text, guidance, titles, instructions, sections, order | Allowed |
+  | Add an optional question, or an option to a question | Allowed |
+  | Any change to an optional question nobody has answered | Allowed |
+  | Add or copy a required question, or make a question required | Refused |
+  | Answer type, limits or repeating group of an answered question | Refused |
+  | Conditions or condition logic of an answered or required question, or of a section holding one | Refused |
+  | Move an answered or required question into or out of a section with conditions | Refused |
+  | Delete an answered question, one of its options, or a question such conditions use | Refused |
+
+  A question of a repeating group counts as answered once the group has
+  answers. A required question keeps its conditions because showing it,
+  unanswered, would leave forms already sent incomplete. The checklist's `answered_completions_count` and each admin
+  question's `has_answers` tell the editor what is locked.
 
 ### Automatic Checklist Assignment
 
