@@ -63,7 +63,7 @@ The class attributes say what the type takes part in:
 | `stored_with_values` | `False` when the value is not stored with the order's other values, so a "not empty" visibility rule cannot read it |
 | `stores_cleaned` | The value is stored as the field cleaned it |
 | `accepts_pattern`, `accepts_transform`, `can_be_unique` | The option may have a `pattern`, a `transform`, `unique` |
-| `controls_visibility` | Its value can decide, by a rule on given values, whether another option is shown |
+| `controls_visibility` | Its value can decide, by a rule on given values, whether another option is shown (see Visibility below) |
 | `visible_if_keys` | Keys inside an object value that a visibility rule may name |
 | `references_offering_type` | For a picker of existing resources: the offering type whose resources its backend IDs name |
 | `Policy` | The serializer of what a provider configures for the type, merged into the `default_configs` object of an option definition in the API |
@@ -120,6 +120,21 @@ A resource option that takes its value from an order option subclasses
 saved), `ordered_values()` (the value of a new resource) and `backfill()` (the
 value of a resource created before the option was added). The Kubernetes types
 in `marketplace_k8s/option_types.py` use most of these hooks.
+
+**Visibility.** A type answers for itself what a `visible_if` rule on one of
+its options may say and what it means, in one place for saving the offering
+and checking a customer's values:
+
+| Method | When it runs | Default |
+|--------|--------------|---------|
+| `visible_if_error(option, operator, keys, values)` | The provider saves a rule on an option of this type; returns the refusal, or None | Refuses a rule on a type that neither `controls_visibility` nor has `visible_if_keys`, and a `not_empty` rule on one not `stored_with_values` |
+| `visible_if_values_valid(option, values)` | Part of `visible_if_error`: whether a rule's given values are values the option can hold | Any values |
+| `visible_if_matches(option, value, values)` | `get_hidden_options`: whether the submitted value is one of the rule's values | Never |
+| `visible_if_key_matches(value, keys, values)` | `get_hidden_options`: the same for a key inside an object value (`visible_if_keys`) | Booleans as a flag, strings as a choice |
+
+A type with `controls_visibility = True` overrides `visible_if_values_valid`
+and `visible_if_matches`, as `boolean`, `select_string` and
+`select_string_multi` do in `marketplace/option_registry/builtins.py`.
 
 **The type enum.** The API lists the declarable types in the order
 `API_TYPE_ORDER` pins in `marketplace/option_registry/builtins.py`, wherever each type

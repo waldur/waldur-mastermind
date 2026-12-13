@@ -16,6 +16,7 @@ from waldur_mastermind.marketplace.catalog.serializers import (
 )
 from waldur_mastermind.marketplace.option_registry import (
     OptionSchema,
+    get_hidden_options,
     validate_options,
 )
 from waldur_mastermind.marketplace.option_registry import registry as registry_module
@@ -470,6 +471,51 @@ class OptionTypeHooksTest(SimpleTestCase):
             option_types.ordered_resource_values(paired["options"], {"nodes": 4}),
             {"nodes": 4},
         )
+
+
+class OptionTypeVisibilityTest(SimpleTestCase):
+    """A type answers for itself what a visible_if rule on its options may say
+    and what it means; neither the offering serializer nor get_hidden_options
+    names it."""
+
+    def test_a_declared_type_decides_visibility_by_its_own_rules(self):
+        with option_types.temporary():
+
+            class Size(option_types.OptionType, name="test_size"):
+                value_field = serializers.IntegerField
+                controls_visibility = True
+
+                def visible_if_values_valid(self, option, values):
+                    return all(isinstance(value, int) for value in values)
+
+                def visible_if_matches(self, option, value, values):
+                    return value in values
+
+            size = option_types.get("test_size")
+            option = {"type": "test_size"}
+            self.assertIsNone(size.visible_if_error(option, "in", (), [1, 2]))
+            self.assertIsNotNone(size.visible_if_error(option, "in", (), ["big"]))
+
+            options = {
+                "size": option,
+                "disk": {
+                    "type": "string",
+                    "visible_if": {"field": "size", "values": [2]},
+                },
+            }
+            self.assertEqual(get_hidden_options(options, {"size": 1}), {"disk"})
+            self.assertEqual(get_hidden_options(options, {"size": 2}), set())
+
+    def test_a_type_that_does_not_control_visibility_refuses_a_rule(self):
+        string = option_types.get("string")
+        self.assertIsNotNone(string.visible_if_error({}, "in", (), ["a"]))
+        self.assertFalse(string.visible_if_matches({}, "a", ["a"]))
+
+    def test_a_switch_refuses_not_empty_and_reads_missing_as_unticked(self):
+        boolean = option_types.get("boolean")
+        self.assertIsNotNone(boolean.visible_if_error({}, "not_empty", (), []))
+        self.assertTrue(boolean.visible_if_matches({}, None, [False]))
+        self.assertTrue(boolean.visible_if_matches({}, "true", [True]))
 
 
 class ResourcePickerTypesTest(SimpleTestCase):
