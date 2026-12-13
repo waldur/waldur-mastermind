@@ -236,7 +236,9 @@ def dependency_error(question, depends_on_question, operator, required_answer_va
             return (
                 "A required answer value is needed unless the operator is 'not_empty'."
             )
-        if not utils.is_valid_condition_value(required_answer_value, question_type):
+        if not utils.is_valid_condition_value(
+            required_answer_value, question_type, operator
+        ):
             return (
                 f"Required answer value '{required_answer_value}' is not valid for "
                 f"the question '{depends_on_question}' (type: {question_type})."
@@ -271,11 +273,14 @@ class QuestionDependencySerializer(
     )
 
     def validate(self, attrs):
-        # A partial update may leave either question as it is.
+        # A partial update may leave any of the four as it is: the condition
+        # is checked as the write leaves it.
         question = _effective(attrs, self.instance, "question")
         depends_on_question = _effective(attrs, self.instance, "depends_on_question")
-        required_answer_value = attrs.get("required_answer_value")
-        operator = attrs.get("operator")
+        required_answer_value = _effective(
+            attrs, self.instance, "required_answer_value"
+        )
+        operator = _effective(attrs, self.instance, "operator")
 
         if (
             self.context.get("editable_checklists") is not None
@@ -815,7 +820,9 @@ class QuestionAdminSerializer(QuestionSerializer):
         if (
             review_answer_value
             and question_type
-            and not utils.is_valid_condition_value(review_answer_value, question_type)
+            and not utils.is_valid_condition_value(
+                review_answer_value, question_type, operator
+            )
         ):
             raise serializers.ValidationError(
                 f"Review answer value '{review_answer_value}' is not valid for question type '{question_type}'."
@@ -845,7 +852,9 @@ class QuestionAdminSerializer(QuestionSerializer):
         if (
             guidance_answer_value
             and question_type
-            and not utils.is_valid_condition_value(guidance_answer_value, question_type)
+            and not utils.is_valid_condition_value(
+                guidance_answer_value, question_type, guidance_operator
+            )
         ):
             raise serializers.ValidationError(
                 f"Guidance answer value '{guidance_answer_value}' is not valid for question type '{question_type}'."

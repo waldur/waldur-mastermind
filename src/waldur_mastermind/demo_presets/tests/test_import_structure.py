@@ -7740,6 +7740,9 @@ class QuestionDependencyValidationTest(TestCase):
         self.text = checklist_factories.QuestionFactory(
             checklist=checklist, question_type="text_input"
         )
+        self.single_select = checklist_factories.QuestionFactory(
+            checklist=checklist, question_type="single_select"
+        )
 
     def tearDown(self):
         shutil.rmtree(self.temp_dir)
@@ -7790,6 +7793,22 @@ class QuestionDependencyValidationTest(TestCase):
         dependency, _ = self._import(self.text, "not_empty", None)
 
         self.assertEqual(dependency.required_answer_value, [])
+
+    def test_a_single_select_condition_may_name_several_options(self):
+        options = [uuid.uuid4().hex, uuid.uuid4().hex, uuid.uuid4().hex]
+        for operator in ("in", "not_in"):
+            with self.subTest(operator=operator):
+                dependency, output = self._import(self.single_select, operator, options)
+
+                self.assertIsNotNone(dependency, output)
+                self.assertEqual(dependency.operator, operator)
+                self.assertEqual(dependency.required_answer_value, options)
+
+    def test_a_single_select_condition_names_at_least_one_option(self):
+        dependency, output = self._import(self.single_select, "in", [])
+
+        self.assertIsNone(dependency)
+        self.assertIn("is not valid for the question", output)
 
 
 class QuestionSectionTest(TestCase):
