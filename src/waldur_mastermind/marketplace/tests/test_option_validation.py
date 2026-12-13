@@ -149,7 +149,7 @@ class ValidateOrderOptionsTest(SimpleTestCase):
         self.assertEqual(result.secrets, {})
         self.assertEqual(result.hidden, frozenset({"secret_key"}))
 
-    def test_runs_project_checks_and_resource_references_when_project_given(self):
+    def test_runs_project_checks_when_project_given(self):
         offering = _offering(
             options={
                 "order": ["name"],
@@ -159,24 +159,32 @@ class ValidateOrderOptionsTest(SimpleTestCase):
         project = SimpleNamespace(uuid="proj-1")
         user = SimpleNamespace(username="alice")
 
-        def _fake_project_checks(opts, vals, proj, enforce_limits=True):
-            return {**vals, "project_checked": (proj.uuid, enforce_limits)}
-
-        def _fake_ref_checks(opts, vals, proj, provider=None, user=None, stored=None):
-            return {**vals, "ref_checked": (provider.uuid, user.username, stored)}
-
-        with (
-            mock.patch.object(
-                option_types,
-                "run_project_checks",
-                side_effect=_fake_project_checks,
-            ) as mock_proj,
-            mock.patch.object(
-                option_validation.option_references,
-                "check_resource_references",
-                side_effect=_fake_ref_checks,
-            ) as mock_refs,
+        def _fake_project_checks(
+            opts,
+            vals,
+            proj,
+            *,
+            enforce_limits=True,
+            provider=None,
+            user=None,
+            stored=None,
         ):
+            return {
+                **vals,
+                "project_checked": (
+                    proj.uuid,
+                    enforce_limits,
+                    provider.uuid,
+                    user.username,
+                    stored,
+                ),
+            }
+
+        with mock.patch.object(
+            option_types,
+            "run_project_checks",
+            side_effect=_fake_project_checks,
+        ) as mock_proj:
             result = option_validation.validate_order_options(
                 offering,
                 {"name": "demo"},
@@ -189,12 +197,10 @@ class ValidateOrderOptionsTest(SimpleTestCase):
             result.values,
             {
                 "name": "demo",
-                "project_checked": ("proj-1", False),
-                "ref_checked": ("cust-1", "alice", {"old": 1}),
+                "project_checked": ("proj-1", False, "cust-1", "alice", {"old": 1}),
             },
         )
         mock_proj.assert_called_once()
-        mock_refs.assert_called_once()
 
 
 class ValidateResourceOptionsTest(SimpleTestCase):
@@ -221,12 +227,16 @@ class ValidateResourceOptionsTest(SimpleTestCase):
         )
         project = SimpleNamespace(uuid="proj-1")
         resource = SimpleNamespace(uuid="res-1")
+
+        def _pass_through(opts, vals, proj, **kw):
+            return vals
+
         with (
             mock.patch.object(
-                option_validation.option_references,
-                "check_resource_references",
-                side_effect=lambda opts, vals, proj, **kw: vals,
-            ) as mock_refs,
+                option_types,
+                "run_project_checks",
+                side_effect=_pass_through,
+            ) as mock_proj,
             mock.patch.object(
                 option_validation.orders_unique_options,
                 "lock_offering_for_unique_options",
@@ -246,9 +256,9 @@ class ValidateResourceOptionsTest(SimpleTestCase):
                 exclude_resource=resource,
             )
         self.assertEqual(result.values, {"host": "new-host", "unchanged": "same"})
-        mock_refs.assert_called_once()
+        mock_proj.assert_called_once()
         self.assertEqual(
-            mock_refs.call_args.kwargs["stored"],
+            mock_proj.call_args.kwargs["stored"],
             {"host": "old-host", "unchanged": "same"},
         )
         mock_lock.assert_called_once()
@@ -319,12 +329,12 @@ class ValidateDeferredOrderOptionsTest(SimpleTestCase):
         with option_types.temporary():
 
             class ProjectOnly(option_types.OptionType, name="test_project_only"):
-                def project_checked_options(self, options):
-                    return [
-                        name
-                        for name, opt in options.items()
-                        if opt.get("type") == self.name
-                    ]
+                def check_without_project(self, options, values):
+                    for name, opt in options.items():
+                        if opt.get("type") == self.name and values.get(name):
+                            raise serializers.ValidationError(
+                                {name: "Requires a project."}
+                            )
 
             proj_offering = _offering(
                 options={

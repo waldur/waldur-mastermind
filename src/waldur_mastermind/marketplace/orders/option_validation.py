@@ -29,7 +29,6 @@ from waldur_mastermind.marketplace import model_lists
 from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.catalog.options import secret_options
 from waldur_mastermind.marketplace.orders import unique_options as orders_unique_options
-from waldur_mastermind.marketplace.resources import option_references
 
 if TYPE_CHECKING:
     from waldur_core.core.models import User
@@ -61,13 +60,11 @@ def _check_project_options(
     enforce_limits: bool = True,
     stored: dict[str, Any] | None = None,
 ) -> Any:
-    values = option_types.run_project_checks(
-        options, values, project, enforce_limits=enforce_limits
-    )
-    return option_references.check_resource_references(
+    return option_types.run_project_checks(
         options,
         values,
         project,
+        enforce_limits=enforce_limits,
         provider=offering.customer,
         user=user,
         stored=stored,
@@ -248,31 +245,9 @@ def validate_deferred_order_options(
         return secret_options.strip_secrets(offering, attributes)
     try:
         values = validate_order_options(offering, attributes, optional=True).values
+        values = catalog_services.without_unpublished_release(offering, values)
+        option_types.run_without_project_checks(options, values)
     except serializers.ValidationError as error:
+        # The values are a request's attributes: key the errors as its field.
         raise serializers.ValidationError({"attributes": error.detail})
-    values = catalog_services.without_unpublished_release(offering, values)
-    for name in option_types.project_checked_options(options):
-        if values.get(name) is not None:
-            raise serializers.ValidationError(
-                {
-                    "attributes": {
-                        name: _(
-                            "A cluster on sites or VPCs the customer picks cannot "
-                            "be requested through a call."
-                        )
-                    }
-                }
-            )
-    for name in option_references.get_resource_reference_options(options):
-        if values.get(name) or options[name].get("required"):
-            raise serializers.ValidationError(
-                {
-                    "attributes": {
-                        name: _(
-                            "A reference to existing resources cannot be "
-                            "requested through a call."
-                        )
-                    }
-                }
-            )
     return values

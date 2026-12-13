@@ -27,7 +27,7 @@ in `waldur_mastermind.common.option_types` and never import it.
 | `check_value` | `K8sClusterConfig` | `marketplace_k8s.sites.check_cluster_sites` |
 | `check_offering` | `K8sClusterConfig` | `marketplace_k8s.sites.check_offering_sites` |
 | `check_in_project` | `K8sClusterConfig` | `marketplace_k8s.sites.check_k8s_clusters` |
-| `project_checked_options` | `K8sClusterConfig` | `marketplace_k8s.sites.project_checked_options` |
+| `check_without_project` | `K8sClusterConfig` | refuses the clusters `marketplace_k8s.sites.project_checked_options` names when requested without a project |
 | `check_order_options` | `K8sEgressRules` | a resource option only (`marketplace_k8s.egress.validate_order_options`) |
 | `pair`, `ordered_values`, `backfill` | `K8sEgressRules` | `marketplace_k8s.egress` |
 
