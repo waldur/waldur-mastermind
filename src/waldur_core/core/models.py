@@ -13,6 +13,8 @@ from django.conf import settings as django_settings
 from django.contrib.auth.models import PermissionsMixin, UserManager
 from django.core import validators
 from django.db import models, transaction
+from django.db.models import Q
+from django.db.models.functions import Upper
 from django.template.defaultfilters import slugify
 from django.utils import timezone as django_timezone
 from django.utils.translation import gettext_lazy as _
@@ -32,8 +34,18 @@ from waldur_core.core.enums import (
     ReauthenticationAction,
     ReauthenticationMethod,
 )
-from waldur_core.core.fields import JSONField, UUIDField
-from waldur_core.core.utils import normalize_unicode, send_mail
+from waldur_core.core.fields import (
+    EmailChangedAtField,
+    EmailChangedForField,
+    JSONField,
+    UUIDField,
+)
+from waldur_core.core.utils import (
+    fold_address_case,
+    fold_address_case_sql,
+    normalize_unicode,
+    send_mail,
+)
 from waldur_core.core.validators import (
     is_potentially_dangerous_regex,
     matches_access_email_pattern,
@@ -416,6 +428,31 @@ class User(
         editable=False,
         help_text=_("When the user last opened their list of notifications."),
     )
+    email_changed_at = EmailChangedAtField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text=_(
+            "Since when the user's notifications may be matched by their "
+            "address: when the email last changed, by any path, or when another "
+            "account took, left or was deleted with the same address. Empty "
+            "when neither has happened since the account was created, as far "
+            "as its history shows."
+        ),
+    )
+    email_changed_for = EmailChangedForField(
+        max_length=320,
+        blank=True,
+        default="",
+        db_default="",
+        editable=False,
+        help_text=_(
+            "The email, with A-Z lower-cased, that email_changed_at dates. "
+            "Matching by address trusts the date only while it is the email "
+            "the user has: a write of the email that skipped dating it leaves "
+            "them apart."
+        ),
+    )
     date_joined = models.DateTimeField(_("date joined"), default=django_timezone.now)
     modified = AutoLastModifiedField(_("modified"))
     registration_method = models.CharField(
@@ -650,6 +687,16 @@ class User(
         verbose_name = _("user")
         verbose_name_plural = _("users")
         ordering = ["username"]
+        indexes = [
+            # Who else has an address (holders_of_address), compared both
+            # upper-cased (email__iexact) and with A-Z folded.
+            models.Index(Upper("email"), name="core_user_email_upper_idx"),
+            models.Index(
+                fold_address_case_sql("email"), name="core_user_email_fold_idx"
+            ),
+            # Who else is still dated for an address (matching_address).
+            models.Index(fields=["email_changed_for"], name="core_user_email_for_idx"),
+        ]
 
     @property
     def should_protect_user_details(self) -> bool:
@@ -750,6 +797,20 @@ class User(
             for user in cls.all_objects.filter(email__iexact=email)
             if not user.email_set_by_user
         ]
+
+    @classmethod
+    def holders_of_address(cls, address):
+        """Every account, active or not, whose email is ``address``.
+
+        Compared both upper-cased (``email__iexact``) and with A-Z folded
+        (``fold_address_case``): ``UPPER()`` follows the database's collation
+        and the fold does not, so either may join two addresses the other
+        keeps apart, and an account found by either has the address. Both
+        comparisons are indexed.
+        """
+        return cls.all_objects.alias(
+            email_folded=fold_address_case_sql("email")
+        ).filter(Q(email__iexact=address) | Q(email_folded=fold_address_case(address)))
 
     @transaction.atomic
     def create_request_for_update_email(self, email):

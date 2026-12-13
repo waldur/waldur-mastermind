@@ -6,6 +6,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
 from django.db import connection, transaction
 from django.db.models import Count, Max
+from django.http import Http404
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import (
@@ -52,6 +53,7 @@ from waldur_core.logging import (
     event_logger,
     exceptions,
     filters,
+    matching,
     models,
     serializers,
     utils,
@@ -605,14 +607,20 @@ OWN_NOTIFICATIONS = access.owned("The caller's own notifications.")
 
 def _notification_summary(user) -> dict:
     """Two indexed counts: unopened rows (the partial index on unseen rows)
-    and rows since the last visit (the index on user and created)."""
+    and rows since the last visit (the index on user and created); and,
+    while notifications are matched by address, the matched rows too."""
     own = models.NotificationDelivery.objects.filter(user=user)
     unseen = own.filter(seen_at__isnull=True).count()
     if user.notifications_seen_at is None:
         new = own.count()
     else:
         new = own.filter(created__gt=user.notifications_seen_at).count()
-    return {"unseen": unseen, "new_since_last_visit": new}
+    result = {"unseen": unseen, "new_since_last_visit": new}
+    address = matching.matching_address(user)
+    if address:
+        for key, count in matching.summary(user, address).items():
+            result[key] += count
+    return result
 
 
 class MyNotificationViewSet(
@@ -625,6 +633,10 @@ class MyNotificationViewSet(
 
     Each lists the object it is about (``scope_type``, ``scope_uuid``) only
     where the user may see that object.
+
+    While staff turn on NOTIFICATIONS_MATCH_BY_ADDRESS, the user also sees,
+    read-only and marked ``matched_by_address``, the notifications sent to
+    their address before they were linked to them (``logging.matching``).
     """
 
     queryset = models.NotificationDelivery.objects.all()
@@ -649,6 +661,35 @@ class MyNotificationViewSet(
     def get_queryset(self):
         return super().get_queryset().filter(user=self.request.user)
 
+    def list(self, request, *args, **kwargs):
+        address = matching.matching_address(request.user)
+        if address is None:
+            return super().list(request, *args, **kwargs)
+        own = self.filter_queryset(self.get_queryset())
+        # Valid: filter_queryset has refused the request otherwise.
+        params = self.filterset_class(
+            request.query_params, queryset=own, request=request
+        )
+        params.is_valid()
+        page = self.paginate_queryset(
+            matching.merged_rows(own, request.user, address, params.form.cleaned_data)
+        )
+        rows = matching.load_rows(page, request.user, address)
+        return self.get_paginated_response(self.get_serializer(rows, many=True).data)
+
+    def get_object(self):
+        try:
+            return super().get_object()
+        except Http404:
+            address = matching.matching_address(self.request.user)
+            if address:
+                row = matching.find_matched(
+                    self.request.user, address, self.kwargs[self.lookup_field]
+                )
+                if row is not None:
+                    return row
+            raise
+
     @extend_schema(
         summary="Mark a notification as seen",
         request=None,
@@ -659,7 +700,9 @@ class MyNotificationViewSet(
         """Record that the user opened the notification. The first opening
         is kept."""
         delivery = self.get_object()
-        if delivery.seen_at is None:
+        if delivery.matched_by_address:
+            matching.mark_seen(request.user, delivery)
+        elif delivery.seen_at is None:
             models.NotificationDelivery.objects.filter(
                 pk=delivery.pk, seen_at__isnull=True
             ).update(seen_at=timezone.now())
@@ -681,6 +724,9 @@ class MyNotificationViewSet(
         models.NotificationDelivery.objects.filter(
             user=request.user, seen_at__isnull=True
         ).update(seen_at=now)
+        address = matching.matching_address(request.user)
+        if address:
+            matching.mark_all_seen(request.user, address, now)
         self._visit(request.user, now)
         return response.Response(
             serializers.NotificationSummarySerializer(
