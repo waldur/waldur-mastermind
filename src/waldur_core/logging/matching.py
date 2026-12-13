@@ -54,6 +54,8 @@ rows match; ``load_rows`` then reads the page's rows by primary key, one
 query per table. With the setting off, none of this runs.
 """
 
+import functools
+import operator
 from datetime import timedelta
 
 from django.conf import settings
@@ -224,6 +226,14 @@ def matched_email_logs(user, address):
     )
 
 
+def notification_section_q(sections) -> Q:
+    """Rows whose notification key is in any of ``sections`` (not empty)."""
+    return functools.reduce(
+        operator.or_,
+        (Q(notification_key__startswith=f"{section}.") for section in sections),
+    )
+
+
 def _filtered(queryset, params, created_field, has_key):
     """``queryset`` with the list's filters (``MyNotificationFilter``)
     applied to a matched source; ``params`` is its cleaned data."""
@@ -231,6 +241,11 @@ def _filtered(queryset, params, created_field, has_key):
         if not has_key:
             return queryset.none()
         queryset = queryset.filter(notification_key=params["notification_key"])
+    if params.get("section"):
+        # A log row has no key, so it is in no section.
+        if not has_key:
+            return queryset.none()
+        queryset = queryset.filter(notification_section_q(params["section"]))
     if params.get("status"):
         if not has_key:
             # A log row is mail handed to the mail server.
