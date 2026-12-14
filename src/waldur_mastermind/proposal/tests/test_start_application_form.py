@@ -271,8 +271,48 @@ class StartApplicationFormTest(test.APITestCase):
         ):
             response = self.start(source="blank", name="This tab")
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("changed meanwhile", str(response.data))
+        self.assertIn("changed meanwhile", str(response.data["replacing"]))
         self.assertEqual(self.own_form().name, "Other tab")
+
+    # The form the user agreed to replace (waldur-mastermind#1666)
+
+    def test_stale_replacing_is_refused_and_changes_nothing(self):
+        self.start(source="blank", name="Seen")
+        seen = self.own_form()
+        # Another tab replaced it meanwhile.
+        self.start(source="blank", name="Set meanwhile", replace=True)
+        current = self.own_form()
+        response = self.start(
+            source="blank", name="This tab", replace=True, replacing=seen.uuid.hex
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("changed meanwhile", str(response.data["replacing"]))
+        self.assertEqual(self.own_form(), current)
+
+    def test_matching_replacing_replaces(self):
+        self.start(source="blank", name="Seen")
+        seen = self.own_form()
+        response = self.start(
+            source="blank", name="Next", replace=True, replacing=seen.uuid.hex
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self.own_form().name, "Next")
+        self.assertFalse(checklist_models.Checklist.objects.filter(pk=seen.pk).exists())
+
+    def test_null_replacing_is_refused_once_the_call_has_a_form(self):
+        self.start(source="blank", name="Set meanwhile")
+        current = self.own_form()
+        response = self.start(
+            source="blank", name="This tab", replace=True, replacing=None
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("changed meanwhile", str(response.data["replacing"]))
+        self.assertEqual(self.own_form(), current)
+
+    def test_null_replacing_starts_the_first_form(self):
+        response = self.start(source="blank", replacing=None)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.own_form()
 
     def test_a_name_another_usable_form_has_gets_the_call_name(self):
         # Making an own copy of the shared form the call uses keeps its name.

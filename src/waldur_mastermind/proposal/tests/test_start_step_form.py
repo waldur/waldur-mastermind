@@ -403,9 +403,55 @@ class StartStepFormTest(test.APITestCase):
         current = own_form(self.call, "Current")
         with self.assertRaises(serializers.ValidationError) as caught:
             utils.start_step_form(self.step, None, "Late", current.pk)
-        self.assertIn("changed meanwhile", str(caught.exception))
+        self.assertIn("changed meanwhile", str(caught.exception.detail["replacing"]))
         self.step.refresh_from_db()
         self.assertIsNone(self.step.checklist)
+
+    # The form the user agreed to replace (waldur-mastermind#1666)
+
+    def test_stale_replacing_is_refused_and_changes_nothing(self):
+        # The page showed one form; another tab set this one meanwhile.
+        seen = own_form(self.call, "Seen")
+        current = own_form(self.call, "Set meanwhile")
+        self.step.checklist = current
+        self.step.save(update_fields=["checklist"])
+        response = self.start(source="blank", replace=True, replacing=seen.uuid.hex)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("changed meanwhile", str(response.data["replacing"]))
+        self.step.refresh_from_db()
+        self.assertEqual(self.step.checklist, current)
+        self.assertEqual(
+            checklist_models.Checklist.objects.filter(
+                pk__in=[seen.pk, current.pk]
+            ).count(),
+            2,
+        )
+
+    def test_matching_replacing_replaces(self):
+        current = own_form(self.call, "Current")
+        self.step.checklist = current
+        self.step.save(update_fields=["checklist"])
+        response = self.start(source="blank", replace=True, replacing=current.uuid.hex)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertNotEqual(self.step_own_form(), current)
+        self.assertFalse(
+            checklist_models.Checklist.objects.filter(pk=current.pk).exists()
+        )
+
+    def test_null_replacing_is_refused_once_the_step_has_a_form(self):
+        current = own_form(self.call, "Set meanwhile")
+        self.step.checklist = current
+        self.step.save(update_fields=["checklist"])
+        response = self.start(source="blank", replace=True, replacing=None)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("changed meanwhile", str(response.data["replacing"]))
+        self.step.refresh_from_db()
+        self.assertEqual(self.step.checklist, current)
+
+    def test_null_replacing_starts_the_first_form(self):
+        response = self.start(source="blank", replacing=None)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.step_own_form()
 
 
 class StepFormFlagsTest(test.APITestCase):

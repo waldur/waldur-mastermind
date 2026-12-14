@@ -2699,8 +2699,8 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             "call's own and nothing else uses it, and only detached "
             "otherwise. A name another form the call can use has already "
             "gets the call's name appended. Refused once the call has "
-            "proposals, or when its form changed since the request was "
-            "checked."
+            "proposals, when its form is not the one named in replacing, or "
+            "when its form changed since the request was checked."
         ),
         request=serializers.StartApplicationFormSerializer,
         responses={200: serializers.ProtectedCallSerializer},
@@ -2739,9 +2739,9 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             "answers never are. A step that has a form needs replace=true: "
             "the replaced form is deleted when it was the call's own, nothing "
             "else uses it and it holds no answers, and only detached "
-            "otherwise. Refused once "
-            "proposals have reached the step, or when its form changed since "
-            "the request was checked."
+            "otherwise. Refused once proposals have reached the step, when "
+            "its form is not the one named in replacing, or when its form "
+            "changed since the request was checked."
         ),
         request=serializers.StartStepFormSerializer,
         responses={200: serializers.CallWorkflowStepSerializer},
