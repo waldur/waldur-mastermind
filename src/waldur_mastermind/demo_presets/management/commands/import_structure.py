@@ -182,6 +182,7 @@ from waldur_mastermind.proposal.models import (
     CallDocument,
     CallManagingOrganisation,
     CallOfferingComponent,
+    CallOwnedForm,
     CallPanel,
     CallProposalRole,
     CallResourcePool,
@@ -627,6 +628,12 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                 "errors": 0,
             },
             "checklists": {"created": 0, "updated": 0, "skipped": 0, "errors": 0},
+            "call_owned_forms": {
+                "created": 0,
+                "updated": 0,
+                "skipped": 0,
+                "errors": 0,
+            },
             "questions": {"created": 0, "updated": 0, "skipped": 0, "errors": 0},
             "question_options": {"created": 0, "updated": 0, "skipped": 0, "errors": 0},
             "question_dependencies": {
@@ -1680,6 +1687,11 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
             lambda: self.import_call_workflow_steps(
                 data.get("call_workflow_steps", [])
             ),
+        )
+        # The forms calls own (depends on calls and checklists).
+        self._safe_import(
+            "call_owned_forms",
+            lambda: self.import_call_owned_forms(data.get("call_owned_forms", [])),
         )
         # A step's due date and opening in each round (depends on rounds and
         # the call's steps).
@@ -7057,6 +7069,25 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                         "checklist_type", "project_compliance"
                     ),
                 }
+                # An export from before organisations owned forms has no key:
+                # an existing form keeps its organisation then.
+                if "organization_uuid" in checklist_data:
+                    organization_uuid = checklist_data["organization_uuid"]
+                    organization = (
+                        Customer.objects.filter(uuid=organization_uuid).first()
+                        if organization_uuid
+                        else None
+                    )
+                    if organization_uuid and organization is None:
+                        self.stdout.write(
+                            self.style.WARNING(
+                                f"Skipping checklist {uuid}: organization "
+                                f"{organization_uuid} not found"
+                            )
+                        )
+                        self.stats["checklists"]["errors"] += 1
+                        continue
+                    defaults["organization"] = organization
 
                 if not self.dry_run:
                     existing_checklist = Checklist.objects.filter(uuid=uuid).first()
@@ -7098,6 +7129,57 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     )
                 )
                 self.stats["checklists"]["errors"] += 1
+
+    def import_call_owned_forms(self, owned_forms_data):
+        """Give calls their own forms. A call owns only a form of its own
+        organisation, and a form has one owning call."""
+        self.stdout.write("Importing call owned forms...")
+        stats = self.stats["call_owned_forms"]
+
+        for owned_data in owned_forms_data:
+            call_uuid = owned_data.get("call_uuid")
+            checklist_uuid = owned_data.get("checklist_uuid")
+            call = Call.objects.filter(uuid=call_uuid).first() if call_uuid else None
+            checklist = (
+                Checklist.objects.filter(uuid=checklist_uuid).first()
+                if checklist_uuid
+                else None
+            )
+            if self.dry_run and (call is None or checklist is None):
+                # Made earlier in this run, which a dry run does not keep.
+                stats["created"] += 1
+                continue
+            if call is None or checklist is None:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Skipping owned form {checklist_uuid}: call {call_uuid} "
+                        "or checklist not found"
+                    )
+                )
+                stats["errors"] += 1
+                continue
+            if checklist.organization_id != call.manager.customer_id:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Skipping owned form {checklist_uuid}: it is not of the "
+                        f"organization of call {call_uuid}"
+                    )
+                )
+                stats["errors"] += 1
+                continue
+
+            existing = CallOwnedForm.objects.filter(checklist=checklist).first()
+            if existing is None:
+                CallOwnedForm.objects.create(call=call, checklist=checklist)
+                stats["created"] += 1
+            elif existing.call_id == call.pk:
+                stats["skipped"] += 1
+            elif self.update_existing:
+                existing.call = call
+                existing.save(update_fields=["call"])
+                stats["updated"] += 1
+            else:
+                stats["skipped"] += 1
 
     def import_questions(self, questions_data):
         """Import question data."""

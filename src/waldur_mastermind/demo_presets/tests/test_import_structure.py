@@ -18,6 +18,7 @@ from django.utils import timezone
 
 from waldur_core.checklist.models import (
     Answer,
+    Checklist,
     ChecklistCompletion,
     Question,
     QuestionDependency,
@@ -99,6 +100,7 @@ from waldur_mastermind.proposal.models import (
     CallCOIConfiguration,
     CallManagingOrganisation,
     CallOfferingComponent,
+    CallOwnedForm,
     CallPanel,
     CallProposalRole,
     CallResourcePool,
@@ -2747,6 +2749,56 @@ class ImportStructureCommandTest(TestCase):
         )
         self.assertEqual(imported_checklist.name, "Test Checklist")
         self.assertEqual(imported_checklist.checklist_type, "project_compliance")
+
+    def _call_with_own_form(self):
+        call = proposal_factories.CallFactory()
+        form = checklist_factories.ChecklistFactory(organization=call.manager.customer)
+        CallOwnedForm.objects.create(call=call, checklist=form)
+        return call, form
+
+    def test_call_owned_form_survives_export_and_import(self):
+        call, form = self._call_with_own_form()
+        export_path = os.path.join(self.temp_dir, "export.json")
+        call_command("export_structure", "-o", export_path, stdout=StringIO())
+        CallOwnedForm.objects.all().delete()
+        Checklist.objects.filter(pk=form.pk).update(organization=None)
+
+        self._call_import_command("-i", export_path, "--update")
+
+        form.refresh_from_db()
+        self.assertEqual(form.organization, call.manager.customer)
+        self.assertEqual(form.call_ownership.call, call)
+
+    def test_call_does_not_own_a_form_of_another_organization(self):
+        call = proposal_factories.CallFactory()
+        form = checklist_factories.ChecklistFactory(
+            organization=structure_factories.CustomerFactory()
+        )
+        self._create_test_json(
+            {
+                "call_owned_forms": [
+                    {"call_uuid": call.uuid.hex, "checklist_uuid": form.uuid.hex}
+                ]
+            }
+        )
+
+        output = self._call_import_command("-i", self.test_file_path)
+
+        self.assertIn("is not of the organization of call", output)
+        self.assertFalse(CallOwnedForm.objects.exists())
+
+    def test_checklist_without_organization_key_keeps_its_organization(self):
+        customer = structure_factories.CustomerFactory()
+        form = checklist_factories.ChecklistFactory(organization=customer)
+        self._create_test_json(
+            {"checklists": [{"uuid": form.uuid.hex, "name": "Renamed"}]}
+        )
+
+        self._call_import_command("-i", self.test_file_path, "--update")
+
+        form.refresh_from_db()
+        self.assertEqual(form.name, "Renamed")
+        self.assertEqual(form.organization, customer)
 
     def test_enhanced_user_fields_import_export(self):
         """Test that additional user fields including token_lifetime, details, and notifications_enabled are properly exported and imported."""
