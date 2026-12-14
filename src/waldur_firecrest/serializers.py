@@ -1,10 +1,11 @@
 from rest_framework import serializers
 
 from waldur_core.core.chart_spec import ChartSpecSerializer
-from waldur_core.core.validators import BackendURLValidator
+from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import monitoring, scripts, workspace
+from .options import FirecrestPluginOptions
 
 TIME_WINDOW_CHOICES = list(workspace.WINDOW_SECONDS)
 
@@ -616,39 +617,8 @@ class HpcJobPerformanceSerializer(serializers.Serializer):
     warnings = serializers.ListField(child=serializers.CharField(), required=False)
 
 
-class FirecrestPluginOptionsSerializer(serializers.Serializer):
-    # BackendURLValidator, not URLField: FirecREST commonly sits next to
-    # Waldur under a single-label service name (http://firecrest:5000).
-    firecrest_api_url = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        validators=[BackendURLValidator(schemes=["http", "https"])],
-        help_text="FirecREST v2 API URL users of this SLURM offering work through "
-        "(jobs, files, cluster status). Must also be listed in the "
-        "FIRECREST_ALLOWED_API_URLS setting. Leave empty to run no jobs through "
-        "Waldur; with a slurm-monitor URL the workspace is then read-only.",
-    )
-    firecrest_system_name = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        help_text="Name of the cluster in FirecREST's systems list.",
-    )
-    slurm_monitor_api_url = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        validators=[BackendURLValidator(schemes=["http", "https"])],
-        help_text="slurm-monitor API URL (ending in /api/v2) with the cluster's "
-        "per-job samples (GPU, CPU, memory over time). Must also be listed in the "
-        "SLURM_MONITOR_ALLOWED_API_URLS setting. Leave empty to hide job performance. "
-        "Without FirecREST, the allocations get a read-only workspace from it: "
-        "jobs, their performance, job statistics and software.",
-    )
-    slurm_monitor_cluster_name = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        help_text="Name of the cluster in slurm-monitor (Sonar's cluster name).",
-    )
+FirecrestPluginOptionsSerializer = serializer_from_options(
+    FirecrestPluginOptions,
+    "FirecrestPluginOptionsSerializer",
+    module=__name__,
+)

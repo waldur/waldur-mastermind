@@ -7,19 +7,17 @@ from waldur_core.core import signals as core_signals
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
-from waldur_mastermind.marketplace.enums import (
-    INSTANCE_METRIC_KEYS,
-    VOLUME_METRIC_KEYS,
-)
 from waldur_mastermind.marketplace.offering_merge import (
     serializers as offering_merge_serializers,
 )
+from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace_openstack import metrics
 from waldur_mastermind.marketplace_openstack.utils import _apply_quotas
 from waldur_openstack import models as openstack_models
 from waldur_openstack import serializers as openstack_serializers
 
+from .options import OpenStackPluginOptions
 from .utils import get_external_ip
 
 
@@ -294,83 +292,8 @@ class InstanceMetricsFasterUpdatesSerializer(serializers.Serializer):
     hours = serializers.IntegerField(min_value=1, max_value=metrics.MAX_FAST_HOURS)
 
 
-class OpenStackPluginOptionsSerializer(serializers.Serializer):
-    pre_flight_check_enabled = serializers.BooleanField(
-        required=False,
-        help_text="Check the tenant's quotas before an instance is ordered",
-    )
-    default_internal_network_mtu = serializers.IntegerField(
-        required=False,
-        min_value=68,
-        max_value=9000,
-        help_text="If set, it will be used as a default MTU for the first network in a tenant",
-    )
-    max_instances = serializers.IntegerField(
-        required=False,
-        min_value=1,
-        help_text="Default limit for number of instances in OpenStack tenant",
-    )
-    max_volumes = serializers.IntegerField(
-        required=False,
-        min_value=1,
-        help_text="Default limit for number of volumes in OpenStack tenant",
-    )
-    max_security_groups = serializers.IntegerField(
-        required=False,
-        min_value=1,
-        help_text="Default limit for number of security groups in OpenStack tenant",
-    )
-    storage_mode = serializers.ChoiceField(
-        required=False,
-        choices=["fixed", "dynamic"],
-        help_text="Storage mode for OpenStack offering",
-    )
-    snapshot_size_limit_gb = serializers.IntegerField(
-        required=False,
-        min_value=1,
-        help_text="Default limit for snapshot size in GB",
-    )
-    lbaas_enabled = serializers.BooleanField(
-        required=False,
-        help_text="If True, Octavia LBaaS (load balancers) is intended to be available for tenants from this offering.",
-    )
-    usage_poll_interval_minutes = serializers.IntegerField(
-        required=False,
-        min_value=15,
-        max_value=1440,
-        help_text="Interval in minutes between usage polling for this offering (default: 60)",
-    )
-    instance_metrics_enabled = serializers.BooleanField(
-        required=False,
-        help_text="Collect custom metrics of the instances in tenants of this "
-        "offering and show them to their projects.",
-    )
-    instance_metrics = serializers.ListField(
-        child=serializers.ChoiceField(
-            choices=INSTANCE_METRIC_KEYS + VOLUME_METRIC_KEYS
-        ),
-        required=False,
-        allow_empty=True,
-        help_text="Instance and volume metrics shown to projects; empty shows "
-        "all of them.",
-    )
-    instance_metrics_poll_interval_minutes = serializers.IntegerField(
-        required=False,
-        min_value=5,
-        max_value=1440,
-        help_text="Minutes between custom metrics polls of each instance in "
-        "tenants of this offering (default: 360).",
-    )
-    billing_source = serializers.ChoiceField(
-        required=False,
-        choices=["quota", "placement"],
-        help_text="Source for OpenStack instance compute ComponentUsage: "
-        "'quota' (flavor-derived Nova quota, default) or 'placement' "
-        "(Placement allocations; also bills VGPU/PCI/custom resource classes).",
-    )
-    bill_inactive_instances = serializers.BooleanField(
-        required=False,
-        help_text="Bill the cores, RAM and other compute of instances that are "
-        "not running (SHUTOFF, SUSPENDED, SHELVED, SHELVED_OFFLOADED) under "
-        "usage-based billing (default: true). Storage is billed either way.",
-    )
+OpenStackPluginOptionsSerializer = serializer_from_options(
+    OpenStackPluginOptions,
+    "OpenStackPluginOptionsSerializer",
+    module=__name__,
+)

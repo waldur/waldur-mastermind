@@ -1,5 +1,5 @@
 from collections.abc import Iterable
-from typing import Literal
+from typing import Literal, get_args
 
 from django.db import models
 from django.utils.translation import gettext_lazy as _
@@ -816,20 +816,13 @@ class S3VersioningStatuses:
     )
 
 
-class S3BrowserFlavors:
+class S3BrowserFlavors(models.TextChoices):
     """The kind of S3 gateway behind an offering's resources."""
 
-    GENERIC = "generic"
-    CEPH = "ceph"
-    MINIO = "minio"
-    GARAGE = "garage"
-
-    CHOICES = (
-        (GENERIC, "Other S3-compatible gateway"),
-        (CEPH, "Ceph RADOS Gateway"),
-        (MINIO, "MinIO-compatible (MinIO, RustFS)"),
-        (GARAGE, "Garage"),
-    )
+    GENERIC = "generic", "Other S3-compatible gateway"
+    CEPH = "ceph", "Ceph RADOS Gateway"
+    MINIO = "minio", "MinIO-compatible (MinIO, RustFS)"
+    GARAGE = "garage", "Garage"
 
 
 class OrderFlowChoices:
@@ -854,15 +847,19 @@ DEPLOYMENT_MODE_SELF_MANAGED = "self_managed"
 OPENSTACK_RAM_TYPE = "ram"
 OPENSTACK_CORES_TYPE = "cores"
 OPENSTACK_STORAGE_TYPE = "storage"
-INSTANCE_METRIC_KEYS = (
+InstanceMetricKey = Literal[
     "vm.cpu.utilization",
     "vm.cpu.time",
     "vm.memory.utilization",
     "vm.network.io",
     "vm.disk.io",
     "vm.disk.operations",
-)
-VOLUME_METRIC_KEYS = ("volume.io", "volume.operations")
+]
+VolumeMetricKey = Literal["volume.io", "volume.operations"]
+MetricKey = Literal[InstanceMetricKey, VolumeMetricKey]
+
+INSTANCE_METRIC_KEYS: tuple[InstanceMetricKey, ...] = get_args(InstanceMetricKey)
+VOLUME_METRIC_KEYS: tuple[VolumeMetricKey, ...] = get_args(VolumeMetricKey)
 
 # Resource.slug is a SlugField (max_length 50). When slug generation is customized
 # on the offering (via a slug template or a custom length), the slug is bounded by
