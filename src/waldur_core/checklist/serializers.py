@@ -1922,6 +1922,25 @@ class AnswerSubmitResponseSerializer(serializers.Serializer):
     completion = ChecklistCompletionSerializer()
 
 
+class QuestionPlacementSerializer(serializers.Serializer):
+    uuid = serializers.UUIDField(help_text=_("A top-level question of the form."))
+    section = serializers.UUIDField(
+        allow_null=True,
+        required=False,
+        default=None,
+        help_text=_("The section to show it under, or null for none."),
+    )
+
+
+class ChecklistReorderSerializer(serializers.Serializer):
+    questions = QuestionPlacementSerializer(
+        many=True,
+        help_text=_(
+            "Every top-level question of the form, once each, in the new order."
+        ),
+    )
+
+
 class ChecklistShortSerializer(serializers.Serializer):
     uuid = serializers.UUIDField()
     name = serializers.CharField()

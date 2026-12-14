@@ -1,9 +1,9 @@
 from django.db import transaction
 
-from . import models, tasks
+from . import locks, models, tasks
 
 
-def _recompute_completions(checklist_id):
+def recompute_completions(checklist_id):
     # A checklist nobody has answered yet, such as one being built or
     # imported, has nothing to recompute.
     if not models.ChecklistCompletion.objects.filter(
@@ -57,11 +57,11 @@ def recompute_completions_on_question_change(
     previous = getattr(instance, "_previous_completion_fields", None)
     current = tuple(getattr(instance, field) for field in COMPLETION_FIELDS)
     if (created and instance.required) or (previous and previous != current):
-        _recompute_completions(instance.checklist_id)
+        recompute_completions(instance.checklist_id)
 
 
 def recompute_completions_on_question_delete(sender, instance, **kwargs):
-    _recompute_completions(instance.checklist_id)
+    recompute_completions(instance.checklist_id)
 
 
 def recompute_completions_on_dependency_change(sender, instance, raw=False, **kwargs):
@@ -76,4 +76,10 @@ def recompute_completions_on_dependency_change(sender, instance, raw=False, **kw
         .first()
     )
     if checklist_id is not None:
-        _recompute_completions(checklist_id)
+        recompute_completions(checklist_id)
+
+
+def lock_checklist_on_delete(sender, instance, **kwargs):
+    # Sent inside the delete's transaction before any row goes: the form is
+    # locked before its questions are deleted, as every change to it does.
+    locks.lock_checklists([instance])
