@@ -330,7 +330,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             "the group's answer, one value per row."
         ),
     )
-    section = models.ForeignKey(
+    section = models.ForeignKey["Question"](
         to="self",
         on_delete=models.SET_NULL,
         null=True,
