@@ -60,6 +60,9 @@ class MarketplaceConfig(AppConfig):
         from waldur_mastermind.marketplace.orders import events as orders_events
         from waldur_mastermind.marketplace.orders import handlers as orders_handlers
         from waldur_mastermind.marketplace.posix import handlers as posix_handlers
+        from waldur_mastermind.marketplace.posix import (
+            serializers as posix_serializers,
+        )
         from waldur_mastermind.marketplace.resource_projects import (
             role_scope as resource_projects_role_scope,
         )
@@ -545,6 +548,8 @@ class MarketplaceConfig(AppConfig):
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.create_checklist_completions_for_existing_users",
         )
+
+        manager.register_plugin_options(posix_serializers.GLAuthPluginOptionsSerializer)
 
         manager.register(
             PluginSpec(

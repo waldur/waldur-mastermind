@@ -139,3 +139,11 @@ class ScriptDryRunResponseSerializer(serializers.Serializer):
 
 class ScriptAsyncDryRunResponseSerializer(serializers.Serializer):
     uuid = serializers.UUIDField()
+
+
+class ScriptPluginOptionsSerializer(serializers.Serializer):
+    auto_approve_marketplace_script = serializers.BooleanField(
+        required=False,
+        default=True,
+        help_text="If set to False, all orders require manual provider approval, including for service provider owners and staff",
+    )

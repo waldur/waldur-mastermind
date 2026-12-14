@@ -236,6 +236,7 @@ depends_on = [
     "waldur_mastermind.marketplace.accounts",
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.maintenance",
+    "waldur_mastermind.marketplace.plugins",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.slurm_qos",
     "waldur_mastermind.marketplace.software_catalog",

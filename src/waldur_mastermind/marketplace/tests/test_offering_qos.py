@@ -9,12 +9,12 @@ from rest_framework import status, test
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ServiceProviderRole
 from waldur_mastermind.marketplace import models
-from waldur_mastermind.marketplace.catalog.serializers import (
-    AgentPluginOptionsSerializer,
-)
 from waldur_mastermind.marketplace.migrations._backfill_offering_qos import backfill_qos
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
+from waldur_mastermind.marketplace_site_agent.serializers import (
+    AgentPluginOptionsSerializer,
+)
 
 
 class EnforceQoSPluginOptionTest(test.APITestCase):

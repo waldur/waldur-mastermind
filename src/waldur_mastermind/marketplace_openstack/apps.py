@@ -71,6 +71,7 @@ class MarketplaceOpenStackConfig(AppConfig):
             handlers,
             importers,
             processors,
+            serializers,
             utils,
         )
 
@@ -119,6 +120,7 @@ class MarketplaceOpenStackConfig(AppConfig):
                 resource_importer=importers.import_tenant,
                 pull_resource_executor=openstack_executors.TenantPullExecutor,
                 is_interruptible=True,
+                plugin_options_serializer=serializers.OpenStackPluginOptionsSerializer,
             )
         )
 
