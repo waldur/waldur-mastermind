@@ -16778,6 +16778,24 @@ class WorkflowCheckFindingSerializer(serializers.Serializer):
     )
     message = serializers.CharField()
     because = WorkflowDescriptionRefSerializer(many=True)
+    form = serializers.CharField(
+        allow_null=True, help_text="Name of the form; null unless about a form."
+    )
+    form_uuid = serializers.CharField(
+        allow_null=True,
+        help_text="UUID of the form; null unless about a form of a call.",
+    )
+    question = serializers.CharField(
+        allow_null=True,
+        help_text="Text of the question; null unless about one question.",
+    )
+    question_uuid = serializers.CharField(
+        allow_null=True,
+        help_text=(
+            "UUID of the question; null unless about one question of a "
+            "call's form. A template's forms have no question UUIDs."
+        ),
+    )
 
 
 class WorkflowCheckSummarySerializer(serializers.Serializer):

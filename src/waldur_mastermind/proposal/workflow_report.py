@@ -247,6 +247,8 @@ def _finding_where(finding) -> str:
     if finding.get("step"):
         name = finding.get("step_name") or finding["step"]
         return f"{name}: {field}" if field else name
+    if finding.get("form"):
+        return _("Form: {form}").format(form=finding["form"])
     return _("Call: {setting}").format(setting=field) if field else _("Call")
 
 
