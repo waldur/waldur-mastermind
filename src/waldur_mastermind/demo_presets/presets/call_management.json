@@ -14,6 +14,7 @@
       "Affinity-based reviewer-proposal matching and algorithm-generated assignments",
       "Reviewer performance tracking, financial interest disclosure and compliance certification",
       "Proposal compliance checklists answered by the applicant teams",
+      "Regular Access application form: two sections, a question shown only for continuations, PDF-only research plan, a node count with limits and a key team members table; the Global Climate Model Enhancement draft leaves its Team and data section to the applicant",
       "AI for Science: expert evaluation, a consensus report when expert scores diverge, an accepted proposal provisioned into its project",
       "Extreme Scale: two partitions of different hosting entities, rapporteurs, scientific reviewers and the Access Resource Committee",
       "Extreme Scale: a proposal at its technical assessment, waiting for each partition's offering managers",
@@ -569,6 +570,12 @@
       "name": "Technical assessment",
       "description": "Structured technical feasibility assessment completed by the responsible role during the technical_assessment workflow step.",
       "checklist_type": "workflow_step"
+    },
+    {
+      "uuid": "cb100000000000000000000000000004",
+      "name": "Regular Access application form",
+      "description": "What a Regular Access applicant tells the JU beyond the proposal itself: whether the project continues an earlier allocation, how far its code scales, its research plan, its team and its data.",
+      "checklist_type": "proposal_compliance"
     }
   ],
   "questions": [
@@ -599,7 +606,13 @@
       "question_type": "file",
       "required": false,
       "order": 3,
-      "user_guidance": "Upload a copy of your ethics approval certificate or letter. Accepted formats: PDF, DOC, DOCX."
+      "user_guidance": "Upload a copy of your ethics approval certificate or letter. PDF only.",
+      "allowed_file_types": [
+        ".pdf"
+      ],
+      "allowed_mime_types": [
+        "application/pdf"
+      ]
     },
     {
       "uuid": "cb200000000000000000000000000004",
@@ -661,26 +674,27 @@
       "required": true,
       "order": 2,
       "user_guidance": "Eligible countries include EU member states, EEA countries, and associated countries. Check the call documentation for the full list.",
-      "review_answer_value": false,
-      "operator": "equals"
+      "review_answer_value": true,
+      "operator": "not_equals"
     },
     {
       "uuid": "cb200000000000000000000000000103",
       "checklist_uuid": "cb100000000000000000000000000002",
       "description": "Specify the country where your institution is located",
-      "question_type": "text_input",
+      "question_type": "country",
       "required": false,
       "order": 3,
-      "user_guidance": "If your country is not in the eligible list, provide the country name for review."
+      "user_guidance": "Asked only when the country is not on the eligible list, for review."
     },
     {
       "uuid": "cb200000000000000000000000000104",
       "checklist_uuid": "cb100000000000000000000000000002",
       "description": "Year your institution was established",
-      "question_type": "number",
+      "question_type": "year",
       "required": true,
       "order": 4,
-      "user_guidance": "Enter the founding year of your institution (e.g., 1950)."
+      "user_guidance": "Enter the founding year of your institution (e.g., 1950).",
+      "min_value": 1088
     },
     {
       "uuid": "cb200000000000000000000000000105",
@@ -698,7 +712,13 @@
       "question_type": "file",
       "required": true,
       "order": 6,
-      "user_guidance": "Upload official documentation proving your institution's legal status. Accepted formats: PDF, DOC, DOCX."
+      "user_guidance": "Upload official documentation proving your institution's legal status. PDF only.",
+      "allowed_file_types": [
+        ".pdf"
+      ],
+      "allowed_mime_types": [
+        "application/pdf"
+      ]
     },
     {
       "uuid": "cb200000000000000000000000000107",
@@ -752,7 +772,13 @@
       "question_type": "multiple_files",
       "required": false,
       "order": 12,
-      "user_guidance": "Upload any additional documentation supporting your eligibility (letters of support, collaboration agreements, etc.)."
+      "user_guidance": "Upload any additional documentation supporting your eligibility (letters of support, collaboration agreements, etc.). PDF only.",
+      "allowed_file_types": [
+        ".pdf"
+      ],
+      "allowed_mime_types": [
+        "application/pdf"
+      ]
     },
     {
       "uuid": "cb200000000000000000000000000113",
@@ -785,6 +811,133 @@
       "user_guidance": "Explain the reasoning behind the feasibility decision.",
       "review_answer_value": null,
       "operator": "equals"
+    },
+    {
+      "uuid": "cb200000000000000000000000000401",
+      "checklist_uuid": "cb100000000000000000000000000004",
+      "description": "Project",
+      "question_type": "section",
+      "required": false,
+      "order": 1,
+      "user_guidance": "The project, and the earlier allocation it continues if any."
+    },
+    {
+      "uuid": "cb200000000000000000000000000402",
+      "checklist_uuid": "cb100000000000000000000000000004",
+      "description": "Is this a new project or the continuation of an earlier EuroHPC allocation?",
+      "question_type": "single_select",
+      "required": true,
+      "order": 2,
+      "section_uuid": "cb200000000000000000000000000401"
+    },
+    {
+      "uuid": "cb200000000000000000000000000403",
+      "checklist_uuid": "cb100000000000000000000000000004",
+      "description": "Project ID of the earlier allocation",
+      "question_type": "text_input",
+      "required": true,
+      "order": 3,
+      "section_uuid": "cb200000000000000000000000000401",
+      "user_guidance": "As in its award letter, e.g. EHPC-REG-2025R02-042."
+    },
+    {
+      "uuid": "cb200000000000000000000000000404",
+      "checklist_uuid": "cb100000000000000000000000000004",
+      "description": "Largest number of nodes the code has run on efficiently",
+      "question_type": "number",
+      "required": true,
+      "order": 4,
+      "section_uuid": "cb200000000000000000000000000401",
+      "min_value": 1,
+      "max_value": 4096,
+      "user_guidance": "Show the scaling behind this number in the research plan."
+    },
+    {
+      "uuid": "cb200000000000000000000000000405",
+      "checklist_uuid": "cb100000000000000000000000000004",
+      "description": "Research plan",
+      "question_type": "file",
+      "required": true,
+      "order": 5,
+      "section_uuid": "cb200000000000000000000000000401",
+      "allowed_file_types": [
+        ".pdf"
+      ],
+      "allowed_mime_types": [
+        "application/pdf"
+      ],
+      "max_file_size_mb": 10,
+      "user_guidance": "One PDF of at most 10 MB: the scientific case, the work plan and the scaling data."
+    },
+    {
+      "uuid": "cb200000000000000000000000000406",
+      "checklist_uuid": "cb100000000000000000000000000004",
+      "description": "Team and data",
+      "question_type": "section",
+      "required": false,
+      "order": 6,
+      "user_guidance": "Who will work on the project, and what becomes of its data."
+    },
+    {
+      "uuid": "cb200000000000000000000000000407",
+      "checklist_uuid": "cb100000000000000000000000000004",
+      "description": "Key team members",
+      "question_type": "repeating_group",
+      "required": true,
+      "order": 7,
+      "section_uuid": "cb200000000000000000000000000406",
+      "min_items": 1,
+      "max_items": 5,
+      "user_guidance": "The principal investigator first, then up to four people who will run jobs."
+    },
+    {
+      "uuid": "cb200000000000000000000000000408",
+      "checklist_uuid": "cb100000000000000000000000000004",
+      "description": "Name",
+      "question_type": "text_input",
+      "required": true,
+      "order": 1,
+      "parent_uuid": "cb200000000000000000000000000407"
+    },
+    {
+      "uuid": "cb200000000000000000000000000409",
+      "checklist_uuid": "cb100000000000000000000000000004",
+      "description": "Role",
+      "question_type": "single_select",
+      "required": true,
+      "order": 2,
+      "parent_uuid": "cb200000000000000000000000000407"
+    },
+    {
+      "uuid": "cb200000000000000000000000000410",
+      "checklist_uuid": "cb100000000000000000000000000004",
+      "description": "Institution",
+      "question_type": "text_input",
+      "required": true,
+      "order": 3,
+      "parent_uuid": "cb200000000000000000000000000407"
+    },
+    {
+      "uuid": "cb200000000000000000000000000411",
+      "checklist_uuid": "cb100000000000000000000000000004",
+      "description": "How will the project store and share the data it produces?",
+      "question_type": "text_area",
+      "required": true,
+      "order": 8,
+      "section_uuid": "cb200000000000000000000000000406",
+      "user_guidance": "Where the data lives during and after the allocation, and what will be published under which licence."
+    },
+    {
+      "uuid": "cb200000000000000000000000000412",
+      "checklist_uuid": "cb100000000000000000000000000004",
+      "description": "Will the project's results be published openly?",
+      "question_type": "boolean",
+      "required": true,
+      "order": 9,
+      "section_uuid": "cb200000000000000000000000000406",
+      "user_guidance": "Regular Access is for open research: a project that cannot publish its results is reviewed by the JU first.",
+      "review_answer_value": true,
+      "operator": "not_equals"
     }
   ],
   "question_options": [
@@ -931,6 +1084,42 @@
       "question_uuid": "cb200000000000000000000000000201",
       "label": "Not feasible",
       "order": 3
+    },
+    {
+      "uuid": "cb300000000000000000000000000411",
+      "question_uuid": "cb200000000000000000000000000402",
+      "label": "New project",
+      "order": 1
+    },
+    {
+      "uuid": "cb300000000000000000000000000412",
+      "question_uuid": "cb200000000000000000000000000402",
+      "label": "Continuation",
+      "order": 2
+    },
+    {
+      "uuid": "cb300000000000000000000000000413",
+      "question_uuid": "cb200000000000000000000000000409",
+      "label": "Principal investigator",
+      "order": 1
+    },
+    {
+      "uuid": "cb300000000000000000000000000414",
+      "question_uuid": "cb200000000000000000000000000409",
+      "label": "Co-investigator",
+      "order": 2
+    },
+    {
+      "uuid": "cb300000000000000000000000000415",
+      "question_uuid": "cb200000000000000000000000000409",
+      "label": "Postdoctoral researcher",
+      "order": 3
+    },
+    {
+      "uuid": "cb300000000000000000000000000416",
+      "question_uuid": "cb200000000000000000000000000409",
+      "label": "PhD student",
+      "order": 4
     }
   ],
   "question_dependencies": [
@@ -984,49 +1173,18 @@
       "depends_on_question_uuid": "cb200000000000000000000000000110",
       "required_answer_value": true,
       "operator": "equals"
+    },
+    {
+      "uuid": "cb400000000000000000000000000401",
+      "question_uuid": "cb200000000000000000000000000403",
+      "depends_on_question_uuid": "cb200000000000000000000000000402",
+      "required_answer_value": [
+        "cb300000000000000000000000000412"
+      ],
+      "operator": "in"
     }
   ],
   "checklist_completions": [
-    {
-      "uuid": "cc100000000000000000000000000001",
-      "checklist_uuid": "cb100000000000000000000000000001",
-      "scope_content_type": "proposal.proposal",
-      "scope_object_uuid": "ca600000000000000000000000000001",
-      "is_complete": true,
-      "_comment": "Research Ethics checklist for Quantum Error Correction proposal"
-    },
-    {
-      "uuid": "cc100000000000000000000000000002",
-      "checklist_uuid": "cb100000000000000000000000000002",
-      "scope_content_type": "proposal.proposal",
-      "scope_object_uuid": "ca600000000000000000000000000001",
-      "is_complete": true,
-      "_comment": "Admin Eligibility checklist for Quantum Error Correction proposal"
-    },
-    {
-      "uuid": "cc100000000000000000000000000003",
-      "checklist_uuid": "cb100000000000000000000000000001",
-      "scope_content_type": "proposal.proposal",
-      "scope_object_uuid": "ca600000000000000000000000000002",
-      "is_complete": true,
-      "_comment": "Research Ethics checklist for Battery Materials proposal"
-    },
-    {
-      "uuid": "cc100000000000000000000000000004",
-      "checklist_uuid": "cb100000000000000000000000000002",
-      "scope_content_type": "proposal.proposal",
-      "scope_object_uuid": "ca600000000000000000000000000002",
-      "is_complete": true,
-      "_comment": "Admin Eligibility checklist for Battery Materials proposal"
-    },
-    {
-      "uuid": "cc100000000000000000000000000005",
-      "checklist_uuid": "cb100000000000000000000000000001",
-      "scope_content_type": "proposal.proposal",
-      "scope_object_uuid": "ca600000000000000000000000000006",
-      "is_complete": true,
-      "_comment": "Research Ethics checklist for Molecular Dynamics proposal (accepted)"
-    },
     {
       "uuid": "cc100000000000000000000000000006",
       "checklist_uuid": "cb100000000000000000000000000002",
@@ -1034,14 +1192,6 @@
       "scope_object_uuid": "ca600000000000000000000000000006",
       "is_complete": true,
       "_comment": "Admin Eligibility checklist for Molecular Dynamics proposal (accepted)"
-    },
-    {
-      "uuid": "cc100000000000000000000000000007",
-      "checklist_uuid": "cb100000000000000000000000000001",
-      "scope_content_type": "proposal.proposal",
-      "scope_object_uuid": "ca600000000000000000000000000004",
-      "is_complete": true,
-      "_comment": "Research Ethics checklist for LLM Fine-tuning proposal"
     },
     {
       "uuid": "cc100000000000000000000000000008",
@@ -1096,46 +1246,6 @@
       "is_complete": true
     },
     {
-      "uuid": "cc100000000000000000000000000101",
-      "checklist_uuid": "cb100000000000000000000000000001",
-      "scope_content_type": "proposal.proposal",
-      "scope_object_uuid": "ca60000000000000000000000000000c",
-      "is_complete": true,
-      "_comment": "Compliance checklist for Astrophysical Simulation Project"
-    },
-    {
-      "uuid": "cc100000000000000000000000000102",
-      "checklist_uuid": "cb100000000000000000000000000001",
-      "scope_content_type": "proposal.proposal",
-      "scope_object_uuid": "ca60000000000000000000000000000d",
-      "is_complete": true,
-      "_comment": "Compliance checklist for Exascale Turbulence Simulation"
-    },
-    {
-      "uuid": "cc100000000000000000000000000103",
-      "checklist_uuid": "cb100000000000000000000000000001",
-      "scope_content_type": "proposal.proposal",
-      "scope_object_uuid": "ca60000000000000000000000000000e",
-      "is_complete": true,
-      "_comment": "Compliance checklist for Cryo-EM Density Map Refinement"
-    },
-    {
-      "uuid": "cc100000000000000000000000000104",
-      "checklist_uuid": "cb100000000000000000000000000001",
-      "scope_content_type": "proposal.proposal",
-      "scope_object_uuid": "ca60000000000000000000000000000f",
-      "is_complete": true,
-      "_comment": "Compliance checklist for Photonic Quantum Networking"
-    },
-    {
-      "uuid": "cc100000000000000000000000000105",
-      "checklist_uuid": "cb100000000000000000000000000001",
-      "scope_content_type": "proposal.proposal",
-      "scope_object_uuid": "ca600000000000000000000000000010",
-      "is_complete": true,
-      "_comment": "Compliance checklist for Fusion Plasma Turbulence Modeling"
-    },
-    {
       "uuid": "cc100000000000000000000000000106",
       "checklist_uuid": "cb100000000000000000000000000002",
       "scope_content_type": "proposal.proposal",
@@ -1150,235 +1260,89 @@
       "scope_object_uuid": "ca600000000000000000000000000007",
       "is_complete": true,
       "_comment": "Compliance checklist for Weather Prediction Neural Network"
+    },
+    {
+      "uuid": "cc100000000000000000000000000401",
+      "checklist_uuid": "cb100000000000000000000000000004",
+      "scope_content_type": "proposal.proposal",
+      "scope_object_uuid": "ca600000000000000000000000000001",
+      "is_complete": true,
+      "_comment": "Regular Access application form of Quantum Error Correction Simulations"
+    },
+    {
+      "uuid": "cc100000000000000000000000000402",
+      "checklist_uuid": "cb100000000000000000000000000004",
+      "scope_content_type": "proposal.proposal",
+      "scope_object_uuid": "ca600000000000000000000000000002",
+      "is_complete": true,
+      "_comment": "Regular Access application form of Novel Battery Materials Discovery"
+    },
+    {
+      "uuid": "cc100000000000000000000000000403",
+      "checklist_uuid": "cb100000000000000000000000000004",
+      "scope_content_type": "proposal.proposal",
+      "scope_object_uuid": "ca60000000000000000000000000000c",
+      "is_complete": true,
+      "_comment": "Regular Access application form of Astrophysical Simulation Project"
+    },
+    {
+      "uuid": "cc100000000000000000000000000404",
+      "checklist_uuid": "cb100000000000000000000000000004",
+      "scope_content_type": "proposal.proposal",
+      "scope_object_uuid": "ca60000000000000000000000000000d",
+      "is_complete": true,
+      "_comment": "Regular Access application form of Exascale Turbulence Simulation"
+    },
+    {
+      "uuid": "cc100000000000000000000000000405",
+      "checklist_uuid": "cb100000000000000000000000000004",
+      "scope_content_type": "proposal.proposal",
+      "scope_object_uuid": "ca60000000000000000000000000000e",
+      "is_complete": true,
+      "_comment": "Regular Access application form of Cryo-EM Density Map Refinement"
+    },
+    {
+      "uuid": "cc100000000000000000000000000406",
+      "checklist_uuid": "cb100000000000000000000000000004",
+      "scope_content_type": "proposal.proposal",
+      "scope_object_uuid": "ca60000000000000000000000000000f",
+      "is_complete": true,
+      "_comment": "Regular Access application form of Photonic Quantum Networking"
+    },
+    {
+      "uuid": "cc100000000000000000000000000407",
+      "checklist_uuid": "cb100000000000000000000000000004",
+      "scope_content_type": "proposal.proposal",
+      "scope_object_uuid": "ca600000000000000000000000000010",
+      "is_complete": true,
+      "_comment": "Regular Access application form of Fusion Plasma Turbulence Modeling"
+    },
+    {
+      "uuid": "cc100000000000000000000000000408",
+      "checklist_uuid": "cb100000000000000000000000000004",
+      "scope_content_type": "proposal.proposal",
+      "scope_object_uuid": "ca600000000000000000000000000003",
+      "is_complete": false,
+      "_comment": "Regular Access application form of the Global Climate Model Enhancement draft: the Team and data section is left for the applicant"
+    },
+    {
+      "uuid": "cc100000000000000000000000000409",
+      "checklist_uuid": "cb100000000000000000000000000002",
+      "scope_content_type": "proposal.proposal",
+      "scope_object_uuid": "ca60000000000000000000000000000b",
+      "is_complete": true,
+      "_comment": "Administrative Eligibility of the Drug Discovery AI Platform draft"
     }
   ],
   "answers": [
-    {
-      "uuid": "ca100000000000000000000000000001",
-      "user_uuid": "a4000000000000000000000000000006",
-      "question_uuid": "cb200000000000000000000000000001",
-      "completion_uuid": "cc100000000000000000000000000001",
-      "answer_data": false,
-      "_comment": "Quantum Error Correction: No human subjects involved"
-    },
-    {
-      "uuid": "ca100000000000000000000000000002",
-      "user_uuid": "a4000000000000000000000000000006",
-      "question_uuid": "cb200000000000000000000000000004",
-      "completion_uuid": "cc100000000000000000000000000001",
-      "answer_data": [
-        "cb300000000000000000000000000001"
-      ],
-      "_comment": "Quantum Error Correction: No personal data"
-    },
-    {
-      "uuid": "ca100000000000000000000000000003",
-      "user_uuid": "a4000000000000000000000000000006",
-      "question_uuid": "cb200000000000000000000000000006",
-      "completion_uuid": "cc100000000000000000000000000001",
-      "answer_data": false,
-      "_comment": "Quantum Error Correction: No international data transfer"
-    },
-    {
-      "uuid": "ca100000000000000000000000000004",
-      "user_uuid": "a4000000000000000000000000000006",
-      "question_uuid": "cb200000000000000000000000000101",
-      "completion_uuid": "cc100000000000000000000000000002",
-      "answer_data": "cb300000000000000000000000000101",
-      "_comment": "Quantum Error Correction: University institution type"
-    },
-    {
-      "uuid": "ca100000000000000000000000000005",
-      "user_uuid": "a4000000000000000000000000000006",
-      "question_uuid": "cb200000000000000000000000000102",
-      "completion_uuid": "cc100000000000000000000000000002",
-      "answer_data": true,
-      "_comment": "Quantum Error Correction: Eligible country"
-    },
-    {
-      "uuid": "ca100000000000000000000000000006",
-      "user_uuid": "a4000000000000000000000000000006",
-      "question_uuid": "cb200000000000000000000000000104",
-      "completion_uuid": "cc100000000000000000000000000002",
-      "answer_data": 1920,
-      "_comment": "Quantum Error Correction: Institution founded in 1920"
-    },
-    {
-      "uuid": "ca100000000000000000000000000007",
-      "user_uuid": "a4000000000000000000000000000006",
-      "question_uuid": "cb200000000000000000000000000105",
-      "completion_uuid": "cc100000000000000000000000000002",
-      "answer_data": "2020-06-15",
-      "_comment": "Quantum Error Correction: Accreditation date"
-    },
-    {
-      "uuid": "ca100000000000000000000000000008",
-      "user_uuid": "a4000000000000000000000000000006",
-      "question_uuid": "cb200000000000000000000000000107",
-      "completion_uuid": "cc100000000000000000000000000002",
-      "answer_data": false,
-      "_comment": "Quantum Error Correction: No existing funding"
-    },
-    {
-      "uuid": "ca100000000000000000000000000009",
-      "user_uuid": "a4000000000000000000000000000006",
-      "question_uuid": "cb200000000000000000000000000109",
-      "completion_uuid": "cc100000000000000000000000000002",
-      "answer_data": [
-        "cb300000000000000000000000000201",
-        "cb300000000000000000000000000203"
-      ],
-      "_comment": "Quantum Error Correction: Physics and Computer Science research areas"
-    },
-    {
-      "uuid": "ca10000000000000000000000000000a",
-      "user_uuid": "a4000000000000000000000000000006",
-      "question_uuid": "cb200000000000000000000000000110",
-      "completion_uuid": "cc100000000000000000000000000002",
-      "answer_data": false,
-      "_comment": "Quantum Error Correction: No dual submissions"
-    },
-    {
-      "uuid": "ca10000000000000000000000000000b",
-      "user_uuid": "a4000000000000000000000000000006",
-      "question_uuid": "cb200000000000000000000000000113",
-      "completion_uuid": "cc100000000000000000000000000002",
-      "answer_data": true,
-      "_comment": "Quantum Error Correction: Eligibility confirmation"
-    },
-    {
-      "uuid": "ca100000000000000000000000000101",
-      "user_uuid": "a4000000000000000000000000000007",
-      "question_uuid": "cb200000000000000000000000000001",
-      "completion_uuid": "cc100000000000000000000000000003",
-      "answer_data": false,
-      "_comment": "Battery Materials: No human subjects"
-    },
-    {
-      "uuid": "ca100000000000000000000000000102",
-      "user_uuid": "a4000000000000000000000000000007",
-      "question_uuid": "cb200000000000000000000000000004",
-      "completion_uuid": "cc100000000000000000000000000003",
-      "answer_data": [
-        "cb300000000000000000000000000001"
-      ],
-      "_comment": "Battery Materials: No personal data"
-    },
-    {
-      "uuid": "ca100000000000000000000000000103",
-      "user_uuid": "a4000000000000000000000000000007",
-      "question_uuid": "cb200000000000000000000000000006",
-      "completion_uuid": "cc100000000000000000000000000003",
-      "answer_data": false,
-      "_comment": "Battery Materials: No international data transfer"
-    },
-    {
-      "uuid": "ca100000000000000000000000000104",
-      "user_uuid": "a4000000000000000000000000000007",
-      "question_uuid": "cb200000000000000000000000000101",
-      "completion_uuid": "cc100000000000000000000000000004",
-      "answer_data": "cb300000000000000000000000000101",
-      "_comment": "Battery Materials: University institution"
-    },
-    {
-      "uuid": "ca100000000000000000000000000105",
-      "user_uuid": "a4000000000000000000000000000007",
-      "question_uuid": "cb200000000000000000000000000102",
-      "completion_uuid": "cc100000000000000000000000000004",
-      "answer_data": true,
-      "_comment": "Battery Materials: Eligible country"
-    },
-    {
-      "uuid": "ca100000000000000000000000000106",
-      "user_uuid": "a4000000000000000000000000000007",
-      "question_uuid": "cb200000000000000000000000000104",
-      "completion_uuid": "cc100000000000000000000000000004",
-      "answer_data": 1891,
-      "_comment": "Battery Materials: Caltech founded 1891"
-    },
-    {
-      "uuid": "ca100000000000000000000000000107",
-      "user_uuid": "a4000000000000000000000000000007",
-      "question_uuid": "cb200000000000000000000000000105",
-      "completion_uuid": "cc100000000000000000000000000004",
-      "answer_data": "2019-01-10",
-      "_comment": "Battery Materials: Accreditation date"
-    },
-    {
-      "uuid": "ca100000000000000000000000000108",
-      "user_uuid": "a4000000000000000000000000000007",
-      "question_uuid": "cb200000000000000000000000000107",
-      "completion_uuid": "cc100000000000000000000000000004",
-      "answer_data": true,
-      "_comment": "Battery Materials: Has existing funding"
-    },
-    {
-      "uuid": "ca100000000000000000000000000109",
-      "user_uuid": "a4000000000000000000000000000007",
-      "question_uuid": "cb200000000000000000000000000108",
-      "completion_uuid": "cc100000000000000000000000000004",
-      "answer_data": "NSF DMR-2034567: $500,000 for theoretical materials modeling (2024-2027). DOE BES grant: $200,000 for battery research collaboration (2023-2025).",
-      "_comment": "Battery Materials: Existing funding details"
-    },
-    {
-      "uuid": "ca10000000000000000000000000010a",
-      "user_uuid": "a4000000000000000000000000000007",
-      "question_uuid": "cb200000000000000000000000000109",
-      "completion_uuid": "cc100000000000000000000000000004",
-      "answer_data": [
-        "cb300000000000000000000000000202",
-        "cb300000000000000000000000000204"
-      ],
-      "_comment": "Battery Materials: Chemistry and Materials Science research areas"
-    },
-    {
-      "uuid": "ca10000000000000000000000000010b",
-      "user_uuid": "a4000000000000000000000000000007",
-      "question_uuid": "cb200000000000000000000000000110",
-      "completion_uuid": "cc100000000000000000000000000004",
-      "answer_data": false,
-      "_comment": "Battery Materials: No dual submissions"
-    },
-    {
-      "uuid": "ca10000000000000000000000000010c",
-      "user_uuid": "a4000000000000000000000000000007",
-      "question_uuid": "cb200000000000000000000000000113",
-      "completion_uuid": "cc100000000000000000000000000004",
-      "answer_data": true,
-      "_comment": "Battery Materials: Eligibility confirmed"
-    },
-    {
-      "uuid": "ca100000000000000000000000000201",
-      "user_uuid": "a4000000000000000000000000000006",
-      "question_uuid": "cb200000000000000000000000000001",
-      "completion_uuid": "cc100000000000000000000000000005",
-      "answer_data": false,
-      "_comment": "Molecular Dynamics: No human subjects"
-    },
-    {
-      "uuid": "ca100000000000000000000000000202",
-      "user_uuid": "a4000000000000000000000000000006",
-      "question_uuid": "cb200000000000000000000000000004",
-      "completion_uuid": "cc100000000000000000000000000005",
-      "answer_data": [
-        "cb300000000000000000000000000001"
-      ],
-      "_comment": "Molecular Dynamics: No personal data"
-    },
-    {
-      "uuid": "ca100000000000000000000000000203",
-      "user_uuid": "a4000000000000000000000000000006",
-      "question_uuid": "cb200000000000000000000000000006",
-      "completion_uuid": "cc100000000000000000000000000005",
-      "answer_data": false,
-      "_comment": "Molecular Dynamics: No international data transfer"
-    },
     {
       "uuid": "ca100000000000000000000000000204",
       "user_uuid": "a4000000000000000000000000000006",
       "question_uuid": "cb200000000000000000000000000101",
       "completion_uuid": "cc100000000000000000000000000006",
-      "answer_data": "cb300000000000000000000000000101",
+      "answer_data": [
+        "cb300000000000000000000000000203"
+      ],
       "_comment": "Molecular Dynamics: University institution"
     },
     {
@@ -1419,8 +1383,8 @@
       "question_uuid": "cb200000000000000000000000000109",
       "completion_uuid": "cc100000000000000000000000000006",
       "answer_data": [
-        "cb300000000000000000000000000205",
-        "cb300000000000000000000000000202"
+        "cb300000000000000000000000000301",
+        "cb300000000000000000000000000303"
       ],
       "_comment": "Molecular Dynamics: Biology and Chemistry"
     },
@@ -1441,45 +1405,13 @@
       "_comment": "Molecular Dynamics: Eligibility confirmed"
     },
     {
-      "uuid": "ca100000000000000000000000000301",
-      "user_uuid": "00000000000000000000000000000004",
-      "question_uuid": "cb200000000000000000000000000001",
-      "completion_uuid": "cc100000000000000000000000000007",
-      "answer_data": false,
-      "_comment": "LLM Fine-tuning: No human subjects"
-    },
-    {
-      "uuid": "ca100000000000000000000000000302",
-      "user_uuid": "00000000000000000000000000000004",
-      "question_uuid": "cb200000000000000000000000000004",
-      "completion_uuid": "cc100000000000000000000000000007",
-      "answer_data": [
-        "cb300000000000000000000000000002"
-      ],
-      "_comment": "LLM Fine-tuning: Pseudonymized data"
-    },
-    {
-      "uuid": "ca100000000000000000000000000303",
-      "user_uuid": "00000000000000000000000000000004",
-      "question_uuid": "cb200000000000000000000000000005",
-      "completion_uuid": "cc100000000000000000000000000007",
-      "answer_data": "All training data is sourced from publicly available scientific papers. Data is stored on encrypted university servers with access limited to project team members. No personally identifiable information is extracted or stored.",
-      "_comment": "LLM Fine-tuning: Data protection measures"
-    },
-    {
-      "uuid": "ca100000000000000000000000000304",
-      "user_uuid": "00000000000000000000000000000004",
-      "question_uuid": "cb200000000000000000000000000006",
-      "completion_uuid": "cc100000000000000000000000000007",
-      "answer_data": false,
-      "_comment": "LLM Fine-tuning: No international data transfer"
-    },
-    {
       "uuid": "ca100000000000000000000000000305",
       "user_uuid": "00000000000000000000000000000004",
       "question_uuid": "cb200000000000000000000000000101",
       "completion_uuid": "cc100000000000000000000000000008",
-      "answer_data": "cb300000000000000000000000000101",
+      "answer_data": [
+        "cb300000000000000000000000000206"
+      ],
       "_comment": "LLM Fine-tuning: University institution"
     },
     {
@@ -1520,7 +1452,7 @@
       "question_uuid": "cb200000000000000000000000000109",
       "completion_uuid": "cc100000000000000000000000000008",
       "answer_data": [
-        "cb300000000000000000000000000203"
+        "cb300000000000000000000000000302"
       ],
       "_comment": "LLM Fine-tuning: Computer Science"
     },
@@ -1545,7 +1477,9 @@
       "user_uuid": "a4000000000000000000000000000003",
       "question_uuid": "cb200000000000000000000000000201",
       "completion_uuid": "cc100000000000000000000000000009",
-      "answer_data": "cb300000000000000000000000000401",
+      "answer_data": [
+        "cb300000000000000000000000000401"
+      ],
       "_comment": "Assessor 1: feasible"
     },
     {
@@ -1561,7 +1495,9 @@
       "user_uuid": "a4000000000000000000000000000004",
       "question_uuid": "cb200000000000000000000000000201",
       "completion_uuid": "cc100000000000000000000000000009",
-      "answer_data": "cb300000000000000000000000000402",
+      "answer_data": [
+        "cb300000000000000000000000000402"
+      ],
       "_comment": "Assessor 2: feasible with conditions"
     },
     {
@@ -1577,7 +1513,9 @@
       "user_uuid": "a4000000000000000000000000000003",
       "question_uuid": "cb200000000000000000000000000201",
       "completion_uuid": "cc10000000000000000000000000000a",
-      "answer_data": "cb300000000000000000000000000401"
+      "answer_data": [
+        "cb300000000000000000000000000401"
+      ]
     },
     {
       "uuid": "ca100000000000000000000000000502",
@@ -1735,248 +1673,6 @@
       "answer_data": false
     },
     {
-      "uuid": "ca100000000000000000000000001001",
-      "user_uuid": "a4000000000000000000000000000006",
-      "question_uuid": "cb200000000000000000000000000002",
-      "completion_uuid": "cc100000000000000000000000000001",
-      "answer_data": true,
-      "_comment": "Quantum Error Correction Simulations: Have you obtained ethics committee/IRB approval?"
-    },
-    {
-      "uuid": "ca100000000000000000000000001002",
-      "user_uuid": "a4000000000000000000000000000006",
-      "question_uuid": "cb200000000000000000000000000005",
-      "completion_uuid": "cc100000000000000000000000000001",
-      "answer_data": "Names and affiliations of the team only, kept on the project share with access limited to the team.",
-      "_comment": "Quantum Error Correction Simulations: Describe your data protection and security measure"
-    },
-    {
-      "uuid": "ca100000000000000000000000001003",
-      "user_uuid": "a4000000000000000000000000000007",
-      "question_uuid": "cb200000000000000000000000000002",
-      "completion_uuid": "cc100000000000000000000000000003",
-      "answer_data": true,
-      "_comment": "Novel Battery Materials Discovery: Have you obtained ethics committee/IRB approval?"
-    },
-    {
-      "uuid": "ca100000000000000000000000001004",
-      "user_uuid": "a4000000000000000000000000000007",
-      "question_uuid": "cb200000000000000000000000000005",
-      "completion_uuid": "cc100000000000000000000000000003",
-      "answer_data": "Names and affiliations of the team only, kept on the project share with access limited to the team.",
-      "_comment": "Novel Battery Materials Discovery: Describe your data protection and security measure"
-    },
-    {
-      "uuid": "ca100000000000000000000000001005",
-      "user_uuid": "00000000000000000000000000000005",
-      "question_uuid": "cb200000000000000000000000000001",
-      "completion_uuid": "cc100000000000000000000000000101",
-      "answer_data": false,
-      "_comment": "Astrophysical Simulation Project: Does your research involve human subjects?"
-    },
-    {
-      "uuid": "ca100000000000000000000000001006",
-      "user_uuid": "00000000000000000000000000000005",
-      "question_uuid": "cb200000000000000000000000000002",
-      "completion_uuid": "cc100000000000000000000000000101",
-      "answer_data": true,
-      "_comment": "Astrophysical Simulation Project: Have you obtained ethics committee/IRB approval?"
-    },
-    {
-      "uuid": "ca100000000000000000000000001007",
-      "user_uuid": "00000000000000000000000000000005",
-      "question_uuid": "cb200000000000000000000000000004",
-      "completion_uuid": "cc100000000000000000000000000101",
-      "answer_data": [
-        "cb300000000000000000000000000001"
-      ],
-      "_comment": "Astrophysical Simulation Project: What types of personal data will your research pro"
-    },
-    {
-      "uuid": "ca100000000000000000000000001008",
-      "user_uuid": "00000000000000000000000000000005",
-      "question_uuid": "cb200000000000000000000000000005",
-      "completion_uuid": "cc100000000000000000000000000101",
-      "answer_data": "Names and affiliations of the team only, kept on the project share with access limited to the team.",
-      "_comment": "Astrophysical Simulation Project: Describe your data protection and security measure"
-    },
-    {
-      "uuid": "ca100000000000000000000000001009",
-      "user_uuid": "00000000000000000000000000000005",
-      "question_uuid": "cb200000000000000000000000000006",
-      "completion_uuid": "cc100000000000000000000000000101",
-      "answer_data": false,
-      "_comment": "Astrophysical Simulation Project: Will personal data be transferred outside the EU/E"
-    },
-    {
-      "uuid": "ca10000000000000000000000000100a",
-      "user_uuid": "a4000000000000000000000000000006",
-      "question_uuid": "cb200000000000000000000000000001",
-      "completion_uuid": "cc100000000000000000000000000102",
-      "answer_data": false,
-      "_comment": "Exascale Turbulence Simulation: Does your research involve human subjects?"
-    },
-    {
-      "uuid": "ca10000000000000000000000000100b",
-      "user_uuid": "a4000000000000000000000000000006",
-      "question_uuid": "cb200000000000000000000000000002",
-      "completion_uuid": "cc100000000000000000000000000102",
-      "answer_data": true,
-      "_comment": "Exascale Turbulence Simulation: Have you obtained ethics committee/IRB approval?"
-    },
-    {
-      "uuid": "ca10000000000000000000000000100c",
-      "user_uuid": "a4000000000000000000000000000006",
-      "question_uuid": "cb200000000000000000000000000004",
-      "completion_uuid": "cc100000000000000000000000000102",
-      "answer_data": [
-        "cb300000000000000000000000000001"
-      ],
-      "_comment": "Exascale Turbulence Simulation: What types of personal data will your research pro"
-    },
-    {
-      "uuid": "ca10000000000000000000000000100d",
-      "user_uuid": "a4000000000000000000000000000006",
-      "question_uuid": "cb200000000000000000000000000005",
-      "completion_uuid": "cc100000000000000000000000000102",
-      "answer_data": "Names and affiliations of the team only, kept on the project share with access limited to the team.",
-      "_comment": "Exascale Turbulence Simulation: Describe your data protection and security measure"
-    },
-    {
-      "uuid": "ca10000000000000000000000000100e",
-      "user_uuid": "a4000000000000000000000000000006",
-      "question_uuid": "cb200000000000000000000000000006",
-      "completion_uuid": "cc100000000000000000000000000102",
-      "answer_data": false,
-      "_comment": "Exascale Turbulence Simulation: Will personal data be transferred outside the EU/E"
-    },
-    {
-      "uuid": "ca10000000000000000000000000100f",
-      "user_uuid": "a4000000000000000000000000000007",
-      "question_uuid": "cb200000000000000000000000000001",
-      "completion_uuid": "cc100000000000000000000000000103",
-      "answer_data": false,
-      "_comment": "Cryo-EM Density Map Refinement: Does your research involve human subjects?"
-    },
-    {
-      "uuid": "ca100000000000000000000000001010",
-      "user_uuid": "a4000000000000000000000000000007",
-      "question_uuid": "cb200000000000000000000000000002",
-      "completion_uuid": "cc100000000000000000000000000103",
-      "answer_data": true,
-      "_comment": "Cryo-EM Density Map Refinement: Have you obtained ethics committee/IRB approval?"
-    },
-    {
-      "uuid": "ca100000000000000000000000001011",
-      "user_uuid": "a4000000000000000000000000000007",
-      "question_uuid": "cb200000000000000000000000000004",
-      "completion_uuid": "cc100000000000000000000000000103",
-      "answer_data": [
-        "cb300000000000000000000000000001"
-      ],
-      "_comment": "Cryo-EM Density Map Refinement: What types of personal data will your research pro"
-    },
-    {
-      "uuid": "ca100000000000000000000000001012",
-      "user_uuid": "a4000000000000000000000000000007",
-      "question_uuid": "cb200000000000000000000000000005",
-      "completion_uuid": "cc100000000000000000000000000103",
-      "answer_data": "Names and affiliations of the team only, kept on the project share with access limited to the team.",
-      "_comment": "Cryo-EM Density Map Refinement: Describe your data protection and security measure"
-    },
-    {
-      "uuid": "ca100000000000000000000000001013",
-      "user_uuid": "a4000000000000000000000000000007",
-      "question_uuid": "cb200000000000000000000000000006",
-      "completion_uuid": "cc100000000000000000000000000103",
-      "answer_data": false,
-      "_comment": "Cryo-EM Density Map Refinement: Will personal data be transferred outside the EU/E"
-    },
-    {
-      "uuid": "ca100000000000000000000000001014",
-      "user_uuid": "a4000000000000000000000000000008",
-      "question_uuid": "cb200000000000000000000000000001",
-      "completion_uuid": "cc100000000000000000000000000104",
-      "answer_data": false,
-      "_comment": "Photonic Quantum Networking: Does your research involve human subjects?"
-    },
-    {
-      "uuid": "ca100000000000000000000000001015",
-      "user_uuid": "a4000000000000000000000000000008",
-      "question_uuid": "cb200000000000000000000000000002",
-      "completion_uuid": "cc100000000000000000000000000104",
-      "answer_data": true,
-      "_comment": "Photonic Quantum Networking: Have you obtained ethics committee/IRB approval?"
-    },
-    {
-      "uuid": "ca100000000000000000000000001016",
-      "user_uuid": "a4000000000000000000000000000008",
-      "question_uuid": "cb200000000000000000000000000004",
-      "completion_uuid": "cc100000000000000000000000000104",
-      "answer_data": [
-        "cb300000000000000000000000000001"
-      ],
-      "_comment": "Photonic Quantum Networking: What types of personal data will your research pro"
-    },
-    {
-      "uuid": "ca100000000000000000000000001017",
-      "user_uuid": "a4000000000000000000000000000008",
-      "question_uuid": "cb200000000000000000000000000005",
-      "completion_uuid": "cc100000000000000000000000000104",
-      "answer_data": "Names and affiliations of the team only, kept on the project share with access limited to the team.",
-      "_comment": "Photonic Quantum Networking: Describe your data protection and security measure"
-    },
-    {
-      "uuid": "ca100000000000000000000000001018",
-      "user_uuid": "a4000000000000000000000000000008",
-      "question_uuid": "cb200000000000000000000000000006",
-      "completion_uuid": "cc100000000000000000000000000104",
-      "answer_data": false,
-      "_comment": "Photonic Quantum Networking: Will personal data be transferred outside the EU/E"
-    },
-    {
-      "uuid": "ca100000000000000000000000001019",
-      "user_uuid": "a4000000000000000000000000000008",
-      "question_uuid": "cb200000000000000000000000000001",
-      "completion_uuid": "cc100000000000000000000000000105",
-      "answer_data": false,
-      "_comment": "Fusion Plasma Turbulence Modeling: Does your research involve human subjects?"
-    },
-    {
-      "uuid": "ca10000000000000000000000000101a",
-      "user_uuid": "a4000000000000000000000000000008",
-      "question_uuid": "cb200000000000000000000000000002",
-      "completion_uuid": "cc100000000000000000000000000105",
-      "answer_data": true,
-      "_comment": "Fusion Plasma Turbulence Modeling: Have you obtained ethics committee/IRB approval?"
-    },
-    {
-      "uuid": "ca10000000000000000000000000101b",
-      "user_uuid": "a4000000000000000000000000000008",
-      "question_uuid": "cb200000000000000000000000000004",
-      "completion_uuid": "cc100000000000000000000000000105",
-      "answer_data": [
-        "cb300000000000000000000000000001"
-      ],
-      "_comment": "Fusion Plasma Turbulence Modeling: What types of personal data will your research pro"
-    },
-    {
-      "uuid": "ca10000000000000000000000000101c",
-      "user_uuid": "a4000000000000000000000000000008",
-      "question_uuid": "cb200000000000000000000000000005",
-      "completion_uuid": "cc100000000000000000000000000105",
-      "answer_data": "Names and affiliations of the team only, kept on the project share with access limited to the team.",
-      "_comment": "Fusion Plasma Turbulence Modeling: Describe your data protection and security measure"
-    },
-    {
-      "uuid": "ca10000000000000000000000000101d",
-      "user_uuid": "a4000000000000000000000000000008",
-      "question_uuid": "cb200000000000000000000000000006",
-      "completion_uuid": "cc100000000000000000000000000105",
-      "answer_data": false,
-      "_comment": "Fusion Plasma Turbulence Modeling: Will personal data be transferred outside the EU/E"
-    },
-    {
       "uuid": "ca10000000000000000000000000101e",
       "user_uuid": "00000000000000000000000000000004",
       "question_uuid": "cb200000000000000000000000000106",
@@ -2083,7 +1779,7 @@
       "question_uuid": "cb200000000000000000000000000101",
       "completion_uuid": "cc100000000000000000000000000107",
       "answer_data": [
-        "cb300000000000000000000000000203"
+        "cb300000000000000000000000000204"
       ],
       "_comment": "Weather Prediction Neural Network: What type of institution is the applicant organiza"
     },
@@ -2155,6 +1851,630 @@
       "completion_uuid": "cc100000000000000000000000000107",
       "answer_data": true,
       "_comment": "Weather Prediction Neural Network: I confirm that the applicant organization and all "
+    },
+    {
+      "uuid": "ca140000000000000000000000000001",
+      "user_uuid": "a4000000000000000000000000000006",
+      "question_uuid": "cb200000000000000000000000000402",
+      "completion_uuid": "cc100000000000000000000000000401",
+      "answer_data": [
+        "cb300000000000000000000000000411"
+      ],
+      "_comment": "Quantum Error Correction Simulations: new project"
+    },
+    {
+      "uuid": "ca140000000000000000000000000002",
+      "user_uuid": "a4000000000000000000000000000006",
+      "question_uuid": "cb200000000000000000000000000404",
+      "completion_uuid": "cc100000000000000000000000000401",
+      "answer_data": 256,
+      "_comment": "Quantum Error Correction Simulations: scales to 256 nodes"
+    },
+    {
+      "uuid": "ca140000000000000000000000000003",
+      "user_uuid": "a4000000000000000000000000000006",
+      "question_uuid": "cb200000000000000000000000000405",
+      "completion_uuid": "cc100000000000000000000000000401",
+      "answer_data": {
+        "name": "research-plan.pdf",
+        "content": "JVBERi0xLjQKMSAwIG9iajw8Pj5lbmRvYmoKdHJhaWxlcjw8Pj4KJSVFT0YK"
+      },
+      "_comment": "Quantum Error Correction Simulations: research plan"
+    },
+    {
+      "uuid": "ca140000000000000000000000000004",
+      "user_uuid": "a4000000000000000000000000000006",
+      "question_uuid": "cb200000000000000000000000000407",
+      "completion_uuid": "cc100000000000000000000000000401",
+      "answer_data": [
+        {
+          "cb200000000000000000000000000408": "Niels Bohr",
+          "cb200000000000000000000000000409": [
+            "cb300000000000000000000000000413"
+          ],
+          "cb200000000000000000000000000410": "Copenhagen Institute"
+        },
+        {
+          "cb200000000000000000000000000408": "Aage Petersen",
+          "cb200000000000000000000000000409": [
+            "cb300000000000000000000000000415"
+          ],
+          "cb200000000000000000000000000410": "Copenhagen Institute"
+        }
+      ],
+      "_comment": "Quantum Error Correction Simulations: key team members"
+    },
+    {
+      "uuid": "ca140000000000000000000000000005",
+      "user_uuid": "a4000000000000000000000000000006",
+      "question_uuid": "cb200000000000000000000000000411",
+      "completion_uuid": "cc100000000000000000000000000401",
+      "answer_data": "Syndrome data stays on the project's scratch space during runs; the decoder benchmarks and code are published on Zenodo under CC BY 4.0.",
+      "_comment": "Quantum Error Correction Simulations: data management"
+    },
+    {
+      "uuid": "ca140000000000000000000000000006",
+      "user_uuid": "a4000000000000000000000000000006",
+      "question_uuid": "cb200000000000000000000000000412",
+      "completion_uuid": "cc100000000000000000000000000401",
+      "answer_data": true,
+      "_comment": "Quantum Error Correction Simulations: open publication"
+    },
+    {
+      "uuid": "ca140000000000000000000000000007",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000402",
+      "completion_uuid": "cc100000000000000000000000000402",
+      "answer_data": [
+        "cb300000000000000000000000000412"
+      ],
+      "_comment": "Novel Battery Materials Discovery: continuation"
+    },
+    {
+      "uuid": "ca140000000000000000000000000008",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000403",
+      "completion_uuid": "cc100000000000000000000000000402",
+      "answer_data": "EHPC-REG-2025R01-017",
+      "_comment": "Novel Battery Materials Discovery: earlier allocation"
+    },
+    {
+      "uuid": "ca140000000000000000000000000009",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000404",
+      "completion_uuid": "cc100000000000000000000000000402",
+      "answer_data": 128,
+      "_comment": "Novel Battery Materials Discovery: scales to 128 nodes"
+    },
+    {
+      "uuid": "ca14000000000000000000000000000a",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000405",
+      "completion_uuid": "cc100000000000000000000000000402",
+      "answer_data": {
+        "name": "research-plan.pdf",
+        "content": "JVBERi0xLjQKMSAwIG9iajw8Pj5lbmRvYmoKdHJhaWxlcjw8Pj4KJSVFT0YK"
+      },
+      "_comment": "Novel Battery Materials Discovery: research plan"
+    },
+    {
+      "uuid": "ca14000000000000000000000000000b",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000407",
+      "completion_uuid": "cc100000000000000000000000000402",
+      "answer_data": [
+        {
+          "cb200000000000000000000000000408": "Linus Pauling",
+          "cb200000000000000000000000000409": [
+            "cb300000000000000000000000000413"
+          ],
+          "cb200000000000000000000000000410": "Caltech"
+        },
+        {
+          "cb200000000000000000000000000408": "Robert Corey",
+          "cb200000000000000000000000000409": [
+            "cb300000000000000000000000000414"
+          ],
+          "cb200000000000000000000000000410": "Caltech"
+        },
+        {
+          "cb200000000000000000000000000408": "Dorothy Wrinch",
+          "cb200000000000000000000000000409": [
+            "cb300000000000000000000000000416"
+          ],
+          "cb200000000000000000000000000410": "University of Oxford"
+        }
+      ],
+      "_comment": "Novel Battery Materials Discovery: key team members"
+    },
+    {
+      "uuid": "ca14000000000000000000000000000c",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000411",
+      "completion_uuid": "cc100000000000000000000000000402",
+      "answer_data": "Relaxed structures and DFT energies go to the Materials Cloud archive; the trained screening models are released with the paper.",
+      "_comment": "Novel Battery Materials Discovery: data management"
+    },
+    {
+      "uuid": "ca14000000000000000000000000000d",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000412",
+      "completion_uuid": "cc100000000000000000000000000402",
+      "answer_data": true,
+      "_comment": "Novel Battery Materials Discovery: open publication"
+    },
+    {
+      "uuid": "ca14000000000000000000000000000e",
+      "user_uuid": "00000000000000000000000000000005",
+      "question_uuid": "cb200000000000000000000000000402",
+      "completion_uuid": "cc100000000000000000000000000403",
+      "answer_data": [
+        "cb300000000000000000000000000411"
+      ],
+      "_comment": "Astrophysical Simulation Project: new project"
+    },
+    {
+      "uuid": "ca14000000000000000000000000000f",
+      "user_uuid": "00000000000000000000000000000005",
+      "question_uuid": "cb200000000000000000000000000404",
+      "completion_uuid": "cc100000000000000000000000000403",
+      "answer_data": 64,
+      "_comment": "Astrophysical Simulation Project: scales to 64 nodes"
+    },
+    {
+      "uuid": "ca140000000000000000000000000010",
+      "user_uuid": "00000000000000000000000000000005",
+      "question_uuid": "cb200000000000000000000000000405",
+      "completion_uuid": "cc100000000000000000000000000403",
+      "answer_data": {
+        "name": "research-plan.pdf",
+        "content": "JVBERi0xLjQKMSAwIG9iajw8Pj5lbmRvYmoKdHJhaWxlcjw8Pj4KJSVFT0YK"
+      },
+      "_comment": "Astrophysical Simulation Project: research plan"
+    },
+    {
+      "uuid": "ca140000000000000000000000000011",
+      "user_uuid": "00000000000000000000000000000005",
+      "question_uuid": "cb200000000000000000000000000407",
+      "completion_uuid": "cc100000000000000000000000000403",
+      "answer_data": [
+        {
+          "cb200000000000000000000000000408": "Project Member",
+          "cb200000000000000000000000000409": [
+            "cb300000000000000000000000000413"
+          ],
+          "cb200000000000000000000000000410": "Physics Department"
+        }
+      ],
+      "_comment": "Astrophysical Simulation Project: key team members"
+    },
+    {
+      "uuid": "ca140000000000000000000000000012",
+      "user_uuid": "00000000000000000000000000000005",
+      "question_uuid": "cb200000000000000000000000000411",
+      "completion_uuid": "cc100000000000000000000000000403",
+      "answer_data": "Snapshots are kept on the project's work space and reduced halo catalogues published at the end of the allocation.",
+      "_comment": "Astrophysical Simulation Project: data management"
+    },
+    {
+      "uuid": "ca140000000000000000000000000013",
+      "user_uuid": "00000000000000000000000000000005",
+      "question_uuid": "cb200000000000000000000000000412",
+      "completion_uuid": "cc100000000000000000000000000403",
+      "answer_data": true,
+      "_comment": "Astrophysical Simulation Project: open publication"
+    },
+    {
+      "uuid": "ca140000000000000000000000000014",
+      "user_uuid": "a4000000000000000000000000000006",
+      "question_uuid": "cb200000000000000000000000000402",
+      "completion_uuid": "cc100000000000000000000000000404",
+      "answer_data": [
+        "cb300000000000000000000000000412"
+      ],
+      "_comment": "Exascale Turbulence Simulation: continuation"
+    },
+    {
+      "uuid": "ca140000000000000000000000000015",
+      "user_uuid": "a4000000000000000000000000000006",
+      "question_uuid": "cb200000000000000000000000000403",
+      "completion_uuid": "cc100000000000000000000000000404",
+      "answer_data": "EHPC-REG-2025R02-042",
+      "_comment": "Exascale Turbulence Simulation: earlier allocation"
+    },
+    {
+      "uuid": "ca140000000000000000000000000016",
+      "user_uuid": "a4000000000000000000000000000006",
+      "question_uuid": "cb200000000000000000000000000404",
+      "completion_uuid": "cc100000000000000000000000000404",
+      "answer_data": 4096,
+      "_comment": "Exascale Turbulence Simulation: scales to 4096 nodes"
+    },
+    {
+      "uuid": "ca140000000000000000000000000017",
+      "user_uuid": "a4000000000000000000000000000006",
+      "question_uuid": "cb200000000000000000000000000405",
+      "completion_uuid": "cc100000000000000000000000000404",
+      "answer_data": {
+        "name": "research-plan.pdf",
+        "content": "JVBERi0xLjQKMSAwIG9iajw8Pj5lbmRvYmoKdHJhaWxlcjw8Pj4KJSVFT0YK"
+      },
+      "_comment": "Exascale Turbulence Simulation: research plan"
+    },
+    {
+      "uuid": "ca140000000000000000000000000018",
+      "user_uuid": "a4000000000000000000000000000006",
+      "question_uuid": "cb200000000000000000000000000407",
+      "completion_uuid": "cc100000000000000000000000000404",
+      "answer_data": [
+        {
+          "cb200000000000000000000000000408": "Niels Bohr",
+          "cb200000000000000000000000000409": [
+            "cb300000000000000000000000000413"
+          ],
+          "cb200000000000000000000000000410": "Copenhagen Institute"
+        },
+        {
+          "cb200000000000000000000000000408": "Lise Meitner",
+          "cb200000000000000000000000000409": [
+            "cb300000000000000000000000000414"
+          ],
+          "cb200000000000000000000000000410": "KTH Royal Institute of Technology"
+        }
+      ],
+      "_comment": "Exascale Turbulence Simulation: key team members"
+    },
+    {
+      "uuid": "ca140000000000000000000000000019",
+      "user_uuid": "a4000000000000000000000000000006",
+      "question_uuid": "cb200000000000000000000000000411",
+      "completion_uuid": "cc100000000000000000000000000404",
+      "answer_data": "Only statistics and selected slices of the 200 TB of fields are kept after the allocation; they are published through the JHTDB format.",
+      "_comment": "Exascale Turbulence Simulation: data management"
+    },
+    {
+      "uuid": "ca14000000000000000000000000001a",
+      "user_uuid": "a4000000000000000000000000000006",
+      "question_uuid": "cb200000000000000000000000000412",
+      "completion_uuid": "cc100000000000000000000000000404",
+      "answer_data": true,
+      "_comment": "Exascale Turbulence Simulation: open publication"
+    },
+    {
+      "uuid": "ca14000000000000000000000000001b",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000402",
+      "completion_uuid": "cc100000000000000000000000000405",
+      "answer_data": [
+        "cb300000000000000000000000000411"
+      ],
+      "_comment": "Cryo-EM Density Map Refinement: new project"
+    },
+    {
+      "uuid": "ca14000000000000000000000000001c",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000404",
+      "completion_uuid": "cc100000000000000000000000000405",
+      "answer_data": 32,
+      "_comment": "Cryo-EM Density Map Refinement: scales to 32 nodes"
+    },
+    {
+      "uuid": "ca14000000000000000000000000001d",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000405",
+      "completion_uuid": "cc100000000000000000000000000405",
+      "answer_data": {
+        "name": "research-plan.pdf",
+        "content": "JVBERi0xLjQKMSAwIG9iajw8Pj5lbmRvYmoKdHJhaWxlcjw8Pj4KJSVFT0YK"
+      },
+      "_comment": "Cryo-EM Density Map Refinement: research plan"
+    },
+    {
+      "uuid": "ca14000000000000000000000000001e",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000407",
+      "completion_uuid": "cc100000000000000000000000000405",
+      "answer_data": [
+        {
+          "cb200000000000000000000000000408": "Linus Pauling",
+          "cb200000000000000000000000000409": [
+            "cb300000000000000000000000000413"
+          ],
+          "cb200000000000000000000000000410": "Caltech"
+        },
+        {
+          "cb200000000000000000000000000408": "Rosalind Franklin",
+          "cb200000000000000000000000000409": [
+            "cb300000000000000000000000000415"
+          ],
+          "cb200000000000000000000000000410": "King's College London"
+        }
+      ],
+      "_comment": "Cryo-EM Density Map Refinement: key team members"
+    },
+    {
+      "uuid": "ca14000000000000000000000000001f",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000411",
+      "completion_uuid": "cc100000000000000000000000000405",
+      "answer_data": "Refined maps are deposited in EMDB and the models in the PDB; raw micrographs remain with the facility that recorded them.",
+      "_comment": "Cryo-EM Density Map Refinement: data management"
+    },
+    {
+      "uuid": "ca140000000000000000000000000020",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000412",
+      "completion_uuid": "cc100000000000000000000000000405",
+      "answer_data": true,
+      "_comment": "Cryo-EM Density Map Refinement: open publication"
+    },
+    {
+      "uuid": "ca140000000000000000000000000021",
+      "user_uuid": "a4000000000000000000000000000008",
+      "question_uuid": "cb200000000000000000000000000402",
+      "completion_uuid": "cc100000000000000000000000000406",
+      "answer_data": [
+        "cb300000000000000000000000000411"
+      ],
+      "_comment": "Photonic Quantum Networking: new project"
+    },
+    {
+      "uuid": "ca140000000000000000000000000022",
+      "user_uuid": "a4000000000000000000000000000008",
+      "question_uuid": "cb200000000000000000000000000404",
+      "completion_uuid": "cc100000000000000000000000000406",
+      "answer_data": 16,
+      "_comment": "Photonic Quantum Networking: scales to 16 nodes"
+    },
+    {
+      "uuid": "ca140000000000000000000000000023",
+      "user_uuid": "a4000000000000000000000000000008",
+      "question_uuid": "cb200000000000000000000000000405",
+      "completion_uuid": "cc100000000000000000000000000406",
+      "answer_data": {
+        "name": "research-plan.pdf",
+        "content": "JVBERi0xLjQKMSAwIG9iajw8Pj5lbmRvYmoKdHJhaWxlcjw8Pj4KJSVFT0YK"
+      },
+      "_comment": "Photonic Quantum Networking: research plan"
+    },
+    {
+      "uuid": "ca140000000000000000000000000024",
+      "user_uuid": "a4000000000000000000000000000008",
+      "question_uuid": "cb200000000000000000000000000407",
+      "completion_uuid": "cc100000000000000000000000000406",
+      "answer_data": [
+        {
+          "cb200000000000000000000000000408": "Rachel Carson",
+          "cb200000000000000000000000000409": [
+            "cb300000000000000000000000000413"
+          ],
+          "cb200000000000000000000000000410": "Environmental Sciences Institute"
+        }
+      ],
+      "_comment": "Photonic Quantum Networking: key team members"
+    },
+    {
+      "uuid": "ca140000000000000000000000000025",
+      "user_uuid": "a4000000000000000000000000000008",
+      "question_uuid": "cb200000000000000000000000000411",
+      "completion_uuid": "cc100000000000000000000000000406",
+      "answer_data": "Network layouts and simulation results are shared with the consortium partners first and published once the patent filing is done.",
+      "_comment": "Photonic Quantum Networking: data management"
+    },
+    {
+      "uuid": "ca140000000000000000000000000026",
+      "user_uuid": "a4000000000000000000000000000008",
+      "question_uuid": "cb200000000000000000000000000412",
+      "completion_uuid": "cc100000000000000000000000000406",
+      "answer_data": false,
+      "_comment": "Photonic Quantum Networking: open publication"
+    },
+    {
+      "uuid": "ca140000000000000000000000000027",
+      "user_uuid": "a4000000000000000000000000000008",
+      "question_uuid": "cb200000000000000000000000000402",
+      "completion_uuid": "cc100000000000000000000000000407",
+      "answer_data": [
+        "cb300000000000000000000000000412"
+      ],
+      "_comment": "Fusion Plasma Turbulence Modeling: continuation"
+    },
+    {
+      "uuid": "ca140000000000000000000000000028",
+      "user_uuid": "a4000000000000000000000000000008",
+      "question_uuid": "cb200000000000000000000000000403",
+      "completion_uuid": "cc100000000000000000000000000407",
+      "answer_data": "EHPC-REG-2024R02-311",
+      "_comment": "Fusion Plasma Turbulence Modeling: earlier allocation"
+    },
+    {
+      "uuid": "ca140000000000000000000000000029",
+      "user_uuid": "a4000000000000000000000000000008",
+      "question_uuid": "cb200000000000000000000000000404",
+      "completion_uuid": "cc100000000000000000000000000407",
+      "answer_data": 1024,
+      "_comment": "Fusion Plasma Turbulence Modeling: scales to 1024 nodes"
+    },
+    {
+      "uuid": "ca14000000000000000000000000002a",
+      "user_uuid": "a4000000000000000000000000000008",
+      "question_uuid": "cb200000000000000000000000000405",
+      "completion_uuid": "cc100000000000000000000000000407",
+      "answer_data": {
+        "name": "research-plan.pdf",
+        "content": "JVBERi0xLjQKMSAwIG9iajw8Pj5lbmRvYmoKdHJhaWxlcjw8Pj4KJSVFT0YK"
+      },
+      "_comment": "Fusion Plasma Turbulence Modeling: research plan"
+    },
+    {
+      "uuid": "ca14000000000000000000000000002b",
+      "user_uuid": "a4000000000000000000000000000008",
+      "question_uuid": "cb200000000000000000000000000407",
+      "completion_uuid": "cc100000000000000000000000000407",
+      "answer_data": [
+        {
+          "cb200000000000000000000000000408": "Rachel Carson",
+          "cb200000000000000000000000000409": [
+            "cb300000000000000000000000000413"
+          ],
+          "cb200000000000000000000000000410": "Environmental Sciences Institute"
+        },
+        {
+          "cb200000000000000000000000000408": "Hannes Alfv\u00e9n",
+          "cb200000000000000000000000000409": [
+            "cb300000000000000000000000000414"
+          ],
+          "cb200000000000000000000000000410": "KTH Royal Institute of Technology"
+        },
+        {
+          "cb200000000000000000000000000408": "Marie Curie",
+          "cb200000000000000000000000000409": [
+            "cb300000000000000000000000000416"
+          ],
+          "cb200000000000000000000000000410": "Sorbonne Universit\u00e9"
+        }
+      ],
+      "_comment": "Fusion Plasma Turbulence Modeling: key team members"
+    },
+    {
+      "uuid": "ca14000000000000000000000000002c",
+      "user_uuid": "a4000000000000000000000000000008",
+      "question_uuid": "cb200000000000000000000000000411",
+      "completion_uuid": "cc100000000000000000000000000407",
+      "answer_data": "Gyrokinetic restart files are kept for the length of the allocation; the turbulence spectra are published with the EUROfusion data policy.",
+      "_comment": "Fusion Plasma Turbulence Modeling: data management"
+    },
+    {
+      "uuid": "ca14000000000000000000000000002d",
+      "user_uuid": "a4000000000000000000000000000008",
+      "question_uuid": "cb200000000000000000000000000412",
+      "completion_uuid": "cc100000000000000000000000000407",
+      "answer_data": true,
+      "_comment": "Fusion Plasma Turbulence Modeling: open publication"
+    },
+    {
+      "uuid": "ca14000000000000000000000000002e",
+      "user_uuid": "a4000000000000000000000000000008",
+      "question_uuid": "cb200000000000000000000000000402",
+      "completion_uuid": "cc100000000000000000000000000408",
+      "answer_data": [
+        "cb300000000000000000000000000412"
+      ],
+      "_comment": "Climate draft: continuation"
+    },
+    {
+      "uuid": "ca14000000000000000000000000002f",
+      "user_uuid": "a4000000000000000000000000000008",
+      "question_uuid": "cb200000000000000000000000000403",
+      "completion_uuid": "cc100000000000000000000000000408",
+      "answer_data": "EHPC-REG-2025R01-088",
+      "_comment": "Climate draft: earlier allocation"
+    },
+    {
+      "uuid": "ca140000000000000000000000000030",
+      "user_uuid": "a4000000000000000000000000000008",
+      "question_uuid": "cb200000000000000000000000000404",
+      "completion_uuid": "cc100000000000000000000000000408",
+      "answer_data": 512,
+      "_comment": "Climate draft: scales to 512 nodes"
+    },
+    {
+      "uuid": "ca140000000000000000000000000031",
+      "user_uuid": "a4000000000000000000000000000008",
+      "question_uuid": "cb200000000000000000000000000405",
+      "completion_uuid": "cc100000000000000000000000000408",
+      "answer_data": {
+        "name": "research-plan.pdf",
+        "content": "JVBERi0xLjQKMSAwIG9iajw8Pj5lbmRvYmoKdHJhaWxlcjw8Pj4KJSVFT0YK"
+      },
+      "_comment": "Climate draft: research plan"
+    },
+    {
+      "uuid": "ca150000000000000000000000000001",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000101",
+      "completion_uuid": "cc100000000000000000000000000409",
+      "answer_data": [
+        "cb300000000000000000000000000203"
+      ],
+      "_comment": "Drug Discovery AI Platform: What type of institution is the applicant organiza"
+    },
+    {
+      "uuid": "ca150000000000000000000000000002",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000102",
+      "completion_uuid": "cc100000000000000000000000000409",
+      "answer_data": true,
+      "_comment": "Drug Discovery AI Platform: Is your institution located in an eligible country"
+    },
+    {
+      "uuid": "ca150000000000000000000000000003",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000104",
+      "completion_uuid": "cc100000000000000000000000000409",
+      "answer_data": 1998,
+      "_comment": "Drug Discovery AI Platform: Year your institution was established"
+    },
+    {
+      "uuid": "ca150000000000000000000000000004",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000105",
+      "completion_uuid": "cc100000000000000000000000000409",
+      "answer_data": "2021-03-15",
+      "_comment": "Drug Discovery AI Platform: When did your institution receive its current accr"
+    },
+    {
+      "uuid": "ca150000000000000000000000000005",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000106",
+      "completion_uuid": "cc100000000000000000000000000409",
+      "answer_data": {
+        "name": "institutional-registration.pdf",
+        "content": "JVBERi0xLjQKMSAwIG9iajw8Pj5lbmRvYmoKdHJhaWxlcjw8Pj4KJSVFT0YK"
+      },
+      "_comment": "Drug Discovery AI Platform: Upload institutional registration or accreditation"
+    },
+    {
+      "uuid": "ca150000000000000000000000000006",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000107",
+      "completion_uuid": "cc100000000000000000000000000409",
+      "answer_data": true,
+      "_comment": "Drug Discovery AI Platform: Do you have existing funding for this research fro"
+    },
+    {
+      "uuid": "ca150000000000000000000000000007",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000109",
+      "completion_uuid": "cc100000000000000000000000000409",
+      "answer_data": [
+        "cb300000000000000000000000000303"
+      ],
+      "_comment": "Drug Discovery AI Platform: Which research areas does this proposal cover?"
+    },
+    {
+      "uuid": "ca150000000000000000000000000008",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000110",
+      "completion_uuid": "cc100000000000000000000000000409",
+      "answer_data": false,
+      "_comment": "Drug Discovery AI Platform: Have you submitted this proposal or substantially "
+    },
+    {
+      "uuid": "ca150000000000000000000000000009",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000113",
+      "completion_uuid": "cc100000000000000000000000000409",
+      "answer_data": true,
+      "_comment": "Drug Discovery AI Platform: I confirm that the applicant organization and all "
+    },
+    {
+      "uuid": "ca15000000000000000000000000000a",
+      "user_uuid": "a4000000000000000000000000000007",
+      "question_uuid": "cb200000000000000000000000000108",
+      "completion_uuid": "cc100000000000000000000000000409",
+      "answer_data": "NIH R01 grant GM-123456, USD 450,000 for 2025-2028, covering the wet-lab validation of screened compounds.",
+      "_comment": "Drug Discovery AI Platform: Specify existing funding sources"
     }
   ],
   "category_groups": [
@@ -2994,7 +3314,7 @@
       "name": "EuroHPC Regular Access",
       "created_by_uuid": "a4000000000000000000000000000002",
       "state": "active",
-      "compliance_checklist_uuid": "cb100000000000000000000000000001"
+      "compliance_checklist_uuid": "cb100000000000000000000000000004"
     },
     {
       "uuid": "ca200000000000000000000000000002",
@@ -3587,7 +3907,13 @@
       "description": "Our project will implement adaptive mesh refinement (AMR) techniques in global climate models to achieve unprecedented resolution in critical regions such as mountain ranges, coastlines, and urban areas. This will enable more accurate predictions of extreme weather events and regional climate impacts.",
       "project_summary": "This project aims to enhance global climate model resolution using adaptive mesh refinement techniques. We will focus on improving precipitation predictions in mountainous regions. The team includes climate scientists, numerical methods specialists, and HPC software engineers.",
       "oecd_fos_2007_code": "1.5",
-      "_team_comment": "PI: Rachel Carson (climate science), Team: 2 postdocs (not yet in system)"
+      "_team_comment": "PI: Rachel Carson (climate science), Team: 2 postdocs (not yet in system)",
+      "science_fields": [
+        {
+          "code": "3.2",
+          "share": 100
+        }
+      ]
     },
     {
       "uuid": "ca600000000000000000000000000004",
@@ -3670,7 +3996,13 @@
       "state": "draft",
       "created_by_uuid": "a4000000000000000000000000000007",
       "project_summary": "AI-powered platform for virtual screening of drug candidates.",
-      "oecd_fos_2007_code": "3.1"
+      "oecd_fos_2007_code": "3.1",
+      "science_fields": [
+        {
+          "code": "4.4",
+          "share": 100
+        }
+      ]
     },
     {
       "uuid": "ca60000000000000000000000000000c",
@@ -3726,7 +4058,13 @@
       "created_by_uuid": "a4000000000000000000000000000006",
       "description": "We simulate braiding operations on Majorana-based topological qubits with tensor-network methods, sweeping disorder and temperature to map the regime where topological protection holds. The results feed the design of the next generation of hybrid superconductor-semiconductor devices.",
       "project_summary": "Tensor-network simulations of non-abelian anyon braiding to estimate gate fidelities of topological qubits under realistic noise.",
-      "oecd_fos_2007_code": "1.3"
+      "oecd_fos_2007_code": "1.3",
+      "science_fields": [
+        {
+          "code": "2.4",
+          "share": 100
+        }
+      ]
     },
     {
       "uuid": "ca600000000000000000000000000012",
@@ -3736,7 +4074,13 @@
       "created_by_uuid": "a4000000000000000000000000000006",
       "description": "The project emulates variational quantum eigensolver runs for a benchmark set of small molecules, comparing hardware-efficient and chemistry-inspired ansaetze under shot noise. The emulator runs state-vector simulations across many nodes.",
       "project_summary": "Classical emulation of variational quantum eigensolvers on molecules of up to 40 qubits to benchmark ansatz families and optimisers.",
-      "oecd_fos_2007_code": "1.3"
+      "oecd_fos_2007_code": "1.3",
+      "science_fields": [
+        {
+          "code": "2.1",
+          "share": 100
+        }
+      ]
     },
     {
       "uuid": "ca600000000000000000000000000013",
@@ -3746,7 +4090,13 @@
       "created_by_uuid": "a4000000000000000000000000000007",
       "description": "We screen several thousand lead-free halide perovskite compositions with hybrid-functional DFT, ranking them by band gap, defect tolerance and thermodynamic stability, and pass the best candidates to experimental partners.",
       "project_summary": "High-throughput DFT screening of lead-free halide perovskites for stable, efficient solar absorbers.",
-      "oecd_fos_2007_code": "2.5"
+      "oecd_fos_2007_code": "2.5",
+      "science_fields": [
+        {
+          "code": "2.3",
+          "share": 100
+        }
+      ]
     },
     {
       "uuid": "ca600000000000000000000000000014",
@@ -4367,6 +4717,69 @@
       "limits": {
         "storage": 10
       }
+    },
+    {
+      "uuid": "ca700000000000000000000000000029",
+      "proposal_uuid": "ca600000000000000000000000000003",
+      "requested_offering_uuid": "ca300000000000000000000000000001",
+      "call_resource_template_uuid": "ca400000000000000000000000000001",
+      "description": "HPC for the refined climate model runs",
+      "attributes": {
+        "partition": "general",
+        "max_walltime": "72:00:00"
+      },
+      "limits": {
+        "cpu_hours": 100000,
+        "storage": 1000
+      },
+      "created_by_uuid": "a4000000000000000000000000000008"
+    },
+    {
+      "uuid": "ca70000000000000000000000000002a",
+      "proposal_uuid": "ca600000000000000000000000000003",
+      "requested_offering_uuid": "ca300000000000000000000000000002",
+      "call_resource_template_uuid": "ca400000000000000000000000000002",
+      "description": "Storage for model output",
+      "attributes": {
+        "backup": "daily",
+        "retention": "1year"
+      },
+      "limits": {
+        "storage": 10
+      },
+      "created_by_uuid": "a4000000000000000000000000000008"
+    },
+    {
+      "uuid": "ca70000000000000000000000000002b",
+      "proposal_uuid": "ca60000000000000000000000000000b",
+      "requested_offering_uuid": "ca300000000000000000000000000003",
+      "call_resource_template_uuid": "ca400000000000000000000000000003",
+      "description": "GPU allocation for virtual screening",
+      "attributes": {
+        "partition": "gpu",
+        "gpu_type": "A100",
+        "max_walltime": "48:00:00"
+      },
+      "limits": {
+        "gpu_hours": 5000,
+        "cpu_hours": 50000
+      },
+      "created_by_uuid": "a4000000000000000000000000000007"
+    },
+    {
+      "uuid": "ca70000000000000000000000000002c",
+      "proposal_uuid": "ca60000000000000000000000000000b",
+      "requested_offering_uuid": "ca300000000000000000000000000004",
+      "call_resource_template_uuid": "ca400000000000000000000000000004",
+      "description": "Storage for compound libraries",
+      "attributes": {
+        "performance_tier": "high",
+        "backup": "weekly"
+      },
+      "limits": {
+        "storage": 50
+      },
+      "created_by_uuid": "a4000000000000000000000000000007"
     }
   ],
   "reviews": [
