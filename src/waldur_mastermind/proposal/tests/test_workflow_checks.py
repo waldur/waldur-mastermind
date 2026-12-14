@@ -3,12 +3,16 @@ gate, and who reads the findings."""
 
 import copy
 from datetime import timedelta
+from unittest import mock
 
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status, test
 
+from waldur_core.checklist.enums import QuestionTypes
+from waldur_core.checklist.models import QuestionDependency
+from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
@@ -104,6 +108,10 @@ class BaseWorkflowTest(SimpleTestCase):
                     "field",
                     "message",
                     "because",
+                    "form",
+                    "form_uuid",
+                    "question",
+                    "question_uuid",
                 },
             )
 
@@ -1154,6 +1162,372 @@ class ShippedTemplatesTest(TestCase):
                         )
 
 
+def question(text, question_type="text_input", **values):
+    return {"description": text, "question_type": question_type, **values}
+
+
+def with_form(questions, **step_values):
+    """``base()`` whose first step asks the form "Form" of ``questions``."""
+    data = base()
+    data["workflow_steps"][0].update(checklist={"name": "Form"}, **step_values)
+    data["checklists"] = [{"name": "Form", "questions": questions}]
+    return data
+
+
+FORM_CODES = (
+    "form_file_any_type",
+    "form_yes_no_multi_select",
+    "form_duplicate_question",
+    "form_empty",
+    "form_required_without_required_question",
+    "form_questions_outside_sections",
+)
+
+
+def form_findings(data, call=None):
+    return [f for f in wc.check(data, call) if f["code"] in FORM_CODES]
+
+
+class FormRulesTest(SimpleTestCase):
+    def test_a_correct_form_has_no_findings(self):
+        data = with_form(
+            [
+                question("Section", "section"),
+                question("Title", required=True, section=0),
+                question("Plan", "file", allowed_file_types=[".pdf"], section=0),
+                question(
+                    "Ready?",
+                    "single_select",
+                    options=[{"label": "Yes"}, {"label": "No"}],
+                    section=0,
+                ),
+            ]
+        )
+        self.assertEqual(form_findings(data), [])
+
+    def test_no_form_rule_is_an_error(self):
+        form_rules = [r for r in wc.RULES if r.form]
+        self.assertEqual({r.code for r in form_rules}, set(FORM_CODES))
+        self.assertTrue(all(r.severity != wc.ERROR for r in form_rules))
+
+    def test_activation_leaves_the_form_rules_out(self):
+        data = with_form([question("CV", "file")])
+        self.assertTrue(form_findings(data))
+        self.assertFalse(
+            [f for f in wc.check(data, forms=False) if f["code"] in FORM_CODES]
+        )
+
+    def test_file_question_accepting_any_file(self):
+        data = with_form([question("CV", "file", required=True)])
+        [finding] = found(data, "form_file_any_type")
+        self.assertEqual(finding["severity"], wc.WARNING)
+        self.assertEqual(finding["form"], "Form")
+        self.assertEqual(finding["question"], "CV")
+        self.assertIsNone(finding["question_uuid"])
+        self.assertIn("'CV'", finding["message"])
+        for limit in (
+            {"allowed_file_types": [".pdf"]},
+            {"allowed_mime_types": ["application/pdf"]},
+        ):
+            with self.subTest(limit=limit):
+                data = with_form(
+                    [question("CV", "multiple_files", required=True, **limit)]
+                )
+                self.assertEqual(found(data, "form_file_any_type"), [])
+
+    def test_multi_select_of_yes_and_no(self):
+        def options(*labels):
+            return [{"label": label} for label in labels]
+
+        data = with_form(
+            [
+                question(
+                    "Ready?",
+                    "multi_select",
+                    required=True,
+                    options=options("Yes", " no "),
+                )
+            ]
+        )
+        [finding] = found(data, "form_yes_no_multi_select")
+        self.assertEqual(finding["question"], "Ready?")
+        for question_type, labels in (
+            ("single_select", ("Yes", "No")),
+            ("multi_select", ("Yes", "No", "Maybe")),
+            ("multi_select", ("CPU", "GPU")),
+        ):
+            with self.subTest(question_type=question_type, labels=labels):
+                data = with_form(
+                    [
+                        question(
+                            "Ready?",
+                            question_type,
+                            required=True,
+                            options=options(*labels),
+                        )
+                    ]
+                )
+                self.assertEqual(found(data, "form_yes_no_multi_select"), [])
+
+    def test_the_same_question_twice(self):
+        data = with_form(
+            [
+                question("Title", required=True),
+                question("Abstract"),
+                question("title "),
+            ]
+        )
+        [finding] = found(data, "form_duplicate_question")
+        self.assertEqual(finding["question"], "title ")
+        self.assertIn("2 times", finding["message"])
+
+    def test_the_same_question_in_two_repeating_groups_is_fine(self):
+        data = with_form(
+            [
+                question("Members", "repeating_group", required=True),
+                question("Name", parent=0),
+                question("Partners", "repeating_group"),
+                question("Name", parent=2),
+                question("Note", "instructions"),
+                question("Note", "instructions"),
+            ]
+        )
+        self.assertEqual(found(data, "form_duplicate_question"), [])
+
+    def test_the_same_question_on_two_conditions_is_fine(self):
+        data = with_form(
+            [
+                question("Funded?", "boolean", required=True),
+                question("Please explain", dependencies=[{"depends_on": 0}]),
+                question("Hosted?", "boolean", required=True),
+                question("Please explain", dependencies=[{"depends_on": 2}]),
+            ]
+        )
+        self.assertEqual(found(data, "form_duplicate_question"), [])
+
+    def test_the_same_question_in_two_conditional_sections_is_fine(self):
+        data = with_form(
+            [
+                question(
+                    "Role?",
+                    "single_select",
+                    required=True,
+                    options=[{"label": "PhD"}, {"label": "Postdoc"}],
+                ),
+                question("PhD", "section", dependencies=[{"depends_on": 0}]),
+                question("Supervisor", required=True, section=1),
+                question("Postdoc", "section", dependencies=[{"depends_on": 0}]),
+                question("Supervisor", required=True, section=3),
+            ]
+        )
+        self.assertEqual(found(data, "form_duplicate_question"), [])
+
+    def test_empty_form_and_empty_section(self):
+        data = with_form([question("Read me", "instructions")])
+        [finding] = found(data, "form_empty")
+        self.assertIn("no questions", finding["message"])
+        self.assertIsNone(finding["question"])
+        data = with_form(
+            [
+                question("Science", "section"),
+                question("Abstract", required=True, section=0),
+                question("Budget", "section"),
+            ]
+        )
+        [finding] = found(data, "form_empty")
+        self.assertEqual(finding["question"], "Budget")
+        data = with_form(
+            [
+                question("Science", "section"),
+                question("Abstract", required=True, section=0),
+                question("Ethics", "section"),
+                question("Read the rules", "instructions", section=2),
+            ]
+        )
+        [finding] = found(data, "form_empty")
+        self.assertEqual(finding["question"], "Ethics")
+
+    def test_required_form_without_a_required_question(self):
+        data = with_form([question("Comments")])
+        [finding] = found(data, "form_required_without_required_question")
+        self.assertEqual(finding["severity"], wc.INFO)
+        self.assertEqual(finding["step"], "administrative_check")
+        self.assertEqual(finding["field"], "checklist_required")
+        self.assertEqual(finding["form"], "Form")
+        self.assertEqual(
+            found(
+                with_form([question("Comments")], checklist_required=False),
+                "form_required_without_required_question",
+            ),
+            [],
+        )
+
+    def test_a_required_question_that_may_not_be_asked_does_not_count(self):
+        forms = {
+            "conditional": [
+                question("Funded?", "boolean"),
+                question("Explain", required=True, dependencies=[{"depends_on": 0}]),
+            ],
+            "in an optional group": [
+                question("Members", "repeating_group"),
+                question("Name", required=True, parent=0),
+            ],
+            "in a conditional section": [
+                question("Funded?", "boolean"),
+                question("Funding", "section", dependencies=[{"depends_on": 0}]),
+                question("Funder", required=True, section=1),
+            ],
+        }
+        for case, questions in forms.items():
+            with self.subTest(case):
+                self.assertEqual(
+                    len(
+                        found(
+                            with_form(questions),
+                            "form_required_without_required_question",
+                        )
+                    ),
+                    1,
+                )
+        required_group = [
+            question("Members", "repeating_group", required=True),
+            question("Name", required=True, parent=0),
+        ]
+        self.assertEqual(
+            found(with_form(required_group), "form_required_without_required_question"),
+            [],
+        )
+
+    def test_questions_outside_the_sections(self):
+        data = with_form(
+            [
+                question("Title", required=True),
+                question("Science", "section"),
+                question("Abstract", section=1),
+                question("Note", "instructions"),
+            ]
+        )
+        [finding] = found(data, "form_questions_outside_sections")
+        self.assertEqual(finding["severity"], wc.INFO)
+        self.assertEqual(finding["question"], "Title")
+
+    def test_a_form_used_by_two_steps_is_reported_once(self):
+        data = with_form([question("CV", "file")])
+        data["workflow_steps"][1]["checklist"] = {"name": "Form"}
+        self.assertEqual(len(found(data, "form_file_any_type")), 1)
+        [finding] = found(data, "form_required_without_required_question")
+        self.assertIn("Administrative check, Allocation decision", finding["message"])
+
+
+class TemplateFormRulesTest(TestCase):
+    def test_shipped_templates_are_checked(self):
+        for name in call_templates.names():
+            with self.subTest(template=name):
+                data = copy.deepcopy(call_templates.load(name))
+                if not data.get("checklists"):
+                    continue
+                data["checklists"][0]["questions"].append(question("CV", "file"))
+                self.assertTrue(found(data, "form_file_any_type"))
+
+
+class CallFormRulesTest(test.APITestCase):
+    def setUp(self):
+        self.fixture = fixtures.ProposalFixture()
+        self.call = self.fixture.new_call
+
+    def own_form(self, *questions):
+        form = checklist_factories.ChecklistFactory()
+        models.CallOwnedForm.objects.create(call=self.call, checklist=form)
+        for text, question_type in questions:
+            checklist_factories.QuestionFactory(
+                checklist=form,
+                description=text,
+                question_type=question_type,
+                required=True,
+            )
+        return form
+
+    def findings(self, code):
+        return [f for f in wc.check_call(self.call) if f["code"] == code]
+
+    def test_the_application_form_names_its_question(self):
+        form = self.own_form(("CV", QuestionTypes.FILE))
+        self.call.compliance_checklist = form
+        self.call.save()
+        [finding] = self.findings("form_file_any_type")
+        self.assertEqual(finding["form"], form.name)
+        self.assertEqual(finding["form_uuid"], form.uuid.hex)
+        self.assertEqual(finding["question_uuid"], form.questions.get().uuid.hex)
+        self.assertIsNone(finding["step"])
+
+    def test_a_question_shown_on_a_condition_is_not_a_repeat(self):
+        form = self.own_form(("Explain", QuestionTypes.TEXT_INPUT))
+        self.call.compliance_checklist = form
+        self.call.save()
+        first = form.questions.get()
+        second = checklist_factories.QuestionFactory(
+            checklist=form, description="Explain", required=True
+        )
+        self.assertEqual(len(self.findings("form_duplicate_question")), 1)
+        QuestionDependency.objects.create(
+            question=second, depends_on_question=first, required_answer_value="x"
+        )
+        self.assertEqual(self.findings("form_duplicate_question"), [])
+
+    def test_a_question_in_a_conditional_section_is_not_a_repeat(self):
+        form = self.own_form(("Role?", QuestionTypes.BOOLEAN))
+        self.call.compliance_checklist = form
+        self.call.save()
+        role = form.questions.get()
+        for name in ("PhD", "Postdoc"):
+            section = checklist_factories.QuestionFactory(
+                checklist=form, description=name, question_type=QuestionTypes.SECTION
+            )
+            checklist_factories.QuestionFactory(
+                checklist=form, description="Supervisor", section=section
+            )
+            QuestionDependency.objects.create(
+                question=section, depends_on_question=role, required_answer_value=True
+            )
+        self.assertEqual(self.findings("form_duplicate_question"), [])
+
+    def test_a_step_form_used_by_two_steps_is_reported_once(self):
+        form = self.own_form(("CV", QuestionTypes.FILE))
+        for step in self.call.workflow_steps.order_by("order")[:2]:
+            step.checklist = form
+            step.save()
+        self.assertEqual(len(self.findings("form_file_any_type")), 1)
+
+    def test_a_shared_form_is_not_checked(self):
+        form = checklist_factories.ChecklistFactory()
+        checklist_factories.QuestionFactory(
+            checklist=form, question_type=QuestionTypes.FILE
+        )
+        self.call.compliance_checklist = form
+        self.call.save()
+        self.assertEqual(self.findings("form_file_any_type"), [])
+        # Owned, but another call uses it too.
+        models.CallOwnedForm.objects.create(call=self.call, checklist=form)
+        self.assertEqual(len(self.findings("form_file_any_type")), 1)
+        factories.CallFactory(compliance_checklist=form)
+        self.assertEqual(self.findings("form_file_any_type"), [])
+
+    def test_the_endpoint_returns_the_form_and_question(self):
+        form = self.own_form(("CV", QuestionTypes.FILE))
+        self.call.compliance_checklist = form
+        self.call.save()
+        self.client.force_authenticate(self.fixture.staff)
+        response = self.client.get(
+            factories.CallFactory.get_protected_url(self.call, "workflow-check")
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        [finding] = [
+            f for f in response.data["findings"] if f["code"] == "form_file_any_type"
+        ]
+        self.assertEqual(finding["question"], "CV")
+        self.assertEqual(finding["question_uuid"], form.questions.get().uuid.hex)
+
+
 class LiveRulesTest(test.APITestCase):
     def setUp(self):
         self.fixture = fixtures.ProposalFixture()
@@ -1236,8 +1610,10 @@ class ActivationTest(test.APITestCase):
         findings = wc.check_call(self.call)
         self.assertTrue(any(f["severity"] == wc.WARNING for f in findings))
         self.assertEqual(wc.errors(findings), [])
-        response = self.activate()
+        with mock.patch.object(wc, "_call_forms") as call_forms:
+            response = self.activate()
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        call_forms.assert_not_called()
 
 
 class CheckEndpointTest(test.APITestCase):

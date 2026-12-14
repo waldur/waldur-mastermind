@@ -908,7 +908,9 @@ class CallTemplateViewSet(ActionsViewSet):
         description=(
             "Errors, warnings and notes on the template's workflow, each with "
             "the setting that fixes it. Only the rules that read the document "
-            "run: a template has no rounds, offerings or people."
+            "run: a template has no rounds, offerings or people. The step "
+            "forms it carries are checked; its application form, a form of "
+            "the portal, is not."
         ),
         request=None,
         responses={200: serializers.WorkflowCheckSerializer},
@@ -2246,8 +2248,8 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
     def activate(self, request, uuid=None):
         call: models.Call = self.get_object()
         # Every error at once: the call cannot run as configured. Warnings
-        # never block.
-        errors = workflow_checks.errors(workflow_checks.check_call(call))
+        # never block, and the rules on the forms find nothing else.
+        errors = workflow_checks.errors(workflow_checks.check_call(call, forms=False))
         if errors:
             return response.Response(
                 serializers.CallActivationRefusedSerializer(
@@ -3079,8 +3081,9 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         description=(
             "Errors, warnings and notes on the call's workflow, each with the "
             "setting that fixes it. Errors stop the call's activation; "
-            "warnings do not. For those who configure the call, staff and "
-            "support."
+            "warnings do not. The call's forms are checked when it owns them "
+            "and no other call uses them. For those who configure the call, "
+            "staff and support."
         ),
         request=None,
         responses={200: serializers.WorkflowCheckSerializer},
