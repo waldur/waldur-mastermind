@@ -97,6 +97,14 @@ class BuiltinOptionTypesTest(SimpleTestCase):
             set(option_types.names(lambda t: not t.stored_with_values)),
             {"component_sum", "secret"},
         )
+        self.assertEqual(having("comparable"), {"integer", "money"})
+        self.assertEqual(having("is_quantity"), {"integer"})
+        self.assertEqual(having("sensitive"), {"secret"})
+        self.assertEqual(
+            set(option_types.names(lambda t: t.value_when_missing is not None)),
+            {"boolean"},
+        )
+        self.assertIs(option_types.by_name("boolean").value_when_missing, False)
         self.assertEqual(
             option_types.by_name("k8s_cluster_config").visible_if_keys,
             ("install_longhorn", "topology"),
@@ -471,6 +479,18 @@ class OptionTypeHooksTest(SimpleTestCase):
             option_types.ordered_resource_values(paired["options"], {"nodes": 4}),
             {"nodes": 4},
         )
+
+
+class StoredFormsTest(SimpleTestCase):
+    def test_an_integer_counts_its_number_and_its_text_as_one_value(self):
+        integer = option_types.by_name("integer")
+        self.assertEqual(integer.stored_forms("5"), [5, "5"])
+        self.assertEqual(integer.stored_forms(5), [5, "5"])
+        self.assertEqual(integer.stored_forms("five"), ["five"])
+
+    def test_other_types_keep_the_value_as_given(self):
+        self.assertEqual(option_types.by_name("string").stored_forms("5"), ["5"])
+        self.assertEqual(option_types.by_name("select_string").stored_forms("a"), ["a"])
 
 
 class OptionTypeVisibilityTest(SimpleTestCase):

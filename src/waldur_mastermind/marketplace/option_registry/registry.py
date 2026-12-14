@@ -68,6 +68,18 @@ class OptionType:
     accepts_pattern: ClassVar[bool] = False
     accepts_transform: ClassVar[bool] = False
     can_be_unique: ClassVar[bool] = False
+    # Its values can be compared by size, so a validators rule (gt, gte, lt,
+    # lte) may name it.
+    comparable: ClassVar[bool] = False
+    # Its value is a quantity, so a resource option of it may be shown as the
+    # limit of a usage-based component (display_limit_config).
+    is_quantity: ClassVar[bool] = False
+    # Its value is a credential: never stored with the other values, but
+    # taken from the submitted ones and stored encrypted.
+    sensitive: ClassVar[bool] = False
+    # What an option of this type holds when no value was submitted: None for
+    # no answer; False for a switch, whose unticked box is not submitted.
+    value_when_missing: ClassVar[Any] = None
     # Its value can decide, by a rule on given values, whether another option
     # is shown.
     controls_visibility: ClassVar[bool] = False
@@ -157,6 +169,12 @@ class OptionType:
     def validate_policy(self, configs: dict) -> dict:
         """Check the default_configs keys in ``policy_keys``; return them cleaned."""
         return configs
+
+    def stored_forms(self, value: Any) -> list:
+        """The stored forms of ``value`` that count as the same value, for
+        uniqueness: values are stored as submitted, so one value may have
+        more than one."""
+        return [value]
 
     # -- Hooks: no-ops by default, so a runner calls every type ---------------
 
