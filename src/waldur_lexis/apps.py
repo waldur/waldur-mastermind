@@ -9,7 +9,7 @@ class LexisConfig(AppConfig):
 
     def ready(self) -> None:
         from waldur_core.permissions.enums import PermissionEnum
-        from waldur_lexis import handlers
+        from waldur_lexis import handlers, serializers
         from waldur_lexis.exceptions import HeappeConfigError
         from waldur_lexis.models import get_heappe_config
         from waldur_mastermind.marketplace.accounts import models as accounts_models
@@ -34,5 +34,6 @@ class LexisConfig(AppConfig):
             PluginSpec(
                 offering_type=self.service_name,
                 get_available_resource_actions=get_available_resource_actions,
+                plugin_options_serializer=serializers.HeappePluginOptionsSerializer,
             )
         )

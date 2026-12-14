@@ -14,6 +14,7 @@ from waldur_mastermind.marketplace.enums import normalize_offering_type
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
+    from rest_framework import serializers as drf_serializers
 
     from waldur_core.core.executors import BaseExecutor
     from waldur_core.structure.models import Project
@@ -159,6 +160,10 @@ class PluginSpec:
     secret_attributes: Sequence[str] | Callable[[], Sequence[str]] = ()
     # Changes how offering attributes are displayed; the stored ones stay.
     change_attributes_for_view: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+    # Serializer declaring this plugin's offering plugin_options keys.
+    # Merged into catalog's MergedPluginOptionsSerializer at runtime so
+    # catalog never imports integration apps.
+    plugin_options_serializer: type[drf_serializers.Serializer] | None = None
 
     # -- Import and pull ---------------------------------------------------
     # Name of the backend method listing resources that can be imported.
@@ -199,6 +204,9 @@ class _AliasedBackends(dict[str, PluginSpec]):
 class PluginManager:
     def __init__(self):
         self.backends = {}
+        self._extra_plugin_options_serializers: list[
+            type[drf_serializers.Serializer]
+        ] = []
 
     @property
     def backends(self) -> _AliasedBackends:
@@ -209,13 +217,54 @@ class PluginManager:
         # Tests swap the registry for a plain dict copy; keep the aliases.
         self._backends = _AliasedBackends(value)
 
+    @staticmethod
+    def _check_plugin_options_serializer(serializer_cls: Any) -> None:
+        from rest_framework import serializers as drf_serializers
+
+        if not (
+            isinstance(serializer_cls, type)
+            and issubclass(serializer_cls, drf_serializers.Serializer)
+        ):
+            raise TypeError(
+                "plugin_options_serializer must be a DRF Serializer subclass, "
+                f"not {serializer_cls!r}."
+            )
+
     def register(self, spec: PluginSpec) -> None:
         """Register an offering type, replacing any earlier registration."""
         if not isinstance(spec, PluginSpec):
             raise TypeError(
                 f"manager.register() takes a PluginSpec, not {type(spec).__name__}."
             )
+        if spec.plugin_options_serializer is not None:
+            self._check_plugin_options_serializer(spec.plugin_options_serializer)
         self.backends[spec.offering_type] = spec
+
+    def register_plugin_options(
+        self, serializer_cls: type[drf_serializers.Serializer]
+    ) -> None:
+        """Register a plugin_options serializer not tied to a single offering type.
+
+        Used by integrations and marketplace sub-contexts (such as FirecREST or
+        POSIX/GLAuth) that add plugin_options keys to offerings of other types.
+        """
+        self._check_plugin_options_serializer(serializer_cls)
+        if serializer_cls not in self._extra_plugin_options_serializers:
+            self._extra_plugin_options_serializers.append(serializer_cls)
+
+    def get_plugin_options_serializers(
+        self,
+    ) -> tuple[type[drf_serializers.Serializer], ...]:
+        """All registered plugin_options serializers, deduplicated in registration order."""
+        seen: list[type[drf_serializers.Serializer]] = []
+        for spec in self.backends.values():
+            cls = spec.plugin_options_serializer
+            if cls is not None and cls not in seen:
+                seen.append(cls)
+        for cls in self._extra_plugin_options_serializers:
+            if cls not in seen:
+                seen.append(cls)
+        return tuple(seen)
 
     def get_spec(self, offering_type: str) -> PluginSpec:
         """The registered spec, or the defaults for an unregistered type."""

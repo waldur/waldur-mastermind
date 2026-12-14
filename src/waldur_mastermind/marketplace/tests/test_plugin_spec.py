@@ -1,7 +1,14 @@
+from unittest import mock
+
+from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase
+from rest_framework import serializers
 
 from waldur_core.core.executors import BaseExecutor
 from waldur_mastermind.marketplace import plugins
+from waldur_mastermind.marketplace.catalog.serializers import (
+    MergedPluginOptionsSerializer,
+)
 from waldur_mastermind.marketplace.orders.processors import BaseOrderProcessor
 
 
@@ -73,6 +80,102 @@ class PluginSpecRegistrationTest(SimpleTestCase):
             self.manager.get_available_resource_actions(resource=None), ["a", "b"]
         )
 
+    def test_plugin_options_serializers_are_collected_and_deduplicated(self):
+        class SliceA(serializers.Serializer):
+            opt_a = serializers.BooleanField(required=False)
+
+        class SliceB(serializers.Serializer):
+            opt_b = serializers.CharField(required=False)
+
+        self.manager.register(
+            plugins.PluginSpec(
+                offering_type="Test.A1", plugin_options_serializer=SliceA
+            )
+        )
+        self.manager.register(
+            plugins.PluginSpec(
+                offering_type="Test.A2", plugin_options_serializer=SliceA
+            )
+        )
+        self.manager.register_plugin_options(SliceB)
+        self.manager.register_plugin_options(SliceB)
+
+        self.assertEqual(
+            self.manager.get_plugin_options_serializers(), (SliceA, SliceB)
+        )
+
+    def test_invalid_plugin_options_serializer_is_rejected(self):
+        with self.assertRaises(TypeError):
+            self.manager.register(
+                plugins.PluginSpec(
+                    offering_type="Test.Bad",
+                    plugin_options_serializer=dict,  # type: ignore[arg-type]
+                )
+            )
+        with self.assertRaises(TypeError):
+            self.manager.register_plugin_options("not-a-serializer")  # type: ignore[arg-type]
+
+
+class MergedPluginOptionsRegistryTest(SimpleTestCase):
+    def test_merged_serializer_includes_registered_plugin_fields_and_validators(self):
+        class CustomPluginOptionsSerializer(serializers.Serializer):
+            custom_plugin_flag = serializers.BooleanField(required=False)
+            custom_plugin_tag = serializers.CharField(required=False)
+
+            def validate_custom_plugin_tag(self, value):
+                if value == "forbidden":
+                    raise serializers.ValidationError("Tag is forbidden.")
+                return value.upper()
+
+            def validate(self, attrs):
+                if attrs.get("custom_plugin_flag") and not attrs.get(
+                    "custom_plugin_tag"
+                ):
+                    raise serializers.ValidationError(
+                        "custom_plugin_tag is required when custom_plugin_flag is set."
+                    )
+                return attrs
+
+        test_manager = plugins.PluginManager()
+        test_manager.register(
+            plugins.PluginSpec(
+                offering_type="Test.Custom",
+                plugin_options_serializer=CustomPluginOptionsSerializer,
+            )
+        )
+
+        with mock.patch(
+            "waldur_mastermind.marketplace.catalog.serializers.manager", test_manager
+        ):
+            serializer = MergedPluginOptionsSerializer(
+                data={"custom_plugin_flag": True, "custom_plugin_tag": "ok"}
+            )
+            self.assertTrue(serializer.is_valid(), serializer.errors)
+            self.assertEqual(serializer.validated_data["custom_plugin_tag"], "OK")
+
+            bad_field = MergedPluginOptionsSerializer(
+                data={"custom_plugin_tag": "forbidden"}
+            )
+            self.assertFalse(bad_field.is_valid())
+            self.assertIn("custom_plugin_tag", bad_field.errors)
+
+            bad_obj = MergedPluginOptionsSerializer(data={"custom_plugin_flag": True})
+            self.assertFalse(bad_obj.is_valid())
+            self.assertIn("non_field_errors", bad_obj.errors)
+
+    def test_duplicate_plugin_option_field_name_raises_improperly_configured(self):
+        class CollidingOptionsSerializer(serializers.Serializer):
+            releases_enabled = serializers.BooleanField(required=False)
+
+        test_manager = plugins.PluginManager()
+        test_manager.register_plugin_options(CollidingOptionsSerializer)
+
+        with mock.patch(
+            "waldur_mastermind.marketplace.catalog.serializers.manager", test_manager
+        ):
+            with self.assertRaises(ImproperlyConfigured):
+                MergedPluginOptionsSerializer().get_fields()
+
 
 class InstalledPluginsHonourTheSpecTest(SimpleTestCase):
     """Annotations are not checked at runtime; this checks the installed plugins."""
@@ -94,6 +197,12 @@ class InstalledPluginsHonourTheSpecTest(SimpleTestCase):
                 if spec.pull_resource_executor is not None:
                     self.assertTrue(
                         issubclass(spec.pull_resource_executor, BaseExecutor)
+                    )
+                if spec.plugin_options_serializer is not None:
+                    self.assertTrue(
+                        issubclass(
+                            spec.plugin_options_serializer, serializers.Serializer
+                        )
                     )
                 for component in spec.components:
                     self.assertIsInstance(component, plugins.Component)

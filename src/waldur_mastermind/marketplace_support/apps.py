@@ -17,6 +17,7 @@ class MarketplaceSupportConfig(AppConfig):
         )
         from waldur_mastermind.marketplace.plugins import PluginSpec, manager
         from waldur_mastermind.marketplace_support.serializers import (
+            SupportPluginOptionsSerializer,
             add_issue,
             attach_issues,
         )
@@ -46,6 +47,7 @@ class MarketplaceSupportConfig(AppConfig):
                 enable_usage_notifications=True,
                 enable_remote_support=True,
                 can_update_limits=True,
+                plugin_options_serializer=SupportPluginOptionsSerializer,
             )
         )
 
