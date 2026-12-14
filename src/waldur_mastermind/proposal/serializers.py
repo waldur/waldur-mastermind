@@ -9841,6 +9841,20 @@ class UpdatableCallField(serializers.SlugRelatedField):
         return queryset.filter(pk__in=proposal_permissions.configurable_call_ids(user))
 
 
+def agreed_replacement_id(attrs, current, changed_message):
+    """The id of the form a start request may replace: ``current``, the form
+    in place now (None for none). A request that names the form the user
+    agreed to replace, ``replacing``, is refused when ``current`` is another
+    one, so a page gone stale never replaces a form the user did not see.
+    The refusal is on ``replacing``, as is the action's own check under the
+    lock."""
+    if "replacing" in attrs:
+        current_uuid = current.uuid if current is not None else None
+        if attrs["replacing"] != current_uuid:
+            raise serializers.ValidationError({"replacing": [changed_message]})
+    return current.pk if current is not None else None
+
+
 class StartApplicationFormSerializer(serializers.Serializer):
     """Request body for the protected-calls start_application_form action.
     The call being changed is passed in the context as ``call``."""
@@ -9892,6 +9906,16 @@ class StartApplicationFormSerializer(serializers.Serializer):
             "and only detached otherwise."
         ),
     )
+    replacing = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "The form the user agreed to replace: the call's application form "
+            "as the user saw it, null for none. Refused when the call uses "
+            "another form by now. Left out, the form the call uses when the "
+            "request arrives is replaced."
+        ),
+    )
 
     def validate(self, attrs):
         call: models.Call = self.context["call"]
@@ -9924,7 +9948,9 @@ class StartApplicationFormSerializer(serializers.Serializer):
             attrs["form"] = None
         # What the user agreed to replace: the action refuses if the call
         # uses another form by the time it holds the call.
-        attrs["replacing_id"] = call.compliance_checklist_id
+        attrs["replacing_id"] = agreed_replacement_id(
+            attrs, call.compliance_checklist, utils.FORM_CHANGED_MESSAGE
+        )
         if call.compliance_checklist_id and not attrs["replace"]:
             raise serializers.ValidationError(
                 {
@@ -10005,6 +10031,16 @@ class StartStepFormSerializer(serializers.Serializer):
             "it holds no answers, and only detached otherwise."
         ),
     )
+    replacing = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "The form the user agreed to replace: the step's form as the user "
+            "saw it, null for none. Refused when the step uses another form "
+            "by now. Left out, the form the step uses when the request "
+            "arrives is replaced."
+        ),
+    )
 
     def validate(self, attrs):
         step: models.CallWorkflowStep = self.context["step"]
@@ -10035,7 +10071,9 @@ class StartStepFormSerializer(serializers.Serializer):
             attrs["form"] = None
         # What the user agreed to replace: the action refuses if the step
         # uses another form by the time it holds the step.
-        attrs["replacing_id"] = step.checklist_id
+        attrs["replacing_id"] = agreed_replacement_id(
+            attrs, step.checklist, utils.STEP_FORM_CHANGED_MESSAGE
+        )
         if step.checklist_id and not attrs["replace"]:
             raise serializers.ValidationError(
                 {"replace": _("This step already has a form. Confirm replacing it.")}

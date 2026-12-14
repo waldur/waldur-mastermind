@@ -1400,7 +1400,7 @@ def start_application_form(call, source, name, replacing_id):
         raise serializers.ValidationError(APPLICATION_FORM_LOCKED_MESSAGE)
     previous_id = call.compliance_checklist_id  # type: ignore
     if previous_id != replacing_id:
-        raise serializers.ValidationError(FORM_CHANGED_MESSAGE)
+        raise serializers.ValidationError({"replacing": [FORM_CHANGED_MESSAGE]})
     # Only a form that goes frees its name; a shared one stays.
     deleting = previous_id is not None and not _form_kept_elsewhere(call, previous_id)
     name = _free_form_name(name, call, previous_id if deleting else None)
@@ -1487,7 +1487,7 @@ def start_step_form(step, source, name, replacing_id):
         raise serializers.ValidationError(STEP_FORM_LOCKED_MESSAGE)
     previous_id = step.checklist_id  # type: ignore
     if previous_id != replacing_id:
-        raise serializers.ValidationError(STEP_FORM_CHANGED_MESSAGE)
+        raise serializers.ValidationError({"replacing": [STEP_FORM_CHANGED_MESSAGE]})
     deleting = previous_id is not None and not _step_form_kept_elsewhere(
         step, previous_id
     )
