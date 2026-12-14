@@ -437,7 +437,7 @@ def apply_operator(user_answer: any, required_value: any, operator: str) -> bool
     return False
 
 
-def visible_question_ids(questions, answers) -> set:
+def visible_question_ids(questions, answers, outside=None) -> set:
     """Ids of the ``questions`` shown for ``answers`` (question id to answer).
 
     A dependency is met when its answer satisfies the condition and the
@@ -445,16 +445,20 @@ def visible_question_ids(questions, answers) -> set:
     those that depend on it, whatever answer it kept. A section hidden by its
     own conditions hides the questions in it. Each question's
     ``dependencies`` should be prefetched.
+
+    A dependency on a question not among ``questions`` is met when
+    ``outside(dependency)`` says so; without ``outside``, never.
     """
     by_id = {question.id: question for question in questions}
     visible = {}
 
     def dependency_met(dependency):
-        answer = answers.get(dependency.depends_on_question_id)
         parent = by_id.get(dependency.depends_on_question_id)
+        if parent is None:
+            return outside is not None and outside(dependency)
+        answer = answers.get(dependency.depends_on_question_id)
         return (
             answer is not None
-            and parent is not None
             and apply_operator(
                 answer.answer_data,
                 dependency.required_answer_value,
