@@ -304,6 +304,22 @@ def _without_delegated(defaults: dict, offering_user) -> dict:
 # Answers are written and looked up in batches of this size.
 ANSWER_BATCH_SIZE = 2000
 
+# Question settings an import sets only when the file names them.
+QUESTION_SETTINGS = (
+    "user_guidance",
+    "review_answer_value",
+    "operator",
+    "always_show_guidance",
+    "guidance_answer_value",
+    "guidance_operator",
+    "rich_text_char_limit",
+    "rich_text_toolbar_level",
+    "likert_scale_length",
+    "likert_low_label",
+    "likert_high_label",
+    "likert_allow_na",
+)
+
 
 def _current_part_names(parts):
     """Change-request parts as named now: a dump written before a form field
@@ -7011,6 +7027,16 @@ class Command(BaseCommand):
                     # Set once every question exists, see below.
                     "section": None,
                 }
+                # A file written before these settings were exported leaves them
+                # out: an update keeps those stored, a new question takes the
+                # model's defaults.
+                defaults.update(
+                    {
+                        name: question_data[name]
+                        for name in QUESTION_SETTINGS
+                        if name in question_data
+                    }
+                )
 
                 if not self.dry_run:
                     existing_question = Question.objects.filter(uuid=uuid).first()

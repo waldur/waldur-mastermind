@@ -22,6 +22,7 @@ from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import status, test
 
+from waldur_core.checklist.models import Answer
 from waldur_core.core.models import User
 from waldur_core.permissions.enums import OFFERING_EVALUATOR
 from waldur_core.permissions.models import Role, UserRole
@@ -192,6 +193,61 @@ class DemoPresetManagerTest(TestCase):
         self.assertIsNotNone(preset)
         self.assertGreater(preset.entity_counts.get("projects", 0), 0)
         self.assertGreater(preset.entity_counts.get("service_providers", 0), 0)
+
+    def test_select_answers_pick_their_own_options(self):
+        """A select answer in a preset names options of its own question, a
+        single selection as a list of one, as the portal saves it. The import
+        does not check answers, and one naming another question's option is
+        shown as unanswered."""
+        checked = 0
+        for metadata in DemoPresetManager.list_presets():
+            path = DemoPresetManager.get_preset_path(metadata.name)
+            data = json.loads(pathlib.Path(path).read_text())
+            questions = data.get("questions", [])
+            selects = {
+                q["uuid"]: q["question_type"]
+                for q in questions
+                if q["question_type"] in ("single_select", "multi_select")
+            }
+            groups = {
+                q["uuid"] for q in questions if q["question_type"] == "repeating_group"
+            }
+            options = collections.defaultdict(set)
+            for option in data.get("question_options", []):
+                options[option["question_uuid"]].add(option["uuid"])
+
+            # The answer to a repeating group holds a value per question per row.
+            values = []
+            for answer in data.get("answers", []):
+                if answer["question_uuid"] in groups:
+                    for row in answer["answer_data"]:
+                        values.extend((answer["uuid"], *cell) for cell in row.items())
+                else:
+                    values.append(
+                        (answer["uuid"], answer["question_uuid"], answer["answer_data"])
+                    )
+
+            for answer, question, value in values:
+                if question not in selects:
+                    continue
+                checked += 1
+                with self.subTest(preset=metadata.name, answer=answer):
+                    self.assertIsInstance(value, list)
+                    if selects[question] == "single_select":
+                        self.assertEqual(len(value), 1)
+                    self.assertLessEqual(set(value), options[question])
+        self.assertTrue(checked)
+
+    def test_review_rules_name_a_value_they_can_match(self):
+        """A review rule is checked only when its value is truthy: one that
+        sends a No to review says "not Yes" instead."""
+        for metadata in DemoPresetManager.list_presets():
+            path = DemoPresetManager.get_preset_path(metadata.name)
+            data = json.loads(pathlib.Path(path).read_text())
+            for question in data.get("questions", []):
+                value = question.get("review_answer_value")
+                with self.subTest(preset=metadata.name, question=question["uuid"]):
+                    self.assertFalse(value is not None and value != [] and not value)
 
     def test_call_management_credits_fit_inside_their_organization_grant(self):
         """Every project allocation must fit inside its organization's grant.
@@ -634,6 +690,46 @@ class DemoPresetLoadTest(test.APITestCase):
             with self.subTest(proposal=proposal.name):
                 self.assertEqual(proposal.unanswered_compliance_questions(), 0)
                 self.assertIsNone(proposal.resource_template_error())
+
+        # The drafts are ready to submit, but for the Regular Access one,
+        # which leaves its Team and data section to the applicant.
+        drafts = proposal_models.Proposal.objects.filter(
+            state=proposal_enums.ProposalStates.DRAFT
+        )
+        self.assertTrue(drafts.exists())
+        for proposal in drafts:
+            with self.subTest(proposal=proposal.name):
+                if proposal.name == "Global Climate Model Enhancement":
+                    self.assertEqual(
+                        [
+                            question.description
+                            for question in proposal.unanswered_compliance_question_list()
+                        ],
+                        [
+                            "Key team members",
+                            "How will the project store and share the data it produces?",
+                            "Will the project's results be published openly?",
+                        ],
+                    )
+                    self.assertTrue(proposal.science_fields.exists())
+                    self.assertIsNone(proposal.resource_template_error())
+                    self.assertTrue(
+                        proposal_models.RequestedResource.objects.filter(
+                            proposal=proposal
+                        ).exists()
+                    )
+                else:
+                    self.assertEqual(proposal.can_submit(), (True, None))
+
+        # The project that cannot publish its results waits for the JU's review.
+        closed = Answer.objects.get(
+            question__uuid="cb200000000000000000000000000412",
+            completion__scope_object_id=proposal_models.Proposal.objects.get(
+                name="Photonic Quantum Networking"
+            ).pk,
+        )
+        self.assertIs(closed.answer_data, False)
+        self.assertTrue(closed.requires_review)
 
     @data("minimal_quickstart", "government_cloud", "research_institution")
     def test_preset_loads_successfully(self, preset_name):
