@@ -29,6 +29,7 @@ from waldur_mastermind.marketplace_openstack import (
     STORAGE_MODE_FIXED,
     STORAGE_TYPE,
 )
+from waldur_mastermind.marketplace_openstack.options import OpenStackPluginOptions
 from waldur_mastermind.marketplace_rancher.utils import (
     submit_creation_order,
     submit_termination_order,
@@ -45,14 +46,18 @@ from waldur_rancher.executors import ClusterCreateExecutor, ClusterDeleteExecuto
 from waldur_rancher.serializers import RancherClusterCreateSerializer
 
 from . import const, serializers
+from .options import RancherPluginOptions
+
+
+def _require_option[T](value: T | None, name: str) -> T:
+    if value is None:
+        raise ValueError(f"Managed Rancher offering is missing plugin option {name!r}.")
+    return value
 
 
 class RancherCreateProcessor(processors.AbstractCreateResourceProcessor):
     def send_request(self, user):
-        deployment_mode = self.order.offering.plugin_options.get(
-            "deployment_mode", const.DEPLOYMENT_MODE_SELF_MANAGED
-        )
-        if deployment_mode == const.DEPLOYMENT_MODE_MANAGED:
+        if RancherPluginOptions.of(self.order.offering).is_managed:
             return self._create_managed_cluster(user)
         else:
             return self._create_self_managed_cluster(user)
@@ -234,39 +239,40 @@ class RancherCreateProcessor(processors.AbstractCreateResourceProcessor):
         role: NodeRoleType,
         tenant: os_models.Tenant,
     ):
-        rancher_offering = self.order.offering
+        rancher_options = RancherPluginOptions.of(self.order.offering)
         tenant_resource = Resource.objects.get(scope=tenant)
 
         os_service_settings = cast(ServiceSettings, tenant_resource.offering.scope)
 
-        storage_mode = (
-            tenant_resource.offering.plugin_options.get("storage_mode")
-            or STORAGE_MODE_FIXED
-        )
+        storage_mode = OpenStackPluginOptions.of(tenant_resource.offering).storage_mode
 
         if role == SERVER_ROLE:
             flavor = os_models.Flavor.objects.get(
                 settings=os_service_settings,
-                name=rancher_offering.plugin_options[
-                    "managed_rancher_server_flavor_name"
-                ],
+                name=_require_option(
+                    rancher_options.managed_rancher_server_flavor_name,
+                    "managed_rancher_server_flavor_name",
+                ),
             )
 
-            system_volume_size = rancher_offering.plugin_options[
-                "managed_rancher_server_system_volume_size_gb"
-            ]
-            data_volume_size = rancher_offering.plugin_options[
-                "managed_rancher_server_data_volume_size_gb"
-            ]
+            system_volume_size = _require_option(
+                rancher_options.managed_rancher_server_system_volume_size_gb,
+                "managed_rancher_server_system_volume_size_gb",
+            )
+            data_volume_size = _require_option(
+                rancher_options.managed_rancher_server_data_volume_size_gb,
+                "managed_rancher_server_data_volume_size_gb",
+            )
         else:
             flavor = os_models.Flavor.objects.get(
                 settings=os_service_settings,
                 name=self.order.attributes["worker_nodes_flavor_name"],
             )
 
-            system_volume_size = rancher_offering.plugin_options[
-                "managed_rancher_worker_system_volume_size_gb"
-            ]
+            system_volume_size = _require_option(
+                rancher_options.managed_rancher_worker_system_volume_size_gb,
+                "managed_rancher_worker_system_volume_size_gb",
+            )
             data_volume_size = self.order.attributes["worker_nodes_data_volume_size"]
 
         subnet = (
@@ -299,16 +305,15 @@ class RancherCreateProcessor(processors.AbstractCreateResourceProcessor):
         }
         if storage_mode == STORAGE_MODE_DYNAMIC:
             if role == SERVER_ROLE:
-                system_volume_type_name = rancher_offering.plugin_options.get(
-                    "managed_rancher_server_system_volume_type_name"
+                system_volume_type_name = (
+                    rancher_options.managed_rancher_server_system_volume_type_name
                 )
-
-                data_volume_type_name = rancher_offering.plugin_options.get(
-                    "managed_rancher_server_data_volume_type_name"
+                data_volume_type_name = (
+                    rancher_options.managed_rancher_server_data_volume_type_name
                 )
             else:
-                system_volume_type_name = rancher_offering.plugin_options.get(
-                    "managed_rancher_worker_system_volume_type_name"
+                system_volume_type_name = (
+                    rancher_options.managed_rancher_worker_system_volume_type_name
                 )
                 data_volume_type_name = self.order.attributes.get(
                     "worker_nodes_data_volume_type_name"
@@ -389,11 +394,13 @@ class RancherCreateProcessor(processors.AbstractCreateResourceProcessor):
         project: Project,
         tenants: list[os_models.Tenant],
     ) -> list[os_models.Instance]:
+        options = RancherPluginOptions.of(self.order.offering)
         instances = []
         for tenant in tenants:
-            flavor_name = self.order.offering.plugin_options[
-                "managed_rancher_load_balancer_flavor_name"
-            ]
+            flavor_name = _require_option(
+                options.managed_rancher_load_balancer_flavor_name,
+                "managed_rancher_load_balancer_flavor_name",
+            )
             try:
                 flavor = os_models.Flavor.objects.get(
                     settings=tenant.service_settings, name=flavor_name
@@ -423,18 +430,20 @@ class RancherCreateProcessor(processors.AbstractCreateResourceProcessor):
                     "Unable to create load balance because OpenStack subnet does not exist."
                 )
 
-            system_volume_size_gb = self.order.offering.plugin_options[
-                "managed_rancher_load_balancer_system_volume_size_gb"
-            ]
-            system_volume_type_name = self.order.offering.plugin_options.get(
-                "managed_rancher_load_balancer_system_volume_type_name"
+            system_volume_size_gb = _require_option(
+                options.managed_rancher_load_balancer_system_volume_size_gb,
+                "managed_rancher_load_balancer_system_volume_size_gb",
+            )
+            system_volume_type_name = (
+                options.managed_rancher_load_balancer_system_volume_type_name
             )
 
-            data_volume_size_gb = self.order.offering.plugin_options[
-                "managed_rancher_load_balancer_data_volume_size_gb"
-            ]
-            data_volume_type_name = self.order.offering.plugin_options.get(
-                "managed_rancher_load_balancer_data_volume_type_name"
+            data_volume_size_gb = _require_option(
+                options.managed_rancher_load_balancer_data_volume_size_gb,
+                "managed_rancher_load_balancer_data_volume_size_gb",
+            )
+            data_volume_type_name = (
+                options.managed_rancher_load_balancer_data_volume_type_name
             )
             cloud_init_template = self.order.offering.secret_options.get(
                 "managed_rancher_load_balancer_cloud_init_template"
@@ -522,12 +531,7 @@ class RancherCreateProcessor(processors.AbstractCreateResourceProcessor):
             raise rf_serializers.ValidationError(
                 "Rancher integration is in read-only mode."
             )
-        if (
-            self.order.offering.plugin_options.get(
-                "deployment_mode", const.DEPLOYMENT_MODE_SELF_MANAGED
-            )
-            == const.DEPLOYMENT_MODE_MANAGED
-        ):
+        if RancherPluginOptions.of(self.order.offering).is_managed:
             serializer = serializers.ManagedClusterCreateSerializer(
                 data=self.order.attributes
             )
@@ -542,13 +546,16 @@ class RancherCreateProcessor(processors.AbstractCreateResourceProcessor):
             serializer.is_valid(raise_exception=True)
 
     def validate_flavors(self, available_service_settings: list[int]):
+        options = RancherPluginOptions.of(self.order.offering)
         worker_nodes_flavor_name = self.order.attributes["worker_nodes_flavor_name"]
-        server_flavor_name = self.order.offering.plugin_options[
-            "managed_rancher_server_flavor_name"
-        ]
-        load_balancer_flavor_name = self.order.offering.plugin_options[
-            "managed_rancher_load_balancer_flavor_name"
-        ]
+        server_flavor_name = _require_option(
+            options.managed_rancher_server_flavor_name,
+            "managed_rancher_server_flavor_name",
+        )
+        load_balancer_flavor_name = _require_option(
+            options.managed_rancher_load_balancer_flavor_name,
+            "managed_rancher_load_balancer_flavor_name",
+        )
 
         for service_setting in available_service_settings:
             for flavor_name in (
@@ -566,20 +573,19 @@ class RancherCreateProcessor(processors.AbstractCreateResourceProcessor):
                     )
 
     def validate_volume_types(self, available_service_settings: list[int]):
-        storage_mode = (
-            self.order.offering.plugin_options.get("storage_mode") or STORAGE_MODE_FIXED
-        )
+        storage_mode = OpenStackPluginOptions.of(self.order.offering).storage_mode
         if storage_mode == STORAGE_MODE_FIXED:
             return
 
-        server_system_volume_type_name = self.order.offering.plugin_options.get(
-            "managed_rancher_server_system_volume_type_name"
+        options = RancherPluginOptions.of(self.order.offering)
+        server_system_volume_type_name = (
+            options.managed_rancher_server_system_volume_type_name
         )
-        server_data_volume_type_name = self.order.offering.plugin_options.get(
-            "managed_rancher_server_data_volume_type_name"
+        server_data_volume_type_name = (
+            options.managed_rancher_server_data_volume_type_name
         )
-        worker_system_volume_type_name = self.order.offering.plugin_options.get(
-            "managed_rancher_worker_system_volume_type_name"
+        worker_system_volume_type_name = (
+            options.managed_rancher_worker_system_volume_type_name
         )
         worker_data_volume_type_name = self.order.attributes.get(
             "worker_nodes_data_volume_type_name"
@@ -587,11 +593,11 @@ class RancherCreateProcessor(processors.AbstractCreateResourceProcessor):
         worker_longhorn_volume_type_name = self.order.attributes.get(
             "worker_nodes_longhorn_volume_type_name"
         )
-        load_balancer_system_volume_type_name = self.order.offering.plugin_options.get(
-            "managed_rancher_load_balancer_system_volume_type_name"
+        load_balancer_system_volume_type_name = (
+            options.managed_rancher_load_balancer_system_volume_type_name
         )
-        load_balancer_data_volume_type_name = self.order.offering.plugin_options.get(
-            "managed_rancher_load_balancer_data_volume_type_name"
+        load_balancer_data_volume_type_name = (
+            options.managed_rancher_load_balancer_data_volume_type_name
         )
 
         for service_setting in available_service_settings:
@@ -630,16 +636,11 @@ class RancherCreateProcessor(processors.AbstractCreateResourceProcessor):
                 if limit_type.startswith("gigabytes_") or limit_type == STORAGE_TYPE
             )
 
+        tenant_limits = RancherPluginOptions.of(self.order.offering).tenant_limits
         type_to_max_limit = {
-            CORES_TYPE: self.order.offering.plugin_options.get(
-                "managed_rancher_tenant_max_cpu"
-            ),
-            RAM_TYPE: self.order.offering.plugin_options.get(
-                "managed_rancher_tenant_max_ram"
-            ),
-            STORAGE_TYPE: self.order.offering.plugin_options.get(
-                "managed_rancher_tenant_max_disk"
-            ),
+            CORES_TYPE: tenant_limits.max_cpu,
+            RAM_TYPE: tenant_limits.max_ram_gb,
+            STORAGE_TYPE: tenant_limits.max_disk_gb,
         }
 
         for limit_type, aggregated_limit in aggregated_limits.items():
@@ -664,7 +665,7 @@ class RancherCreateProcessor(processors.AbstractCreateResourceProcessor):
 
     def validate_openstack_offerings(self):
         available_offerings = set(
-            self.order.offering.plugin_options["openstack_offering_uuid_list"]
+            RancherPluginOptions.of(self.order.offering).openstack_offering_uuid_list
         )
         requested_offerings = set(self.order.attributes["openstack_offering_uuid_list"])
         unavailable_offerings = requested_offerings - available_offerings
@@ -700,13 +701,10 @@ class RancherCreateProcessor(processors.AbstractCreateResourceProcessor):
         server_nodes_count = 3  # TODO: Make it configurable
         service_settings = cast(ServiceSettings, os_offering.scope)
 
+        managed = RancherPluginOptions.of(self.order.offering).require_managed()
         worker_node_flavor_name = self.order.attributes["worker_nodes_flavor_name"]
-        server_flavor_name = self.order.offering.plugin_options[
-            "managed_rancher_server_flavor_name"
-        ]
-        load_balancer_flavor_name = self.order.offering.plugin_options[
-            "managed_rancher_load_balancer_flavor_name"
-        ]
+        server_flavor_name = managed.server.flavor_name
+        load_balancer_flavor_name = managed.load_balancer.flavor_name
         flavors = {}
         flavors.setdefault(worker_node_flavor_name, 0)
         flavors.setdefault(server_flavor_name, 0)
@@ -725,26 +723,14 @@ class RancherCreateProcessor(processors.AbstractCreateResourceProcessor):
             limits[CORES_TYPE] += flavor.cores * node_count
             limits[RAM_TYPE] += flavor.ram * node_count
 
-        server_system_volume_size_gb: int = self.order.offering.plugin_options[
-            "managed_rancher_server_system_volume_size_gb"
-        ]
-        server_system_volume_type_name: str = self.order.offering.plugin_options.get(
-            "managed_rancher_server_system_volume_type_name"
-        )
+        server_system_volume_size_gb = managed.server.system_volume.size_gb
+        server_system_volume_type_name = managed.server.system_volume.type_name
 
-        server_data_volume_size_gb: int = self.order.offering.plugin_options.get(
-            "managed_rancher_server_data_volume_size_gb"
-        )
-        server_data_volume_type_name: str = self.order.offering.plugin_options.get(
-            "managed_rancher_server_data_volume_type_name"
-        )
+        server_data_volume_size_gb = managed.server.data_volume.size_gb
+        server_data_volume_type_name = managed.server.data_volume.type_name
 
-        worker_system_volume_size_gb: int = self.order.offering.plugin_options.get(
-            "managed_rancher_worker_system_volume_size_gb"
-        )
-        worker_system_volume_type_name: str = self.order.offering.plugin_options.get(
-            "managed_rancher_worker_system_volume_type_name"
-        )
+        worker_system_volume_size_gb = managed.worker_system_volume.size_gb
+        worker_system_volume_type_name = managed.worker_system_volume.type_name
 
         worker_data_volume_size_mb: int = self.order.attributes[
             "worker_nodes_data_volume_size"
@@ -754,22 +740,16 @@ class RancherCreateProcessor(processors.AbstractCreateResourceProcessor):
             "worker_nodes_data_volume_type_name"
         )
 
-        load_balancer_system_volume_size_gb: int = self.order.offering.plugin_options[
-            "managed_rancher_load_balancer_system_volume_size_gb"
-        ]
-        load_balancer_system_volume_type_name: str = (
-            self.order.offering.plugin_options.get(
-                "managed_rancher_load_balancer_system_volume_type_name"
-            )
+        load_balancer_system_volume_size_gb = (
+            managed.load_balancer.system_volume.size_gb
+        )
+        load_balancer_system_volume_type_name = (
+            managed.load_balancer.system_volume.type_name
         )
 
-        load_balancer_data_volume_size_gb: int = self.order.offering.plugin_options[
-            "managed_rancher_load_balancer_data_volume_size_gb"
-        ]
-        load_balancer_data_volume_type_name: str = (
-            self.order.offering.plugin_options.get(
-                "managed_rancher_load_balancer_data_volume_type_name"
-            )
+        load_balancer_data_volume_size_gb = managed.load_balancer.data_volume.size_gb
+        load_balancer_data_volume_type_name = (
+            managed.load_balancer.data_volume.type_name
         )
 
         install_longhorn = self.order.attributes.get("install_longhorn", False)
@@ -779,9 +759,7 @@ class RancherCreateProcessor(processors.AbstractCreateResourceProcessor):
                 "worker_nodes_longhorn_volume_size"
             ]
 
-        storage_mode = (
-            os_offering.plugin_options.get("storage_mode") or STORAGE_MODE_FIXED
-        )
+        storage_mode = OpenStackPluginOptions.of(os_offering).storage_mode
         if storage_mode == STORAGE_MODE_FIXED:
             total_storage = (
                 (server_system_volume_size_gb + server_data_volume_size_gb)
@@ -855,10 +833,7 @@ class RancherDeleteProcessor(processors.AbstractDeleteResourceProcessor):
     def send_request(self, user, resource: Resource):
         cluster = cast(rancher_models.Cluster, resource.scope)
 
-        deployment_mode = self.order.offering.plugin_options.get(
-            "deployment_mode", const.DEPLOYMENT_MODE_SELF_MANAGED
-        )
-        if deployment_mode == const.DEPLOYMENT_MODE_MANAGED:
+        if RancherPluginOptions.of(self.order.offering).is_managed:
             self.delete_managed_cluster(user, cluster)
         else:
             self.delete_self_managed_cluster(user, cluster)

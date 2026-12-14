@@ -249,6 +249,48 @@ class InstalledPluginOptionsValueObjectsTest(SimpleTestCase):
             support.ticket_description_format, TicketDescriptionFormat.YAML
         )
 
+    def test_rancher_managed_spec_and_helpers(self):
+        self_managed = RancherPluginOptions.from_dict({})
+        self.assertFalse(self_managed.is_managed)
+        with self.assertRaises(ValueError) as ctx:
+            self_managed.require_managed()
+        self.assertIn("managed_rancher_server_flavor_name", str(ctx.exception))
+
+        opts = RancherPluginOptions.from_dict(
+            {
+                "deployment_mode": "managed",
+                "openstack_offering_uuid_list": ["uuid-1", "uuid-2"],
+                "managed_rancher_server_flavor_name": "m1.large",
+                "managed_rancher_server_system_volume_size_gb": 50,
+                "managed_rancher_server_system_volume_type_name": "ssd",
+                "managed_rancher_server_data_volume_size_gb": 100,
+                "managed_rancher_server_data_volume_type_name": "hdd",
+                "managed_rancher_worker_system_volume_size_gb": 40,
+                "managed_rancher_worker_system_volume_type_name": "ssd",
+                "managed_rancher_load_balancer_flavor_name": "m1.small",
+                "managed_rancher_load_balancer_system_volume_size_gb": 20,
+                "managed_rancher_load_balancer_system_volume_type_name": "ssd",
+                "managed_rancher_load_balancer_data_volume_size_gb": 30,
+                "managed_rancher_load_balancer_data_volume_type_name": "hdd",
+                "managed_rancher_tenant_max_cpu": 64,
+                "managed_rancher_tenant_max_ram": 256,
+                "managed_rancher_tenant_max_disk": 1000,
+            }
+        )
+        self.assertTrue(opts.is_managed)
+        managed = opts.require_managed()
+        self.assertEqual(managed.openstack_offering_uuids, ("uuid-1", "uuid-2"))
+        self.assertEqual(managed.server.flavor_name, "m1.large")
+        self.assertEqual(managed.server.system_volume.size_gb, 50)
+        self.assertEqual(managed.server.system_volume.type_name, "ssd")
+        self.assertEqual(managed.server.data_volume.size_gb, 100)
+        self.assertEqual(managed.worker_system_volume.size_gb, 40)
+        self.assertEqual(managed.load_balancer.flavor_name, "m1.small")
+        self.assertEqual(managed.load_balancer.data_volume.size_gb, 30)
+        self.assertEqual(managed.tenant_limits.max_cpu, 64)
+        self.assertEqual(managed.tenant_limits.max_ram_gb, 256)
+        self.assertEqual(managed.tenant_limits.max_disk_gb, 1000)
+
 
 class CoreCatalogPluginOptionsValueObjectsTest(SimpleTestCase):
     def test_core_catalog_vos_match_their_serializers(self):
