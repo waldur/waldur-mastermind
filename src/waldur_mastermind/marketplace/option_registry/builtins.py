@@ -162,6 +162,8 @@ class WithPolicy(OptionType, abstract=True):
 class Boolean(OptionType, name="boolean"):
     value_field = serializers.BooleanField
     controls_visibility = True
+    # An unticked checkbox is not submitted at all.
+    value_when_missing = False
 
     def visible_if_error(self, option, operator, keys, values):
         if operator == VISIBLE_IF_OPERATOR_NOT_EMPTY and not keys:
@@ -178,10 +180,10 @@ class Boolean(OptionType, name="boolean"):
         return all(isinstance(value, bool) for value in values)
 
     def visible_if_matches(self, option, value, values):
-        # An unticked checkbox is not submitted at all, so a missing value
-        # means false; otherwise a "show when unchecked" rule never matches.
+        # A missing value is unticked; otherwise a "show when unchecked" rule
+        # never matches.
         if value is None:
-            value = False
+            value = self.value_when_missing
         try:
             value = serializers.BooleanField().to_internal_value(value)
         except serializers.ValidationError:
@@ -191,10 +193,20 @@ class Boolean(OptionType, name="boolean"):
 
 class Integer(NumberOption, name="integer"):
     can_be_unique = True
+    comparable = True
+    is_quantity = True
+
+    def stored_forms(self, value):
+        # Stored as submitted, an integer option may hold 5 or "5".
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            return [value]
+        return [number, str(number)]
 
 
 class Money(NumberOption, name="money"):
-    pass
+    comparable = True
 
 
 class String(_Text, name="string"):
@@ -331,6 +343,7 @@ class Secret(OptionType, name=SECRET_FIELD_TYPE):
 
     value_field = SecretField
     stored_with_values = False
+    sensitive = True
     policy_keys = SECRET_POLICY_KEYS
     Policy = SecretPolicySerializer
 

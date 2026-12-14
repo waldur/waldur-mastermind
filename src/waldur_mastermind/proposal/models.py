@@ -4642,13 +4642,13 @@ REQUEST_QUESTIONS_UNANSWERED_MESSAGE = _(
 
 def _asks_for_an_answer(option) -> bool:
     """Whether an option can be left unanswered at all: required, without a
-    default, typed in (not computed), and not a boolean, whose unticked box is
-    an answer."""
+    default, typed in (not computed), and of a type that holds no value when
+    none is sent -- unlike a boolean, whose unticked box is an answer."""
     return (
         isinstance(option, dict)
         and bool(option.get("required"))
         and not option.get("default")
-        and option.get("type") != "boolean"
+        and option_types.of(option).value_when_missing is None
         and option_types.of(option).takes_input
     )
 

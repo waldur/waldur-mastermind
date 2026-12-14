@@ -62,6 +62,27 @@ class OfferingOptionsValidationTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("options", response.data)
 
+    def test_validators_on_an_option_that_cannot_be_compared_are_refused(self):
+        # Checked only when values come in, a text compared with a number
+        # would fail with a server error; the offering is refused instead.
+        options = {
+            "order": ["name", "cpu"],
+            "options": {
+                "name": {
+                    "type": "string",
+                    "label": "Name",
+                    "validators": [{"type": "gte", "target_field": "cpu"}],
+                },
+                "cpu": {
+                    "type": "integer",
+                    "label": "CPU",
+                },
+            },
+        }
+        response = self.create_offering(options)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("Option name compares its value", str(response.data["options"]))
+
     def test_missing_target_field_in_configuration(self):
         options = {
             "order": ["ram"],

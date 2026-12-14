@@ -3475,6 +3475,23 @@ class OfferingOptionsSerializer(serializers.Serializer):
             validators = option.get("validators")
             if not validators:
                 continue
+            # The rule compares this option's value with another's when values
+            # are checked, which only a comparable value allows.
+            if not option_types.of(option).comparable:
+                raise serializers.ValidationError(
+                    {
+                        "options": _(
+                            "Option %(name)s compares its value with another "
+                            "option, so its type must be one of: %(types)s."
+                        )
+                        % {
+                            "name": name,
+                            "types": ", ".join(
+                                option_types.names(lambda t: t.comparable)
+                            ),
+                        }
+                    }
+                )
 
             for validator in validators:
                 target_field = validator.get("target_field")
@@ -3489,8 +3506,7 @@ class OfferingOptionsSerializer(serializers.Serializer):
                             }
                         )
 
-                    target_type = options[target_field].get("type")
-                    if target_type not in ["integer", "money"]:
+                    if not option_types.of(options[target_field]).comparable:
                         raise serializers.ValidationError(
                             {
                                 "options": _(

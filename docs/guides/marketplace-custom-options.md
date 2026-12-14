@@ -63,6 +63,11 @@ The class attributes say what the type takes part in:
 | `stored_with_values` | `False` when the value is not stored with the order's other values, so a "not empty" visibility rule cannot read it |
 | `stores_cleaned` | The value is stored as the field cleaned it |
 | `accepts_pattern`, `accepts_transform`, `can_be_unique` | The option may have a `pattern`, a `transform`, `unique` |
+| `stored_forms(value)` | The stored forms of a value that count as the same value for `unique` (`integer`: `5` and `"5"`) |
+| `comparable` | Its values can be compared by size, so a `validators` rule may name it (`integer`, `money`) |
+| `is_quantity` | Its value is a quantity, so a resource option of it may carry `display_limit_config` (`integer`) |
+| `sensitive` | Its value is a credential: stripped from the stored values and stored encrypted (`secret`) |
+| `value_when_missing` | What an option holds when nothing is sent: `None`, or `False` for `boolean`, whose unticked box is an answer |
 | `controls_visibility` | Its value can decide, by a rule on given values, whether another option is shown (see Visibility below) |
 | `visible_if_keys` | Keys inside an object value that a visibility rule may name |
 | `references_offering_type` | For a picker of existing resources: the offering type whose resources its backend IDs name |

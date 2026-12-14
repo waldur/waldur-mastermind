@@ -10,10 +10,14 @@ The secret values themselves are stored against the resource by
 
 from waldur_mastermind.common.secrets import (
     SecretPolicy,
-    is_secret_option,
     strip_secret_options,
 )
+from waldur_mastermind.marketplace import option_registry
 from waldur_mastermind.marketplace.option_registry import OptionSchema
+
+
+def _is_sensitive(option):
+    return option_registry.of(option).sensitive
 
 
 def secret_options(offering):
@@ -23,8 +27,8 @@ def secret_options(offering):
     definition, the one a later change is checked against.
     """
     return {
-        **OptionSchema.of_order(offering).matching(is_secret_option),
-        **OptionSchema.of_resource(offering).matching(is_secret_option),
+        **OptionSchema.of_order(offering).matching(_is_sensitive),
+        **OptionSchema.of_resource(offering).matching(_is_sensitive),
     }
 
 

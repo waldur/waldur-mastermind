@@ -3,7 +3,7 @@
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from waldur_mastermind.common.secrets import is_secret_option, strip_secret_options
+from waldur_mastermind.common.secrets import strip_secret_options
 from waldur_mastermind.common.serializers import (
     VISIBLE_IF_OPERATOR_IN,
     VISIBLE_IF_OPERATOR_NOT_EMPTY,
@@ -28,7 +28,7 @@ def get_submitted_secrets(options, attributes, hidden=None):
         name: attributes[name]
         for name, option in options.items()
         if name not in hidden
-        and is_secret_option(option)
+        and registry.of(option).sensitive
         and isinstance(attributes.get(name), str)
         and attributes[name] != ""
     }
@@ -266,7 +266,8 @@ def validate_options(
     # A secret is never stored with the values; the caller takes it from the
     # submitted ones (get_submitted_secrets) and stores it encrypted.
     values = strip_secret_options(
-        values, [name for name, option in options.items() if is_secret_option(option)]
+        values,
+        [name for name, option in options.items() if registry.of(option).sensitive],
     )
     return transform_option_values(options, values, hidden)
 

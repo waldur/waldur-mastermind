@@ -19,11 +19,10 @@ from decimal import Decimal, InvalidOperation
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
+from waldur_mastermind.marketplace import option_registry
 from waldur_mastermind.marketplace.option_registry import OptionSchema
 
 CONFIG_KEY = "display_limit_config"
-# The value is a quantity, so the option has to be a number.
-OPTION_TYPES = ("integer",)
 
 
 def _target(option):
@@ -62,7 +61,8 @@ def validate_resource_options(options):
         component_type = _target(option)
         if not component_type:
             continue
-        if option.get("type") not in OPTION_TYPES:
+        # The value is shown as a limit, so it has to be a quantity.
+        if not option_registry.of(option).is_quantity:
             raise serializers.ValidationError(
                 {
                     "options": _(
