@@ -327,6 +327,7 @@ depends_on = [
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.managers",
     "waldur_mastermind.marketplace.option_registry",
+    "waldur_mastermind.marketplace.resources",
     "waldur_openstack",
 ]
 
@@ -471,7 +472,6 @@ depends_on = [
     "waldur_mastermind.marketplace.processors",
     "waldur_mastermind.marketplace.resource_projects",
     "waldur_mastermind.marketplace.resources",
-    "waldur_mastermind.marketplace_k8s",
     "waldur_mastermind.proposal",
     "waldur_mastermind.support",
 ]

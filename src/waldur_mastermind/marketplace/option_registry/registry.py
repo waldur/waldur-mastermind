@@ -336,6 +336,32 @@ class OptionType:
             return any(isinstance(item, str) and item in values for item in value)
         return False
 
+    # -- How a value reads outside the forms ----------------------------------
+    #
+    # The proposal PDF asks value_as_text, and a create-order ticket asks
+    # value_for_provider (its YAML form) and provider_text (its text form): a
+    # type with a rendering of its own keeps it here, with the type, rather
+    # than in the app that writes the document.
+
+    def value_as_text(self, value: Any) -> str | None:
+        """A scalar value of this type as a person reads it in a document;
+        None to show the value as it is."""
+        return None
+
+    def value_for_provider(self, option: dict, value: Any, order: Any) -> Any:
+        """A value of this type as the provider's ticket gives it for
+        ``order``: what the provider needs to act on, such as the names of the
+        resources it holds the IDs of."""
+        return value
+
+    def provider_text(
+        self, label: str, option: dict, value: Any, order: Any
+    ) -> str | None:
+        """The text ticket's lines for a value of this type under ``label``;
+        None for the ticket's own (a nested value as YAML, any other as
+        ``label: 'value'``)."""
+        return None
+
 
 class PairedResourceOption(OptionType, abstract=True):
     """A resource option whose value is taken from an order option."""

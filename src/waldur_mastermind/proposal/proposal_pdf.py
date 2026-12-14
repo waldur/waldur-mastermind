@@ -15,7 +15,6 @@ Every value reaches the template as a string already formatted and translated
 here, and is inserted as text, never as markup.
 """
 
-import re
 import uuid
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
@@ -23,10 +22,10 @@ from pathlib import Path
 
 from django.utils import formats, timezone
 from django.utils.dateparse import parse_date, parse_datetime
-from django.utils.html import strip_tags
 from django.utils.translation import gettext as _
 
 from waldur_core.core import pdf
+from waldur_mastermind.marketplace import option_registry
 from waldur_mastermind.marketplace.option_registry import get_hidden_options
 from waldur_mastermind.proposal.enums import (
     ContributionOutcomes,
@@ -52,10 +51,6 @@ _LABELS = {
 }
 
 EMPTY = "—"
-
-# Ends of blocks and lines become spaces before the tags go, so
-# "<p>Line one</p><p>Line two</p>" reads "Line one Line two".
-_BLOCK_BOUNDARY = re.compile(r"</(p|div|li|h[1-6])\s*>|<br\s*/?>", re.IGNORECASE)
 
 
 @dataclass
@@ -182,12 +177,9 @@ def _option_value(option: dict, value) -> str:
         # OpenStack selectors and older records keep the chosen object.
         picked = value.get("backend_id") or value.get("value") or value.get("name")
         return _text(picked) if picked else ""
-    if option.get("type") == "html_text":
-        spaced = _BLOCK_BOUNDARY.sub(lambda match: match.group(0) + " ", str(value))
-        return " ".join(strip_tags(spaced).split())
-    if option.get("type") == "date":
-        return _date(value) or _text(value)
-    return _text(value)
+    # Rich text without its tags, a date as a date: the type knows its own.
+    text = option_registry.of(option).value_as_text(value)
+    return _text(value) if text is None else text
 
 
 def option_summary(offering_options, attributes) -> list[str]:
