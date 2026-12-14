@@ -180,19 +180,33 @@ class QuestionOptionsAdminSerializer(QuestionOptionsSerializer):
         }
 
 
-def group_dependency_error(parent_id, checklist_id, depends_on_question):
+_OWN_GROUP = object()
+
+
+def group_dependency_error(
+    parent_id, checklist_id, depends_on_question, depends_on_parent_id=_OWN_GROUP
+):
     """Why a question placed in group ``parent_id`` of checklist
     ``checklist_id`` (no group for a top-level question) cannot depend on
-    ``depends_on_question``, or None when it can.
+    ``depends_on_question``, or None when it can. ``depends_on_parent_id`` is
+    the group ``depends_on_question`` is being placed in, when it is moved.
 
     A question of a group may depend on a top-level question of its checklist:
-    the answer shows or hides it in every row. Nothing else of a group takes
-    part in a dependency: a row has no answer of its own for another question
-    to depend on, and a dependency between questions of a row would have to be
-    evaluated row by row, which it is not.
+    the answer shows or hides it in every row. It may also depend on another
+    question of its own group: each row's answer shows or hides it in that
+    row. A question inside a group takes part in no other dependency: its
+    answers are given row by row, so a question outside the group has no
+    single answer of it to depend on.
     """
-    if depends_on_question.parent_id:
-        return "A question cannot depend on a question inside a repeating group."
+    if depends_on_parent_id is _OWN_GROUP:
+        depends_on_parent_id = depends_on_question.parent_id
+    if depends_on_parent_id:
+        if depends_on_parent_id == parent_id:
+            return None
+        return (
+            "Only a question of the same repeating group can depend on a "
+            "question inside the group: its answers are given row by row."
+        )
     if not parent_id:
         return None
     if depends_on_question.checklist_id != checklist_id:
@@ -517,8 +531,9 @@ class RepeatingGroupChildSerializer(DependenciesInfoMixin, serializers.ModelSeri
     """A question of a repeating group, as one column of its rows. Its answers
     are the cells of the group's answer, keyed by its UUID in hex.
 
-    Its ``dependencies_info`` names top-level questions only: their answers
-    show or hide the column in every row."""
+    Its ``dependencies_info`` names top-level questions, whose answers show
+    or hide the column in every row, and other questions of its group, whose
+    answer in a row shows or hides its cell in that row."""
 
     question_options = QuestionOptionsSerializer(many=True, read_only=True)
     dependencies_info = serializers.SerializerMethodField()
@@ -1272,6 +1287,10 @@ def validate_repeating_group(attrs, instance=None):
             "cannot be moved to another checklist."
         )
 
+    if instance is not None and getattr(parent, "pk", None) != instance.parent_id:
+        validate_group_move(
+            instance, parent, checklist.pk if checklist else instance.checklist_id
+        )
     if parent is None:
         return
     if parent.question_type != group_type:
@@ -1296,22 +1315,33 @@ def validate_repeating_group(attrs, instance=None):
             "A question inside a repeating group cannot trigger a review: "
             "set the review on the group instead."
         )
-    if instance is None:
-        return
-    if instance.dependent_questions.exists():
-        raise serializers.ValidationError(
-            "A question other questions depend on cannot be placed inside a "
-            "repeating group."
-        )
-    # Its own dependencies must be ones a question of the group may have.
-    for dependency in instance.dependencies.select_related("depends_on_question"):
+
+
+def validate_group_move(question, parent, checklist_id):
+    """Refuse to move ``question`` into ``parent`` (out of any group for
+    None) when a condition it has, or one on it, would then not be one a
+    question may have (``group_dependency_error``)."""
+    parent_id = parent.pk if parent is not None else None
+    for dependency in question.dependencies.select_related("depends_on_question"):
         error = group_dependency_error(
-            parent.pk, parent.checklist_id, dependency.depends_on_question
+            parent_id, checklist_id, dependency.depends_on_question
         )
         if error:
             raise serializers.ValidationError(
-                "The question cannot be placed inside the repeating group with "
-                f"its dependency on '{dependency.depends_on_question}': {error}"
+                "The question cannot be moved there with its dependency on "
+                f"'{dependency.depends_on_question}': {error}"
+            )
+    for dependency in question.dependent_questions.select_related("question"):
+        error = group_dependency_error(
+            dependency.question.parent_id,
+            dependency.question.checklist_id,
+            question,
+            depends_on_parent_id=parent_id,
+        )
+        if error:
+            raise serializers.ValidationError(
+                f"The question cannot be moved there: '{dependency.question}' "
+                f"depends on it. {error}"
             )
 
 
@@ -1517,7 +1547,7 @@ class AnswerSubmitSerializer(serializers.Serializer):
         # question are wrong, and leaves the cells of a question its checklist's
         # answers hide unchecked.
         if answer_data is not None and question.is_repeating_group:
-            hidden = question.hidden_children_ids(self._answers_shown_with(completion))
+            hidden = question.hidden_cells(self._answers_shown_with(completion))
             errors = question.group_answer_errors(answer_data, previous, hidden=hidden)
             if errors:
                 raise serializers.ValidationError(
@@ -1606,8 +1636,8 @@ class AnswerSubmitSerializer(serializers.Serializer):
         shown, and refused on that answer.
 
         Only what the columns now shown add is reported: an error the rows
-        have with every column hidden (a stale question, more rows than
-        allowed) is not this request's doing. A phone number is not held to
+        already have with the cells shown before (a stale question, more rows
+        than allowed) is not this request's doing. A phone number is not held to
         E.164 form here, as rows sent again unchanged are not.
         """
         key = ("_rows_broken_by_shown_columns", completion.pk)
@@ -1659,8 +1689,8 @@ class AnswerSubmitSerializer(serializers.Serializer):
 
         def hidden_columns(group, children, shown_answers, visible):
             if group.id not in visible:
-                return {child.id for child in children}
-            return group.hidden_children_ids(shown_answers, questions)
+                return frozenset(child.id for child in children)
+            return group.hidden_cells(shown_answers, questions)
 
         def deciding(question_ids):
             """The questions whose answers show ``question_ids``, through
@@ -1687,13 +1717,13 @@ class AnswerSubmitSerializer(serializers.Serializer):
             if not rows or group.id not in visible_after:
                 continue
             children = group.get_children()
-            every_column = {child.id for child in children}
+            every_column = frozenset(child.id for child in children)
             hidden_after = hidden_columns(group, children, answers, visible_after)
             before = stored.get(group.id)
             if group.id in cleared and getattr(before, "pk", None) != getattr(
                 standing, "pk", None
             ):
-                check_hidden = hidden_after
+                check_hidden, baseline_hidden = hidden_after, every_column
                 target = group.id
                 lead = _(
                     "%(group)s: without your rows, rows saved by someone else "
@@ -1701,13 +1731,20 @@ class AnswerSubmitSerializer(serializers.Serializer):
                     "shown. Keep your rows, or send corrected ones."
                 )
             else:
-                shown = (
-                    hidden_columns(group, children, stored, visible_before)
-                    - hidden_after
-                )
+                hidden_before = hidden_columns(group, children, stored, visible_before)
+
+                def shown_in(row, before=hidden_before, after=hidden_after):
+                    """The cells of ``row`` the request shows."""
+                    return models.hidden_in(before, row) - models.hidden_in(after, row)
+
+                shown = set().union(*(shown_in(row) for row in rows))
                 if not shown:
                     continue
-                check_hidden = every_column - shown
+                # The rows as shown after the request, against the rows as
+                # shown before it: a column already shown in some rows still
+                # counts there towards its total, and against its repeats.
+                check_hidden, baseline_hidden = hidden_after, hidden_before
+
                 depends = deciding(
                     [group.id]
                     + [
@@ -1729,7 +1766,7 @@ class AnswerSubmitSerializer(serializers.Serializer):
             # Every error, so one the rows already had, which a respondent
             # cannot have made, hides none of those the columns shown add.
             baseline = group.group_answer_errors(
-                rows, rows, hidden=every_column, every_error=True
+                rows, rows, hidden=baseline_hidden, every_error=True
             )
             errors = [
                 error

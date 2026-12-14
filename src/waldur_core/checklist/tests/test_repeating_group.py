@@ -406,9 +406,9 @@ class TopLevelRuleAdminTest(RepeatingGroupMixin, test.APITestCase):
             self.cores.dependencies.get().depends_on_question, self.duration
         )
 
-    def test_question_of_a_group_cannot_depend_on_one_of_the_same_group(self):
+    def test_question_of_a_group_may_depend_on_one_of_the_same_group(self):
         response = self.create_rule(self.code, self.cores)
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
 
     def test_question_of_a_group_cannot_depend_on_one_of_another_group(self):
         response = self.create_rule(
@@ -519,7 +519,7 @@ class TopLevelRuleVisibilityTest(TopLevelRuleMixin, TestCase):
 
     def hidden(self):
         group = models.Question.objects.get(pk=self.group.pk)
-        return group.hidden_children_ids(self.completion.get_latest_answers())
+        return group.hidden_cells(self.completion.get_latest_answers())
 
     @data((False, True), (True, False))
     def test_required_question_is_required_only_while_shown(self, case):

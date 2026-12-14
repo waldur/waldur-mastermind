@@ -1,6 +1,8 @@
 """A repeating group in the forms of a call: the applicant's form and the
 forms of its workflow steps."""
 
+import types
+
 from rest_framework import status, test
 
 from waldur_core.checklist import enums as checklist_enums
@@ -259,3 +261,125 @@ class RepeatingGroupDisplayTest(test.APITestCase):
         self.assertEqual(len(answer), 3)
         self.assertEqual(self.group.column_rule_errors(answer), [])
         self.assertEqual(self.group.column_total_shortfalls(answer), [])
+
+    def _number_column(self, description, order):
+        return checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            parent=self.group,
+            description=description,
+            question_type=checklist_enums.QuestionTypes.NUMBER,
+            min_value=0,
+            operator="",
+            order=order,
+        )
+
+    def test_dry_run_rows_follow_a_column_shown_by_a_share(self):
+        # Hours are asked once the share is not the placeholder 1: only the
+        # shares written show them, and they must then add up as well.
+        share = self._number_column("Share", 3)
+        hours = self._number_column("Hours", 4)
+        checklist_factories.QuestionDependencyFactory(
+            question=hours,
+            depends_on_question=share,
+            required_answer_value=1,
+            operator="not_equals",
+        )
+        self.group.column_totals = [
+            {"question": share.uuid.hex, "max": 100, "exact": True},
+            {"question": hours.uuid.hex, "max": 10, "exact": True},
+        ]
+        self.group.save()
+        answer = dry_run.example_answer(self.group)
+        hidden = self.group.hidden_cells({})
+        self.assertEqual(
+            [hours.id in checklist_models.hidden_in(hidden, row) for row in answer],
+            [False, False],
+        )
+        self.assertEqual(self.group.column_total_shortfalls(answer, hidden), [])
+        self.assertTrue(self.group.is_group_answer_complete(answer, hidden))
+
+    def test_dry_run_step_form_rows_follow_the_answers_of_the_form(self):
+        # Cores are asked when compute is needed or in a CPU row; the dry run
+        # leaves the optional "Needs compute" unanswered, so only the CPU row
+        # asks for them and takes the whole total.
+        cpu = checklist_factories.QuestionOptionFactory(question=self.kind, label="CPU")
+        needs = checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            description="Needs compute",
+            question_type=checklist_enums.QuestionTypes.BOOLEAN,
+            operator="",
+            order=0,
+        )
+        cores = self._number_column("Cores", 3)
+        cores.dependency_logic_operator = checklist_enums.DependencyLogicOperators.OR
+        cores.save()
+        for depends_on, operator, value in (
+            (needs, "equals", True),
+            (self.kind, "in", [cpu.uuid.hex]),
+        ):
+            checklist_factories.QuestionDependencyFactory(
+                question=cores,
+                depends_on_question=depends_on,
+                operator=operator,
+                required_answer_value=value,
+            )
+        self.group.required = True
+        self.group.column_totals = [
+            {"question": cores.uuid.hex, "max": 100, "exact": True}
+        ]
+        self.group.unique_columns = [self.kind.uuid.hex]
+        self.group.save()
+        completion = checklist_models.ChecklistCompletion.objects.create(
+            checklist=self.checklist, scope=fixtures.ProposalFixture().proposal
+        )
+        contribution = types.SimpleNamespace(
+            proposal_step=types.SimpleNamespace(
+                call_step=types.SimpleNamespace(checklist=self.checklist)
+            ),
+            ensure_checklist_completion=lambda checklist: completion,
+        )
+        dry_run._Run.answer_form(None, contribution, completion.scope.created_by)
+        rows = completion.answers.get(question=self.group).answer_data
+        hidden = self.group.hidden_cells(completion.get_latest_answers())
+        self.assertEqual(
+            [cores.id in checklist_models.hidden_in(hidden, row) for row in rows],
+            [True, False],
+        )
+        self.assertEqual(rows[1][cores.uuid.hex], 100)
+        self.assertTrue(self.group.is_group_answer_complete(rows, hidden))
+
+    def test_dry_run_rows_share_a_total_among_the_rows_that_show_it(self):
+        # Kind differs from row to row, and Cores is asked only of a CPU row:
+        # the CPU row alone must make up the total.
+        cpu = checklist_factories.QuestionOptionFactory(question=self.kind, label="CPU")
+        self.gpu.order = cpu.order + 1
+        self.gpu.save()
+        cores = checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            parent=self.group,
+            description="Cores",
+            question_type=checklist_enums.QuestionTypes.NUMBER,
+            min_value=0,
+            operator="",
+            order=3,
+        )
+        checklist_factories.QuestionDependencyFactory(
+            question=cores,
+            depends_on_question=self.kind,
+            required_answer_value=[cpu.uuid.hex],
+            operator="in",
+        )
+        self.group.column_totals = [
+            {"question": cores.uuid.hex, "max": 100, "exact": True}
+        ]
+        self.group.unique_columns = [self.kind.uuid.hex]
+        self.group.save()
+        answer = dry_run.example_answer(self.group)
+        hidden = self.group.hidden_cells({})
+        self.assertEqual(
+            [cores.id in checklist_models.hidden_in(hidden, row) for row in answer],
+            [False, True],
+        )
+        self.assertEqual(answer[0][cores.uuid.hex], 100)
+        self.assertEqual(self.group.column_total_shortfalls(answer, hidden), [])
+        self.assertTrue(self.group.is_group_answer_complete(answer, hidden))
