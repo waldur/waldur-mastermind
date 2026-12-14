@@ -1111,6 +1111,7 @@ depends_on = [
     "waldur_mastermind.marketplace.managers",
     "waldur_mastermind.marketplace.option_registry",
     "waldur_mastermind.marketplace.permissions",
+    "waldur_mastermind.marketplace.plugin_options",
     "waldur_mastermind.marketplace.plugins",
     "waldur_mastermind.marketplace.pricing",
     "waldur_mastermind.marketplace.secret_options",

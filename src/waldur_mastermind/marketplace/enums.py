@@ -299,7 +299,7 @@ class RobotAccountStates:
     VALUES = [val for (_, val) in CHOICES]
 
 
-class AccountScopes:
+class AccountScopes(models.TextChoices):
     """Where a user's login/POSIX account is held.
 
     ``OFFERING`` is the historical behaviour: one account row, and one set of
@@ -307,15 +307,8 @@ class AccountScopes:
     provider, which is what a directory shared across several offerings needs.
     """
 
-    OFFERING = "offering"
-    PROVIDER = "provider"
-
-    CHOICES = (
-        (OFFERING, "Per offering"),
-        (PROVIDER, "Per service provider"),
-    )
-
-    VALUES = (OFFERING, PROVIDER)
+    OFFERING = "offering", "Per offering"
+    PROVIDER = "provider", "Per service provider"
 
 
 class AccountSettingSources:
@@ -880,36 +873,29 @@ class OfferingReleaseStatuses:
     )
 
 
-class ReleaseUpgradePolicies:
+class ReleaseUpgradePolicies(models.TextChoices):
     """Which releases a resource may move to: none; within its major.minor
     (patch); within its major version (minor); or any."""
 
-    NONE = "none"
-    PATCH = "patch"
-    MINOR = "minor"
-    ANY = "any"
-
-    CHOICES = (
-        (NONE, "None"),
-        (PATCH, "Patch"),
-        (MINOR, "Minor"),
-        (ANY, "Any"),
-    )
+    NONE = "none", "None"
+    PATCH = "patch", "Patch"
+    MINOR = "minor", "Minor"
+    ANY = "any", "Any"
 
 
-class ReleaseStabilities:
+class ReleaseStabilities(models.TextChoices):
     """How stable a release is, from its SemVer pre-release identifier."""
 
-    ALPHA = "alpha"
-    BETA = "beta"
-    RC = "rc"
-    STABLE = "stable"
+    STABLE = "stable", "Stable"
+    RC = "rc", "Release candidate"
+    BETA = "beta", "Beta"
+    ALPHA = "alpha", "Alpha"
 
-    # Least stable first.
-    ORDER = (ALPHA, BETA, RC, STABLE)
-    CHOICES = (
-        (STABLE, "Stable"),
-        (RC, "Release candidate"),
-        (BETA, "Beta"),
-        (ALPHA, "Alpha"),
-    )
+
+# Least stable first.
+RELEASE_STABILITY_ORDER = (
+    ReleaseStabilities.ALPHA,
+    ReleaseStabilities.BETA,
+    ReleaseStabilities.RC,
+    ReleaseStabilities.STABLE,
+)

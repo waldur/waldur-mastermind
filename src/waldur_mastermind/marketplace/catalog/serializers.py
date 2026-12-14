@@ -114,6 +114,12 @@ from waldur_mastermind.marketplace.catalog.options import (
     display_limits,
     option_order,
 )
+from waldur_mastermind.marketplace.catalog.plugin_options import (
+    AccountPluginOptions,
+    OfferingResourceDisplayOptions,
+    ProviderAccountOptions,
+    ReleasePluginOptions,
+)
 from waldur_mastermind.marketplace.enums import (
     LEGACY_SITE_AGENT_OFFERING,
     MAX_LIMIT_DECIMAL_PLACES,
@@ -129,19 +135,17 @@ from waldur_mastermind.marketplace.enums import (
     LimitPeriods,
     OfferingStates,
     RenewalLimitDecreasePolicies,
-    ResourceAction,
     SwitchBillingModes,
     UsageLimitAction,
     normalize_offering_type,
 )
+from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace.plugins import manager
 from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
     MAX_DAILY_USAGE_ITEMS,
     ComponentDailyUsageItemSerializer,
     LimitValueField,
 )
-from waldur_mastermind.marketplace.shared.validators import validate_posix_path
-from waldur_mastermind.marketplace.utils import UsernameGenerationPolicy
 
 PRICE_QUANTUM = Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES)
 
@@ -697,146 +701,23 @@ def merge_account_options(current: dict | None, changes: dict) -> dict:
     return options
 
 
-class OfferingResourceDisplayOptionsSerializer(serializers.Serializer):
-    highlight_backend_id_display = serializers.BooleanField(
-        required=False,
-        default=False,
-        help_text="Defines if backend_id should be shown more prominently by the UI",
-    )
-    backend_id_display_label = serializers.CharField(
-        required=False,
-        default="Backend ID",
-        allow_blank=True,
-        help_text="Label used by UI for showing value of the backend_id",
-    )
-    require_effective_id_for_highlighted_display = serializers.BooleanField(
-        required=False,
-        default=False,
-        help_text="If set to True, highlighted backend ID display is only shown "
-        "when the resource has an effective_id.",
-    )
-    expose_inference_playground = serializers.BooleanField(
-        required=False,
-        default=False,
-        help_text="Show an in-browser inference playground action for resources "
-        "of this offering (for offerings whose resources expose an "
-        "OpenAI-compatible endpoint).",
-    )
-    disabled_resource_actions = serializers.ListField(
-        child=serializers.CharField(),
-        required=False,
-        help_text="List of disabled marketplace resource actions for this offering.",
-    )
-    show_ssh_key_loss_warning = serializers.BooleanField(
-        required=False,
-        default=False,
-        help_text="Show a warning about unrecoverable loss of the SSH "
-        "private key on the OpenStack instance order form.",
-    )
-    hide_api_keys_tab = serializers.BooleanField(
-        required=False,
-        help_text="Hide the API keys tab on resources of this offering.",
-    )
-    display_prepaid_limits_as_total = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, the UI shows each prepaid component as the "
-        "total for the whole subscription (the monthly amount times the months "
-        "ordered) instead of a monthly amount, and the resource's limit_usage "
-        "sums its usage over the whole subscription. Ordering and billing do "
-        "not change.",
-    )
-    show_order_period_totals = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, the UI can show each limit-based component of "
-        "a resource for the whole order period: the usage summed since the "
-        "resource was created against the current limit times the months of "
-        "the order. Ordering, billing and enforcement do not change.",
-    )
+OfferingResourceDisplayOptionsSerializer = serializer_from_options(
+    OfferingResourceDisplayOptions,
+    "OfferingResourceDisplayOptionsSerializer",
+    module=__name__,
+)
 
-    def validate_disabled_resource_actions(self, value):
-        valid_actions = [choice[0] for choice in ResourceAction.CHOICES]
-        for action in value:
-            if action not in valid_actions:
-                raise rf_exceptions.ValidationError(
-                    _("Invalid action: %s. Valid actions are: %s")
-                    % (action, ", ".join(valid_actions))
-                )
-        return value
+AccountOptionsSerializer = serializer_from_options(
+    AccountPluginOptions,
+    "AccountOptionsSerializer",
+    module=__name__,
+)
 
-
-class AccountOptionsSerializer(serializers.Serializer):
-    """Account settings, set on an offering or on its service provider.
-
-    Offerings carry them in ``plugin_options`` and service providers in
-    ``account_options``, under the same keys; this one serializer validates
-    both, so a setting is declared once and means the same on either. An
-    offering's value wins, then its provider's, then the built-in default, and
-    ``Offering.account_settings`` reports what each resolves to.
-
-    No field has a default: an absent key means "inherit", and a declared
-    default would be written into every record saved through the API,
-    shadowing the value it is meant to fall back to. A blank value removes the
-    record's own setting.
-    """
-
-    account_scope = serializers.ChoiceField(
-        required=False,
-        allow_blank=True,
-        choices=AccountScopes.CHOICES,
-        help_text=(
-            "Where accounts are held: 'offering' keeps one account per offering "
-            "(the historical behavior); 'provider' shares one account per user "
-            "across the provider's offerings."
-        ),
-    )
-    username_generation_policy = serializers.ChoiceField(
-        required=False,
-        allow_blank=True,
-        choices=[option.value for option in UsernameGenerationPolicy],
-        help_text="How the usernames of offering users are generated.",
-    )
-    username_anonymized_prefix = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        help_text=(
-            "Prefix for anonymized usernames; the name is the prefix followed by "
-            "the account's POSIX UID."
-        ),
-    )
-    homedir_prefix = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        help_text="Prefix of each account's home directory; the username follows.",
-    )
-    login_shell = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        help_text="Login shell assigned to GLAuth/LDAP accounts.",
-    )
-
-    def validate_homedir_prefix(self, value):
-        # Concatenated with the username into each account's homeDir and synced
-        # to GLAuth/LDAP, so it must be a safe absolute path (no traversal).
-        return validate_posix_path(value, "Home directory prefix")
-
-    def validate_login_shell(self, value):
-        # Assigned as each account's loginShell and synced to GLAuth/LDAP, so it
-        # must be a safe absolute path (same rule as the per-user override).
-        return validate_posix_path(value, "Login shell")
-
-
-class ProviderAccountOptionsSerializer(AccountOptionsSerializer):
-    """A service provider's account options: the shared settings plus its own."""
-
-    project_groups_enabled = serializers.BooleanField(
-        required=False,
-        help_text=(
-            "Give every project with a resource on this provider's offerings one "
-            "POSIX group, with a GID from the provider's POSIX ID pool (its group "
-            "GID range when set). Turning it on also creates the groups of "
-            "projects already using the provider."
-        ),
-    )
+ProviderAccountOptionsSerializer = serializer_from_options(
+    ProviderAccountOptions,
+    "ProviderAccountOptionsSerializer",
+    module=__name__,
+)
 
 
 class InheritedAccountSettingSerializer(serializers.Serializer):
@@ -870,33 +751,11 @@ class OfferingAccountSettingsSerializer(serializers.Serializer):
     login_shell = AccountSettingSerializer()
 
 
-class ReleasePluginOptionsSerializer(serializers.Serializer):
-    """Whether an offering publishes releases, and the rules for changing them
-    (see catalog.releases)."""
-
-    releases_enabled = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, the offering publishes releases: an order may "
-        "name one through the offering's release option, and a resource may "
-        "move to another under the rules below.",
-    )
-    release_upgrade_policy = serializers.ChoiceField(
-        choices=catalog_releases.UPGRADE_POLICY_CHOICES,
-        required=False,
-        help_text="Which releases a resource may move to: none; patch, within "
-        "its major.minor; minor, within its major version; or any. Any when "
-        "omitted.",
-    )
-    release_allow_downgrade = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, a resource may also move to an earlier release.",
-    )
-    release_minimum_stability = serializers.ChoiceField(
-        choices=catalog_releases.STABILITY_CHOICES,
-        required=False,
-        help_text="The least stable release that may be ordered or moved to: "
-        "stable, rc, beta or alpha. Stable when omitted.",
-    )
+ReleasePluginOptionsSerializer = serializer_from_options(
+    ReleasePluginOptions,
+    "ReleasePluginOptionsSerializer",
+    module=__name__,
+)
 
 
 class MergedPluginOptionsSerializer(

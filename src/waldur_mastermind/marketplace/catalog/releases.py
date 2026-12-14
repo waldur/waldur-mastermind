@@ -44,7 +44,9 @@ from waldur_mastermind.common.serializers import RELEASE_FIELD_TYPE
 from waldur_mastermind.marketplace import plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import offering_resources
+from waldur_mastermind.marketplace.catalog.plugin_options import ReleasePluginOptions
 from waldur_mastermind.marketplace.enums import (
+    RELEASE_STABILITY_ORDER,
     ReleaseStabilities,
     ReleaseUpgradePolicies,
 )
@@ -60,15 +62,15 @@ SEMVER_PATTERN = re.compile(
 STABILITY_ALPHA = ReleaseStabilities.ALPHA
 STABILITY_STABLE = ReleaseStabilities.STABLE
 # Least stable first.
-STABILITIES = ReleaseStabilities.ORDER
-STABILITY_CHOICES = ReleaseStabilities.CHOICES
+STABILITIES = RELEASE_STABILITY_ORDER
+STABILITY_CHOICES = ReleaseStabilities.choices
 _STABILITY_MARKER = re.compile(r"^(alpha|beta|rc)\d*$", re.IGNORECASE)
 
 UPGRADE_NONE = ReleaseUpgradePolicies.NONE
 UPGRADE_PATCH = ReleaseUpgradePolicies.PATCH
 UPGRADE_MINOR = ReleaseUpgradePolicies.MINOR
 UPGRADE_ANY = ReleaseUpgradePolicies.ANY
-UPGRADE_POLICY_CHOICES = ReleaseUpgradePolicies.CHOICES
+UPGRADE_POLICY_CHOICES = ReleaseUpgradePolicies.choices
 
 RELEASE_ATTRIBUTE = "release_version"
 RESERVED_ATTRIBUTES = (RELEASE_ATTRIBUTE,)
@@ -233,21 +235,15 @@ class ReleaseSettings:
         """The rules in the offering's plugin options. What the release is
         called, and whether an order must name one, are the label and the
         required flag of its release option (``release_option``)."""
-        options: dict[str, Any] = offering.plugin_options or {}
-        policy = options.get("release_upgrade_policy")
-        stability = options.get("release_minimum_stability")
+        options = ReleasePluginOptions.of(offering)
         picker = release_option(offering) or {}
         return cls(
-            enabled=bool(options.get("releases_enabled")),
+            enabled=options.releases_enabled,
             label=str(picker.get("label") or ""),
             required=bool(picker.get("required")),
-            upgrade_policy=policy
-            if policy in dict(UPGRADE_POLICY_CHOICES)
-            else UPGRADE_ANY,
-            allow_downgrade=bool(options.get("release_allow_downgrade")),
-            minimum_stability=stability
-            if stability in STABILITIES
-            else STABILITY_STABLE,
+            upgrade_policy=options.release_upgrade_policy,
+            allow_downgrade=options.release_allow_downgrade,
+            minimum_stability=options.release_minimum_stability,
         )
 
     def is_stable_enough(self, version: Version) -> bool:

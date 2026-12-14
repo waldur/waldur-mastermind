@@ -1024,7 +1024,7 @@ class Offering(
         scope = self.resolve_account_setting("account_scope", AccountScopes.OFFERING)
         # An unrecognised override must not silently turn provider accounts on or
         # off; fall back to the historical behaviour.
-        return scope if scope in AccountScopes.VALUES else AccountScopes.OFFERING
+        return scope if scope in AccountScopes.values else AccountScopes.OFFERING
 
     @property
     def uses_provider_accounts(self) -> bool:
