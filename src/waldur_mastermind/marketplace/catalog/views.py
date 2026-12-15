@@ -324,12 +324,21 @@ SERVICE_PROVIDER_UUID = OpenApiParameter(
     location=OpenApiParameter.PATH,
 )
 
+# Overrides the filter's own parameter: django-filter cannot mark one deprecated.
+DEPRECATED_USER_HAS_OFFERING_USER = OpenApiParameter(
+    name="user_has_offering_user",
+    type=OpenApiTypes.BOOL,
+    location=OpenApiParameter.QUERY,
+    deprecated=True,
+    description="User Has Offering User. Deprecated, use user_uses_offering.",
+)
+
 
 @extend_schema_view(
     list=extend_schema(
         summary="List offerings of a service provider",
         description="Returns a paginated list of all billable, shared offerings provided by the specified service provider.",
-        parameters=[SERVICE_PROVIDER_UUID],
+        parameters=[SERVICE_PROVIDER_UUID, DEPRECATED_USER_HAS_OFFERING_USER],
     ),
     facets=extend_schema(parameters=[SERVICE_PROVIDER_UUID]),
 )
@@ -595,6 +604,7 @@ class TagViewSet(PublicViewsetMixin, core_views.ActionsViewSet):
     list=extend_schema(
         summary="List provider offerings",
         description="Returns a paginated list of offerings for the provider.",
+        parameters=[DEPRECATED_USER_HAS_OFFERING_USER],
     ),
     retrieve=extend_schema(
         summary="Retrieve a provider offering",
@@ -2621,6 +2631,7 @@ class BaseProviderOfferingViewSet(
     list=extend_schema(
         summary="List public offerings",
         description="Returns a paginated list of public offerings. The list is filtered to show only offerings that are active or paused and available for ordering by the current user. If anonymous access is enabled, it shows shared offerings available to unauthenticated users.",
+        parameters=[DEPRECATED_USER_HAS_OFFERING_USER],
     ),
     retrieve=extend_schema(
         summary="Retrieve a public offering",

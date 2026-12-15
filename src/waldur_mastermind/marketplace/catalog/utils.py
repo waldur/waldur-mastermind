@@ -36,7 +36,7 @@ from waldur_core.structure.managers import (
 )
 from waldur_mastermind.marketplace import managers, plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.catalog import offering_resources
+from waldur_mastermind.marketplace.catalog import offering_resources, provider_accounts
 from waldur_mastermind.marketplace.catalog.limits import (
     validate_component_precision_is_supported,
 )
@@ -438,4 +438,18 @@ def annotate_aggregated_offering_count(queryset, request):
             default=None,
             output_field=IntegerField(),
         )
+    )
+
+
+def offerings_used_by_user_q(user) -> Q:
+    """The offerings ``user`` holds an account of, or that have a live resource
+    in a project the user holds a role on.
+
+    These are the offerings whose Terms of Service concern the user. An account
+    alone is not enough: the account of a remote offering, or of one whose
+    provider creates accounts only for users who accepted the terms, appears
+    only after the user accepted them.
+    """
+    return Q(id__in=provider_accounts.get().offering_ids_with_account_of(user)) | Q(
+        id__in=offering_resources.get().offering_ids_used_in_projects_of(user)
     )

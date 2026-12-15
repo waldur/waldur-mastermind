@@ -25,7 +25,7 @@ from django.db.models import (
 from django.utils.text import slugify
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.drainage import set_override
-from drf_spectacular.utils import extend_schema_field
+from drf_spectacular.utils import extend_schema_field, extend_schema_serializer
 from rest_framework import exceptions as rf_exceptions
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
@@ -4397,6 +4397,7 @@ def build_supplier_details(offering: catalog_models.Offering) -> dict | None:
     return details
 
 
+@extend_schema_serializer(deprecate_fields=["user_has_offering_user"])
 class PublicOfferingDetailsSerializer(ProviderOfferingDetailsSerializer):
     # Which offering template the provider started from is the provider's own.
     template_uuid = None
@@ -4422,6 +4423,7 @@ class PublicOfferingDetailsSerializer(ProviderOfferingDetailsSerializer):
         ) + (
             "user_has_consent",
             "user_has_offering_user",
+            "user_uses_offering",
             "is_accessible",
             "open_for_proposals",
             "supplier_details",
@@ -4448,7 +4450,16 @@ class PublicOfferingDetailsSerializer(ProviderOfferingDetailsSerializer):
         )
     )
     user_has_consent = serializers.SerializerMethodField()
-    user_has_offering_user = serializers.SerializerMethodField()
+    user_has_offering_user = serializers.SerializerMethodField(
+        help_text="Deprecated, use user_uses_offering."
+    )
+    user_uses_offering = serializers.SerializerMethodField(
+        help_text=(
+            "Whether the current user has an account of the offering, or a "
+            "project role on a project with a live resource of it: the "
+            "offerings whose Terms of Service concern the user."
+        )
+    )
     is_accessible = serializers.SerializerMethodField()
     open_for_proposals = serializers.SerializerMethodField()
 
@@ -4499,6 +4510,23 @@ class PublicOfferingDetailsSerializer(ProviderOfferingDetailsSerializer):
             return False
 
         return provider_accounts_policy.get().has_account(request.user, offering)
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_user_uses_offering(self, offering: catalog_models.Offering) -> bool:
+        request = self.context.get("request")
+        if not request or not request.user or request.user.is_anonymous:
+            return False
+
+        # Once per request: a list serializes every row with the same context.
+        used_ids = self.context.get("user_used_offering_ids")
+        if used_ids is None:
+            used_ids = set(
+                catalog_models.Offering.objects.filter(
+                    catalog_utils.offerings_used_by_user_q(request.user)
+                ).values_list("id", flat=True)
+            )
+            self.context["user_used_offering_ids"] = used_ids
+        return offering.id in used_ids
 
     @extend_schema_field(serializers.BooleanField())
     def get_is_accessible(self, offering: catalog_models.Offering) -> bool:
