@@ -657,3 +657,13 @@ class FeedbackReportTriageSerializer(FeedbackReportStaffSerializer):
             elif not closing:
                 validated_data["closed_at"] = None
         return super().update(instance, validated_data)
+
+
+class FeedbackReportBulkDeleteSerializer(serializers.Serializer):
+    uuids = serializers.ListField(
+        child=serializers.UUIDField(), allow_empty=False, max_length=500
+    )
+
+
+class FeedbackReportBulkDeleteResultSerializer(serializers.Serializer):
+    count = serializers.IntegerField()

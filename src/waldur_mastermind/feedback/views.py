@@ -388,11 +388,12 @@ class FeedbackReportViewSet(ActionsViewSet):
     filter_backends = [DjangoFilterBackend]
     filterset_class = filters.FeedbackReportFilterSet
     lookup_field = "uuid"
-    disabled_actions = ["update", "destroy"]
+    disabled_actions = ["update"]
     throttle_scope = "feedback_report"
 
     create_permissions = []
     partial_update_permissions = [structure_permissions.is_staff_or_support]
+    destroy_permissions = [structure_permissions.is_staff]
     escalate_permissions = [structure_permissions.is_staff_or_support]
     escalate_validators = [support_is_enabled, not_escalated]
     access_declarations = {
@@ -452,6 +453,37 @@ class FeedbackReportViewSet(ActionsViewSet):
             transaction.on_commit(
                 lambda: tasks.notify_report_closed.delay(report.uuid.hex)
             )
+
+    def perform_destroy(self, instance):
+        utils.delete_reports([instance], self.request.user)
+
+    @extend_schema(
+        description="Delete every listed report, or none of them if any is unknown.",
+        request=serializers.FeedbackReportBulkDeleteSerializer,
+        responses={
+            status.HTTP_200_OK: serializers.FeedbackReportBulkDeleteResultSerializer
+        },
+    )
+    @decorators.action(detail=False, methods=["post"])
+    def bulk_delete(self, request):
+        serializer = serializers.FeedbackReportBulkDeleteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        uuids = set(serializer.validated_data["uuids"])
+        reports = list(self.get_queryset().filter(uuid__in=uuids))
+        unknown = uuids - {report.uuid for report in reports}
+        if unknown:
+            raise exceptions.ValidationError(
+                {
+                    "uuids": "Unknown reports: "
+                    + ", ".join(sorted(item.hex for item in unknown))
+                }
+            )
+        count = utils.delete_reports(reports, request.user)
+        return Response(
+            serializers.FeedbackReportBulkDeleteResultSerializer({"count": count}).data
+        )
+
+    bulk_delete_permissions = [structure_permissions.is_staff]
 
     @extend_schema(
         description="Create a support request from the report, with the author "

@@ -12,6 +12,8 @@ from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
 from waldur_core.configuration import config
 from waldur_core.core.utils import broadcast_mail, format_homeport_link, text2html
+from waldur_core.logging import event_logger
+from waldur_core.logging.enums import EventType
 from waldur_core.structure import models as structure_models
 
 from . import audience, models
@@ -318,6 +320,39 @@ def escalate_report(report):
     report.issue = issue
     report.save(update_fields=["issue", "modified"])
     return issue
+
+
+@transaction.atomic
+def delete_reports(reports, user):
+    """Delete the reports, log who did it and return how many went.
+
+    The screenshots go with the rows (see handlers.delete_report_screenshot).
+    A support request escalated from a report keeps its own copy of the
+    comment and the screenshot.
+    """
+    # Lock the rows first: a concurrent delete of the same reports waits here,
+    # then finds them gone and neither deletes nor logs them a second time.
+    locked = list(
+        models.FeedbackReport.objects.select_for_update()
+        .filter(pk__in=[report.pk for report in reports])
+        .values_list("pk", "uuid")
+    )
+    if not locked:
+        return 0
+    models.FeedbackReport.objects.filter(pk__in=[pk for pk, _ in locked]).delete()
+    report_uuids = [report_uuid.hex for _, report_uuid in locked]
+    # The comment stays out of the event: removing it is the point.
+    event_logger.emit(
+        "User {user_username} has deleted {count} feedback report(s).",
+        event_type=EventType.FEEDBACK_REPORT_DELETED,
+        event_context={
+            "user": user,
+            "report_uuids": report_uuids,
+            "count": len(report_uuids),
+        },
+        scopes=[user],
+    )
+    return len(report_uuids)
 
 
 def delete_old_screenshots():
