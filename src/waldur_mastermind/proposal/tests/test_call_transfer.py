@@ -10,6 +10,7 @@ from django.utils import timezone
 from rest_framework import status, test
 
 from waldur_core.checklist import models as checklist_models
+from waldur_core.checklist import utils as checklist_utils
 from waldur_core.checklist.enums import ChecklistTypes, QuestionTypes
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.core import yaml_utils
@@ -1287,3 +1288,109 @@ class CallTransferFormsTest(test.APITestCase):
         title["required"] = True
         response = self.import_(exported)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def _replay(self):
+        # As a dry run copies the call: its export, imported in its place.
+        document, _ = call_transfer.export_call(
+            self.call, {"documents": False, "rounds": False, "offerings": False}
+        )
+        call, _, _ = call_transfer.import_call(
+            document,
+            self.call.manager,
+            self.fixture.staff,
+            name=self.call.name,
+            forms_of=self.call,
+        )
+        return call
+
+    def test_settings_of_an_earlier_type_are_left_out(self):
+        # Forms changed before #1592 keep the settings of the old type.
+        checklist_models.Question.objects.filter(
+            description__in=["Revisions needed", "Score", "Annex"]
+        ).update(question_type=QuestionTypes.TEXT_INPUT)
+        checklist_factories.QuestionFactory(
+            checklist=self.form,
+            order=5,
+            description="Agreement",
+            question_type=QuestionTypes.TEXT_AREA,
+            operator="",
+            likert_scale_length=5,
+            likert_low_label="Disagree",
+            likert_allow_na=True,
+        )
+
+        exported = self.export()
+
+        questions = exported["checklists"][0]["questions"]
+        for question in questions:
+            self.assertFalse(set(question) & checklist_utils.ALL_TYPE_ONLY_FIELDS)
+        new_call = self.imported_call(yaml.safe_dump(exported))
+        form = new_call.workflow_steps.get(key="administrative_check").checklist
+        score = form.questions.get(description="Score")
+        self.assertIsNone(score.min_value)
+        self.assertEqual(form.questions.get(description="Annex").allowed_file_types, [])
+        self.assertTrue(self._replay())
+
+    def _change_type(self, question):
+        return self.client.patch(
+            checklist_factories.QuestionFactory.get_admin_url(question),
+            {"question_type": QuestionTypes.TEXT_INPUT},
+            format="json",
+        )
+
+    def test_form_with_a_changed_type_can_be_replayed(self):
+        self.client.force_authenticate(self.fixture.staff)
+        # The condition of "Revisions needed" names an option of the verdict.
+        response = self._change_type(self.verdict)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.revisions.dependencies.all().delete()
+        # The verdict's review trigger names an option too; it is cleared.
+        for question in self.form.questions.all():
+            response = self._change_type(question)
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+        self.assertTrue(self._replay())
+        self.imported_call(self.export())
+
+    def test_triggers_with_the_default_operator_travel(self):
+        checklist_factories.QuestionFactory(
+            checklist=self.form,
+            order=5,
+            description="Budget",
+            question_type=QuestionTypes.NUMBER,
+            operator="equals",
+            review_answer_value=3,
+        )
+        checklist_factories.QuestionFactory(
+            checklist=self.form,
+            order=6,
+            description="Funded?",
+            question_type=QuestionTypes.BOOLEAN,
+            operator="",
+            guidance_operator="equals",
+            guidance_answer_value=True,
+            always_show_guidance=False,
+        )
+
+        new_call = self.imported_call(self.export())
+
+        form = new_call.workflow_steps.get(key="administrative_check").checklist
+        budget = form.questions.get(description="Budget")
+        self.assertEqual((budget.operator, budget.review_answer_value), ("equals", 3))
+        funded = form.questions.get(description="Funded?")
+        self.assertEqual(
+            (funded.guidance_operator, funded.guidance_answer_value), ("equals", True)
+        )
+        self.assertFalse(funded.always_show_guidance)
+        self.assertTrue(self._replay())
+
+    def test_trigger_with_the_default_operator_is_checked(self):
+        exported = self.export()
+        revisions = exported["checklists"][0]["questions"][1]
+        # A rich text answer can't equal anything.
+        revisions.update(operator="equals", review_answer_value="Yes")
+
+        response = self.import_(exported)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("Operator 'equals' is not valid", str(response.data))

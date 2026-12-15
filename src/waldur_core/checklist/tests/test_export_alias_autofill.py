@@ -173,12 +173,23 @@ class AutofillSourceValidationTest(AdminMixin, test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("autofill_source", response.data)
 
-    def test_type_change_keeps_the_rule(self):
+    def test_type_change_clears_the_source(self):
         question = factories.QuestionFactory(
             checklist=self.checklist, question_type=TEXT, autofill_source="email"
         )
 
         response = self.update(question, question_type=NUMBER)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        question.refresh_from_db()
+        self.assertEqual(question.autofill_source, "")
+
+    def test_type_change_refuses_a_source_sent_with_it(self):
+        question = factories.QuestionFactory(
+            checklist=self.checklist, question_type=TEXT, autofill_source="email"
+        )
+
+        response = self.update(question, question_type=NUMBER, autofill_source="email")
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("autofill_source", response.data)

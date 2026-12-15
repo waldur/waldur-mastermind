@@ -303,7 +303,12 @@ def _dump_checklist(checklist, call=None):
     }
     entries = []
     for question in questions:
-        entry = _dump(question, exclude=frozenset(_COLUMN_RULE_FIELDS))
+        # Settings of an earlier type are left out: the import refuses them.
+        entry = _dump(
+            question,
+            exclude=frozenset(_COLUMN_RULE_FIELDS)
+            | checklist_utils.unused_type_fields(question.question_type),
+        )
         if question.is_repeating_group:
             # Only a group with rules carries them, so that an older portal
             # has nothing to warn about for every other question.
@@ -1686,10 +1691,20 @@ class _Importer:
         attrs["question_type"] = question.question_type
         attrs["checklist"] = checklist
         attrs["parent"] = question.parent
-        if not question.review_answer_value:
-            # A review operator with no value to compare against triggers
-            # nothing; forms made outside the admin API carry such leftovers.
+        # A trigger is checked as a whole, its operator too when it is the
+        # default one. One that triggers nothing is left out: a review
+        # operator with no value, or guidance that is always shown. Forms
+        # made outside the admin API carry such leftovers.
+        if question.review_answer_value:
+            attrs["operator"] = question.operator
+        else:
             attrs.pop("operator", None)
+        if question.always_show_guidance:
+            attrs.pop("guidance_operator", None)
+            attrs.pop("guidance_answer_value", None)
+        else:
+            attrs["guidance_operator"] = question.guidance_operator
+            attrs["guidance_answer_value"] = question.guidance_answer_value
         try:
             checklist_serializers.QuestionAdminSerializer().validate(attrs)
         except serializers.ValidationError as e:
