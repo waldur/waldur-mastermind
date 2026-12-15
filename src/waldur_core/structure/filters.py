@@ -1502,6 +1502,13 @@ class ScienceDomainFilter(NameFilterSet):
 
 
 class ScienceSubDomainFilter(NameFilterSet):
+    query = django_filters.CharFilter(
+        method="filter_query",
+        label=(
+            "Sub-domains matching every word, each in the code or name of the "
+            "sub-domain or the code, name or description of its domain"
+        ),
+    )
     domain_uuid = core_filters.RelatedUUIDFilter(
         view_name="science-domain-detail",
         field_name="domain__uuid",
@@ -1524,6 +1531,17 @@ class ScienceSubDomainFilter(NameFilterSet):
     class Meta:
         model = models.ScienceSubDomain
         fields = ["name", "domain_uuid", "domain_name"]
+
+    def filter_query(self, queryset, name, value):
+        for word in value.split():
+            queryset = queryset.filter(
+                Q(code__icontains=word)
+                | Q(name__icontains=word)
+                | Q(domain__code__icontains=word)
+                | Q(domain__name__icontains=word)
+                | Q(domain__description__icontains=word)
+            )
+        return queryset
 
 
 class UserAgreementsFilter(django_filters.FilterSet):

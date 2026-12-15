@@ -30,7 +30,12 @@ from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.fixtures import CallRole, ProposalRole, RoundRole
 from waldur_core.permissions.models import Role, RolePermission, UserRole
 from waldur_core.structure.enums import ProjectKind
-from waldur_core.structure.models import Customer, Project
+from waldur_core.structure.models import (
+    Customer,
+    Project,
+    ScienceDomain,
+    ScienceSubDomain,
+)
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.demo_presets.manifest import DemoPresetManager
 from waldur_mastermind.invoices import ledger
@@ -7741,6 +7746,90 @@ class ReviewerSideRoundTripTest(TestCase):
         self.assertNotIn(role_uuid.hex, reviewer_role_uuids)
         self.assertEqual(user_uuid, self.profile.user.uuid)
         self.assertTrue(is_active)
+
+
+class ScienceDomainsRoundTripTest(TestCase):
+    """The science domain taxonomy, descriptions included, survives an export
+    into an empty deployment; a file from before domains had descriptions
+    still imports."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.temp_dir, "domains.json")
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def _import(self, data=None, *args):
+        if data is not None:
+            with open(self.path, "w") as f:
+                json.dump(data, f)
+        call_command("import_structure", "-i", self.path, *args, stdout=StringIO())
+
+    def test_export_then_import_keeps_descriptions(self):
+        domain = structure_factories.ScienceDomainFactory(
+            code="PX", name="Matter", description="Particle and plasma physics"
+        )
+        structure_factories.ScienceSubDomainFactory(
+            code="PX_1", name="Lattice dynamics", domain=domain
+        )
+        call_command("export_structure", "-o", self.path, stdout=StringIO())
+        ScienceDomain.objects.all().delete()
+
+        self._import()
+
+        domain = ScienceDomain.objects.get(code="PX")
+        self.assertEqual(domain.name, "Matter")
+        self.assertEqual(domain.description, "Particle and plasma physics")
+        self.assertEqual(
+            list(domain.subdomains.values_list("code", "name")),
+            [("PX_1", "Lattice dynamics")],
+        )
+
+    def test_a_file_without_descriptions_still_imports(self):
+        self._import(
+            {
+                "science_domains": [
+                    {
+                        "code": "PX",
+                        "name": "Matter",
+                        "sub_domains": [{"code": "PX_1", "name": "Lattice dynamics"}],
+                    }
+                ]
+            }
+        )
+
+        domain = ScienceDomain.objects.get(code="PX")
+        self.assertEqual(domain.description, "")
+        self.assertTrue(
+            ScienceSubDomain.objects.filter(code="PX_1", domain=domain).exists()
+        )
+
+    def test_an_update_from_a_file_without_descriptions_keeps_them(self):
+        structure_factories.ScienceDomainFactory(
+            code="PX", name="Matter", description="Particle and plasma physics"
+        )
+        self._import(
+            {"science_domains": [{"code": "PX", "name": "Matter renamed"}]},
+            "--update",
+        )
+
+        domain = ScienceDomain.objects.get(code="PX")
+        self.assertEqual(domain.name, "Matter renamed")
+        self.assertEqual(domain.description, "Particle and plasma physics")
+
+    def test_an_update_takes_the_description_from_the_file(self):
+        structure_factories.ScienceDomainFactory(code="PX", name="Matter")
+        self._import(
+            {
+                "science_domains": [
+                    {"code": "PX", "name": "Matter", "description": "Plasma"}
+                ]
+            },
+            "--update",
+        )
+
+        self.assertEqual(ScienceDomain.objects.get(code="PX").description, "Plasma")
 
 
 class CallPanelsRoundTripTest(TestCase):

@@ -157,6 +157,81 @@ SCIENCE_DOMAIN_PRESETS = {
     "erc": {
         "label": "ERC Panels 2027",
         "description": "28 domains, 403 sub-domains (European Research Council evaluation panels and keywords for the 2027 calls)",
+        # Each panel's scope, the line under its title in the same annex.
+        "domain_descriptions": {
+            "PE1": (
+                "All areas of mathematics, pure and applied, plus mathematical foundations of computer science, mathematical physics and statistics"
+            ),
+            "PE2": (
+                "Particle, nuclear, plasma, atomic, molecular, gas, and optical physics"
+            ),
+            "PE3": (
+                "Structure, electronic properties, fluids, nanosciences, biological physics"
+            ),
+            "PE4": (
+                "Analytical chemistry, chemical theory, physical chemistry/chemical physics"
+            ),
+            "PE5": (
+                "New materials and new synthetic approaches, structure-properties relations, solid state chemistry, molecular architecture, organic chemistry"
+            ),
+            "PE6": (
+                "Theoretical and experimental computer science, information processing, intelligent systems"
+            ),
+            "PE7": (
+                "Electrical, electronic, communication, optical and systems engineering"
+            ),
+            "PE8": (
+                "Product and process design, chemical, civil, environmental, mechanical, vehicle engineering, energy processes and relevant computational methods"
+            ),
+            "PE9": (
+                "Astro-physics/-chemistry/-biology; solar system; planetary systems; stellar, galactic and extragalactic astronomy; cosmology; space sciences; astronomical instrumentation and data"
+            ),
+            "PE10": (
+                "Physical geography, geology, geophysics, atmospheric sciences, oceanography, climatology, cryology, ecology, global environmental change, biogeochemical cycles, natural resources management"
+            ),
+            "PE11": (
+                "Advanced materials development: performance enhancement, modelling, large-scale preparation, modification, tailoring, optimisation, novel and combined use of materials, etc."
+            ),
+            "LS1": (
+                "For all organisms: Molecular biology, biochemistry, structural biology, molecular biophysics, synthetic and chemical biology, drug design, innovative methods and modelling"
+            ),
+            "LS2": (
+                "For all organisms: Genetics, epigenetics, genomics and other ‘omics studies, bioinformatics, systems biology, genetic diseases, gene editing, innovative methods and modelling, ‘omics for personalised medicine"
+            ),
+            "LS3": (
+                "For all organisms: Structure and function of the cell, cell-cell communication, embryogenesis, tissue differentiation, organogenesis, growth, development, evolution of development, organoids, stem cells, regeneration, therapeutic approaches"
+            ),
+            "LS4": (
+                "Organ and tissue physiology, comparative physiology, physiology of ageing, pathophysiology, inter-organ and tissue communication, endocrinology, nutrition, metabolism, interaction with the microbiome, non-communicable diseases including cancer (and except disorders of the nervous system and immunity-related diseases)"
+            ),
+            "LS5": (
+                "Nervous system development, homeostasis and ageing, nervous system function and dysfunction, systems neuroscience and modelling, biological basis of cognitive processes and of behaviour, neurological and mental disorders – In humans and all other organisms"
+            ),
+            "LS6": (
+                "The immune system, related disorders and their mechanisms, biology of infectious agents and infection, biological basis of prevention and treatment of infectious diseases, innovative immunological tools and approaches, including therapies"
+            ),
+            "LS7": (
+                "Medical technologies and tools for prevention, diagnosis and treatment of human diseases, therapeutic approaches and interventions, pharmacology, preventative medicine, epidemiology and public health, digital medicine"
+            ),
+            "LS8": (
+                "For all organisms: Ecology, biodiversity, environmental change, evolutionary biology, behavioural ecology, microbial ecology, marine biology, ecophysiology, theoretical developments and modelling"
+            ),
+            "LS9": (
+                "Biotechnology using all organisms, biotechnology for environment and food applications, applied plant and animal sciences, bioengineering and synthetic biology, biomass and biofuels, biohazards"
+            ),
+            "SH1": "Economics, finance, management",
+            "SH2": "Political science, international relations, law",
+            "SH3": (
+                "Sociology, social psychology, education sciences, communication studies"
+            ),
+            "SH4": "Cognitive science, psychology, linguistics",
+            "SH5": "Literary studies, literature, philosophy",
+            "SH6": "Archaeology and history",
+            "SH7": (
+                "Human geography, demography, health, sustainability science, territorial planning, spatial analysis"
+            ),
+            "SH8": "Anthropology, studies of cultures and the arts",
+        },
         "domains": {
             "PE1": (
                 "Mathematics",
@@ -1059,16 +1134,29 @@ def load_preset(preset_name):
     skipped_domains = 0
     skipped_subdomains = 0
 
+    descriptions = preset.get("domain_descriptions", {})
+
     with transaction.atomic():
         for domain_code, (domain_name, subdomains) in preset["domains"].items():
+            description = descriptions.get(domain_code, "")
             domain, created = ScienceDomain.objects.get_or_create(
                 code=domain_code,
-                defaults={"name": domain_name},
+                defaults={"name": domain_name, "description": description},
             )
             if created:
                 created_domains += 1
             else:
                 skipped_domains += 1
+                # A domain loaded before the preset had descriptions gets its
+                # description now; one an admin described, or a domain of
+                # their own under this code, is left alone.
+                if (
+                    description
+                    and not domain.description
+                    and domain.name.strip().casefold() == domain_name.casefold()
+                ):
+                    domain.description = description
+                    domain.save(update_fields=["description"])
 
             for sub_code, sub_name in subdomains:
                 _, sub_created = ScienceSubDomain.objects.get_or_create(

@@ -3156,6 +3156,7 @@ class Command(BaseCommand):
             {
                 "code": domain.code,
                 "name": domain.name,
+                "description": domain.description,
                 "sub_domains": [
                     {"code": sub.code, "name": sub.name}
                     for sub in sorted(domain.subdomains.all(), key=lambda sub: sub.code)
