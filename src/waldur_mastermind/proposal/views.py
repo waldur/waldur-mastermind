@@ -65,6 +65,7 @@ from waldur_core.core.views import (
     ActionMethodMixin,
     ActionsViewSet,
     ReadOnlyActionsViewSet,
+    count_action,
     no_count_action,
 )
 from waldur_core.logging import event_logger
@@ -100,6 +101,7 @@ from waldur_mastermind.proposal import (
     budgets,
     bulk_decisions,
     call_calendar,
+    call_people,
     call_team,
     call_templates,
     call_transfer,
@@ -5414,6 +5416,119 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             permission_factory(
                 PermissionEnum.MANAGE_PROPOSAL_REVIEW,
                 ["*", "manager"],
+            )
+        )
+    ]
+
+    @extend_schema(
+        summary="List the call's people and their positions",
+        description=(
+            "One row per person and position on the call: roles granted on "
+            "the call or its rounds, the panel chairs and vice-chairs of the "
+            "call, its rounds and its domain panels, domain panel members, "
+            "evaluator roles held on its proposals, and expert contracts. "
+            "Ordered by kind, scope and name. Positions are changed where "
+            "they are managed, not here."
+        ),
+        parameters=[
+            OpenApiParameter(
+                "kind",
+                OpenApiTypes.STR,
+                OpenApiParameter.QUERY,
+                many=True,
+                enum=call_people.PersonKind.ALL,
+                description="Kind of position. Repeat to list several.",
+            ),
+            OpenApiParameter(
+                "panel_uuid",
+                OpenApiTypes.UUID,
+                OpenApiParameter.QUERY,
+                description=(
+                    "A domain panel of the call: its chair and members, and the "
+                    "evaluator roles on the proposals routed to it."
+                ),
+                extensions={
+                    "x-waldur-operation-id": "proposal_protected_calls_panels_list"
+                },
+            ),
+            OpenApiParameter(
+                "evaluator_role_uuid",
+                OpenApiTypes.UUID,
+                OpenApiParameter.QUERY,
+                description="An evaluator role of the call: its holders only.",
+                extensions={
+                    "x-waldur-operation-id": (
+                        "proposal_protected_calls_proposal_roles_list"
+                    )
+                },
+            ),
+            OpenApiParameter(
+                "user_uuid",
+                OpenApiTypes.UUID,
+                OpenApiParameter.QUERY,
+                extensions={"x-waldur-operation-id": "users_retrieve"},
+            ),
+            OpenApiParameter(
+                "search_string",
+                OpenApiTypes.STR,
+                OpenApiParameter.QUERY,
+                description="Part of the user's first or last name, email or username.",
+            ),
+        ],
+        responses={200: serializers.CallPersonSerializer(many=True)},
+        filters=False,
+    )
+    @count_action
+    @decorators.action(detail=True, methods=["get"])
+    def people(self, request, uuid=None):
+        call = self.get_object()
+        query = serializers.CallPeopleQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        data = query.validated_data
+        panel = evaluator_role = None
+        if "panel_uuid" in data:
+            panel = models.CallPanel.objects.filter(
+                call=call, uuid=data["panel_uuid"]
+            ).first()
+            if panel is None:
+                raise exceptions.ValidationError(
+                    {"panel_uuid": _("The panel is not one of this call's.")}
+                )
+        if "evaluator_role_uuid" in data:
+            evaluator_role = models.CallProposalRole.objects.filter(
+                call=call, uuid=data["evaluator_role_uuid"]
+            ).first()
+            if evaluator_role is None:
+                raise exceptions.ValidationError(
+                    {
+                        "evaluator_role_uuid": _(
+                            "The evaluator role is not one of this call's."
+                        )
+                    }
+                )
+        rows = call_people.people(
+            call,
+            kinds=data.get("kind"),
+            panel=panel,
+            evaluator_role=evaluator_role,
+            user_uuid=data.get("user_uuid"),
+            search_string=data.get("search_string", ""),
+        )
+        page = self.paginate_queryset(rows)
+        if request.method == "HEAD":
+            return self.get_paginated_response([])
+        return self.get_paginated_response(
+            serializers.CallPersonSerializer(page, many=True).data
+        )
+
+    # Who holds which position names the call's reviewers and evaluators:
+    # read by those who run the call, on the call, its call managing
+    # organisation or the organisation running it, and by support.
+    people_permissions = [
+        proposal_permissions.support_can_read(
+            permission_factory(
+                PermissionEnum.VIEW_CALL_PEOPLE,
+                ["*", "manager", "manager.customer"],
             )
         )
     ]

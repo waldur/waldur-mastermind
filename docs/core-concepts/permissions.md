@@ -126,6 +126,11 @@ project's end date is set, and requests to change it approved, with
 - `CALL.VIEW_RESULTS` (granted to `CUSTOMER.READER`) - On a call-managing
   organisation, read its calls' submitted proposals and each round's ranking
   once the round's results are published
+- `CALL.VIEW_PEOPLE` (granted to `CALL.MANAGER`, `CUSTOMER.CALL_ORGANIZER` and
+  `CUSTOMER.OWNER`) - Read a call's people and their positions: role grants,
+  panel chairs and members, evaluator roles on its proposals and expert
+  contracts (`proposal-protected-calls/{uuid}/people/`). Held on the call, its
+  call managing organisation or the organisation running it
 - `PROPOSAL.MANAGER` - Proposal manager: the principal investigator. Edits,
   submits and deletes the proposal and adds, re-roles and removes its team
   members (`PROPOSAL.MANAGE`, `PROPOSAL.UPDATE`, `PROPOSAL.UPDATE_PERMISSION`,
