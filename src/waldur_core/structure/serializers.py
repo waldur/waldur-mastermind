@@ -316,6 +316,7 @@ class ScienceDomainSerializer(serializers.HyperlinkedModelSerializer):
             "url",
             "code",
             "name",
+            "description",
             "created",
             "modified",
             "subdomains_count",

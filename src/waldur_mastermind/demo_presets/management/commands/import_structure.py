@@ -11669,10 +11669,12 @@ class Command(BaseCommand):
     def import_science_domains(self, domains_data):
         """Import science domains with their sub-domains, matched by code.
 
-        Each entry is ``{"code", "name", "sub_domains": [{"code", "name"}]}``,
-        the shape of the taxonomies in ``waldur_core.structure.presets``. A
-        domain or sub-domain whose code the portal already has is left alone
-        unless ``--update`` is given.
+        Each entry is ``{"code", "name", "description", "sub_domains":
+        [{"code", "name"}]}``, the shape of the taxonomies in
+        ``waldur_core.structure.presets``; files written before domains had a
+        description leave it out, and an update then keeps the one the portal
+        has. A domain or sub-domain whose code the portal already has is left
+        alone unless ``--update`` is given.
         """
         if not domains_data:
             return
@@ -11699,7 +11701,10 @@ class Command(BaseCommand):
                 if not code or not domain_data.get("name"):
                     raise ValueError("a science domain needs a code and a name")
                 with transaction.atomic():
-                    domain = upsert(ScienceDomain, code, {"name": domain_data["name"]})
+                    domain_values = {"name": domain_data["name"]}
+                    if "description" in domain_data:
+                        domain_values["description"] = domain_data["description"] or ""
+                    domain = upsert(ScienceDomain, code, domain_values)
                     for sub_data in domain_data.get("sub_domains", []):
                         sub_code = sub_data.get("code")
                         if not sub_code or not sub_data.get("name"):
