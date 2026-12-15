@@ -721,7 +721,7 @@ class OfferingUsersViewSet(
 
     begin_creating_validators = [
         validate_offering_user_state_transition(
-            [OfferingUserStates.CREATION_REQUESTED, OfferingUserStates.ERROR_CREATING],
+            accounts_services.BEGIN_CREATING_VALID_STATES,
             "CREATING",
         )
     ]
@@ -757,11 +757,7 @@ class OfferingUsersViewSet(
 
     set_pending_additional_validation_validators = [
         validate_offering_user_state_transition(
-            [
-                OfferingUserStates.CREATING,
-                OfferingUserStates.ERROR_CREATING,
-                OfferingUserStates.PENDING_ACCOUNT_LINKING,
-            ],
+            accounts_services.PENDING_ADDITIONAL_VALIDATION_VALID_STATES,
             "PENDING_ADDITIONAL_VALIDATION",
         )
     ]
@@ -788,11 +784,7 @@ class OfferingUsersViewSet(
 
     set_pending_account_linking_validators = [
         validate_offering_user_state_transition(
-            [
-                OfferingUserStates.CREATING,
-                OfferingUserStates.ERROR_CREATING,
-                OfferingUserStates.PENDING_ADDITIONAL_VALIDATION,
-            ],
+            accounts_services.PENDING_ACCOUNT_LINKING_VALID_STATES,
             "PENDING_ACCOUNT_LINKING",
         )
     ]
@@ -813,10 +805,7 @@ class OfferingUsersViewSet(
 
     set_validation_complete_validators = [
         validate_offering_user_state_transition(
-            [
-                OfferingUserStates.PENDING_ACCOUNT_LINKING,
-                OfferingUserStates.PENDING_ADDITIONAL_VALIDATION,
-            ],
+            accounts_services.VALIDATION_COMPLETE_VALID_STATES,
             "VALIDATION_COMPLETE",
         )
     ]
@@ -837,14 +826,7 @@ class OfferingUsersViewSet(
 
     set_ok_validators = [
         validate_offering_user_state_transition(
-            [
-                OfferingUserStates.CREATION_REQUESTED,
-                OfferingUserStates.CREATING,
-                OfferingUserStates.PENDING_ADDITIONAL_VALIDATION,
-                OfferingUserStates.PENDING_ACCOUNT_LINKING,
-                OfferingUserStates.ERROR_CREATING,
-                OfferingUserStates.ERROR_DELETING,
-            ],
+            accounts_services.MARK_OK_VALID_STATES,
             "OK",
         )
     ]
@@ -865,12 +847,7 @@ class OfferingUsersViewSet(
 
     set_error_creating_validators = [
         validate_offering_user_state_transition(
-            [
-                OfferingUserStates.CREATION_REQUESTED,
-                OfferingUserStates.CREATING,
-                OfferingUserStates.PENDING_ACCOUNT_LINKING,
-                OfferingUserStates.PENDING_ADDITIONAL_VALIDATION,
-            ],
+            accounts_services.ERROR_CREATING_VALID_STATES,
             "ERROR_CREATING",
         )
     ]
@@ -892,7 +869,7 @@ class OfferingUsersViewSet(
     set_error_deleting_validators = [
         refuse_deletion_ack_on_live_account,
         validate_offering_user_state_transition(
-            [OfferingUserStates.DELETION_REQUESTED, OfferingUserStates.DELETING],
+            accounts_services.ERROR_DELETING_VALID_STATES,
             "ERROR_DELETING",
         ),
     ]
@@ -915,7 +892,7 @@ class OfferingUsersViewSet(
     set_deleted_validators = [
         refuse_deletion_ack_on_live_account,
         validate_offering_user_state_transition(
-            [OfferingUserStates.DELETING], "DELETED"
+            accounts_services.ACKNOWLEDGE_DELETION_VALID_STATES, "DELETED"
         ),
     ]
 
@@ -943,7 +920,7 @@ class OfferingUsersViewSet(
 
     request_deletion_validators = [
         validate_offering_user_state_transition(
-            [OfferingUserStates.OK], "DELETION_REQUESTED"
+            accounts_services.REQUEST_DELETION_VALID_STATES, "DELETION_REQUESTED"
         )
     ]
 
@@ -972,10 +949,7 @@ class OfferingUsersViewSet(
     set_deleting_validators = [
         refuse_deletion_ack_on_live_account,
         validate_offering_user_state_transition(
-            [
-                OfferingUserStates.DELETION_REQUESTED,
-                OfferingUserStates.ERROR_DELETING,
-            ],
+            accounts_services.BEGIN_DELETING_VALID_STATES,
             "DELETING",
         ),
     ]

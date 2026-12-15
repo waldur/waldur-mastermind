@@ -549,7 +549,7 @@ class OfferingUserSerializer(
         return (offering_user.backend_metadata or {}).get("homeDir")
 
     def validate(self, attrs):
-        """Refuse writes to fields a provider account owns.
+        """Refuse writes to immutable identity fields and provider-owned fields.
 
         On a backed account the columns here are a cache of the provider account,
         kept so filtering and ordering keep working. Writing to them directly
@@ -557,20 +557,38 @@ class OfferingUserSerializer(
         rather than accepting an edit that will not stick.
         """
         instance = self.instance
-        if instance is not None and instance.is_provider_backed:
-            delegated = {"username"} & set(attrs)
-            if delegated:
-                raise serializers.ValidationError(
-                    {
-                        field: _(
-                            "This account is owned by the service provider account "
-                            "%(uuid)s. Change it there instead; every offering "
-                            "account of this user at the provider follows it."
+        if instance is not None:
+            for field, current in (
+                ("user", instance.user),
+                ("offering", instance.offering),
+                ("user_uuid", instance.user),
+                ("offering_uuid", instance.offering),
+            ):
+                if field in attrs:
+                    if attrs[field] != current:
+                        raise serializers.ValidationError(
+                            {
+                                field: _(
+                                    "Cannot change %(field)s of an existing offering user."
+                                )
+                                % {"field": field}
+                            }
                         )
-                        % {"uuid": instance.service_provider_account.uuid.hex}
-                        for field in delegated
-                    }
-                )
+                    attrs.pop(field)
+            if instance.is_provider_backed:
+                delegated = {"username"} & set(attrs)
+                if delegated:
+                    raise serializers.ValidationError(
+                        {
+                            field: _(
+                                "This account is owned by the service provider account "
+                                "%(uuid)s. Change it there instead; every offering "
+                                "account of this user at the provider follows it."
+                            )
+                            % {"uuid": instance.service_provider_account.uuid.hex}
+                            for field in delegated
+                        }
+                    )
         return super().validate(attrs)
 
     def to_internal_value(self, data):

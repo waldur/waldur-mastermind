@@ -9,11 +9,16 @@ persists the change, and emits the audit event.
 Locks
     Commands on an ``OfferingUser`` lock only the ``OfferingUser`` row via
     ``select_for_update(of=("self",))`` (never the nullable joined
-    ``service_provider_account`` side of the outer join). When a command writes
-    both a ``ServiceProviderAccount`` and its backed ``OfferingUser`` rows
-    (``update_provider_account`` and provider-backed ``set_posix_attributes``),
-    the parent ``ServiceProviderAccount`` is always locked before any
-    ``OfferingUser`` row so concurrent writes cannot deadlock.
+    ``service_provider_account`` side of the outer join). Across models,
+    commands follow the strict lock hierarchy
+    ``ServiceProvider -> PosixIdPool -> ServiceProviderAccount -> OfferingUser``
+    (ordered by PK within each table): ``update_provider_account`` locks
+    ``ServiceProvider`` before ``ServiceProviderAccount`` when renaming;
+    ``set_posix_attributes`` and ``set_provider_username`` lock candidate
+    ``PosixIdPool`` rows before any ``ServiceProviderAccount`` or
+    ``OfferingUser`` row; and parent ``ServiceProviderAccount`` rows are always
+    locked before backed ``OfferingUser`` rows so concurrent writes cannot
+    deadlock.
 """
 
 from __future__ import annotations
@@ -22,10 +27,12 @@ import logging
 import uuid
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
+from django.db.models import Q
+from django.db.models.functions import Lower
 from django.utils.translation import gettext_lazy as _
 from django_fsm import TransitionNotAllowed
 from rest_framework import exceptions as rf_exceptions
@@ -36,6 +43,7 @@ from waldur_core.core.models import User
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.structure import models as structure_models
+from waldur_core.structure.enums import ProjectKind
 from waldur_core.structure.managers import get_connected_projects
 from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.accounts import models as accounts_models
@@ -44,14 +52,72 @@ from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     CourseAccountState,
+    OfferingStates,
+    OfferingUserRuntimeStates,
     OfferingUserStates,
     ResourceStates,
 )
 from waldur_mastermind.marketplace.posix import ids as posix_ids
 from waldur_mastermind.marketplace.posix import maintenance as posix_maintenance
+from waldur_mastermind.marketplace.posix import models as posix_models
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 logger = logging.getLogger(__name__)
+
+OFFERING_USER_MUTABLE_FIELDS: Final[frozenset[str]] = frozenset({"username"})
+PROVIDER_ACCOUNT_MUTABLE_FIELDS: Final[frozenset[str]] = frozenset(
+    {
+        "username",
+        "runtime_state",
+        "service_provider_comment",
+        "service_provider_comment_url",
+    }
+)
+
+BEGIN_CREATING_VALID_STATES: Final[tuple[int, ...]] = (
+    OfferingUserStates.CREATION_REQUESTED,
+    OfferingUserStates.ERROR_CREATING,
+)
+PENDING_ADDITIONAL_VALIDATION_VALID_STATES: Final[tuple[int, ...]] = (
+    OfferingUserStates.CREATING,
+    OfferingUserStates.ERROR_CREATING,
+    OfferingUserStates.PENDING_ACCOUNT_LINKING,
+)
+PENDING_ACCOUNT_LINKING_VALID_STATES: Final[tuple[int, ...]] = (
+    OfferingUserStates.CREATING,
+    OfferingUserStates.ERROR_CREATING,
+    OfferingUserStates.PENDING_ADDITIONAL_VALIDATION,
+)
+VALIDATION_COMPLETE_VALID_STATES: Final[tuple[int, ...]] = (
+    OfferingUserStates.PENDING_ACCOUNT_LINKING,
+    OfferingUserStates.PENDING_ADDITIONAL_VALIDATION,
+)
+MARK_OK_VALID_STATES: Final[tuple[int, ...]] = (
+    OfferingUserStates.CREATION_REQUESTED,
+    OfferingUserStates.CREATING,
+    OfferingUserStates.PENDING_ADDITIONAL_VALIDATION,
+    OfferingUserStates.PENDING_ACCOUNT_LINKING,
+    OfferingUserStates.ERROR_CREATING,
+    OfferingUserStates.ERROR_DELETING,
+)
+ERROR_CREATING_VALID_STATES: Final[tuple[int, ...]] = (
+    OfferingUserStates.CREATION_REQUESTED,
+    OfferingUserStates.CREATING,
+    OfferingUserStates.PENDING_ACCOUNT_LINKING,
+    OfferingUserStates.PENDING_ADDITIONAL_VALIDATION,
+)
+ERROR_DELETING_VALID_STATES: Final[tuple[int, ...]] = (
+    OfferingUserStates.DELETION_REQUESTED,
+    OfferingUserStates.DELETING,
+)
+REQUEST_DELETION_VALID_STATES: Final[tuple[int, ...]] = (OfferingUserStates.OK,)
+BEGIN_DELETING_VALID_STATES: Final[tuple[int, ...]] = (
+    OfferingUserStates.DELETION_REQUESTED,
+    OfferingUserStates.ERROR_DELETING,
+)
+ACKNOWLEDGE_DELETION_VALID_STATES: Final[tuple[int, ...]] = (
+    OfferingUserStates.DELETING,
+)
 
 
 class _UnsetType:
@@ -88,7 +154,9 @@ def _lock_offering_user(
     # PostgreSQL rejects FOR UPDATE on the nullable side of a LEFT OUTER JOIN.
     return (
         accounts_models.OfferingUser.objects.select_for_update(of=("self",))
-        .select_related("offering", "user", "service_provider_account")
+        .select_related(
+            "offering", "offering__customer", "user", "service_provider_account"
+        )
         .get(pk=offering_user.pk)
     )
 
@@ -136,12 +204,15 @@ def check_offering_user_state_transition(
         refuse_deletion_ack_on_live_account(offering_user)
     if offering_user.state not in valid_states:
         states_names = dict(OfferingUserStates.CHOICES)
+        current_state_name = str(
+            states_names.get(offering_user.state, offering_user.state)
+        )
         valid_states_names = [str(states_names[state]) for state in valid_states]
         raise rf_exceptions.ValidationError(
             {
                 "detail": (
                     f"Cannot transition to {target_state_name} from current state: "
-                    f"{offering_user.state}. "
+                    f"{current_state_name}. "
                     f"Valid states for operation: {', '.join(valid_states_names)}."
                 )
             }
@@ -165,6 +236,16 @@ def check_offering_username_generation_policy(
         )
 
 
+def _is_custom_home_dir(
+    current_home: Any,
+    *,
+    prefix: str,
+    username: str | None,
+) -> bool:
+    """Whether ``current_home`` is an explicit operator override rather than derived."""
+    return current_home not in (None, "", f"{prefix}{username}")
+
+
 def _derive_home_dir_on_username_change(
     backend_metadata: dict[str, Any] | None,
     *,
@@ -179,10 +260,33 @@ def _derive_home_dir_on_username_change(
     """
     metadata = dict(backend_metadata or {})
     current_home = metadata.get("homeDir")
-    if new_username and current_home in (None, f"{prefix}{old_username}"):
+    if new_username and not _is_custom_home_dir(
+        current_home, prefix=prefix, username=old_username
+    ):
         metadata["homeDir"] = f"{prefix}{new_username}"
         return metadata
     return None
+
+
+def _validate_mutable_fields(
+    updates: Mapping[str, Any],
+    allowed: frozenset[str],
+) -> None:
+    invalid = sorted(set(updates) - allowed)
+    if invalid:
+        raise rf_exceptions.ValidationError(
+            {
+                field: _("Field '%(field)s' cannot be modified directly.")
+                % {"field": field}
+                for field in invalid
+            }
+        )
+
+
+def _offering_user_scopes(
+    offering_user: accounts_models.OfferingUser,
+) -> list[Any]:
+    return [offering_user.offering, offering_user.offering.customer]
 
 
 def _transition_offering_user(
@@ -193,7 +297,6 @@ def _transition_offering_user(
     transition_fn: Callable[[accounts_models.OfferingUser], None],
     update_fields: list[str],
     event_message_template: str,
-    event_type: EventType = EventType.MARKETPLACE_OFFERING_USER_UPDATED,
     refuse_live_deletion_ack: bool = False,
     cascade_provider_account_deletion: bool = False,
     log_message: str | None = None,
@@ -209,7 +312,19 @@ def _transition_offering_user(
             target_state_name,
             refuse_live_deletion_ack=refuse_live_deletion_ack,
         )
-        transition_fn(locked)
+        try:
+            transition_fn(locked)
+        except TransitionNotAllowed as exc:
+            states_names = dict(OfferingUserStates.CHOICES)
+            current_state_name = str(states_names.get(locked.state, locked.state))
+            raise rf_exceptions.ValidationError(
+                {
+                    "detail": (
+                        f"Cannot transition to {target_state_name} from current state: "
+                        f"{current_state_name}."
+                    )
+                }
+            ) from exc
         locked.save(update_fields=update_fields)
 
     if cascade_provider_account_deletion and locked.is_provider_backed:
@@ -220,24 +335,32 @@ def _transition_offering_user(
         # inside this transaction two concurrent acknowledgements of an
         # account's last two offering users would each still see the other one
         # deleting, so neither would complete the account.
-        accounts_tasks.request_provider_account_deletion_for_user(locked.user)
-
-    event_logger.emit(
-        event_message_template.format(
-            user=event_logger.literal(locked.user),
-            offering=event_logger.literal(locked.offering.name),
-        ),
-        event_type=event_type,
-        event_context={"offering_user": locked},
-    )
-    if log_message is not None:
-        logger.log(
-            log_level,
-            log_message,
-            locked.user.username,
-            locked.offering.name,
-            _actor_label(actor),
+        provider_account = locked.service_provider_account
+        accounts_tasks.request_provider_account_deletion_for_user(
+            locked.user,
+            account_id=provider_account.pk if provider_account is not None else None,
         )
+
+    def _emit_audit_and_log() -> None:
+        event_logger.emit(
+            event_message_template.format(
+                user=event_logger.literal(locked.user),
+                offering=event_logger.literal(locked.offering.name),
+            ),
+            event_type=EventType.MARKETPLACE_OFFERING_USER_UPDATED,
+            event_context={"offering_user": locked},
+            scopes=_offering_user_scopes(locked),
+        )
+        if log_message is not None:
+            logger.log(
+                log_level,
+                log_message,
+                locked.user.username,
+                locked.offering.name,
+                _actor_label(actor),
+            )
+
+    transaction.on_commit(_emit_audit_and_log)
     return locked
 
 
@@ -270,14 +393,6 @@ def create_offering_user(
                 _("An account for this user on this offering already exists.")
             )
 
-        # Set state to OK for backward compatibility when username is provided during creation.
-        if (
-            instance.username
-            and instance.state == OfferingUserStates.CREATION_REQUESTED
-        ):
-            instance.set_ok()
-            instance.save(update_fields=["state"])
-
     return instance
 
 
@@ -289,8 +404,9 @@ def update_offering_user(
     """Apply validated field updates to an ``OfferingUser`` atomically.
 
     When ``username`` changes, re-derives ``backend_metadata['homeDir']``
-    unless an explicit per-user override was pinned.
+    unless POSIX accounts are disabled or an explicit per-user override was pinned.
     """
+    _validate_mutable_fields(updates, OFFERING_USER_MUTABLE_FIELDS)
     with transaction.atomic():
         locked = _lock_offering_user(offering_user)
         if (
@@ -311,10 +427,13 @@ def update_offering_user(
         old_username = locked.username
         for attr, value in updates.items():
             setattr(locked, attr, value)
-        locked.save()
 
         new_username = locked.username
-        if "username" in updates and old_username != new_username:
+        if (
+            "username" in updates
+            and old_username != new_username
+            and (locked.offering.plugin_options or {}).get("enable_posix_account", True)
+        ):
             # Under the service_provider username policy the account is
             # materialized before a username exists and therefore carries no
             # homeDir at all, so derive it once the provider assigns one.
@@ -327,7 +446,8 @@ def update_offering_user(
             )
             if updated_metadata is not None:
                 locked.backend_metadata = updated_metadata
-                locked.save(update_fields=["backend_metadata"])
+
+        locked.save()
 
     return locked
 
@@ -339,15 +459,44 @@ def update_provider_account(
     actor: User | None = None,
 ) -> accounts_models.ServiceProviderAccount:
     """Apply validated field updates to a ``ServiceProviderAccount`` and propagate."""
+    _validate_mutable_fields(updates, PROVIDER_ACCOUNT_MUTABLE_FIELDS)
     with transaction.atomic():
+        if "username" in updates and updates["username"] != account.username:
+            # Lock the ServiceProvider before ServiceProviderAccount so concurrent
+            # renames at the same provider serialize and respect case-insensitive
+            # uniqueness (ServiceProvider -> ServiceProviderAccount -> OfferingUser).
+            catalog_models.ServiceProvider.objects.select_for_update(of=("self",)).get(
+                pk=getattr(account, "service_provider_id")
+            )
         locked = _lock_provider_account(account.pk)
         old_username = locked.username
+
+        if "username" in updates:
+            proposed_username = updates["username"]
+            if proposed_username and proposed_username != old_username:
+                taken = (
+                    accounts_models.ServiceProviderAccount.objects.filter(
+                        service_provider=locked.service_provider,
+                        username__iexact=proposed_username,
+                    )
+                    .exclude(pk=locked.pk)
+                    .exists()
+                )
+                if taken:
+                    raise rf_exceptions.ValidationError(
+                        {
+                            "username": _(
+                                "Another account at this service provider already has this username."
+                            )
+                        }
+                    )
+
         for attr, value in updates.items():
             setattr(locked, attr, value)
-        locked.save()
 
         new_username = locked.username
-        if "username" in updates and old_username != new_username:
+        username_changed = "username" in updates and old_username != new_username
+        if username_changed:
             # Home directory is derived from the username, so re-derive it unless
             # an operator pinned an explicit one. Same rule as OfferingUser updates.
             prefix = (locked.service_provider.account_options or {}).get(
@@ -361,7 +510,20 @@ def update_provider_account(
             )
             if updated_metadata is not None:
                 locked.backend_metadata = updated_metadata
-                locked.save(update_fields=["backend_metadata"])
+
+        try:
+            with transaction.atomic():
+                locked.save()
+        except IntegrityError as exc:
+            raise rf_exceptions.ValidationError(
+                {
+                    "username": _(
+                        "Another account at this service provider already has this username."
+                    )
+                }
+            ) from exc
+
+        if username_changed:
             logger.info(
                 "ServiceProviderAccount username update: uuid=%s provider_uuid=%s "
                 "old_username=%r new_username=%r source_user_uuid=%s",
@@ -403,19 +565,67 @@ def set_posix_attributes(
     )
 
     with transaction.atomic():
-        # Lock parent ServiceProviderAccount before OfferingUser to preserve
-        # the parent-first lock order shared with update_provider_account.
-        parent: accounts_models.ServiceProviderAccount | None = None
+        offering_id: int = getattr(offering_user, "offering_id")
+        user_id: int = getattr(offering_user, "user_id")
         parent_pk: int | None = getattr(
             offering_user, "service_provider_account_id", None
         )
-        if parent_pk is not None:
-            parent = _lock_provider_account(parent_pk)
-        locked = _lock_offering_user(offering_user)
-        if parent is None and locked.service_provider_account is not None:
-            parent = _lock_provider_account(locked.service_provider_account.pk)
 
-        backend_metadata: dict[str, Any] = dict(locked.backend_metadata or {})
+        offering_customer_ids = catalog_models.Offering.objects.filter(
+            pk=offering_id
+        ).values("customer_id")
+
+        # Follow global lock order: PosixIdPool -> ServiceProviderAccount -> OfferingUser.
+        # Pre-locking candidate pools before OfferingUser serializes concurrent
+        # POSIX pins on sibling offerings of the same user so project_shared_values
+        # cannot deadlock with another pin or set_provider_username.
+        if uidnumber is not None or primarygroup is not None:
+            list(
+                posix_models.PosixIdPool.objects.select_for_update(of=("self",))
+                .filter(
+                    Q(offering_id=offering_id)
+                    | Q(service_provider__customer_id__in=offering_customer_ids)
+                )
+                .order_by("pk")
+            )
+
+        # Lock any candidate ServiceProviderAccount before OfferingUser so the
+        # parent-first lock order holds even if offering_user was stale and
+        # concurrently adopted (and so any backed sibling updated by
+        # project_shared_values already has its parent locked).
+        parent_filter = Q(
+            service_provider__customer_id__in=offering_customer_ids,
+            user_id=user_id,
+        )
+        if parent_pk is not None:
+            parent_filter |= Q(pk=parent_pk)
+        locked_parents = {
+            account.pk: account
+            for account in accounts_models.ServiceProviderAccount.objects.select_for_update(
+                of=("self",)
+            )
+            .select_related("service_provider", "user")
+            .filter(parent_filter)
+            .order_by("pk")
+        }
+        locked = _lock_offering_user(offering_user)
+        if locked.state == OfferingUserStates.DELETED:
+            raise IncorrectStateException(
+                _("Cannot update POSIX attributes for a deleted offering user.")
+            )
+        locked_parent = locked.service_provider_account
+        parent = (
+            locked_parents.get(locked_parent.pk) if locked_parent is not None else None
+        )
+        if locked.is_provider_backed and locked_parent is not None and parent is None:
+            parent = _lock_provider_account(locked_parent.pk)
+
+        base_metadata = (
+            parent.backend_metadata
+            if locked.is_provider_backed and parent is not None
+            else locked.backend_metadata
+        )
+        backend_metadata: dict[str, Any] = dict(base_metadata or {})
         if not isinstance(login_shell, _UnsetType):
             backend_metadata["loginShell"] = login_shell
         if not isinstance(home_directory, _UnsetType):
@@ -461,7 +671,10 @@ def set_posix_attributes(
             pool = posix_ids.resolve(locked.offering)
             shared_changes = posix_maintenance.project_shared_values(locked, pool)
 
-    posix_maintenance.emit_change_events(shared_changes)
+    if shared_changes:
+        transaction.on_commit(
+            lambda: posix_maintenance.emit_change_events(shared_changes)
+        )
 
     return PosixAttributesResult(
         uidnumber=backend_metadata.get("uidnumber"),
@@ -478,14 +691,19 @@ def set_offering_user_restricted(
     """Mark an offering user as restricted or unrestricted."""
     with transaction.atomic():
         locked = _lock_offering_user(offering_user)
+        if locked.is_restricted == is_restricted:
+            return locked
         locked.is_restricted = is_restricted
         locked.save(update_fields=["is_restricted"])
 
-    event_logger.emit(
-        f"Restriction status for user {event_logger.literal(locked.user)} in offering "
-        f"{event_logger.literal(locked.offering.name)} has been set to {event_logger.literal(locked.is_restricted)}.",
-        event_type=EventType.MARKETPLACE_OFFERING_USER_RESTRICTION_UPDATED,
-        event_context={"offering_user": locked},
+    transaction.on_commit(
+        lambda: event_logger.emit(
+            f"Restriction status for user {event_logger.literal(locked.user)} in offering "
+            f"{event_logger.literal(locked.offering.name)} has been set to {event_logger.literal(locked.is_restricted)}.",
+            event_type=EventType.MARKETPLACE_OFFERING_USER_RESTRICTION_UPDATED,
+            event_context={"offering_user": locked},
+            scopes=_offering_user_scopes(locked),
+        )
     )
     return locked
 
@@ -497,10 +715,7 @@ def begin_creating_offering_user(
     """Transition an offering user from Requested or Error Creating to Creating."""
     return _transition_offering_user(
         offering_user=offering_user,
-        valid_states=(
-            OfferingUserStates.CREATION_REQUESTED,
-            OfferingUserStates.ERROR_CREATING,
-        ),
+        valid_states=BEGIN_CREATING_VALID_STATES,
         target_state_name="CREATING",
         transition_fn=lambda ou: ou.begin_creating(),
         update_fields=["state"],
@@ -519,11 +734,7 @@ def set_offering_user_pending_additional_validation(
     """Transition an offering user to Pending Additional Validation."""
     return _transition_offering_user(
         offering_user=offering_user,
-        valid_states=(
-            OfferingUserStates.CREATING,
-            OfferingUserStates.ERROR_CREATING,
-            OfferingUserStates.PENDING_ACCOUNT_LINKING,
-        ),
+        valid_states=PENDING_ADDITIONAL_VALIDATION_VALID_STATES,
         target_state_name="PENDING_ADDITIONAL_VALIDATION",
         transition_fn=lambda ou: ou.set_pending_additional_validation(
             comment=comment, comment_url=comment_url
@@ -548,11 +759,7 @@ def set_offering_user_pending_account_linking(
     """Transition an offering user to Pending Account Linking."""
     return _transition_offering_user(
         offering_user=offering_user,
-        valid_states=(
-            OfferingUserStates.CREATING,
-            OfferingUserStates.ERROR_CREATING,
-            OfferingUserStates.PENDING_ADDITIONAL_VALIDATION,
-        ),
+        valid_states=PENDING_ACCOUNT_LINKING_VALID_STATES,
         target_state_name="PENDING_ACCOUNT_LINKING",
         transition_fn=lambda ou: ou.set_pending_account_linking(
             comment=comment, comment_url=comment_url
@@ -565,7 +772,6 @@ def set_offering_user_pending_account_linking(
         event_message_template=(
             "User {user} in offering {offering} set to pending account linking."
         ),
-        event_type=EventType.MARKETPLACE_OFFERING_USER_RESTRICTION_UPDATED,
     )
 
 
@@ -577,10 +783,7 @@ def complete_offering_user_validation(
     """Transition an offering user from a pending validation state to OK."""
     return _transition_offering_user(
         offering_user=offering_user,
-        valid_states=(
-            OfferingUserStates.PENDING_ACCOUNT_LINKING,
-            OfferingUserStates.PENDING_ADDITIONAL_VALIDATION,
-        ),
+        valid_states=VALIDATION_COMPLETE_VALID_STATES,
         target_state_name="VALIDATION_COMPLETE",
         transition_fn=lambda ou: ou.set_validation_complete(),
         update_fields=[
@@ -604,14 +807,7 @@ def mark_offering_user_ok(
     """Transition an offering user to OK."""
     return _transition_offering_user(
         offering_user=offering_user,
-        valid_states=(
-            OfferingUserStates.CREATION_REQUESTED,
-            OfferingUserStates.CREATING,
-            OfferingUserStates.PENDING_ADDITIONAL_VALIDATION,
-            OfferingUserStates.PENDING_ACCOUNT_LINKING,
-            OfferingUserStates.ERROR_CREATING,
-            OfferingUserStates.ERROR_DELETING,
-        ),
+        valid_states=MARK_OK_VALID_STATES,
         target_state_name="OK",
         transition_fn=lambda ou: ou.set_ok(),
         update_fields=["state"],
@@ -629,12 +825,7 @@ def mark_offering_user_error_creating(
     """Transition an offering user to Error Creating."""
     return _transition_offering_user(
         offering_user=offering_user,
-        valid_states=(
-            OfferingUserStates.CREATION_REQUESTED,
-            OfferingUserStates.CREATING,
-            OfferingUserStates.PENDING_ACCOUNT_LINKING,
-            OfferingUserStates.PENDING_ADDITIONAL_VALIDATION,
-        ),
+        valid_states=ERROR_CREATING_VALID_STATES,
         target_state_name="ERROR_CREATING",
         transition_fn=lambda ou: ou.set_error_creating(),
         update_fields=["state"],
@@ -655,10 +846,7 @@ def mark_offering_user_error_deleting(
     """Transition an offering user to Error Deleting."""
     return _transition_offering_user(
         offering_user=offering_user,
-        valid_states=(
-            OfferingUserStates.DELETION_REQUESTED,
-            OfferingUserStates.DELETING,
-        ),
+        valid_states=ERROR_DELETING_VALID_STATES,
         target_state_name="ERROR_DELETING",
         transition_fn=lambda ou: ou.set_error_deleting(),
         update_fields=["state"],
@@ -680,7 +868,7 @@ def request_offering_user_deletion(
     """Initiate deletion for an OK offering user and cascade to provider account."""
     return _transition_offering_user(
         offering_user=offering_user,
-        valid_states=(OfferingUserStates.OK,),
+        valid_states=REQUEST_DELETION_VALID_STATES,
         target_state_name="DELETION_REQUESTED",
         transition_fn=lambda ou: ou.request_deletion(),
         update_fields=["state"],
@@ -701,10 +889,7 @@ def begin_deleting_offering_user(
     """Acknowledge start of deletion (transition to Deleting)."""
     return _transition_offering_user(
         offering_user=offering_user,
-        valid_states=(
-            OfferingUserStates.DELETION_REQUESTED,
-            OfferingUserStates.ERROR_DELETING,
-        ),
+        valid_states=BEGIN_DELETING_VALID_STATES,
         target_state_name="DELETING",
         transition_fn=lambda ou: ou.set_deleting(),
         update_fields=["state"],
@@ -725,7 +910,7 @@ def acknowledge_offering_user_deletion(
     """Acknowledge completed deletion (transition to Deleted) and release provider account."""
     return _transition_offering_user(
         offering_user=offering_user,
-        valid_states=(OfferingUserStates.DELETING,),
+        valid_states=ACKNOWLEDGE_DELETION_VALID_STATES,
         target_state_name="DELETED",
         transition_fn=lambda ou: ou.set_deleted(),
         update_fields=["state"],
@@ -763,12 +948,13 @@ def update_offering_user_comments(
         if update_fields:
             locked.save(update_fields=update_fields)
 
-    logger.info(
-        "Service provider comments updated for user %s in offering %s by %s.",
-        locked.user.username,
-        locked.offering.name,
-        _actor_label(actor),
-    )
+    if update_fields:
+        logger.info(
+            "Service provider comments updated for user %s in offering %s by %s.",
+            locked.user.username,
+            locked.offering.name,
+            _actor_label(actor),
+        )
     return locked
 
 
@@ -783,6 +969,10 @@ def set_initial_password(
     Refuses with 409 for a deleted offering user or when ``derived_for`` does
     not match the offering user's current username.
     """
+    if not password:
+        raise rf_exceptions.ValidationError(
+            {"password": _("Password cannot be empty.")}
+        )
     ciphertext = encryption.encrypt_value(password)
     # Locked, so a store and a wipe (deletion, username change) on the same
     # row run one after the other rather than interleaved.
@@ -802,12 +992,15 @@ def set_initial_password(
         locked.initial_password_ciphertext = ciphertext
         locked.save(update_fields=["initial_password_ciphertext"])
 
-    event_logger.emit(
-        f"Initial password of user {event_logger.literal(locked.user)} "
-        f"in offering {event_logger.literal(locked.offering.name)} "
-        "has been set.",
-        event_type=EventType.MARKETPLACE_OFFERING_USER_INITIAL_PASSWORD_SET,
-        event_context={"offering_user": locked},
+    transaction.on_commit(
+        lambda: event_logger.emit(
+            f"Initial password of user {event_logger.literal(locked.user)} "
+            f"in offering {event_logger.literal(locked.offering.name)} "
+            "has been set.",
+            event_type=EventType.MARKETPLACE_OFFERING_USER_INITIAL_PASSWORD_SET,
+            event_context={"offering_user": locked},
+            scopes=_offering_user_scopes(locked),
+        )
     )
     return locked
 
@@ -817,20 +1010,24 @@ def clear_initial_password(
     offering_user: accounts_models.OfferingUser,
 ) -> bool:
     """Clear the stored initial password if present; returns whether one was cleared."""
-    cleared = (
-        accounts_models.OfferingUser.objects.filter(pk=offering_user.pk)
-        .exclude(initial_password_ciphertext="")
-        .update(initial_password_ciphertext="")
-    )
-    if cleared:
-        event_logger.emit(
-            f"Initial password of user {event_logger.literal(offering_user.user)} "
-            f"in offering {event_logger.literal(offering_user.offering.name)} "
+    with transaction.atomic():
+        locked = _lock_offering_user(offering_user)
+        if not locked.initial_password_ciphertext:
+            return False
+        locked.initial_password_ciphertext = ""
+        locked.save(update_fields=["initial_password_ciphertext"])
+
+    transaction.on_commit(
+        lambda: event_logger.emit(
+            f"Initial password of user {event_logger.literal(locked.user)} "
+            f"in offering {event_logger.literal(locked.offering.name)} "
             "has been cleared.",
             event_type=EventType.MARKETPLACE_OFFERING_USER_INITIAL_PASSWORD_CLEARED,
-            event_context={"offering_user": offering_user},
+            event_context={"offering_user": locked},
+            scopes=_offering_user_scopes(locked),
         )
-    return bool(cleared)
+    )
+    return True
 
 
 def update_offering_user_runtime_state(
@@ -842,6 +1039,13 @@ def update_offering_user_runtime_state(
     actor: User | None = None,
 ) -> accounts_models.OfferingUser:
     """Update the operational runtime state and optional provider comment."""
+    if runtime_state not in OfferingUserRuntimeStates.VALUES:
+        raise rf_exceptions.ValidationError(
+            {
+                "runtime_state": _("Invalid runtime state '%(state)s'.")
+                % {"state": runtime_state}
+            }
+        )
     with transaction.atomic():
         locked = _lock_offering_user(offering_user)
         if locked.state == OfferingUserStates.DELETED:
@@ -875,34 +1079,59 @@ def create_course_accounts_bulk(
     owner_username: str,
 ) -> list[accounts_models.CourseAccount]:
     """Create pending ``CourseAccount`` rows for unseen emails and enqueue provisioning."""
-    seen_emails: set[str] = set()
-    unique_accounts_data: list[Mapping[str, Any]] = []
+    seen_emails_lower: set[str] = set()
+    unique_accounts_data: list[tuple[str, str, str]] = []
     for account_data in course_accounts:
-        email = str(account_data["email"])
-        if email not in seen_emails:
-            seen_emails.add(email)
-            unique_accounts_data.append(account_data)
+        email = str(account_data["email"]).strip()
+        email_lower = email.lower()
+        if email_lower not in seen_emails_lower:
+            seen_emails_lower.add(email_lower)
+            unique_accounts_data.append(
+                (email, email_lower, str(account_data.get("description") or ""))
+            )
 
     # Create placeholder CourseAccount records in PENDING state under a
     # project lock so concurrent bulk imports cannot race on existing_emails,
     # then enqueue one Celery task per record on commit.
     created_accounts: list[accounts_models.CourseAccount] = []
     with transaction.atomic():
-        structure_models.Project.objects.select_for_update().get(pk=project.pk)
-        # Skip emails already recorded in Waldur for this project.
-        existing_emails = set(
-            accounts_models.CourseAccount.objects.filter(
-                project=project, email__in=seen_emails
-            ).values_list("email", flat=True)
+        locked_project = cast(
+            structure_models.Project,
+            structure_models.Project.objects.select_for_update().get(pk=project.pk),
+        )
+        if locked_project.is_removed:
+            raise rf_exceptions.ValidationError(
+                _("Cannot create course accounts for a deleted project.")
+            )
+        if locked_project.kind != ProjectKind.COURSE:
+            raise rf_exceptions.ValidationError(
+                _("Course accounts can only be created for course projects.")
+            )
+        if locked_project.end_date is None:
+            raise rf_exceptions.ValidationError(
+                _(
+                    "Unable to create a course account for a course project "
+                    "%(project)s without an end_date."
+                )
+                % {"project": locked_project}
+            )
+        # Skip emails already recorded in Waldur for this project (case-insensitive).
+        existing_emails_lower = set(
+            accounts_models.CourseAccount.objects.filter(project=locked_project)
+            .annotate(email_lower=Lower("email"))
+            .filter(email_lower__in=seen_emails_lower)
+            .values_list("email_lower", flat=True)
         )
         new_accounts_data = [
-            a for a in unique_accounts_data if a["email"] not in existing_emails
+            (email, description)
+            for email, email_lower, description in unique_accounts_data
+            if email_lower not in existing_emails_lower
         ]
-        for account_data in new_accounts_data:
+        for email, description in new_accounts_data:
             course_account = accounts_models.CourseAccount.objects.create(
-                project=project,
-                email=account_data["email"],
-                description=account_data.get("description", ""),
+                project=locked_project,
+                email=email,
+                description=description,
                 state=CourseAccountState.PENDING,
             )
             created_accounts.append(course_account)
@@ -936,12 +1165,7 @@ def request_course_account_closure(
             raise IncorrectStateException(
                 "Course account cannot be closed in its current state."
             )
-        try:
-            locked.set_state_pending()
-        except TransitionNotAllowed as exc:
-            raise IncorrectStateException(
-                "Course account cannot be closed in its current state."
-            ) from exc
+        locked.set_state_pending()
         locked.error_message = ""
         locked.error_traceback = ""
         locked.save(update_fields=["state", "error_message", "error_traceback"])
@@ -969,12 +1193,7 @@ def retry_course_account(
         )
         if locked.state != CourseAccountState.ERRED:
             raise IncorrectStateException("Only erred course accounts can be retried.")
-        try:
-            locked.set_state_pending()
-        except TransitionNotAllowed as exc:
-            raise IncorrectStateException(
-                "Course account cannot be retried in its current state."
-            ) from exc
+        locked.set_state_pending()
         locked.error_message = ""
         locked.error_traceback = ""
         locked.save(update_fields=["state", "error_message", "error_traceback"])
@@ -997,6 +1216,30 @@ def retry_course_account(
             )
 
     return locked
+
+
+def _raise_provider_backed_username_error(
+    offering: catalog_models.Offering,
+    parent: accounts_models.ServiceProviderAccount | None,
+) -> None:
+    if parent is not None:
+        raise rf_exceptions.ValidationError(
+            _(
+                "The account for %(offering)s is owned by service "
+                "provider account %(uuid)s. Change the username "
+                "there; every offering account of this user at the "
+                "provider follows it."
+            )
+            % {"offering": offering.name, "uuid": parent.uuid.hex}
+        )
+    raise rf_exceptions.ValidationError(
+        _(
+            "The offering %(offering)s uses service provider accounts. "
+            "Change the username on the user's service provider account "
+            "instead."
+        )
+        % {"offering": offering.name}
+    )
 
 
 def set_provider_username(
@@ -1024,42 +1267,56 @@ def set_provider_username(
         .values_list("offering_id", flat=True)
     )
 
+    offering_ids_set = set(offering_ids)
+    if not offering_ids_set:
+        return []
+
     updated: list[accounts_models.OfferingUser] = []
     # One transaction: the allocator can raise 409 when a pool is exhausted,
     # and this action is the entry point of the Terraform provisioning flow —
     # failing on the third of five offerings must not leave the first two
-    # half-applied. Order by PK so concurrent calls acquire pool/account locks
-    # in a deterministic sequence.
+    # half-applied. Lock candidate PosixIdPools before OfferingUser rows in
+    # deterministic PK order to preserve the global PosixIdPool -> OfferingUser
+    # lock hierarchy shared with set_posix_attributes.
     with transaction.atomic():
-        for offering in catalog_models.Offering.objects.filter(
-            id__in=set(offering_ids)
-        ).order_by("pk"):
-            offering_user, _created = accounts_utils.create_offering_user(
-                user, offering, username=username
+        list(
+            posix_models.PosixIdPool.objects.select_for_update(of=("self",))
+            .filter(
+                Q(service_provider=service_provider)
+                | Q(offering_id__in=offering_ids_set)
+            )
+            .order_by("pk")
+        )
+        for offering in (
+            catalog_models.Offering.objects.filter(id__in=offering_ids_set)
+            .select_related("customer", "customer__serviceprovider")
+            .order_by("pk")
+        ):
+            existing = (
+                accounts_models.OfferingUser.objects.select_for_update(of=("self",))
+                .select_related("offering", "user", "service_provider_account")
+                .filter(user=user, offering=offering)
+                .first()
             )
             if (
-                offering_user.is_provider_backed
-                and offering_user.service_provider_account is not None
+                existing is not None
+                and existing.is_provider_backed
+                and existing.service_provider_account is not None
             ):
-                # The model refuses this write, but a bare 500 from the
-                # collector is no use to the caller: say which account owns
-                # the name, as OfferingUserSerializer.validate does.
-                parent = offering_user.service_provider_account
-                raise rf_exceptions.ValidationError(
-                    _(
-                        "The account for %(offering)s is owned by service "
-                        "provider account %(uuid)s. Change the username "
-                        "there; every offering account of this user at the "
-                        "provider follows it."
-                    )
-                    % {"offering": offering.name, "uuid": parent.uuid.hex}
+                _raise_provider_backed_username_error(
+                    offering, existing.service_provider_account
                 )
-            old_username = offering_user.username
-            previous_home_dir = (offering_user.backend_metadata or {}).get("homeDir")
-            # Update username - only set if non-empty to avoid unwanted state transitions.
-            if username:
-                offering_user.username = username
-            else:
+            if (
+                offering.uses_provider_accounts
+                and offering.service_provider is not None
+            ):
+                parent = accounts_models.ServiceProviderAccount.objects.filter(
+                    service_provider=offering.service_provider,
+                    user=user,
+                ).first()
+                _raise_provider_backed_username_error(offering, parent)
+
+            if not username:
                 logger.info(
                     "ServiceProvider set_offerings_username called with empty username: "
                     "service_provider_uuid=%s user_uuid=%s offering_id=%s actor_uuid=%s",
@@ -1068,49 +1325,115 @@ def set_provider_username(
                     offering.id,
                     _actor_uuid_hex(actor),
                 )
+
+            if existing is None:
+                # Newly created unbacked account: create_offering_user already
+                # assigns the username, sets the state (OK when non-empty), and
+                # populates POSIX attributes via setup_linux_related_data.
+                offering_user, created = accounts_utils.create_offering_user(
+                    user, offering, username=username
+                )
+                if created:
+                    updated.append(offering_user)
+                    continue
+                existing = _lock_offering_user(offering_user)
+                if (
+                    existing.is_provider_backed
+                    and existing.service_provider_account is not None
+                ):
+                    _raise_provider_backed_username_error(
+                        offering, existing.service_provider_account
+                    )
+
+            old_username = existing.username
+            previous_home_dir = (existing.backend_metadata or {}).get("homeDir")
+            # Update username - only set if non-empty to avoid unwanted state transitions.
+            if username:
+                existing.username = username
             # Populate the POSIX projection (UID, primary GID, home directory,
             # login shell). Without this an account first materialized here
             # carries a username and empty backend_metadata, so the site agent
             # has nothing to write into the provider's directory. The allocator
             # is idempotent and shares the user's identity across the provider's
             # offerings, so repeated calls keep handing out the same values.
-            accounts_utils.setup_linux_related_data(offering_user, offering)
+            accounts_utils.setup_linux_related_data(existing, offering)
             # Same rule as OfferingUser updates: the derived home directory is
             # re-applied only when the stored one was absent or still matched
             # the previous username. An operator's explicit override survives.
             prefix = offering.resolve_account_setting("homedir_prefix", "/home/")
-            if previous_home_dir not in (None, f"{prefix}{old_username}"):
-                offering_user.backend_metadata["homeDir"] = previous_home_dir
-            # save() without update_fields so OfferingUser.save() runs the FSM
-            # transition once the username becomes available.
-            offering_user.save()
-            updated.append(offering_user)
+            if _is_custom_home_dir(
+                previous_home_dir, prefix=prefix, username=old_username
+            ):
+                existing.backend_metadata["homeDir"] = previous_home_dir
+            # BaseAccount.save() automatically appends "state" when username
+            # transitions the row to OK, and OfferingUser.save() appends
+            # "initial_password_ciphertext" on rename.
+            existing.save(update_fields=["username", "backend_metadata"])
+            updated.append(existing)
 
     return updated
 
 
 def refresh_offering_usernames(*, offering: catalog_models.Offering) -> int:
-    """Regenerate usernames for all unbacked, non-restricted users of ``offering``."""
-    check_offering_username_generation_policy(offering)
-    offering_users = accounts_models.OfferingUser.objects.filter(
-        is_restricted=False,
-        offering=offering,
-        # A backed account's username is owned by its provider account and
-        # refreshed by propagation; writing it here is refused.
-        service_provider_account__isnull=True,
-    ).select_related("user", "offering")
-
-    updated_count = 0
-    for offering_user in offering_users:
-        new_username = accounts_utils.generate_username(
-            offering_user.user, offering_user.offering, offering_user
+    """Regenerate usernames for all live, unbacked, non-restricted users of ``offering``."""
+    if offering.state != OfferingStates.ACTIVE:
+        raise IncorrectStateException(
+            _("Offering must be in Active state to refresh offering usernames.")
         )
-        if new_username != offering_user.username:
-            logger.info("Updating %s username to %s", offering_user, new_username)
-            offering_user.username = new_username
-            # Call save() without update_fields to trigger state transition logic.
-            # This ensures state is updated from CREATION_REQUESTED to OK when username becomes available.
-            offering_user.save()
-            updated_count += 1
+    check_offering_username_generation_policy(offering)
+    candidate_pks = list(
+        accounts_models.OfferingUser.objects.filter(
+            is_restricted=False,
+            offering=offering,
+            # A backed account's username is owned by its provider account and
+            # refreshed by propagation; writing it here is refused.
+            service_provider_account__isnull=True,
+        )
+        .exclude(state__in=OfferingUserStates.DELETION_FLOW_STATES)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+
+    enable_posix = (offering.plugin_options or {}).get("enable_posix_account", True)
+    prefix = offering.resolve_account_setting("homedir_prefix", "/home/")
+    updated_count = 0
+    for pk in candidate_pks:
+        with transaction.atomic():
+            offering_user = (
+                accounts_models.OfferingUser.objects.select_for_update(of=("self",))
+                .select_related("user", "offering")
+                .filter(
+                    pk=pk,
+                    is_restricted=False,
+                    service_provider_account__isnull=True,
+                )
+                .exclude(state__in=OfferingUserStates.DELETION_FLOW_STATES)
+                .first()
+            )
+            if offering_user is None:
+                continue
+            new_username = accounts_utils.generate_username(
+                offering_user.user, offering_user.offering, offering_user
+            )
+            if new_username != offering_user.username:
+                old_username = offering_user.username
+                logger.info("Updating %s username to %s", offering_user, new_username)
+                offering_user.username = new_username
+                update_fields = ["username"]
+                if enable_posix:
+                    updated_metadata = _derive_home_dir_on_username_change(
+                        offering_user.backend_metadata,
+                        prefix=prefix,
+                        old_username=old_username,
+                        new_username=new_username,
+                    )
+                    if updated_metadata is not None:
+                        offering_user.backend_metadata = updated_metadata
+                        update_fields.append("backend_metadata")
+                # BaseAccount.save() appends "state" when transitioning to OK,
+                # and OfferingUser.save() appends "initial_password_ciphertext"
+                # when a set username changes.
+                offering_user.save(update_fields=update_fields)
+                updated_count += 1
 
     return updated_count
