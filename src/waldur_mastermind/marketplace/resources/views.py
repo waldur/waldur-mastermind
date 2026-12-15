@@ -118,10 +118,7 @@ from waldur_mastermind.marketplace.resources import serializers as resources_ser
 from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.shared.permissions import any_permission
-from waldur_mastermind.marketplace.usage import log as usage_log
-from waldur_mastermind.marketplace.usage import (
-    spending_limits,
-)
+from waldur_mastermind.marketplace.usage import services as usage_services
 from waldur_mastermind.marketplace.usage import utils as usage_utils
 from waldur_mastermind.marketplace.utils import get_model_serializer
 
@@ -1568,28 +1565,10 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        with transaction.atomic():
-            resource = resources_models.Resource.objects.select_for_update().get(
-                pk=resource.pk
-            )
-            if resource.state not in spending_limits.EDITABLE_STATES:
-                raise ValidationError(
-                    _("Spending limits cannot be changed in the current state.")
-                )
-            limits = spending_limits.validate_resource_limits(
-                serializer.validated_data["spending_limits"],
-                resource.offering,
-                resource.plan,
-            )
-            old_limits = resource.spending_limits
-            if limits != old_limits:
-                resource.spending_limits = limits
-                resource.save(update_fields=["spending_limits"])
-                usage_log.log_resource_spending_limits_updated(
-                    resource, old_limits, limits
-                )
-
-        usage_utils.evaluate_usage_limit_restriction(resource)
+        limits = usage_services.set_resource_spending_limits(
+            resource=resource,
+            spending_limits_input=serializer.validated_data["spending_limits"],
+        )
         return Response({"spending_limits": limits})
 
     set_spending_limits_serializer_class = (

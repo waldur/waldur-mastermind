@@ -1,7 +1,3 @@
-import datetime
-import logging
-from decimal import Decimal
-
 import jwt
 from django.db.models import (
     Sum,
@@ -16,9 +12,6 @@ from waldur_core.core import access
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core import utils as core_utils
 from waldur_core.core.mixins import GetValueMixin
-from waldur_core.core.models import (
-    User,
-)
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import (
@@ -32,18 +25,16 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     MissingUsagePolicies,
-    ResourceStates,
 )
 from waldur_mastermind.marketplace.pricing.conversion import convert_slurm_usage
 from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.shared.fields import (
     MAX_DAILY_USAGE_ITEMS,
     ComponentDailyUsageItemSerializer,
 )
-from waldur_mastermind.marketplace.usage import daily_usage, spending_limits
 from waldur_mastermind.marketplace.usage import models as usage_models
-from waldur_mastermind.marketplace.usage import utils as usage_utils
+from waldur_mastermind.marketplace.usage import services as usage_services
+from waldur_mastermind.marketplace.usage import spending_limits
 
 
 class ServiceProviderSignatureSerializer(serializers.Serializer):
@@ -75,9 +66,6 @@ class ServiceProviderSignatureSerializer(serializers.Serializer):
             return attrs
         except jwt.exceptions.DecodeError:
             raise rf_exceptions.ValidationError(_("Signature verification failed."))
-
-
-logger = logging.getLogger(__name__)
 
 
 class PlanUsageRequestSerializer(serializers.Serializer):
@@ -730,8 +718,7 @@ class ComponentUsageCreateSerializer(serializers.Serializer):
         return value
 
     def validate_plan_period(self, plan_period):
-        date = datetime.date.today()
-        if plan_period.end and plan_period.end < core_utils.month_start(date):
+        if usage_services.is_plan_period_closed(plan_period):
             raise serializers.ValidationError(_("Billing period is closed."))
         return plan_period
 
@@ -739,19 +726,7 @@ class ComponentUsageCreateSerializer(serializers.Serializer):
     def get_components_map(
         cls, offering
     ) -> dict[str, catalog_models.OfferingComponent]:
-        # Allow reporting usage for usage-based, limit-based and prepaid
-        # (one-time) components. Only USAGE components feed usage-based
-        # invoicing; limit and prepaid usage is display-only (updates
-        # resource.current_usages and the usage history shown in Homeport),
-        # so accepting it does not affect billing.
-        components = offering.components.filter(
-            billing_type__in=[
-                BillingTypes.USAGE,
-                BillingTypes.LIMIT,
-                BillingTypes.ONE_TIME,
-            ]
-        )
-        return {component.type: component for component in components}
+        return usage_services.get_reportable_components_map(offering)
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -762,50 +737,14 @@ class ComponentUsageCreateSerializer(serializers.Serializer):
                 _("Either plan_period or resource should be provided.")
             )
 
-        if not resource.plan:
-            raise rf_exceptions.ValidationError(
-                {"resource": _("Resource must have a plan to report usage.")}
-            )
-
-        offering = resource.offering
-
-        States = ResourceStates
-        if resource.state not in (States.OK, States.UPDATING, States.TERMINATING):
-            raise rf_exceptions.ValidationError(
-                {"resource": _("Resource is not in valid state.")}
-            )
-
-        # save() records usage against the plan's offering, and a child
-        # offering's resources take their plan from the parent: a type has to
-        # exist on both, or save() would fail on it.
-        valid_components = set(self.get_components_map(offering)) & set(
-            self.get_components_map(resource.plan.offering)
-        )
         daily_usages = attrs.get("daily_usages") or []
-        actual_components = {usage["type"] for usage in attrs["usages"]} | {
-            usage["type"] for usage in daily_usages
-        }
-
-        invalid_components = ", ".join(sorted(actual_components - valid_components))
-
-        if invalid_components:
-            raise rf_exceptions.ValidationError(
-                _("These components are invalid: %s.") % invalid_components
-            )
-
-        # Validate date field for service providers
         date_value = attrs.get("date")
-        if date_value:
-            # Prevent submitting usage for future dates
-            now = timezone.now()
-            if date_value > now:
-                raise rf_exceptions.ValidationError(
-                    {
-                        "date": _(
-                            "Cannot submit usage for future dates. Date must be current date or earlier."
-                        )
-                    }
-                )
+        usage_services.check_usage_report_invariants(
+            resource=resource,
+            usages=attrs["usages"],
+            daily_usages=daily_usages,
+            date=date_value,
+        )
 
         if date_value and not has_staff_access(self.context["request"]):
             # Check if user is service provider for the resource's offering
@@ -839,44 +778,14 @@ class ComponentUsageCreateSerializer(serializers.Serializer):
                 )
 
         if daily_usages:
-            self._validate_daily_usages(resource, daily_usages)
-        self._validate_monthly_usages_have_no_days(attrs, resource, daily_usages)
+            self._validate_daily_usages_backfill_permissions(resource, daily_usages)
 
         return attrs
 
-    def _validate_daily_usages(self, resource, daily_usages):
-        components_map = self.get_components_map(resource.plan.offering)
+    def _validate_daily_usages_backfill_permissions(self, resource, daily_usages):
         today = spending_limits.utc_today()
         current_month = today.replace(day=1)
-        seen = set()
         for usage in daily_usages:
-            component = components_map[usage["type"]]
-            if (
-                billing_mode.resolve_component(component, resource.plan).billing_type
-                != BillingTypes.USAGE
-            ):
-                raise rf_exceptions.ValidationError(
-                    {
-                        "daily_usages": _(
-                            "Daily usage is only accepted for usage-based "
-                            "components; %s is not one."
-                        )
-                        % usage["type"]
-                    }
-                )
-            key = (usage["type"], usage["date"])
-            if key in seen:
-                raise rf_exceptions.ValidationError(
-                    {
-                        "daily_usages": _("%(type)s is reported twice for %(date)s.")
-                        % {"type": usage["type"], "date": usage["date"]}
-                    }
-                )
-            seen.add(key)
-            if usage["date"] > today:
-                raise rf_exceptions.ValidationError(
-                    {"daily_usages": _("Cannot submit usage for future dates.")}
-                )
             if usage["date"] < current_month and not self._can_backfill_day(
                 resource, usage["date"]
             ):
@@ -903,131 +812,15 @@ class ComponentUsageCreateSerializer(serializers.Serializer):
             binding_on_path=True,
         ) and has_mutable_invoice_for_period(resource, day)
 
-    def _validate_monthly_usages_have_no_days(self, attrs, resource, daily_usages):
-        """A month total would be overwritten by the next report of its days."""
-        if not attrs["usages"]:
-            return
-        components_map = self.get_components_map(resource.plan.offering)
-        date_value = attrs.get("date") or timezone.now()
-        billing_period = core_utils.month_start(timezone.localtime(date_value)).date()
-        reported_days = {
-            usage["type"]
-            for usage in daily_usages
-            if usage["date"].replace(day=1) == billing_period
-        }
-        for usage in attrs["usages"]:
-            component = components_map[usage["type"]]
-            if usage["type"] in reported_days or daily_usage.has_daily_usage(
-                resource, component, billing_period
-            ):
-                raise rf_exceptions.ValidationError(
-                    {
-                        "usages": _(
-                            "Usage of %(type)s for %(month)s is reported per day; "
-                            "report it in daily_usages instead."
-                        )
-                        % {
-                            "type": usage["type"],
-                            "month": billing_period.strftime("%Y-%m"),
-                        }
-                    }
-                )
-
     def save(self):
-        plan_period = self.validated_data.get("plan_period")
-        resource = (
-            plan_period and plan_period.resource or self.validated_data.get("resource")
+        return usage_services.record_usage(
+            usages=self.validated_data["usages"],
+            daily_usages=self.validated_data.get("daily_usages") or (),
+            resource=self.validated_data.get("resource"),
+            plan_period=self.validated_data.get("plan_period"),
+            date=self.validated_data.get("date"),
+            user=self.context["request"].user,
         )
-
-        components_map = self.get_components_map(resource.plan.offering)
-        now = self.validated_data.get("date", timezone.now())
-        local_now = timezone.localtime(now)
-        billing_period = core_utils.month_start(local_now)
-        user: User = self.context["request"].user
-        if user.is_anonymous:
-            user = None
-
-        for usage in self.validated_data["usages"]:
-            amount = usage["amount"]
-            description = usage.get("description", "")
-            component = components_map[usage["type"]]
-            missing_usage_policy = usage["missing_usage_policy"]
-            if not plan_period:
-                plan_period = resources_utils.get_plan_period_for_billing(resource, now)
-            effective = billing_mode.resolve_component(
-                component, plan_period.plan if plan_period else resource.plan
-            )
-            if effective.billing_type == BillingTypes.USAGE:
-                usage_utils.validate_component_usage_amount(
-                    component, resource, amount, now
-                )
-            month_rows = usage_models.ComponentUsage.objects.filter(
-                resource=resource,
-                component=component,
-                billing_period=billing_period,
-            )
-            month_rows.update(missing_usage_policy=MissingUsagePolicies.NONE)
-
-            # One row per plan; a legacy row without a period is adopted,
-            # rows of other plans are never touched.
-            existing = usage_utils._get_current_usage_row(
-                resource, component, billing_period, plan_period
-            )
-            row_amount = amount
-            if effective.billing_type == BillingTypes.USAGE:
-                # The report is the month's total. Rows of other plans stay
-                # frozen at their value (they are invoiced at that plan's
-                # prices), so this plan's row holds the remainder.
-                others = month_rows.exclude(plan_period__isnull=True)
-                if existing is not None:
-                    others = others.exclude(pk=existing.pk)
-                if plan_period is not None:
-                    others = others.exclude(plan_period__plan=plan_period.plan)
-                total = others.aggregate(total=Sum("usage"))["total"] or 0
-                row_amount = max(Decimal(0), Decimal(amount) - total)
-            if existing:
-                existing.plan_period = plan_period
-                existing.usage = row_amount
-                existing.date = now
-                existing.description = description
-                existing.missing_usage_policy = missing_usage_policy
-                existing.modified_by = user
-                existing.save()
-                usage = existing
-                created = False
-            else:
-                usage = usage_models.ComponentUsage.objects.create(
-                    resource=resource,
-                    component=component,
-                    plan_period=plan_period,
-                    billing_period=billing_period,
-                    usage=row_amount,
-                    date=now,
-                    description=description,
-                    missing_usage_policy=missing_usage_policy,
-                    modified_by=user,
-                )
-                created = True
-            if created:
-                logger.info(
-                    f"Usage has been created for {resource}, component: {component.type}, value: {amount}"
-                )
-            else:
-                logger.info(
-                    f"Usage has been updated for {resource}, component: {component.type}, value: {amount}"
-                )
-
-        daily_amounts = {}
-        for usage in self.validated_data.get("daily_usages") or []:
-            daily_amounts.setdefault(usage["type"], {})[usage["date"]] = usage["amount"]
-        for component_type, amounts in daily_amounts.items():
-            daily_usage.record(
-                resource, components_map[component_type], amounts, user, timezone.now()
-            )
-            logger.info(
-                f"Daily usage has been recorded for {resource}, component: "
-                f"{component_type}, days: {len(amounts)}"
-            )
 
 
 # Who ComponentUserUsageLimitSerializer.validate lets set a limit: the

@@ -1,14 +1,12 @@
 import datetime
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
 from django.db.models import (
     ExpressionWrapper,
     F,
     OuterRef,
     PositiveSmallIntegerField,
 )
-from django.db.models.aggregates import Sum
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django.views.decorators.csrf import csrf_exempt
@@ -32,7 +30,6 @@ from rest_framework.filters import OrderingFilter
 from rest_framework.response import Response
 
 from waldur_core.core import access
-from waldur_core.core import utils as core_utils
 from waldur_core.core import views as core_views
 from waldur_core.core.serializers import (
     EmptySerializer,
@@ -67,6 +64,7 @@ from waldur_mastermind.marketplace.shared.public_access import (  # noqa: F401
 from waldur_mastermind.marketplace.usage import filters as usage_filters
 from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_mastermind.marketplace.usage import serializers as usage_serializers
+from waldur_mastermind.marketplace.usage import services as usage_services
 from waldur_mastermind.marketplace.usage.utils import (
     get_components_usage_data_per_offering,
     get_offering_usage_by_project,
@@ -269,25 +267,6 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
     filterset_class = usage_filters.ComponentUsageFilter
     serializer_class = usage_serializers.ComponentUsageSerializer
 
-    @staticmethod
-    def _sync_component_usage_total(
-        component_usage: usage_models.ComponentUsage,
-    ) -> None:
-        """If total usage is zero but linked user usages are non-zero, set total to their sum.
-
-        Guards against the case where set_user_usages creates a ComponentUsage container
-        with usage=0 before set_usage has run (or when set_usage is skipped), leaving the
-        "Total usages" display at 0 while individual user records show correct values.
-        """
-        if component_usage.usage != 0:
-            return
-        total = usage_models.ComponentUserUsage.objects.filter(
-            component_usage=component_usage
-        ).aggregate(total=Sum("usage"))["total"]
-        if total and total > 0:
-            component_usage.usage = total
-            component_usage.save(update_fields=["usage"])
-
     # What set_usage checks on the resource the request names, directly or
     # through its plan period. Change the two together.
     access_declarations = {
@@ -347,7 +326,6 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
         ],
     )
     @extend_schema(responses={status.HTTP_201_CREATED: None})
-    @transaction.atomic
     @action(detail=False, methods=["post"])
     def set_usage(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
@@ -400,52 +378,11 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
             data=request.data,
         )
         serializer.is_valid(raise_exception=True)
-
-        validated_data = serializer.validated_data
-
-        # If date is provided, check if we need to use a different ComponentUsage record
-        if validated_data.get("date"):
-            date_to_use = validated_data["date"]
-            local_date = timezone.localtime(date_to_use)
-            billing_period = core_utils.month_start(local_date)
-            resource = component_usage.resource
-            component = component_usage.component
-
-            # Find existing ComponentUsage for the billing period, or create one.
-            # Use filter().first() because multiple records may exist when
-            # set_usage was called with different plan_periods.
-            component_usage = usage_models.ComponentUsage.objects.filter(
-                resource=resource,
-                component=component,
-                billing_period=billing_period,
-            ).first()
-            if component_usage is None:
-                component_usage = usage_models.ComponentUsage.objects.create(
-                    resource=resource,
-                    component=component,
-                    billing_period=billing_period,
-                    usage=0,
-                    date=date_to_use,
-                    description="Created for user usage backfill",
-                    modified_by=request.user,
-                )
-
-        existing_user_usage = usage_models.ComponentUserUsage.objects.filter(
-            component_usage=component_usage, username=validated_data["username"]
-        ).first()
-
-        if existing_user_usage is None:
-            validated_data_copy = validated_data.copy()
-            validated_data_copy.pop(
-                "date", None
-            )  # Remove date as it's not a field in ComponentUserUsage
-            validated_data_copy["component_usage"] = component_usage
-            usage_models.ComponentUserUsage.objects.create(**validated_data_copy)
-        else:
-            existing_user_usage.usage = validated_data["usage"]
-            existing_user_usage.save()
-
-        self._sync_component_usage_total(component_usage)
+        usage_services.record_user_usage(
+            component_usage=component_usage,
+            item=serializer.validated_data,
+            actor=request.user,
+        )
         return Response(status=status.HTTP_201_CREATED)
 
     set_user_usage_serializer_class = (
@@ -491,60 +428,16 @@ class ComponentUsageViewSet(core_views.ReadOnlyActionsViewSet):
             )
         ],
     )
-    @transaction.atomic
     @action(detail=True, methods=["post"])
     def set_user_usages(self, request, *args, **kwargs):
         component_usage: usage_models.ComponentUsage = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-
-        affected_component_usages: set[usage_models.ComponentUsage] = set()
-
-        for item in serializer.validated_data["usages"]:
-            target_component_usage = component_usage
-
-            # If date is provided, find or create ComponentUsage for that billing period
-            if item.get("date"):
-                date_to_use = item["date"]
-                local_date = timezone.localtime(date_to_use)
-                billing_period = core_utils.month_start(local_date)
-                resource = component_usage.resource
-                component = component_usage.component
-
-                target_component_usage = usage_models.ComponentUsage.objects.filter(
-                    resource=resource,
-                    component=component,
-                    billing_period=billing_period,
-                ).first()
-                if target_component_usage is None:
-                    target_component_usage = usage_models.ComponentUsage.objects.create(
-                        resource=resource,
-                        component=component,
-                        billing_period=billing_period,
-                        usage=0,
-                        date=date_to_use,
-                        description="Created for user usage backfill",
-                        modified_by=request.user,
-                    )
-
-            existing_user_usage = usage_models.ComponentUserUsage.objects.filter(
-                component_usage=target_component_usage, username=item["username"]
-            ).first()
-
-            if existing_user_usage is None:
-                item_copy = item.copy()
-                item_copy.pop("date", None)
-                item_copy["component_usage"] = target_component_usage
-                usage_models.ComponentUserUsage.objects.create(**item_copy)
-            else:
-                existing_user_usage.usage = item["usage"]
-                existing_user_usage.save()
-
-            affected_component_usages.add(target_component_usage)
-
-        for cu in affected_component_usages:
-            self._sync_component_usage_total(cu)
-
+        usage_services.record_user_usages(
+            component_usage=component_usage,
+            usages=serializer.validated_data["usages"],
+            actor=request.user,
+        )
         return Response(status=status.HTTP_201_CREATED)
 
     set_user_usages_serializer_class = (

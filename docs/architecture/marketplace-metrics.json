@@ -17,12 +17,12 @@
       "target": "<= 6",
       "ratchet": {
         "http_transactions": {
-          "value": 9,
+          "value": 6,
           "better": "lower"
         }
       },
       "info": {
-        "views": 9,
+        "views": 6,
         "serializers": 0
       }
     },
@@ -108,7 +108,7 @@
           "better": "lower"
         },
         "back_edge_imports": {
-          "value": 21,
+          "value": 20,
           "better": "lower"
         }
       },
@@ -162,7 +162,7 @@
       "target": "all services, events, pricing",
       "ratchet": {
         "pyright_files": {
-          "value": 39,
+          "value": 40,
           "better": "higher"
         }
       },
