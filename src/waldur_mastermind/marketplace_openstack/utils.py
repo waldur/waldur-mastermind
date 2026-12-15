@@ -47,7 +47,10 @@ from waldur_mastermind.marketplace_openstack import (
     STORAGE_TYPE,
 )
 from waldur_mastermind.marketplace_openstack import models as openstack_billing_models
-from waldur_mastermind.marketplace_openstack.options import OpenStackPluginOptions
+from waldur_mastermind.marketplace_openstack.options import (
+    OpenStackPluginOptions,
+    OpenStackSecretOptions,
+)
 from waldur_openstack import (
     executors as openstack_executors,
 )
@@ -1568,8 +1571,8 @@ def _get_external_ip(offering, floating_ip_address):
         if subnet.public_ip_range
     ]
     mappings.extend(
-        (entry["floating_ip"], entry["external_ip"])
-        for entry in offering.secret_options.get("ipv4_external_ip_mapping", [])
+        (entry.floating_ip, entry.external_ip)
+        for entry in OpenStackSecretOptions.of(offering).ipv4_external_ip_mapping
     )
     if not mappings:
         return None

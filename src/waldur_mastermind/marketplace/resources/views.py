@@ -80,6 +80,7 @@ from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.permissions import OFFERING_SEEN_ACCESS
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.catalog.views import (
     OFFERING_PROVIDER_SOURCES,
     readable_by_support,
@@ -500,7 +501,7 @@ class BaseResourceViewSet(
     def restore(self, request, uuid=None):
         resource: resources_models.Resource = self.get_object()
 
-        if not resource.offering.plugin_options.get("can_restore_resource"):
+        if not LifecyclePluginOptions.of(resource.offering).can_restore_resource:
             raise ValidationError(
                 _("Restoring resource is not supported for this offering type.")
             )
@@ -1317,9 +1318,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         # looks it up; when the flag is off the context key stays absent
         # and the serializer omits the sync fields entirely, keeping the
         # opted-out response shape (and query cost) unchanged.
-        if (resource.offering.plugin_options or {}).get(
-            "enable_membership_sync_status"
-        ):
+        if LifecyclePluginOptions.of(resource.offering).enable_membership_sync_status:
             context["member_sync_index"] = {
                 row.report_key: row
                 for row in resource_projects_models.ResourceMemberSyncStatus.objects.filter(
@@ -2309,9 +2308,9 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     @action(detail=True, methods=["post"])
     def set_membership_sync_statuses(self, request, uuid=None):
         resource = cast(resources_models.Resource, self.get_object())
-        if not (resource.offering.plugin_options or {}).get(
-            "enable_membership_sync_status"
-        ):
+        if not LifecyclePluginOptions.of(
+            resource.offering
+        ).enable_membership_sync_status:
             return Response(
                 {"detail": "Membership sync status is not enabled for this offering."},
                 status=status.HTTP_409_CONFLICT,

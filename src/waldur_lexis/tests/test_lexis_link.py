@@ -368,3 +368,37 @@ class LexisLinkFilterTest(test.APITestCase):
             response = self.client.get(self.url, {"customer_uuid": customer_uuid})
             self.assertEqual(response.status_code, status.HTTP_200_OK)
             self.assertEqual([link["uuid"] for link in response.data], expected)
+
+
+@ddt
+class HeappeClusterIdTest(test.APITestCase):
+    """get_heappe_config sends HEAppE a numeric ClusterId however it is stored."""
+
+    def setUp(self):
+        self.offering = fixtures.MarketplaceFixture().offering
+        self.offering.plugin_options.update(
+            {
+                "heappe_url": "https://heappy.example.com",
+                "heappe_username": "heappe_user",
+                "heappe_local_base_path": "~/",
+            }
+        )
+        self.offering.secret_options.update({"heappe_password": "secret"})
+
+    @data(
+        # The API's CharField stores a string.
+        ("1", 1),
+        # Legacy rows and fixtures store an int.
+        (1, 1),
+        # A value that is not a number is passed on unchanged.
+        ("cluster-a", "cluster-a"),
+    )
+    def test_cluster_id(self, case):
+        stored, expected = case
+        self.offering.plugin_options["heappe_cluster_id"] = stored
+        self.offering.save()
+
+        config = models.get_heappe_config(self.offering)
+
+        self.assertEqual(config.heappe_cluster_id, expected)
+        self.assertIs(type(config.heappe_cluster_id), type(expected))

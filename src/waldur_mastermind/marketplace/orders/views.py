@@ -51,6 +51,7 @@ from waldur_mastermind.marketplace import plugins
 from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.catalog.views import (
     BaseMarketplaceView,
     readable_by_support,
@@ -399,7 +400,9 @@ class OrderViewSet(
         return Response(response_serializer.data, status=status.HTTP_200_OK)
 
     def _check_provider_consumer_messaging_enabled(order):
-        if not order.offering.plugin_options.get("enable_provider_consumer_messaging"):
+        if not LifecyclePluginOptions.of(
+            order.offering
+        ).enable_provider_consumer_messaging:
             raise IncorrectStateException(
                 _("Provider-consumer messaging is not enabled for this offering.")
             )

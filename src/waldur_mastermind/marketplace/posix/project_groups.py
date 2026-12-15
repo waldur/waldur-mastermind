@@ -143,8 +143,11 @@ def resolve_project(service_provider, reference: str, user):
 
 def offering_qualifies(offering) -> bool:
     """Whether resources on ``offering`` put their project in a provider group."""
-    return offering.type in OFFERING_USER_ALLOWED_OFFERING_TYPES and bool(
-        (offering.plugin_options or {}).get("enable_posix_account", True)
+    from waldur_mastermind.marketplace.posix.options import GLAuthPluginOptions
+
+    return (
+        offering.type in OFFERING_USER_ALLOWED_OFFERING_TYPES
+        and GLAuthPluginOptions.of(offering).enable_posix_account
     )
 
 

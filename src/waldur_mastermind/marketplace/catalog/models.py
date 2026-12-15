@@ -44,6 +44,7 @@ from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.marketplace import billing_mode, managers, plugins
 from waldur_mastermind.marketplace.attribute_types import ATTRIBUTE_TYPES
 from waldur_mastermind.marketplace.catalog import offering_resources
+from waldur_mastermind.marketplace.catalog.plugin_options import ProviderAccountOptions
 from waldur_mastermind.marketplace.enums import (
     MAX_LIMIT_DECIMAL_PLACES,
     AccountScopes,
@@ -147,14 +148,17 @@ class ServiceProvider(
     @property
     def account_scope(self) -> str:
         """The provider's own account scope; per offering when it sets none."""
-        return (self.account_options or {}).get(
-            "account_scope"
-        ) or AccountScopes.OFFERING
+        return (
+            ProviderAccountOptions.from_dict(self.account_options).account_scope
+            or AccountScopes.OFFERING
+        )
 
     @property
     def project_groups_enabled(self) -> bool:
         """Whether the provider gets one POSIX group per project using it."""
-        return bool((self.account_options or {}).get("project_groups_enabled"))
+        return ProviderAccountOptions.from_dict(
+            self.account_options
+        ).project_groups_enabled
 
     class Permissions:
         customer_path = "customer"

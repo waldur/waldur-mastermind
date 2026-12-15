@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from django.db import models
 
 from waldur_mastermind.marketplace.plugin_options import PluginOptions, option
+from waldur_mastermind.marketplace.secret_options import SecretOptions
 
 
 class TicketDescriptionFormat(models.TextChoices):
@@ -25,4 +26,11 @@ class SupportPluginOptions(PluginOptions):
         "organization, project, resource and every option as one YAML document, "
         "with a Kubernetes cluster's sites named and the project's tenants there "
         "listed.",
+    )
+
+
+@dataclass(frozen=True, repr=False)
+class SupportSecretOptions(SecretOptions):
+    template_confirmation_comment: str | None = option(
+        help_text="Template confirmation comment",
     )

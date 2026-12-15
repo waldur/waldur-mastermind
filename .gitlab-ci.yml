@@ -954,6 +954,32 @@ Run type checkings:
         src/waldur_mastermind/marketplace_support/apps.py \
         src/waldur_mastermind/marketplace_vmware/apps.py \
         src/waldur_lexis/apps.py
+    # Typed plugin_options and secret_options Value Objects: static types on
+    # these dataclasses drive both callers and derived DRF serializers.
+    - |
+      uv run pyright \
+        src/waldur_mastermind/marketplace/plugin_options.py \
+        src/waldur_mastermind/marketplace/secret_options.py \
+        src/waldur_mastermind/marketplace/catalog/plugin_options.py \
+        src/waldur_mastermind/marketplace/catalog/secret_options.py \
+        src/waldur_mastermind/marketplace/accounts/options.py \
+        src/waldur_mastermind/marketplace/api_keys/options.py \
+        src/waldur_mastermind/marketplace/posix/options.py \
+        src/waldur_mastermind/marketplace/resource_projects/options.py \
+        src/waldur_mastermind/marketplace/s3_browser/options.py \
+        src/waldur_firecrest/options.py \
+        src/waldur_lexis/options.py \
+        src/waldur_mastermind/marketplace_openstack/options.py \
+        src/waldur_mastermind/marketplace_remote/options.py \
+        src/waldur_mastermind/marketplace_script/options.py \
+        src/waldur_mastermind/marketplace_site_agent/options.py \
+        src/waldur_mastermind/marketplace_support/options.py \
+        src/waldur_mastermind/marketplace/api_keys/handlers.py \
+        src/waldur_mastermind/marketplace/api_keys/key_models.py \
+        src/waldur_mastermind/marketplace/posix/project_groups.py \
+        src/waldur_mastermind/marketplace/resources/offering_dependents.py \
+        src/waldur_mastermind/proposal/allocation_names.py \
+        src/waldur_firecrest/chat_tools/helpers.py
     # The marketplace and invoices hook slots and every module that fills one:
     # the providers' Protocols name each callback's parameters, and only
     # pyright checks a registration against them. The domain event dispatcher

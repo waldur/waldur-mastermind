@@ -24,6 +24,7 @@ from waldur_mastermind.marketplace.accounts.models import (
     RobotAccount,
     ScopedServiceAccount,
 )
+from waldur_mastermind.marketplace.accounts.options import OfferingUserPluginOptions
 from waldur_mastermind.marketplace.accounts.tasks import (
     remove_users_from_robot_accounts_on_permission_loss,
 )
@@ -413,7 +414,9 @@ def _may_create_offering_users(resource: Resource) -> bool:
         )
         return False
 
-    if not offering.plugin_options.get("service_provider_can_create_offering_user"):
+    if not OfferingUserPluginOptions.of(
+        offering
+    ).service_provider_can_create_offering_user:
         logger.info(
             "It is not allowed to create users for current offering %s.", offering
         )
@@ -473,7 +476,9 @@ def create_offering_users_if_order_is_valid(
     offering = order.resource.offering
     if offering.type not in OFFERING_USER_ALLOWED_OFFERING_TYPES:
         return
-    if not offering.plugin_options.get("service_provider_can_create_offering_user"):
+    if not OfferingUserPluginOptions.of(
+        offering
+    ).service_provider_can_create_offering_user:
         return
 
     project = order.project
@@ -539,9 +544,13 @@ def create_offering_users_when_allowed(
     ):
         return
 
-    option = "service_provider_can_create_offering_user"
-    previous = offering.tracker.previous("plugin_options") or {}
-    if previous.get(option) or not (offering.plugin_options or {}).get(option):
+    was_enabled = OfferingUserPluginOptions.from_dict(
+        offering.tracker.previous("plugin_options")
+    ).service_provider_can_create_offering_user
+    is_enabled = OfferingUserPluginOptions.of(
+        offering
+    ).service_provider_can_create_offering_user
+    if was_enabled or not is_enabled:
         return
 
     transaction.on_commit(

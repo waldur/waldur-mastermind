@@ -38,6 +38,7 @@ from waldur_core.structure.managers import (
 )
 from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.accounts import provider_accounts
+from waldur_mastermind.marketplace.accounts.options import OfferingUserPluginOptions
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.permissions import OFFERING_SEEN_ACCESS
@@ -667,9 +668,9 @@ class ProviderOfferingPosixMixin:
         which synchronizes data from Waldur to GLauth
         """
         offering: catalog_models.Offering = self.get_object()
-        if not offering.plugin_options.get(
-            "service_provider_can_create_offering_user", False
-        ):
+        if not OfferingUserPluginOptions.of(
+            offering
+        ).service_provider_can_create_offering_user:
             logger.warning(
                 "Offering %s doesn't have feature service_provider_can_create_offering_user enabled, skipping GLauth config generation",
                 offering,
@@ -704,9 +705,9 @@ class ProviderOfferingPosixMixin:
     @action(detail=True, methods=["GET"])
     def glauth_tree(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
-        if not offering.plugin_options.get(
-            "service_provider_can_create_offering_user", False
-        ):
+        if not OfferingUserPluginOptions.of(
+            offering
+        ).service_provider_can_create_offering_user:
             return Response(
                 status=status.HTTP_400_BAD_REQUEST,
                 data=(
@@ -811,9 +812,9 @@ class ProviderResourcePosixMixin:
         resource: resources_models.Resource = self.get_object()
         offering = resource.offering
 
-        if not offering.plugin_options.get(
-            "service_provider_can_create_offering_user", False
-        ):
+        if not OfferingUserPluginOptions.of(
+            offering
+        ).service_provider_can_create_offering_user:
             logger.warning(
                 "Offering %s doesn't have feature service_provider_can_create_offering_user enabled, skipping GLauth config generation",
                 offering,
@@ -847,9 +848,9 @@ class ProviderResourcePosixMixin:
     def glauth_tree(self, request, uuid=None):
         resource: resources_models.Resource = self.get_object()
         offering = resource.offering
-        if not offering.plugin_options.get(
-            "service_provider_can_create_offering_user", False
-        ):
+        if not OfferingUserPluginOptions.of(
+            offering
+        ).service_provider_can_create_offering_user:
             return Response(
                 status=status.HTTP_400_BAD_REQUEST,
                 data=(

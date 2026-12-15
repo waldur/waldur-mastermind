@@ -6,6 +6,7 @@ from rest_framework import serializers
 
 from waldur_mastermind.marketplace import processors
 
+from .options import ScriptSecretOptions
 from .utils import ContainerExecutorMixin, environ_secrets, redact_data
 
 """
@@ -63,7 +64,7 @@ class CreateProcessor(
                     metadata = json.loads(decoded_metadata)
                     metadata_dict = redact_data(
                         metadata,
-                        environ_secrets(self.order.offering.secret_options),
+                        environ_secrets(ScriptSecretOptions.of(self.order.offering)),
                     )
                     if metadata_dict != metadata:
                         self._store_redacted_metadata(metadata_dict)

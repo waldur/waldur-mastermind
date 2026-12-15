@@ -19,6 +19,7 @@ from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure.managers import get_connected_customers_by_permission
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
 )
@@ -115,7 +116,7 @@ def is_offering_provider(request, view, obj: catalog_models.Offering | None = No
 
 def restricted_offering_roles(offering) -> list:
     """Role names an offering is restricted to (empty if unrestricted)."""
-    return offering.plugin_options.get("restricted_to_roles") or []
+    return list(LifecyclePluginOptions.of(offering).restricted_to_roles)
 
 
 def offering_is_restricted(offering) -> bool:

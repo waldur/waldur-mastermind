@@ -6,7 +6,7 @@ from waldur_mastermind.marketplace.enums import OrderTypes
 from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace_script import models as marketplace_script_models
 
-from .options import ScriptPluginOptions
+from .options import ScriptEnvVar, ScriptPluginOptions, ScriptSecretOptions
 
 
 class CommonSerializer(serializers.Serializer):
@@ -147,5 +147,19 @@ class ScriptAsyncDryRunResponseSerializer(serializers.Serializer):
 ScriptPluginOptionsSerializer = serializer_from_options(
     ScriptPluginOptions,
     "ScriptPluginOptionsSerializer",
+    module=__name__,
+)
+
+
+ScriptEnvVarSerializer = serializer_from_options(
+    ScriptEnvVar,
+    "ScriptEnvVarSerializer",
+    module=__name__,
+)
+
+
+ScriptSecretOptionsSerializer = serializer_from_options(
+    ScriptSecretOptions,
+    "ScriptSecretOptionsSerializer",
     module=__name__,
 )

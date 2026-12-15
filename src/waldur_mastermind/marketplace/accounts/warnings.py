@@ -49,7 +49,9 @@ from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.accounts.options import OfferingUserPluginOptions
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog.plugin_options import AccountPluginOptions
 from waldur_mastermind.marketplace.enums import (
     OFFERING_USER_ALLOWED_OFFERING_TYPES,
     SITE_AGENT_OFFERING,
@@ -60,6 +62,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.posix import ids as posix_ids
 from waldur_mastermind.marketplace.posix import models as posix_models
+from waldur_mastermind.marketplace.posix.options import GLAuthPluginOptions
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.utils import UsernameGenerationPolicy
 
@@ -141,8 +144,7 @@ class _OfferingFacts:
 
 def _expected_namespaces(offering, pool) -> set:
     """POSIX ids the offering's accounts should carry."""
-    plugin_options = offering.plugin_options or {}
-    if not plugin_options.get("enable_posix_account", True):
+    if not GLAuthPluginOptions.of(offering).enable_posix_account:
         return set()
     from_pool = posix_ids.pool_sourced_namespaces(offering)
     expected = set()
@@ -423,11 +425,9 @@ def _creates_accounts(offering) -> bool:
     return (
         offering.type in OFFERING_USER_ALLOWED_OFFERING_TYPES
         and offering.state in (OfferingStates.ACTIVE, OfferingStates.PAUSED)
-        and bool(
-            (offering.plugin_options or {}).get(
-                "service_provider_can_create_offering_user"
-            )
-        )
+        and OfferingUserPluginOptions.of(
+            offering
+        ).service_provider_can_create_offering_user
     )
 
 
@@ -579,14 +579,14 @@ def _offering_level_warnings(offering) -> list:
         # As the site agent reads it: the offering's own option, not the
         # inherited default. An offering that never set up accounts (storage
         # with no logins, say) leaves it unset, and the agent syncs it as usual.
-        (offering.plugin_options or {}).get("username_generation_policy")
-        == UsernameGenerationPolicy.SERVICE_PROVIDER.value
+        AccountPluginOptions.of(offering).username_generation_policy
+        == UsernameGenerationPolicy.SERVICE_PROVIDER
         and offering.type == SITE_AGENT_OFFERING
         # Like missing accounts: a draft or archived offering serves nobody.
         and offering.state in (OfferingStates.ACTIVE, OfferingStates.PAUSED)
-        and not (offering.plugin_options or {}).get(
-            "service_provider_can_create_offering_user"
-        )
+        and not OfferingUserPluginOptions.of(
+            offering
+        ).service_provider_can_create_offering_user
     ):
         # The site agent refuses this combination: it logs an ERROR, generates
         # no usernames and skips membership sync, while Waldur creates no

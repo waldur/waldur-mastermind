@@ -40,6 +40,7 @@ from waldur_mastermind.marketplace.accounts import (
 from waldur_mastermind.marketplace.accounts import services as accounts_services
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.accounts import warnings as account_warnings
+from waldur_mastermind.marketplace.accounts.options import OfferingUserPluginOptions
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
@@ -51,6 +52,7 @@ from waldur_mastermind.marketplace.enums import (
     ServiceAccountState,
     ServiceAccountStatesType,
 )
+from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 
 
 class AccountOptionsChangeSerializer(serializers.Serializer):
@@ -2362,3 +2364,10 @@ class OfferingUserWarningsSerializer(serializers.Serializer):
     )
     offering_warnings = OfferingLevelWarningSerializer(many=True)
     resources = ResourceWarningSerializer(many=True)
+
+
+OfferingUserPluginOptionsSerializer = serializer_from_options(
+    OfferingUserPluginOptions,
+    "OfferingUserPluginOptionsSerializer",
+    module=__name__,
+)

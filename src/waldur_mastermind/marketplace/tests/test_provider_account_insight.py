@@ -261,6 +261,38 @@ class AccountOptionsPreviewTest(test.APITestCase):
         pool.refresh_from_db()
         self.assertEqual(pool.next_uid, 9000)
 
+    def _anonymized_example(self):
+        factories.PosixIdPoolFactory(
+            service_provider=self.provider,
+            min_uid=9000,
+            max_uid=9019,
+            next_uid=9000,
+            min_gid=9000,
+            max_gid=9019,
+            next_gid=9000,
+        )
+        preview = self._preview(
+            {
+                "username_generation_policy": POLICY.ANONYMIZED.value,
+                "username_anonymized_prefix": "hpc_",
+            }
+        )
+        return self._offering(preview)["example"]["username"]
+
+    def test_the_anonymized_example_has_no_uid_without_posix_accounts(self):
+        self.offering.plugin_options["enable_posix_account"] = False
+        self.offering.save()
+
+        self.assertEqual(self._anonymized_example(), "hpc_<UID>")
+
+    def test_the_anonymized_example_reads_a_null_posix_switch_as_on(self):
+        # A legacy null reads as the default (on), as it does when the account
+        # is set up, so the preview names the UID that setup would allocate.
+        self.offering.plugin_options["enable_posix_account"] = None
+        self.offering.save()
+
+        self.assertEqual(self._anonymized_example(), "hpc_9000")
+
     def test_provider_accounts_keep_their_names(self):
         self.provider.account_options = {"account_scope": AccountScopes.PROVIDER}
         self.provider.save()

@@ -13,7 +13,10 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStates,
     ResourceStatesType,
 )
+from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace_remote import constants, models
+
+from .options import RemoteServiceSecretOptions
 
 
 class RemoteCredentialsSerializer(serializers.Serializer):
@@ -329,3 +332,10 @@ class RemoteResourceTeamMemberSerializer(serializers.Serializer):
         choices=RemoteResourceSyncStatus.CHOICES,
         help_text="Sync status: in_sync, out_of_sync, sync_failed",
     )
+
+
+RemoteServiceSecretOptionsSerializer = serializer_from_options(
+    RemoteServiceSecretOptions,
+    "RemoteServiceSecretOptionsSerializer",
+    module=__name__,
+)

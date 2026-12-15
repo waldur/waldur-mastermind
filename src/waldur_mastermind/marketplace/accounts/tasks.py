@@ -22,6 +22,7 @@ from waldur_mastermind.marketplace.accounts import (
     service_accounts as accounts_service_accounts,
 )
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.accounts.options import OfferingUserPluginOptions
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OFFERING_USER_ALLOWED_OFFERING_TYPES,
@@ -1011,7 +1012,9 @@ def _create_or_restore_offering_user(user, offering):
             logger.info("An offering user for %s in %s already exists", user, offering)
         return
 
-    if not offering.plugin_options.get("service_provider_can_create_offering_user"):
+    if not OfferingUserPluginOptions.of(
+        offering
+    ).service_provider_can_create_offering_user:
         return
     accounts_utils.create_offering_user(user, offering)
 
@@ -1097,7 +1100,9 @@ def create_offering_users_for_offering_in_project(
     if offering is None or project is None:
         return
     # Switched off again before this ran.
-    if not offering.plugin_options.get("service_provider_can_create_offering_user"):
+    if not OfferingUserPluginOptions.of(
+        offering
+    ).service_provider_can_create_offering_user:
         return
     has_account = set(
         accounts_models.OfferingUser.objects.filter(offering=offering).values_list(

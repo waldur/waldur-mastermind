@@ -45,7 +45,6 @@ from waldur_core.core.models import (
     DESCRIPTION_LENGTH,
 )
 from waldur_core.core.permissions import has_staff_access
-from waldur_core.core.validators import BackendURLValidator
 from waldur_core.media.validators import ImageValidator
 from waldur_core.permissions import models as permission_models
 from waldur_core.permissions.enums import TYPE_MAP, PermissionEnum
@@ -116,9 +115,19 @@ from waldur_mastermind.marketplace.catalog.options import (
 )
 from waldur_mastermind.marketplace.catalog.plugin_options import (
     AccountPluginOptions,
+    LifecyclePluginOptions,
     OfferingResourceDisplayOptions,
     ProviderAccountOptions,
     ReleasePluginOptions,
+)
+from waldur_mastermind.marketplace.catalog.secret_options import (
+    MAX_ORDER_NOTIFICATION_EMAILS as MAX_ORDER_NOTIFICATION_EMAILS,
+)
+from waldur_mastermind.marketplace.catalog.secret_options import (
+    MAX_ORDER_NOTIFICATION_ROLES as MAX_ORDER_NOTIFICATION_ROLES,
+)
+from waldur_mastermind.marketplace.catalog.secret_options import (
+    OrderNotificationSecretOptions,
 )
 from waldur_mastermind.marketplace.enums import (
     LEGACY_SITE_AGENT_OFFERING,
@@ -131,15 +140,15 @@ from waldur_mastermind.marketplace.enums import (
     BillingModes,
     BillingTypes,
     DiscountAggregations,
-    LimitDecreasePolicies,
     LimitPeriods,
     OfferingStates,
-    RenewalLimitDecreasePolicies,
     SwitchBillingModes,
-    UsageLimitAction,
     normalize_offering_type,
 )
-from waldur_mastermind.marketplace.plugin_options import serializer_from_options
+from waldur_mastermind.marketplace.plugin_options import (
+    option_drf_kwargs,
+    serializer_from_options,
+)
 from waldur_mastermind.marketplace.plugins import manager
 from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
     MAX_DAILY_USAGE_ITEMS,
@@ -150,12 +159,6 @@ from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
 PRICE_QUANTUM = Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES)
 
 logger = logging.getLogger(__name__)
-
-
-MAX_ORDER_NOTIFICATION_EMAILS = 10
-
-
-MAX_ORDER_NOTIFICATION_ROLES = 10
 
 
 # For a serializer whose changes a catalog.services command writes. It
@@ -191,357 +194,17 @@ class ExpirationRemindersField(serializers.ListField):
         return value
 
 
-class LifecyclePluginOptionsSerializer(serializers.Serializer):
-    auto_approve_remote_orders = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, an order can be processed without approval",
+class LifecyclePluginOptionsSerializer(
+    serializer_from_options(
+        LifecyclePluginOptions,
+        "_LifecyclePluginOptionsBaseSerializer",
+        module=__name__,
     )
-
-    resource_expiration_threshold = serializers.IntegerField(
-        required=False,
-        default=30,
-        help_text="Resource expiration threshold in days.",
-    )
-
+):
     resource_expiration_reminders = ExpirationRemindersField(
-        required=False,
-        max_length=core_validators.MAX_EXPIRATION_REMINDERS,
-        allow_empty=True,
-        help_text="Days before a resource's end date on which its users are "
-        "reminded, by email and on the dashboard. When empty or unset, the email "
-        "follows RESOURCE_ENDING_EMAIL_REMINDERS, and goes out 7 days and 1 day "
-        "before the end when that is empty too; the dashboard follows "
-        "USER_ACTIONS_DEFAULT_EXPIRATION_REMINDERS. Only staff can change it.",
-    )
-
-    service_provider_can_create_offering_user = serializers.BooleanField(
-        required=False, help_text="Service provider can create offering user"
-    )
-
-    uses_robot_accounts = serializers.BooleanField(
-        required=False,
-        help_text=(
-            "This offering's identity model is per-resource robot accounts "
-            "rather than automatic offering users. Unset means false. Cannot "
-            "be combined with service_provider_can_create_offering_user. Does "
-            "not block creating robot accounts on offerings that use offering users."
-        ),
-    )
-
-    offering_user_auto_deletion = serializers.BooleanField(
-        required=False,
-        default=False,
-        help_text="If set to True, offering users will be automatically marked "
-        "for deletion by the cleanup task when users lose project access. "
-        "If False (default), deletion must be triggered manually by the service provider.",
-    )
-
-    max_resource_termination_offset_in_days = serializers.IntegerField(
-        required=False,
-        min_value=0,
-        help_text="Maximum resource termination offset in days",
-    )
-    default_resource_termination_offset_in_days = serializers.IntegerField(
-        required=False,
-        min_value=0,
-        help_text="If set, it will be used as a default resource termination offset in days",
-    )
-    is_resource_termination_date_required = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, resource termination date is required",
-    )
-    is_order_start_date_required = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, orders for new resources must carry a start date. "
-        "Takes effect only when ENABLE_ORDER_START_DATE is enabled.",
-    )
-    latest_date_for_resource_termination = serializers.CharField(
-        required=False,
-        help_text="If set, it will be used as a latest date for resource termination. Format: YYYY-MM-DD",
-    )
-    auto_approve_in_service_provider_projects = serializers.BooleanField(
-        required=False,
-        help_text="Skip approval of public offering belonging to the same organization under which the request is done",
-    )
-    disable_autoapprove = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, orders for this offering will always require manual consumer approval, overriding every other consumer-side auto-approve mechanism (auto_approve_in_service_provider_projects, auto_approve_for_roles, project auto-approval rules, and the ORDER.APPROVE permission). Termination orders, staff users and provider approval are not affected",
-    )
-    supports_downscaling = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, it will be possible to downscale resources",
-    )
-    supports_pausing = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, it will be possible to pause resources",
-    )
-    disable_grace_period = serializers.BooleanField(
-        required=False,
-        help_text="Deprecated. If set to True, and grace_period_days is unset, "
-        "this offering's resources ignore the project grace period and are "
-        "terminated on the project end date. Prefer grace_period_days: 0. "
-        "Only staff can change this option.",
-    )
-    grace_period_days = serializers.IntegerField(
-        required=False,
-        allow_null=True,
-        min_value=0,
-        help_text="Days after a project or resource end date before this "
-        "offering's resources are terminated. Unset inherits the organization "
-        "and project grace period for the project end date, and keeps a "
-        "resource's own end date a hard stop. 0 terminates on the raw end "
-        "date. A value above 0 is that many days past either end date and "
-        "overrides the organization and project length. Null clears the "
-        "setting so the offering inherits again. Only staff can change it.",
-    )
-    action_on_usage_limit = serializers.ChoiceField(
-        choices=UsageLimitAction.CHOICES,
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        help_text="If set to 'pause' or 'downscale', resources are automatically "
-        "paused or downscaled when reported usage in the current period reaches a "
-        "component's limit_amount, and the restriction is lifted when usage drops "
-        "below the limit again (e.g. a new billing period or a raised limit).",
-    )
-    minimal_team_count_for_provisioning = serializers.IntegerField(
-        required=False,
-        help_text="Minimal team count required for provisioning of resources",
-        min_value=1,
-    )
-    maximal_resource_count_per_project = serializers.IntegerField(
-        required=False,
-        help_text="Maximal number of offering resources allowed per project",
-    )
-    unique_resource_per_attribute = serializers.CharField(
-        required=False,
-        help_text="Attribute name to enforce uniqueness per value. "
-        "E.g., 'storage_data_type' ensures only one resource per storage type per project.",
-    )
-    required_team_role_for_provisioning = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        help_text="Required user role in a project for provisioning of resources",
-    )
-    restricted_to_roles = serializers.ListField(
-        child=serializers.CharField(),
-        required=False,
-        allow_empty=True,
-        help_text="List of project or organization role names (e.g. "
-        "'PROJECT.MANAGER') allowed to view and order this offering. When set, the "
-        "offering is hidden from the catalog for other users and they cannot create "
-        "orders for it. Whether their orders skip consumer review still depends on "
-        "the role having the order-approval permission.",
-    )
-    auto_approve_for_roles = serializers.ListField(
-        child=serializers.CharField(),
-        required=False,
-        allow_empty=True,
-        help_text="List of project or organization role names (e.g. "
-        "'PROJECT.MANAGER') whose orders skip consumer review for this offering. "
-        "The creator must hold the role on the target project or its organization. "
-        "Independent of restricted_to_roles (which governs visibility/ordering) and "
-        "of the ORDER.APPROVE permission. Provider review and purchase-order "
-        "requirements still apply. Only staff can change this option.",
-    )
-    enable_purchase_order_upload = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, users will be able to upload purchase orders.",
-    )
-    require_purchase_order_upload = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, users will be required to upload purchase orders.",
-    )
-    include_purchase_orders_in_operator_report = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, the weekly operator report lists this offering's "
-        "orders with a purchase order and attaches the documents. Only staff can "
-        "change this option.",
-    )
-    conceal_billing_data = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, pricing and components tab would be concealed.",
-    )
-    create_orders_on_resource_option_change = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, create orders when options of related resources are changed.",
-    )
-    enable_resource_end_date_change_requests = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, users with RESOURCE.REQUEST_END_DATE_CHANGE "
-        "and without RESOURCE.SET_END_DATE can request an end date change, and "
-        "holders of RESOURCE.SET_END_DATE approve or "
-        "reject. Approval writes the date directly; no order is created. "
-        "Requests are published as events so an external approval system can "
-        "decide instead. Not applicable to prepaid offerings, which extend "
-        "through renewal instead.",
-    )
-    enable_resource_limit_change_requests = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, users with RESOURCE.REQUEST_LIMITS_CHANGE who "
-        "cannot change resource limits directly (RESOURCE.SET_LIMITS together "
-        "with ORDER.CREATE) can request a limit change, and holders of "
-        "RESOURCE.SET_LIMITS approve or reject. "
-        "Approval submits an update order for the requested limits.",
-    )
-    enable_resource_projects = serializers.BooleanField(
-        required=False,
-        help_text="Enable sub-project management within resources.",
-    )
-    enable_membership_sync_status = serializers.BooleanField(
-        required=False,
-        help_text=(
-            "Enable per-member sync status reporting by the site agent: "
-            "team views show whether each role grant has propagated to "
-            "the provider backend, and providers can trigger a resync."
-        ),
-    )
-    enable_scim_entitlements = serializers.BooleanField(
-        required=False,
-        help_text=(
-            "Include this offering in outbound SCIM user entitlement sync. "
-            "Login hosts are read from scim_login_nodes. When unset or false, "
-            "this offering is not pushed to the remote SCIM service even if "
-            "SCIM_MEMBERSHIP_SYNC_ENABLED is on."
-        ),
-    )
-    scim_login_nodes = serializers.ListField(
-        child=serializers.CharField(),
-        required=False,
-        allow_empty=True,
-        help_text=(
-            "Bare hostnames of login nodes included in outbound SCIM "
-            "entitlements when enable_scim_entitlements is set. Each entry is "
-            "a DNS hostname only (for example login.example.org): stored "
-            "lowercased, with no ssh:// URL, user@host, or host:port. These "
-            "are not access links and do not appear in the resource access "
-            "dropdown."
-        ),
-    )
-    scim_login_port = serializers.IntegerField(
-        required=False,
-        allow_null=True,
-        min_value=1,
-        max_value=65535,
-        help_text=(
-            "SSH port clients should use for every host in scim_login_nodes. "
-            "When unset, clients use port 22. Outbound SCIM entitlements "
-            "carry the hostname only and ignore this value."
-        ),
+        **option_drf_kwargs(LifecyclePluginOptions, "resource_expiration_reminders")
     )
     _scim_login_node_validator = DomainNameValidator()
-    enable_resource_access_subnets = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, an Access subnets tab is shown on resource "
-        "detail pages, letting consumers curate the IPs allowed to reach the "
-        "backend entity. The list is advisory data for external firewalls.",
-    )
-    conceal_subnet_restricted_resources = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, a resource of this offering that has access "
-        "subnets is hidden from the consumer API unless the caller's IP is in the "
-        "resource's allow-list. Staff and support are exempt; resources without "
-        "any subnet stay visible.",
-    )
-    resource_projects_limit_policy = serializers.ChoiceField(
-        choices=["none", "per_project", "aggregate"],
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        help_text="How parent resource limits are enforced on child resource "
-        "projects: 'none' (accepted as-is, default), 'per_project' (each resource "
-        "project limit must be within the parent resource limit), or 'aggregate' "
-        "(the sum of all resource project limits must be within the parent limit).",
-    )
-    limit_decrease_policy = serializers.ChoiceField(
-        choices=LimitDecreasePolicies.CHOICES,
-        required=False,
-        allow_null=True,
-        help_text="What lowering a prepaid limit outside a renewal does with the "
-        "value already paid for the rest of the term: 'credit' (the difference is "
-        "credited for the calendar months left, a partial month as the fraction of "
-        "its own days, default) or 'stretch_paid_term' (nothing is "
-        "credited and the end date moves out: the days left x the old limit / "
-        "the new limit, from the day the new limits apply, at most by the "
-        "components' maximum renewal duration). Staff only.",
-    )
-    renewal_limit_decrease_policy = serializers.ChoiceField(
-        choices=RenewalLimitDecreasePolicies.CHOICES,
-        required=False,
-        allow_null=True,
-        help_text="What a renewal that only lowers prepaid limits does with the "
-        "value already paid for the rest of the current term: 'no_credit' (the "
-        "lower limits apply at once and the extension starts at the current end "
-        "date, default) or 'stretch_paid_term' (the value is spread over the "
-        "lower limits, so the paid-up period lasts longer, and the extension "
-        "starts when it runs out). Neither refunds or credits anything.",
-    )
-    auto_ok_resource_projects = serializers.BooleanField(
-        required=False,
-        help_text=(
-            "If set to True, newly-created resource projects are immediately "
-            "transitioned from CREATING to OK on save, bypassing the "
-            "provider/site-agent reconciliation callback. Use for offerings "
-            "that have no external backend to reconcile against."
-        ),
-    )
-    resource_projects_limits_required = serializers.BooleanField(
-        required=False,
-        help_text=(
-            "If set to True, every limit-billing component declared by the "
-            "offering must have a value when creating or updating a "
-            "resource project. Use this for backends that reject projects "
-            "without resource quotas (e.g. the rancher-keycloak-operator's "
-            "project-level resourceQuota.limit cap)."
-        ),
-    )
-    create_orders_on_resource_project_change = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, create orders when resource projects are created, updated or deleted.",
-    )
-    can_restore_resource = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, resource can be restored.",
-    )
-    enable_provider_consumer_messaging = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, service providers can send messages with attachments to consumers on pending orders, and consumers can respond.",
-    )
-    notify_about_provider_consumer_messages = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, send email notifications when providers or consumers exchange messages on pending orders.",
-    )
-    restrict_deletion_with_active_resources = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, offering cannot be deleted while it has non-terminated resources.",
-    )
-    resource_name_pattern = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        help_text="Python format string for generating resource names. "
-        "Available variables: {customer_name}, {customer_slug}, {project_name}, {project_slug}, "
-        "{offering_name}, {offering_slug}, {plan_name}, {counter}, {attributes[KEY]}.",
-    )
-    resource_slug_template = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        help_text="Template for resource slugs, overriding the default 10-character "
-        "slugified name. Available variables: {customer_slug}, {project_slug}, "
-        "{project_name}, {offering_slug}, {year}, {month}, {counter}, {counter_padded}. "
-        "Default: slugified resource name (max 10 characters).",
-    )
-    resource_slug_max_length = serializers.IntegerField(
-        required=False,
-        allow_null=True,
-        min_value=1,
-        max_value=RESOURCE_SLUG_MAX_LENGTH,
-        help_text="Maximum length of auto-generated resource slugs derived from the "
-        "resource name, overriding the default of 10 characters (up to "
-        f"{RESOURCE_SLUG_MAX_LENGTH}). Ignored when a resource slug template is set.",
-    )
 
     def validate_resource_slug_template(self, value):
         if not value:
@@ -758,6 +421,59 @@ ReleasePluginOptionsSerializer = serializer_from_options(
 )
 
 
+def _validate_registered_slices(
+    serializer: serializers.Serializer,
+    attrs: dict,
+    serializer_classes: tuple[type[serializers.Serializer], ...],
+) -> dict:
+    seen_fields: set[str] = set()
+    field_errors: dict = {}
+    slice_validators: list[tuple[serializers.Serializer, set[str]]] = []
+
+    for serializer_cls in serializer_classes:
+        has_validate = serializer_cls.validate is not serializers.Serializer.validate
+        declared = serializer_cls._declared_fields
+        owned_fields = {name for name in declared if name not in seen_fields}
+        seen_fields.update(owned_fields)
+        field_validators = [
+            name
+            for name in owned_fields
+            if name in attrs and hasattr(serializer_cls, f"validate_{name}")
+        ]
+        if not has_validate and not field_validators:
+            continue
+        sub = serializer_cls(
+            instance=serializer.instance,
+            partial=serializer.partial,
+            context=serializer.context,
+        )
+        sub.parent = serializer.parent
+        if hasattr(serializer, "initial_data"):
+            sub.initial_data = serializer.initial_data
+        for name in field_validators:
+            validate_method = getattr(sub, f"validate_{name}")
+            try:
+                attrs[name] = validate_method(attrs[name])
+            except ValidationError as exc:
+                field_errors[name] = serializers.as_serializer_error(exc)[
+                    "non_field_errors"
+                ]
+            except rf_exceptions.ValidationError as exc:
+                field_errors[name] = exc.detail
+        if has_validate:
+            slice_validators.append((sub, set(declared)))
+
+    if field_errors:
+        raise rf_exceptions.ValidationError(field_errors)
+
+    for sub, declared_names in slice_validators:
+        sub_attrs = {k: attrs[k] for k in declared_names if k in attrs}
+        validated_sub = sub.validate(sub_attrs)
+        if validated_sub is not None:
+            attrs.update(validated_sub)
+    return attrs
+
+
 class MergedPluginOptionsSerializer(
     ReleasePluginOptionsSerializer,
     AccountOptionsSerializer,
@@ -781,296 +497,19 @@ class MergedPluginOptionsSerializer(
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        for serializer_cls in manager.get_plugin_options_serializers():
-            has_validate = (
-                serializer_cls.validate is not serializers.Serializer.validate
-            )
-            declared = serializer_cls._declared_fields
-            field_validators = [
-                name
-                for name in declared
-                if name in attrs and hasattr(serializer_cls, f"validate_{name}")
-            ]
-            if not has_validate and not field_validators:
-                continue
-            sub = serializer_cls(context=self.context)
-            sub.parent = self.parent
-            for name in field_validators:
-                validate_method = getattr(sub, f"validate_{name}")
-                try:
-                    attrs[name] = validate_method(attrs[name])
-                except ValidationError as exc:
-                    raise rf_exceptions.ValidationError(
-                        {name: serializers.as_serializer_error(exc)["non_field_errors"]}
-                    )
-                except rf_exceptions.ValidationError as exc:
-                    raise rf_exceptions.ValidationError({name: exc.detail})
-            if has_validate:
-                sub_attrs = {k: attrs[k] for k in sub.get_fields() if k in attrs}
-                validated_sub = sub.validate(sub_attrs)
-                if validated_sub is not None:
-                    attrs.update(validated_sub)
-        return attrs
+        return _validate_registered_slices(
+            self, attrs, manager.get_plugin_options_serializers()
+        )
 
 
-class HeappeSecretOptionsSerializer(serializers.Serializer):
-    heappe_cluster_password = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        help_text="HEAppE cluster password",
+class OrderNotificationSecretOptionsSerializer(
+    serializer_from_options(
+        OrderNotificationSecretOptions,
+        "_OrderNotificationSecretOptionsBaseSerializer",
+        module=__name__,
     )
-    heappe_password = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        help_text="HEAppE password",
-    )
-
-
-class IPMappingSerializer(serializers.Serializer):
-    floating_ip = serializers.CharField(help_text="Floating IP")
-    external_ip = serializers.CharField(help_text="External IP")
-
-
-class OpenstackSecretOptionsSerializer(serializers.Serializer):
-    ipv4_external_ip_mapping = IPMappingSerializer(
-        required=False,
-        help_text="OpenStack IPv4 external IP mapping",
-        many=True,
-    )
-    openstack_api_tls_certificate = serializers.CharField(
-        allow_blank=True,
-        required=False,
-        validators=[core_validators.validate_x509_certificate],
-        help_text="TLS certificate for OpenStack API connection verification",
-    )
-    dns_nameservers = serializers.ListField(
-        child=serializers.CharField(),
-        help_text=_(
-            "Default value for new subnets DNS name servers. Should be defined as list."
-        ),
-        required=False,
-    )
-
-
-class GLAuthSecretOptionsSerializer(serializers.Serializer):
-    shared_user_password = serializers.CharField(
-        required=False, help_text="GLAuth shared user password"
-    )
-
-
-class SupportSecretOptionsSerializer(serializers.Serializer):
-    template_confirmation_comment = serializers.CharField(
-        required=False, help_text="Template confirmation comment"
-    )
-
-
-class ScriptEnvVarSerializer(serializers.Serializer):
-    name = serializers.CharField()
-    value = serializers.CharField(allow_blank=True)
-
-
-class ScriptSecretOptionsSerializer(serializers.Serializer):
-    language = serializers.CharField(
-        required=False, help_text="Script language: Python or Bash"
-    )
-    environ = ScriptEnvVarSerializer(
-        many=True, required=False, help_text="Script environment variables"
-    )
-    create = serializers.CharField(
-        required=False, help_text="Script for resource creation"
-    )
-    terminate = serializers.CharField(
-        required=False, help_text="Script for resource termination"
-    )
-    update = serializers.CharField(
-        required=False, help_text="Script for resource update"
-    )
-    pull = serializers.CharField(
-        required=False, help_text="Script for regular resource pull"
-    )
-    resource_options_handler = serializers.CharField(
-        required=False, help_text="Script run when a resource's options change"
-    )
-
-
-class RemoteServiceSecretOptionsSerializer(serializers.Serializer):
-    api_url = serializers.CharField(required=False, help_text="API URL")
-    token = serializers.CharField(required=False, help_text="Waldur access token")
-    customer_uuid = serializers.CharField(
-        validators=[core_utils.validate_uuid],
-        required=False,
-        help_text="Organization UUID",
-    )
-
-
-class RancherSecretOptionsSerializer(serializers.Serializer):
-    backend_url = serializers.CharField(
-        max_length=200,
-        label=_("Rancher server URL"),
-        validators=[BackendURLValidator()],
-        required=False,
-    )
-
-    username = serializers.CharField(
-        max_length=100, label=_("Rancher access key"), required=False
-    )
-
-    password = serializers.CharField(
-        max_length=100,
-        label=_("Rancher secret key"),
-        required=False,
-    )
-
-    customer_uuid = serializers.CharField(
-        validators=[core_utils.validate_uuid],
-        required=False,
-        help_text="UUID of organization where project can be created",
-    )
-
-    cloud_init_template = serializers.CharField(
-        required=False,
-        help_text="Cloud-init template for Rancher cluster node initialization",
-    )
-
-    managed_rancher_load_balancer_cloud_init_template = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        help_text="Cloud-init template for managed Rancher load balancer initialization",
-    )
-
-    vault_host = serializers.CharField(
-        help_text=_("Host of the Vault server"),
-        required=False,
-    )
-
-    vault_port = serializers.IntegerField(
-        help_text=_("Port of the Vault server"),
-        required=False,
-    )
-    vault_token = serializers.CharField(
-        help_text=_("Token for the Vault server"),
-        required=False,
-    )
-    vault_tls_verify = serializers.BooleanField(
-        help_text=_("Whether to verify the Vault server certificate"),
-        required=False,
-    )
-
-    keycloak_url = serializers.CharField(
-        help_text=_("URL of the Keycloak server"),
-        required=False,
-    )
-
-    keycloak_realm = serializers.CharField(
-        help_text=_("Keycloak realm for Rancher"),
-        required=False,
-    )
-
-    keycloak_user_realm = serializers.CharField(
-        help_text=_("Keycloak user realm for auth"),
-        required=False,
-    )
-
-    keycloak_username = serializers.CharField(
-        help_text=_("Username of the Keycloak integration user"),
-        required=False,
-    )
-
-    keycloak_password = serializers.CharField(
-        help_text=_("Password of the Keycloak integration user"),
-        required=False,
-    )
-
-    keycloak_sync_frequency = serializers.IntegerField(
-        help_text=_("Frequency in minutes for syncing Keycloak users"),
-        required=False,
-    )
-
-    keycloak_ssl_verify = serializers.BooleanField(
-        help_text=_("Indicates whether verify SSL certificates"),
-        required=False,
-    )
-
-    argocd_k8s_namespace = serializers.CharField(
-        help_text=_("Namespace where ArgoCD is deployed"),
-        required=False,
-    )
-
-    argocd_k8s_kubeconfig = serializers.CharField(
-        help_text=_("Kubeconfig with access to namespace where ArgoCD is deployed"),
-        required=False,
-    )
-
-    base_image_name = serializers.CharField(
-        help_text=_("Base image name"),
-        required=False,
-    )
-
-    private_registry_url = serializers.CharField(
-        help_text=_("URL of a private registry for a cluster"),
-        required=False,
-    )
-
-    private_registry_user = serializers.CharField(
-        help_text=_("Username for accessing a private registry"),
-        required=False,
-    )
-
-    private_registry_password = serializers.CharField(
-        help_text=_("Password for accessing a private registry"),
-        required=False,
-    )
-
-    k8s_version = serializers.CharField(
-        help_text=_("Kubernetes version"),
-        required=False,
-    )
-
-    node_disk_driver = serializers.ChoiceField(
-        required=False,
-        help_text=_("OpenStack disk driver for Rancher nodes"),
-        choices=["sd", "vd"],
-    )
-
-
-class OrderNotificationSecretOptionsSerializer(serializers.Serializer):
-    """Who gets told about a new order.
-
-    Declared as secret options rather than plugin options: plugin_options is
-    rendered to every marketplace consumer (public offering endpoint, order and
-    resource serializers), and provider-internal mailboxes are contact details,
-    not catalogue data. secret_options is gated by can_see_secret_options, so
-    only the provider organization sees these.
-    """
-
-    order_notification_emails = serializers.ListField(
-        child=serializers.EmailField(),
-        required=False,
-        allow_empty=True,
-        max_length=MAX_ORDER_NOTIFICATION_EMAILS,
-        help_text="Email addresses notified about every new order for this "
-        "offering, once the consumer side has approved it, or when it is placed "
-        "if it needs no consumer approval. Provider approval is not awaited. "
-        "Intended for "
-        "provider-side mailboxes which do not belong to a Waldur user, so these "
-        "addresses are notified even if a user with the same address disabled "
-        f"notifications. At most {MAX_ORDER_NOTIFICATION_EMAILS} addresses.",
-    )
-    order_notification_roles = serializers.ListField(
-        child=serializers.CharField(),
-        required=False,
-        allow_empty=True,
-        max_length=MAX_ORDER_NOTIFICATION_ROLES,
-        help_text="List of organization or offering role names (e.g. "
-        "'CUSTOMER.OWNER', 'OFFERING.MANAGER') whose holders are notified about "
-        "every new order for this offering, once the consumer side has approved "
-        "it, or when it is placed if it needs no consumer approval. Provider "
-        "approval is not awaited. Names are resolved on the provider organization and on "
-        "the offering itself. Users who disabled notifications in their profile "
-        f"are skipped. At most {MAX_ORDER_NOTIFICATION_ROLES} names.",
-    )
+):
+    __doc__ = OrderNotificationSecretOptions.__doc__
 
     def validate_order_notification_roles(self, value):
         return offering_checks.clean_provider_role_names(value)
@@ -1082,16 +521,34 @@ class GenericSecretOptionsSerializer(serializers.Serializer):
 
 class MergedSecretOptionsSerializer(
     OrderNotificationSecretOptionsSerializer,
-    HeappeSecretOptionsSerializer,
-    OpenstackSecretOptionsSerializer,
-    GLAuthSecretOptionsSerializer,
-    SupportSecretOptionsSerializer,
-    ScriptSecretOptionsSerializer,
     GenericSecretOptionsSerializer,
-    RemoteServiceSecretOptionsSerializer,
-    RancherSecretOptionsSerializer,
 ):
-    pass
+    """Combines catalog's own secret options with every serializer registered
+    by integrations and marketplace sub-contexts via ``plugins.manager``."""
+
+    def get_fields(self):
+        fields = super().get_fields()
+        for serializer_cls in manager.get_secret_options_serializers():
+            for name, field in serializer_cls().get_fields().items():
+                # Some legacy keys (e.g. customer_uuid) are shared by more than
+                # one plugin; first registration wins, matching prior MRO order,
+                # as long as both plugins declare the same field type.
+                if name in fields:
+                    if type(fields[name]) is not type(field):
+                        raise ImproperlyConfigured(
+                            f"Incompatible duplicate secret_options field {name!r} "
+                            f"declared by {serializer_cls.__qualname__}: "
+                            f"{type(field).__name__} vs {type(fields[name]).__name__}."
+                        )
+                    continue
+                fields[name] = field
+        return fields
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        return _validate_registered_slices(
+            self, attrs, manager.get_secret_options_serializers()
+        )
 
 
 @extend_schema_field(MergedPluginOptionsSerializer)
@@ -5466,9 +4923,7 @@ class OfferingAccessSubnetSerializer(
     def validate(self, validated_data):
         if not self.instance:
             offering = validated_data["offering"]
-            if not (offering.plugin_options or {}).get(
-                "enable_resource_access_subnets"
-            ):
+            if not LifecyclePluginOptions.of(offering).enable_resource_access_subnets:
                 raise rf_exceptions.ValidationError(
                     {"offering": _("Access subnets are not enabled for this offering.")}
                 )

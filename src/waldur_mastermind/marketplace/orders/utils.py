@@ -21,6 +21,10 @@ from waldur_mastermind.marketplace import option_registry as option_types
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog.options import secret_options
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
+from waldur_mastermind.marketplace.catalog.secret_options import (
+    OrderNotificationSecretOptions,
+)
 from waldur_mastermind.marketplace.enums import (
     SUPPORT_OFFERING,
     OrderStates,
@@ -350,7 +354,7 @@ class ProviderReviewFacts:
 
     @functools.cached_property
     def auto_approve_remote_orders(self):
-        return bool(self.offering.plugin_options.get("auto_approve_remote_orders"))
+        return LifecyclePluginOptions.of(self.offering).auto_approve_remote_orders
 
     @functools.cached_property
     def approver_owns_provider(self):
@@ -477,26 +481,6 @@ def get_provider_approvers(order):
     return users.distinct().exclude(email="").exclude(notifications_enabled=False)
 
 
-def _as_string_list(value, option_name: str) -> list[str]:
-    """The string members of a list-valued option, or an empty list.
-
-    The serializer guarantees a list of strings, but secret_options is also
-    editable as raw JSON in the Django admin, which bypasses it. A bare string
-    there would iterate per character, and a mixed list would reach sorted() as
-    a TypeError, so anything that is not a string is dropped.
-    """
-    if not isinstance(value, list):
-        if value:
-            logger.warning(
-                "Expected a list in %s, got %s: %s", option_name, type(value), value
-            )
-        return []
-    members = [member for member in value if isinstance(member, str)]
-    if len(members) != len(value):
-        logger.warning("Ignoring non-string members of %s: %s", option_name, value)
-    return members
-
-
 def _get_users_holding_roles(scope, role_names) -> QuerySet:
     user_ids = UserRole.objects.filter(
         is_active=True, scope=scope, role__name__in=role_names
@@ -514,16 +498,9 @@ def get_new_order_notification_recipients(order) -> list:
     them are filtered like in get_provider_approvers. An explicit address that
     is also such a user's is mailed to the user alone.
     """
-    secret_options = order.offering.secret_options or {}
-    emails = set(
-        _as_string_list(
-            secret_options.get("order_notification_emails"),
-            "order_notification_emails",
-        )
-    )
-    role_names = _as_string_list(
-        secret_options.get("order_notification_roles"), "order_notification_roles"
-    )
+    notification_options = OrderNotificationSecretOptions.of(order.offering)
+    emails = set(notification_options.order_notification_emails)
+    role_names = list(notification_options.order_notification_roles)
 
     users = []
     if role_names:

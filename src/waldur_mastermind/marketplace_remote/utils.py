@@ -73,6 +73,7 @@ from waldur_mastermind.marketplace_remote.exceptions import (
     RemoteStatusSyncFailed,
     RemoteWaldurError,
 )
+from waldur_mastermind.marketplace_remote.options import RemoteServiceSecretOptions
 
 if TYPE_CHECKING:
     from waldur_api_client.models.base_public_plan import BasePublicPlan
@@ -108,11 +109,12 @@ PENDING_REMOTE_ORDER_STATES = (
 
 
 def get_client_for_offering(offering: catalog_models.Offering):
-    client = get_waldur_client(
-        offering.secret_options["api_url"],
-        offering.secret_options["token"],
-    )
-    return client
+    remote_secrets = RemoteServiceSecretOptions.of(offering)
+    if remote_secrets.api_url is None:
+        raise KeyError("api_url")
+    if remote_secrets.token is None:
+        raise KeyError("token")
+    return get_waldur_client(remote_secrets.api_url, remote_secrets.token)
 
 
 @contextlib.contextmanager
@@ -402,8 +404,9 @@ def create_remote_project(
 
     if not client:
         client = get_client_for_offering(offering)
-    options = offering.secret_options
-    remote_customer_uuid = options["customer_uuid"]
+    remote_customer_uuid = RemoteServiceSecretOptions.of(offering).customer_uuid
+    if remote_customer_uuid is None:
+        raise KeyError("customer_uuid")
     remote_project_name = f"{project.customer.name} / {project.name}"
     remote_project_uuid = get_project_backend_id(project)
     return projects_create.sync(
@@ -660,7 +663,7 @@ def sync_project_permission(
 
 
 def get_remote_api_url(offering: catalog_models.Offering) -> str:
-    return (offering.secret_options.get("api_url") or "").rstrip("/")
+    return (RemoteServiceSecretOptions.of(offering).api_url or "").rstrip("/")
 
 
 def get_offerings_sharing_remote_project(
