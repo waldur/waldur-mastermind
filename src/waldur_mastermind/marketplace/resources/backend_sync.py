@@ -245,3 +245,15 @@ def delete_resource(*, resource: resources_models.Resource) -> None:
     with transaction.atomic():
         locked = _lock_any(resource)
         locked.delete()
+
+
+def record_sync_requests(*, resource_ids, when: datetime.datetime) -> int:
+    """Record that a site agent was asked at ``when`` to sync the resources.
+
+    Bookkeeping for the periodic reconcile only, kept apart from ``last_sync``,
+    which only the agent moves. A plain update: no lock and no signals, as the
+    field means nothing to anything else.
+    """
+    return resources_models.Resource.objects.filter(id__in=resource_ids).update(
+        last_sync_requested=when
+    )

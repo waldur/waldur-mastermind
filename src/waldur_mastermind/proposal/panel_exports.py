@@ -490,7 +490,9 @@ def question_columns(call, call_step=None, step_ids=None) -> list[QuestionColumn
             parent__isnull=True,
         )
         .exclude(question_type__in=QuestionTypes.DISPLAY_ONLY_TYPES)
-        .prefetch_related("question_options", "children__question_options")
+        .prefetch_related(
+            "question_options", "children__question_options", "children__dependencies"
+        )
         .order_by("order", "id")
     ):
         questions.setdefault(question.checklist_id, []).append(question)

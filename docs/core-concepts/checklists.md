@@ -456,6 +456,12 @@ edit, and the other forms it uses to read (see
 - `PUT/PATCH /api/checklists-admin/{uuid}/` - Update checklist
 - `DELETE /api/checklists-admin/{uuid}/` - Delete checklist (staff only)
 - `GET /api/checklists-admin/{uuid}/questions/` - List checklist questions
+- `POST /api/checklists-admin/{uuid}/reorder/` - Put the top-level questions
+  in a new order and sections, as `{"questions": [{"uuid", "section"}]}`
+  listing each once (staff, and those who may edit the checklist). The section
+  rules apply to each move; all of it is saved, or none. On an answered form,
+  editors who are not staff cannot move an answered or required question into
+  or out of a section with conditions.
 - `POST /api/checklists-admin/{uuid}/duplicate/` - Copy the checklist as
   "<name> (copy)", of the same type and organization, with its questions, their
   options and their conditions (staff only). The copy's conditions, sections,

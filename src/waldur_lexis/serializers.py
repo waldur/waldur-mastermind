@@ -1,9 +1,11 @@
 from rest_framework import serializers
 
 from waldur_mastermind.marketplace.accounts import models as accounts_models
+from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import models
+from .options import HeappePluginOptions
 
 
 class LexisLinkSerializer(serializers.HyperlinkedModelSerializer):
@@ -109,3 +111,10 @@ class LexisLinkCreateSerializer(serializers.HyperlinkedModelSerializer):
 
         validated_data["robot_account"] = robot_account
         return super().create(validated_data)
+
+
+HeappePluginOptionsSerializer = serializer_from_options(
+    HeappePluginOptions,
+    "HeappePluginOptionsSerializer",
+    module=__name__,
+)

@@ -77,6 +77,7 @@ class MarketplaceSlurmConfig(AppConfig):
             models,
             pat_templates,
             processor,
+            serializers,
             utils,
         )
 
@@ -99,6 +100,7 @@ class MarketplaceSlurmConfig(AppConfig):
                 limit_precision_advisory=utils.get_limit_precision_advisory,
                 supports_releases=True,
                 release_refusal=capabilities.get_release_refusal,
+                plugin_options_serializer=serializers.AgentPluginOptionsSerializer,
             )
         )
 

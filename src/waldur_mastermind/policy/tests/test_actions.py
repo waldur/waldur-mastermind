@@ -10,6 +10,7 @@ from freezegun import freeze_time
 from rest_framework import status, test
 
 from waldur_core.core import utils as core_utils
+from waldur_core.core.tests.helpers import recorded_recipients, recorded_scopes
 from waldur_core.logging import enums as logging_enums
 from waldur_core.logging import models as logging_models
 from waldur_core.logging.tests import factories as logging_factories
@@ -74,6 +75,20 @@ class ActionsTest(test.APITestCase):
         tasks.notify_project_team(serialized_policy)
 
         mock_send_mail.assert_called_once()
+        # Recorded for the account, about the project
+        # (waldur/waldur-mastermind#1654).
+        self.assertEqual(
+            recorded_recipients(
+                "marketplace_policy.notification_about_project_cost_exceeded_limit"
+            ),
+            {(self.admin, self.admin.email)},
+        )
+        self.assertEqual(
+            recorded_scopes(
+                "marketplace_policy.notification_about_project_cost_exceeded_limit"
+            ),
+            {self.project},
+        )
 
         self.assertTrue(
             logging_models.Event.objects.filter(event_type="policy_notification")
@@ -261,6 +276,18 @@ class ActionsTest(test.APITestCase):
 
         mock_send_mail.assert_called_once()
         self.assertEqual(mock_send_mail.call_args.kwargs["to"][0], self.owner.email)
+        self.assertEqual(
+            recorded_recipients(
+                "marketplace_policy.notification_about_project_cost_exceeded_limit"
+            ),
+            {(self.owner, self.owner.email)},
+        )
+        self.assertEqual(
+            recorded_scopes(
+                "marketplace_policy.notification_about_project_cost_exceeded_limit"
+            ),
+            {self.customer},
+        )
 
         self.assertTrue(
             logging_models.Event.objects.filter(event_type="policy_notification")
@@ -644,6 +671,13 @@ class ActionsTest(test.APITestCase):
 
         mock_send_mail.assert_called_once()
         self.assertEqual(mock_send_mail.call_args.kwargs["to"][0], external_user_email)
+        # A configured address, not an account.
+        self.assertEqual(
+            recorded_recipients(
+                "marketplace_policy.notification_about_project_cost_exceeded_limit"
+            ),
+            {(None, external_user_email)},
+        )
 
         self.assertTrue(
             logging_models.Event.objects.filter(event_type="policy_notification")

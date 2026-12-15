@@ -12,7 +12,7 @@ class MarketplaceScriptConfig(AppConfig):
         from waldur_mastermind.marketplace.plugins import PluginSpec, manager
         from waldur_mastermind.marketplace.resources import models as resources_models
 
-        from . import handlers, processors
+        from . import handlers, processors, serializers
 
         manager.register(
             PluginSpec(
@@ -22,6 +22,7 @@ class MarketplaceScriptConfig(AppConfig):
                 delete_resource_processor=processors.DeleteProcessor,
                 can_update_limits=True,
                 is_interruptible=True,
+                plugin_options_serializer=serializers.ScriptPluginOptionsSerializer,
             )
         )
 

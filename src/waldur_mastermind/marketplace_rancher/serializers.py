@@ -1,7 +1,10 @@
 from rest_framework import serializers
 
+from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_rancher import models as rancher_models
 from waldur_rancher.serializers import RancherCreateNodeSerializer
+
+from .options import RancherPluginOptions
 
 
 class ManagedClusterCreateSerializer(serializers.Serializer):
@@ -53,3 +56,10 @@ class ManagedRancherCreateNodeSerializer(RancherCreateNodeSerializer):
         attrs["cluster"] = self.context["cluster"]
         attrs = super().validate(attrs)
         return attrs
+
+
+RancherPluginOptionsSerializer = serializer_from_options(
+    RancherPluginOptions,
+    "RancherPluginOptionsSerializer",
+    module=__name__,
+)

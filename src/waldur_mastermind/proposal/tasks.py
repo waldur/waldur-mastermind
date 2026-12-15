@@ -282,11 +282,10 @@ def notify_proposal_creator_about_carried_over_draft(
         "proposal",
         "proposal_draft_carried_over",
         context,
-        [proposal.created_by.email],
+        [proposal.created_by],
         template_variant=_applicant_variant("proposal_draft_carried_over"),
-        cc=notification_rules.applicant_cc_emails(
-            proposal, [proposal.created_by.email]
-        ),
+        cc=notification_rules.applicant_cc_users(proposal, [proposal.created_by]),
+        scope=proposal,
     )
 
 
@@ -505,9 +504,7 @@ def notify_call_managers_about_round_adoption(round_uuid, user_uuid):
     call_round = proposal_models.Round.objects.select_related("call").get(
         uuid=round_uuid
     )
-    recipients = list(
-        call_round.call.call_managers.exclude(email="").values_list("email", flat=True)
-    )
+    recipients = list(call_round.call.call_managers.exclude(email=""))
     if not recipients:
         return
     user = User.all_objects.filter(uuid=user_uuid).first()
@@ -600,9 +597,7 @@ def notify_call_managers_about_round_step(round_step_uuid):
 def round_step_opened_mails(round_step):
     """The mail telling the call's managers a round step was opened."""
     call_round = round_step.round
-    recipients = list(
-        call_round.call.call_managers.exclude(email="").values_list("email", flat=True)
-    )
+    recipients = list(call_round.call.call_managers.exclude(email=""))
     if not recipients:
         return []
     opened_by = round_step.opened_by
@@ -718,8 +713,10 @@ def notify_call_managers_about_withdrawn_proposal(proposal_uuid, user_uuid, reas
         "call_name": proposal.round.call.name,
         "round_name": proposal.round.name,
     }
-    recipients = list(proposal.round.call.call_managers.values_list("email", flat=True))
-    core_utils.broadcast_mail("proposal", "proposal_withdrawn", context, recipients)
+    recipients = list(proposal.round.call.call_managers.all())
+    core_utils.broadcast_mail(
+        "proposal", "proposal_withdrawn", context, recipients, scope=proposal
+    )
 
 
 @shared_task(
@@ -768,20 +765,19 @@ def notify_call_managers_about_reported_conflict(coi_uuid):
         "proposal",
         "conflict_reported",
         context,
-        _call_manager_emails_off_team(proposal),
+        _call_managers_off_team(proposal),
+        scope=proposal,
     )
 
 
-def _call_manager_emails_off_team(proposal):
-    """Addresses of the call's managers to tell about the proposal's reviews:
+def _call_managers_off_team(proposal):
+    """The call's managers to tell about the proposal's reviews, as users:
     reviewer names and scores are evaluation detail, which nobody on the
     proposal's applicant team hears of, whatever role they hold on the call."""
     return list(
         proposal.round.call.call_managers.exclude(
             id__in=proposal_roles.applicant_team_user_ids(proposal)
-        )
-        .exclude(email="")
-        .values_list("email", flat=True)
+        ).exclude(email="")
     )
 
 
@@ -825,12 +821,13 @@ def notify_call_managers_about_new_review(review_uuid):
         **review_counts,
     }
 
-    recipients = _call_manager_emails_off_team(review.proposal)
+    recipients = _call_managers_off_team(review.proposal)
     core_utils.broadcast_mail(
         "proposal",
         "new_review_submitted",
         context,
         recipients,
+        scope=review.proposal,
     )
 
 
@@ -856,12 +853,13 @@ def notify_call_managers_about_rejected_review(review_uuid):
         **review_counts,
     }
 
-    recipients = _call_manager_emails_off_team(review.proposal)
+    recipients = _call_managers_off_team(review.proposal)
     core_utils.broadcast_mail(
         "proposal",
         "review_rejected",
         context,
         recipients,
+        scope=review.proposal,
     )
 
 
@@ -911,13 +909,10 @@ def notify_proposal_creator_about_cancelled_proposal(proposal_uuid, cancellation
         "proposal",
         "proposal_cancelled",
         context,
-        [proposal.created_by.email]
-        if proposal.created_by and proposal.created_by.email
-        else [],
+        [proposal.created_by],
         template_variant=_applicant_variant("proposal_cancelled"),
-        cc=notification_rules.applicant_cc_emails(proposal, [proposal.created_by.email])
-        if proposal.created_by and proposal.created_by.email
-        else None,
+        cc=notification_rules.applicant_cc_users(proposal, [proposal.created_by]),
+        scope=proposal,
     )
 
 
@@ -1029,7 +1024,9 @@ def notify_reviewer_on_review_deadline_approaching():
             "proposal",
             "review_deadline_approaching",
             context,
-            [review.reviewer.email],
+            [review.reviewer],
+            # A reviewer holds no role on the proposal: the review is theirs.
+            scope=review,
         )
 
 
@@ -1239,10 +1236,8 @@ def offering_request_mails(requested_offering):
     people = list(managers)
     if provider is not None:
         people += list(get_users(provider, role_name=RoleEnum.CUSTOMER_OWNER))
-    recipients = list(
-        dict.fromkeys(
-            user.email for user in people if user.email and user.notifications_enabled
-        )
+    recipients = core_utils.one_per_address(
+        user for user in people if user.email and user.notifications_enabled
     )
     if not recipients:
         return []
@@ -1288,7 +1283,7 @@ def notify_offering_request_decision(requested_offering_uuid):
     )
     call = requested_offering.call
 
-    recipients = list(call.call_managers.values_list("email", flat=True))
+    recipients = list(call.call_managers.all())
 
     if not recipients:
         logger.warning(
@@ -1372,7 +1367,7 @@ def notify_reviewer_on_round_start():
                     "proposal",
                     "round_opening_for_reviewers",
                     context,
-                    [reviewer.email],
+                    [reviewer],
                 )
             else:
                 logger.warning(
@@ -1405,11 +1400,9 @@ def notify_manager_on_round_cutoff():
         return
 
     for round_obj in rounds:
-        manager_emails = list(
-            round_obj.call.call_managers.values_list("email", flat=True)
-        )
+        managers = list(round_obj.call.call_managers.all())
 
-        if not manager_emails:
+        if not managers:
             logger.warning(
                 f"Cannot send round cutoff notification. Call {round_obj.call.uuid} has no managers with valid emails."
             )
@@ -1436,7 +1429,7 @@ def notify_manager_on_round_cutoff():
             "proposal",
             "round_closing_for_managers",
             context,
-            manager_emails,
+            managers,
         )
 
 
@@ -1502,13 +1495,12 @@ def notify_proposal_creator_on_submission_deadline_approaching():
             "proposal",
             "proposal_submission_deadline_approaching",
             context,
-            [proposal.created_by.email],
+            [proposal.created_by],
             template_variant=_applicant_variant(
                 "proposal_submission_deadline_approaching"
             ),
-            cc=notification_rules.applicant_cc_emails(
-                proposal, [proposal.created_by.email]
-            ),
+            cc=notification_rules.applicant_cc_users(proposal, [proposal.created_by]),
+            scope=proposal,
         )
 
 
@@ -1539,9 +1531,9 @@ def reviews_completed_mails(proposal):
         return []
 
     call = proposal.round.call
-    manager_emails = _call_manager_emails_off_team(proposal)
+    managers = _call_managers_off_team(proposal)
 
-    if not manager_emails:
+    if not managers:
         logger.warning(
             f"Cannot send review completion notification. Call {call.uuid} has no managers with valid emails."
         )
@@ -1583,7 +1575,7 @@ def reviews_completed_mails(proposal):
         Mail(
             "reviews_complete",
             context,
-            manager_emails,
+            managers,
             audience="call_managers",
             call=call,
         )
@@ -1843,15 +1835,17 @@ MY_ASSIGNMENTS_PATH = "reviews/assignments/"
 
 
 def _get_batch_reviewer_contact(batch):
-    """Email address and display name of the reviewer an assignment batch is for."""
+    """Recipient, email address and display name of the reviewer an
+    assignment batch is for. The recipient is the reviewer's account, or the
+    address they were invited at when they have none."""
     pool_entry = batch.reviewer_pool_entry
     if pool_entry.reviewer:
         user = pool_entry.reviewer.user
-        return user.email, user.full_name
+        return user, user.email, user.full_name
     if pool_entry.invited_user:
         user = pool_entry.invited_user
-        return user.email, user.full_name
-    return pool_entry.invited_email, pool_entry.invited_email
+        return user, user.email, user.full_name
+    return pool_entry.invited_email, pool_entry.invited_email, pool_entry.invited_email
 
 
 @shared_task(name="waldur_mastermind.proposal.send_assignment_batch_invitation")
@@ -1867,7 +1861,7 @@ def send_assignment_batch_invitation(batch_uuid):
         "reviewer_pool_entry__invited_user",
     ).get(uuid=batch_uuid)
 
-    reviewer_email, reviewer_name = _get_batch_reviewer_contact(batch)
+    reviewer, reviewer_email, reviewer_name = _get_batch_reviewer_contact(batch)
     if not reviewer_email:
         logger.warning(
             f"Cannot send assignment invitation for batch {batch.uuid}: no reviewer email"
@@ -1899,7 +1893,7 @@ def send_assignment_batch_invitation(batch_uuid):
         "proposal",
         "reviewer_assignment_invitation",
         context,
-        [reviewer_email],
+        [reviewer],
     )
 
 
@@ -1958,7 +1952,7 @@ def send_assignment_expiry_reminders():
         # Check if we're within the reminder window
         reminder_threshold = batch.expires_at - timedelta(days=reminder_days)
         if timezone.now() >= reminder_threshold:
-            reviewer_email, reviewer_name = _get_batch_reviewer_contact(batch)
+            reviewer, reviewer_email, reviewer_name = _get_batch_reviewer_contact(batch)
 
             if reviewer_email:
                 # Mark reminder_sent BEFORE sending to prevent duplicate emails
@@ -1980,7 +1974,7 @@ def send_assignment_expiry_reminders():
                     "proposal",
                     "assignment_expiry_reminder",
                     context,
-                    [reviewer_email],
+                    [reviewer],
                 )
 
                 count += 1
@@ -2024,9 +2018,9 @@ def notify_managers_of_expired_batches():
 
     count = 0
     for batch in batches:
-        manager_emails = list(batch.call.call_managers.values_list("email", flat=True))
+        managers = list(batch.call.call_managers.all())
 
-        if not manager_emails:
+        if not managers:
             logger.warning(
                 f"Cannot send expired batch notification for batch {batch.uuid}: "
                 f"call {batch.call.uuid} has no managers with valid emails"
@@ -2035,7 +2029,7 @@ def notify_managers_of_expired_batches():
             batch.save(update_fields=["manager_notified"])
             continue
 
-        _, reviewer_name = _get_batch_reviewer_contact(batch)
+        _, _, reviewer_name = _get_batch_reviewer_contact(batch)
 
         context = {
             "site_name": config.SITE_NAME,
@@ -2053,7 +2047,7 @@ def notify_managers_of_expired_batches():
             "proposal",
             "assignment_batch_expired",
             context,
-            manager_emails,
+            managers,
         )
 
         batch.manager_notified = True
@@ -2103,11 +2097,11 @@ def mark_expired_reviewer_pool_invitations():
 def _notify_reviewer_pool_invitation_expired(invitation):
     call = invitation.call
     if invitation.invited_by and invitation.invited_by.email:
-        recipients = [invitation.invited_by.email]
+        recipients = [invitation.invited_by]
     else:
-        recipients = sorted(
-            {email for email in call.call_managers.values_list("email", flat=True)}
-            - {""}
+        # The call's managers, one account per address, by address.
+        recipients = core_utils.one_per_address(
+            call.call_managers.exclude(email="").order_by("email", "id")
         )
     if not recipients:
         logger.warning(
@@ -2142,14 +2136,16 @@ def send_reviewer_invitation_email(pool_member_uuid, invitation_message=""):
         "call", "invited_by", "reviewer__user", "invited_user"
     ).get(uuid=pool_member_uuid)
 
+    # The account where the invitee has one; else the address they were
+    # invited at. The pool record is never the scope: its token is the secret.
     if pool_member.reviewer:
-        recipient = pool_member.reviewer.user.email
+        recipient = pool_member.reviewer.user
     elif pool_member.invited_user:
-        recipient = pool_member.invited_user.email
+        recipient = pool_member.invited_user
     else:
         recipient = pool_member.invited_email
 
-    if not recipient:
+    if not getattr(recipient, "email", recipient):
         logger.warning(
             f"Cannot send reviewer invitation email. Pool member {pool_member_uuid} has no email address."
         )
@@ -2482,7 +2478,7 @@ def step_event_mails(instance, trigger, rules, days_before=None):
 @shared_task(name="waldur_mastermind.proposal.notify_proposals")
 def notify_proposals(proposal_uuids, recipients, subject, body):
     """Send a call manager's message: to the recipients of each proposal
-    (``notification_rules.manager_message_emails``), or to the reviewer of
+    (``notification_rules.manager_message_recipients``), or to the reviewer of
     each of its live reviews (``notification_rules.manager_message_reviews``),
     re-read at send time."""
     proposals = proposal_models.Proposal.objects.filter(
@@ -2502,7 +2498,7 @@ def notify_proposals(proposal_uuids, recipients, subject, body):
         if recipients == notification_rules.MANAGER_MESSAGE_REVIEWERS:
             _mail_proposal_reviewers(proposal, context)
             continue
-        to, cc = notification_rules.manager_message_emails(proposal, recipients)
+        to, cc = notification_rules.manager_message_recipients(proposal, recipients)
         if not to:
             continue
         context["proposal_url"] = core_utils.format_homeport_link(
@@ -2514,6 +2510,7 @@ def notify_proposals(proposal_uuids, recipients, subject, body):
             context,
             to,
             cc=cc or None,
+            scope=proposal,
         )
 
 
@@ -2531,7 +2528,9 @@ def _mail_proposal_reviewers(proposal, context):
                     "proposal-review/{review_uuid}/", review_uuid=review.uuid
                 ),
             },
-            [review.reviewer.email],
+            [review.reviewer],
+            # A reviewer holds no role on the proposal: the review is theirs.
+            scope=review,
         )
 
 
@@ -3126,13 +3125,12 @@ def change_request_mails(change_request, event):
 # -- the provider side of calls --------------------------------------------------
 
 
-def _offering_manager_emails(offering):
-    return list(
-        dict.fromkeys(
-            user.email
-            for user in get_users(offering, role_name=RoleEnum.OFFERING_MANAGER)
-            if user.email and user.notifications_enabled and user.is_active
-        )
+def _offering_managers(offering):
+    """The offering's mail-eligible managers, one account per address."""
+    return core_utils.one_per_address(
+        user
+        for user in get_users(offering, role_name=RoleEnum.OFFERING_MANAGER)
+        if user.email and user.notifications_enabled and user.is_active
     )
 
 
@@ -3158,7 +3156,7 @@ def notify_offering_teams_on_round_start():
             call=call_round.call, state=RequestedOfferingStates.ACCEPTED
         ).select_related("offering__customer"):
             offering = requested_offering.offering
-            recipients = _offering_manager_emails(offering)
+            recipients = _offering_managers(offering)
             if not recipients:
                 continue
             core_utils.broadcast_mail(
@@ -3174,6 +3172,7 @@ def notify_offering_teams_on_round_start():
                     "calls_url": _provider_calls_url(offering),
                 },
                 recipients,
+                scope=offering,
             )
 
 
@@ -3267,7 +3266,7 @@ def send_offering_team_digests():
                 "overdue_count": overdue_count,
                 "calls_url": rows[0]["calls_url"],
             },
-            [user.email],
+            [user],
         )
 
 
@@ -3285,7 +3284,7 @@ def notify_call_offering_terms_changed(requested_offering_uuid):
     if requested_offering is None:
         return
     offering = requested_offering.offering
-    recipients = _offering_manager_emails(offering)
+    recipients = _offering_managers(offering)
     if not recipients:
         return
     rules = [
@@ -3322,6 +3321,7 @@ def notify_call_offering_terms_changed(requested_offering_uuid):
             "calls_url": _provider_calls_url(offering),
         },
         recipients,
+        scope=offering,
     )
 
 
@@ -3335,11 +3335,7 @@ def notify_award_provision_failed(awarded_resource_uuid):
     if item is None or not item.provision_error:
         return
     call = item.proposal.round.call
-    recipients = list(
-        dict.fromkeys(
-            e for e in call.call_managers.values_list("email", flat=True) if e
-        )
-    )
+    recipients = core_utils.one_per_address(call.call_managers.order_by("id"))
     if not recipients:
         return
     core_utils.broadcast_mail(
@@ -3356,6 +3352,7 @@ def notify_award_provision_failed(awarded_resource_uuid):
             ),
         },
         recipients,
+        scope=item.proposal,
     )
 
 

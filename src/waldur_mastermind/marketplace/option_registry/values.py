@@ -3,7 +3,7 @@
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from waldur_mastermind.common.secrets import is_secret_option, strip_secret_options
+from waldur_mastermind.common.secrets import strip_secret_options
 from waldur_mastermind.common.serializers import (
     VISIBLE_IF_OPERATOR_IN,
     VISIBLE_IF_OPERATOR_NOT_EMPTY,
@@ -12,37 +12,6 @@ from waldur_mastermind.common.serializers import (
     transform_option_value,
 )
 from waldur_mastermind.marketplace.option_registry import registry
-
-
-def _nested_value(value, keys):
-    for key in keys:
-        if not isinstance(value, dict):
-            return None
-        value = value.get(key)
-    return value
-
-
-def _nested_value_matches(value, values):
-    """Whether a key inside a structured option satisfies a visible_if rule.
-
-    Its values say what the key holds: booleans for a flag, whose absence
-    means false, as for a checkbox; strings for a choice or a list of them.
-    """
-    if values and all(isinstance(item, bool) for item in values):
-        if value is None:
-            value = False
-        # Read as a boolean option's value is, so "true" or 1 sent by an API
-        # client counts as ticked.
-        try:
-            value = serializers.BooleanField().to_internal_value(value)
-        except serializers.ValidationError:
-            return False
-        return any(item is value for item in values)
-    if isinstance(value, str):
-        return value in values
-    if isinstance(value, list):
-        return any(isinstance(item, str) and item in values for item in value)
-    return False
 
 
 def get_submitted_secrets(options, attributes, hidden=None):
@@ -59,7 +28,7 @@ def get_submitted_secrets(options, attributes, hidden=None):
         name: attributes[name]
         for name, option in options.items()
         if name not in hidden
-        and is_secret_option(option)
+        and registry.of(option).sensitive
         and isinstance(attributes.get(name), str)
         and attributes[name] != ""
     }
@@ -101,32 +70,6 @@ def transform_option_values(options, values, hidden=()):
     }
 
 
-def _option_value_matches(option, value, values):
-    """Whether a submitted option value satisfies a visible_if rule."""
-    field_type = option.get("type")
-    if field_type == "boolean":
-        # An unticked checkbox is not submitted at all, so a missing value
-        # means false; otherwise a "show when unchecked" rule never matches.
-        if value is None:
-            value = False
-        try:
-            value = serializers.BooleanField().to_internal_value(value)
-        except serializers.ValidationError:
-            return False
-        return any(isinstance(item, bool) and item is value for item in values)
-    if value is None:
-        return False
-    if field_type == "select_string":
-        return isinstance(value, str) and value in values
-    if field_type == "select_string_multi":
-        if isinstance(value, str):
-            value = [value]
-        if not isinstance(value, list | tuple | set):
-            return False
-        return any(isinstance(item, str) and item in values for item in value)
-    return False
-
-
 def _is_empty_option_value(value):
     """A blank text, an empty list or object, or nothing; False and 0 are values."""
     if isinstance(value, str):
@@ -142,7 +85,9 @@ def _visible_if_matches(option, value, rule):
     if operator == VISIBLE_IF_OPERATOR_NOT_EMPTY:
         return not _is_empty_option_value(value)
     if operator == VISIBLE_IF_OPERATOR_IN:
-        return _option_value_matches(option, value, rule.get("values") or [])
+        return registry.of(option).visible_if_matches(
+            option, value, rule.get("values") or []
+        )
     return False
 
 
@@ -185,12 +130,12 @@ def get_hidden_options(options, values):
                 # Only a rule on given values may name a key inside an option.
                 result = False
             elif keys:
-                parent_option = as_dict(options[parent])
+                parent_type = registry.of(as_dict(options[parent]))
                 result = (
-                    bool(registry.of(parent_option).visible_if_keys)
+                    bool(parent_type.visible_if_keys)
                     and is_visible(parent, path | {name})
-                    and _nested_value_matches(
-                        _nested_value(values.get(parent), keys), rule_values
+                    and parent_type.visible_if_key_matches(
+                        values.get(parent), keys, rule_values
                     )
                 )
             else:
@@ -321,7 +266,8 @@ def validate_options(
     # A secret is never stored with the values; the caller takes it from the
     # submitted ones (get_submitted_secrets) and stores it encrypted.
     values = strip_secret_options(
-        values, [name for name, option in options.items() if is_secret_option(option)]
+        values,
+        [name for name, option in options.items() if registry.of(option).sensitive],
     )
     return transform_option_values(options, values, hidden)
 

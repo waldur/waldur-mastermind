@@ -3,7 +3,10 @@ from rest_framework import serializers
 from waldur_core.core.fields import NaturalChoiceField
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import OrderTypes
+from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace_script import models as marketplace_script_models
+
+from .options import ScriptPluginOptions
 
 
 class CommonSerializer(serializers.Serializer):
@@ -139,3 +142,10 @@ class ScriptDryRunResponseSerializer(serializers.Serializer):
 
 class ScriptAsyncDryRunResponseSerializer(serializers.Serializer):
     uuid = serializers.UUIDField()
+
+
+ScriptPluginOptionsSerializer = serializer_from_options(
+    ScriptPluginOptions,
+    "ScriptPluginOptionsSerializer",
+    module=__name__,
+)

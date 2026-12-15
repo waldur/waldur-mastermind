@@ -477,3 +477,78 @@ class AnsweredFormStaffTest(AnsweredFormMixin, test.APITestCase):
                 ),
                 (method, url, payload, response.data),
             )
+
+
+class AnsweredFormReorderTest(AnsweredFormMixin, test.APITestCase):
+    """Reordering keeps answers, so it stays open on an answered form; only a
+    move that would show or hide an answered question is refused."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_authenticate(self.call_manager)
+        self.section = checklist_factories.QuestionFactory(
+            checklist=self.form,
+            description="Details",
+            question_type=QuestionTypes.SECTION,
+        )
+
+    def reorder(self, *placements, form=None):
+        return self.client.post(
+            checklist_url(form or self.form, "reorder"),
+            {
+                "questions": [
+                    {"uuid": q.uuid.hex, "section": s and s.uuid.hex}
+                    for q, s in placements
+                ]
+            },
+            format="json",
+        )
+
+    def placements(self, **sections):
+        """Every top-level question, newest first, in the named sections."""
+        return [
+            (q, sections.get(q.description))
+            for q in self.form.questions.filter(parent__isnull=True).order_by("-pk")
+        ]
+
+    def test_call_manager_reorders_an_answered_form(self):
+        response = self.reorder(*self.placements(Budget=self.section))
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.number.refresh_from_db()
+        self.assertEqual(self.number.section, self.section)
+        first = self.form.questions.order_by("order", "id").first()
+        self.assertEqual(first, self.section)
+
+    def test_an_answered_question_keeps_out_of_sections_with_conditions(self):
+        checklist_factories.QuestionDependencyFactory(
+            question=self.section,
+            depends_on_question=self.select,
+            operator="not_empty",
+            required_answer_value=[],
+        )
+        before = self.snapshot()
+        response = self.reorder(*self.placements(Budget=self.section))
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('"Budget"', str(response.data))
+        self.assertEqual(self.snapshot(), before)
+
+        response = self.reorder(*self.placements(Comments=self.section))
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_staff_move_answered_questions_anywhere(self):
+        checklist_factories.QuestionDependencyFactory(
+            question=self.section,
+            depends_on_question=self.select,
+            operator="not_empty",
+            required_answer_value=[],
+        )
+        self.client.force_authenticate(self.staff)
+        response = self.reorder(*self.placements(Budget=self.section))
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_another_calls_manager_cannot_reorder_the_form(self):
+        self.client.force_authenticate(self.other_manager)
+        before = self.snapshot()
+        response = self.reorder(*self.placements())
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(self.snapshot(), before)

@@ -19,7 +19,13 @@ class FirecrestConfig(AppConfig):
 
     def ready(self):
         from waldur_firecrest import chat_tools  # noqa: F401 registers HPC chat tools
+        from waldur_firecrest import serializers as firecrest_serializers
         from waldur_mastermind.chat import hooks as chat_hooks
+        from waldur_mastermind.marketplace.plugins import manager
+
+        manager.register_plugin_options(
+            firecrest_serializers.FirecrestPluginOptionsSerializer
+        )
 
         chat_hooks.register_hpc_workspace_provider(
             chat_hooks.HpcWorkspaceProvider(

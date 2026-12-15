@@ -10,12 +10,14 @@ from waldur_mastermind.marketplace.catalog import serializers as catalog_seriali
 from waldur_mastermind.marketplace.offering_merge import (
     serializers as offering_merge_serializers,
 )
+from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace_openstack import metrics
 from waldur_mastermind.marketplace_openstack.utils import _apply_quotas
 from waldur_openstack import models as openstack_models
 from waldur_openstack import serializers as openstack_serializers
 
+from .options import OpenStackPluginOptions
 from .utils import get_external_ip
 
 
@@ -288,3 +290,10 @@ class InstanceMetricsPollingSerializer(serializers.Serializer):
 class InstanceMetricsFasterUpdatesSerializer(serializers.Serializer):
     interval_minutes = serializers.ChoiceField(choices=metrics.FAST_INTERVALS)
     hours = serializers.IntegerField(min_value=1, max_value=metrics.MAX_FAST_HOURS)
+
+
+OpenStackPluginOptionsSerializer = serializer_from_options(
+    OpenStackPluginOptions,
+    "OpenStackPluginOptionsSerializer",
+    module=__name__,
+)

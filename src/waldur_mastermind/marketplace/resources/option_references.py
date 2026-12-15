@@ -190,3 +190,27 @@ def check_resource_references(
                 result = copy.copy(attributes)
             result[name] = described
     return result
+
+
+def format_resource_reference_option(label, value):
+    """A reference to existing resources, one line each, with the names
+    Waldur stored when it checked them."""
+    entries = []
+    for item in value if isinstance(value, list) else [value]:
+        if not isinstance(item, dict):
+            entries.append(str(item))
+            continue
+        context = ", ".join(
+            part
+            for part in (
+                item.get("offering_name"),
+                item.get("project_name") and f"project {item['project_name']}",
+            )
+            if part
+        )
+        # One line per resource, whatever its name holds.
+        name = " ".join(str(item.get("name") or item.get("uuid")).split())
+        entries.append(
+            f"{name} ({context}) {item.get('uuid')}" if context else str(name)
+        )
+    return f"{label}:\n" + "\n".join(f"- {entry}" for entry in entries)

@@ -146,8 +146,9 @@ def _render_and_send_digest(
         "structure",
         "project_digest",
         {},
-        [user.email],
+        [user],
         rendered=(subject, text_body, html_body),
+        scope=customer,
     )
     return bool(sent)
 

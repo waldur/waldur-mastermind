@@ -24,7 +24,7 @@ class S3QuotasSerializer(serializers.Serializer):
 
 
 class S3BrowserCapabilitiesSerializer(serializers.Serializer):
-    flavor = serializers.ChoiceField(choices=S3BrowserFlavors.CHOICES)
+    flavor = serializers.ChoiceField(choices=S3BrowserFlavors.choices)
     bucket_stats = serializers.BooleanField(
         help_text="Buckets carry an object count and bytes used."
     )

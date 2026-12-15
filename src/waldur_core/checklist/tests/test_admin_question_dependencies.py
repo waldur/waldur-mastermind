@@ -222,6 +222,115 @@ class QuestionDependencyAdminCreateTest(test.APITestCase):
 
 
 @ddt
+class SingleSelectSeveralOptionsConditionTest(test.APITestCase):
+    """An answer to a single-select question is one option, but an 'is one
+    of' condition on it names the options to match, so it may name several."""
+
+    def setUp(self):
+        self.fixture = fixtures.CheckListFixture()
+        self.single_select = factories.QuestionFactory(
+            checklist=self.fixture.checklist,
+            question_type=enums.QuestionTypes.SINGLE_SELECT,
+        )
+        self.options = factories.QuestionOptionFactory.create_batch(
+            3, question=self.single_select
+        )
+        self.dependent_question = factories.QuestionFactory(
+            checklist=self.fixture.checklist,
+            question_type=enums.QuestionTypes.TEXT_INPUT,
+        )
+        self.url = factories.QuestionDependencyFactory.get_admin_list_url()
+        self.client.force_authenticate(self.fixture.staff)
+
+    def _payload(self, operator, value):
+        return {
+            "question": factories.QuestionFactory.get_admin_url(
+                self.dependent_question
+            ),
+            "depends_on_question": factories.QuestionFactory.get_admin_url(
+                self.single_select
+            ),
+            "operator": operator,
+            "required_answer_value": value,
+        }
+
+    def _option_uuids(self, count):
+        return [option.uuid.hex for option in self.options[:count]]
+
+    @data("in", "not_in")
+    def test_create_with_several_options(self, operator):
+        value = self._option_uuids(3)
+        response = self.client.post(
+            self.url, self._payload(operator, value), format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        dependency = models.QuestionDependency.objects.get(uuid=response.data["uuid"])
+        self.assertEqual(dependency.operator, operator)
+        self.assertEqual(dependency.required_answer_value, value)
+
+    @data("in", "not_in")
+    def test_update_to_several_options(self, operator):
+        response = self.client.post(
+            self.url, self._payload(operator, self._option_uuids(1)), format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        value = self._option_uuids(2)
+        response = self.client.put(
+            response.data["url"], self._payload(operator, value), format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["required_answer_value"], value)
+
+    @data("in", "not_in")
+    def test_empty_list_is_refused(self, operator):
+        response = self.client.post(
+            self.url, self._payload(operator, []), format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_answer_with_several_options_is_refused(self):
+        self.assertTrue(self.single_select.is_valid_answer(self._option_uuids(1)))
+        self.assertFalse(self.single_select.is_valid_answer(self._option_uuids(2)))
+
+    @data("in", "not_in")
+    def test_patch_value_only_keeps_stored_operator(self, operator):
+        response = self.client.post(
+            self.url, self._payload(operator, self._option_uuids(1)), format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        value = self._option_uuids(3)
+        response = self.client.patch(
+            response.data["url"], {"required_answer_value": value}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["operator"], operator)
+        self.assertEqual(response.data["required_answer_value"], value)
+
+    def test_patch_operator_only_is_checked_against_stored_value(self):
+        response = self.client.post(
+            self.url, self._payload("in", self._option_uuids(1)), format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        url = response.data["url"]
+        response = self.client.patch(url, {"operator": "not_in"}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["required_answer_value"], self._option_uuids(1))
+        # 'equals' is not an operator a single-select question takes.
+        response = self.client.patch(url, {"operator": "equals"}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_patch_empty_value_is_refused(self):
+        response = self.client.post(
+            self.url, self._payload("in", self._option_uuids(2)), format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        response = self.client.patch(
+            response.data["url"], {"required_answer_value": []}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+@ddt
 class QuestionDependencyAdminUpdateTest(test.APITestCase):
     def setUp(self):
         self.fixture = fixtures.CheckListFixture()

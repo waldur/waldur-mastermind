@@ -172,10 +172,6 @@ class SecretField(serializers.Field):
         return None
 
 
-def is_secret_option(option):
-    return isinstance(option, dict) and option.get("type") == SECRET_FIELD_TYPE
-
-
 def strip_secret_options(values, names):
     """``values`` without the values of the secret options ``names``.
 

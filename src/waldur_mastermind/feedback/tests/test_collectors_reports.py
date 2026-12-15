@@ -13,6 +13,7 @@ from PIL import Image
 from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import recorded_recipients
 from waldur_core.logging import models as logging_models
 from waldur_core.logging.enums import EventType
 from waldur_core.media import models as media_models
@@ -513,6 +514,11 @@ class ReportApiTest(test.APITestCase):
             )
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, [self.user.email])
+        # Recorded for the author's account (waldur/waldur-mastermind#1654).
+        self.assertEqual(
+            recorded_recipients("feedback.report_closed"),
+            {(self.user, self.user.email)},
+        )
 
     def test_screenshot_download_is_for_author_staff_and_support(self):
         self.send(screenshot=image_file())

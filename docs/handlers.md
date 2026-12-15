@@ -45,6 +45,7 @@ td:nth-child(4) {
 | `_bind_user_uuid` | `Custom Signal (bind_extra_request_finished_metadata)` | `—` | Bind user_uuid and override user_id for consistency with request_id, task_id (UUIDs). |
 | `_bind_user_uuid` | `Custom Signal (bind_extra_request_failed_metadata)` | `—` | Bind user_uuid and override user_id for consistency with request_id, task_id (UUIDs). |
 | `add_template_to_cache` | `Django Signal (post_save)` | `core.NotificationTemplate` | Refresh the cache entry for *instance* after its content was created or changed. |
+| `apply_email_change` | `Django Signal (post_save)` | `core.User` | Persist the date of a change of the email, forget what the user read |
 | `cancel_invitations_on_project_deletion` | `Django Signal (pre_delete)` | `structure.Project` | Cancel open invitations scoped to a project when it is deleted (incl. soft delete). |
 | `change_email_has_been_requested` | `Django Signal (post_save)` | `core.ChangeEmailRequest` | Send a notification when a user requests to change their email. |
 | `change_users_quota` | `Custom Signal (role_granted)` | `—` | Update the user count quota for a customer when a user's role is changed. |
@@ -152,12 +153,14 @@ td:nth-child(4) {
 | `emit_user_ssh_key_delete` | `Django Signal (post_delete)` | `core.SshPublicKey` | No description |
 | `emit_user_ssh_key_save` | `Django Signal (post_save)` | `core.SshPublicKey` | No description |
 | `end_request` | `Unknown Signal` | `—` | No description |
+| `forget_all_matched_reads` | `Custom Signal (setting_updated)` | `—` | Delete every user's read state of matched rows once matching is off. |
 | `handle_aggregated_quotas` | `Django Signal (post_save)` | `quotas.QuotaUsage` | Call aggregated quotas fields update methods |
 | `handle_aggregated_quotas` | `Django Signal (pre_delete)` | `quotas.QuotaUsage` | Call aggregated quotas fields update methods |
 | `invalidate_cache_on_commit` | `Django Signal (post_save)` | `core.Feature` | Signal receiver that defers the drop until the transaction commits. |
 | `invalidate_cache_on_commit` | `Django Signal (post_save)` | `marketplace.Offering` | Signal receiver that defers the drop until the transaction commits. |
 | `invalidate_cache_on_commit` | `Django Signal (post_delete)` | `core.Feature` | Signal receiver that defers the drop until the transaction commits. |
 | `invalidate_cache_on_commit` | `Django Signal (post_delete)` | `marketplace.Offering` | Signal receiver that defers the drop until the transaction commits. |
+| `lock_checklist_on_delete` | `Django Signal (pre_delete)` | `checklist.Checklist` | No description |
 | `log_access_subnet_deletion_succeeded` | `Django Signal (post_delete)` | `structure.AccessSubnet` | Log successful access subnet deletion. |
 | `log_access_subnet_save` | `Django Signal (post_save)` | `structure.AccessSubnet` | Log access subnet creation and updates. |
 | `log_admin_action` | `Django Signal (post_save)` | `admin.LogEntry` | No description |
@@ -371,6 +374,7 @@ td:nth-child(4) {
 | `recompute_completions_on_dependency_change` | `Django Signal (post_delete)` | `checklist.QuestionDependency` | Adding, changing or removing a dependency changes which questions are shown. |
 | `recompute_completions_on_question_change` | `Django Signal (post_save)` | `checklist.Question` | A question that becomes required, whose dependencies combine |
 | `recompute_completions_on_question_delete` | `Django Signal (post_delete)` | `checklist.Question` | No description |
+| `release_address_of_deleted_user` | `Django Signal (post_delete)` | `core.User` | A deleted account's notification records go with it, so the mail it |
 | `release_held_invitations_when_early_acceptance_is_enabled` | `Django Signal (post_save)` | `structure.Customer` | Send invitations a future start date was holding, once the organisation allows it. |
 | `remember_question_visibility_fields` | `Django Signal (pre_save)` | `checklist.Question` | Keep the fields completion depends on, to tell on save whether they changed. |
 | `remove_cached_template` | `Django Signal (pre_delete)` | `core.NotificationTemplate` | Also wired as a pre_delete receiver on NotificationTemplate (see core/apps.py). |
@@ -392,6 +396,7 @@ td:nth-child(4) {
 | `setting_updated` | `Custom Signal (setting_updated)` | `—` | Clear the API configuration cache and log the change of a setting. |
 | `start_request` | `Unknown Signal` | `—` | No description |
 | `stash_customer_slug` | `Django Signal (pre_save)` | `structure.Customer` | Remember the persisted slug before save so the change can be detected. |
+| `track_email_change` | `Django Signal (pre_save)` | `core.User` | Date the user's taking of their email, whenever it differs from the |
 | `update_customer_users_count` | `Custom Signal (recalculate_quotas)` | `—` | Update the user count for all customers. |
 | `update_resource_start_time` | `Django Signal (post_save)` | `waldur_aws.Instance` | Update the start time of a resource when its runtime state changes. |
 | `update_resource_start_time` | `Django Signal (post_save)` | `waldur_digitalocean.Droplet` | Update the start time of a resource when its runtime state changes. |
@@ -540,6 +545,7 @@ td:nth-child(4) {
 | `create_provider_project_group_for_resource` | `Django Signal (post_save)` | `marketplace.Resource` | Give the resource's project its POSIX group at the provider on first use. |
 | `create_provider_project_group_on_order_approval` | `Django Signal (post_save)` | `marketplace.Order` | A resource starts to count once its create order has been approved. |
 | `create_public_cluster_ip_for_floating_ip` | `Django Signal (post_save)` | `openstack.FloatingIP` | No description |
+| `create_request_checklist_completion` | `Django Signal (post_save)` | `proposal.RequestedResource` | Give a new resource request its own completion of the call offering's |
 | `create_request_when_project_is_updated` | `Django Signal (post_save)` | `structure.Project` | No description |
 | `create_resource_of_volume_if_instance_created` | `Django Signal (post_save)` | `marketplace.Resource` | No description |
 | `create_screenshot_thumbnail` | `Django Signal (post_save)` | `marketplace.Screenshot` | Create a thumbnail for a screenshot. |
@@ -717,7 +723,9 @@ td:nth-child(4) {
 | `revoke_api_keys_of_deleted_user` | `Django Signal (pre_delete)` | `core.User` | Withdraw the API keys assigned to a user before the account is deleted. |
 | `revoke_oauth_tokens_on_deactivation` | `Django Signal (post_save)` | `core.User` | Delete a user's OAuth sessions when the user is deactivated. |
 | `revoke_roles_on_offering_deletion` | `Django Signal (pre_delete)` | `marketplace.Offering` | Revoke active user roles bound to an offering before it is deleted. |
-| `run_reset_actions_upon_cost_policy_deletion` | `Django Signal (pre_delete)` | `policy.ProjectEstimatedCostPolicy` | Execute reset actions when a cost policy is deleted. |
+| `run_reset_actions_upon_cost_policy_deletion` | `Django Signal (post_delete)` | `policy.ProjectEstimatedCostPolicy` | Execute reset actions when a project or organisation policy is deleted. |
+| `run_reset_actions_upon_cost_policy_deletion` | `Django Signal (post_delete)` | `policy.CustomerEstimatedCostPolicy` | Execute reset actions when a project or organisation policy is deleted. |
+| `run_reset_actions_upon_cost_policy_deletion` | `Django Signal (post_delete)` | `policy.CustomerComponentUsagePolicy` | Execute reset actions when a project or organisation policy is deleted. |
 | `schedule_component_usage_billing` | `Django Signal (post_save)` | `marketplace.ComponentUsage` | Thin post_save handler — schedules the async billing+policy task on commit. |
 | `seed_project_role_mappings` | `Django Signal (post_save)` | `proposal.Call` | Give a new call the default proposal-to-project role mappings. |
 | `seed_proposal_field_config` | `Django Signal (post_save)` | `proposal.Call` | Materialise a call's Project details field configuration at creation. |
@@ -932,15 +940,15 @@ td:nth-child(4) {
 
 ## Summary
 
-Total unique handlers found: 848
+Total unique handlers found: 856
 
 - **waldur_auth_saml2**: 1 handlers
 - **waldur_auth_social**: 2 handlers
 - **waldur_autoprovisioning**: 2 handlers
-- **waldur_core**: 355 handlers
+- **waldur_core**: 360 handlers
 - **waldur_freeipa**: 13 handlers
 - **waldur_lexis**: 1 handlers
-- **waldur_mastermind**: 421 handlers
+- **waldur_mastermind**: 424 handlers
 - **waldur_openportal**: 10 handlers
 - **waldur_openstack**: 22 handlers
 - **waldur_openstack_replication**: 1 handlers

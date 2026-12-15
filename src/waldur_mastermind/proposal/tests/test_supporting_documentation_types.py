@@ -1,12 +1,16 @@
 """A call can restrict the formats of supporting documents."""
 
+import base64
+import io
 import os
+import zipfile
 from unittest import mock
 
 import yaml
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework import status, test
 
+from waldur_core.media.tests import ole
 from waldur_core.permissions.fixtures import CallRole, ProposalRole
 from waldur_mastermind.proposal import models
 from waldur_mastermind.proposal.enums import ProposalStates
@@ -24,6 +28,41 @@ def _pdf(name="annex.pdf"):
 def _docx(name="annex.docx"):
     with open(os.path.join(CHECKLIST_TESTS, "minimal_word_file.docx"), "rb") as f:
         return SimpleUploadedFile(name, f.read())
+
+
+def _png(name="annex.png"):
+    return SimpleUploadedFile(
+        name,
+        base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA"
+            "60e6kgAAAABJRU5ErkJggg=="
+        ),
+    )
+
+
+def _jpeg(name="annex.jpg"):
+    return SimpleUploadedFile(
+        name,
+        b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9",
+    )
+
+
+def _odt(name="annex.odt"):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        # Stored first and uncompressed, as the format requires.
+        archive.writestr(
+            zipfile.ZipInfo("mimetype"), "application/vnd.oasis.opendocument.text"
+        )
+        archive.writestr("content.xml", "<office:document-content/>")
+    return SimpleUploadedFile(name, buffer.getvalue())
+
+
+def _doc(name="annex.doc", stream="WordDocument"):
+    return SimpleUploadedFile(name, ole.compound_file(stream))
+
+
+EVERY_FORMAT = ["pdf", "png", "jpeg", "doc", "docx", "odt"]
 
 
 def restrict(call, formats):
@@ -96,6 +135,92 @@ class AttachTest(test.APITestCase):
         restrict(self.proposal.round.call, ["pdf"])
 
         response = self.attach(_pdf())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self.proposal.proposaldocumentation_set.count(), 1)
+
+    def test_a_call_without_the_setting_refuses_a_docx_renamed_to_pdf(self):
+        response = self.attach(_docx("annex.pdf"))
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            [str(message) for message in response.data["file"]],
+            [
+                "This file is named as a PDF file, but its content is a DOCX "
+                "file. Save it in the format its extension names, or rename it."
+            ],
+        )
+        self.assertFalse(self.proposal.proposaldocumentation_set.exists())
+
+    def test_pdf_and_docx_refuse_a_docx_renamed_to_pdf(self):
+        restrict(self.proposal.round.call, ["pdf", "docx"])
+
+        response = self.attach(_docx("annex.pdf"))
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            [str(message) for message in response.data["file"]],
+            [
+                "This file is named as a PDF file, but its content is a DOCX "
+                "file. Save it in the format its extension names, or rename it."
+            ],
+        )
+        self.assertFalse(self.proposal.proposaldocumentation_set.exists())
+
+    def test_pdf_and_png_refuse_a_png_named_pdf(self):
+        restrict(self.proposal.round.call, ["pdf", "png"])
+
+        response = self.attach(_png("annex.pdf"))
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(
+            "This file is named as a PDF file, but its content is a PNG file.",
+            str(response.data["file"]),
+        )
+        self.assertFalse(self.proposal.proposaldocumentation_set.exists())
+
+    def test_every_format_is_accepted_under_its_own_name(self):
+        uploads = [_pdf(), _png(), _jpeg(), _doc(), _docx(), _odt()]
+        for formats in (EVERY_FORMAT, []):
+            restrict(self.proposal.round.call, formats)
+            self.proposal.proposaldocumentation_set.all().delete()
+            for upload in uploads:
+                upload.seek(0)
+                with self.subTest(formats=formats, name=upload.name):
+                    response = self.attach(upload)
+                    self.assertEqual(
+                        response.status_code, status.HTTP_200_OK, response.data
+                    )
+
+    def test_a_compound_file_that_is_not_a_word_document_is_refused_as_doc(self):
+        # An installer or other compound file libmagic reports by its
+        # container type, and an Excel workbook, both renamed .doc.
+        for formats in (["doc"], ["doc", "pdf"], []):
+            restrict(self.proposal.round.call, formats)
+            for stream in ("Foo", "Workbook"):
+                with self.subTest(formats=formats, stream=stream):
+                    response = self.attach(_doc(stream=stream))
+
+                    self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(self.proposal.proposaldocumentation_set.exists())
+
+    def test_doc_names_the_format_a_non_word_compound_file_is_not(self):
+        restrict(self.proposal.round.call, ["doc", "pdf"])
+
+        response = self.attach(_doc(stream="Foo"))
+
+        self.assertEqual(
+            [str(message) for message in response.data["file"]],
+            [
+                "This file is not a valid DOC file: its content doesn't match "
+                "its extension."
+            ],
+        )
+
+    def test_doc_only_accepts_a_word_document(self):
+        restrict(self.proposal.round.call, ["doc"])
+
+        response = self.attach(_doc())
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(self.proposal.proposaldocumentation_set.count(), 1)

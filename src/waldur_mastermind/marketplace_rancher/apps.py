@@ -21,7 +21,7 @@ class MarketplaceRancherConfig(AppConfig):
         from waldur_rancher import models as rancher_models
         from waldur_rancher.apps import RancherConfig
 
-        from . import handlers, importers, processors
+        from . import handlers, importers, processors, serializers
 
         manager.register(
             PluginSpec(
@@ -33,6 +33,7 @@ class MarketplaceRancherConfig(AppConfig):
                 get_importable_resources_backend_method="get_importable_clusters",
                 resource_importer=importers.import_cluster,
                 pull_resource_executor=rancher_executors.ClusterPullExecutor,
+                plugin_options_serializer=serializers.RancherPluginOptionsSerializer,
             )
         )
 

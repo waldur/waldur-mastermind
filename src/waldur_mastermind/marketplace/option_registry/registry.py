@@ -13,7 +13,8 @@ visibility). Hooks (``check_definition``, ``check_value``, ``check_values``,
 ``check_order_options``, ``check_in_project``, ``check_without_project``, and
 the resource-option pairing of ``PairedResourceOption``) let catalog and orders
 run every type's rules through the runners below without naming the app that
-owns the type.
+owns the type. A type also answers what a ``visible_if`` rule on its options
+may say and what it means (``visible_if_error``, ``visible_if_matches``).
 """
 
 from __future__ import annotations
@@ -25,7 +26,10 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from django.core.exceptions import ImproperlyConfigured
 from django.utils.module_loading import autodiscover_modules
+from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
+
+from waldur_mastermind.common.serializers import VISIBLE_IF_OPERATOR_NOT_EMPTY
 
 if TYPE_CHECKING:
     from waldur_core.core.models import User
@@ -64,6 +68,18 @@ class OptionType:
     accepts_pattern: ClassVar[bool] = False
     accepts_transform: ClassVar[bool] = False
     can_be_unique: ClassVar[bool] = False
+    # Its values can be compared by size, so a validators rule (gt, gte, lt,
+    # lte) may name it.
+    comparable: ClassVar[bool] = False
+    # Its value is a quantity, so a resource option of it may be shown as the
+    # limit of a usage-based component (display_limit_config).
+    is_quantity: ClassVar[bool] = False
+    # Its value is a credential: never stored with the other values, but
+    # taken from the submitted ones and stored encrypted.
+    sensitive: ClassVar[bool] = False
+    # What an option of this type holds when no value was submitted: None for
+    # no answer; False for a switch, whose unticked box is not submitted.
+    value_when_missing: ClassVar[Any] = None
     # Its value can decide, by a rule on given values, whether another option
     # is shown.
     controls_visibility: ClassVar[bool] = False
@@ -154,6 +170,12 @@ class OptionType:
         """Check the default_configs keys in ``policy_keys``; return them cleaned."""
         return configs
 
+    def stored_forms(self, value: Any) -> list:
+        """The stored forms of ``value`` that count as the same value, for
+        uniqueness: values are stored as submitted, so one value may have
+        more than one."""
+        return [value]
+
     # -- Hooks: no-ops by default, so a runner calls every type ---------------
 
     def check_definition(self, attrs: dict) -> dict:
@@ -218,6 +240,145 @@ class OptionType:
         """Refuse options of this type that cannot be requested before an
         ordering project exists (for example through a call or proposal);
         raise serializers.ValidationError keyed by option name."""
+
+    # -- Visibility: how a visible_if rule reads an option of this type -------
+    #
+    # The offering serializer asks visible_if_error when a provider saves a
+    # rule, and get_hidden_options asks visible_if_matches and
+    # visible_if_key_matches when a customer's values are checked: what a rule
+    # on this type may say, and what it means, are answered in one place.
+
+    def visible_if_error(
+        self,
+        option: dict,
+        operator: str,
+        keys: tuple[str, ...],
+        values: list,
+    ) -> str | None:
+        """Why a visible_if rule on ``option`` cannot be kept; None when it can.
+
+        ``operator`` is the rule's, ``keys`` the path it names inside the
+        option's value (empty for the value as a whole), and ``values`` its
+        values (empty for not_empty). The message may name the rule's
+        ``%(field)s``, the shown option's ``%(name)s`` and this type's
+        ``%(keys)s``.
+        """
+        if operator == VISIBLE_IF_OPERATOR_NOT_EMPTY:
+            # A rule on whether an option has a value: any input may control
+            # it, as a whole, except one whose value is not kept with the
+            # others.
+            if keys:
+                return _(
+                    "Option %(name)s can name a key inside %(field)s only to "
+                    "check it for given values."
+                )
+            if not self.stored_with_values:
+                return _(
+                    "Option %(field)s referenced by option %(name)s cannot "
+                    "decide whether it is shown: its value is not kept with "
+                    "the order."
+                )
+            return None
+        if keys:
+            # A rule on a key inside a structured option: the key must be one
+            # a rule may name, and the values all booleans (a flag) or all
+            # strings.
+            if not self.visible_if_keys:
+                return _(
+                    "Option %(name)s can name a key inside %(field)s only when "
+                    "that option is a Kubernetes cluster option."
+                )
+            if ".".join(keys) not in self.visible_if_keys:
+                return _(
+                    "Option %(name)s refers to %(field)s, which is not one of "
+                    "the answers a rule can use: %(keys)s."
+                )
+            if not (
+                all(isinstance(value, bool) for value in values)
+                or all(isinstance(value, str) for value in values)
+            ):
+                return _(
+                    "Values of the visibility rule of option %(name)s must be "
+                    "all booleans or all strings for %(field)s."
+                )
+            return None
+        if not self.controls_visibility:
+            return _(
+                "Option %(field)s referenced by option %(name)s must be "
+                "a boolean, select_string or select_string_multi option."
+            )
+        if not self.visible_if_values_valid(option, values):
+            return _(
+                "Values of the visibility rule of option %(name)s "
+                "are not valid for option %(field)s."
+            )
+        return None
+
+    def visible_if_values_valid(self, option: dict, values: list) -> bool:
+        """Whether a rule's given values are values ``option`` can hold; asked
+        only of a type that controls_visibility."""
+        return True
+
+    def visible_if_matches(self, option: dict, value: Any, values: list) -> bool:
+        """Whether ``value``, submitted for ``option``, is one of a rule's
+        given ``values``."""
+        return False
+
+    def visible_if_key_matches(
+        self, value: Any, keys: tuple[str, ...], values: list
+    ) -> bool:
+        """Whether the key at ``keys`` inside ``value`` is one of a rule's
+        given ``values``; asked only of a type with visible_if_keys.
+
+        The values say what the key holds: booleans for a flag, whose absence
+        means false, as for a checkbox; strings for a choice or a list of them.
+        """
+        for key in keys:
+            if not isinstance(value, dict):
+                value = None
+                break
+            value = value.get(key)
+        if values and all(isinstance(item, bool) for item in values):
+            if value is None:
+                value = False
+            # Read as a boolean option's value is, so "true" or 1 sent by an
+            # API client counts as ticked.
+            try:
+                value = serializers.BooleanField().to_internal_value(value)
+            except serializers.ValidationError:
+                return False
+            return any(item is value for item in values)
+        if isinstance(value, str):
+            return value in values
+        if isinstance(value, list):
+            return any(isinstance(item, str) and item in values for item in value)
+        return False
+
+    # -- How a value reads outside the forms ----------------------------------
+    #
+    # The proposal PDF asks value_as_text, and a create-order ticket asks
+    # value_for_provider (its YAML form) and provider_text (its text form): a
+    # type with a rendering of its own keeps it here, with the type, rather
+    # than in the app that writes the document.
+
+    def value_as_text(self, value: Any) -> str | None:
+        """A scalar value of this type as a person reads it in a document;
+        None to show the value as it is."""
+        return None
+
+    def value_for_provider(self, option: dict, value: Any, order: Any) -> Any:
+        """A value of this type as the provider's ticket gives it for
+        ``order``: what the provider needs to act on, such as the names of the
+        resources it holds the IDs of."""
+        return value
+
+    def provider_text(
+        self, label: str, option: dict, value: Any, order: Any
+    ) -> str | None:
+        """The text ticket's lines for a value of this type under ``label``;
+        None for the ticket's own (a nested value as YAML, any other as
+        ``label: 'value'``)."""
+        return None
 
 
 class PairedResourceOption(OptionType, abstract=True):

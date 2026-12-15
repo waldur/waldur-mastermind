@@ -274,6 +274,29 @@ class SurveyQuestionSetTest(TestCase):
 
         self.assertEqual(created["Question d"].dependencies.count(), 2)
 
+    @data("in", "not_in")
+    def test_accepts_a_single_select_condition_holding_several_options(self, operator):
+        created = self.create(
+            [
+                _select("parent", description="Parent"),
+                _question(
+                    "child",
+                    description="Child",
+                    conditions=[
+                        _condition("parent", ["opt-a", "opt-b"], operator=operator)
+                    ],
+                ),
+            ]
+        )
+        options = created["Parent"].question_options
+
+        dependency = self.dependency(created["Child"])
+        self.assertEqual(dependency.operator, operator)
+        self.assertEqual(
+            dependency.required_answer_value,
+            [options.get(label="A").uuid.hex, options.get(label="B").uuid.hex],
+        )
+
     def test_accepts_dashed_and_hex_uuid_keys(self):
         parent_key = uuid.uuid4().hex
         child_key = str(uuid.uuid4())
@@ -350,12 +373,10 @@ class SurveyQuestionSetTest(TestCase):
             ],
         ),
         (
-            "single select condition holding two options",
+            "single select condition holding no option",
             [
                 _select("parent"),
-                _question(
-                    "child", conditions=[_condition("parent", ["opt-a", "opt-b"])]
-                ),
+                _question("child", conditions=[_condition("parent", [])]),
             ],
         ),
         (

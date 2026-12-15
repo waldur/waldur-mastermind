@@ -618,12 +618,22 @@ Two ways to retire them:
 
 Either way: do not leave a legacy `EventSubscription` and a unified queue both subscribed by the same agent process unless the agent is actively deduping (Strategy B).
 
-Deleting the legacy rows is safe for the hourly safety-net tasks: the
-stale-resource force-resync (`sync_resources`) and the pending-order reminder
-(`send_messages_about_pending_orders`) recognise an offering as covered when it
-has **either** a legacy `EventSubscription` **or** a unified `EventConsumer`
-bound to it, so a fully migrated offering keeps its coverage after the legacy
-rows are gone.
+Deleting the legacy rows is safe for the safety-net tasks: the stale-resource
+force-resync (`sync_resources`) and the pending-order reminder
+(`send_messages_about_pending_orders`) recognise an offering as served when
+something can receive its events: a unified `EventConsumer` bound to it, a
+legacy subscription queue registered for it, or a site agent identity of the
+offering heard from in the last seven days whose user's legacy subscription
+sees the offering. A fully migrated offering keeps its coverage after the
+legacy rows are gone. An offering a subscriber merely sees (a staff agent
+token sees every offering) is not served, and gets no reconcile messages.
+
+The resync asks about at most 50 stale resources per offering and run, those
+never asked first, then those asked longest ago, and does not ask about the
+same resource again within an hour (`Resource.last_sync_requested`). A
+resource whose agent never refreshes `last_sync` therefore waits its turn
+rather than taking every other resource's. The resync message is sent even
+when its content equals the last one sent.
 
 ### Validating a successful migration
 

@@ -488,7 +488,7 @@ def notify_about_resource_usage(
 
         # Send notification to organization owners
         customer = resource.project.customer
-        owners = customer.get_user_mails(RoleEnum.CUSTOMER_OWNER)
+        owners = list(customer.get_mailable_users(RoleEnum.CUSTOMER_OWNER))
 
         if owners:
             context = {
@@ -507,6 +507,7 @@ def notify_about_resource_usage(
                 "slurm_resource_usage_threshold_exceeded",
                 context,
                 owners,
+                scope=resource,
             )
 
             logger.info(
@@ -517,10 +518,13 @@ def notify_about_resource_usage(
         logger.error(f"Error sending usage notification: {e}")
 
 
-def send_emails(emails, policy: "models.ProjectEstimatedCostPolicy"):
+def send_emails(recipients, policy: "models.ProjectEstimatedCostPolicy"):
+    """Mail the cost alert to ``recipients``: users, or the configured
+    external addresses."""
     scope_class = policy.scope.__class__.__name__
+    emails = [getattr(recipient, "email", recipient) for recipient in recipients]
 
-    if emails:
+    if recipients:
         context = {
             "scope_class": scope_class,
             "scope_name": policy.scope.name,
@@ -531,7 +535,8 @@ def send_emails(emails, policy: "models.ProjectEstimatedCostPolicy"):
             "marketplace_policy",
             "notification_about_project_cost_exceeded_limit",
             context,
-            emails,
+            recipients,
+            scope=policy.scope,
         )
 
     event_logger.emit(
@@ -551,8 +556,7 @@ def notify_project_team(serialized_policy):
     policy = core_utils.deserialize_instance(serialized_policy)
     if not isinstance(policy.scope, structure_models.Project):
         return
-    emails = policy.scope.get_user_mails()
-    send_emails(emails, policy)
+    send_emails(list(policy.scope.get_mailable_users()), policy)
 
 
 @shared_task(name="waldur_mastermind.policy.notify_customer_team")
@@ -560,8 +564,7 @@ def notify_customer_owners(serialized_policy):
     policy = core_utils.deserialize_instance(serialized_policy)
     if not isinstance(policy.scope, structure_models.Customer):
         return
-    emails = policy.scope.get_user_mails(RoleEnum.CUSTOMER_OWNER)
-    send_emails(emails, policy)
+    send_emails(list(policy.scope.get_mailable_users(RoleEnum.CUSTOMER_OWNER)), policy)
 
 
 @shared_task(name="waldur_mastermind.policy.check_polices")
@@ -593,6 +596,7 @@ def check_polices():
 @shared_task(name="waldur_mastermind.policy.notify_external_user")
 def notify_external_user(serialized_policy):
     policy = core_utils.deserialize_instance(serialized_policy)
+    # Configured addresses, not accounts: they stay addresses.
     emails = policy.options.get("notify_external_user", "").split(",")
     send_emails(emails, policy)
 

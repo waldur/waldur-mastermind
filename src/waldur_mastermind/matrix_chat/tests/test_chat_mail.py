@@ -29,6 +29,7 @@ from waldur_core.configuration.testing import override_config
 from waldur_core.core import tasks as core_tasks
 from waldur_core.core.models import Notification, User
 from waldur_core.core.tests.helpers import override_waldur_core_settings
+from waldur_core.logging.models import NotificationDelivery
 from waldur_core.server import celeryconf
 from waldur_core.structure.models import Project
 from waldur_core.structure.tests import factories as structure_factories
@@ -238,6 +239,13 @@ class ChatMailTest(TestCase):
         self.assertNotIn("secret-ciphertext", message.body)
         self.assertSettled(ask)
         self.assertEqual(self._profile(self.bob).last_chat_mail_at, NOW)
+        # Recorded for the account, without its unsubscribe link
+        # (waldur/waldur-mastermind#1654).
+        [row] = NotificationDelivery.objects.filter(
+            notification_key="matrix_chat.chat_digest"
+        )
+        self.assertEqual((row.user, row.email), (self.bob, self.bob.email))
+        self.assertNotIn("chat-email/unsubscribe/", row.body_text)
         # Read back to just before the ask, with slack for a row's ts.
         self.list_notifications.assert_called_once_with(
             BOB, since=ask.origin_ts - datetime.timedelta(seconds=60)

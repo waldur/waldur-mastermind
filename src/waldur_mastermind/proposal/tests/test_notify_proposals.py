@@ -6,6 +6,7 @@ from django.urls import reverse
 from rest_framework import status, test
 
 from waldur_core.core.models import Notification
+from waldur_core.core.tests.helpers import recorded_recipients, recorded_scopes
 from waldur_core.logging.models import Event
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.fixtures import ProposalRole
@@ -62,6 +63,31 @@ class NotifyProposalsTest(test.APITestCase):
         recipients = [email.to[0] for email in mail.outbox]
         self.assertEqual(len(recipients), 3)
         self.assertIn(self.member.email, recipients)
+
+    def test_the_team_is_recorded_with_the_proposal(self):
+        self.post(self.call_manager, proposal_uuids=[self.proposal1.uuid.hex])
+
+        key = "proposal.proposal_manager_message"
+        author = self.proposal1.created_by
+        self.assertEqual(recorded_recipients(key), {(author, author.email)})
+        self.assertEqual(recorded_scopes(key), {self.proposal1})
+
+    def test_team_members_sharing_an_address_get_one_mail(self):
+        twin = structure_factories.UserFactory(email=self.member.email)
+        self.proposal1.add_user(twin, ProposalRole.MEMBER)
+
+        self.post(
+            self.call_manager,
+            proposal_uuids=[self.proposal1.uuid.hex],
+            recipients="team",
+        )
+
+        addresses = [email.to[0].lower() for email in mail.outbox]
+        self.assertEqual(addresses.count(self.member.email.lower()), 1)
+        users = {
+            user for user, _ in recorded_recipients("proposal.proposal_manager_message")
+        }
+        self.assertEqual(users, {self.proposal1.created_by, self.member})
 
     def test_each_proposal_gets_an_event(self):
         self.post(self.call_manager)
@@ -274,6 +300,15 @@ class NotifyProposalReviewersTest(test.APITestCase):
             sorted(message.to[0] for message in mail.outbox),
             sorted([self.reviewer_1.email] * 2 + [self.reviewer_2.email]),
         )
+
+    def test_each_reviewer_is_recorded_with_their_review(self):
+        self.post(self.call_manager, proposal_uuids=[self.proposal2.uuid.hex])
+
+        key = "proposal.proposal_manager_message"
+        self.assertEqual(
+            recorded_recipients(key), {(self.reviewer_1, self.reviewer_1.email)}
+        )
+        self.assertEqual(recorded_scopes(key), {self.review_2_1})
 
     def test_a_reviewer_of_two_proposals_gets_one_message_per_review(self):
         self.post(self.call_manager)

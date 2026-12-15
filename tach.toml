@@ -238,6 +238,8 @@ depends_on = [
     "waldur_mastermind.marketplace.accounts",
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.maintenance",
+    "waldur_mastermind.marketplace.plugin_options",
+    "waldur_mastermind.marketplace.plugins",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.slurm_qos",
     "waldur_mastermind.marketplace.software_catalog",
@@ -287,6 +289,7 @@ depends_on = [
     "waldur_core.structure",
     "waldur_mastermind.marketplace.accounts",
     "waldur_mastermind.marketplace.enums",
+    "waldur_mastermind.marketplace.plugin_options",
     "waldur_mastermind.marketplace.plugins",
     "waldur_mastermind.marketplace.resources",
 ]
@@ -329,6 +332,7 @@ depends_on = [
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.managers",
     "waldur_mastermind.marketplace.option_registry",
+    "waldur_mastermind.marketplace.resources",
     "waldur_openstack",
 ]
 
@@ -349,6 +353,7 @@ depends_on = [
     "waldur_mastermind.marketplace.option_registry",
     "waldur_mastermind.marketplace.orders",
     "waldur_mastermind.marketplace.permissions",
+    "waldur_mastermind.marketplace.plugin_options",
     "waldur_mastermind.marketplace.plugins",
     "waldur_mastermind.marketplace.processors",
     "waldur_mastermind.marketplace.resources",
@@ -369,6 +374,7 @@ depends_on = [
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.orders",
+    "waldur_mastermind.marketplace.plugin_options",
     "waldur_mastermind.marketplace.plugins",
     "waldur_mastermind.marketplace.processors",
     "waldur_mastermind.marketplace.resources",
@@ -426,6 +432,7 @@ depends_on = [
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.managers",
     "waldur_mastermind.marketplace.orders",
+    "waldur_mastermind.marketplace.plugin_options",
     "waldur_mastermind.marketplace.plugins",
     "waldur_mastermind.marketplace.processors",
     "waldur_mastermind.marketplace.resources",
@@ -448,6 +455,7 @@ depends_on = [
     "waldur_mastermind.marketplace.hooks",
     "waldur_mastermind.marketplace.managers",
     "waldur_mastermind.marketplace.orders",
+    "waldur_mastermind.marketplace.plugin_options",
     "waldur_mastermind.marketplace.plugins",
     "waldur_mastermind.marketplace.processors",
     "waldur_mastermind.marketplace.resources",
@@ -469,11 +477,11 @@ depends_on = [
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.option_registry",
     "waldur_mastermind.marketplace.orders",
+    "waldur_mastermind.marketplace.plugin_options",
     "waldur_mastermind.marketplace.plugins",
     "waldur_mastermind.marketplace.processors",
     "waldur_mastermind.marketplace.resource_projects",
     "waldur_mastermind.marketplace.resources",
-    "waldur_mastermind.marketplace_k8s",
     "waldur_mastermind.proposal",
     "waldur_mastermind.support",
 ]
@@ -956,6 +964,12 @@ depends_on = [
 ]
 
 [[modules]]
+path = "waldur_mastermind.marketplace.plugin_options"
+layer = "marketplace"
+depends_on = [
+]
+
+[[modules]]
 path = "waldur_mastermind.marketplace.plugins"
 layer = "marketplace"
 depends_on = [
@@ -1117,6 +1131,7 @@ depends_on = [
     "waldur_mastermind.marketplace.managers",
     "waldur_mastermind.marketplace.option_registry",
     "waldur_mastermind.marketplace.permissions",
+    "waldur_mastermind.marketplace.plugin_options",
     "waldur_mastermind.marketplace.plugins",
     "waldur_mastermind.marketplace.pricing",
     "waldur_mastermind.marketplace.secret_options",
@@ -1215,6 +1230,7 @@ depends_on = [
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.orders",
+    "waldur_mastermind.marketplace.plugin_options",
     "waldur_mastermind.marketplace.resource_projects",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.shared",

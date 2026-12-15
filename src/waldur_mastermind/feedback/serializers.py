@@ -12,6 +12,7 @@ from rest_framework import exceptions, serializers
 
 import waldur_core
 from waldur_core.checklist import enums as checklist_enums
+from waldur_core.checklist import locks as checklist_locks
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.utils import serialize_completion_answers
 from waldur_core.core import models as core_models
@@ -230,8 +231,11 @@ class FeedbackSurveyDetailSerializer(FeedbackSurveySerializer):
     def update(self, instance, validated_data):
         question_set = validated_data.pop("questions", None)
         if question_set is not None:
-            # A prompt inserting a request must wait for this row lock, so no
-            # one is prompted between the check and the new questions.
+            # The form first, then the survey, as a change to the form locks
+            # them. A prompt inserting a request must wait for the survey's
+            # lock, so no one is prompted between the check and the new
+            # questions.
+            checklist_locks.lock_checklists([instance.checklist])
             locked = models.FeedbackSurvey.objects.select_for_update().get(
                 pk=instance.pk
             )

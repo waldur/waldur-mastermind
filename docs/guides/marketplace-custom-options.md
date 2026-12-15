@@ -63,7 +63,12 @@ The class attributes say what the type takes part in:
 | `stored_with_values` | `False` when the value is not stored with the order's other values, so a "not empty" visibility rule cannot read it |
 | `stores_cleaned` | The value is stored as the field cleaned it |
 | `accepts_pattern`, `accepts_transform`, `can_be_unique` | The option may have a `pattern`, a `transform`, `unique` |
-| `controls_visibility` | Its value can decide, by a rule on given values, whether another option is shown |
+| `stored_forms(value)` | The stored forms of a value that count as the same value for `unique` (`integer`: `5` and `"5"`) |
+| `comparable` | Its values can be compared by size, so a `validators` rule may name it (`integer`, `money`) |
+| `is_quantity` | Its value is a quantity, so a resource option of it may carry `display_limit_config` (`integer`) |
+| `sensitive` | Its value is a credential: stripped from the stored values and stored encrypted (`secret`) |
+| `value_when_missing` | What an option holds when nothing is sent: `None`, or `False` for `boolean`, whose unticked box is an answer |
+| `controls_visibility` | Its value can decide, by a rule on given values, whether another option is shown (see Visibility below) |
 | `visible_if_keys` | Keys inside an object value that a visibility rule may name |
 | `references_offering_type` | For a picker of existing resources: the offering type whose resources its backend IDs name |
 | `Policy` | The serializer of what a provider configures for the type, merged into the `default_configs` object of an option definition in the API |
@@ -120,6 +125,31 @@ A resource option that takes its value from an order option subclasses
 saved), `ordered_values()` (the value of a new resource) and `backfill()` (the
 value of a resource created before the option was added). The Kubernetes types
 in `marketplace_k8s/option_types.py` use most of these hooks.
+
+**Visibility.** A type answers for itself what a `visible_if` rule on one of
+its options may say and what it means, in one place for saving the offering
+and checking a customer's values:
+
+| Method | When it runs | Default |
+|--------|--------------|---------|
+| `visible_if_error(option, operator, keys, values)` | The provider saves a rule on an option of this type; returns the refusal, or None | Refuses a rule on a type that neither `controls_visibility` nor has `visible_if_keys`, and a `not_empty` rule on one not `stored_with_values` |
+| `visible_if_values_valid(option, values)` | Part of `visible_if_error`: whether a rule's given values are values the option can hold | Any values |
+| `visible_if_matches(option, value, values)` | `get_hidden_options`: whether the submitted value is one of the rule's values | Never |
+| `visible_if_key_matches(value, keys, values)` | `get_hidden_options`: the same for a key inside an object value (`visible_if_keys`) | Booleans as a flag, strings as a choice |
+
+A type with `controls_visibility = True` overrides `visible_if_values_valid`
+and `visible_if_matches`, as `boolean`, `select_string` and
+`select_string_multi` do in `marketplace/option_registry/builtins.py`.
+
+**Rendering.** A type whose value needs more than its stored form to be read by
+a person renders it itself, in the app that owns the type, so the documents that
+show option values name no type:
+
+| Method | Used by | Default | Overridden by |
+|--------|---------|---------|---------------|
+| `value_as_text(value)` | The proposal PDF, for a scalar value | `None`: the value as it is | `html_text` (without its tags), `date` |
+| `value_for_provider(option, value, order)` | The YAML create-order ticket | The value | OpenStack pickers (`{backend_id, name}`), `k8s_cluster_config` (sites and VPCs named, `marketplace_k8s/tickets.py`) |
+| `provider_text(label, option, value, order)` | The text create-order ticket | `None`: the ticket writes a nested value as YAML and any other as `label: 'value'` | OpenStack pickers (`ID (name)`), `resource_reference` (one resource per line) |
 
 **The type enum.** The API lists the declarable types in the order
 `API_TYPE_ORDER` pins in `marketplace/option_registry/builtins.py`, wherever each type

@@ -1297,16 +1297,25 @@ class _Run:
                 "question_id", flat=True
             )
         )
-        for question in (
+        questions = (
             checklist.questions.filter(required=True, parent__isnull=True)
             .exclude(id__in=answered)
             .exclude(question_type__in=QuestionTypes.DISPLAY_ONLY_TYPES)
-        ):
+        )
+        # A group's rows last, so that which of their cells are shown follows
+        # the form's answers, as when the form is checked.
+        for question in sorted(questions, key=lambda q: q.is_repeating_group):
+            if question.is_repeating_group:
+                answer_data = _example_rows(
+                    question, question.hidden_cells(completion.get_latest_answers())
+                )
+            else:
+                answer_data = example_answer(question)
             checklist_models.Answer.objects.create(
                 completion=completion,
                 question=question,
                 user=user,
-                answer_data=example_answer(question),
+                answer_data=answer_data,
             )
 
     def contribution_outcome(self, call_step, step_outcome, position):
@@ -1504,39 +1513,70 @@ def _number(value, default):
     return int(value) if value.is_integer() else value
 
 
-def _example_rows(group):
+def _example_rows(group, hidden=None):
     """Placeholder rows of a repeating group, as many as it needs, that keep
-    its rules across rows: a number column with a total shares it out between
-    the rows, and a column whose answers must differ varies from row to row
-    as far as its type allows."""
+    its rules across rows: a column whose answers must differ varies from row
+    to row as far as its type allows, and a number column with a total shares
+    it out between the rows that show it.
+
+    ``hidden`` (``Question.hidden_cells``) says which cells each row hides
+    for the form's answers; without it, conditions on questions outside the
+    group count as met."""
     count = max(1, group.min_items or 0)
     children = group.get_children()
     rows = [
-        {child.uuid.hex: example_answer(child) for child in children}
+        {child.uuid.hex: _example_cell(child) for child in children}
         for _ in range(count)
     ]
     totals, unique = group.column_rules()
-    totalled = set()
-    for child, maximum, _exact in totals:
-        totalled.add(child.pk)
-        # Shares in the ratio 1 : 2 : ... : n, so that they differ from row to
-        # row too; the first row takes what rounding leaves over.
-        weights = range(1, count + 1)
-        cent = decimal.Decimal("0.01")
-        shares = [
-            (maximum * weight / sum(weights)).quantize(cent, decimal.ROUND_DOWN)
-            for weight in weights
-        ]
-        shares[0] += maximum - sum(shares)
-        for row, share in zip(rows, shares):
-            row[child.uuid.hex] = _number(share, 0)
+    totalled = {child.pk for child, _maximum, _exact in totals}
     for child in unique:
         if child.pk in totalled:
             continue
         for number, row in enumerate(rows):
             if number:
                 row[child.uuid.hex] = _varied(child, row[child.uuid.hex], number)
+
+    # Varied answers can hide a column in some rows, and only the rows that
+    # show it count towards its total. A share written can show or hide
+    # another column in turn, so the shares are made again until the rows
+    # show what they did before.
+    def row_hidden(row):
+        if hidden is None:
+            return group.row_hidden_ids(row)
+        return checklist_models.hidden_in(hidden, row)
+
+    shown_by = [row_hidden(row) for row in rows]
+    for _attempt in range(len(totals) + 1):
+        for child, maximum, _exact in totals:
+            shown = [row for row, ids in zip(rows, shown_by) if child.pk not in ids]
+            if not shown:
+                continue
+            # Shares in the ratio 1 : 2 : ... : n, so that they differ from
+            # row to row too; the first row takes what rounding leaves over.
+            weights = range(1, len(shown) + 1)
+            cent = decimal.Decimal("0.01")
+            shares = [
+                (maximum * weight / sum(weights)).quantize(cent, decimal.ROUND_DOWN)
+                for weight in weights
+            ]
+            shares[0] += maximum - sum(shares)
+            for row, share in zip(shown, shares):
+                row[child.uuid.hex] = _number(share, 0)
+        now = [row_hidden(row) for row in rows]
+        if now == shown_by:
+            break
+        shown_by = now
     return rows
+
+
+def _example_cell(question):
+    """``example_answer`` as a cell of a group's row, which holds a single
+    selection as a one-item list."""
+    value = example_answer(question)
+    if question.question_type == QuestionTypes.SINGLE_SELECT and value:
+        return [value]
+    return value
 
 
 def _varied(question, value, number):
@@ -1546,8 +1586,9 @@ def _varied(question, value, number):
     if kind in (QuestionTypes.SINGLE_SELECT, QuestionTypes.MULTI_SELECT):
         options = list(question.question_options.order_by("order", "id"))
         if number < len(options):
-            option = options[number].uuid.hex
-            return [option] if kind == QuestionTypes.MULTI_SELECT else option
+            # A cell of a group holds a selection as a list, as the form
+            # stores it.
+            return [options[number].uuid.hex]
         return value
     if kind in (QuestionTypes.NUMBER, QuestionTypes.YEAR):
         # Down from the highest allowed, or up from the placeholder.

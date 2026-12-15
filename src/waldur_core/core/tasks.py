@@ -1009,15 +1009,15 @@ def check_table_growth_alerts():
 
         from waldur_core.core.models import User
 
+        # One mail per account, as before: the old address query was
+        # distinct per (email, username), so accounts sharing an address each
+        # got their own.
         recipients = list(
             User.objects.filter(is_active=True, notifications_enabled=True)
             .filter(Q(is_staff=True) | Q(is_support=True))
-            .values_list("email", flat=True)
-            .distinct()
+            .exclude(email="")
+            .order_by("id")
         )
-
-        # Filter out empty emails
-        recipients = [email for email in recipients if email]
 
         if recipients:
             context = {

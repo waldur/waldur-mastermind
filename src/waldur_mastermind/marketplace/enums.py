@@ -1,5 +1,5 @@
 from collections.abc import Iterable
-from typing import Literal
+from typing import Literal, get_args
 
 from django.db import models
 from django.utils.translation import gettext_lazy as _
@@ -21,7 +21,8 @@ class BillingTypes:
         (LIMIT, "Limit-based"),
         # if billing type is one-time, billing is applied once on resource activation
         (ONE_TIME, "One-time"),
-        # applies fee on resource activation and every time a plan has changed, using pricing of a new plan
+        # applies fee every time the plan of an existing resource is changed, using pricing of the new plan;
+        # nothing is charged when the resource is first activated
         (ON_PLAN_SWITCH, "One-time on plan switch"),
     )
 
@@ -298,7 +299,7 @@ class RobotAccountStates:
     VALUES = [val for (_, val) in CHOICES]
 
 
-class AccountScopes:
+class AccountScopes(models.TextChoices):
     """Where a user's login/POSIX account is held.
 
     ``OFFERING`` is the historical behaviour: one account row, and one set of
@@ -306,15 +307,8 @@ class AccountScopes:
     provider, which is what a directory shared across several offerings needs.
     """
 
-    OFFERING = "offering"
-    PROVIDER = "provider"
-
-    CHOICES = (
-        (OFFERING, "Per offering"),
-        (PROVIDER, "Per service provider"),
-    )
-
-    VALUES = (OFFERING, PROVIDER)
+    OFFERING = "offering", "Per offering"
+    PROVIDER = "provider", "Per service provider"
 
 
 class AccountSettingSources:
@@ -815,20 +809,13 @@ class S3VersioningStatuses:
     )
 
 
-class S3BrowserFlavors:
+class S3BrowserFlavors(models.TextChoices):
     """The kind of S3 gateway behind an offering's resources."""
 
-    GENERIC = "generic"
-    CEPH = "ceph"
-    MINIO = "minio"
-    GARAGE = "garage"
-
-    CHOICES = (
-        (GENERIC, "Other S3-compatible gateway"),
-        (CEPH, "Ceph RADOS Gateway"),
-        (MINIO, "MinIO-compatible (MinIO, RustFS)"),
-        (GARAGE, "Garage"),
-    )
+    GENERIC = "generic", "Other S3-compatible gateway"
+    CEPH = "ceph", "Ceph RADOS Gateway"
+    MINIO = "minio", "MinIO-compatible (MinIO, RustFS)"
+    GARAGE = "garage", "Garage"
 
 
 class OrderFlowChoices:
@@ -853,15 +840,19 @@ DEPLOYMENT_MODE_SELF_MANAGED = "self_managed"
 OPENSTACK_RAM_TYPE = "ram"
 OPENSTACK_CORES_TYPE = "cores"
 OPENSTACK_STORAGE_TYPE = "storage"
-INSTANCE_METRIC_KEYS = (
+InstanceMetricKey = Literal[
     "vm.cpu.utilization",
     "vm.cpu.time",
     "vm.memory.utilization",
     "vm.network.io",
     "vm.disk.io",
     "vm.disk.operations",
-)
-VOLUME_METRIC_KEYS = ("volume.io", "volume.operations")
+]
+VolumeMetricKey = Literal["volume.io", "volume.operations"]
+MetricKey = Literal[InstanceMetricKey, VolumeMetricKey]
+
+INSTANCE_METRIC_KEYS: tuple[InstanceMetricKey, ...] = get_args(InstanceMetricKey)
+VOLUME_METRIC_KEYS: tuple[VolumeMetricKey, ...] = get_args(VolumeMetricKey)
 
 # Resource.slug is a SlugField (max_length 50). When slug generation is customized
 # on the offering (via a slug template or a custom length), the slug is bounded by
@@ -882,36 +873,29 @@ class OfferingReleaseStatuses:
     )
 
 
-class ReleaseUpgradePolicies:
+class ReleaseUpgradePolicies(models.TextChoices):
     """Which releases a resource may move to: none; within its major.minor
     (patch); within its major version (minor); or any."""
 
-    NONE = "none"
-    PATCH = "patch"
-    MINOR = "minor"
-    ANY = "any"
-
-    CHOICES = (
-        (NONE, "None"),
-        (PATCH, "Patch"),
-        (MINOR, "Minor"),
-        (ANY, "Any"),
-    )
+    NONE = "none", "None"
+    PATCH = "patch", "Patch"
+    MINOR = "minor", "Minor"
+    ANY = "any", "Any"
 
 
-class ReleaseStabilities:
+class ReleaseStabilities(models.TextChoices):
     """How stable a release is, from its SemVer pre-release identifier."""
 
-    ALPHA = "alpha"
-    BETA = "beta"
-    RC = "rc"
-    STABLE = "stable"
+    STABLE = "stable", "Stable"
+    RC = "rc", "Release candidate"
+    BETA = "beta", "Beta"
+    ALPHA = "alpha", "Alpha"
 
-    # Least stable first.
-    ORDER = (ALPHA, BETA, RC, STABLE)
-    CHOICES = (
-        (STABLE, "Stable"),
-        (RC, "Release candidate"),
-        (BETA, "Beta"),
-        (ALPHA, "Alpha"),
-    )
+
+# Least stable first.
+RELEASE_STABILITY_ORDER = (
+    ReleaseStabilities.ALPHA,
+    ReleaseStabilities.BETA,
+    ReleaseStabilities.RC,
+    ReleaseStabilities.STABLE,
+)

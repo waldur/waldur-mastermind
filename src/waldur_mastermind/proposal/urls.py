@@ -238,6 +238,13 @@ urlpatterns += [
 ]
 urlpatterns += [
     re_path(
+        r"^api/proposal-protected-calls/(?P<uuid>[a-f0-9]+)/workflow_steps/(?P<obj_uuid>[a-f0-9]+)/start_form/$",
+        views.ProtectedCallViewSet.as_view({"post": "start_form_workflow_step"}),
+        name="proposal-call-start_form_workflow_step",
+    ),
+]
+urlpatterns += [
+    re_path(
         r"^api/proposal-protected-calls/(?P<uuid>[a-f0-9]+)/rounds/(?P<obj_uuid>[a-f0-9]+)/schedule/$",
         views.ProtectedCallViewSet.as_view(
             {"get": "schedule_round", "patch": "schedule_round"}
@@ -263,6 +270,37 @@ urlpatterns += [
         "apply_schedule",
         "allocate_in_submission_order",
     )
+]
+urlpatterns += [
+    re_path(
+        r"^api/proposal-public-calls/(?P<uuid>[a-f0-9]+)/offerings/(?P<obj_uuid>[a-f0-9]+)/request_checklist/$",
+        views.PublicCallViewSet.as_view({"get": "offering_request_checklist"}),
+        name="proposal-public-call-offering-request-checklist",
+    ),
+]
+urlpatterns += [
+    re_path(
+        r"^api/proposal-protected-calls/(?P<uuid>[a-f0-9]+)/offerings/(?P<obj_uuid>[a-f0-9]+)/request_checklist/$",
+        views.ProtectedCallViewSet.as_view({"post": "offering_request_checklist"}),
+        name="proposal-call-offering-request-checklist",
+    ),
+]
+urlpatterns += [
+    re_path(
+        r"^api/proposal-proposals/(?P<uuid>[a-f0-9]+)/resources/(?P<obj_uuid>[a-f0-9]+)/checklist/$",
+        views.ProposalViewSet.as_view({"get": "resource_checklist"}),
+        name="proposal-proposal-resource-checklist",
+    ),
+    re_path(
+        r"^api/proposal-proposals/(?P<uuid>[a-f0-9]+)/resources/(?P<obj_uuid>[a-f0-9]+)/completion_status/$",
+        views.ProposalViewSet.as_view({"get": "resource_completion_status"}),
+        name="proposal-proposal-resource-completion-status",
+    ),
+    re_path(
+        r"^api/proposal-proposals/(?P<uuid>[a-f0-9]+)/resources/(?P<obj_uuid>[a-f0-9]+)/submit_answers/$",
+        views.ProposalViewSet.as_view({"post": "resource_submit_answers"}),
+        name="proposal-proposal-resource-submit-answers",
+    ),
 ]
 urlpatterns += [
     re_path(

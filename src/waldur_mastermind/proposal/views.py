@@ -124,6 +124,7 @@ from waldur_mastermind.proposal import (
     provider_calls,
     rankings,
     reports,
+    request_checklists,
     reviewer_membership,
     reviewer_pool,
     reviewer_registry,
@@ -463,6 +464,17 @@ def validate_required_options_present(proposal):
         )
 
 
+def validate_request_questions_answered(proposal):
+    """Every required question a call offering asks of each request
+    (``RequestedOffering.request_checklist``) is answered on every request."""
+    missing = proposal.requests_missing_answers()
+    if missing:
+        raise exceptions.ValidationError(
+            models.REQUEST_QUESTIONS_UNANSWERED_MESSAGE
+            % {"requests": "; ".join(missing)}
+        )
+
+
 def validate_call_not_archived(nested_obj):
     """Reject update/delete of a nested object whose parent call is archived.
 
@@ -619,6 +631,7 @@ def validate_submitted_changes(proposal, parts):
         validate_resource_templates_used(proposal)
         validate_requested_amounts_present(proposal)
         validate_required_options_present(proposal)
+        validate_request_questions_answered(proposal)
         validate_requests_within_budgets(proposal)
         validate_requests_orderable(proposal)
         validate_resources_requested_for_offering_steps(proposal)
@@ -895,7 +908,9 @@ class CallTemplateViewSet(ActionsViewSet):
         description=(
             "Errors, warnings and notes on the template's workflow, each with "
             "the setting that fixes it. Only the rules that read the document "
-            "run: a template has no rounds, offerings or people."
+            "run: a template has no rounds, offerings or people. The step "
+            "forms it carries are checked; its application form, a form of "
+            "the portal, is not."
         ),
         request=None,
         responses={200: serializers.WorkflowCheckSerializer},
@@ -1476,7 +1491,72 @@ class PublicCallViewSet(viewsets.ReadOnlyModelViewSet):
                 "The caller's own eligibility to submit to an active or archived call."
             )
         ],
+        "offering_request_checklist": [
+            access.custom(
+                "Anyone, signed in or not, as for the call itself: the "
+                "questions of an accepted offering of an active or archived call."
+            )
+        ],
     }
+
+    @extend_schema(
+        operation_id="proposal_public_calls_offering_request_checklist_retrieve",
+        description=(
+            "The questions an accepted offering of the call asks of each "
+            "resource request, before any request exists: the shape of a "
+            "request's checklist answer, with completion null and no "
+            "existing answers. Open to whoever sees the call. 400 when the "
+            "offering asks no questions; 404 for an offering that is not an "
+            "accepted offering of an active or archived call."
+        ),
+        parameters=[
+            OpenApiParameter(
+                name="include_all",
+                type=OpenApiTypes.BOOL,
+                location=OpenApiParameter.QUERY,
+                description=(
+                    "If true, returns all questions including those hidden "
+                    "until another is answered (for dynamic form visibility). "
+                    "Default: false, the questions shown before any answer."
+                ),
+                required=False,
+            ),
+        ],
+        request=None,
+        responses={
+            200: serializers.RequestChecklistFormSerializer,
+            400: {"description": "No checklist configured"},
+            404: {"description": "Call or offering not found"},
+        },
+    )
+    def offering_request_checklist(self, request, uuid=None, obj_uuid=None):
+        call = self.get_object()
+        requested_offering = (
+            call.requestedoffering_set.filter(state=RequestedOfferingStates.ACCEPTED)
+            .select_related("request_checklist")
+            .filter(uuid=obj_uuid)
+            .first()
+        )
+        if requested_offering is None:
+            raise Http404
+        checklist = requested_offering.request_checklist
+        if checklist is None:
+            return response.Response(
+                {"detail": "No checklist configured for this object"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if request.query_params.get("include_all", "false").lower() == "true":
+            questions = checklist.get_questions()
+        else:
+            questions = checklist.get_visible_questions(
+                checklist_models.ChecklistCompletion(checklist=checklist), answers={}
+            )
+        return response.Response(
+            serializers.RequestChecklistFormSerializer(
+                {"checklist": checklist, "questions": questions},
+                context={"request": request},
+            ).data
+        )
 
     @extend_schema(
         description="Check if the current user is eligible to submit proposals to this call.",
@@ -1921,6 +2001,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             "update",
             "partial_update",
             "start_application_form",
+            "start_form_workflow_step",
             "workflow_steps",
             "workflow_step_detail",
             "proposal_roles",
@@ -1967,6 +2048,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             "allocate_in_submission_order_round",
             "offerings",
             "offering_detail",
+            "offering_request_checklist",
             "resource_templates",
             "resource_template_detail",
             # Component rules and resource pools are rows of the call's
@@ -2059,7 +2141,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
     def offerings(self, request, uuid=None):
         if request.method == "GET":
             call = self.get_object()
-            queryset = call.requestedoffering_set.all()
+            queryset = call.requestedoffering_set.select_related("request_checklist")
 
             # Apply state filter if provided - only filter with valid states
             state_filter = request.query_params.getlist("state")
@@ -2109,6 +2191,49 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
     offering_detail_serializer_class = serializers.RequestedOfferingSerializer
 
     @extend_schema(
+        operation_id="proposal_protected_calls_offering_request_checklist",
+        request=serializers.RequestChecklistSerializer,
+        responses={status.HTTP_200_OK: serializers.RequestedOfferingSerializer},
+        description=(
+            "Choose the form asked on each resource request for a call "
+            "offering, in any state of the offering -- a resource_request "
+            "checklist, or null to ask nothing. Refused once a proposal has a "
+            "request on the offering."
+        ),
+    )
+    def offering_request_checklist(self, request, uuid=None, obj_uuid=None):
+        call = self.get_object()
+        if call.state == CallStates.ARCHIVED:
+            raise IncorrectStateException(models.CALL_ARCHIVED_MESSAGE)
+        try:
+            requested_offering = call.requestedoffering_set.get(uuid=obj_uuid)
+        except (models.RequestedOffering.DoesNotExist, ValueError):
+            return response.Response(status=status.HTTP_404_NOT_FOUND)
+        with transaction.atomic():
+            # Held against a request made at the same time, which would keep
+            # answers against the form this replaces.
+            requested_offering = (
+                models.RequestedOffering.objects.select_for_update().get(
+                    pk=requested_offering.pk
+                )
+            )
+            serializer = serializers.RequestChecklistSerializer(
+                requested_offering,
+                data=request.data,
+                context=self.get_serializer_context(),
+            )
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+        return response.Response(
+            serializers.RequestedOfferingSerializer(
+                requested_offering, context=self.get_serializer_context()
+            ).data,
+            status=status.HTTP_200_OK,
+        )
+
+    offering_request_checklist_serializer_class = serializers.RequestChecklistSerializer
+
+    @extend_schema(
         description=(
             "Activate a call. Refused with every error the workflow check "
             "finds; warnings do not block."
@@ -2123,8 +2248,8 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
     def activate(self, request, uuid=None):
         call: models.Call = self.get_object()
         # Every error at once: the call cannot run as configured. Warnings
-        # never block.
-        errors = workflow_checks.errors(workflow_checks.check_call(call))
+        # never block, and the rules on the forms find nothing else.
+        errors = workflow_checks.errors(workflow_checks.check_call(call, forms=False))
         if errors:
             return response.Response(
                 serializers.CallActivationRefusedSerializer(
@@ -2280,7 +2405,11 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             "Download the call's proposals as CSV or as an Excel workbook, one "
             "row per proposal, with one column per requested offering "
             "component. The column set is derived from the call, so it is the "
-            "same for every row and between exports of the same call."
+            "same for every row and between exports of the same call. When the "
+            "call's offerings ask questions of each resource request, the "
+            "Excel workbook has a second sheet, Resource requests: one row per "
+            "request with its proposal, offering, plan, limits and a column "
+            "per question."
         ),
         parameters=[
             _EXPORT_ROUND_PARAMETER,
@@ -2317,6 +2446,19 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             call_step=_export_call_step(request, call),
         )
         schema = exports.CallExportSchema(call)
+        if file_format == "xlsx" and exports.call_asks_request_questions(call):
+            # The answers to the questions asked of each request, a row per
+            # request: a sheet of their own beside the proposals.
+            return exports.xlsx_workbook_response(
+                [
+                    ("Proposals", exports.proposal_rows(schema, queryset)),
+                    (
+                        exports.REQUEST_SHEET_TITLE,
+                        exports.request_rows(call, queryset),
+                    ),
+                ],
+                f"{call.slug}-proposals.xlsx",
+            )
         return _export_response(
             file_format,
             exports.proposal_rows(schema, queryset),
@@ -2557,8 +2699,8 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             "call's own and nothing else uses it, and only detached "
             "otherwise. A name another form the call can use has already "
             "gets the call's name appended. Refused once the call has "
-            "proposals, or when its form changed since the request was "
-            "checked."
+            "proposals, when its form is not the one named in replacing, or "
+            "when its form changed since the request was checked."
         ),
         request=serializers.StartApplicationFormSerializer,
         responses={200: serializers.ProtectedCallSerializer},
@@ -2586,6 +2728,49 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         core_validators.StateValidator(CallStates.DRAFT, CallStates.ACTIVE)
     ]
     start_application_form_serializer_class = serializers.StartApplicationFormSerializer
+
+    @extend_schema(
+        operation_id="proposal_protected_calls_workflow_steps_start_form",
+        description=(
+            "Give a workflow step a form of the call's own: a copy of a "
+            "template, a copy of a step's form (of this call, the step itself "
+            "included, or of another call the user may update), or a blank "
+            "form. Questions, options, sections and conditions are copied; "
+            "answers never are. A step that has a form needs replace=true: "
+            "the replaced form is deleted when it was the call's own, nothing "
+            "else uses it and it holds no answers, and only detached "
+            "otherwise. Refused once proposals have reached the step, when "
+            "its form is not the one named in replacing, or when its form "
+            "changed since the request was checked."
+        ),
+        request=serializers.StartStepFormSerializer,
+        responses={200: serializers.CallWorkflowStepSerializer},
+    )
+    def start_form_workflow_step(self, request, uuid=None, obj_uuid=None):
+        call = self.get_object()
+        # A route of its own, not an @action: its validators are not run for it.
+        core_validators.StateValidator(CallStates.DRAFT, CallStates.ACTIVE)(call)
+        step = get_object_or_404(
+            call.workflow_steps.select_related("call__manager", "checklist"),
+            uuid=obj_uuid,
+        )
+        payload = serializers.StartStepFormSerializer(
+            data=request.data,
+            context={**self.get_serializer_context(), "step": step},
+        )
+        payload.is_valid(raise_exception=True)
+        data = payload.validated_data
+        step = utils.start_step_form(
+            step, data["form"], data["name"], data["replacing_id"]
+        )
+        return response.Response(
+            serializers.CallWorkflowStepSerializer(
+                step, context=self.get_serializer_context()
+            ).data,
+            status=status.HTTP_200_OK,
+        )
+
+    start_form_workflow_step_serializer_class = serializers.StartStepFormSerializer
 
     @extend_schema(
         summary="Export call configuration",
@@ -2896,8 +3081,9 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         description=(
             "Errors, warnings and notes on the call's workflow, each with the "
             "setting that fixes it. Errors stop the call's activation; "
-            "warnings do not. For those who configure the call, staff and "
-            "support."
+            "warnings do not. The call's forms are checked when it owns them "
+            "and no other call uses them. For those who configure the call, "
+            "staff and support."
         ),
         request=None,
         responses={200: serializers.WorkflowCheckSerializer},
@@ -6696,7 +6882,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             elif to_reviewers:
                 reason = self._reviewers_skip_reason(proposal)
             else:
-                to, _cc = notification_rules.manager_message_emails(
+                to, _cc = notification_rules.manager_message_recipients(
                     proposal, recipients
                 )
                 reason = "" if to else _("Nobody it is addressed to receives mail.")
@@ -7682,6 +7868,7 @@ class ProposalViewSet(
         validate_resource_templates_used,
         validate_requested_amounts_present,
         validate_required_options_present,
+        validate_request_questions_answered,
         validate_requests_within_budgets,
         validate_requests_orderable,
         validate_resources_requested_for_offering_steps,
@@ -7856,6 +8043,117 @@ class ProposalViewSet(
         serializers.RequestedResourcePurchaseOrderSerializer
     )
     resource_purchase_order_permissions = [
+        proposal_permissions.can_update_proposal_attachments
+    ]
+
+    # Answers to the questions a call offering asks of each request
+    # (RequestedOffering.request_checklist), one completion per request.
+
+    def _readable_request(self, proposal, obj_uuid) -> models.RequestedResource:
+        """The request ``obj_uuid`` of ``proposal``, among those the caller
+        reads (``_requested_resources_read``): a provider reads only its own
+        offerings' requests, and the others are not found."""
+        queryset = self._requested_resources_read(
+            self,
+            proposal,
+            proposal.requestedresource_set.select_related(
+                "requested_offering__request_checklist"
+            ),
+        )
+        try:
+            return queryset.get(uuid=obj_uuid)
+        except (models.RequestedResource.DoesNotExist, ValueError):
+            raise Http404
+
+    @extend_schema(
+        operation_id="proposal_proposals_resource_checklist_retrieve",
+        description=(
+            "The questions the call offering asks of this resource request, "
+            "with the request's answers. The answers are created on first "
+            "read for a request made before the offering had a form. 400 when "
+            "the offering asks no questions."
+        ),
+        parameters=[
+            OpenApiParameter(
+                name="include_all",
+                type=OpenApiTypes.BOOL,
+                location=OpenApiParameter.QUERY,
+                description=(
+                    "If true, returns all questions including hidden ones "
+                    "(for dynamic form visibility). Default: false."
+                ),
+                required=False,
+            ),
+        ],
+        request=None,
+        responses={
+            200: checklist_serializers.ChecklistResponseSerializer,
+            400: {"description": "No checklist configured"},
+            404: {"description": "Request not found"},
+        },
+    )
+    def resource_checklist(self, request, uuid=None, obj_uuid=None):
+        proposal = self.get_object()
+        requested_resource = self._readable_request(proposal, obj_uuid)
+        return self.checklist_response(
+            request, proposal, requested_resource.ensure_request_completion()
+        )
+
+    resource_checklist_permissions = [
+        proposal_permissions.can_update_proposal_attachments
+    ]
+
+    @extend_schema(
+        operation_id="proposal_proposals_resource_completion_status_retrieve",
+        description=(
+            "How far this resource request's answers to its call offering's "
+            "questions are: completed, percentage, unanswered required "
+            "questions. 400 when the offering asks no questions."
+        ),
+        request=None,
+        responses={
+            200: checklist_serializers.ChecklistCompletionSerializer,
+            400: {"description": "No checklist configured"},
+            404: {"description": "Request not found"},
+        },
+    )
+    def resource_completion_status(self, request, uuid=None, obj_uuid=None):
+        proposal = self.get_object()
+        requested_resource = self._readable_request(proposal, obj_uuid)
+        return self.completion_status_response(
+            request, requested_resource.ensure_request_completion()
+        )
+
+    resource_completion_status_permissions = [
+        proposal_permissions.can_update_proposal_attachments
+    ]
+
+    @extend_schema(
+        operation_id="proposal_proposals_resource_submit_answers",
+        description=(
+            "Answer the questions the call offering asks of this resource "
+            "request. Open to whoever may change the proposal's requested "
+            "resources: the applicant team while the proposal is a draft or "
+            "a request for changes unlocks its resources, and the call team."
+        ),
+        request=checklist_serializers.AnswerSubmitSerializer(many=True),
+        responses={
+            200: checklist_serializers.AnswerSubmitResponseSerializer,
+            400: {"description": "Validation error or no checklist configured"},
+            404: {"description": "Request not found"},
+        },
+    )
+    def resource_submit_answers(self, request, uuid=None, obj_uuid=None):
+        proposal = self.get_object()
+        requested_resource = self._readable_request(proposal, obj_uuid)
+        result = self.submit_answers_response(
+            request, requested_resource.ensure_request_completion()
+        )
+        if result.status_code < 300:
+            self._note_change_for_applicant(request, proposal, "Requested resources")
+        return result
+
+    resource_submit_answers_permissions = [
         proposal_permissions.can_update_proposal_attachments
     ]
 
@@ -8926,6 +9224,9 @@ class ProposalViewSet(
             ).data,
             award=self._read_as_endpoint("awarded_resources"),
         )
+        if reads.resources:
+            # Read with the requests, and for the requests the reader reads.
+            request_checklists.attach_answers(proposal, reads.resources)
         reads.role_labels = {
             role.name: role.description or role.name
             for role in permissions_models.Role.objects.filter(
