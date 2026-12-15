@@ -21,6 +21,7 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import prefetch_related_objects
 from django.db.models.functions import Coalesce
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
 from model_utils.models import TimeStampedModel
@@ -1331,8 +1332,36 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             )
         actual_file_size = len(file_content)
 
+        detected_mime_type = self.check_file_content(name, file_content)
+
+        if validate_only:
+            return True
+
+        # Return processed file metadata (for actual processing)
+        return {
+            "name": file_data.get("name", ""),
+            "size": actual_file_size,
+            "mime_type": detected_mime_type,
+            "content": file_content,  # Include content for storage
+        }
+
+    def file_size_error(self, name, size) -> str | None:
+        """Why a file of ``size`` bytes is too large for this question, as a
+        message naming the limit; None if it is not."""
+        if self.max_file_size_mb and size > self.max_file_size_mb * 1024 * 1024:
+            return _("“%(name)s” is %(size)s MB; the limit is %(limit)s MB.") % {
+                "name": name,
+                "size": f"{size / 1024 / 1024:.1f}",
+                "limit": self.max_file_size_mb,
+            }
+        return None
+
+    def check_file_content(self, name, file_content) -> str:
+        """Check a file's content against this question's limits: extension,
+        detected MIME type, size and PDF pages. Return the detected MIME type,
+        or raise ValueError naming the file and the reason."""
         # Ensure we actually have some content
-        if actual_file_size == 0:
+        if len(file_content) == 0:
             raise ValueError(_("“%(name)s” is empty.") % {"name": name})
 
         # Detect MIME type from actual content for security
@@ -1342,10 +1371,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
 
         # Check file extension if restrictions are set
         if self.allowed_file_types:
-            file_name = file_data.get("name", "")
-            file_ext = (
-                "." + file_name.split(".")[-1].lower() if "." in file_name else ""
-            )
+            file_ext = "." + name.split(".")[-1].lower() if "." in name else ""
             allowed_extensions = [ext.lower() for ext in self.allowed_file_types]
             if file_ext not in allowed_extensions:
                 raise ValueError(
@@ -1369,17 +1395,9 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                     )
 
         # Check file size if limit is set
-        if self.max_file_size_mb:
-            max_size_bytes = self.max_file_size_mb * 1024 * 1024
-            if actual_file_size > max_size_bytes:
-                raise ValueError(
-                    _("“%(name)s” is %(size)s MB; the limit is %(limit)s MB.")
-                    % {
-                        "name": name,
-                        "size": f"{actual_file_size / 1024 / 1024:.1f}",
-                        "limit": self.max_file_size_mb,
-                    }
-                )
+        size_error = self.file_size_error(name, len(file_content))
+        if size_error:
+            raise ValueError(size_error)
 
         if self.max_pdf_pages:
             pages = count_pdf_pages(file_content, name)
@@ -1389,16 +1407,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                     % {"name": name, "pages": pages, "limit": self.max_pdf_pages}
                 )
 
-        if validate_only:
-            return True
-
-        # Return processed file metadata (for actual processing)
-        return {
-            "name": file_data.get("name", ""),
-            "size": actual_file_size,
-            "mime_type": detected_mime_type,
-            "content": file_content,  # Include content for storage
-        }
+        return detected_mime_type
 
     def is_valid_file_answer(self, answer_data) -> bool:
         """Validate file answer data against file constraints."""
@@ -1487,21 +1496,21 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
 
     def _store_file_content(self, filename, content, mime_type):
         """Store file content using Waldur's media system."""
-        # Generate unique filename
+        return str(self._create_file(filename, content, mime_type).uuid)
 
+    def _create_file(self, filename, content, mime_type):
+        """The media file holding ``content``, under a unique name."""
         unique_filename = f"{CHECKLIST_FILE_PREFIX}{uuid.uuid4().hex}_{filename}"
 
         # Create file record
         content_hash = media_utils.get_image_hash(content)
-        file_obj = media_models.File.objects.create(
+        return media_models.File.objects.create(
             content=content,
             size=len(content),
             name=unique_filename,
             mime_type=mime_type,
             hash=content_hash,
         )
-
-        return str(file_obj.uuid)
 
     def should_trigger_review(self, answer_data: any) -> bool | None:
         """Check if this answer should trigger a review"""
@@ -1905,3 +1914,141 @@ class Answer(core_models.UuidMixin, TimeStampedModel):
         # Update completion status (only if completion is set)
         if self.completion:
             self.completion.update_completion_status()
+
+
+class UploadedAnswerFile(TimeStampedModel):
+    """A file uploaded for a file question of a completion, apart from the
+    answers: an answer sent by the same user to the same question may then
+    name it by its ``stored_file_id``.
+
+    Of the files a user uploaded to a question that no answer names yet,
+    only as many as one answer may hold are kept, the newest. The file of an
+    earlier one is deleted, and its record stays, ``discarded_at`` set, so
+    that an answer naming it is told why it is refused.
+
+    A record is deleted once it is ``UPLOADED_ANSWER_FILE_RETENTION`` old,
+    and its file with it unless an answer names the file. The links are kept
+    loose, so a record outlives its completion, question or user, and its
+    file is still found and deleted.
+    """
+
+    completion = models.ForeignKey(
+        ChecklistCompletion,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="uploaded_files",
+    )
+    question = models.ForeignKey(
+        Question, on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+    user = models.ForeignKey(
+        core_models.User, on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+    file = models.OneToOneField(
+        media_models.File, on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+    stored_file_id = models.UUIDField(
+        db_index=True,
+        help_text=_("The UUID of the stored file, kept once the file is deleted."),
+    )
+    name = models.CharField(
+        max_length=255, help_text=_("The file's name as it was uploaded.")
+    )
+    discarded_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=_(
+            "When the file was deleted for newer uploads to the question, "
+            "beyond the number of files one answer to it may hold."
+        ),
+    )
+
+    def __str__(self):
+        return self.name
+
+    @staticmethod
+    def limit_for(question) -> int | None:
+        """How many files one answer to ``question`` may hold; None if any."""
+        if question.question_type == enums.QuestionTypes.FILE:
+            return 1
+        return question.max_files_count or None
+
+    @classmethod
+    def store(cls, completion, question, user, name, content, mime_type):
+        """Store a file checked against ``question`` for ``user`` to name in
+        an answer to it. Return the entry the answer names it by, with the
+        earlier uploads discarded to keep within the question's limit.
+
+        Call it inside a transaction. A client that uploads again after a
+        failed save leaves the earlier files behind: they are discarded.
+        """
+        completion.lock()
+        # The stored name has a prefix and a UUID before it.
+        file_obj = question._create_file(name[-200:], content, mime_type)
+        cls.objects.create(
+            completion=completion,
+            question=question,
+            user=user,
+            file=file_obj,
+            stored_file_id=file_obj.uuid,
+            name=name,
+        )
+        limit = cls.limit_for(question)
+        return {
+            "name": name,
+            "size": file_obj.size,
+            "mime_type": mime_type,
+            "stored_file_id": str(file_obj.uuid),
+            "limit": limit,
+            "discarded": cls._discard_unnamed_beyond(limit, completion, question, user),
+        }
+
+    @classmethod
+    def _discard_unnamed_beyond(cls, limit, completion, question, user):
+        """Discard the user's uploads to the question that no answer names,
+        beyond the newest ``limit``, and return them as ``{stored_file_id,
+        name}``."""
+        if not limit:
+            return []
+        named = set()
+        for data in completion.answers.filter(question=question).values_list(
+            "answer_data", flat=True
+        ):
+            entries = data if isinstance(data, list) else [data]
+            named |= {
+                utils.uuid_hex_or_none(entry.get("stored_file_id"))
+                for entry in entries
+                if isinstance(entry, dict)
+            }
+        unnamed = [
+            (record_id, file_id, file_uuid, name)
+            for record_id, file_id, file_uuid, name in cls.objects.filter(
+                completion=completion,
+                question=question,
+                user=user,
+                discarded_at__isnull=True,
+            )
+            .order_by("-created", "-id")
+            .values_list("id", "file_id", "stored_file_id", "name")
+            if file_uuid.hex not in named
+        ][limit:]
+        if not unnamed:
+            return []
+        cls.objects.filter(pk__in=[record[0] for record in unnamed]).update(
+            file=None, discarded_at=timezone.now()
+        )
+        delete_files([record[1] for record in unnamed if record[1]])
+        return [
+            {"stored_file_id": file_uuid.hex, "name": name}
+            for _record_id, _file_id, file_uuid, name in unnamed
+        ]
+
+
+def delete_files(file_ids):
+    """Delete media files by id without reading their content."""
+    if file_ids:
+        media_models.File.objects.filter(pk__in=file_ids).only("pk").delete()
+
+
+# How long an uploaded file waits for an answer to name it.
+UPLOADED_ANSWER_FILE_RETENTION = datetime.timedelta(days=7)

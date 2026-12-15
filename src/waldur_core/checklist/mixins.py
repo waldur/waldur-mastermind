@@ -28,7 +28,7 @@ class ReviewerDashboardViewSet(ReviewerChecklistMixin, ReadOnlyActionsViewSet):
 from django.db import transaction
 from drf_spectacular.plumbing import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import decorators, response, status
+from rest_framework import decorators, parsers, response, status
 
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist import serializers as checklist_serializers
@@ -70,6 +70,8 @@ class UserChecklistMixin(BaseChecklistMixin):
     - checklist: Get checklist questions with existing answers (hides review logic)
     - completion_status: Get completion status (hides review triggers)
     - submit_answers: Submit answers to checklist questions
+    - upload_answer_file: Upload one file for a file question, for
+      submit_answers to name by its stored_file_id
 
     Security Design:
     This mixin hides all review logic information to prevent users from gaming
@@ -79,6 +81,9 @@ class UserChecklistMixin(BaseChecklistMixin):
     - checklist_permissions = [permission_factory(...)]
     - completion_status_permissions = [permission_factory(...)]
     - submit_answers_permissions = [permission_factory(...)]
+
+    upload_answer_file is held to the permissions and validators of
+    submit_answers unless a viewset sets its own.
     """
 
     # Default permissions - should be overridden by inheriting viewsets
@@ -231,6 +236,81 @@ class UserChecklistMixin(BaseChecklistMixin):
         )
 
         return response.Response(response_serializer.data)
+
+    @property
+    def upload_answer_file_permissions(self):
+        return self.submit_answers_permissions
+
+    @property
+    def upload_answer_file_validators(self):
+        return getattr(self, "submit_answers_validators", [])
+
+    @extend_schema(
+        description=(
+            "Upload one file for a FILE or MULTIPLE_FILES question, apart from "
+            "the answers. The file is checked against the question's allowed "
+            "types, MIME types, size and page limits. The entry returned "
+            "(name, size, mime_type, stored_file_id) is sent in the answer to "
+            "that question with submit_answers, by the same user, to this "
+            "checklist. Of the caller's uploads to the question that no saved "
+            "answer names, only as many as one answer may hold (limit) are "
+            "kept, the newest: the earlier ones are deleted and listed in "
+            "discarded, and submit_answers refuses them. A file no answer "
+            "names is deleted after a few days."
+        ),
+        request={
+            "multipart/form-data": checklist_serializers.AnswerFileUploadSerializer
+        },
+        responses={
+            201: checklist_serializers.AnswerFileUploadResponseSerializer,
+            400: {"description": "Validation error or no checklist configured"},
+            404: {"description": "Object not found"},
+        },
+    )
+    @decorators.action(
+        detail=True,
+        methods=["post"],
+        parser_classes=[parsers.MultiPartParser, parsers.FormParser],
+    )
+    def upload_answer_file(self, request, uuid=None):
+        """Upload a file for a checklist file question."""
+        obj = self.get_object()
+        return self.upload_answer_file_response(
+            request, self.get_answer_file_completion(obj, request)
+        )
+
+    def get_answer_file_completion(self, obj, request):
+        """The completion ``upload_answer_file`` stores the file for: the
+        one ``submit_answers`` saves the answers of ``obj`` to."""
+        return self.get_checklist_completion(obj)
+
+    def upload_answer_file_response(self, request, completion):
+        """Store the file ``request`` sends for a question of ``completion``,
+        and answer as ``upload_answer_file`` does."""
+        if not completion:
+            return response.Response(
+                {"detail": "No checklist configured for this object"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        serializer = checklist_serializers.AnswerFileUploadSerializer(
+            data=request.data,
+            context={"completion": completion, "request": request},
+        )
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        with transaction.atomic():
+            entry = checklist_models.UploadedAnswerFile.store(
+                completion,
+                data["question"],
+                request.user,
+                data["name"],
+                data["content"],
+                data["mime_type"],
+            )
+        return response.Response(
+            checklist_serializers.AnswerFileUploadResponseSerializer(entry).data,
+            status=status.HTTP_201_CREATED,
+        )
 
     def save_answers(self, completion, validated_answers, user):
         """Save validated answers of ``AnswerSubmitSerializer``; a null answer deletes it."""
