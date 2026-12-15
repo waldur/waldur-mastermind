@@ -4,7 +4,8 @@ are not staff, such as a call's managers on the call's own forms.
 Wording, help text, order, sections, optional questions and new options leave
 what people entered valid. A new required question, or another answer type,
 limit or condition on an answered question, would not; nor would deleting an
-answered question or one of its options. Staff are not limited: they make the
+answered question or one of its options, or showing the applicant answers
+given while hidden from them. Staff are not limited: they make the
 corrections a live form needs.
 
 Each ``check_*`` raises a ``ValidationError`` naming the question.
@@ -168,6 +169,38 @@ def _refuse_new_required(description):
     )
 
 
+def _hidden(own_flag, section) -> bool:
+    return bool(own_flag) or (section is not None and section.hidden_from_applicant)
+
+
+def _refuse_showing_hidden(question, holder):
+    if holder == question:
+        _refuse(
+            f'Question "{question.description}" has answers hidden from the '
+            "applicant: only staff can show them."
+        )
+    _refuse(
+        f'Section "{question.description}" holds question "{holder.description}", '
+        "whose answers are hidden from the applicant: only staff can show them."
+    )
+
+
+def _answered_shown_with(question, answered):
+    """The answered question that ``question`` no longer hidden would show
+    the applicant: itself, or one of its section's own."""
+    if question.pk in answered:
+        return question
+    if question.is_section:
+        return (
+            question.section_questions.filter(
+                pk__in=answered, hidden_from_applicant=False
+            )
+            .order_by("order", "id")
+            .first()
+        )
+    return None
+
+
 def check_question_create(checklist, attrs):
     if not is_answered(checklist):
         return
@@ -208,6 +241,15 @@ def check_question_update(question, attrs):
             "out of a section with conditions."
         )
 
+    # Answers given while hidden from the applicant stay hidden: clearing
+    # the setting, or leaving a hidden section, would show them.
+    if _hidden(question.hidden_from_applicant, question.section) and not _hidden(
+        _effective(attrs, question, "hidden_from_applicant"), section
+    ):
+        holder = _answered_shown_with(question, answered)
+        if holder is not None:
+            _refuse_showing_hidden(question, holder)
+
     if question.pk not in answered:
         return
     for field, label in ANSWERED_FIELDS.items():
@@ -238,6 +280,11 @@ def check_question_delete(question):
     if question.is_section and question.dependencies.exists():
         # Its questions would be shown without its conditions.
         _refuse_condition_change(question, answered)
+    if question.is_section and question.hidden_from_applicant:
+        # Its questions would be shown to the applicant.
+        holder = _answered_shown_with(question, answered)
+        if holder is not None:
+            _refuse_showing_hidden(question, holder)
     # Deleting it deletes the conditions that depend on it.
     for dependency in models.QuestionDependency.objects.filter(
         depends_on_question=question

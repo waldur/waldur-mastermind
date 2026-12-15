@@ -806,6 +806,27 @@ class CallTransferFormsTest(test.APITestCase):
         name = form.questions.get(description="Your name")
         self.assertEqual(name.autofill_source, "full_name")
 
+    def test_hidden_from_applicant_round_trips(self):
+        # A question depending on a hidden one is hidden with it.
+        self.form.questions.update(hidden_from_applicant=True)
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        self.assertTrue(questions[0]["hidden_from_applicant"])
+
+        new_call = self.imported_call(yaml.safe_dump(exported))
+
+        form = new_call.workflow_steps.get(key="administrative_check").checklist
+        self.assertTrue(form.questions.get(description="Verdict").hidden_from_applicant)
+
+    def test_a_shown_question_cannot_depend_on_a_hidden_one(self):
+        exported = self.export()
+        exported["checklists"][0]["questions"][0]["hidden_from_applicant"] = True
+
+        response = self.import_(exported)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("checklists[0].questions[1].dependencies[0]", str(response.data))
+
     def test_alias_and_autofill_source_are_checked(self):
         cases = [
             # Taken by another question of the form.

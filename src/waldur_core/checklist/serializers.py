@@ -10,7 +10,7 @@ from waldur_core.core import serializers as core_serializers
 from waldur_core.core.openapi_extensions import AnyJSONField
 from waldur_core.structure import models as structure_models
 
-from . import answered_changes, enums, models, utils
+from . import answered_changes, enums, hidden_answers, models, utils
 
 
 class _EditableOnly:
@@ -142,6 +142,17 @@ class ChecklistSerializer(
             raise serializers.ValidationError(
                 "The checklist has titles, instructions or sections, which can "
                 "only be used in the forms of a call: delete them before "
+                "changing its type."
+            )
+
+        if (
+            self.instance
+            and value != enums.ChecklistTypes.WORKFLOW_STEP
+            and self.instance.questions.filter(hidden_from_applicant=True).exists()
+        ):
+            raise serializers.ValidationError(
+                "The checklist has questions hidden from the applicant, which "
+                "only a workflow step form can have: clear the setting before "
                 "changing its type."
             )
 
@@ -306,7 +317,7 @@ class QuestionDependencySerializer(
             )
         error = dependency_error(
             question, depends_on_question, operator, required_answer_value
-        )
+        ) or hidden_answers.condition_error(question, depends_on_question)
         if error:
             raise serializers.ValidationError(error)
         if operator == "not_empty":
@@ -429,6 +440,7 @@ class QuestionSerializer(
             "rich_text_toolbar_level",
             "export_alias",
             "autofill_source",
+            "hidden_from_applicant",
             "operator",
             "review_answer_value",
             "always_requires_review",
@@ -639,6 +651,7 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "export_alias",
             "autofill_source",
             "autofill_value",
+            "hidden_from_applicant",
             "dependencies_info",
         )
         read_only_fields = (
@@ -675,6 +688,7 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "export_alias",
             "autofill_source",
             "autofill_value",
+            "hidden_from_applicant",
             "dependencies_info",
         )
 
@@ -1056,6 +1070,7 @@ class QuestionAdminSerializer(QuestionSerializer):
         validate_column_rules(attrs, self.instance)
         validate_export_alias(attrs, self.instance)
         validate_autofill_source(attrs, self.instance)
+        validate_hidden_from_applicant(attrs, self.instance)
         # A call import runs these rules on a question it has already saved,
         # with no data bound; the model's own constraint check covers it there.
         if hasattr(self, "initial_data"):
@@ -1458,6 +1473,42 @@ def validate_autofill_source(attrs, instance=None):
             {
                 "autofill_source": "A question inside a repeating group cannot "
                 "be filled in from the profile."
+            }
+        )
+
+
+def validate_hidden_from_applicant(attrs, instance=None):
+    """Answers are kept from the applicant only in the forms evaluators fill
+    in; the applicant reads their own. A section keeps the answers of its
+    questions, a repeating group those of its rows."""
+    if not _effective(attrs, instance, "hidden_from_applicant", False):
+        return
+    checklist = _effective(attrs, instance, "checklist")
+    if (
+        checklist is not None
+        and checklist.checklist_type != enums.ChecklistTypes.WORKFLOW_STEP
+    ):
+        raise serializers.ValidationError(
+            {
+                "hidden_from_applicant": "Only a question of a workflow step "
+                "form can be hidden from the applicant."
+            }
+        )
+    if _effective(attrs, instance, "question_type") in (
+        enums.QuestionTypes.TITLE,
+        enums.QuestionTypes.INSTRUCTIONS,
+    ):
+        raise serializers.ValidationError(
+            {
+                "hidden_from_applicant": "A title or instructions takes no "
+                "answer, so there is nothing to hide."
+            }
+        )
+    if _effective(attrs, instance, "parent") is not None:
+        raise serializers.ValidationError(
+            {
+                "hidden_from_applicant": "A question inside a repeating group is "
+                "answered in the group's answer: hide the group instead."
             }
         )
 
@@ -2248,6 +2299,7 @@ class AnswerFileUploadResponseSerializer(serializers.Serializer):
 class ChecklistCompletionSerializer(serializers.ModelSerializer):
     """Generic serializer for checklist completion status (basic view - no review triggers)."""
 
+    is_completed = serializers.SerializerMethodField()
     completion_percentage = serializers.SerializerMethodField()
     unanswered_required_questions = serializers.SerializerMethodField()
     checklist_name = serializers.CharField(source="checklist.name", read_only=True)
@@ -2279,11 +2331,29 @@ class ChecklistCompletionSerializer(serializers.ModelSerializer):
         )
 
     def _get_progress(self, obj):
-        """Worked out once per serialization; the completion may change between."""
+        """Worked out once per serialization; the completion may change between.
+
+        The questions in the context's ``hidden_question_ids``, whose answers
+        the reader may not see, are left out: no question shown depends on
+        one of them, so the rest keep their visibility."""
         if getattr(self, "_progress_for", None) is not obj:
             self._progress_for = obj
-            self._progress = obj.get_progress()
+            hidden = self.context.get("hidden_question_ids")
+            questions = None
+            if hidden:
+                questions = [
+                    question
+                    for question in obj.checklist.get_visibility_questions()
+                    if question.id not in hidden
+                ]
+            self._progress = obj.get_progress(questions=questions)
         return self._progress
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_is_completed(self, obj):
+        if self.context.get("hidden_question_ids"):
+            return not self._get_progress(obj).unanswered_required_question_ids
+        return obj.is_completed
 
     @extend_schema_field(serializers.FloatField())
     def get_completion_percentage(self, obj):

@@ -320,6 +320,7 @@ QUESTION_SETTINGS = (
     "likert_allow_na",
     "export_alias",
     "autofill_source",
+    "hidden_from_applicant",
 )
 
 

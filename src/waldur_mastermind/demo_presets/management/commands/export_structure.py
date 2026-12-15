@@ -1724,6 +1724,7 @@ class Command(BaseCommand):
                     "rich_text_toolbar_level": question.rich_text_toolbar_level,
                     "export_alias": question.export_alias,
                     "autofill_source": question.autofill_source,
+                    "hidden_from_applicant": question.hidden_from_applicant,
                     "likert_scale_length": question.likert_scale_length,
                     "likert_low_label": question.likert_low_label,
                     "likert_high_label": question.likert_high_label,

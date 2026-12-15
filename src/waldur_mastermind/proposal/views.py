@@ -11278,9 +11278,19 @@ class ProposalViewSet(
             questions = checklist.get_visible_questions(
                 form_completion, answers=answers
             )
+        hidden = set()
+        if contribution is not None and contributions.hides_confidential_answers(
+            access, contribution
+        ):
+            hidden = contributions.confidential_question_ids(checklist.pk)
+            questions = [
+                question for question in questions if question.pk not in hidden
+            ]
         context = {
             "request": request,
             "completion": form_completion,
+            # Nor are they counted in its progress.
+            "hidden_question_ids": hidden,
             "autofill_user": (
                 request.user
                 if contributions.fills_own_form(

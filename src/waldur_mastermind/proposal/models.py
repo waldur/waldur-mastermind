@@ -8696,6 +8696,17 @@ class StepContribution(
 
         return contributions.user_can_read(user, self)
 
+    def hides_answers_kept_from_applicant(self, user) -> bool:
+        """Whether ``user`` may not open this contribution's answers, and
+        files, to the questions kept from the applicant
+        (``Question.hidden_from_applicant``): whether they are on the
+        applicant team."""
+        from waldur_mastermind.proposal import contributions
+
+        return contributions.hides_confidential_answers(
+            contributions.Access(user), self
+        )
+
     def get_checklist_completion(self, checklist):
         """This contribution's completion of ``checklist``, or None."""
         if checklist is None:
