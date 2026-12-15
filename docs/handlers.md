@@ -160,6 +160,7 @@ td:nth-child(4) {
 | `invalidate_cache_on_commit` | `Django Signal (post_save)` | `marketplace.Offering` | Signal receiver that defers the drop until the transaction commits. |
 | `invalidate_cache_on_commit` | `Django Signal (post_delete)` | `core.Feature` | Signal receiver that defers the drop until the transaction commits. |
 | `invalidate_cache_on_commit` | `Django Signal (post_delete)` | `marketplace.Offering` | Signal receiver that defers the drop until the transaction commits. |
+| `lock_checklist_on_delete` | `Django Signal (pre_delete)` | `checklist.Checklist` | No description |
 | `log_access_subnet_deletion_succeeded` | `Django Signal (post_delete)` | `structure.AccessSubnet` | Log successful access subnet deletion. |
 | `log_access_subnet_save` | `Django Signal (post_save)` | `structure.AccessSubnet` | Log access subnet creation and updates. |
 | `log_admin_action` | `Django Signal (post_save)` | `admin.LogEntry` | No description |
@@ -939,12 +940,12 @@ td:nth-child(4) {
 
 ## Summary
 
-Total unique handlers found: 855
+Total unique handlers found: 856
 
 - **waldur_auth_saml2**: 1 handlers
 - **waldur_auth_social**: 2 handlers
 - **waldur_autoprovisioning**: 2 handlers
-- **waldur_core**: 359 handlers
+- **waldur_core**: 360 handlers
 - **waldur_freeipa**: 13 handlers
 - **waldur_lexis**: 1 handlers
 - **waldur_mastermind**: 424 handlers

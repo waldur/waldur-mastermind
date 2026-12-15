@@ -16,6 +16,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`PageCountCacheMixin`](#pagecountcachemixin) | `waldur_core.checklist.tests.test_pdf_page_limit` | Each test counts afresh: the page counts of a process are kept |
 | [`RepeatingGroupMixin`](#repeatinggroupmixin) | `waldur_core.checklist.tests.test_repeating_group` | No description available |
 | [`TopLevelRuleMixin`](#toplevelrulemixin) | `waldur_core.checklist.tests.test_repeating_group` | A group whose required "Cores" column is shown only while the top-level quest... |
+| [`RowRuleMixin`](#rowrulemixin) | `waldur_core.checklist.tests.test_row_rules` | A group whose required "GPU model" column is asked only in a row whose kind i... |
 | [`ChecklistEditGuardMixin`](#checklisteditguardmixin) | `waldur_core.checklist.views` | Runs the checklist edit guards before a question, option or dependency is wri... |
 | [`ChecklistEditorMixin`](#checklisteditormixin) | `waldur_core.checklist.views` | Staff reach every checklist |
 | [`ConstanceTableMixin`](#constancetablemixin) | `waldur_core.configuration.tests.utils` | Gives a test django-constance's settings table |
@@ -400,6 +401,17 @@ top-level question "Runs in parallel" is answered yes.
 
 **Base classes:** `RepeatingGroupMixin`
 
+### RowRuleMixin
+
+**Module:** `waldur_core.checklist.tests.test_row_rules`
+
+**Description:**
+
+A group whose required "GPU model" column is asked only in a row whose
+kind is GPU, as "Other: specify" is asked only where the type is Other.
+
+**Base classes:** `RepeatingGroupMixin`
+
 ### ChecklistEditGuardMixin
 
 **Module:** `waldur_core.checklist.views`
@@ -408,6 +420,17 @@ top-level question "Runs in parallel" is answered yes.
 
 Runs the checklist edit guards before a question, option or dependency
 is written, so a checklist an app has locked can't be changed from here.
+
+Changes to one checklist take turns, as its copies and reorders do: each
+is checked, then saved, against what the one before it saved, so two can
+neither undo each other nor between them break a rule, such as a question
+inside a section that depends on it. A change works out every checklist
+it touches, locks them all at once in a transaction of its own, then reads
+and checks what it changes again.
+
+Conditions across forms, which only staff set, are locked at both ends,
+not along a chain of them: a loop through a section that spans three or
+more forms, made by two such changes at once, is not ruled out.
 
 **Base classes:** `ChecklistEditorMixin`
 
@@ -421,6 +444,8 @@ Staff reach every checklist. Anyone else reaches, through the view's
 ``editor_actions``, only the checklists an app lets them read, and changes
 only those it lets them edit; once people have answered one, only in the
 ways ``answered_changes`` allows.
+
+**Base classes:** `ModelViewSet`
 
 ### ConstanceTableMixin
 
