@@ -552,3 +552,86 @@ class AnsweredFormReorderTest(AnsweredFormMixin, test.APITestCase):
         response = self.reorder(*self.placements())
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
         self.assertEqual(self.snapshot(), before)
+
+
+class AnsweredHiddenFromApplicantTest(AnsweredFormMixin, test.APITestCase):
+    """Answers given while hidden from the applicant stay hidden: a call's
+    managers cannot show them. Staff can."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_authenticate(self.call_manager)
+        self.section = checklist_factories.QuestionFactory(
+            checklist=self.form,
+            description="Confidential",
+            question_type=QuestionTypes.SECTION,
+            hidden_from_applicant=True,
+        )
+
+    def patch(self, question, **fields):
+        return self.client.patch(question_url(question), fields, format="json")
+
+    def assert_refused(self, response, *names):
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        for name in names:
+            self.assertIn(name, str(response.data))
+
+    def test_an_answered_hidden_question_stays_hidden(self):
+        self.question.hidden_from_applicant = True
+        self.question.save()
+        before = self.snapshot()
+
+        self.assert_refused(
+            self.patch(self.question, hidden_from_applicant=False), "Own question"
+        )
+        self.assertEqual(self.snapshot(), before)
+
+    def test_and_in_its_hidden_section(self):
+        self.question.section = self.section
+        self.question.save()
+
+        self.assert_refused(self.patch(self.question, section=None), "Own question")
+        self.assert_refused(
+            self.patch(self.section, hidden_from_applicant=False),
+            "Confidential",
+            "Own question",
+        )
+        response = self.client.delete(question_url(self.section))
+        self.assert_refused(response, "Own question")
+        response = self.client.post(
+            checklist_url(self.form, "reorder"),
+            {
+                "questions": [
+                    {"uuid": q.uuid.hex, "section": None}
+                    for q in self.form.questions.filter(parent__isnull=True)
+                ]
+            },
+            format="json",
+        )
+        self.assert_refused(response, "Own question")
+        self.question.refresh_from_db()
+        self.assertEqual(self.question.section, self.section)
+
+    def test_an_answered_question_can_still_be_hidden(self):
+        response = self.patch(self.question, hidden_from_applicant=True)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_an_unanswered_hidden_question_can_be_shown(self):
+        self.blank.hidden_from_applicant = True
+        self.blank.section = self.section
+        self.blank.save()
+
+        response = self.patch(self.blank, hidden_from_applicant=False, section=None)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        response = self.patch(self.section, hidden_from_applicant=False)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_staff_show_them(self):
+        self.question.hidden_from_applicant = True
+        self.question.save()
+        self.client.force_authenticate(self.staff)
+
+        response = self.patch(self.question, hidden_from_applicant=False)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)

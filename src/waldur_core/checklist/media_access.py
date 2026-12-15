@@ -12,6 +12,8 @@ from waldur_core.checklist.models import (
     CHECKLIST_FILE_PREFIX,
     Answer,
     ChecklistCompletion,
+    Question,
+    hidden_from_applicant_q,
 )
 from waldur_core.core.models import User
 from waldur_core.media import access
@@ -64,11 +66,35 @@ def user_can_access_checklist_file(file: media_models.File, user: User) -> bool:
 
     # Check if user has access to any completion that references this file
     for completion in completions:
-        if _user_can_access_completion(user, completion):
+        if _user_can_access_completion(user, completion) and not (
+            _file_hidden_in_completion(user, completion, answer_ids)
+        ):
             return True
 
     # Deny access if user cannot access any completion that references this file
     return False
+
+
+def _file_hidden_in_completion(user: User, completion, answer_ids) -> bool:
+    """Whether every answer of ``completion`` referencing the file is to a
+    question its scope keeps from ``user``, such as an evaluator's note kept
+    from the applicant team (``hides_answers_kept_from_applicant``). Staff on
+    that team are kept from it too, as they are from the answers."""
+    hides = getattr(completion.scope, "hides_answers_kept_from_applicant", None)
+    if not callable(hides) or not hides(user):
+        return False
+    question_ids = set(
+        completion.answers.filter(id__in=answer_ids).values_list(
+            "question_id", flat=True
+        )
+    )
+    # The answers' own questions: the form of their step may have changed.
+    hidden = set(
+        Question.objects.filter(
+            hidden_from_applicant_q(), id__in=question_ids
+        ).values_list("id", flat=True)
+    )
+    return bool(question_ids) and question_ids <= hidden
 
 
 def _user_can_access_completion(user: User, completion) -> bool:

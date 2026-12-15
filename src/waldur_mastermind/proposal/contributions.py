@@ -1535,6 +1535,30 @@ def prefetch_answers(contributions):
         contribution._checklist_questions = questions
 
 
+def hides_confidential_answers(access, contribution) -> bool:
+    """Whether the reader leaves out the answers kept from the applicant
+    (``Question.hidden_from_applicant``) when reading ``contribution``.
+
+    Anyone on the proposal's applicant team, on every step but an applicant
+    step: as for ``Access.owns_slot``, the applicant team reads the
+    evaluation from the applicant's side only.
+    """
+    instance = contribution.proposal_step
+    return instance.call_step.kind != StepKinds.APPLICANT_ACTION and (
+        access.on_applicant_team(instance.proposal)
+    )
+
+
+def confidential_question_ids(checklist_id) -> set[int]:
+    """The ids of the questions of a form whose answers the applicant never
+    reads."""
+    return set(
+        checklist_models.Question.objects.filter(
+            checklist_models.hidden_from_applicant_q(), checklist_id=checklist_id
+        ).values_list("id", flat=True)
+    )
+
+
 def latest_answers(completion):
     """The answer standing for each question of ``completion``."""
     prefetched = getattr(completion, "_prefetched_answers", None)
@@ -1543,21 +1567,22 @@ def latest_answers(completion):
     return checklist_utils.latest_answers_by_question(prefetched)
 
 
-def unanswered_required_count(contribution):
-    """How many required questions of the step's form the contribution leaves open."""
+def unanswered_required_count(contribution, excluded=frozenset()):
+    """How many required questions of the step's form the contribution leaves
+    open, leaving out the questions in ``excluded``: those the reader may not
+    see (``confidential_question_ids``)."""
     checklist = contribution.proposal_step.call_step.checklist
     if checklist is None:
         return 0
-    cached = getattr(contribution, "_unanswered_required_count", None)
-    if cached is not None:
-        return cached
-    completion = contribution.get_checklist_completion(checklist)
-    questions = getattr(contribution, "_checklist_questions", {}).get(checklist.id)
-    answers = latest_answers(completion) if completion is not None else {}
-    progress = checklist.get_progress(answers, questions)
-    count = len(progress.unanswered_required_question_ids)
-    contribution._unanswered_required_count = count
-    return count
+    unanswered = getattr(contribution, "_unanswered_required_ids", None)
+    if unanswered is None:
+        completion = contribution.get_checklist_completion(checklist)
+        questions = getattr(contribution, "_checklist_questions", {}).get(checklist.id)
+        answers = latest_answers(completion) if completion is not None else {}
+        progress = checklist.get_progress(answers, questions)
+        unanswered = progress.unanswered_required_question_ids
+        contribution._unanswered_required_ids = unanswered
+    return len(unanswered - set(excluded))
 
 
 def contribution_completions(instance):

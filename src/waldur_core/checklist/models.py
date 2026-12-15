@@ -187,6 +187,15 @@ class CompletionProgress(NamedTuple):
 CHECKLIST_FILE_PREFIX = "checklist_files/"
 
 
+def hidden_from_applicant_q(prefix=""):
+    """Matches the questions ``QuestionQuerySet.hidden_from_applicant`` keeps;
+    ``prefix`` reaches them through a relation, such as ``question__``."""
+    condition = models.Q()
+    for path in ("", "section__", "parent__", "parent__section__"):
+        condition |= models.Q(**{f"{prefix}{path}hidden_from_applicant": True})
+    return condition
+
+
 class QuestionQuerySet(models.QuerySet):
     def answerable(self):
         """The questions a checklist counts: top-level ones that take an
@@ -195,6 +204,12 @@ class QuestionQuerySet(models.QuerySet):
         return self.filter(parent__isnull=True).exclude(
             question_type__in=enums.QuestionTypes.DISPLAY_ONLY_TYPES
         )
+
+    def hidden_from_applicant(self):
+        """The questions whose answers the applicant never reads: those marked
+        so, and those in a section marked so. The questions of a repeating
+        group are answered in the group's answer, so they follow the group."""
+        return self.filter(hidden_from_applicant_q())
 
 
 class ChecklistQuerySet(models.QuerySet):
@@ -651,6 +666,14 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             "as the answer while the question has none."
         ),
     )
+    hidden_from_applicant = models.BooleanField(
+        default=False,
+        help_text=_(
+            "Keep the question's answers from the applicant team, such as a "
+            "confidential note to the call team in an evaluation form. On a "
+            "section it applies to every question in it."
+        ),
+    )
 
     class Meta:
         ordering = ["checklist", "order", "id"]
@@ -694,6 +717,16 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
     @property
     def is_section(self) -> bool:
         return self.question_type == enums.QuestionTypes.SECTION
+
+    def answers_hidden_from_applicant(self) -> bool:
+        """Whether the applicant never reads its answers: it, its section, its
+        repeating group or the group's section is hidden from them."""
+        return any(
+            question.hidden_from_applicant
+            or (question.section is not None and question.section.hidden_from_applicant)
+            for question in (self, self.parent)
+            if question is not None
+        )
 
     def is_shown_only_with(
         self, other: "Question", through_section: bool = False

@@ -7917,7 +7917,28 @@ class StepContributionSerializer(serializers.Serializer):
         return bool(access) and access.can_fill(obj)
 
     def _unanswered(self, obj):
-        return contributions.unanswered_required_count(obj)
+        return contributions.unanswered_required_count(
+            obj, excluded=self._hidden_question_ids(obj)
+        )
+
+    def _hidden_question_ids(self, obj) -> set[int]:
+        """The questions of the step's form whose answers the reader may not
+        see: those kept from the applicant, for the applicant team. Without a
+        request the reader is unknown, so they are kept back too."""
+        checklist_id = obj.proposal_step.call_step.checklist_id
+        access = self._access()
+        if checklist_id is None or (
+            access is not None
+            and not contributions.hides_confidential_answers(access, obj)
+        ):
+            return set()
+        # A list of contributions shares this serializer: one query per form.
+        cache = getattr(self, "_confidential_by_checklist", None)
+        if cache is None:
+            cache = self._confidential_by_checklist = {}
+        if checklist_id not in cache:
+            cache[checklist_id] = contributions.confidential_question_ids(checklist_id)
+        return cache[checklist_id]
 
     @extend_schema_field(serializers.BooleanField())
     def get_checklist_completed(self, obj):
@@ -7967,12 +7988,18 @@ class StepContributionWithAnswersSerializer(StepContributionSerializer):
 
     @extend_schema_field(TechnicalAssessmentAnswerSerializer(many=True))
     def get_answers(self, obj):
-        completion = obj.get_checklist_completion(obj.proposal_step.call_step.checklist)
+        checklist = obj.proposal_step.call_step.checklist
+        completion = obj.get_checklist_completion(checklist)
         if completion is None:
             return []
+        hidden = self._hidden_question_ids(obj)
+        answers = [
+            answer
+            for answer in contributions.latest_answers(completion).values()
+            if answer.question_id not in hidden
+        ]
         answers = sorted(
-            contributions.latest_answers(completion).values(),
-            key=lambda answer: (answer.question.order, answer.question_id),
+            answers, key=lambda answer: (answer.question.order, answer.question_id)
         )
         return TechnicalAssessmentAnswerSerializer(answers, many=True).data
 
