@@ -17,13 +17,13 @@
       "target": "<= 6",
       "ratchet": {
         "http_transactions": {
-          "value": 18,
+          "value": 9,
           "better": "lower"
         }
       },
       "info": {
-        "views": 17,
-        "serializers": 1
+        "views": 9,
+        "serializers": 0
       }
     },
     "M3": {
@@ -80,8 +80,8 @@
         }
       },
       "info": {
-        "read_model_imports": 424,
-        "public_imports": 422
+        "read_model_imports": 427,
+        "public_imports": 450
       }
     },
     "M6": {
@@ -154,7 +154,7 @@
         }
       },
       "info": {
-        "complexity_15_or_more": 30
+        "complexity_15_or_more": 31
       }
     },
     "M11": {
@@ -162,7 +162,7 @@
       "target": "all services, events, pricing",
       "ratchet": {
         "pyright_files": {
-          "value": 36,
+          "value": 39,
           "better": "higher"
         }
       },
