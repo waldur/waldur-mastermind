@@ -1,0 +1,90 @@
+rules:
+  - id: action-unused-request-missing-request-none
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Mutating ViewSet `@action` `$NAME` does not use `request` in its body and is
+      missing `@extend_schema(request=None)`. Add `request=None` to `@extend_schema`
+      (or run `python scripts/check_action_request_none.py --fix <file>`).
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/migrations/**"
+    patterns:
+      - pattern-either:
+          - pattern: |
+              @action(..., methods=$METHODS, ...)
+              def $NAME(self, request, ...):
+                ...
+          - pattern: |
+              @$MOD.action(..., methods=$METHODS, ...)
+              def $NAME(self, request, ...):
+                ...
+      - metavariable-regex:
+          metavariable: $METHODS
+          regex: '^(?!.*["\x27](?i:get)["\x27]).*$'
+      - pattern-not: |
+          @extend_schema(..., request=None, ...)
+          def $NAME(self, request, ...):
+            ...
+      - pattern-not: |
+          @$SMOD.extend_schema(..., request=None, ...)
+          def $NAME(self, request, ...):
+            ...
+      - pattern-not: |
+          def $NAME(self, request, ...):
+            ...
+            <... request ...>
+            ...
+
+  - id: action-empty-serializer-class
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Do not assign `EmptySerializer` to `*_serializer_class` on a ViewSet action.
+      Use `@extend_schema(request=None)` instead.
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/migrations/**"
+    patterns:
+      - pattern-inside: |
+          class $CLS(...):
+            ...
+      - pattern: $SER_ATTR = EmptySerializer
+      - metavariable-regex:
+          metavariable: $SER_ATTR
+          regex: "^.+_serializer_class$"
+
+  - id: serializer-get-fields-missing-swagger-guard
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Accessing Constance `config.*` inside `Serializer.get_fields()` without checking
+      `swagger_fake_view` breaks OpenAPI schema generation (`waldur spectacular`),
+      which runs without a database connection (see CLAUDE.md).
+    paths:
+      include:
+        - "**/serializers.py"
+        - "**/serializers/**/*.py"
+        - "semgrep/drf_openapi.py"
+      exclude:
+        - "**/tests/**"
+        - "**/migrations/**"
+    patterns:
+      - pattern-inside: |
+          def get_fields(self):
+            ...
+      - pattern: config.$SETTING
+      - pattern-not-inside: |
+          def get_fields(self):
+            ...
+            if getattr(..., "swagger_fake_view", False):
+              ...
+            ...
+      - pattern-not-inside: |
+          def get_fields(self):
+            ...
+            if getattr(..., "swagger_fake_view", ...):
+              ...
+            ...

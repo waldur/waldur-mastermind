@@ -1,0 +1,18 @@
+rules:
+  - id: event-logger-emit-missing-scopes
+    languages: [python]
+    severity: ERROR
+    message: >-
+      `event_logger.emit()` in marketplace should pass `scopes=[...]` so the event
+      appears in offering/customer/project Feeds (#1695).
+    paths:
+      include:
+        - "src/waldur_mastermind/marketplace/**/*.py"
+        - "semgrep/services.py"
+      exclude:
+        - "**/tests/**"
+        - "**/migrations/**"
+    patterns:
+      - pattern: event_logger.emit(...)
+      - pattern-not: event_logger.emit(..., scopes=$SCOPES, ...)
+      - pattern-not: event_logger.emit(..., **$KWARGS)

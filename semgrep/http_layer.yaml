@@ -1,0 +1,22 @@
+rules:
+  - id: no-atomic-in-migrated-http-layer
+    languages: [python]
+    severity: ERROR
+    message: >-
+      HTTP views and serializers in migrated marketplace contexts must not open
+      transactions or acquire row locks (#1486 M2). Delegate state changes to the
+      package's `services.py`.
+    paths:
+      include:
+        - "src/waldur_mastermind/marketplace/accounts/views.py"
+        - "src/waldur_mastermind/marketplace/accounts/serializers.py"
+        - "src/waldur_mastermind/marketplace/posix/views.py"
+        - "src/waldur_mastermind/marketplace/posix/serializers.py"
+        - "src/waldur_mastermind/marketplace/usage/views.py"
+        - "src/waldur_mastermind/marketplace/usage/serializers.py"
+        - "src/waldur_mastermind/marketplace/resource_projects/views.py"
+        - "src/waldur_mastermind/marketplace/resource_projects/serializers.py"
+        - "semgrep/http_layer.py"
+    pattern-either:
+      - pattern: transaction.atomic(...)
+      - pattern: $QS.select_for_update(...)
