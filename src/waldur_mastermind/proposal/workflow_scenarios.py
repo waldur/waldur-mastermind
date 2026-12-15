@@ -538,9 +538,9 @@ def _finish_call_scenarios(call, checks=None, error=None):
     kept, and mark the run asked for as finished."""
     with transaction.atomic():
         versions = list(
-            models.WorkflowVersion.objects.select_for_update().filter(
-                pk__in=workflow_versions.owner_versions(call).values("pk")
-            )
+            models.WorkflowVersion.objects.select_for_update()
+            .filter(pk__in=workflow_versions.owner_versions(call).values("pk"))
+            .order_by("pk")
         )
         latest = max(versions, key=lambda v: v.number, default=None)
         for version in versions:

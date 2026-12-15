@@ -11553,9 +11553,9 @@ class ProposalViewSet(
         contribution, else the proposal's current step -- unless several steps
         of a stage are active, when the request must name one.
         """
-        instances = proposal.workflow_step_instances.select_for_update().select_related(
-            "call_step"
-        )
+        instances = proposal.workflow_step_instances.select_for_update(
+            of=("self",)
+        ).select_related("call_step")
         if step_uuid:
             return instances.filter(call_step__uuid=step_uuid).first()
         if contribution_uuid:
@@ -11781,7 +11781,9 @@ class ProposalViewSet(
                 )
             # Taking out the last open contribution may be what completes it.
             instance = (
-                models.ProposalWorkflowStepInstance.objects.select_for_update()
+                models.ProposalWorkflowStepInstance.objects.select_for_update(
+                    of=("self",)
+                )
                 .select_related("call_step")
                 .get(pk=contribution.proposal_step_id)
             )
