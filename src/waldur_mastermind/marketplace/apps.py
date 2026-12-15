@@ -27,6 +27,9 @@ class MarketplaceConfig(AppConfig):
         from waldur_mastermind.marketplace.accounts import (
             policy as accounts_policy,
         )
+        from waldur_mastermind.marketplace.accounts import (
+            serializers as accounts_serializers,
+        )
         from waldur_mastermind.marketplace.api_keys import (
             agent_commands as api_keys_agent_commands,
         )
@@ -36,6 +39,9 @@ class MarketplaceConfig(AppConfig):
         )
         from waldur_mastermind.marketplace.api_keys import (
             resource_api_keys as api_keys_resource_api_keys,
+        )
+        from waldur_mastermind.marketplace.api_keys import (
+            serializers as api_keys_serializers,
         )
         from waldur_mastermind.marketplace.catalog import (
             agent_configuration as catalog_agent_configuration,
@@ -66,6 +72,9 @@ class MarketplaceConfig(AppConfig):
         from waldur_mastermind.marketplace.resource_projects import (
             role_scope as resource_projects_role_scope,
         )
+        from waldur_mastermind.marketplace.resource_projects import (
+            serializers as resource_projects_serializers,
+        )
         from waldur_mastermind.marketplace.resources import (
             events as resource_events,
         )
@@ -91,6 +100,9 @@ class MarketplaceConfig(AppConfig):
             role_scope as resources_role_scope,
         )
         from waldur_mastermind.marketplace.resources import utils as resources_utils
+        from waldur_mastermind.marketplace.s3_browser import (
+            serializers as s3_browser_serializers,
+        )
         from waldur_mastermind.marketplace.site_agent import (
             api_key_commands as site_agent_api_key_commands,
         )
@@ -549,7 +561,20 @@ class MarketplaceConfig(AppConfig):
             dispatch_uid="waldur_mastermind.marketplace.create_checklist_completions_for_existing_users",
         )
 
+        manager.register_plugin_options(
+            accounts_serializers.OfferingUserPluginOptionsSerializer
+        )
+        manager.register_plugin_options(
+            api_keys_serializers.ApiKeysPluginOptionsSerializer
+        )
+        manager.register_plugin_options(
+            resource_projects_serializers.ResourceProjectsPluginOptionsSerializer
+        )
+        manager.register_plugin_options(
+            s3_browser_serializers.S3BrowserPluginOptionsSerializer
+        )
         manager.register_plugin_options(posix_serializers.GLAuthPluginOptionsSerializer)
+        manager.register_secret_options(posix_serializers.GLAuthSecretOptionsSerializer)
 
         manager.register(
             PluginSpec(

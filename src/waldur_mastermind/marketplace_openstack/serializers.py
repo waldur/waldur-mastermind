@@ -17,7 +17,7 @@ from waldur_mastermind.marketplace_openstack.utils import _apply_quotas
 from waldur_openstack import models as openstack_models
 from waldur_openstack import serializers as openstack_serializers
 
-from .options import OpenStackPluginOptions
+from .options import IPMapping, OpenStackPluginOptions, OpenStackSecretOptions
 from .utils import get_external_ip
 
 
@@ -295,5 +295,19 @@ class InstanceMetricsFasterUpdatesSerializer(serializers.Serializer):
 OpenStackPluginOptionsSerializer = serializer_from_options(
     OpenStackPluginOptions,
     "OpenStackPluginOptionsSerializer",
+    module=__name__,
+)
+
+
+IPMappingSerializer = serializer_from_options(
+    IPMapping,
+    "IPMappingSerializer",
+    module=__name__,
+)
+
+
+OpenstackSecretOptionsSerializer = serializer_from_options(
+    OpenStackSecretOptions,
+    "OpenstackSecretOptionsSerializer",
     module=__name__,
 )

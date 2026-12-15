@@ -2,6 +2,9 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 from waldur_mastermind.marketplace.enums import S3BrowserFlavors, S3VersioningStatuses
+from waldur_mastermind.marketplace.plugin_options import serializer_from_options
+
+from .options import S3BrowserPluginOptions
 
 
 class S3QuotaLimitSerializer(serializers.Serializer):
@@ -310,3 +313,10 @@ class S3UploadRequestSerializer(serializers.Serializer):
         help_text="Replace a file of the same name. Without it, an existing "
         "file is refused with 409 ObjectExists.",
     )
+
+
+S3BrowserPluginOptionsSerializer = serializer_from_options(
+    S3BrowserPluginOptions,
+    "S3BrowserPluginOptionsSerializer",
+    module=__name__,
+)

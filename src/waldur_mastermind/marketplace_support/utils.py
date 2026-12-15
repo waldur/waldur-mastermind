@@ -39,6 +39,8 @@ from waldur_mastermind.support import exceptions as support_exceptions
 from waldur_mastermind.support import models as support_models
 from waldur_mastermind.support import serializers as support_serializers
 
+from .options import SupportPluginOptions, TicketDescriptionFormat
+
 logger = logging.getLogger(__name__)
 
 
@@ -89,7 +91,7 @@ def get_project_team(order):
     the offering, so whoever joined before it -- the whole proposal team, when
     a call allocates -- would otherwise never be reported.
     """
-    if not order.offering.plugin_options.get("enable_issues_for_membership_changes"):
+    if not SupportPluginOptions.of(order.offering).enable_issues_for_membership_changes:
         return []
     return list(
         UserRole.objects.filter(
@@ -394,8 +396,8 @@ def format_create_description_as_yaml(order):
 
 def format_create_description(order):
     if (
-        order.offering.plugin_options.get("ticket_description_format")
-        == TICKET_DESCRIPTION_FORMAT_YAML
+        SupportPluginOptions.of(order.offering).ticket_description_format
+        == TicketDescriptionFormat.YAML
     ):
         return format_create_description_as_yaml(order)
 

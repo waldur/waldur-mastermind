@@ -10,18 +10,36 @@ from django.test import SimpleTestCase
 
 from waldur_firecrest.options import FirecrestPluginOptions
 from waldur_firecrest.serializers import FirecrestPluginOptionsSerializer
-from waldur_lexis.options import HeappePluginOptions
-from waldur_lexis.serializers import HeappePluginOptionsSerializer
+from waldur_lexis.options import HeappePluginOptions, HeappeSecretOptions
+from waldur_lexis.serializers import (
+    HeappePluginOptionsSerializer,
+    HeappeSecretOptionsSerializer,
+)
+from waldur_mastermind.marketplace.accounts.options import OfferingUserPluginOptions
+from waldur_mastermind.marketplace.accounts.serializers import (
+    OfferingUserPluginOptionsSerializer,
+)
+from waldur_mastermind.marketplace.api_keys.options import ApiKeysPluginOptions
+from waldur_mastermind.marketplace.api_keys.serializers import (
+    ApiKeysPluginOptionsSerializer,
+)
 from waldur_mastermind.marketplace.catalog.plugin_options import (
     AccountPluginOptions,
+    LifecyclePluginOptions,
     OfferingResourceDisplayOptions,
     ProviderAccountOptions,
     ReleasePluginOptions,
 )
 from waldur_mastermind.marketplace.catalog.releases import ReleaseSettings
+from waldur_mastermind.marketplace.catalog.secret_options import (
+    MAX_ORDER_NOTIFICATION_EMAILS,
+    OrderNotificationSecretOptions,
+)
 from waldur_mastermind.marketplace.catalog.serializers import (
     AccountOptionsSerializer,
+    LifecyclePluginOptionsSerializer,
     OfferingResourceDisplayOptionsSerializer,
+    OrderNotificationSecretOptionsSerializer,
     ProviderAccountOptionsSerializer,
     ReleasePluginOptionsSerializer,
 )
@@ -38,21 +56,54 @@ from waldur_mastermind.marketplace.plugin_options import (
     option,
     serializer_from_options,
 )
-from waldur_mastermind.marketplace.posix.options import GLAuthPluginOptions
+from waldur_mastermind.marketplace.posix.options import (
+    GLAuthPluginOptions,
+    GLAuthSecretOptions,
+)
 from waldur_mastermind.marketplace.posix.serializers import (
     GLAuthPluginOptionsSerializer,
+    GLAuthSecretOptionsSerializer,
 )
-from waldur_mastermind.marketplace_openstack.options import OpenStackPluginOptions
+from waldur_mastermind.marketplace.resource_projects.options import (
+    ResourceProjectsPluginOptions,
+)
+from waldur_mastermind.marketplace.resource_projects.serializers import (
+    ResourceProjectsPluginOptionsSerializer,
+)
+from waldur_mastermind.marketplace.s3_browser.options import S3BrowserPluginOptions
+from waldur_mastermind.marketplace.s3_browser.serializers import (
+    S3BrowserPluginOptionsSerializer,
+)
+from waldur_mastermind.marketplace.secret_options import SecretOptions, is_sensitive_key
+from waldur_mastermind.marketplace_openstack.options import (
+    IPMapping,
+    OpenStackPluginOptions,
+    OpenStackSecretOptions,
+)
 from waldur_mastermind.marketplace_openstack.serializers import (
     OpenStackPluginOptionsSerializer,
+    OpenstackSecretOptionsSerializer,
 )
-from waldur_mastermind.marketplace_rancher.options import RancherPluginOptions
+from waldur_mastermind.marketplace_rancher.options import (
+    RancherPluginOptions,
+    RancherSecretOptions,
+)
 from waldur_mastermind.marketplace_rancher.serializers import (
     RancherPluginOptionsSerializer,
+    RancherSecretOptionsSerializer,
 )
-from waldur_mastermind.marketplace_script.options import ScriptPluginOptions
+from waldur_mastermind.marketplace_remote.options import RemoteServiceSecretOptions
+from waldur_mastermind.marketplace_remote.serializers import (
+    RemoteServiceSecretOptionsSerializer,
+)
+from waldur_mastermind.marketplace_script.options import (
+    ScriptEnvVar,
+    ScriptPluginOptions,
+    ScriptSecretOptions,
+)
 from waldur_mastermind.marketplace_script.serializers import (
     ScriptPluginOptionsSerializer,
+    ScriptSecretOptionsSerializer,
 )
 from waldur_mastermind.marketplace_site_agent.options import AgentPluginOptions
 from waldur_mastermind.marketplace_site_agent.serializers import (
@@ -60,10 +111,12 @@ from waldur_mastermind.marketplace_site_agent.serializers import (
 )
 from waldur_mastermind.marketplace_support.options import (
     SupportPluginOptions,
+    SupportSecretOptions,
     TicketDescriptionFormat,
 )
 from waldur_mastermind.marketplace_support.serializers import (
     SupportPluginOptionsSerializer,
+    SupportSecretOptionsSerializer,
 )
 
 
@@ -241,8 +294,8 @@ class InstalledPluginOptionsValueObjectsTest(SimpleTestCase):
         )
 
     def test_text_choices_plugins_preserve_enum_values(self):
-        agent = AgentPluginOptions.from_dict({"s3_browser_flavor": "ceph"})
-        self.assertEqual(agent.s3_browser_flavor, S3BrowserFlavors.CEPH)
+        s3_opts = S3BrowserPluginOptions.from_dict({"s3_browser_flavor": "ceph"})
+        self.assertEqual(s3_opts.s3_browser_flavor, S3BrowserFlavors.CEPH)
 
         support = SupportPluginOptions.from_dict({"ticket_description_format": "yaml"})
         self.assertEqual(
@@ -291,6 +344,21 @@ class InstalledPluginOptionsValueObjectsTest(SimpleTestCase):
         self.assertEqual(managed.tenant_limits.max_ram_gb, 256)
         self.assertEqual(managed.tenant_limits.max_disk_gb, 1000)
 
+    def test_heappe_cluster_id_accepts_legacy_integer(self):
+        from waldur_lexis.options import HeappePluginOptions
+
+        self.assertEqual(
+            HeappePluginOptions.from_dict({"heappe_cluster_id": 1}).heappe_cluster_id,
+            "1",
+        )
+        self.assertEqual(
+            HeappePluginOptions.from_dict({"heappe_cluster_id": "2"}).heappe_cluster_id,
+            "2",
+        )
+        self.assertIsNone(
+            HeappePluginOptions.from_dict({"heappe_cluster_id": True}).heappe_cluster_id
+        )
+
 
 class CoreCatalogPluginOptionsValueObjectsTest(SimpleTestCase):
     def test_core_catalog_vos_match_their_serializers(self):
@@ -299,6 +367,11 @@ class CoreCatalogPluginOptionsValueObjectsTest(SimpleTestCase):
             (AccountPluginOptions, AccountOptionsSerializer),
             (ProviderAccountOptions, ProviderAccountOptionsSerializer),
             (OfferingResourceDisplayOptions, OfferingResourceDisplayOptionsSerializer),
+            (LifecyclePluginOptions, LifecyclePluginOptionsSerializer),
+            (OfferingUserPluginOptions, OfferingUserPluginOptionsSerializer),
+            (ApiKeysPluginOptions, ApiKeysPluginOptionsSerializer),
+            (ResourceProjectsPluginOptions, ResourceProjectsPluginOptionsSerializer),
+            (S3BrowserPluginOptions, S3BrowserPluginOptionsSerializer),
         )
         for vo_cls, serializer_cls in pairs:
             with self.subTest(vo=vo_cls.__name__):
@@ -386,3 +459,345 @@ class CoreCatalogPluginOptionsValueObjectsTest(SimpleTestCase):
             data={"disabled_resource_actions": ["terminate"]}
         )
         self.assertTrue(ok.is_valid(), ok.errors)
+
+    def test_lifecycle_accounts_and_resource_projects_options(self):
+        lifecycle = LifecyclePluginOptions.from_dict(None)
+        self.assertEqual(lifecycle.resource_expiration_threshold, 30)
+        self.assertEqual(lifecycle.scim_login_nodes, ())
+        self.assertFalse(lifecycle.disable_autoapprove)
+
+        bad_date = LifecyclePluginOptionsSerializer(
+            data={"latest_date_for_resource_termination": "not-a-date"}
+        )
+        self.assertFalse(bad_date.is_valid())
+        self.assertIn("latest_date_for_resource_termination", bad_date.errors)
+
+        ok_nodes = LifecyclePluginOptionsSerializer(
+            data={"scim_login_nodes": ["Login.Example.ORG.", "login.example.org"]}
+        )
+        self.assertTrue(ok_nodes.is_valid(), ok_nodes.errors)
+        self.assertEqual(
+            ok_nodes.validated_data["scim_login_nodes"], ["login.example.org"]
+        )
+
+        bad_node = LifecyclePluginOptionsSerializer(
+            data={"scim_login_nodes": ["ssh://login.example.org"]}
+        )
+        self.assertFalse(bad_node.is_valid())
+        self.assertIn("scim_login_nodes", bad_node.errors)
+
+        user_opts = OfferingUserPluginOptions.from_dict(
+            {"service_provider_can_create_offering_user": True}
+        )
+        self.assertTrue(user_opts.service_provider_can_create_offering_user)
+        self.assertFalse(user_opts.offering_user_auto_deletion)
+
+        rp_opts = ResourceProjectsPluginOptions.from_dict(
+            {
+                "enable_resource_projects": True,
+                "resource_projects_limit_policy": "aggregate",
+            }
+        )
+        self.assertTrue(rp_opts.enable_resource_projects)
+        self.assertEqual(rp_opts.resource_projects_limit_policy, "aggregate")
+
+        bad_policy = ResourceProjectsPluginOptionsSerializer(
+            data={"resource_projects_limit_policy": "invalid"}
+        )
+        self.assertFalse(bad_policy.is_valid())
+        self.assertIn("resource_projects_limit_policy", bad_policy.errors)
+
+
+class SecretOptionsValueObjectTest(SimpleTestCase):
+    def test_of_reads_offering_secret_options_and_redacts_sensitive_fields_in_repr(
+        self,
+    ):
+        offering = types.SimpleNamespace(
+            secret_options={
+                "api_url": "https://remote.example/api/",
+                "token": "top-secret-token-123",
+                "customer_uuid": "00000000000000000000000000000001",
+            }
+        )
+        opts = RemoteServiceSecretOptions.of(offering)
+        self.assertEqual(opts.api_url, "https://remote.example/api/")
+        self.assertEqual(opts.token, "top-secret-token-123")
+        self.assertEqual(opts.customer_uuid, "00000000000000000000000000000001")
+
+        rendered = repr(opts)
+        self.assertIn("api_url='https://remote.example/api/'", rendered)
+        self.assertIn("token='***'", rendered)
+        self.assertNotIn("top-secret-token-123", rendered)
+        self.assertNotIn("top-secret-token-123", str(opts))
+
+        # Empty sensitive fields render as None rather than '***'.
+        empty = RemoteServiceSecretOptions.from_dict(None)
+        self.assertIn("token=None", repr(empty))
+
+    def test_forgetting_repr_false_on_secret_options_subclass_raises_type_error(self):
+        @dataclass(frozen=True)
+        class LeakySecretOptions(SecretOptions):
+            password: str | None = option()
+
+        with self.assertRaises(TypeError):
+            LeakySecretOptions(password="s3kret")
+
+        with self.assertRaises(TypeError):
+            serializer_from_options(LeakySecretOptions)
+
+    def test_nested_dataclasses_coercion_and_serializer_validation(self):
+        os_opts = OpenStackSecretOptions.from_dict(
+            {
+                "ipv4_external_ip_mapping": [
+                    {"floating_ip": "10.0.0.1", "external_ip": "203.0.113.1"},
+                    {"floating_ip": "missing-external"},
+                    "not-a-mapping",
+                ],
+                "dns_nameservers": ["1.1.1.1", 42],
+            }
+        )
+        self.assertEqual(
+            os_opts.ipv4_external_ip_mapping,
+            (IPMapping(floating_ip="10.0.0.1", external_ip="203.0.113.1"),),
+        )
+        self.assertEqual(os_opts.dns_nameservers, ("1.1.1.1",))
+
+        bad_ip = OpenstackSecretOptionsSerializer(
+            data={"ipv4_external_ip_mapping": [{"floating_ip": "10.0.0.1"}]}
+        )
+        self.assertFalse(bad_ip.is_valid())
+        self.assertIn("ipv4_external_ip_mapping", bad_ip.errors)
+
+        script_opts = ScriptSecretOptions.from_dict(
+            {
+                "language": "python",
+                "environ": [
+                    {"name": "API_TOKEN", "value": "super-secret-env"},
+                    {"name": "EMPTY_VAR", "value": ""},
+                ],
+            }
+        )
+        self.assertEqual(
+            script_opts.environ,
+            (
+                ScriptEnvVar(name="API_TOKEN", value="super-secret-env"),
+                ScriptEnvVar(name="EMPTY_VAR", value=""),
+            ),
+        )
+        self.assertNotIn("super-secret-env", repr(script_opts))
+        self.assertIn("environ='***'", repr(script_opts))
+        self.assertEqual(
+            repr(script_opts.environ[0]),
+            "ScriptEnvVar(name='API_TOKEN', value='***')",
+        )
+        self.assertEqual(
+            repr(script_opts.environ[1]),
+            "ScriptEnvVar(name='EMPTY_VAR', value='')",
+        )
+
+        ok_env = ScriptSecretOptionsSerializer(
+            data={"environ": [{"name": "EMPTY_VAR", "value": ""}]}
+        )
+        self.assertTrue(ok_env.is_valid(), ok_env.errors)
+
+        bad_env = ScriptSecretOptionsSerializer(
+            data={"environ": [{"name": "", "value": "x"}]}
+        )
+        self.assertFalse(bad_env.is_valid())
+        self.assertIn("environ", bad_env.errors)
+
+    def test_order_notification_secret_options_email_and_max_length_validation(self):
+        bad_email = OrderNotificationSecretOptionsSerializer(
+            data={"order_notification_emails": ["not-an-email"]}
+        )
+        self.assertFalse(bad_email.is_valid())
+        self.assertIn("order_notification_emails", bad_email.errors)
+
+        too_many = OrderNotificationSecretOptionsSerializer(
+            data={
+                "order_notification_emails": [
+                    f"user{i}@example.com"
+                    for i in range(MAX_ORDER_NOTIFICATION_EMAILS + 1)
+                ]
+            }
+        )
+        self.assertFalse(too_many.is_valid())
+        self.assertIn("order_notification_emails", too_many.errors)
+
+        ok = OrderNotificationSecretOptionsSerializer(
+            data={"order_notification_emails": []}
+        )
+        self.assertTrue(ok.is_valid(), ok.errors)
+
+        # Defensive reads ignore bare strings and non-string members (admin-edited JSON).
+        bare = OrderNotificationSecretOptions.from_dict(
+            {"order_notification_emails": "ops@example.com"}
+        )
+        self.assertEqual(bare.order_notification_emails, ())
+        mixed = OrderNotificationSecretOptions.from_dict(
+            {"order_notification_emails": ["ops@example.com", None, 42]}
+        )
+        self.assertEqual(mixed.order_notification_emails, ("ops@example.com",))
+
+    def test_script_secret_options_helpers_and_structured_environ_coercion(self):
+        from waldur_mastermind.marketplace_script.utils import environ_secrets
+
+        opts = ScriptSecretOptions.from_dict(
+            {
+                "language": "python",
+                "create": "print(1)",
+                "environ": [
+                    {"name": "TOKEN", "value": "secret-token-1234"},
+                    {"name": "CONFIG", "value": {"key": "secret-in-a-dict"}},
+                    "not-a-dict",
+                ],
+            }
+        )
+        self.assertEqual(opts.hook_script("create"), "print(1)")
+        self.assertIsNone(opts.hook_script("pull"))
+        self.assertIsNone(opts.hook_script("language"))
+        self.assertEqual(
+            opts.as_env_dict(),
+            {
+                "TOKEN": "secret-token-1234",
+                "CONFIG": '{"key": "secret-in-a-dict"}',
+            },
+        )
+        secrets = environ_secrets(opts)
+        self.assertIn("secret-token-1234", secrets)
+        self.assertIn('{"key": "secret-in-a-dict"}', secrets)
+        self.assertEqual(
+            secrets,
+            environ_secrets(
+                {
+                    "environ": [
+                        {"name": "TOKEN", "value": "secret-token-1234"},
+                        {"name": "CONFIG", "value": {"key": "secret-in-a-dict"}},
+                    ]
+                }
+            ),
+        )
+
+        # Malformed admin-edited environ entries without a string name are still
+        # redacted by environ_secrets() while excluded from as_env_dict().
+        malformed = ScriptSecretOptions.from_dict(
+            {
+                "environ": [
+                    {"value": "nameless-secret-value"},
+                    {"name": "VALID", "value": "valid-secret-value"},
+                ]
+            }
+        )
+        self.assertEqual(malformed.as_env_dict(), {"VALID": "valid-secret-value"})
+        self.assertIn("nameless-secret-value", environ_secrets(malformed))
+
+        with self.assertRaises(KeyError):
+            ScriptSecretOptions.from_dict({}).require_language()
+
+    def test_coercion_warnings_immutability_choices_and_regressions(self):
+        from waldur_mastermind.marketplace_openstack.metrics import selected_keys
+
+        # Mapping fields are immutable (MappingProxyType) on frozen VOs.
+        glauth = GLAuthPluginOptions.from_dict({"resource_role_map": {"PI": "admin"}})
+        self.assertEqual(glauth.resource_role_map, {"PI": "admin"})
+        with self.assertRaises(TypeError):
+            glauth.resource_role_map["Other"] = "member"  # type: ignore[index]
+
+        # spec.choices is enforced during from_dict() coercion even on str fields.
+        @dataclass(frozen=True)
+        class ExplicitChoicesOptions(PluginOptions):
+            mode: str | None = option(
+                choices=(("alpha", "Alpha"), ("beta", "Beta")),
+            )
+
+        self.assertEqual(
+            ExplicitChoicesOptions.from_dict({"mode": "alpha"}).mode, "alpha"
+        )
+        with self.assertLogs(
+            "waldur_mastermind.marketplace.plugin_options", level="WARNING"
+        ) as cm:
+            self.assertIsNone(
+                ExplicitChoicesOptions.from_dict({"mode": "invalid"}).mode
+            )
+        self.assertTrue(any("ExplicitChoicesOptions.mode" in m for m in cm.output))
+
+        # Warning logs redact sensitive values on SecretOptions.
+        with self.assertLogs(
+            "waldur_mastermind.marketplace.plugin_options", level="WARNING"
+        ) as cm:
+            RemoteServiceSecretOptions.from_dict({"token": 123456789})
+        self.assertFalse(any("123456789" in m for m in cm.output))
+        self.assertTrue(any("'***'" in m for m in cm.output))
+
+        # Legacy numeric string MTU is parsed; invalid non-numeric string logs a warning.
+        self.assertEqual(
+            OpenStackPluginOptions.from_dict(
+                {"default_internal_network_mtu": "1450"}
+            ).default_internal_network_mtu,
+            1450,
+        )
+        with self.assertLogs(
+            "waldur_mastermind.marketplace.plugin_options", level="WARNING"
+        ):
+            self.assertIsNone(
+                OpenStackPluginOptions.from_dict(
+                    {"default_internal_network_mtu": "not-a-number"}
+                ).default_internal_network_mtu
+            )
+
+        # OpenStack metrics.selected_keys returns empty set when only unknown keys are stored.
+        unknown_only = types.SimpleNamespace(
+            plugin_options={
+                "instance_metrics_enabled": True,
+                "instance_metrics": ["no_such_metric"],
+            }
+        )
+        self.assertEqual(selected_keys(unknown_only), set())
+        empty_choice = types.SimpleNamespace(
+            plugin_options={
+                "instance_metrics_enabled": True,
+                "instance_metrics": [],
+            }
+        )
+        self.assertEqual(
+            selected_keys(empty_choice),
+            set(INSTANCE_METRIC_KEYS) | set(VOLUME_METRIC_KEYS),
+        )
+
+    def test_all_eight_secret_options_vos_match_their_serializers_and_redact(self):
+        pairs: list[tuple[type[SecretOptions], type]] = [
+            (HeappeSecretOptions, HeappeSecretOptionsSerializer),
+            (OpenStackSecretOptions, OpenstackSecretOptionsSerializer),
+            (GLAuthSecretOptions, GLAuthSecretOptionsSerializer),
+            (SupportSecretOptions, SupportSecretOptionsSerializer),
+            (ScriptSecretOptions, ScriptSecretOptionsSerializer),
+            (RemoteServiceSecretOptions, RemoteServiceSecretOptionsSerializer),
+            (RancherSecretOptions, RancherSecretOptionsSerializer),
+            (
+                OrderNotificationSecretOptions,
+                OrderNotificationSecretOptionsSerializer,
+            ),
+        ]
+        for vo_cls, serializer_cls in pairs:
+            with self.subTest(vo=vo_cls.__name__):
+                vo_fields = [f.name for f in dataclasses.fields(vo_cls)]
+                ser_fields = list(serializer_cls().fields.keys())
+                self.assertEqual(vo_fields, ser_fields)
+
+                # Populate every sensitive field with a canary and verify repr hides it.
+                canary_data: dict[str, object] = {}
+                canaries: list[str] = []
+                for f in dataclasses.fields(vo_cls):
+                    if not is_sensitive_key(f.name):
+                        continue
+                    canary = f"canary-{f.name}"
+                    canaries.append(canary)
+                    if f.name == "environ":
+                        canary_data[f.name] = [{"name": "K", "value": canary}]
+                    else:
+                        canary_data[f.name] = canary
+
+                instance = vo_cls.from_dict(canary_data)
+                rendered = repr(instance)
+                for canary in canaries:
+                    self.assertNotIn(canary, rendered)

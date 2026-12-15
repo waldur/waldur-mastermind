@@ -20,7 +20,7 @@ from waldur_mastermind.marketplace.shared.validators import validate_posix_path
 
 from . import ids as posix_ids
 from . import project_groups
-from .options import GLAuthPluginOptions
+from .options import GLAuthPluginOptions, GLAuthSecretOptions
 
 # Who PosixIdPoolSerializer.validate lets create a pool: the permission held on
 # the organization of the service provider or offering the request names.
@@ -839,5 +839,12 @@ class AdoptableProjectSerializer(serializers.Serializer):
 GLAuthPluginOptionsSerializer = serializer_from_options(
     GLAuthPluginOptions,
     "GLAuthPluginOptionsSerializer",
+    module=__name__,
+)
+
+
+GLAuthSecretOptionsSerializer = serializer_from_options(
+    GLAuthSecretOptions,
+    "GLAuthSecretOptionsSerializer",
     module=__name__,
 )

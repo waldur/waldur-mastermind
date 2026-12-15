@@ -72,6 +72,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import offering_checks
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderStates,
@@ -86,9 +87,6 @@ from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import resource_checks
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.resources import views as resources_views
-from waldur_mastermind.marketplace.resources.filters import (
-    ResourceAccessSubnetConcealmentFilterBackend,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -975,8 +973,11 @@ def network_caveats(rule: ActionRule, target, checked_on) -> list[str]:
     resource = target if isinstance(target, resources_models.Resource) else None
     if isinstance(target, orders_models.Order):
         resource = target.resource
-    if resource is not None and resource.offering.plugin_options.get(
-        ResourceAccessSubnetConcealmentFilterBackend.FLAG
+    if (
+        resource is not None
+        and LifecyclePluginOptions.of(
+            resource.offering
+        ).conceal_subnet_restricted_resources
     ):
         caveats.append(
             f"Offering '{resource.offering}' hides its resources from callers "

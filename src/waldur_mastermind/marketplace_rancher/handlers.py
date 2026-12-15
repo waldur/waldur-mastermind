@@ -16,7 +16,10 @@ from waldur_mastermind.marketplace.resources.utils import get_resource_state
 from waldur_mastermind.marketplace_rancher.const import (
     OS_LB_PREFIX,
 )
-from waldur_mastermind.marketplace_rancher.options import RancherPluginOptions
+from waldur_mastermind.marketplace_rancher.options import (
+    RancherPluginOptions,
+    RancherSecretOptions,
+)
 from waldur_openstack import models as openstack_models
 from waldur_rancher.exceptions import RancherException
 from waldur_rancher.models import Cluster, ClusterPublicIP, RancherUser
@@ -102,10 +105,10 @@ def update_argocd_secret_when_resource_options_changed(
         return
 
     options = cast(dict, resource.options)
-    secret_options = cast(dict, resource.offering.secret_options)
+    secret_options = RancherSecretOptions.of(resource.offering)
 
-    kubeconfig_str = secret_options.get("argocd_k8s_kubeconfig")
-    namespace = secret_options.get("argocd_k8s_namespace")
+    kubeconfig_str = secret_options.argocd_k8s_kubeconfig
+    namespace = secret_options.argocd_k8s_namespace
     if not kubeconfig_str or not namespace:
         raise RancherException(
             'Failed to update the ArgoCD secret because "argocd_k8s_kubeconfig" or '

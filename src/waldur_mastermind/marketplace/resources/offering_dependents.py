@@ -9,6 +9,7 @@ the offering made to its consumers.
 from django.utils.translation import gettext as _
 
 from waldur_mastermind.marketplace import dependents
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.resources import models as resources_models
 
@@ -40,9 +41,7 @@ def provider(change, obj):
 
 def _offering_deleted(offering):
     # The offering promised its consumers not to go while they use it.
-    if not offering.plugin_options.get(
-        "restrict_deletion_with_active_resources", False
-    ):
+    if not LifecyclePluginOptions.of(offering).restrict_deletion_with_active_resources:
         return None
     if not _live().filter(offering=offering).exists():
         return None

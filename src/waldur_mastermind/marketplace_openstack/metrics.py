@@ -42,6 +42,7 @@ from waldur_openstack.exceptions import OpenStackBackendError
 
 from . import (
     INSTANCE_METRIC_KEYS,
+    INSTANCE_METRICS_OPTION,
     VOLUME_METRIC_KEYS,
 )
 from .options import OpenStackPluginOptions
@@ -192,7 +193,7 @@ def poll_interval(offering):
         OpenStackPluginOptions.of(source).instance_metrics_poll_interval_minutes
         or DEFAULT_POLL_INTERVAL
     )
-    return max(MIN_POLL_INTERVAL, min(MAX_POLL_INTERVAL, int(minutes)))
+    return max(MIN_POLL_INTERVAL, min(MAX_POLL_INTERVAL, minutes))
 
 
 def current_interval(offering_interval, schedule, now):
@@ -338,7 +339,12 @@ def selected_keys(tenant_offering):
     options = OpenStackPluginOptions.of(tenant_offering)
     if not options.instance_metrics_enabled:
         return set()
-    return set(options.instance_metrics or KEYS) & set(KEYS)
+    # Distinguish unset / empty ("show every metric") from a non-empty list
+    # whose entries were all unknown (dropped by VO coercion -> show none).
+    raw_chosen = (tenant_offering.plugin_options or {}).get(INSTANCE_METRICS_OPTION)
+    if not raw_chosen:
+        return set(KEYS)
+    return set(options.instance_metrics)
 
 
 def catalogue_definition(key):

@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any, Self
 
 from waldur_mastermind.marketplace.plugin_options import PluginOptions, option
+from waldur_mastermind.marketplace.secret_options import SecretOptions
 
 
 @dataclass(frozen=True)
@@ -44,4 +47,30 @@ class HeappePluginOptions(PluginOptions):
         allow_blank=True,
         allow_null=True,
         help_text="HEAppE project permanent directory",
+    )
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any] | None) -> Self:
+        # Legacy DB records and fixtures store heappe_cluster_id as an int even
+        # though the API serializer exposes it as a nullable blankable string.
+        if (
+            isinstance(data, Mapping)
+            and isinstance(data.get("heappe_cluster_id"), int)
+            and not isinstance(data.get("heappe_cluster_id"), bool)
+        ):
+            data = {**data, "heappe_cluster_id": str(data["heappe_cluster_id"])}
+        return super().from_dict(data)
+
+
+@dataclass(frozen=True, repr=False)
+class HeappeSecretOptions(SecretOptions):
+    heappe_cluster_password: str | None = option(
+        allow_blank=True,
+        allow_null=True,
+        help_text="HEAppE cluster password",
+    )
+    heappe_password: str | None = option(
+        allow_blank=True,
+        allow_null=True,
+        help_text="HEAppE password",
     )

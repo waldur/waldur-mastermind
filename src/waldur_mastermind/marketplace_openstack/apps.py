@@ -122,6 +122,7 @@ class MarketplaceOpenStackConfig(AppConfig):
                 pull_resource_executor=openstack_executors.TenantPullExecutor,
                 is_interruptible=True,
                 plugin_options_serializer=serializers.OpenStackPluginOptionsSerializer,
+                secret_options_serializer=serializers.OpenstackSecretOptionsSerializer,
             )
         )
 

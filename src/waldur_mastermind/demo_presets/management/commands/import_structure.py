@@ -97,6 +97,7 @@ from waldur_mastermind.marketplace.catalog.models import (
     Screenshot,
     ServiceProvider,
 )
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     LimitPeriods,
@@ -9426,11 +9427,9 @@ class Command(BaseCommand):
                     # the call manager owns it from then on.
                     "require_purchase_order": ro_data.get(
                         "require_purchase_order",
-                        bool(
-                            (offering.plugin_options or {}).get(
-                                "require_purchase_order_upload"
-                            )
-                        ),
+                        LifecyclePluginOptions.of(
+                            offering
+                        ).require_purchase_order_upload,
                     ),
                 }
 

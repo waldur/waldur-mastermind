@@ -1,6 +1,7 @@
 import ipaddress
 import logging
 import re
+import uuid
 
 from cryptography import x509
 from cryptography.exceptions import UnsupportedAlgorithm
@@ -33,6 +34,13 @@ def validate_name(value):
         raise ValidationError(
             _("Ensure that name has at least one non-whitespace character.")
         )
+
+
+def validate_uuid(value):
+    try:
+        return str(uuid.UUID(value))
+    except (TypeError, ValueError, AttributeError):
+        raise ValidationError("Invalid UUID format")
 
 
 def get_project_name_regex_error(value):

@@ -42,6 +42,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.posix import ids as posix_ids
+from waldur_mastermind.marketplace.posix.options import GLAuthPluginOptions
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.utils import UsernameGenerationPolicy
 
@@ -100,7 +101,8 @@ def get_resource_users(resource):
 def setup_linux_related_data(
     instance: accounts_models.OfferingUser | accounts_models.RobotAccount, offering
 ):
-    if not offering.plugin_options.get("enable_posix_account", True):
+    posix_options = GLAuthPluginOptions.of(offering)
+    if not posix_options.enable_posix_account:
         # Username-only offering: do not manage a POSIX/LDAP account.
         return
 
@@ -110,10 +112,9 @@ def setup_linux_related_data(
     # A value is sourced either from the offering's pool (default) or, when the
     # offering's uid_source/gid_source is 'user_attribute', from the Waldur user's
     # uid_number/primary_gid (e.g. populated from an OIDC claim).
-    plugin_options = offering.plugin_options or {}
     sources = {
-        posix_ids.UID: plugin_options.get("uid_source", "pool"),
-        posix_ids.GID: plugin_options.get("gid_source", "pool"),
+        posix_ids.UID: posix_options.uid_source,
+        posix_ids.GID: posix_options.gid_source,
     }
     # Only OfferingUser is tied to a Waldur user; robot accounts always use the pool.
     user = getattr(instance, "user", None)
@@ -189,10 +190,10 @@ def resolve_posix_uid(user, offering, account=None) -> int | None:
     """
     if account is not None and (account.backend_metadata or {}).get("uidnumber"):
         return account.backend_metadata["uidnumber"]
-    plugin_options = offering.plugin_options or {}
-    if not plugin_options.get("enable_posix_account", True):
+    posix_options = GLAuthPluginOptions.of(offering)
+    if not posix_options.enable_posix_account:
         return None
-    if plugin_options.get("uid_source", "pool") == "user_attribute":
+    if posix_options.uid_source == "user_attribute":
         return user.uid_number
     # The allocator only needs the principal behind the consumer, which for a
     # user account is the Waldur user -- so an unsaved row is enough to ask with.

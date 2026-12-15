@@ -15,6 +15,7 @@ from waldur_core.structure import data_access as structure_data_access
 from waldur_core.structure import hooks as structure_hooks
 from waldur_core.structure import views as structure_views
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.resources import filters as resources_filters
 from waldur_mastermind.marketplace.usage import utils as usage_utils
 
@@ -243,7 +244,7 @@ def _resolve_access_subnet_offerings(access_subnet, customer, uuids):
     for offering in offerings:
         if offering.id in already_scoped:
             continue
-        if not (offering.plugin_options or {}).get("enable_resource_access_subnets"):
+        if not LifecyclePluginOptions.of(offering).enable_resource_access_subnets:
             raise exceptions.ValidationError(
                 {
                     "offerings": _("Access subnets are not enabled for offering %s.")
@@ -322,7 +323,7 @@ def _get_access_subnet_resource_impact(customer, request, subnet_uuid):
     rows = []
     for resource in resources:
         offering = resource.offering
-        options = offering.plugin_options or {}
+        lifecycle_options = LifecyclePluginOptions.of(offering)
         own = org_addresses.get(offering.id, [])
         provider = defaults.get(offering.id, [])
 
@@ -361,9 +362,7 @@ def _get_access_subnet_resource_impact(customer, request, subnet_uuid):
                 "project_name": resource.project.name,
                 "offering_uuid": offering.uuid.hex,
                 "offering_name": offering.name,
-                "concealment_enabled": bool(
-                    options.get("conceal_subnet_restricted_resources")
-                ),
+                "concealment_enabled": lifecycle_options.conceal_subnet_restricted_resources,
                 "unrestricted": not addresses,
                 "addresses": addresses,
                 "packed": packed,

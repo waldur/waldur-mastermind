@@ -46,12 +46,12 @@ from waldur_rancher.executors import ClusterCreateExecutor, ClusterDeleteExecuto
 from waldur_rancher.serializers import RancherClusterCreateSerializer
 
 from . import const, serializers
-from .options import RancherPluginOptions
+from .options import RancherPluginOptions, RancherSecretOptions
 
 
-def _require_option[T](value: T | None, name: str) -> T:
+def _require_option[T](value: T | None, name: str, kind: str = "plugin") -> T:
     if value is None:
-        raise ValueError(f"Managed Rancher offering is missing plugin option {name!r}.")
+        raise ValueError(f"Managed Rancher offering is missing {kind} option {name!r}.")
     return value
 
 
@@ -134,9 +134,10 @@ class RancherCreateProcessor(processors.AbstractCreateResourceProcessor):
         operations users would be able to perform on underlying nodes.
         """
         offering = self.order.offering
-        provider_customer = Customer.objects.get(
-            uuid=offering.secret_options["customer_uuid"]
+        customer_uuid = _require_option(
+            RancherSecretOptions.of(offering).customer_uuid, "customer_uuid", "secret"
         )
+        provider_customer = Customer.objects.get(uuid=customer_uuid)
         consumer_project = self.order.project
         consumer_customer = consumer_project.customer
         project_name = " / ".join(
@@ -395,6 +396,7 @@ class RancherCreateProcessor(processors.AbstractCreateResourceProcessor):
         tenants: list[os_models.Tenant],
     ) -> list[os_models.Instance]:
         options = RancherPluginOptions.of(self.order.offering)
+        secret_options = RancherSecretOptions.of(self.order.offering)
         instances = []
         for tenant in tenants:
             flavor_name = _require_option(
@@ -410,7 +412,9 @@ class RancherCreateProcessor(processors.AbstractCreateResourceProcessor):
                     "Unable to create load balance because OpenStack flavor does not exist."
                 )
 
-            base_image_name = self.order.offering.secret_options["base_image_name"]
+            base_image_name = _require_option(
+                secret_options.base_image_name, "base_image_name", "secret"
+            )
             try:
                 image = os_models.Image.objects.get(
                     settings=tenant.service_settings, name=base_image_name
@@ -445,8 +449,13 @@ class RancherCreateProcessor(processors.AbstractCreateResourceProcessor):
             data_volume_type_name = (
                 options.managed_rancher_load_balancer_data_volume_type_name
             )
-            cloud_init_template = self.order.offering.secret_options.get(
-                "managed_rancher_load_balancer_cloud_init_template"
+            # Required, as before the typed options: without it the load
+            # balancer VM would boot with no configuration at all. An empty
+            # template is still accepted.
+            cloud_init_template = _require_option(
+                secret_options.managed_rancher_load_balancer_cloud_init_template,
+                "managed_rancher_load_balancer_cloud_init_template",
+                "secret",
             )
 
             system_volume_type = os_models.VolumeType.objects.get(

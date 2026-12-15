@@ -29,6 +29,10 @@ from waldur_mastermind.marketplace.posix import models as posix_models
 from waldur_mastermind.marketplace.posix import (
     project_groups as provider_project_groups,
 )
+from waldur_mastermind.marketplace.posix.options import (
+    GLAuthPluginOptions,
+    GLAuthSecretOptions,
+)
 from waldur_mastermind.marketplace.resource_projects import (
     models as resource_projects_models,
 )
@@ -38,7 +42,7 @@ logger = logging.getLogger(__name__)
 
 
 def generate_offering_password_hash(offering: catalog_models.Offering):
-    password = offering.secret_options.get("shared_user_password")
+    password = GLAuthSecretOptions.of(offering).shared_user_password
     if password:
         password_hash = hashlib.sha256()
         password_hash.update(password.encode("utf-8"))
@@ -116,6 +120,7 @@ def generate_glauth_records_for_offering_users(
             users_with_access.add(user_id)
 
     password_sha256 = generate_offering_password_hash(offering)
+    glauth_options = GLAuthPluginOptions.of(offering)
     users = []
     groups = []
 
@@ -166,9 +171,9 @@ def generate_glauth_records_for_offering_users(
         custom_attributes = {
             "preferredUsername": [username],
         }
-        if offering.plugin_options.get("emit_display_name"):
+        if glauth_options.emit_display_name:
             custom_attributes["displayName"] = [user.get_full_name()]
-        if offering.plugin_options.get("emit_waldur_username"):
+        if glauth_options.emit_waldur_username:
             custom_attributes["waldurUsername"] = [user.username]
 
         user_dict = {
@@ -350,19 +355,14 @@ def _compute_role_groups(offering, *, resource_filter=None):
     ``plugin_options['resource_project_role_map']`` — roles outside
     the maps are skipped (mirrors MR 433's translator).
     """
-    plugin_options = offering.plugin_options or {}
-    resource_role_map = plugin_options.get("resource_role_map") or {}
-    rp_role_map = plugin_options.get("resource_project_role_map") or {}
+    glauth_options = GLAuthPluginOptions.of(offering)
+    resource_role_map = glauth_options.resource_role_map
+    rp_role_map = glauth_options.resource_project_role_map
     if not resource_role_map and not rp_role_map:
         return []
 
-    resource_template = plugin_options.get(
-        "resource_role_group_template", "${resource_slug}_${role_name}"
-    )
-    rp_template = plugin_options.get(
-        "resource_project_role_group_template",
-        "${resource_slug}_${rp_uuid_short}_${role_name}",
-    )
+    resource_template = glauth_options.resource_role_group_template
+    rp_template = glauth_options.resource_project_role_group_template
 
     if resource_filter is not None:
         resources_qs = resources_models.Resource.objects.filter(pk=resource_filter.pk)

@@ -29,6 +29,7 @@ from waldur_core.configuration import config
 from waldur_core.core.chart_spec import MAX_SERIES, chart, series
 
 from . import allowlist, insights
+from .options import FirecrestPluginOptions
 
 logger = logging.getLogger(__name__)
 
@@ -69,10 +70,10 @@ def is_monitoring_enabled(offering) -> bool:
     The user's token is sent there, so the URL must be on the allowlist for
     the same reason as FirecREST's.
     """
-    options = offering.plugin_options or {}
-    api_url = (options.get(API_URL_OPTION) or "").rstrip("/")
+    options = FirecrestPluginOptions.of(offering)
+    api_url = (options.slurm_monitor_api_url or "").rstrip("/")
     return bool(
-        api_url and options.get(CLUSTER_OPTION) and api_url in allowed_api_urls()
+        api_url and options.slurm_monitor_cluster_name and api_url in allowed_api_urls()
     )
 
 

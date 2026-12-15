@@ -7,9 +7,9 @@ user, and the workspace confines jobs to the allocation's Slurm account.
 """
 
 from waldur_firecrest.client import FirecrestException
-from waldur_firecrest.monitoring import CLUSTER_OPTION, MonitorException
+from waldur_firecrest.monitoring import MonitorException
+from waldur_firecrest.options import FirecrestPluginOptions
 from waldur_firecrest.workspace import (
-    SYSTEM_NAME_OPTION,
     HpcWorkspace,
     WorkspaceUnavailable,
     is_firecrest_enabled,
@@ -39,12 +39,14 @@ class AllocationNotResolved(Exception):
 
 
 def allocation_summary(resource) -> dict:
-    options = resource.offering.plugin_options or {}
+    options = FirecrestPluginOptions.of(resource.offering)
     return {
         "uuid": resource.uuid.hex,
         "name": resource.name,
         "account": resource.backend_id,
-        "cluster": options.get(SYSTEM_NAME_OPTION) or options.get(CLUSTER_OPTION) or "",
+        "cluster": options.firecrest_system_name
+        or options.slurm_monitor_cluster_name
+        or "",
         # Without FirecREST, jobs can be followed but not submitted or cancelled.
         "can_run_jobs": is_firecrest_enabled(resource.offering),
         "offering": resource.offering.name,

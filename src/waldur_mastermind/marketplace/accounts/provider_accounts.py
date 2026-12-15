@@ -9,6 +9,7 @@ from django.utils.translation import gettext as _
 from waldur_mastermind.marketplace import utils
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.accounts.options import OfferingUserPluginOptions
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OFFERING_USER_ALLOWED_OFFERING_TYPES,
@@ -19,6 +20,7 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.posix import glauth as posix_glauth
 from waldur_mastermind.marketplace.posix import ids as posix_ids
 from waldur_mastermind.marketplace.posix import models as posix_models
+from waldur_mastermind.marketplace.posix.options import GLAuthPluginOptions
 
 POLICY = utils.UsernameGenerationPolicy
 ACCOUNT_SETTINGS = tuple(catalog_models.Offering.ACCOUNT_SETTING_DEFAULTS)
@@ -80,10 +82,10 @@ def _known_uid(offering, account) -> int | None:
     uid = (account.backend_metadata or {}).get("uidnumber")
     if uid:
         return uid
-    options = offering.plugin_options or {}
-    if not options.get("enable_posix_account", True):
+    posix_options = GLAuthPluginOptions.of(offering)
+    if not posix_options.enable_posix_account:
         return None
-    if options.get("uid_source", "pool") == "user_attribute":
+    if posix_options.uid_source == "user_attribute":
         return account.user.uid_number
     pool = posix_ids.resolve(offering)
     if pool is None or not pool.manages(posix_ids.UID):
@@ -125,10 +127,11 @@ def _example(offering, settings) -> dict:
     policy = settings["username_generation_policy"][0]
     if policy == POLICY.ANONYMIZED.value:
         prefix = settings["username_anonymized_prefix"][0]
-        options = offering.plugin_options or {}
+        posix_options = GLAuthPluginOptions.of(offering)
         uid = None
-        if options.get("enable_posix_account", True) and (
-            options.get("uid_source", "pool") != "user_attribute"
+        if (
+            posix_options.enable_posix_account
+            and posix_options.uid_source != "user_attribute"
         ):
             uid = posix_ids.peek_next_value(posix_ids.resolve(offering), posix_ids.UID)
         username = f"{prefix}{uid}" if uid is not None else f"{prefix}<UID>"
@@ -245,9 +248,9 @@ def glauth_offerings(provider) -> list:
         offering
         for offering in account_offerings(provider)
         if offering.uses_provider_accounts
-        and (offering.plugin_options or {}).get(
-            "service_provider_can_create_offering_user"
-        )
+        and OfferingUserPluginOptions.of(
+            offering
+        ).service_provider_can_create_offering_user
     ]
 
 

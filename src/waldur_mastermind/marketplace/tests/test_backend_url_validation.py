@@ -6,6 +6,9 @@ from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.tests import factories, fixtures
+from waldur_mastermind.marketplace_rancher import (
+    serializers as rancher_serializers,
+)
 
 # Schemes BackendURLValidator allows, and values it must refuse. ftp/ftps are
 # valid to Django's stock URLValidator, so accepting them would mean the field
@@ -41,7 +44,7 @@ INVALID_BACKEND_URLS = (
 
 SERIALIZER_CASES = (
     (
-        catalog_serializers.RancherSecretOptionsSerializer,
+        rancher_serializers.RancherSecretOptionsSerializer,
         "backend_url",
         {},
     ),
@@ -66,7 +69,7 @@ SERIALIZER_CASES = (
 class BackendURLSerializerValidationTest(test.APITestCase):
     def test_optional_backend_url_may_be_omitted(self):
         for serializer_class in (
-            catalog_serializers.RancherSecretOptionsSerializer,
+            rancher_serializers.RancherSecretOptionsSerializer,
             catalog_serializers.MergedSecretOptionsSerializer,
         ):
             with self.subTest(serializer=serializer_class.__name__):

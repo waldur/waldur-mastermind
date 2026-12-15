@@ -97,6 +97,7 @@ from waldur_mastermind.marketplace.catalog import limits as catalog_limits
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import offering_checks
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
@@ -876,9 +877,9 @@ def update_resource_options(
                     "old_limits": resource.limits,
                 },
             )
-        elif resource.offering.plugin_options.get(
-            "create_orders_on_resource_option_change"
-        ):
+        elif LifecyclePluginOptions.of(
+            resource.offering
+        ).create_orders_on_resource_option_change:
             order = place_resource_order(
                 resource=resource,
                 actor=actor,

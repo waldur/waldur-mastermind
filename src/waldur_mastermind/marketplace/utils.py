@@ -6,32 +6,20 @@ Part of the marketplace kernel: it imports no domain. Component limits are in
 
 import datetime
 import logging
-from enum import Enum
 from functools import lru_cache
 
 from django.urls import get_resolver
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
+from waldur_mastermind.marketplace.enums import (  # noqa: F401
+    UsernameGenerationPolicy,
+)
 from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
     narrow_limit_value,
 )
 
 logger = logging.getLogger(__name__)
-
-
-class UsernameGenerationPolicy(Enum):
-    SERVICE_PROVIDER = (
-        "service_provider"  # SP should manually submit username for the offering users
-    )
-    # Usernames are <prefix><posix uid>, e.g. "anonym_9001", or a per-offering
-    # counter ("anonym_00001") when no POSIX UID resolves. The prefix comes from
-    # the "username_anonymized_prefix" account setting (offering, else provider).
-    ANONYMIZED = "anonymized"
-    FULL_NAME = "full_name"  # Usernames are constructed using first and last name of users with numerical suffix, e.g. "john_doe_01"
-    WALDUR_USERNAME = "waldur_username"  # Using username field of User model
-    FREEIPA = "freeipa"  # Using username field of waldur_freeipa.Profile model
-    IDENTITY_CLAIM = "identity_claim"  # Using username from external IDP system
 
 
 def parse_date(date_str: str | int | None) -> datetime.date | None:

@@ -37,6 +37,7 @@ from waldur_mastermind.marketplace.slurm_qos import models as slurm_qos_models
 
 from . import allowlist, insights, monitoring, outputs, scripts, software
 from .client import FirecrestClient, FirecrestException
+from .options import FirecrestPluginOptions
 
 API_URL_OPTION = "firecrest_api_url"
 SYSTEM_NAME_OPTION = "firecrest_system_name"
@@ -105,10 +106,10 @@ def is_firecrest_enabled(offering) -> bool:
     to it is the user's own identity provider token: without the allowlist a
     provider could collect the tokens of everyone using its offering.
     """
-    options = offering.plugin_options or {}
-    api_url = (options.get(API_URL_OPTION) or "").rstrip("/")
+    options = FirecrestPluginOptions.of(offering)
+    api_url = (options.firecrest_api_url or "").rstrip("/")
     return bool(
-        api_url and options.get(SYSTEM_NAME_OPTION) and api_url in allowed_api_urls()
+        api_url and options.firecrest_system_name and api_url in allowed_api_urls()
     )
 
 
@@ -222,11 +223,17 @@ class HpcWorkspace:
 
     @property
     def api_url(self) -> str:
-        return self.offering.plugin_options[API_URL_OPTION]
+        url = FirecrestPluginOptions.of(self.offering).firecrest_api_url
+        if not url:
+            raise WorkspaceUnavailable(NEEDS_FIRECREST)
+        return url
 
     @property
     def system(self) -> str:
-        return self.offering.plugin_options[SYSTEM_NAME_OPTION]
+        system = FirecrestPluginOptions.of(self.offering).firecrest_system_name
+        if not system:
+            raise WorkspaceUnavailable(NEEDS_FIRECREST)
+        return system
 
     @property
     def account(self) -> str:
@@ -333,10 +340,13 @@ class HpcWorkspace:
             raise WorkspaceUnavailable(
                 "This offering is not connected to an allowed cluster monitor."
             )
-        access_token = self._access_token(
-            monitoring.token_audience(
-                self.offering.plugin_options[monitoring.API_URL_OPTION]
+        options = FirecrestPluginOptions.of(self.offering)
+        if not options.slurm_monitor_api_url:
+            raise WorkspaceUnavailable(
+                "This offering is not connected to an allowed cluster monitor."
             )
+        access_token = self._access_token(
+            monitoring.token_audience(options.slurm_monitor_api_url)
         )
         if not self.has_firecrest:
             self._check_monitor_identity(access_token)
@@ -345,10 +355,14 @@ class HpcWorkspace:
     @cached_property
     def monitor(self) -> monitoring.MonitorClient:
         access_token = self.check_monitor_access()
-        options = self.offering.plugin_options
+        options = FirecrestPluginOptions.of(self.offering)
+        if not options.slurm_monitor_api_url or not options.slurm_monitor_cluster_name:
+            raise WorkspaceUnavailable(
+                "This offering is not connected to an allowed cluster monitor."
+            )
         return monitoring.MonitorClient(
-            options[monitoring.API_URL_OPTION],
-            options[monitoring.CLUSTER_OPTION],
+            options.slurm_monitor_api_url,
+            options.slurm_monitor_cluster_name,
             access_token,
             on_behalf_of=self._on_behalf_of,
         )

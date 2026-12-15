@@ -2,6 +2,7 @@ from django.db import transaction
 from django.db.models import F
 
 from waldur_mastermind.marketplace.catalog.models import Offering, OfferingComponent
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
     OfferingStates,
@@ -140,7 +141,7 @@ def evaluate_usage_limit_on_daily_usage_report(
 
 
 def _schedule_usage_limit_evaluation(resource: Resource):
-    action = resource.offering.plugin_options.get("action_on_usage_limit")
+    action = LifecyclePluginOptions.of(resource.offering).action_on_usage_limit
     if action not in (UsageLimitAction.PAUSE, UsageLimitAction.DOWNSCALE):
         return
 
@@ -165,7 +166,7 @@ def evaluate_usage_limit_on_component_change(
         return
     if instance.billing_type != BillingTypes.LIMIT:
         return
-    action = instance.offering.plugin_options.get("action_on_usage_limit")
+    action = LifecyclePluginOptions.of(instance.offering).action_on_usage_limit
     if action not in (UsageLimitAction.PAUSE, UsageLimitAction.DOWNSCALE):
         return
 
@@ -193,7 +194,7 @@ def evaluate_usage_limit_on_resource_limit_change(
     """
     if created or not instance.tracker.has_changed("limits"):
         return
-    action = instance.offering.plugin_options.get("action_on_usage_limit")
+    action = LifecyclePluginOptions.of(instance.offering).action_on_usage_limit
     if action not in (UsageLimitAction.PAUSE, UsageLimitAction.DOWNSCALE):
         return
 

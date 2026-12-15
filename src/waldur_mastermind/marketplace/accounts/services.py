@@ -41,6 +41,7 @@ from waldur_mastermind.marketplace import utils as marketplace_utils
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.accounts.options import OfferingUserPluginOptions
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     CourseAccountState,
@@ -248,9 +249,9 @@ def create_offering_user(
     username: str | None = None,
 ) -> accounts_models.OfferingUser:
     """Create an ``OfferingUser`` through the provider-scope-aware creator."""
-    if not (offering.plugin_options or {}).get(
-        "service_provider_can_create_offering_user"
-    ):
+    if not OfferingUserPluginOptions.of(
+        offering
+    ).service_provider_can_create_offering_user:
         raise rf_exceptions.ValidationError(
             _("It is not allowed to create users for current offering.")
         )

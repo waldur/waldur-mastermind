@@ -34,6 +34,7 @@ class MarketplaceRancherConfig(AppConfig):
                 resource_importer=importers.import_cluster,
                 pull_resource_executor=rancher_executors.ClusterPullExecutor,
                 plugin_options_serializer=serializers.RancherPluginOptionsSerializer,
+                secret_options_serializer=serializers.RancherSecretOptionsSerializer,
             )
         )
 
