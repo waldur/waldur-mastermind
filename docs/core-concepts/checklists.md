@@ -223,6 +223,60 @@ Processed single file response:
 }
 ```
 
+**Uploading a file apart from the answers:**
+
+Base64 grows each file by a third, and every new file then travels in one
+`submit_answers` request. A client can instead upload each file on its own,
+as `multipart/form-data`, to `upload_answer_file`:
+
+```http
+POST /api/{app}/{uuid}/upload_answer_file/
+Content-Type: multipart/form-data
+
+question_uuid=<FILE or MULTIPLE_FILES question>
+file=<the file>
+```
+
+The file is held to the question's allowed types, MIME types, size and PDF
+page limits (400 naming the limit otherwise), under the same permissions as
+`submit_answers`. The response (201) holds the entry to send in the answer
+(`name`, `size`, `mime_type`, `stored_file_id`), the question's `limit` and
+the earlier uploads this one `discarded`:
+
+```json
+{
+  "name": "compliance_report.pdf",
+  "size": 1234,
+  "mime_type": "application/pdf",
+  "stored_file_id": "550e8400e29b41d4a716446655440000",
+  "limit": 1,
+  "discarded": [
+    {"stored_file_id": "6fa459eae29b41d4a716446655440001", "name": "draft.pdf"}
+  ]
+}
+```
+
+`submit_answers` accepts that `stored_file_id` only from the user who uploaded
+it, for the same question of the same checklist completion. Of an
+already-stored file entry it saves only `name`, `size`, `mime_type` and
+`stored_file_id`: extra keys, such as `limit` and `discarded` when the whole
+upload response is sent back, are ignored.
+
+Of the files a user uploaded to a question that no saved answer names yet,
+only as many as one answer may hold are kept, the newest: `limit` is 1 for
+FILE, `max_files_count` for MULTIPLE_FILES, and null (nothing discarded) when
+MULTIPLE_FILES sets no count. An upload that pushes earlier ones beyond the
+limit deletes their files and lists them in `discarded`, so a client can tell
+the user which files were replaced. Sending a discarded `stored_file_id` to
+`submit_answers` afterwards is refused with 400: "“draft.pdf”: replaced by a
+newer upload to the question '…', which keeps at most 1 unsaved file(s). Send
+the newer upload, or upload this file again."
+
+A file no answer names is deleted by the daily `cleanup-unclaimed-answer-files`
+task once it is seven days old.
+
+Base64 `{name, content}` entries keep working, alone or beside uploaded ones.
+
 **Validation Scenarios:**
 
 - **Document Management**: Restrict to office documents with `["application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"]`
@@ -517,6 +571,7 @@ The core checklist module provides ViewSet mixins for integration into other app
 - `GET /{app}/{uuid}/checklist/` - Get checklist questions with user's answers
 - `GET /{app}/{uuid}/completion_status/` - Get completion status
 - `POST /{app}/{uuid}/submit_answers/` - Submit answers (including answer removal)
+- `POST /{app}/{uuid}/upload_answer_file/` - Upload one file for a file question (multipart), for `submit_answers` to name
 - `GET /{app}/checklist-template/?parent_uuid={parent_uuid}` - Get checklist template for creating new objects
 
 **ReviewerChecklistMixin** - For reviewers (with sensitive review logic):

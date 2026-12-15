@@ -208,6 +208,7 @@ class OnboardingVerificationViewSet(UserChecklistMixin, core_views.ActionsViewSe
         "partial_update": [CHANGES_VERIFICATION],
         "destroy": [CHANGES_VERIFICATION],
         "submit_answers": [CHANGES_VERIFICATION],
+        "upload_answer_file": [CHANGES_VERIFICATION],
         "run_validation": [CHANGES_VERIFICATION],
         "create_customer": [CHANGES_VERIFICATION],
         "available_checklists": [access.authenticated()],
@@ -229,6 +230,23 @@ class OnboardingVerificationViewSet(UserChecklistMixin, core_views.ActionsViewSe
         if checklist_type is None:
             checklist_type = checklist_enums.ChecklistTypes.ONBOARDING_INTENT_DATA
         return obj.get_or_create_checklist_completion(checklist_type)
+
+    def get_answer_file_completion(self, obj, request):
+        """The completion of the checklist, customer or intent, that holds the
+        question the file is uploaded for, as submit_answers finds it."""
+        question_uuid = request.data.get("question_uuid")
+        for checklist_type in (
+            checklist_enums.ChecklistTypes.ONBOARDING_CUSTOMER_DATA,
+            checklist_enums.ChecklistTypes.ONBOARDING_INTENT_DATA,
+        ):
+            completion = obj.get_or_create_checklist_completion(checklist_type)
+            if (
+                completion
+                and completion.checklist
+                and completion.checklist.questions.filter(uuid=question_uuid).exists()
+            ):
+                return completion
+        return self.get_checklist_completion(obj)
 
     @extend_schema(
         description="Get checklist with questions and existing answers. "
@@ -478,6 +496,7 @@ class OnboardingVerificationViewSet(UserChecklistMixin, core_views.ActionsViewSe
             "checklist": "checklist_permissions",
             "completion_status": "completion_status_permissions",
             "submit_answers": "submit_answers_permissions",
+            "upload_answer_file": "upload_answer_file_permissions",
             "available_checklists": "available_checklists_permissions",
         }
 

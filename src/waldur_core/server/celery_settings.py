@@ -257,6 +257,11 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": timedelta(hours=24),
         "args": (),
     },
+    "cleanup-unclaimed-answer-files": {
+        "task": "waldur_core.checklist.cleanup_unclaimed_answer_files",
+        "schedule": timedelta(hours=24),
+        "args": (),
+    },
     "expire-stale-verifications": {
         "task": "waldur_core.onboarding.expire_stale_verifications",
         "schedule": timedelta(hours=1),

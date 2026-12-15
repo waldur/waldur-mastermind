@@ -1476,6 +1476,32 @@ def stored_file_ids(question, answer_data) -> set[str]:
     }
 
 
+# What an answer keeps of an already-stored file: the entry the upload
+# returns, as files sent inline are stored.
+STORED_FILE_ENTRY_KEYS = ("name", "size", "mime_type", "stored_file_id")
+
+
+def trim_stored_file_entries(question, answer_data):
+    """A file answer with only the entry keys in each already-stored file,
+    so that whatever else a client sends with it, such as the rest of the
+    upload's response, is not saved. Files sent inline are kept as sent."""
+    if question.question_type not in FILE_QUESTION_TYPES:
+        return answer_data
+
+    def trim(entry):
+        if (
+            isinstance(entry, dict)
+            and "stored_file_id" in entry
+            and "content" not in entry
+        ):
+            return {key: entry[key] for key in STORED_FILE_ENTRY_KEYS if key in entry}
+        return entry
+
+    if isinstance(answer_data, list):
+        return [trim(entry) for entry in answer_data]
+    return trim(answer_data)
+
+
 class AnswerSubmitSerializer(serializers.Serializer):
     """Generic serializer for submitting checklist answers."""
 
@@ -1596,6 +1622,7 @@ class AnswerSubmitSerializer(serializers.Serializer):
         if answer_data is not None:
             self._refuse_files_from_elsewhere(question, completion, answer_data)
             self._refuse_repeated_files(question, answer_data)
+            attrs["answer_data"] = trim_stored_file_entries(question, answer_data)
 
         errors = self._rows_broken_by_shown_columns(completion).get(question.id)
         if errors:
@@ -1846,7 +1873,8 @@ class AnswerSubmitSerializer(serializers.Serializer):
         elsewhere -- another completion, or another question with other
         limits -- is therefore refused: only one this question already holds
         may be sent again, which is what a client resaving the answers it
-        loaded does.
+        loaded does, or one the sender uploaded to this question of this
+        completion with ``upload_answer_file``.
         """
         sent = stored_file_ids(question, answer_data)
         if not sent:
@@ -1860,10 +1888,142 @@ class AnswerSubmitSerializer(serializers.Serializer):
         ):
             held |= stored_file_ids(None, data)
         if sent - held:
+            held |= self._uploaded_here(question, completion, sent - held)
+        if sent - held:
+            self._refuse_discarded_uploads(question, completion, sent - held)
             raise serializers.ValidationError(
                 f"Answer to the question '{question}' names a stored file that "
                 "was not uploaded to this question. Upload the file instead."
             )
+
+    def _uploaded_here(self, question, completion, ids):
+        """Those of ``ids`` that name a file the sender uploaded to this
+        question of this completion."""
+        by_hex = {utils.uuid_hex_or_none(file_id): file_id for file_id in ids}
+        by_hex.pop(None, None)
+        uploaded = self._uploads(question, completion, by_hex).filter(
+            discarded_at__isnull=True, file__isnull=False
+        )
+        return {
+            by_hex[file_uuid.hex]
+            for file_uuid in uploaded.values_list("stored_file_id", flat=True)
+        }
+
+    def _refuse_discarded_uploads(self, question, completion, ids):
+        """Refuse a file the sender uploaded to this question and that was
+        discarded for newer uploads, saying so."""
+        by_hex = {utils.uuid_hex_or_none(file_id): file_id for file_id in ids}
+        by_hex.pop(None, None)
+        discarded = list(
+            self._uploads(question, completion, by_hex)
+            .filter(discarded_at__isnull=False)
+            .values_list("name", flat=True)
+        )
+        if not discarded:
+            return
+        limit = models.UploadedAnswerFile.limit_for(question)
+        raise serializers.ValidationError(
+            _(
+                "%(files)s: replaced by a newer upload to the question "
+                "'%(question)s', which keeps at most %(limit)s unsaved "
+                "file(s). Send the newer upload, or upload this file again."
+            )
+            % {
+                "files": ", ".join(f"“{name}”" for name in sorted(discarded)),
+                "question": question,
+                "limit": limit,
+            }
+        )
+
+    def _uploads(self, question, completion, by_hex):
+        """The sender's uploads to this question of this completion among
+        the file ids ``by_hex`` holds."""
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not by_hex or not completion.pk or user is None or user.is_anonymous:
+            return models.UploadedAnswerFile.objects.none()
+        return models.UploadedAnswerFile.objects.filter(
+            completion=completion,
+            question=question,
+            user=user,
+            stored_file_id__in=list(by_hex),
+        )
+
+
+class AnswerFileUploadSerializer(serializers.Serializer):
+    """One file for a file question, sent apart from the answers."""
+
+    question_uuid = serializers.UUIDField(
+        help_text=_("The FILE or MULTIPLE_FILES question the file answers.")
+    )
+    file = serializers.FileField(allow_empty_file=True)
+
+    def validate(self, attrs):
+        completion = self.context["completion"]
+        question = completion.checklist.questions.filter(
+            uuid=attrs["question_uuid"]
+        ).first()
+        if question is None:
+            raise serializers.ValidationError(
+                {"question_uuid": _("The question does not belong to this checklist.")}
+            )
+        if question.question_type not in FILE_QUESTION_TYPES:
+            raise serializers.ValidationError(
+                {"question_uuid": _("The question does not take files.")}
+            )
+        upload = attrs["file"]
+        name = upload.name or ""
+        # The size first: it reads nothing, while the other checks read the
+        # file and may count its pages in a child process.
+        error = question.file_size_error(name, upload.size)
+        if error is None:
+            content = upload.read()
+            try:
+                attrs["mime_type"] = question.check_file_content(name, content)
+            except ValueError as e:
+                error = str(e)
+            except Exception:
+                error = _("The file could not be read.")
+        if error:
+            raise serializers.ValidationError(
+                {"file": f"{question.description}: {error}"}
+            )
+        attrs.update(question=question, name=name, content=content)
+        return attrs
+
+
+class DiscardedAnswerFileSerializer(serializers.Serializer):
+    """An earlier upload deleted to make room for a newer one."""
+
+    stored_file_id = serializers.CharField()
+    name = serializers.CharField()
+
+
+class AnswerFileUploadResponseSerializer(serializers.Serializer):
+    """A file stored for a question: the entry an answer names it by, and
+    the earlier uploads it replaced."""
+
+    name = serializers.CharField()
+    size = serializers.IntegerField()
+    mime_type = serializers.CharField()
+    stored_file_id = serializers.CharField()
+    limit = serializers.IntegerField(
+        allow_null=True,
+        help_text=_(
+            "How many of the caller's uploads to the question that no saved "
+            "answer names are kept: the number of files one answer may hold "
+            "(1 for a FILE question). Null if there is no limit."
+        ),
+    )
+    discarded = DiscardedAnswerFileSerializer(
+        many=True,
+        help_text=_(
+            "The caller's earlier uploads to the question, not yet named by a "
+            "saved answer, that this upload pushed beyond the limit: their "
+            "files are deleted, and submit_answers refuses their "
+            "stored_file_id. Empty when none were."
+        ),
+    )
 
 
 class ChecklistCompletionSerializer(serializers.ModelSerializer):
