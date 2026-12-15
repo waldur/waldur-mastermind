@@ -4,7 +4,10 @@ from django.contrib.contenttypes.models import ContentType
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.support import models as support_models
+
+from .options import SupportPluginOptions
 
 logger = logging.getLogger(__name__)
 
@@ -64,3 +67,10 @@ def add_issue(sender, fields, **kwargs):
     """Add an issue field to the serializer."""
     fields["issue"] = serializers.SerializerMethodField()
     setattr(sender, "get_issue", get_issue)
+
+
+SupportPluginOptionsSerializer = serializer_from_options(
+    SupportPluginOptions,
+    "SupportPluginOptionsSerializer",
+    module=__name__,
+)

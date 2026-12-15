@@ -10,7 +10,7 @@ from rest_framework import serializers
 
 from waldur_mastermind.marketplace.option_registry import PairedResourceOption
 from waldur_mastermind.marketplace.option_registry.builtins import WithPolicy
-from waldur_mastermind.marketplace_k8s import egress, sites
+from waldur_mastermind.marketplace_k8s import egress, sites, tickets
 from waldur_mastermind.marketplace_k8s.constants import (
     K8S_CLUSTER_CONFIG_FIELD_TYPE,
     K8S_EGRESS_RULES_FIELD_TYPE,
@@ -37,6 +37,9 @@ class K8sClusterConfig(WithPolicy, name=K8S_CLUSTER_CONFIG_FIELD_TYPE):
     # load_balancer is left out: clusters ordered before it existed lack it
     # and had one, which a rule on a flag would read as unticked.
     visible_if_keys = ("install_longhorn", "topology")
+
+    def value_for_provider(self, option, value, order):
+        return tickets.resolve_sites(order, value)
 
     def check_definition(self, attrs):
         # default_configs is optional; without it, the frontend shows

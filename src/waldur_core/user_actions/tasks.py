@@ -423,9 +423,7 @@ def send_user_action_notification(user_uuid):
         "actions_url": core_utils.format_homeport_link("profile/"),
     }
 
-    core_utils.broadcast_mail(
-        "user_actions", "notification_digest", context, [user.email]
-    )
+    core_utils.broadcast_mail("user_actions", "notification_digest", context, [user])
     logger.info(
         f"Sent action notification to {user.username}: "
         f"{user.action_count} total, {high_urgency_count} high urgency"
@@ -479,7 +477,7 @@ def send_action_digest_notifications():
             }
 
             core_utils.broadcast_mail(
-                "user_actions", "notification_digest", context, [user.email]
+                "user_actions", "notification_digest", context, [user]
             )
             logger.info(
                 f"Sent action digest to {user.username}: "

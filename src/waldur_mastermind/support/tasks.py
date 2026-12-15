@@ -206,6 +206,7 @@ def _notify_helpdesk_about_comment(
             },
             recipients,
             headers=get_issue_thread_headers(issue.uuid),
+            scope=issue,
         )
     except Exception:
         logger.exception(
@@ -1057,7 +1058,7 @@ def comment_reaches_caller(comment) -> bool:
     return caller is not None and _comment_author_user(comment) != caller
 
 
-def get_helpdesk_comment_recipients(comment, caller_is_told=False) -> list[str]:
+def get_helpdesk_comment_recipients(comment, caller_is_told=False) -> list:
     """Who on the helpdesk to tell about a comment from outside it.
 
     The assignee owns the ticket once it has one, so they alone are told;
@@ -1080,7 +1081,7 @@ def get_helpdesk_comment_recipients(comment, caller_is_told=False) -> list[str]:
     ):
         # An assignee who is also the caller has been told already, and the
         # ticket is theirs, so nobody else needs to be.
-        return [] if assignee == caller else [assignee.email]
+        return [] if assignee == caller else [assignee]
 
     # No reachable assignee: an agent who has left, or who switched
     # notifications off, must not swallow the reply. Fall back to the whole
@@ -1089,12 +1090,13 @@ def get_helpdesk_comment_recipients(comment, caller_is_told=False) -> list[str]:
     personnel = get_helpdesk_personnel().exclude(
         pk__in=[user.pk for user in (author, caller) if user is not None]
     )
-    return list(personnel.values_list("email", flat=True).distinct())
+    return list(personnel.order_by("id"))
 
 
-def get_helpdesk_personnel_emails() -> list[str]:
-    """Addresses of the people who work the operator's helpdesk."""
-    return list(get_helpdesk_personnel().values_list("email", flat=True).distinct())
+def get_helpdesk_personnel_recipients() -> list:
+    """The people who work the operator's helpdesk, as users: one mail per
+    account, as the old address query sent (it was distinct per account)."""
+    return list(get_helpdesk_personnel().order_by("id"))
 
 
 @shared_task(name="waldur_mastermind.support.notify_staff_new_issue")
@@ -1112,7 +1114,7 @@ def notify_staff_new_issue(issue_id):
     except models.Issue.DoesNotExist:
         return
 
-    recipients = get_helpdesk_personnel_emails()
+    recipients = get_helpdesk_personnel_recipients()
     if not recipients:
         logger.info(
             "No staff or support user is available to notify about issue %s.",
@@ -1127,6 +1129,7 @@ def notify_staff_new_issue(issue_id):
             {"issue": issue},
             recipients,
             headers=get_issue_thread_headers(issue.uuid),
+            scope=issue,
         )
     except Exception:
         logger.exception(
@@ -1287,7 +1290,7 @@ def notify_ticket_escalated(issue_id, reason):
     if config.WALDUR_SUPPORT_ACTIVE_BACKEND_TYPE != backend.SupportBackendType.BASIC:
         return
 
-    recipients = get_helpdesk_personnel_emails()
+    recipients = get_helpdesk_personnel_recipients()
     if not recipients:
         logger.info(
             "No staff or support user is available to notify about the escalation of issue %s.",
@@ -1302,6 +1305,7 @@ def notify_ticket_escalated(issue_id, reason):
             {"issue": issue, "reason": reason},
             recipients,
             headers=get_issue_thread_headers(issue.uuid),
+            scope=issue,
         )
     except Exception:
         logger.exception(

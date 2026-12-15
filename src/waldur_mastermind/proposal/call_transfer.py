@@ -517,11 +517,14 @@ def export_call(call, sections=None):
                     else None,
                 },
                 "plan": ro.plan.name if ro.plan else None,
+                # The form asked on each request, named as the application
+                # form is: the portal's form of that name.
+                "request_checklist": _checklist_ref(ro.request_checklist),
                 "resource_templates": [_dump(t) for t in ro.ordered_templates],
                 "offering_components": _components(ro),
             }
             for ro in call.requestedoffering_set.select_related(
-                "offering", "offering__customer", "plan"
+                "offering", "offering__customer", "plan", "request_checklist"
             )
             .prefetch_related(
                 Prefetch(
@@ -1200,6 +1203,21 @@ class _Importer:
                     f"Plan '{plan_name}' of offering '{offering.name}'",
                 )
             self._assign(requested, values, context, _REQUESTED_OFFERING_EXCLUDED)
+            if values.get("request_checklist") is not None:
+                form = self._checklist(
+                    values["request_checklist"],
+                    f"Request form of offering '{offering.name}'",
+                    f"{context}.request_checklist",
+                )
+                if form is not None and form.checklist_type != (
+                    checklist_enums.ChecklistTypes.RESOURCE_REQUEST
+                ):
+                    self.warn(
+                        f"{context}.request_checklist: '{form.name}' is not a "
+                        "resource request form, skipped."
+                    )
+                    form = None
+                requested.request_checklist = form
             self._validate(requested, context)
             requested.save()
             templates = self._list(
@@ -2006,6 +2024,7 @@ _NESTED_KEYS = frozenset(
         "science_sub_domains",
         "offering",
         "plan",
+        "request_checklist",
         "resource_templates",
         "offering_components",
         "pools",

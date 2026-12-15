@@ -166,7 +166,10 @@ field, refuse a proposal whose required fields are empty.
   supporting documents to some of the formats accepted everywhere (`pdf`,
   `png`, `jpeg`, `doc`, `docx`, `odt`); empty, the default, accepts them all.
   An upload in another format is refused, and so is submitting a proposal that
-  holds one, with `can_submit` naming the files to remove.
+  holds one, with `can_submit` naming the files to remove. Whatever the
+  setting, a supporting document's content must be the format its extension
+  names: a DOCX renamed `.pdf` is refused even where both are accepted, and a
+  `.doc` must be a Word document, not another Office compound file.
 - **Tightening is locked once the call has proposals.** A field cannot be made
   required, the minimum cannot be raised, and the accepted formats cannot
   narrow, while the call has proposals:
@@ -851,6 +854,18 @@ for the call) and the `field` that fixes it, so the UI can open that setting.
   domain-panel and round-step rules once those features are configured.
 - **Info**: roles the call managers assign by hand, and each step that differs
   from the template the call was created from.
+
+The form rules read the questions of the call's forms: a file question that
+accepts every file type, a multi-select offering only Yes and No, two questions
+with the same text (questions shown on a condition, including those in a
+conditional section, and those of different repeating groups, aside) and a form
+or section with no question to answer are warnings; a step that requires its
+form while no question in it must always be answered, and questions outside a
+form's sections, are info. A form finding also carries `form`, `form_uuid`,
+`question` and `question_uuid`. On a call they cover the application form and
+the step forms that the call owns and no other call uses; on a template, the
+step forms its document carries, without uuids. Activation skips the form
+rules, since none of them is an error.
 
 `activate` runs the same check and refuses the call with every error at once,
 as `{"detail": ..., "workflow_check": [...]}`. There is no override.

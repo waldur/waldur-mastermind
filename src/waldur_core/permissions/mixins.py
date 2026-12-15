@@ -89,13 +89,15 @@ class PermissionMixin:
         """Return all connected to scope users"""
         raise NotImplementedError
 
-    def get_user_mails(self, role=None):
+    def get_mailable_users(self, role=None):
+        """The connected users who may be mailed: with an address,
+        notifications on."""
         return (
-            self.get_users(role)
-            .exclude(email="")
-            .exclude(notifications_enabled=False)
-            .values_list("email", flat=True)
+            self.get_users(role).exclude(email="").exclude(notifications_enabled=False)
         )
+
+    def get_user_mails(self, role=None):
+        return self.get_mailable_users(role).values_list("email", flat=True)
 
 
 def get_permission_aggregates() -> list[type[Model]]:

@@ -1,8 +1,10 @@
+import datetime
 from types import SimpleNamespace
 from unittest import mock
 
 from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase
+from django.utils import formats
 from rest_framework import serializers
 
 from waldur_mastermind.common.cidr import CIDR_POLICY_KEYS, CidrOptionPolicySerializer
@@ -16,13 +18,13 @@ from waldur_mastermind.marketplace.catalog.serializers import (
 )
 from waldur_mastermind.marketplace.option_registry import (
     OptionSchema,
+    get_hidden_options,
     validate_options,
 )
 from waldur_mastermind.marketplace.option_registry import registry as registry_module
 from waldur_mastermind.marketplace_k8s.serializers import (
     K8sDefaultConfigurationSerializer,
 )
-from waldur_mastermind.marketplace_support import utils as support_utils
 
 # The type enum of an offering's option definitions in the API, in its order.
 API_TYPE_ENUM = (
@@ -96,6 +98,14 @@ class BuiltinOptionTypesTest(SimpleTestCase):
             set(option_types.names(lambda t: not t.stored_with_values)),
             {"component_sum", "secret"},
         )
+        self.assertEqual(having("comparable"), {"integer", "money"})
+        self.assertEqual(having("is_quantity"), {"integer"})
+        self.assertEqual(having("sensitive"), {"secret"})
+        self.assertEqual(
+            set(option_types.names(lambda t: t.value_when_missing is not None)),
+            {"boolean"},
+        )
+        self.assertIs(option_types.by_name("boolean").value_when_missing, False)
         self.assertEqual(
             option_types.by_name("k8s_cluster_config").visible_if_keys,
             ("install_longhorn", "topology"),
@@ -472,6 +482,63 @@ class OptionTypeHooksTest(SimpleTestCase):
         )
 
 
+class StoredFormsTest(SimpleTestCase):
+    def test_an_integer_counts_its_number_and_its_text_as_one_value(self):
+        integer = option_types.by_name("integer")
+        self.assertEqual(integer.stored_forms("5"), [5, "5"])
+        self.assertEqual(integer.stored_forms(5), [5, "5"])
+        self.assertEqual(integer.stored_forms("five"), ["five"])
+
+    def test_other_types_keep_the_value_as_given(self):
+        self.assertEqual(option_types.by_name("string").stored_forms("5"), ["5"])
+        self.assertEqual(option_types.by_name("select_string").stored_forms("a"), ["a"])
+
+
+class OptionTypeVisibilityTest(SimpleTestCase):
+    """A type answers for itself what a visible_if rule on its options may say
+    and what it means; neither the offering serializer nor get_hidden_options
+    names it."""
+
+    def test_a_declared_type_decides_visibility_by_its_own_rules(self):
+        with option_types.temporary():
+
+            class Size(option_types.OptionType, name="test_size"):
+                value_field = serializers.IntegerField
+                controls_visibility = True
+
+                def visible_if_values_valid(self, option, values):
+                    return all(isinstance(value, int) for value in values)
+
+                def visible_if_matches(self, option, value, values):
+                    return value in values
+
+            size = option_types.get("test_size")
+            option = {"type": "test_size"}
+            self.assertIsNone(size.visible_if_error(option, "in", (), [1, 2]))
+            self.assertIsNotNone(size.visible_if_error(option, "in", (), ["big"]))
+
+            options = {
+                "size": option,
+                "disk": {
+                    "type": "string",
+                    "visible_if": {"field": "size", "values": [2]},
+                },
+            }
+            self.assertEqual(get_hidden_options(options, {"size": 1}), {"disk"})
+            self.assertEqual(get_hidden_options(options, {"size": 2}), set())
+
+    def test_a_type_that_does_not_control_visibility_refuses_a_rule(self):
+        string = option_types.get("string")
+        self.assertIsNotNone(string.visible_if_error({}, "in", (), ["a"]))
+        self.assertFalse(string.visible_if_matches({}, "a", ["a"]))
+
+    def test_a_switch_refuses_not_empty_and_reads_missing_as_unticked(self):
+        boolean = option_types.get("boolean")
+        self.assertIsNotNone(boolean.visible_if_error({}, "not_empty", (), []))
+        self.assertTrue(boolean.visible_if_matches({}, None, [False]))
+        self.assertTrue(boolean.visible_if_matches({}, "true", [True]))
+
+
 class ResourcePickerTypesTest(SimpleTestCase):
     def test_openstack_pickers_are_the_openstack_plugin_s(self):
         expected = {
@@ -494,13 +561,39 @@ class ResourcePickerTypesTest(SimpleTestCase):
             )
             self.assertEqual(option_type.references_offering_type, offering_type)
             self.assertIs(option_type.value_field, value_field)
-            self.assertEqual(support_utils.picked_offering_type(name), offering_type)
         self.assertEqual(
             set(option_types.names(lambda t: t.references_offering_type)),
             set(expected),
         )
-        self.assertIsNone(support_utils.picked_offering_type("string"))
-        self.assertIsNone(support_utils.picked_offering_type("no_such_type"))
+        self.assertIsNone(option_types.by_name("string").references_offering_type)
+        self.assertIsNone(option_types.by_name("no_such_type").references_offering_type)
+
+
+class ValueRenderingTest(SimpleTestCase):
+    """A type with a rendering of its own answers how its value reads; any
+    other leaves the value to the document."""
+
+    def test_rich_text_reads_without_its_tags(self):
+        html_text = option_types.by_name("html_text")
+        self.assertEqual(
+            html_text.value_as_text("<p>Line one</p><p>Line <b>two</b></p>"),
+            "Line one Line two",
+        )
+        self.assertEqual(html_text.value_as_text("<p></p>"), "")
+
+    def test_a_date_reads_as_a_date(self):
+        date_type = option_types.by_name("date")
+        self.assertEqual(
+            date_type.value_as_text("2026-12-14"),
+            formats.date_format(datetime.date(2026, 12, 14), "DATE_FORMAT"),
+        )
+        self.assertIsNone(date_type.value_as_text("not a date"))
+
+    def test_other_types_leave_the_value_to_the_document(self):
+        string = option_types.by_name("string")
+        self.assertIsNone(string.value_as_text("a"))
+        self.assertEqual(string.value_for_provider({}, "a", None), "a")
+        self.assertIsNone(string.provider_text("Label", {}, "a", None))
 
 
 class OptionSchemaTest(SimpleTestCase):

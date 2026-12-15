@@ -102,6 +102,7 @@ PUBLIC_SURFACE = {
     "queries",
     "events",
     "plugins",
+    "plugin_options",
     "processors",
     "api_extensions",
     "order_checks",

@@ -6,6 +6,7 @@ from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
 
+from waldur_mastermind.marketplace import option_registry
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import OrderStates, OrderTypes, ResourceStates
 from waldur_mastermind.marketplace.orders import models as orders_models
@@ -19,20 +20,6 @@ def get_unique_options(options):
         for name, option in (options or {}).items()
         if isinstance(option, dict) and option.get("unique")
     ]
-
-
-def _unique_option_candidates(option, value):
-    """Stored forms of a value that count as the same value.
-
-    Attributes are stored as submitted, so an integer option may hold 5 or "5".
-    """
-    if option.get("type") == "integer":
-        try:
-            number = int(value)
-        except (TypeError, ValueError):
-            return [value]
-        return [number, str(number)]
-    return [value]
 
 
 # Update orders whose new_options have not been written to the resource yet.
@@ -94,7 +81,7 @@ def validate_unique_options(
         value = values.get(name)
         if value is None or value == "":
             continue
-        candidates = _unique_option_candidates(options[name], value)
+        candidates = option_registry.of(options[name]).stored_forms(value)
         query = Q()
         for candidate in candidates:
             query |= Q(**{f"{field}__contains": {name: candidate}})

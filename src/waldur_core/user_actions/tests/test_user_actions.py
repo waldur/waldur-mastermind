@@ -3,12 +3,18 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
+from django.core import mail
 from django.db import DatabaseError, OperationalError
 from django.test import TestCase
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.helpers import (
+    enable_notifications,
+    mailed_addresses,
+    recorded_recipients,
+)
 from waldur_core.user_actions import models, providers, tasks
 from waldur_core.user_actions.handlers import (
     register_cleanup_handler,
@@ -1078,3 +1084,45 @@ class IntegrationTests(TestCase):
         # All invalid actions should be gone
         for action in invalid_actions:
             self.assertFalse(models.UserAction.objects.filter(id=action.id).exists())
+
+
+@override_config(
+    USER_ACTIONS_ENABLED=True,
+    USER_ACTIONS_HIGH_URGENCY_NOTIFICATION=True,
+)
+class DigestRecipientTests(APITestCase):
+    """The digest is recorded against the user it is about
+    (waldur/waldur-mastermind#1654)."""
+
+    def setUp(self):
+        enable_notifications("user_actions.notification_digest")
+        self.user = User.objects.create_user(
+            username="digest", email="digest@example.com"
+        )
+        models.UserAction.objects.create(
+            user=self.user,
+            action_type="test_action",
+            title="Urgent",
+            description="",
+            urgency="high",
+            content_type=ContentType.objects.get_for_model(User),
+            object_id=self.user.id,
+        )
+
+    def test_the_daily_digest_records_the_user(self):
+        tasks.send_action_digest_notifications()
+
+        self.assertEqual(mailed_addresses(mail.outbox), ["digest@example.com"])
+        self.assertEqual(
+            recorded_recipients("user_actions.notification_digest"),
+            {(self.user, "digest@example.com")},
+        )
+
+    def test_the_staff_triggered_digest_records_the_user(self):
+        tasks.send_user_action_notification(self.user.uuid.hex)
+
+        self.assertEqual(mailed_addresses(mail.outbox), ["digest@example.com"])
+        self.assertEqual(
+            recorded_recipients("user_actions.notification_digest"),
+            {(self.user, "digest@example.com")},
+        )

@@ -357,5 +357,5 @@ def notify_report_closed(report_uuid):
             "report": report,
             "link": format_homeport_link("profile/feedback/"),
         },
-        [report.user.email],
+        [report.user],
     )

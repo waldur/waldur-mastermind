@@ -18,11 +18,13 @@ from waldur_core.permissions.utils import (
 )
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace.posix import models as posix_models
 from waldur_mastermind.marketplace.shared.validators import validate_posix_path
 
 from . import ids as posix_ids
 from . import project_groups
+from .options import GLAuthPluginOptions
 
 # Who PosixIdPoolSerializer.validate lets create a pool: the permission held on
 # the organization of the service provider or offering the request names.
@@ -975,3 +977,10 @@ class AdoptableProjectSerializer(serializers.Serializer):
         allow_null=True,
         help_text=_("The project's group at the provider, if it has one."),
     )
+
+
+GLAuthPluginOptionsSerializer = serializer_from_options(
+    GLAuthPluginOptions,
+    "GLAuthPluginOptionsSerializer",
+    module=__name__,
+)

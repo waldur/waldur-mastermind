@@ -3,7 +3,7 @@ import logging
 
 from celery import shared_task
 from django.contrib.contenttypes.models import ContentType
-from django.db.models import Count, Max, Q
+from django.db.models import Count, F, Max, Q
 from django.utils import timezone
 
 from waldur_core.configuration import config
@@ -27,6 +27,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.site_agent import models as site_agent_models
 from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 from waldur_mastermind.marketplace_site_agent import enums, models, utils
@@ -34,24 +35,78 @@ from waldur_mastermind.marketplace_site_agent import enums, models, utils
 logger = logging.getLogger(__name__)
 
 
+# An agent counts as serving an offering when it registered for it and was
+# heard from within this time: a restart, a service update or a processor run.
+AGENT_SEEN_WITHIN = datetime.timedelta(days=7)
+
+# How long the reconcile waits before asking again about a resource whose
+# agent has not refreshed its last_sync.
+RECONCILE_BACK_OFF = datetime.timedelta(hours=1)
+
+# Resources the reconcile asks about per offering and run.
+RECONCILE_BATCH_PER_OFFERING = 50
+
+
+def _offerings_with_recent_agents(offering_ids):
+    """Those of ``offering_ids`` with an agent identity heard from lately."""
+    since = timezone.now() - AGENT_SEEN_WITHIN
+    return set(
+        models.AgentIdentity.objects.filter(offering_id__in=offering_ids)
+        .filter(
+            Q(last_restarted__gte=since)
+            | Q(modified__gte=since)
+            | Q(agentservice__modified__gte=since)
+            | Q(agentservice__agentprocessor__last_run__gte=since)
+        )
+        .values_list("offering_id", flat=True)
+        .distinct()
+    )
+
+
 def get_offering_ids_for_active_subscriptions(observable_object_type: str):
-    """Get all offering IDs linked to active subscriptions with the specified type."""
-    # Get active subscriptions and their users in a single query
+    """Offerings an agent serves for the type: the offerings the periodic
+    safety nets (stale-resource reconcile, pending-order reminders) send to.
+
+    An offering counts when something can receive its events of this type:
+
+    * a subscription queue registered for it and the type, by an active user;
+    * a unified consumer queue bound to it (below);
+    * an offering an active subscriber can see, whose site agent registered an
+      identity for it and was heard from within AGENT_SEEN_WITHIN. This covers
+      agents that subscribe without registering per-offering queues.
+
+    Seeing an offering is not enough on its own. A staff subscriber sees every
+    site agent offering, served or not, and the resources of an offering no
+    agent serves are never synced: sent to every run, they would take every
+    other resource's turn.
+    """
     active_subscriptions = logging_models.EventSubscription.objects.filter(
         user__is_active=True,
         observable_objects__contains=[{"object_type": observable_object_type}],
     ).select_related("user")
 
-    # Get all available offerings by combining results from each user
-    offering_ids = set()
+    site_agent_offerings = catalog_models.Offering.objects.filter(
+        type=SITE_AGENT_OFFERING
+    )
+    queued_offering_uuids = logging_models.EventSubscriptionQueue.objects.filter(
+        event_subscription__user__is_active=True,
+        object_type=observable_object_type,
+    ).values_list("offering_uuid", flat=True)
+    offering_ids = set(
+        site_agent_offerings.filter(uuid__in=queued_offering_uuids).values_list(
+            "id", flat=True
+        )
+    )
+
+    visible_ids = set()
     for subscription in active_subscriptions:
-        user_offerings = (
+        visible_ids.update(
             catalog_models.Offering.objects.all()
             .filter_for_user(subscription.user)
             .filter(type=SITE_AGENT_OFFERING)
             .values_list("id", flat=True)
         )
-        offering_ids.update(user_offerings)
+    offering_ids |= _offerings_with_recent_agents(visible_ids - offering_ids)
 
     # Also count offerings covered by a UNIFIED consumer bound directly to them
     # (how register_queue binds a migrated site agent). Without this, an operator
@@ -59,11 +114,7 @@ def get_offering_ids_for_active_subscriptions(observable_object_type: str):
     # after cut-over — would silently drop the migrated offering from these hourly
     # safety-net tasks (stale-resource resync, pending-order reminders).
     offering_ct = ContentType.objects.get_for_model(catalog_models.Offering)
-    site_agent_offering_ids = set(
-        catalog_models.Offering.objects.filter(type=SITE_AGENT_OFFERING).values_list(
-            "id", flat=True
-        )
-    )
+    site_agent_offering_ids = set(site_agent_offerings.values_list("id", flat=True))
     consumer_scopes = (
         logging_models.EventConsumerScope.objects.filter(
             content_type=offering_ct,
@@ -143,25 +194,45 @@ def mark_offering_backend_as_disconnected_after_timeout():
 
 @shared_task(name="waldur_mastermind.marketplace_site_agent.sync_resources")
 def sync_resources():
-    """
-    Sync resources that haven't been updated in the last hour.
-    Processes only resources that users have subscribed to receive updates for.
+    """Ask site agents again about resources they have not synced for an hour.
+
+    The reconcile of agents that take events: a message an agent missed is
+    sent again. Only offerings an agent serves are considered, at most
+    RECONCILE_BATCH_PER_OFFERING resources of each per run, and a resource
+    asked about is not asked again for RECONCILE_BACK_OFF. Resources never
+    asked come first, then those asked longest ago, so a resource whose agent
+    never confirms (and keeps its old last_sync) waits its turn instead of
+    taking everyone else's.
+
+    The message is sent even when its content equals the last one sent: the
+    point is to resend what the agent may have missed.
     """
     offering_ids = get_offering_ids_for_active_subscriptions(
         logging_enums.ObservableObjectType.RESOURCE.value
     )
 
-    # Get resources that need updating
-    one_hour_ago = timezone.now() - datetime.timedelta(hours=1)
-    resources = resources_models.Resource.objects.filter(
-        offering__id__in=offering_ids,
-        last_sync__lte=one_hour_ago,
+    now = timezone.now()
+    due = resources_models.Resource.objects.filter(
+        last_sync__lte=now - datetime.timedelta(hours=1),
         state__in=[ResourceStates.OK, ResourceStates.ERRED],
-    ).order_by("last_sync")[:50]
+    ).filter(
+        Q(last_sync_requested__isnull=True)
+        | Q(last_sync_requested__lte=now - RECONCILE_BACK_OFF)
+    )
 
-    # Push updates in bulk
-    for resource in resources:
-        utils.push_resource_update_message(resource)
+    for offering_id in sorted(offering_ids):
+        resources = list(
+            due.filter(offering_id=offering_id).order_by(
+                F("last_sync_requested").asc(nulls_first=True), "last_sync"
+            )[:RECONCILE_BATCH_PER_OFFERING]
+        )
+        if not resources:
+            continue
+        resources_services.record_sync_requests(
+            resource_ids=[resource.id for resource in resources], when=now
+        )
+        for resource in resources:
+            utils.push_resource_update_message(resource, force=True)
 
 
 @shared_task(name="waldur_mastermind.marketplace_site_agent.sync_resource")

@@ -8,7 +8,12 @@ from rest_framework import status
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.enums import ReviewStates
-from waldur_core.core.tests.helpers import override_waldur_core_settings
+from waldur_core.core.tests.helpers import (
+    enable_notifications,
+    mailed_addresses,
+    override_waldur_core_settings,
+    recorded_recipients,
+)
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.permissions.models import Role, UserRole
@@ -884,10 +889,10 @@ class RequestNotificationRecipientsTest(BaseInvitationTest):
             ["contact@example.com", "ops@example.com", "second@example.com"],
         )
 
-    @mock.patch("waldur_core.users.tasks.broadcast_mail")
-    def test_notification_includes_both_owners_and_customer_emails(
-        self, mock_broadcast
-    ):
+    def test_notification_includes_both_owners_and_customer_emails(self):
+        # The owners are recorded as users, the configured address as an
+        # address (waldur/waldur-mastermind#1654).
+        enable_notifications("users.permission_request_submitted")
         self.customer.email = "owner-contact@example.com"
         self.customer.save()
         invitation = factories.CustomerGroupInvitationFactory(scope=self.customer)
@@ -895,20 +900,26 @@ class RequestNotificationRecipientsTest(BaseInvitationTest):
         tasks.send_mail_notification_about_permission_request_has_been_submitted(
             request.id
         )
-        emails = mock_broadcast.call_args[0][3]
-        self.assertIn(self.customer_owner.email, emails)
-        self.assertIn("owner-contact@example.com", emails)
+        recorded = recorded_recipients("users.permission_request_submitted")
+        self.assertIn((self.customer_owner, self.customer_owner.email), recorded)
+        self.assertIn((None, "owner-contact@example.com"), recorded)
+        self.assertEqual(
+            mailed_addresses(mail.outbox), sorted(email for _, email in recorded)
+        )
 
-    @mock.patch("waldur_core.users.tasks.broadcast_mail")
-    def test_notification_falls_back_to_staff_when_no_recipients(self, mock_broadcast):
+    def test_notification_falls_back_to_staff_when_no_recipients(self):
+        enable_notifications("users.permission_request_submitted")
         customer = structure_factories.CustomerFactory(email="", notification_emails="")
         invitation = factories.CustomerGroupInvitationFactory(scope=customer)
         request = factories.PermissionRequestFactory(invitation=invitation)
         tasks.send_mail_notification_about_permission_request_has_been_submitted(
             request.id
         )
-        mock_broadcast.assert_called_once()
-        self.assertIn(self.staff.email, mock_broadcast.call_args[0][3])
+        self.assertIn(self.staff.email, mailed_addresses(mail.outbox))
+        self.assertIn(
+            (self.staff, self.staff.email),
+            recorded_recipients("users.permission_request_submitted"),
+        )
 
     def test_auto_create_project_invitation_notifies_project_creators(self):
         """For an auto_create_project invitation, owners who can create projects

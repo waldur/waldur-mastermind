@@ -7741,6 +7741,9 @@ class QuestionDependencyValidationTest(TestCase):
         self.text = checklist_factories.QuestionFactory(
             checklist=checklist, question_type="text_input"
         )
+        self.single_select = checklist_factories.QuestionFactory(
+            checklist=checklist, question_type="single_select"
+        )
 
     def tearDown(self):
         shutil.rmtree(self.temp_dir)
@@ -7791,6 +7794,22 @@ class QuestionDependencyValidationTest(TestCase):
         dependency, _ = self._import(self.text, "not_empty", None)
 
         self.assertEqual(dependency.required_answer_value, [])
+
+    def test_a_single_select_condition_may_name_several_options(self):
+        options = [uuid.uuid4().hex, uuid.uuid4().hex, uuid.uuid4().hex]
+        for operator in ("in", "not_in"):
+            with self.subTest(operator=operator):
+                dependency, output = self._import(self.single_select, operator, options)
+
+                self.assertIsNotNone(dependency, output)
+                self.assertEqual(dependency.operator, operator)
+                self.assertEqual(dependency.required_answer_value, options)
+
+    def test_a_single_select_condition_names_at_least_one_option(self):
+        dependency, output = self._import(self.single_select, "in", [])
+
+        self.assertIsNone(dependency)
+        self.assertIn("is not valid for the question", output)
 
 
 class QuestionSectionTest(TestCase):
@@ -7903,6 +7922,141 @@ class QuestionSectionTest(TestCase):
         self.assertEqual(imported.allowed_file_types, [".pdf"])
         self.assertEqual(imported.allowed_mime_types, ["application/pdf"])
         self.assertEqual(imported.max_file_size_mb, 5)
+
+
+class QuestionSettingsImportTest(TestCase):
+    """The import, and an export read back, keep the settings of a question
+    beyond its type: guidance, the answer that sends it to review, and the
+    rich text and Likert options."""
+
+    # Settings that differ from the defaults, by the question type they suit.
+    SETTINGS = {
+        "boolean": {
+            "user_guidance": "Living individuals the project collects data about.",
+            "review_answer_value": True,
+            "operator": "not_equals",
+            "always_show_guidance": False,
+            "guidance_answer_value": True,
+            "guidance_operator": "not_equals",
+        },
+        "rich_text": {
+            "rich_text_char_limit": 2000,
+            "rich_text_toolbar_level": "minimal",
+        },
+        "likert": {
+            "likert_scale_length": 7,
+            "likert_low_label": "Strongly disagree",
+            "likert_high_label": "Strongly agree",
+            "likert_allow_na": True,
+        },
+    }
+    DEFAULTS = {
+        "user_guidance": "",
+        "review_answer_value": [],
+        "operator": "equals",
+        "always_show_guidance": True,
+        "guidance_answer_value": [],
+        "guidance_operator": "equals",
+        "rich_text_char_limit": None,
+        "rich_text_toolbar_level": "standard",
+        "likert_scale_length": None,
+        "likert_low_label": "",
+        "likert_high_label": "",
+        "likert_allow_na": False,
+    }
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.temp_dir)
+        self.path = os.path.join(self.temp_dir, "structure.json")
+        self.checklist = checklist_factories.ChecklistFactory(
+            checklist_type="proposal_compliance"
+        )
+
+    def _import(self, *questions, **options):
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump({"questions": list(questions)}, f)
+        call_command("import_structure", "-i", self.path, stdout=StringIO(), **options)
+
+    def _row(self, question_type, **values):
+        return {
+            "uuid": uuid.uuid4().hex,
+            "checklist_uuid": self.checklist.uuid.hex,
+            "description": f"A {question_type} question",
+            "question_type": question_type,
+            **values,
+        }
+
+    def assert_settings(self, question, settings):
+        for name, value in settings.items():
+            with self.subTest(question_type=question.question_type, setting=name):
+                self.assertEqual(getattr(question, name), value)
+
+    def test_settings_are_imported(self):
+        for question_type, settings in self.SETTINGS.items():
+            row = self._row(question_type, **settings)
+            self._import(row)
+            self.assert_settings(Question.objects.get(uuid=row["uuid"]), settings)
+
+    def test_question_without_them_takes_the_defaults(self):
+        row = self._row("boolean")
+        self._import(row)
+        self.assert_settings(Question.objects.get(uuid=row["uuid"]), self.DEFAULTS)
+
+    def test_settings_round_trip(self):
+        questions = self._existing()
+        call_command("export_structure", "-o", self.path, stdout=StringIO())
+        self.checklist.questions.all().delete()
+        with open(self.path, encoding="utf-8") as f:
+            self._import(*json.load(f)["questions"])
+
+        for question in questions:
+            self.assert_settings(
+                Question.objects.get(uuid=question.uuid),
+                self.SETTINGS[question.question_type],
+            )
+
+    def _existing(self):
+        return [
+            checklist_factories.QuestionFactory(
+                checklist=self.checklist, question_type=question_type, **settings
+            )
+            for question_type, settings in self.SETTINGS.items()
+        ]
+
+    def test_update_from_a_file_without_them_keeps_them(self):
+        # As a file exported before the settings were.
+        questions = self._existing()
+        self._import(
+            *[
+                {**self._row(question.question_type), "uuid": question.uuid.hex}
+                for question in questions
+            ],
+            update=True,
+        )
+        for question in questions:
+            self.assert_settings(
+                Question.objects.get(uuid=question.uuid),
+                self.SETTINGS[question.question_type],
+            )
+
+    def test_update_from_a_file_with_them_writes_them(self):
+        questions = self._existing()
+        self._import(
+            *[
+                {
+                    **self._row(question.question_type),
+                    "uuid": question.uuid.hex,
+                    **self.DEFAULTS,
+                }
+                for question in questions
+            ],
+            update=True,
+        )
+        for question in questions:
+            self.assert_settings(
+                Question.objects.get(uuid=question.uuid), self.DEFAULTS
+            )
 
 
 class ImportCategoryComponentsTest(TestCase):

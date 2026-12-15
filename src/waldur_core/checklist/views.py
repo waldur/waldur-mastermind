@@ -1,9 +1,13 @@
+import contextlib
+
+from django.core.exceptions import ObjectDoesNotExist
+from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, Value
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema
 from rest_framework import exceptions as rf_exceptions
 from rest_framework import permissions as rf_permissions
-from rest_framework import status
+from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
@@ -13,7 +17,16 @@ from waldur_core.core import views as core_views
 from waldur_core.structure import filters as structure_filters
 
 # Structure models imported dynamically to avoid circular dependencies
-from . import answered_changes, copying, filters, models, serializers, utils
+from . import (
+    answered_changes,
+    copying,
+    filters,
+    models,
+    reordering,
+    serializers,
+    utils,
+)
+from .locks import lock_checklists
 
 
 def get_score(num, den):
@@ -96,7 +109,7 @@ class IsStaffOrChecklistEditor(rf_permissions.BasePermission):
         return [access.staff()]
 
 
-class ChecklistEditorMixin:
+class ChecklistEditorMixin(viewsets.ModelViewSet):
     """Staff reach every checklist. Anyone else reaches, through the view's
     ``editor_actions``, only the checklists an app lets them read, and changes
     only those it lets them edit; once people have answered one, only in the
@@ -173,9 +186,36 @@ class ChecklistEditorMixin:
         return self.editable_checklists() is not None
 
 
+@contextlib.contextmanager
+def deleted_meanwhile_not_found():
+    """For reads before the lock: what they follow may be deleted, with its
+    form, by a change that held it."""
+    try:
+        yield
+    except ObjectDoesNotExist:
+        raise rf_exceptions.NotFound()
+
+
+class ChangedMeanwhile(rf_exceptions.APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = "It was moved to another form meanwhile: try again."
+    default_code = "changed_meanwhile"
+
+
 class ChecklistEditGuardMixin(ChecklistEditorMixin):
     """Runs the checklist edit guards before a question, option or dependency
-    is written, so a checklist an app has locked can't be changed from here."""
+    is written, so a checklist an app has locked can't be changed from here.
+
+    Changes to one checklist take turns, as its copies and reorders do: each
+    is checked, then saved, against what the one before it saved, so two can
+    neither undo each other nor between them break a rule, such as a question
+    inside a section that depends on it. A change works out every checklist
+    it touches, locks them all at once in a transaction of its own, then reads
+    and checks what it changes again.
+
+    Conditions across forms, which only staff set, are locked at both ends,
+    not along a chain of them: a loop through a section that spans three or
+    more forms, made by two such changes at once, is not ruled out."""
 
     # The field, on the model and its serializer, that leads to the checklist.
     checklist_field = "question"
@@ -184,6 +224,88 @@ class ChecklistEditGuardMixin(ChecklistEditorMixin):
     @staticmethod
     def _checklist_of(related):
         return related if isinstance(related, models.Checklist) else related.checklist
+
+    def checklists_of(self, related, depends_on=None):
+        """The checklists a change of ``related`` (and, for a condition, of
+        the question it depends on) is checked against."""
+        checklists = [self._checklist_of(related)]
+        if depends_on is not None:
+            checklists.append(depends_on.checklist)
+        return checklists
+
+    def _checklists_of_object(self, obj):
+        return self.checklists_of(
+            getattr(obj, self.checklist_field),
+            getattr(obj, "depends_on_question", None),
+        )
+
+    def _checklists_of_attrs(self, attrs, instance=None):
+        return self.checklists_of(
+            attrs.get(self.checklist_field) or getattr(instance, self.checklist_field),
+            attrs.get("depends_on_question")
+            or getattr(instance, "depends_on_question", None),
+        )
+
+    def checklists_touched_by_destroy(self, obj):
+        """The checklists deleting ``obj`` changes."""
+        return self._checklists_of_object(obj)
+
+    def _check_locked(self, checklists):
+        # Named by the request, but moved meanwhile to a checklist this
+        # request did not lock: it would be checked unguarded.
+        if not {checklist.pk for checklist in checklists} <= getattr(
+            self, "_locked_checklists", set()
+        ):
+            raise ChangedMeanwhile()
+
+    def _locked_write(self, checklists, write):
+        """``write()``, with ``checklists`` locked until it is saved."""
+        with transaction.atomic():
+            self._locked_checklists = set(lock_checklists(checklists))
+            return write()
+
+    def get_object(self):
+        obj = super().get_object()
+        locked = getattr(self, "_locked_checklists", None)
+        # Read again under the lock: moved meanwhile to a checklist this
+        # request did not lock, it would be changed unguarded.
+        if (
+            locked is not None
+            and not {checklist.pk for checklist in self._checklists_of_object(obj)}
+            <= locked
+        ):
+            raise ChangedMeanwhile()
+        return obj
+
+    def create(self, request, *args, **kwargs):
+        # Validated once to tell which checklists it touches, and again,
+        # in ``super().create``, once they are locked.
+        with deleted_meanwhile_not_found():
+            serializer = self.get_serializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            checklists = self._checklists_of_attrs(serializer.validated_data)
+        create = super().create
+        return self._locked_write(checklists, lambda: create(request, *args, **kwargs))
+
+    def update(self, request, *args, **kwargs):
+        # The checklists it is in and those it would move to, or name.
+        with deleted_meanwhile_not_found():
+            instance = self.get_object()
+            serializer = self.get_serializer(
+                instance, data=request.data, partial=kwargs.get("partial", False)
+            )
+            serializer.is_valid(raise_exception=True)
+            checklists = self._checklists_of_object(
+                instance
+            ) + self._checklists_of_attrs(serializer.validated_data, instance)
+        update = super().update
+        return self._locked_write(checklists, lambda: update(request, *args, **kwargs))
+
+    def destroy(self, request, *args, **kwargs):
+        with deleted_meanwhile_not_found():
+            checklists = self.checklists_touched_by_destroy(self.get_object())
+        destroy = super().destroy
+        return self._locked_write(checklists, lambda: destroy(request, *args, **kwargs))
 
     def _validate_editable(self, related):
         utils.validate_checklist_editable(self._checklist_of(related))
@@ -199,12 +321,16 @@ class ChecklistEditGuardMixin(ChecklistEditorMixin):
         pass
 
     def perform_create(self, serializer):
+        self._check_locked(self._checklists_of_attrs(serializer.validated_data))
         self._validate_editable(serializer.validated_data[self.checklist_field])
         if self.limits_answered_changes():
             self.check_answered_create(serializer.validated_data)
         super().perform_create(serializer)
 
     def perform_update(self, serializer):
+        self._check_locked(
+            self._checklists_of_attrs(serializer.validated_data, serializer.instance)
+        )
         # A move to another checklist changes both the old and the new one.
         current = self._checklist_of(getattr(serializer.instance, self.checklist_field))
         self._validate_editable(current)
@@ -221,6 +347,7 @@ class ChecklistEditGuardMixin(ChecklistEditorMixin):
         super().perform_update(serializer)
 
     def perform_destroy(self, instance):
+        self._check_locked(self.checklists_touched_by_destroy(instance))
         self._validate_editable(getattr(instance, self.checklist_field))
         if self.limits_answered_changes():
             self.check_answered_destroy(instance)
@@ -238,7 +365,14 @@ class ChecklistAdminView(ChecklistEditorMixin, core_views.ActionsViewSet):
     filterset_class = filters.ChecklistFilter
     destroy_validators = [validate_checklist_unanswered]
     # Creating and deleting a checklist stay with staff.
-    editor_actions = ("list", "retrieve", "questions", "update", "partial_update")
+    editor_actions = (
+        "list",
+        "retrieve",
+        "questions",
+        "reorder",
+        "update",
+        "partial_update",
+    )
     checklist_lookup = "pk"
 
     def annotate_queryset(self, queryset):
@@ -248,6 +382,18 @@ class ChecklistAdminView(ChecklistEditorMixin, core_views.ActionsViewSet):
             if editable is None
             else Exists(editable.filter(pk=OuterRef("pk")))
         )
+
+    def update(self, request, *args, **kwargs):
+        # Takes turns with changes to its questions (see lock_checklists).
+        with transaction.atomic():
+            lock_checklists([self.get_object()])
+            return super().update(request, *args, **kwargs)
+
+    def destroy(self, request, *args, **kwargs):
+        # Waits for changes to its questions before deleting them with it.
+        with transaction.atomic():
+            lock_checklists([self.get_object()])
+            return super().destroy(request, *args, **kwargs)
 
     def perform_update(self, serializer):
         checklist = serializer.instance
@@ -292,6 +438,38 @@ class ChecklistAdminView(ChecklistEditorMixin, core_views.ActionsViewSet):
             questions, context={"request": request}, many=True
         )
         return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        description=(
+            "Put the checklist's top-level questions in the given order, each "
+            "in the given section or in none. Lists every top-level question "
+            "once; a repeating group's questions keep their place in it. Saves "
+            "all of it or, if one move is refused, none."
+        ),
+        request=serializers.ChecklistReorderSerializer,
+        responses=serializers.QuestionAdminSerializer(many=True),
+    )
+    @action(detail=True, methods=["post"])
+    def reorder(self, request, uuid=None):
+        checklist = self.get_object()
+        serializer = serializers.ChecklistReorderSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        reordering.reorder_questions(
+            checklist,
+            serializer.validated_data["questions"],
+            self.limits_answered_changes(),
+        )
+        questions = answered_changes.with_has_answers(
+            checklist.questions.all()
+            .order_by("order", "id")
+            .select_related("section", "parent")
+        )
+        return Response(
+            serializers.QuestionAdminSerializer(
+                questions, context={"request": request}, many=True
+            ).data,
+            status=status.HTTP_200_OK,
+        )
 
     @extend_schema(
         description=(
@@ -362,8 +540,10 @@ class QuestionsAdminView(ChecklistEditGuardMixin, core_views.ActionsViewSet):
                     "A condition of this question depends on another form: only "
                     "staff can copy it."
                 )
-        utils.validate_checklist_editable(question.checklist)
-        copy = copying.copy_question(question)
+        with transaction.atomic():
+            lock_checklists([question.checklist])
+            utils.validate_checklist_editable(question.checklist)
+            copy = copying.copy_question(question)
         serializer = serializers.QuestionAdminSerializer(
             copy, context={"request": request}
         )
@@ -377,6 +557,17 @@ class QuestionsAdminView(ChecklistEditGuardMixin, core_views.ActionsViewSet):
 
     def check_answered_destroy(self, instance):
         answered_changes.check_question_delete(instance)
+
+    def checklists_touched_by_destroy(self, obj):
+        # Conditions on it, or on a group's questions deleted with it, go
+        # with it, in whichever form they are.
+        dependents = models.QuestionDependency.objects.filter(
+            Q(depends_on_question=obj) | Q(depends_on_question__parent=obj)
+        ).values("question__checklist")
+        return [
+            *super().checklists_touched_by_destroy(obj),
+            *models.Checklist.objects.filter(pk__in=dependents),
+        ]
 
     def perform_destroy(self, instance):
         # Deleting it would delete that form's condition too.

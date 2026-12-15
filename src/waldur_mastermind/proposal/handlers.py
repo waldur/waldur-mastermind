@@ -287,6 +287,14 @@ def create_checklist_completion(sender, instance, created, **kwargs):
         )
 
 
+def create_request_checklist_completion(sender, instance, created, **kwargs):
+    """Give a new resource request its own completion of the call offering's
+    request checklist, when the offering asks questions of each request.
+    Deleted with the request (``RequestedResource.checklist_completions``)."""
+    if created:
+        instance.ensure_request_completion()
+
+
 def delete_checklist_completion(sender, instance, **kwargs):
     """Remove checklist completion tracking when proposal is deleted."""
     proposal_content_type = ContentType.objects.get_for_model(instance)

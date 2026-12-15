@@ -11,6 +11,7 @@ from dateutil.parser import parse as parse_datetime
 from django import forms
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import (
+    ImproperlyConfigured,
     MultipleObjectsReturned,
     ObjectDoesNotExist,
     ValidationError,
@@ -113,16 +114,18 @@ from waldur_mastermind.marketplace.catalog.options import (
     display_limits,
     option_order,
 )
+from waldur_mastermind.marketplace.catalog.plugin_options import (
+    AccountPluginOptions,
+    OfferingResourceDisplayOptions,
+    ProviderAccountOptions,
+    ReleasePluginOptions,
+)
 from waldur_mastermind.marketplace.enums import (
-    DEPLOYMENT_MODE_MANAGED,
-    DEPLOYMENT_MODE_SELF_MANAGED,
-    INSTANCE_METRIC_KEYS,
     LEGACY_SITE_AGENT_OFFERING,
     MAX_LIMIT_DECIMAL_PLACES,
     OPENSTACK_TENANT_OFFERING,
     RESOURCE_SLUG_MAX_LENGTH,
     SWAPPABLE_OFFERING_TYPES,
-    VOLUME_METRIC_KEYS,
     AccountScopes,
     AccountSettingSources,
     BillingModes,
@@ -132,20 +135,17 @@ from waldur_mastermind.marketplace.enums import (
     LimitPeriods,
     OfferingStates,
     RenewalLimitDecreasePolicies,
-    ResourceAction,
-    S3BrowserFlavors,
     SwitchBillingModes,
     UsageLimitAction,
     normalize_offering_type,
 )
+from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace.plugins import manager
 from waldur_mastermind.marketplace.shared.fields import (  # noqa: F401
     MAX_DAILY_USAGE_ITEMS,
     ComponentDailyUsageItemSerializer,
     LimitValueField,
 )
-from waldur_mastermind.marketplace.shared.validators import validate_posix_path
-from waldur_mastermind.marketplace.utils import UsernameGenerationPolicy
 
 PRICE_QUANTUM = Decimal(1).scaleb(-common_mixins.PRICE_DECIMAL_PLACES)
 
@@ -681,107 +681,6 @@ class LifecyclePluginOptionsSerializer(serializers.Serializer):
         return attrs
 
 
-class SupportPluginOptionsSerializer(serializers.Serializer):
-    enable_issues_for_membership_changes = serializers.BooleanField(
-        required=False,
-        help_text="Enable issues for membership changes",
-    )
-    ticket_description_format = serializers.ChoiceField(
-        choices=(
-            ("text", "Text: one line per option"),
-            ("yaml", "YAML: the whole request as one document"),
-        ),
-        required=False,
-        help_text="How a create-order ticket describes the request. 'text' "
-        "(default) writes a line per option; 'yaml' writes the order, "
-        "organization, project, resource and every option as one YAML document, "
-        "with a Kubernetes cluster's sites named and the project's tenants there "
-        "listed.",
-    )
-
-
-class OpenStackPluginOptionsSerializer(serializers.Serializer):
-    pre_flight_check_enabled = serializers.BooleanField(
-        required=False,
-        help_text="Check the tenant's quotas before an instance is ordered",
-    )
-    default_internal_network_mtu = serializers.IntegerField(
-        required=False,
-        min_value=68,
-        max_value=9000,
-        help_text="If set, it will be used as a default MTU for the first network in a tenant",
-    )
-    max_instances = serializers.IntegerField(
-        required=False,
-        min_value=1,
-        help_text="Default limit for number of instances in OpenStack tenant",
-    )
-    max_volumes = serializers.IntegerField(
-        required=False,
-        min_value=1,
-        help_text="Default limit for number of volumes in OpenStack tenant",
-    )
-    max_security_groups = serializers.IntegerField(
-        required=False,
-        min_value=1,
-        help_text="Default limit for number of security groups in OpenStack tenant",
-    )
-    storage_mode = serializers.ChoiceField(
-        required=False,
-        choices=["fixed", "dynamic"],
-        help_text="Storage mode for OpenStack offering",
-    )
-    snapshot_size_limit_gb = serializers.IntegerField(
-        required=False,
-        min_value=1,
-        help_text="Default limit for snapshot size in GB",
-    )
-    lbaas_enabled = serializers.BooleanField(
-        required=False,
-        help_text="If True, Octavia LBaaS (load balancers) is intended to be available for tenants from this offering.",
-    )
-    usage_poll_interval_minutes = serializers.IntegerField(
-        required=False,
-        min_value=15,
-        max_value=1440,
-        help_text="Interval in minutes between usage polling for this offering (default: 60)",
-    )
-    instance_metrics_enabled = serializers.BooleanField(
-        required=False,
-        help_text="Collect custom metrics of the instances in tenants of this "
-        "offering and show them to their projects.",
-    )
-    instance_metrics = serializers.ListField(
-        child=serializers.ChoiceField(
-            choices=INSTANCE_METRIC_KEYS + VOLUME_METRIC_KEYS
-        ),
-        required=False,
-        allow_empty=True,
-        help_text="Instance and volume metrics shown to projects; empty shows "
-        "all of them.",
-    )
-    instance_metrics_poll_interval_minutes = serializers.IntegerField(
-        required=False,
-        min_value=5,
-        max_value=1440,
-        help_text="Minutes between custom metrics polls of each instance in "
-        "tenants of this offering (default: 360).",
-    )
-    billing_source = serializers.ChoiceField(
-        required=False,
-        choices=["quota", "placement"],
-        help_text="Source for OpenStack instance compute ComponentUsage: "
-        "'quota' (flavor-derived Nova quota, default) or 'placement' "
-        "(Placement allocations; also bills VGPU/PCI/custom resource classes).",
-    )
-    bill_inactive_instances = serializers.BooleanField(
-        required=False,
-        help_text="Bill the cores, RAM and other compute of instances that are "
-        "not running (SHUTOFF, SUSPENDED, SHELVED, SHELVED_OFFLOADED) under "
-        "usage-based billing (default: true). Storage is billed either way.",
-    )
-
-
 # Shared validator for POSIX path-like values (login shell, home directory and
 # its offering-level prefix). These sync to LDAP/GLAuth and are consumed by site
 # agents in a root context, so restrict them to safe absolute paths — no spaces,
@@ -802,487 +701,23 @@ def merge_account_options(current: dict | None, changes: dict) -> dict:
     return options
 
 
-class HeappePluginOptionsSerializer(serializers.Serializer):
-    heappe_cluster_id = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        help_text="HEAppE cluster id",
-    )
-    heappe_local_base_path = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        help_text="HEAppE local base path",
-    )
-    heappe_url = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        help_text="HEAppE url",
-    )
-    heappe_username = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        help_text="HEAppE username",
-    )
-    heappe_identifier = serializers.CharField(
-        required=False,
-        # Homeport submits an empty string when the field is cleared.
-        allow_blank=True,
-        allow_null=True,
-        help_text="Identifier of the HEAppE instance this offering targets, "
-        "e.g. 'it4i-heappe-prod'. Lets providers with multiple HEAppE "
-        "deployments disambiguate which one a given offering uses.",
-    )
-    scratch_project_directory = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        help_text="HEAppE scratch project directory",
-    )
-    project_permanent_directory = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        help_text="HEAppE project permanent directory",
-    )
+OfferingResourceDisplayOptionsSerializer = serializer_from_options(
+    OfferingResourceDisplayOptions,
+    "OfferingResourceDisplayOptionsSerializer",
+    module=__name__,
+)
 
+AccountOptionsSerializer = serializer_from_options(
+    AccountPluginOptions,
+    "AccountOptionsSerializer",
+    module=__name__,
+)
 
-class GLAuthPluginOptionsSerializer(serializers.Serializer):
-    enable_posix_account = serializers.BooleanField(
-        required=False,
-        default=True,
-        help_text=(
-            "Manage a POSIX/LDAP account (UID, GID, home directory, login "
-            "shell and GLAuth exposure) for this offering's users. Disable for "
-            "offerings that only need a username."
-        ),
-    )
-    resource_role_map = serializers.DictField(
-        child=serializers.CharField(),
-        required=False,
-        default=dict,
-        help_text=(
-            "Mapping of Waldur role names (on Resource scope) to "
-            "emitted role tokens used in group name rendering. Roles "
-            "outside the map are skipped. Example: "
-            '{"PI": "admin", "Member": "member"}.'
-        ),
-    )
-    resource_project_role_map = serializers.DictField(
-        child=serializers.CharField(),
-        required=False,
-        default=dict,
-        help_text=(
-            "Mapping of Waldur role names (on ResourceProject scope) to "
-            "emitted role tokens. Same semantics as resource_role_map."
-        ),
-    )
-    resource_role_group_template = serializers.CharField(
-        required=False,
-        default="${resource_slug}_${role_name}",
-        help_text=(
-            "string.Template for resource-scope role group names. "
-            "Variables: ${role_name}, ${resource_slug}, ${customer_slug}, ${project_slug}."
-        ),
-    )
-    resource_project_role_group_template = serializers.CharField(
-        required=False,
-        default="${resource_slug}_${rp_uuid_short}_${role_name}",
-        help_text=(
-            "string.Template for resource-project-scope role group "
-            "names. Adds ${rp_uuid}, ${rp_uuid_short}, ${project_name} "
-            "to the variables available for resource-scope templates."
-        ),
-    )
-    uid_source = serializers.ChoiceField(
-        required=False,
-        default="pool",
-        choices=["pool", "user_attribute"],
-        help_text=(
-            "Where each offering user's UID comes from: allocated from the "
-            "POSIX ID pool (default), or taken from the user's uid_number "
-            "attribute (e.g. an OIDC claim). Pair 'user_attribute' with a "
-            "GID-only pool to avoid UID collisions."
-        ),
-    )
-    gid_source = serializers.ChoiceField(
-        required=False,
-        default="pool",
-        choices=["pool", "user_attribute"],
-        help_text=(
-            "Where each offering user's primary GID comes from: the POSIX ID "
-            "pool (default), or the user's primary_gid attribute."
-        ),
-    )
-    emit_display_name = serializers.BooleanField(
-        required=False,
-        default=False,
-        help_text=(
-            "Emit the user's full name as a GLAuth displayName custom "
-            "attribute (rendered to LDAP displayName)."
-        ),
-    )
-    emit_waldur_username = serializers.BooleanField(
-        required=False,
-        default=False,
-        help_text=(
-            "Emit the Waldur username as a GLAuth waldurUsername custom "
-            "attribute, alongside the generated POSIX login name."
-        ),
-    )
-
-
-class RancherPluginOptionsSerializer(serializers.Serializer):
-    deployment_mode = serializers.ChoiceField(
-        required=False,
-        choices=[DEPLOYMENT_MODE_SELF_MANAGED, DEPLOYMENT_MODE_MANAGED],
-        help_text="Rancher deployment mode",
-    )
-    flavors_regex = serializers.CharField(
-        required=False, help_text="Regular expression to limit flavors list"
-    )
-    openstack_offering_uuid_list = serializers.ListSerializer(
-        child=serializers.CharField(validators=[core_utils.validate_uuid]),
-        required=False,
-        help_text="List of UUID of OpenStack offerings where tenant can be created",
-    )
-    managed_rancher_server_flavor_name = serializers.CharField(
-        required=False,
-        help_text="Flavor name for managed Rancher server instances",
-    )
-    managed_rancher_server_system_volume_size_gb = serializers.IntegerField(
-        required=False,
-        help_text="System volume size in GB for managed Rancher server",
-    )
-    managed_rancher_server_system_volume_type_name = serializers.CharField(
-        required=False,
-        help_text="System volume type name for managed Rancher server",
-    )
-    managed_rancher_server_data_volume_size_gb = serializers.IntegerField(
-        required=False,
-        help_text="Data volume size in GB for managed Rancher server",
-    )
-    managed_rancher_server_data_volume_type_name = serializers.CharField(
-        required=False,
-        help_text="Data volume type name for managed Rancher server",
-    )
-    managed_rancher_worker_system_volume_size_gb = serializers.IntegerField(
-        required=False,
-        help_text="System volume size in GB for managed Rancher worker nodes",
-    )
-    managed_rancher_worker_system_volume_type_name = serializers.CharField(
-        required=False,
-        help_text="System volume type name for managed Rancher worker nodes",
-    )
-    managed_rancher_load_balancer_flavor_name = serializers.CharField(
-        required=False,
-        help_text="Flavor name for managed Rancher load balancer",
-    )
-    managed_rancher_load_balancer_system_volume_size_gb = serializers.IntegerField(
-        required=False,
-        help_text="System volume size in GB for managed Rancher load balancer",
-    )
-    managed_rancher_load_balancer_system_volume_type_name = serializers.CharField(
-        required=False,
-        help_text="System volume type name for managed Rancher load balancer",
-    )
-    managed_rancher_load_balancer_data_volume_size_gb = serializers.IntegerField(
-        required=False,
-        help_text="Data volume size in GB for managed Rancher load balancer",
-    )
-    managed_rancher_load_balancer_data_volume_type_name = serializers.CharField(
-        required=False,
-        help_text="Data volume type name for managed Rancher load balancer",
-    )
-    managed_rancher_tenant_max_cpu = serializers.IntegerField(
-        help_text=_("Max number of vCPUs for tenants"),
-        required=False,
-    )
-    managed_rancher_tenant_max_ram = serializers.IntegerField(
-        help_text=_("Max number of RAM for tenants (GB)"),
-        required=False,
-    )
-    managed_rancher_tenant_max_disk = serializers.IntegerField(
-        help_text=_("Max size of disk space for tenants (GB)"),
-        required=False,
-    )
-
-
-class AgentPluginOptionsSerializer(serializers.Serializer):
-    account_name_generation_policy = serializers.ChoiceField(
-        required=False,
-        choices=[None, "project_slug"],
-        help_text="Slurm account name generation policy",
-        default=None,
-        allow_null=True,
-    )
-    enable_display_of_order_actions_for_service_provider = serializers.BooleanField(
-        required=False,
-        help_text="Enable display of order actions for service provider",
-        default=True,
-    )
-    slurm_periodic_policy_enabled = serializers.BooleanField(
-        required=False,
-        help_text="Enable SLURM periodic usage policy configuration. "
-        "When enabled, allows configuring QoS-based threshold enforcement, "
-        "carryover logic, and raw usage resets for site-agent managed SLURM offerings.",
-        default=False,
-    )
-    slurm_maintenance_sync_enabled = serializers.BooleanField(
-        required=False,
-        default=False,
-        help_text="When enabled, the site agent turns published maintenance "
-        "announcements for this offering into Slurm MAINT reservations "
-        "(full outage: all nodes; partial outage: the named partitions), so the "
-        "scheduler holds back jobs that would run into them, and imports "
-        "maintenance reservations made on the cluster as draft announcements.",
-    )
-    enforce_qos = serializers.BooleanField(
-        required=False,
-        default=False,
-        help_text="When enabled, the site agent enforces the offering's QoS "
-        "selection by granting the chosen QoS on the SLURM association "
-        "(QosLevel/DefaultQOS). When disabled (default), QoS is informational "
-        "only — profiles are shown and the selection is recorded on the "
-        "resource, but the agent does not touch SLURM QoS. The agent config "
-        "may override this per deployment.",
-    )
-    enable_s3_browser = serializers.BooleanField(
-        required=False,
-        help_text="Lets consumers browse, download from and manage the buckets "
-        "of an S3 resource in HomePort, through one of its API keys. "
-        "Mastermind signs the S3 calls itself, so it must reach the resource's "
-        "s3_endpoint, and staff must list that host in "
-        "S3_BROWSER_ALLOWED_ENDPOINTS.",
-    )
-    s3_browser_flavor = serializers.ChoiceField(
-        choices=S3BrowserFlavors.CHOICES,
-        required=False,
-        help_text="The kind of S3 gateway behind the resources, which decides "
-        "what the bucket browser reads and shows: bucket sizes only on Ceph, "
-        "and on Garage none of the versioning, ACL, policy, lock, encryption or "
-        "tag details it does not implement. 'generic' (the default) asks for "
-        "every detail and hides those the gateway refuses.",
-    )
-    enable_api_key_provisioning = serializers.BooleanField(
-        required=False,
-        help_text="Declares that the site agent can govern resource API keys "
-        "one by one: request, assign, limit, pause, resume and delete them. "
-        "Without it a resource's keys can only be revealed and rotated. Nothing "
-        "checks the claim: turn it on only if the agent's backend supports "
-        "per-key commands (such as the Envoy AI Gateway); on one that does not "
-        "(such as Ceph S3) every such command errs.",
-    )
-    # Neither has a default: an update that leaves one out keeps what is stored,
-    # and an absent one reads as its documented default.
-    api_key_limits = serializers.BooleanField(
-        required=False,
-        help_text="Lets consumers set spending limits on API keys one by one. "
-        "On unless set to false; needs enable_api_key_provisioning. Turned off, "
-        "no new key limit is accepted, and limits keys already hold stay until "
-        "cleared.",
-    )
-    api_key_daily_usage = serializers.BooleanField(
-        required=False,
-        help_text="Declares that the site agent reports each API key's usage per "
-        "day. Only then are keys offered the day and week periods, and the "
-        "quarter and year, that a component offers to resources; month, and total "
-        "where the component offers it, are offered without it, as they need no "
-        "usage per day. Off unless set; needs enable_api_key_provisioning. Nothing "
-        "checks the claim: turn it on only if the agent reports per-key daily "
-        "usage, or those limits are never reached.",
-    )
-
-
-class OfferingResourceDisplayOptionsSerializer(serializers.Serializer):
-    highlight_backend_id_display = serializers.BooleanField(
-        required=False,
-        default=False,
-        help_text="Defines if backend_id should be shown more prominently by the UI",
-    )
-    backend_id_display_label = serializers.CharField(
-        required=False,
-        default="Backend ID",
-        allow_blank=True,
-        help_text="Label used by UI for showing value of the backend_id",
-    )
-    require_effective_id_for_highlighted_display = serializers.BooleanField(
-        required=False,
-        default=False,
-        help_text="If set to True, highlighted backend ID display is only shown "
-        "when the resource has an effective_id.",
-    )
-    expose_inference_playground = serializers.BooleanField(
-        required=False,
-        default=False,
-        help_text="Show an in-browser inference playground action for resources "
-        "of this offering (for offerings whose resources expose an "
-        "OpenAI-compatible endpoint).",
-    )
-    disabled_resource_actions = serializers.ListField(
-        child=serializers.CharField(),
-        required=False,
-        help_text="List of disabled marketplace resource actions for this offering.",
-    )
-    show_ssh_key_loss_warning = serializers.BooleanField(
-        required=False,
-        default=False,
-        help_text="Show a warning about unrecoverable loss of the SSH "
-        "private key on the OpenStack instance order form.",
-    )
-    hide_api_keys_tab = serializers.BooleanField(
-        required=False,
-        help_text="Hide the API keys tab on resources of this offering.",
-    )
-    display_prepaid_limits_as_total = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, the UI shows each prepaid component as the "
-        "total for the whole subscription (the monthly amount times the months "
-        "ordered) instead of a monthly amount, and the resource's limit_usage "
-        "sums its usage over the whole subscription. Ordering and billing do "
-        "not change.",
-    )
-    show_order_period_totals = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, the UI can show each limit-based component of "
-        "a resource for the whole order period: the usage summed since the "
-        "resource was created against the current limit times the months of "
-        "the order. Ordering, billing and enforcement do not change.",
-    )
-
-    def validate_disabled_resource_actions(self, value):
-        valid_actions = [choice[0] for choice in ResourceAction.CHOICES]
-        for action in value:
-            if action not in valid_actions:
-                raise rf_exceptions.ValidationError(
-                    _("Invalid action: %s. Valid actions are: %s")
-                    % (action, ", ".join(valid_actions))
-                )
-        return value
-
-
-class FirecrestPluginOptionsSerializer(serializers.Serializer):
-    # BackendURLValidator, not URLField: FirecREST commonly sits next to
-    # Waldur under a single-label service name (http://firecrest:5000).
-    firecrest_api_url = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        validators=[BackendURLValidator(schemes=["http", "https"])],
-        help_text="FirecREST v2 API URL users of this SLURM offering work through "
-        "(jobs, files, cluster status). Must also be listed in the "
-        "FIRECREST_ALLOWED_API_URLS setting. Leave empty to run no jobs through "
-        "Waldur; with a slurm-monitor URL the workspace is then read-only.",
-    )
-    firecrest_system_name = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        help_text="Name of the cluster in FirecREST's systems list.",
-    )
-    slurm_monitor_api_url = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        validators=[BackendURLValidator(schemes=["http", "https"])],
-        help_text="slurm-monitor API URL (ending in /api/v2) with the cluster's "
-        "per-job samples (GPU, CPU, memory over time). Must also be listed in the "
-        "SLURM_MONITOR_ALLOWED_API_URLS setting. Leave empty to hide job performance. "
-        "Without FirecREST, the allocations get a read-only workspace from it: "
-        "jobs, their performance, job statistics and software.",
-    )
-    slurm_monitor_cluster_name = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        allow_null=True,
-        help_text="Name of the cluster in slurm-monitor (Sonar's cluster name).",
-    )
-
-
-class ScriptPluginOptionsSerializer(serializers.Serializer):
-    auto_approve_marketplace_script = serializers.BooleanField(
-        required=False,
-        default=True,
-        help_text="If set to False, all orders require manual provider approval, including for service provider owners and staff",
-    )
-
-
-class AccountOptionsSerializer(serializers.Serializer):
-    """Account settings, set on an offering or on its service provider.
-
-    Offerings carry them in ``plugin_options`` and service providers in
-    ``account_options``, under the same keys; this one serializer validates
-    both, so a setting is declared once and means the same on either. An
-    offering's value wins, then its provider's, then the built-in default, and
-    ``Offering.account_settings`` reports what each resolves to.
-
-    No field has a default: an absent key means "inherit", and a declared
-    default would be written into every record saved through the API,
-    shadowing the value it is meant to fall back to. A blank value removes the
-    record's own setting.
-    """
-
-    account_scope = serializers.ChoiceField(
-        required=False,
-        allow_blank=True,
-        choices=AccountScopes.CHOICES,
-        help_text=(
-            "Where accounts are held: 'offering' keeps one account per offering "
-            "(the historical behavior); 'provider' shares one account per user "
-            "across the provider's offerings."
-        ),
-    )
-    username_generation_policy = serializers.ChoiceField(
-        required=False,
-        allow_blank=True,
-        choices=[option.value for option in UsernameGenerationPolicy],
-        help_text="How the usernames of offering users are generated.",
-    )
-    username_anonymized_prefix = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        help_text=(
-            "Prefix for anonymized usernames; the name is the prefix followed by "
-            "the account's POSIX UID."
-        ),
-    )
-    homedir_prefix = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        help_text="Prefix of each account's home directory; the username follows.",
-    )
-    login_shell = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        help_text="Login shell assigned to GLAuth/LDAP accounts.",
-    )
-
-    def validate_homedir_prefix(self, value):
-        # Concatenated with the username into each account's homeDir and synced
-        # to GLAuth/LDAP, so it must be a safe absolute path (no traversal).
-        return validate_posix_path(value, "Home directory prefix")
-
-    def validate_login_shell(self, value):
-        # Assigned as each account's loginShell and synced to GLAuth/LDAP, so it
-        # must be a safe absolute path (same rule as the per-user override).
-        return validate_posix_path(value, "Login shell")
-
-
-class ProviderAccountOptionsSerializer(AccountOptionsSerializer):
-    """A service provider's account options: the shared settings plus its own."""
-
-    project_groups_enabled = serializers.BooleanField(
-        required=False,
-        help_text=(
-            "Give every project with a resource on this provider's offerings one "
-            "POSIX group, with a GID from the provider's POSIX ID pool (its group "
-            "GID range when set). Turning it on also creates the groups of "
-            "projects already using the provider."
-        ),
-    )
+ProviderAccountOptionsSerializer = serializer_from_options(
+    ProviderAccountOptions,
+    "ProviderAccountOptionsSerializer",
+    module=__name__,
+)
 
 
 class InheritedAccountSettingSerializer(serializers.Serializer):
@@ -1316,50 +751,66 @@ class OfferingAccountSettingsSerializer(serializers.Serializer):
     login_shell = AccountSettingSerializer()
 
 
-class ReleasePluginOptionsSerializer(serializers.Serializer):
-    """Whether an offering publishes releases, and the rules for changing them
-    (see catalog.releases)."""
-
-    releases_enabled = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, the offering publishes releases: an order may "
-        "name one through the offering's release option, and a resource may "
-        "move to another under the rules below.",
-    )
-    release_upgrade_policy = serializers.ChoiceField(
-        choices=catalog_releases.UPGRADE_POLICY_CHOICES,
-        required=False,
-        help_text="Which releases a resource may move to: none; patch, within "
-        "its major.minor; minor, within its major version; or any. Any when "
-        "omitted.",
-    )
-    release_allow_downgrade = serializers.BooleanField(
-        required=False,
-        help_text="If set to True, a resource may also move to an earlier release.",
-    )
-    release_minimum_stability = serializers.ChoiceField(
-        choices=catalog_releases.STABILITY_CHOICES,
-        required=False,
-        help_text="The least stable release that may be ordered or moved to: "
-        "stable, rc, beta or alpha. Stable when omitted.",
-    )
+ReleasePluginOptionsSerializer = serializer_from_options(
+    ReleasePluginOptions,
+    "ReleasePluginOptionsSerializer",
+    module=__name__,
+)
 
 
 class MergedPluginOptionsSerializer(
     ReleasePluginOptionsSerializer,
     AccountOptionsSerializer,
     LifecyclePluginOptionsSerializer,
-    OpenStackPluginOptionsSerializer,
-    HeappePluginOptionsSerializer,
-    GLAuthPluginOptionsSerializer,
-    SupportPluginOptionsSerializer,
-    RancherPluginOptionsSerializer,
-    AgentPluginOptionsSerializer,
-    FirecrestPluginOptionsSerializer,
-    ScriptPluginOptionsSerializer,
     OfferingResourceDisplayOptionsSerializer,
 ):
-    pass
+    """Combines catalog's own plugin options with every serializer registered
+    by integrations and marketplace sub-contexts via ``plugins.manager``."""
+
+    def get_fields(self):
+        fields = super().get_fields()
+        for serializer_cls in manager.get_plugin_options_serializers():
+            for name, field in serializer_cls().get_fields().items():
+                if name in fields:
+                    raise ImproperlyConfigured(
+                        f"Duplicate plugin_options field {name!r} declared by "
+                        f"{serializer_cls.__qualname__}."
+                    )
+                fields[name] = field
+        return fields
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        for serializer_cls in manager.get_plugin_options_serializers():
+            has_validate = (
+                serializer_cls.validate is not serializers.Serializer.validate
+            )
+            declared = serializer_cls._declared_fields
+            field_validators = [
+                name
+                for name in declared
+                if name in attrs and hasattr(serializer_cls, f"validate_{name}")
+            ]
+            if not has_validate and not field_validators:
+                continue
+            sub = serializer_cls(context=self.context)
+            sub.parent = self.parent
+            for name in field_validators:
+                validate_method = getattr(sub, f"validate_{name}")
+                try:
+                    attrs[name] = validate_method(attrs[name])
+                except ValidationError as exc:
+                    raise rf_exceptions.ValidationError(
+                        {name: serializers.as_serializer_error(exc)["non_field_errors"]}
+                    )
+                except rf_exceptions.ValidationError as exc:
+                    raise rf_exceptions.ValidationError({name: exc.detail})
+            if has_validate:
+                sub_attrs = {k: attrs[k] for k in sub.get_fields() if k in attrs}
+                validated_sub = sub.validate(sub_attrs)
+                if validated_sub is not None:
+                    attrs.update(validated_sub)
+        return attrs
 
 
 class HeappeSecretOptionsSerializer(serializers.Serializer):
@@ -3475,6 +2926,23 @@ class OfferingOptionsSerializer(serializers.Serializer):
             validators = option.get("validators")
             if not validators:
                 continue
+            # The rule compares this option's value with another's when values
+            # are checked, which only a comparable value allows.
+            if not option_types.of(option).comparable:
+                raise serializers.ValidationError(
+                    {
+                        "options": _(
+                            "Option %(name)s compares its value with another "
+                            "option, so its type must be one of: %(types)s."
+                        )
+                        % {
+                            "name": name,
+                            "types": ", ".join(
+                                option_types.names(lambda t: t.comparable)
+                            ),
+                        }
+                    }
+                )
 
             for validator in validators:
                 target_field = validator.get("target_field")
@@ -3489,8 +2957,7 @@ class OfferingOptionsSerializer(serializers.Serializer):
                             }
                         )
 
-                    target_type = options[target_field].get("type")
-                    if target_type not in ["integer", "money"]:
+                    if not option_types.of(options[target_field]).comparable:
                         raise serializers.ValidationError(
                             {
                                 "options": _(
@@ -3526,108 +2993,20 @@ class OfferingOptionsSerializer(serializers.Serializer):
                     ),
                     params,
                 )
+            # What a rule on the option may say is its type's to answer.
             parent = options[field]
-            parent_type = parent.get("type")
-            operator = rule.get("operator") or VISIBLE_IF_OPERATOR_IN
-            if operator == VISIBLE_IF_OPERATOR_NOT_EMPTY:
-                self._validate_not_empty_visible_if(parent_type, keys, params)
-                continue
-            values = rule["values"]
-            if keys:
-                self._validate_nested_visible_if(parent_type, keys, values, params)
-                continue
-            if not option_types.by_name(parent_type).controls_visibility:
+            parent_type = option_types.of(parent)
+            message = parent_type.visible_if_error(
+                parent,
+                rule.get("operator") or VISIBLE_IF_OPERATOR_IN,
+                keys,
+                rule.get("values") or [],
+            )
+            if message:
                 raise self._visible_if_error(
-                    _(
-                        "Option %(field)s referenced by option %(name)s must be "
-                        "a boolean, select_string or select_string_multi option."
-                    ),
-                    params,
+                    message,
+                    {**params, "keys": ", ".join(parent_type.visible_if_keys)},
                 )
-            if parent_type == "boolean":
-                valid = all(isinstance(value, bool) for value in values)
-            else:
-                choices = parent.get("choices") or []
-                valid = all(
-                    isinstance(value, str) and value in choices for value in values
-                )
-            if not valid:
-                raise self._visible_if_error(
-                    _(
-                        "Values of the visibility rule of option %(name)s "
-                        "are not valid for option %(field)s."
-                    ),
-                    params,
-                )
-
-    def _validate_not_empty_visible_if(self, parent_type, keys, params):
-        """A rule on whether an option has a value: any input may control
-        it, as a whole, except a switch, whose "off" may or may not be sent,
-        and one whose value is not kept with the others."""
-        if keys:
-            raise self._visible_if_error(
-                _(
-                    "Option %(name)s can name a key inside %(field)s only to "
-                    "check it for given values."
-                ),
-                params,
-            )
-        if parent_type == "boolean":
-            # A switch the customer never touched sends nothing, one ticked
-            # and unticked sends false: the same "off" would hide the option
-            # in one case and show it in the other.
-            raise self._visible_if_error(
-                _(
-                    "Option %(field)s referenced by option %(name)s is a "
-                    "switch: list the values that show the option instead."
-                ),
-                params,
-            )
-        if not option_types.by_name(parent_type).stored_with_values:
-            raise self._visible_if_error(
-                _(
-                    "Option %(field)s referenced by option %(name)s cannot "
-                    "decide whether it is shown: its value is not kept with "
-                    "the order."
-                ),
-                params,
-            )
-
-    def _validate_nested_visible_if(self, parent_type, keys, values, params):
-        """A rule on a key inside a structured option: the option must hold an
-        object, the key be one a rule may name, and the values all booleans
-        (a flag) or all strings."""
-        allowed_keys = option_types.by_name(parent_type).visible_if_keys
-        if not allowed_keys:
-            raise self._visible_if_error(
-                _(
-                    "Option %(name)s can name a key inside %(field)s only when "
-                    "that option is a Kubernetes cluster option."
-                ),
-                params,
-            )
-        if ".".join(keys) not in allowed_keys:
-            raise self._visible_if_error(
-                _(
-                    "Option %(name)s refers to %(field)s, which is not one of "
-                    "the answers a rule can use: %(keys)s."
-                ),
-                {
-                    **params,
-                    "keys": ", ".join(allowed_keys),
-                },
-            )
-        if not (
-            all(isinstance(value, bool) for value in values)
-            or all(isinstance(value, str) for value in values)
-        ):
-            raise self._visible_if_error(
-                _(
-                    "Values of the visibility rule of option %(name)s must be "
-                    "all booleans or all strings for %(field)s."
-                ),
-                params,
-            )
 
     @staticmethod
     def _visible_if_error(message, params):

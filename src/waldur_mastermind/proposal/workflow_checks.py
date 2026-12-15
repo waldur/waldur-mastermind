@@ -11,8 +11,11 @@ says in full what is wrong on this call.
 ``step`` is the key of the step the finding is about, or None for the call;
 ``field`` is the setting that fixes it -- a step field, or a call-level
 section (``rounds``, ``offerings``, ``panel_chair``, ...) -- so the UI can
-open it. Severities: ``error`` (the call cannot run as configured: it is not
-activated), ``warning`` (it runs, likely not as intended) and ``info``.
+open it. A finding about a form also names the form and its question
+(``form``, ``form_uuid``, ``question``, ``question_uuid``); the uuids are
+known on a call only. Severities: ``error`` (the call cannot run as
+configured: it is not activated), ``warning`` (it runs, likely not as
+intended) and ``info``.
 
 Structural rules read the document only and also run on templates; live
 rules read the call (its rounds, offerings, budgets, people as counts) and
@@ -35,6 +38,7 @@ from waldur_mastermind.matrix_chat import matrix_client
 from waldur_mastermind.proposal import (
     call_transfer,
     models,
+    permissions,
     provider_calls,
     review_scale,
     serializers,
@@ -100,17 +104,19 @@ class Rule:
     title: str
     function: Callable
     live: bool = False
+    # Reads the forms people fill in; never an error.
+    form: bool = False
 
 
 RULES: list[Rule] = []
 
 
-def rule(code, severity, title, live=False):
+def rule(code, severity, title, live=False, form=False):
     """Register ``function(context)`` returning findings for ``code``, named
     ``title`` in a list of findings."""
 
     def register(function):
-        RULES.append(Rule(code, severity, title, function, live))
+        RULES.append(Rule(code, severity, title, function, live, form))
         return function
 
     return register
@@ -122,6 +128,135 @@ def title(code) -> str:
         if registered.code == code:
             return str(registered.title)
     return str(FLAG_TITLES[code])
+
+
+@dataclasses.dataclass
+class FormQuestion:
+    """A question of a form as the form rules read it: from a document, where
+    ``key``, ``parent`` and ``section`` are positions in the form's questions
+    and ``uuid`` is None, or from the database, where they are ids."""
+
+    key: int
+    uuid: str | None
+    text: str
+    question_type: str
+    required: bool
+    accepts_any_file: bool
+    options: list[str]
+    parent: int | None
+    section: int | None
+    # Shown only when an earlier answer asks for it, or in a section or
+    # group that is.
+    conditional: bool
+
+    @property
+    def answered(self):
+        return self.question_type not in QuestionTypes.DISPLAY_ONLY_TYPES
+
+
+@dataclasses.dataclass
+class Form:
+    name: str
+    uuid: str | None
+    questions: list[FormQuestion]
+    # Keys of the steps that use the form, in step order.
+    steps: list[str]
+
+
+def _document_forms(document, steps) -> list[Form]:
+    """The step forms a document carries. A document names the application
+    form only: it is a form of the portal, not the template's own."""
+    forms = {}
+    for entry in document.get("checklists") or []:
+        if not isinstance(entry, dict) or not entry.get("name"):
+            continue
+        questions = [
+            FormQuestion(
+                key=position,
+                uuid=None,
+                text=str(question.get("description") or ""),
+                question_type=question.get("question_type") or "",
+                required=bool(question.get("required")),
+                accepts_any_file=not question.get("allowed_file_types")
+                and not question.get("allowed_mime_types"),
+                options=[
+                    str(option.get("label") or "")
+                    for option in question.get("options") or []
+                    if isinstance(option, dict)
+                ],
+                parent=question.get("parent"),
+                section=question.get("section"),
+                conditional=bool(question.get("dependencies")),
+            )
+            for position, question in enumerate(entry.get("questions") or [])
+            if isinstance(question, dict)
+        ]
+        _inherit_conditions(questions)
+        forms.setdefault(entry["name"], Form(entry["name"], None, questions, []))
+    for step in steps:
+        form = forms.get(step["checklist"]["name"]) if step["checklist"] else None
+        if form is not None:
+            form.steps.append(step["key"])
+    return list(forms.values())
+
+
+def _inherit_conditions(questions):
+    """A question in a conditional section, or a column of a conditional
+    group, is shown only on that condition too."""
+    conditional = {q.key for q in questions if q.conditional}
+    for attribute in ("section", "parent"):
+        for question in questions:
+            if getattr(question, attribute) in conditional:
+                question.conditional = True
+                conditional.add(question.key)
+
+
+def _form_questions(checklist) -> list[FormQuestion]:
+    questions = [
+        FormQuestion(
+            key=question.pk,
+            uuid=question.uuid.hex,
+            text=question.description,
+            question_type=question.question_type,
+            required=question.required,
+            accepts_any_file=not question.allowed_file_types
+            and not question.allowed_mime_types,
+            options=[option.label for option in question.question_options.all()],
+            parent=question.parent_id,
+            section=question.section_id,
+            conditional=bool(question.dependencies.all()),
+        )
+        for question in checklist.questions.order_by("order", "id").prefetch_related(
+            "question_options", "dependencies"
+        )
+    ]
+    _inherit_conditions(questions)
+    return questions
+
+
+def _call_forms(call) -> list[Form]:
+    """The call's application form and step forms that its managers can fix:
+    those the call owns and no other call uses (``is_shared_form``). A shared
+    form would be reported on every call that uses it."""
+    own = set(permissions.unshared_own_form_ids([call]))
+    used = [(call.compliance_checklist, None)]
+    used += [
+        (step.checklist, step.key)
+        for step in call.workflow_steps.select_related("checklist").order_by(
+            "order", "id"
+        )
+    ]
+    forms = {}
+    for checklist, step_key in used:
+        if checklist is None or checklist.pk not in own:
+            continue
+        if checklist.pk not in forms:
+            forms[checklist.pk] = Form(
+                checklist.name, checklist.uuid.hex, _form_questions(checklist), []
+            )
+        if step_key is not None:
+            forms[checklist.pk].steps.append(step_key)
+    return list(forms.values())
 
 
 class Context:
@@ -141,10 +276,31 @@ class Context:
         self.enabled = [s for s in self.steps if s["enabled"]]
         self.code: str | None = None
         self.severity: str | None = None
+        self._forms: list[Form] | None = None
+
+    @property
+    def forms(self) -> list["Form"]:
+        """The forms people fill in that the rules check, each once."""
+        if self._forms is None:
+            if self.call is not None:
+                self._forms = _call_forms(self.call)
+            else:
+                self._forms = _document_forms(self.document, self.steps)
+        return self._forms
 
     # what the rules produce ----------------------------------------------
 
-    def finding(self, step, field, message, because=(), severity=None, code=None):
+    def finding(
+        self,
+        step,
+        field,
+        message,
+        because=(),
+        severity=None,
+        code=None,
+        form=None,
+        question=None,
+    ):
         name = None
         if step is not None:
             described = self.by_key.get(step)
@@ -159,6 +315,10 @@ class Context:
             "field": field,
             "message": str(message),
             "because": list(because),
+            "form": form.name if form else None,
+            "form_uuid": form.uuid if form else None,
+            "question": question.text if question else None,
+            "question_uuid": question.uuid if question else None,
         }
 
     # reading the workflow ------------------------------------------------
@@ -222,13 +382,16 @@ def _sort_key(context):
     return key
 
 
-def check(document, call=None) -> list[dict]:
+def check(document, call=None, forms=True) -> list[dict]:
     """Findings over the workflow ``document`` configures; with ``call``, the
-    live rules too."""
+    live rules too. ``forms=False`` leaves out the rules on the forms people
+    fill in, which never find an error."""
     context = Context(document, call)
     findings = []
     for registered in RULES:
         if registered.live and call is None:
+            continue
+        if registered.form and not forms:
             continue
         context.code, context.severity = registered.code, registered.severity
         findings.extend(registered.function(context) or [])
@@ -245,8 +408,8 @@ def call_document(call) -> dict:
     return document
 
 
-def check_call(call) -> list[dict]:
-    return check(call_document(call), call)
+def check_call(call, forms=True) -> list[dict]:
+    return check(call_document(call), call, forms)
 
 
 def errors(findings) -> list[dict]:
@@ -2699,6 +2862,230 @@ def budget_round_above_call(context):
                 [_ref("call", CALL_BUDGETS, detail=pool["component_type"])],
             )
         )
+    return findings
+
+
+# -- the forms ------------------------------------------------------------------
+#
+# Mistakes in a form that only show once people fill it in. None is an error:
+# the call still runs, with a form that asks less well than intended.
+
+FILE_QUESTION_TYPES = (QuestionTypes.FILE, QuestionTypes.MULTIPLE_FILES)
+
+
+def _normalized(text):
+    return " ".join(str(text).split()).casefold()
+
+
+@rule(
+    "form_file_any_type",
+    WARNING,
+    gettext_lazy("File question accepts any file"),
+    form=True,
+)
+def form_file_any_type(context):
+    return [
+        context.finding(
+            None,
+            None,
+            _(
+                "The question '%(question)s' of the form '%(form)s' accepts "
+                "any file type. Set the file types it accepts."
+            )
+            % {"question": question.text, "form": form.name},
+            form=form,
+            question=question,
+        )
+        for form in context.forms
+        for question in form.questions
+        if question.question_type in FILE_QUESTION_TYPES and question.accepts_any_file
+    ]
+
+
+@rule(
+    "form_yes_no_multi_select",
+    WARNING,
+    gettext_lazy("Yes or No as a multi-select"),
+    form=True,
+)
+def form_yes_no_multi_select(context):
+    return [
+        context.finding(
+            None,
+            None,
+            _(
+                "The question '%(question)s' of the form '%(form)s' offers only "
+                "Yes and No, but lets people pick both. Make it a Yes/No "
+                "question or a single selection."
+            )
+            % {"question": question.text, "form": form.name},
+            form=form,
+            question=question,
+        )
+        for form in context.forms
+        for question in form.questions
+        if question.question_type == QuestionTypes.MULTI_SELECT
+        and len(question.options) == 2
+        and {_normalized(o) for o in question.options} == {"yes", "no"}
+    ]
+
+
+@rule(
+    "form_duplicate_question", WARNING, gettext_lazy("Question asked twice"), form=True
+)
+def form_duplicate_question(context):
+    findings = []
+    for form in context.forms:
+        # The questions of a repeating group are asked once per row: the
+        # same text in another group, or outside it, is another question.
+        # A question shown on a condition ("Please explain") is often asked
+        # again on another condition.
+        seen = {}
+        for question in form.questions:
+            text = _normalized(question.text)
+            if not question.answered or not text or question.conditional:
+                continue
+            seen.setdefault((question.parent, text), []).append(question)
+        for repeated in seen.values():
+            if len(repeated) < 2:
+                continue
+            findings.append(
+                context.finding(
+                    None,
+                    None,
+                    _(
+                        "The form '%(form)s' asks '%(question)s' %(count)s "
+                        "times. Remove or reword the repeats."
+                    )
+                    % {
+                        "form": form.name,
+                        "question": repeated[0].text,
+                        "count": len(repeated),
+                    },
+                    form=form,
+                    question=repeated[1],
+                )
+            )
+    return findings
+
+
+@rule("form_empty", WARNING, gettext_lazy("Empty form or section"), form=True)
+def form_empty(context):
+    findings = []
+    for form in context.forms:
+        if not any(q.answered for q in form.questions):
+            findings.append(
+                context.finding(
+                    None,
+                    None,
+                    _("The form '%s' has no questions to answer.") % form.name,
+                    form=form,
+                )
+            )
+            continue
+        # A title or instructions in a section ask nothing.
+        filled = {
+            q.section for q in form.questions if q.answered and q.section is not None
+        }
+        findings += [
+            context.finding(
+                None,
+                None,
+                _("The section '%(section)s' of the form '%(form)s' has no questions.")
+                % {"section": section.text, "form": form.name},
+                form=form,
+                question=section,
+            )
+            for section in form.questions
+            if section.question_type == QuestionTypes.SECTION
+            and section.key not in filled
+        ]
+    return findings
+
+
+def _always_required(question, form):
+    """Whether every filled-in form answers ``question``: it is required,
+    shown on no condition, and a column of a required group if any. An
+    optional group may have no rows."""
+    if not question.required or question.conditional:
+        return False
+    if question.parent is None:
+        return True
+    group = next((q for q in form.questions if q.key == question.parent), None)
+    return group is not None and group.required and not group.conditional
+
+
+@rule(
+    "form_required_without_required_question",
+    INFO,
+    gettext_lazy("Required form without a required question"),
+    form=True,
+)
+def form_required_without_required_question(context):
+    findings = []
+    for form in context.forms:
+        answered = [q for q in form.questions if q.answered]
+        if not answered or any(_always_required(q, form) for q in answered):
+            continue
+        steps = [context.by_key[key] for key in form.steps if key in context.by_key]
+        requiring = [
+            s
+            for s in steps
+            if s["enabled"] and s["checklist"] and s["checklist"]["required"]
+        ]
+        if not requiring:
+            continue
+        findings.append(
+            context.finding(
+                requiring[0]["key"],
+                "checklist_required",
+                _(
+                    "These steps require their form '%(form)s' to be filled "
+                    "in, but no question in it is required, so it can be left "
+                    "empty: %(steps)s. Make the questions that must be "
+                    "answered required."
+                )
+                % {
+                    "form": form.name,
+                    "steps": ", ".join(s["name"] for s in requiring),
+                },
+                form=form,
+            )
+        )
+    return findings
+
+
+@rule(
+    "form_questions_outside_sections",
+    INFO,
+    gettext_lazy("Questions outside the sections"),
+    form=True,
+)
+def form_questions_outside_sections(context):
+    findings = []
+    for form in context.forms:
+        if not any(q.question_type == QuestionTypes.SECTION for q in form.questions):
+            continue
+        outside = [
+            q
+            for q in form.questions
+            if q.answered and q.parent is None and q.section is None
+        ]
+        if outside:
+            findings.append(
+                context.finding(
+                    None,
+                    None,
+                    _(
+                        "The form '%(form)s' has sections, but %(count)s of its "
+                        "questions are in none of them. Move them into a "
+                        "section."
+                    )
+                    % {"form": form.name, "count": len(outside)},
+                    form=form,
+                    question=outside[0],
+                )
+            )
     return findings
 
 

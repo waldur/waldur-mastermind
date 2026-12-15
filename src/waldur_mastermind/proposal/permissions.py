@@ -276,16 +276,21 @@ def offered_forms(user, queryset, call_uuid=None):
 
 def _unshared_own_forms():
     """The calls' own forms (``CallOwnedForm``) that no other call uses, as
-    its application form or a step's."""
+    its application form, a step's or an offering's request form."""
     other_call_applies_with = proposal_models.Call.objects.filter(
         compliance_checklist_id=OuterRef("checklist_id")
     ).exclude(pk=OuterRef("call_id"))
     other_call_step_uses = proposal_models.CallWorkflowStep.objects.filter(
         checklist_id=OuterRef("checklist_id")
     ).exclude(call_id=OuterRef("call_id"))
-    return proposal_models.CallOwnedForm.objects.exclude(
-        Exists(other_call_applies_with)
-    ).exclude(Exists(other_call_step_uses))
+    other_call_asks_requests = proposal_models.RequestedOffering.objects.filter(
+        request_checklist_id=OuterRef("checklist_id")
+    ).exclude(call_id=OuterRef("call_id"))
+    return (
+        proposal_models.CallOwnedForm.objects.exclude(Exists(other_call_applies_with))
+        .exclude(Exists(other_call_step_uses))
+        .exclude(Exists(other_call_asks_requests))
+    )
 
 
 def is_shared_form(call, checklist_id) -> bool:
@@ -293,6 +298,16 @@ def is_shared_form(call, checklist_id) -> bool:
     the call's own, or used by another call too. Only staff edit it."""
     return not (
         _unshared_own_forms().filter(call=call, checklist_id=checklist_id).exists()
+    )
+
+
+def unshared_own_form_ids(calls):
+    """Ids of the own forms of ``calls`` that no other call uses: those of
+    their forms that are not shared (``is_shared_form``)."""
+    return (
+        _unshared_own_forms()
+        .filter(call__in=calls)
+        .values_list("checklist_id", flat=True)
     )
 
 
@@ -326,13 +341,15 @@ def editable_call_forms(request):
 
 def readable_call_forms(request):
     """Checklist read grant (``CHECKLIST_READ_GRANTS``): the forms the calls
-    the request may update use, as their application form or a step's,
-    archived calls included. Only ``editable_call_forms`` may be changed."""
+    the request may update use, as their application form, a step's or an
+    offering's request form, archived calls included. Only ``editable_call_forms`` may be changed."""
     calls = configurable_calls(request, proposal_models.Call.objects.all())
     steps = proposal_models.CallWorkflowStep.objects.filter(call__in=calls)
+    offerings = proposal_models.RequestedOffering.objects.filter(call__in=calls)
     return checklist_models.Checklist.objects.filter(
         Q(pk__in=calls.values("compliance_checklist_id"))
-        | Q(pk__in=steps.values("checklist_id")),
+        | Q(pk__in=steps.values("checklist_id"))
+        | Q(pk__in=offerings.values("request_checklist_id")),
         checklist_type__in=checklist_enums.ChecklistTypes.CALL_FORM_TYPES,
     )
 

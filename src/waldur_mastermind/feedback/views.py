@@ -10,6 +10,7 @@ from rest_framework import decorators, exceptions, status
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
+from waldur_core.checklist import locks as checklist_locks
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist import serializers as checklist_serializers
 from waldur_core.checklist.mixins import UserChecklistMixin
@@ -121,6 +122,8 @@ class FeedbackSurveyViewSet(ActionsViewSet):
     @transaction.atomic
     def perform_destroy(self, instance):
         checklist = instance.checklist
+        # The form first, then the survey, as a change to the form locks them.
+        checklist_locks.lock_checklists([checklist])
         instance.delete()
         # Something outside feedback, such as a proposal workflow step, may
         # still protect it; the savepoint keeps that refusal from undoing the

@@ -1,6 +1,8 @@
 import uuid
 from unittest import mock
 
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import serializers, status, test
 
@@ -513,6 +515,23 @@ class SurveyDeleteTest(FeedbackTestMixin, test.APITestCase):
         self.assertFalse(
             checklist_models.Question.objects.filter(pk=self.question.pk).exists()
         )
+
+    def test_delete_locks_the_form_before_the_survey(self):
+        """As a change to the form does (form, then the edit guard's survey
+        lock), so the two can't deadlock."""
+        with CaptureQueriesContext(connection) as queries:
+            response = self.delete(self.survey)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        sql = [query["sql"] for query in queries]
+        form_lock = next(
+            i
+            for i, q in enumerate(sql)
+            if 'FROM "checklist_checklist"' in q and "FOR NO KEY UPDATE" in q
+        )
+        survey_delete = next(
+            i for i, q in enumerate(sql) if 'DELETE FROM "feedback_feedbacksurvey"' in q
+        )
+        self.assertLess(form_lock, survey_delete)
 
     def test_delete_keeps_checklist_still_referenced_elsewhere(self):
         checklist = self.survey.checklist

@@ -5,6 +5,7 @@ from rest_framework import exceptions, status, test
 
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.enums import ReviewStates
+from waldur_core.core.tests.helpers import recorded_recipients, recorded_scopes
 from waldur_core.logging.models import Event
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
@@ -904,6 +905,13 @@ class ResourceLimitChangeRequestNotificationDispatchTest(test.APITestCase):
         )
         recipients = {addr for message in mail.outbox for addr in message.to}
         self.assertIn(self.fixture.owner.email, recipients)
+        # Recorded for the owner's account, about the resource
+        # (waldur/waldur-mastermind#1654).
+        key = "marketplace.notification_resource_limit_change_request_created"
+        self.assertIn(
+            (self.fixture.owner, self.fixture.owner.email), recorded_recipients(key)
+        )
+        self.assertEqual(recorded_scopes(key), {self.fixture.resource})
 
     def test_approved_notification_email_is_sent_to_requester(self):
         structure_factories.NotificationFactory(
@@ -914,6 +922,13 @@ class ResourceLimitChangeRequestNotificationDispatchTest(test.APITestCase):
         )
         recipients = {addr for message in mail.outbox for addr in message.to}
         self.assertIn(self.fixture.manager.email, recipients)
+        manager = self.fixture.manager
+        self.assertEqual(
+            recorded_recipients(
+                "marketplace.notification_resource_limit_change_request_approved"
+            ),
+            {(manager, manager.email)},
+        )
 
     def test_rejected_notification_email_is_sent_to_requester(self):
         structure_factories.NotificationFactory(
@@ -924,6 +939,13 @@ class ResourceLimitChangeRequestNotificationDispatchTest(test.APITestCase):
         )
         recipients = {addr for message in mail.outbox for addr in message.to}
         self.assertIn(self.fixture.manager.email, recipients)
+        manager = self.fixture.manager
+        self.assertEqual(
+            recorded_recipients(
+                "marketplace.notification_resource_limit_change_request_rejected"
+            ),
+            {(manager, manager.email)},
+        )
 
 
 class ResourceLimitChangeRequestIncreaseOnlyTest(test.APITestCase):

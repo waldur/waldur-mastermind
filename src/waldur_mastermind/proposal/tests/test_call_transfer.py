@@ -974,18 +974,59 @@ class CallTransferFormsTest(test.APITestCase):
             (dependency.operator, dependency.required_answer_value), ("equals", True)
         )
 
-    def test_rule_between_questions_of_a_group_is_refused(self):
-        self._add_repeating_group()
+    def test_rule_between_questions_of_a_group_travels(self):
+        group = self._add_repeating_group()
+        code, kind = group.get_children()
+        gpu = kind.question_options.get()
+        checklist_factories.QuestionDependencyFactory(
+            question=code,
+            depends_on_question=kind,
+            required_answer_value=[gpu.uuid.hex],
+            operator="in",
+        )
         exported = self.export()
         questions = exported["checklists"][0]["questions"]
         names = [q["description"] for q in questions]
-        questions[names.index("Kind")]["dependencies"] = [
+        self.assertEqual(
+            questions[names.index("Code name")]["dependencies"],
+            [
+                {
+                    "depends_on": names.index("Kind"),
+                    "operator": "in",
+                    "required_answer_value": ["GPU"],
+                }
+            ],
+        )
+
+        new_call = self.imported_call(exported)
+        form = new_call.workflow_steps.get(key="administrative_check").checklist
+        imported_kind = form.questions.get(description="Kind")
+        dependency = form.questions.get(description="Code name").dependencies.get()
+        self.assertEqual(dependency.depends_on_question, imported_kind)
+        self.assertEqual(
+            dependency.required_answer_value,
+            [imported_kind.question_options.get().uuid.hex],
+        )
+
+    def test_rule_on_a_question_of_a_group_from_outside_it_is_refused(self):
+        self._add_repeating_group()
+        checklist_factories.QuestionFactory(
+            checklist=self.form,
+            order=10,
+            description="Notes",
+            question_type=QuestionTypes.TEXT_INPUT,
+            operator="",
+        )
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        names = [q["description"] for q in questions]
+        questions[names.index("Notes")]["dependencies"] = [
             {"depends_on": names.index("Code name"), "operator": "not_empty"}
         ]
         response = self.import_(exported)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn(
-            f"checklists[0].questions[{names.index('Kind')}].dependencies[0]",
+            f"checklists[0].questions[{names.index('Notes')}].dependencies[0]",
             response.data,
         )
 

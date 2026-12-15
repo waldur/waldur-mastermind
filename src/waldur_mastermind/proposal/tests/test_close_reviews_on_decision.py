@@ -16,6 +16,7 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework import status, test
 
+from waldur_core.core.tests.helpers import enable_notifications, recorded_recipients
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.structure.tests import factories as structure_factories
@@ -398,19 +399,20 @@ class ReviewerAfterDecisionTest(ManualDecisionBase):
         round_.review_duration_in_days = 2
         round_.save()
 
+        enable_notifications("proposal.review_deadline_approaching")
+
         def reminded():
-            with mock.patch.object(
-                proposal_tasks.core_utils, "broadcast_mail"
-            ) as broadcast:
-                proposal_tasks.notify_reviewer_on_review_deadline_approaching()
+            mail.outbox = []
+            proposal_tasks.notify_reviewer_on_review_deadline_approaching()
             return [
-                call.args[3]
-                for call in broadcast.call_args_list
-                if call.args[1] == "review_deadline_approaching"
-                and self.reviewer.email in call.args[3]
+                message for message in mail.outbox if self.reviewer.email in message.to
             ]
 
         self.assertEqual(len(reminded()), 1)
+        self.assertIn(
+            (self.reviewer, self.reviewer.email),
+            recorded_recipients("proposal.review_deadline_approaching"),
+        )
         self.proposal.state = ProposalStates.REJECTED
         self.proposal.save()
         self.assertEqual(reminded(), [])

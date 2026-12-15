@@ -7,6 +7,11 @@
 wherever it is declared.
 """
 
+import re
+
+from django.utils import formats
+from django.utils.dateparse import parse_date, parse_datetime
+from django.utils.html import strip_tags
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
@@ -37,6 +42,7 @@ from waldur_mastermind.common.secrets import (
 from waldur_mastermind.common.serializers import (
     RELEASE_FIELD_TYPE,
     RESOURCE_REFERENCE_FIELD_TYPE,
+    VISIBLE_IF_OPERATOR_NOT_EMPTY,
     ConditionalCascadeField,
     EmailListSerializer,
     OptionPatternValidator,
@@ -136,6 +142,10 @@ class _Choice(OptionType, abstract=True):
             return {"choices": option["choices"]}
         return {}
 
+    def visible_if_values_valid(self, option, values):
+        choices = option.get("choices") or []
+        return all(isinstance(value, str) and value in choices for value in values)
+
 
 class WithPolicy(OptionType, abstract=True):
     """A field that takes the option's policy from its default_configs."""
@@ -152,14 +162,51 @@ class WithPolicy(OptionType, abstract=True):
 class Boolean(OptionType, name="boolean"):
     value_field = serializers.BooleanField
     controls_visibility = True
+    # An unticked checkbox is not submitted at all.
+    value_when_missing = False
+
+    def visible_if_error(self, option, operator, keys, values):
+        if operator == VISIBLE_IF_OPERATOR_NOT_EMPTY and not keys:
+            # A switch the customer never touched sends nothing, one ticked
+            # and unticked sends false: the same "off" would hide the option
+            # in one case and show it in the other.
+            return _(
+                "Option %(field)s referenced by option %(name)s is a "
+                "switch: list the values that show the option instead."
+            )
+        return super().visible_if_error(option, operator, keys, values)
+
+    def visible_if_values_valid(self, option, values):
+        return all(isinstance(value, bool) for value in values)
+
+    def visible_if_matches(self, option, value, values):
+        # A missing value is unticked; otherwise a "show when unchecked" rule
+        # never matches.
+        if value is None:
+            value = self.value_when_missing
+        try:
+            value = serializers.BooleanField().to_internal_value(value)
+        except serializers.ValidationError:
+            return False
+        return any(isinstance(item, bool) and item is value for item in values)
 
 
 class Integer(NumberOption, name="integer"):
     can_be_unique = True
+    comparable = True
+    is_quantity = True
+
+    def stored_forms(self, value):
+        # Stored as submitted, an integer option may hold 5 or "5".
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            return [value]
+        return [number, str(number)]
 
 
 class Money(NumberOption, name="money"):
-    pass
+    comparable = True
 
 
 class String(_Text, name="string"):
@@ -170,21 +217,49 @@ class Text(_Text, name="text"):
     pass
 
 
+# Ends of blocks and lines become spaces before the tags go, so
+# "<p>Line one</p><p>Line two</p>" reads "Line one Line two".
+_BLOCK_BOUNDARY = re.compile(r"</(p|div|li|h[1-6])\s*>|<br\s*/?>", re.IGNORECASE)
+
+
 class HtmlText(OptionType, name="html_text"):
-    pass
+    def value_as_text(self, value):
+        spaced = _BLOCK_BOUNDARY.sub(lambda match: match.group(0) + " ", str(value))
+        return " ".join(strip_tags(spaced).split())
 
 
 class SelectString(_Choice, name="select_string"):
     value_field = serializers.ChoiceField
     can_be_unique = True
 
+    def visible_if_matches(self, option, value, values):
+        return isinstance(value, str) and value in values
+
 
 class SelectStringMulti(_Choice, name="select_string_multi"):
     value_field = serializers.MultipleChoiceField
 
+    def visible_if_matches(self, option, value, values):
+        if isinstance(value, str):
+            value = [value]
+        if not isinstance(value, list | tuple | set):
+            return False
+        return any(isinstance(item, str) and item in values for item in value)
+
 
 class Date(OptionType, name="date"):
     value_field = serializers.DateField
+
+    def value_as_text(self, value):
+        # A date that does not parse is shown as it is.
+        if not value:
+            return None
+        if isinstance(value, str):
+            parsed = parse_datetime(value)
+            value = parsed.date() if parsed else parse_date(value)
+            if value is None:
+                return None
+        return formats.date_format(value, "DATE_FORMAT")
 
 
 class Time(OptionType, name="time"):
@@ -268,6 +343,7 @@ class Secret(OptionType, name=SECRET_FIELD_TYPE):
 
     value_field = SecretField
     stored_with_values = False
+    sensitive = True
     policy_keys = SECRET_POLICY_KEYS
     Policy = SecretPolicySerializer
 

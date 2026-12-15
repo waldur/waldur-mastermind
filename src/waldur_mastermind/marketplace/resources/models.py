@@ -425,6 +425,17 @@ class Resource(
             "date is extended, without lifting a pause set for another reason."
         ),
     )
+    last_sync_requested = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text=_(
+            "When the periodic reconcile last asked the resource's site agent "
+            "to sync it. Separate from last_sync, which only the agent moves, "
+            "so that a resource whose agent never confirms does not keep the "
+            "others from their turn."
+        ),
+    )
     terminated_at = models.DateTimeField(
         null=True,
         blank=True,

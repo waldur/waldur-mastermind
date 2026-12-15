@@ -10,12 +10,14 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_COMPATIBLE_OFFERING_TYPES,
 )
+from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace.site_agent import agent_configuration
 from waldur_mastermind.marketplace_site_agent import (
     config_drift,
     enums,
     models,
 )
+from waldur_mastermind.marketplace_site_agent.options import AgentPluginOptions
 from waldur_mastermind.marketplace_site_agent.utils import (
     AGENT_CONFIG_VISIBILITY,
     can_manage_offering_agent,
@@ -857,3 +859,10 @@ class AgentConfigurationStatusSerializer(serializers.Serializer):
         "changes lists what changed; false for a version it no longer keeps."
     )
     changes = AgentConfigurationDriftItemSerializer(many=True)
+
+
+AgentPluginOptionsSerializer = serializer_from_options(
+    AgentPluginOptions,
+    "AgentPluginOptionsSerializer",
+    module=__name__,
+)

@@ -257,8 +257,27 @@ def _is_valid_trigger_value(
 def is_valid_condition_value(
     answer_data: list[str] | str | int | float | bool | datetime.date,
     question_type: str,
+    operator: str | None = None,
 ) -> bool:
-    """Validates values used in question dependencies and conditions, allowing text lists for text inputs."""
+    """Validates values used in question dependencies and conditions, allowing text lists for text inputs.
+
+    An answer to a single-select question is one option, but the value of an
+    ``in`` / ``not_in`` condition on it is the set of options to match, so it
+    may name several.
+    """
+    if (
+        operator in ("in", "not_in")
+        and question_type == enums.QuestionTypes.SINGLE_SELECT
+    ):
+        return (
+            isinstance(answer_data, list)
+            and bool(answer_data)
+            and all(
+                isinstance(item, str) and core_utils.is_uuid_like(item)
+                for item in answer_data
+            )
+        )
+
     if (
         isinstance(answer_data, list)
         and question_type
@@ -418,7 +437,7 @@ def apply_operator(user_answer: any, required_value: any, operator: str) -> bool
     return False
 
 
-def visible_question_ids(questions, answers) -> set:
+def visible_question_ids(questions, answers, outside=None) -> set:
     """Ids of the ``questions`` shown for ``answers`` (question id to answer).
 
     A dependency is met when its answer satisfies the condition and the
@@ -426,16 +445,20 @@ def visible_question_ids(questions, answers) -> set:
     those that depend on it, whatever answer it kept. A section hidden by its
     own conditions hides the questions in it. Each question's
     ``dependencies`` should be prefetched.
+
+    A dependency on a question not among ``questions`` is met when
+    ``outside(dependency)`` says so; without ``outside``, never.
     """
     by_id = {question.id: question for question in questions}
     visible = {}
 
     def dependency_met(dependency):
-        answer = answers.get(dependency.depends_on_question_id)
         parent = by_id.get(dependency.depends_on_question_id)
+        if parent is None:
+            return outside is not None and outside(dependency)
+        answer = answers.get(dependency.depends_on_question_id)
         return (
             answer is not None
-            and parent is not None
             and apply_operator(
                 answer.answer_data,
                 dependency.required_answer_value,

@@ -8,6 +8,7 @@ from rest_framework.test import APITestCase
 
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import ReviewStates
+from waldur_core.core.tests.helpers import recorded_recipients, recorded_scopes
 from waldur_core.permissions.fixtures import ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_openportal import models, tasks
@@ -104,6 +105,12 @@ class RejectionNotificationTaskTest(TestCase):
         tasks.notify_users_about_rejected_allocation(self._serialize())
         recipients = {m.to[0] for m in mail.outbox}
         self.assertEqual(recipients, {"admin@example.com", "manager@example.com"})
+        # Recorded for the accounts, about the project
+        # (waldur/waldur-mastermind#1654).
+        key = "openportal.managed_project_rejected"
+        self.assertEqual({email for _, email in recorded_recipients(key)}, recipients)
+        self.assertNotIn(None, {user for user, _ in recorded_recipients(key)})
+        self.assertEqual(recorded_scopes(key), {self.project})
 
     def test_does_not_email_plain_members(self):
         tasks.notify_users_about_rejected_allocation(self._serialize())

@@ -9,7 +9,17 @@ class ChecklistConfig(AppConfig):
 
     def ready(self):
         from waldur_core.checklist import handlers
-        from waldur_core.checklist.models import Question, QuestionDependency
+        from waldur_core.checklist.models import (
+            Checklist,
+            Question,
+            QuestionDependency,
+        )
+
+        signals.pre_delete.connect(
+            handlers.lock_checklist_on_delete,
+            sender=Checklist,
+            dispatch_uid="waldur_core.checklist.handlers.lock_checklist_on_delete",
+        )
 
         signals.pre_save.connect(
             handlers.remember_question_visibility_fields,

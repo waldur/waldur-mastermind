@@ -16,6 +16,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`PageCountCacheMixin`](#pagecountcachemixin) | `waldur_core.checklist.tests.test_pdf_page_limit` | Each test counts afresh: the page counts of a process are kept |
 | [`RepeatingGroupMixin`](#repeatinggroupmixin) | `waldur_core.checklist.tests.test_repeating_group` | No description available |
 | [`TopLevelRuleMixin`](#toplevelrulemixin) | `waldur_core.checklist.tests.test_repeating_group` | A group whose required "Cores" column is shown only while the top-level quest... |
+| [`RowRuleMixin`](#rowrulemixin) | `waldur_core.checklist.tests.test_row_rules` | A group whose required "GPU model" column is asked only in a row whose kind i... |
 | [`ChecklistEditGuardMixin`](#checklisteditguardmixin) | `waldur_core.checklist.views` | Runs the checklist edit guards before a question, option or dependency is wri... |
 | [`ChecklistEditorMixin`](#checklisteditormixin) | `waldur_core.checklist.views` | Staff reach every checklist |
 | [`ConstanceTableMixin`](#constancetablemixin) | `waldur_core.configuration.tests.utils` | Gives a test django-constance's settings table |
@@ -29,6 +30,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ErrorExecutorMixin`](#errorexecutormixin) | `waldur_core.core.executors` | Set object as erred on fail |
 | [`SuccessExecutorMixin`](#successexecutormixin) | `waldur_core.core.executors` | Set object as OK on success, cleanup action and its details |
 | [`FacetsMixin`](#facetsmixin) | `waldur_core.core.facets` | Adds a ``facets`` collection action; see the module docstring |
+| [`EmailDatingFieldMixin`](#emaildatingfieldmixin) | `waldur_core.core.fields` | A field of the date a user took their email, written only by the save that da... |
 | [`SelectiveEncryptionMixin`](#selectiveencryptionmixin) | `waldur_core.core.fields` | Encrypts the values under sensitive keys of a JSON-valued field |
 | [`GenericKeyMixin`](#generickeymixin) | `waldur_core.core.managers` | Filtering by generic key field  Support filtering by:  - generic key directly... |
 | [`CreateExecutorMixin`](#createexecutormixin) | `waldur_core.core.mixins` | Mixin to execute create operations using background executors |
@@ -74,6 +76,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`UserEmailPatternsValidatorMixin`](#useremailpatternsvalidatormixin) | `waldur_core.core.serializers` | Provides validate_user_email_patterns for serializers with a user_email_patte... |
 | [`ExtensionTaskMixin`](#extensiontaskmixin) | `waldur_core.core.tasks` | This mixin allows to skip task scheduling if extension is disabled |
 | [`ExportMixin`](#exportmixin) | `waldur_core.core.tests.test_access` | No description available |
+| [`BackfillMixin`](#backfillmixin) | `waldur_core.core.tests.test_email_changed_at_migration` | No description available |
 | [`ActionMethodMixin`](#actionmethodmixin) | `waldur_core.core.views` | Implements helper methods for viewset when use separate nested endpoints for ... |
 | [`CheckExtensionMixin`](#checkextensionmixin) | `waldur_core.core.views` | Raise exception if extension is disabled |
 | [`ConstanceCheckExtensionMixin`](#constancecheckextensionmixin) | `waldur_core.core.views` | Raise exception if extension is disabled |
@@ -203,6 +206,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`PoolRoundSerializerMixin`](#poolroundserializermixin) | `waldur_mastermind.proposal.serializers` | The round of a pool invitation: on a call whose team is per round, every invi... |
 | [`ReadRestrictedSerializerMixin`](#readrestrictedserializermixin) | `waldur_mastermind.proposal.serializers` | ``field`` narrows what its own list or object returns when read, and nothing ... |
 | [`_RoundStepChoiceMixin`](#_roundstepchoicemixin) | `waldur_mastermind.proposal.serializers` | Names a call step of the round's call by step_uuid or its key |
+| [`AnsweredFormMixin`](#answeredformmixin) | `waldur_mastermind.proposal.tests.test_answered_call_forms` | No description available |
 | [`ApplicantCapacityMixin`](#applicantcapacitymixin) | `waldur_mastermind.proposal.tests.test_applicant_capacity` | No description available |
 | [`ApplicantIdentityTestMixin`](#applicantidentitytestmixin) | `waldur_mastermind.proposal.tests.test_applicant_identity_paths` | No description available |
 | [`TeamTestMixin`](#teamtestmixin) | `waldur_mastermind.proposal.tests.test_applicant_team` | A proposal whose author manages it, with a second manager and a member, on a ... |
@@ -212,6 +216,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`CallStepsTestMixin`](#callstepstestmixin) | `waldur_mastermind.proposal.tests.test_call_steps` | No description available |
 | [`HeldDecisionMixin`](#helddecisionmixin) | `waldur_mastermind.proposal.tests.test_call_workflow_reads` | A proposal whose approved allocation decision is held for the round's publica... |
 | [`DelegationActionsMixin`](#delegationactionsmixin) | `waldur_mastermind.proposal.tests.test_contribution_delegation` | No description available |
+| [`CalendarMixin`](#calendarmixin) | `waldur_mastermind.proposal.tests.test_dry_run_working_calendar` | No description available |
 | [`FormIsolationMixin`](#formisolationmixin) | `waldur_mastermind.proposal.tests.test_form_isolation` | No description available |
 | [`LeadOnlyStepMixin`](#leadonlystepmixin) | `waldur_mastermind.proposal.tests.test_lead_only_contributions` | A call with a rapporteur role, picked from its panel members in an assignment... |
 | [`OverrideApiMixin`](#overrideapimixin) | `waldur_mastermind.proposal.tests.test_notification_overrides` | No description available |
@@ -396,6 +401,17 @@ top-level question "Runs in parallel" is answered yes.
 
 **Base classes:** `RepeatingGroupMixin`
 
+### RowRuleMixin
+
+**Module:** `waldur_core.checklist.tests.test_row_rules`
+
+**Description:**
+
+A group whose required "GPU model" column is asked only in a row whose
+kind is GPU, as "Other: specify" is asked only where the type is Other.
+
+**Base classes:** `RepeatingGroupMixin`
+
 ### ChecklistEditGuardMixin
 
 **Module:** `waldur_core.checklist.views`
@@ -404,6 +420,17 @@ top-level question "Runs in parallel" is answered yes.
 
 Runs the checklist edit guards before a question, option or dependency
 is written, so a checklist an app has locked can't be changed from here.
+
+Changes to one checklist take turns, as its copies and reorders do: each
+is checked, then saved, against what the one before it saved, so two can
+neither undo each other nor between them break a rule, such as a question
+inside a section that depends on it. A change works out every checklist
+it touches, locks them all at once in a transaction of its own, then reads
+and checks what it changes again.
+
+Conditions across forms, which only staff set, are locked at both ends,
+not along a chain of them: a loop through a section that spans three or
+more forms, made by two such changes at once, is not ruled out.
 
 **Base classes:** `ChecklistEditorMixin`
 
@@ -414,8 +441,11 @@ is written, so a checklist an app has locked can't be changed from here.
 **Description:**
 
 Staff reach every checklist. Anyone else reaches, through the view's
-``editor_actions``, only the checklists an app lets them read, changes
-only those it lets them edit, and changes none that has answers.
+``editor_actions``, only the checklists an app lets them read, and changes
+only those it lets them edit; once people have answered one, only in the
+ways ``answered_changes`` allows.
+
+**Base classes:** `ModelViewSet`
 
 ### ConstanceTableMixin
 
@@ -513,6 +543,19 @@ Set object as OK on success, cleanup action and its details.
 **Description:**
 
 Adds a ``facets`` collection action; see the module docstring.
+
+### EmailDatingFieldMixin
+
+**Module:** `waldur_core.core.fields`
+
+**Description:**
+
+A field of the date a user took their email, written only by the save
+that dates it (``DATING_EMAIL`` set on the instance). Every other save of
+an existing row keeps what the database holds, so a stale instance cannot
+set it back over a date another account's change has just moved forward.
+Raw saves (fixtures, reversion) write the instance's value, which the
+pre_save handler has already checked.
 
 ### SelectiveEncryptionMixin
 
@@ -1145,6 +1188,12 @@ Subclasses should implement "is_extension_disabled" method which returns boolean
 ### ExportMixin
 
 **Module:** `waldur_core.core.tests.test_access`
+
+**Description:** No description available.
+
+### BackfillMixin
+
+**Module:** `waldur_core.core.tests.test_email_changed_at_migration`
 
 **Description:** No description available.
 
@@ -2611,6 +2660,14 @@ request's ``field`` names the fields of that answer for.
 
 Names a call step of the round's call by step_uuid or its key.
 
+### AnsweredFormMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_answered_call_forms`
+
+**Description:** No description available.
+
+**Base classes:** `OwnedFormsMixin`
+
 ### ApplicantCapacityMixin
 
 **Module:** `waldur_mastermind.proposal.tests.test_applicant_capacity`
@@ -2678,6 +2735,14 @@ publication, applied for by one of the call's managers.
 **Module:** `waldur_mastermind.proposal.tests.test_contribution_delegation`
 
 **Description:** No description available.
+
+### CalendarMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_dry_run_working_calendar`
+
+**Description:** No description available.
+
+**Base classes:** `DryRunMixin`
 
 ### FormIsolationMixin
 

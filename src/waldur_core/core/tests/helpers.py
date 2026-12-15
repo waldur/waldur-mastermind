@@ -7,6 +7,7 @@ from datetime import timedelta
 
 import psycopg
 import pypdf
+from django.apps import apps
 from django.conf import settings
 from django.db import DEFAULT_DB_ALIAS, connections
 from django.test.utils import override_settings
@@ -15,6 +16,7 @@ from django.utils import timezone
 from waldur_core.core.enums import ReauthenticationMethod
 from waldur_core.core.models import (
     DESCRIPTION_LENGTH,
+    Notification,
     PersonalAccessToken,
     ReauthenticationGrant,
 )
@@ -137,3 +139,35 @@ def assert_uses_bundled_font(testcase, content: bytes):
     testcase.assertTrue(fonts)
     for font in fonts:
         testcase.assertIn("SourceSans3", font)
+
+
+def enable_notifications(*keys):
+    """Register and switch on each notification ``app.event``, so that
+    ``broadcast_mail`` sends and records it."""
+    for key in keys:
+        Notification.objects.update_or_create(key=key, defaults={"enabled": True})
+
+
+def recorded_recipients(key) -> set:
+    """``{(user, email)}`` of the per-recipient records of notification
+    ``key``: ``user`` is None where the recipient was a bare address."""
+    deliveries = apps.get_model("logging", "NotificationDelivery").objects
+    return {
+        (row.user, row.email)
+        for row in deliveries.filter(notification_key=key).select_related("user")
+    }
+
+
+def recorded_scopes(key) -> set:
+    """The scopes of the per-recipient records of notification ``key``."""
+    deliveries = apps.get_model("logging", "NotificationDelivery").objects
+    return {row.scope for row in deliveries.filter(notification_key=key)}
+
+
+def mailed_addresses(outbox) -> list:
+    """Every address a message in ``outbox`` went to, sorted, repeats kept."""
+    return sorted(
+        address
+        for message in outbox
+        for address in [*message.to, *message.cc, *message.bcc]
+    )

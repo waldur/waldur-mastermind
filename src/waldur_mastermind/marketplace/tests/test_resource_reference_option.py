@@ -20,7 +20,6 @@ from waldur_mastermind.marketplace.orders.utils import resource_options_from_att
 from waldur_mastermind.marketplace.resources import option_references
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.test_order_crud import BaseOrderCreateTest
-from waldur_mastermind.marketplace_support import utils as support_utils
 from waldur_mastermind.proposal.utils import normalize_option_values
 
 
@@ -582,7 +581,7 @@ class ResourceReferenceCallTest(test.APITestCase):
 
 class ResourceReferenceTicketTest(test.APISimpleTestCase):
     def test_references_are_listed_with_their_names(self):
-        text = support_utils.format_resource_reference_option(
+        text = option_references.format_resource_reference_option(
             "Platform",
             [
                 {

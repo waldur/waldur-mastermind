@@ -197,12 +197,12 @@ SPECTACULAR_SETTINGS = {
         # Offering releases: on the release, the offering's plugin options
         # and a resource's release targets.
         "OfferingReleaseStatusEnum": OfferingReleaseStatuses.CHOICES,
-        "ReleaseUpgradePolicyEnum": ReleaseUpgradePolicies.CHOICES,
-        "ReleaseStabilityEnum": ReleaseStabilities.CHOICES,
+        "ReleaseUpgradePolicyEnum": ReleaseUpgradePolicies.choices,
+        "ReleaseStabilityEnum": ReleaseStabilities.choices,
         # A bucket's versioning, on the bucket row and in its details.
         "S3VersioningStatusEnum": S3VersioningStatuses.CHOICES,
         # On the offering's plugin options and in the browser's capabilities.
-        "S3BrowserFlavorEnum": S3BrowserFlavors.CHOICES,
+        "S3BrowserFlavorEnum": S3BrowserFlavors.choices,
         "MetricKindEnum": metrics_enums.MetricKinds.CHOICES,
         # A reviewer's pool invitation, on the pool entry and on a suggestion.
         "InvitationStatusEnum": ReviewerPoolInvitationStatuses.CHOICES,
@@ -325,7 +325,7 @@ SPECTACULAR_SETTINGS = {
         # offering plugin option override it carry the same two values, so
         # name the set once instead of letting the collision resolver mint a
         # hash-suffixed name that moves whenever anything else shifts.
-        "AccountScope": AccountScopes.CHOICES,
+        "AccountScope": AccountScopes.choices,
         # SubNet.ipv6_ra_mode and ipv6_address_mode take the same three
         # Neutron modes; name the set once.
         "Ipv6Mode": Ipv6Modes.CHOICES,

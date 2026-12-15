@@ -1349,6 +1349,41 @@ FORM_CHANGED_MESSAGE = gettext_lazy(
 )
 
 
+def _free_form_name(name, call, freed_id):
+    """``name`` for a new form of ``call``, or, when a form the call can use
+    has it already, ``name`` with the call's name, as the copies duplication
+    and import make: two forms of one name would look alike in the pickers
+    and make an import naming them ambiguous. ``freed_id`` is a form about to
+    be deleted, whose name is free."""
+    taken = (
+        checklist_models.Checklist.objects.filter(
+            Q(organization__isnull=True) | Q(organization_id=call.manager.customer_id),
+            name=name,
+        )
+        .exclude(pk=freed_id)
+        .exists()
+    )
+    return call_form_name(name, call) if taken else name
+
+
+def _new_call_form(call, source, name, checklist_type):
+    """A form of ``call``'s own of ``checklist_type`` named ``name``: a copy
+    of the form ``source``, or a blank one when ``source`` is None."""
+    organization_id = call.manager.customer_id
+    if source is None:
+        form = checklist_models.Checklist.objects.create(
+            name=name, checklist_type=checklist_type, organization_id=organization_id
+        )
+    else:
+        form = checklist_copying.copy_checklist(source, name)
+        form.organization_id = organization_id
+        # A copy is of the kind it is made for, whatever its source was.
+        form.checklist_type = checklist_type
+        form.save(update_fields=["organization", "checklist_type"])
+    proposal_models.CallOwnedForm.objects.create(call=call, checklist=form)
+    return form
+
+
 @transaction.atomic
 def start_application_form(call, source, name, replacing_id):
     """Give ``call`` an application form of its own named ``name``: a copy of
@@ -1359,47 +1394,113 @@ def start_application_form(call, source, name, replacing_id):
     nobody agreed to replace is never deleted. The form replaced is deleted
     when it was the call's own and nothing else uses it, and only detached
     otherwise. Refused once the call has proposals.
-
-    A name already taken by a form the call can use gets the call's name, as
-    the copies duplication and import make do: two forms of one name would
-    look alike in the pickers and make an import naming them ambiguous.
     """
     call = proposal_models.Call.objects.select_for_update().get(pk=call.pk)
     if call.has_proposals():
         raise serializers.ValidationError(APPLICATION_FORM_LOCKED_MESSAGE)
     previous_id = call.compliance_checklist_id  # type: ignore
     if previous_id != replacing_id:
-        raise serializers.ValidationError(FORM_CHANGED_MESSAGE)
+        raise serializers.ValidationError({"replacing": [FORM_CHANGED_MESSAGE]})
     # Only a form that goes frees its name; a shared one stays.
     deleting = previous_id is not None and not _form_kept_elsewhere(call, previous_id)
-    organization_id = call.manager.customer_id  # type: ignore
-    taken = (
-        checklist_models.Checklist.objects.filter(
-            Q(organization__isnull=True) | Q(organization_id=organization_id),
-            name=name,
-        )
-        .exclude(pk=previous_id if deleting else None)
-        .exists()
+    name = _free_form_name(name, call, previous_id if deleting else None)
+    form = _new_call_form(
+        call, source, name, checklist_enums.ChecklistTypes.PROPOSAL_COMPLIANCE
     )
-    if taken:
-        name = call_form_name(name, call)
-    if source is None:
-        form = checklist_models.Checklist.objects.create(
-            name=name,
-            checklist_type=checklist_enums.ChecklistTypes.PROPOSAL_COMPLIANCE,
-            organization_id=organization_id,
-        )
-    else:
-        form = checklist_copying.copy_checklist(source, name)
-        form.organization_id = organization_id
-        form.save(update_fields=["organization"])
-    proposal_models.CallOwnedForm.objects.create(call=call, checklist=form)
-
     call.compliance_checklist = form
     call.save(update_fields=["compliance_checklist"])
     if deleting:
         checklist_models.Checklist.objects.filter(pk=previous_id).delete()
     return call
+
+
+STEP_FORM_LOCKED_MESSAGE = gettext_lazy(
+    "Proposals have reached this step and its form holds their answers; it "
+    "can no longer change. Add a new step with the other form instead."
+)
+
+STEP_FORM_CHANGED_MESSAGE = gettext_lazy(
+    "The step's form changed meanwhile. Reload and try again."
+)
+
+
+def reached_steps(steps):
+    """The steps of ``steps`` (a CallWorkflowStep queryset) that proposals
+    have reached. Answers are read through a step's current form, so such a
+    step keeps it: swapping or dropping it would hide what was answered."""
+    reached = proposal_models.ProposalWorkflowStepInstance.objects.exclude(
+        status__in=(
+            WorkflowStepInstanceStatuses.PENDING,
+            WorkflowStepInstanceStatuses.SKIPPED,
+        )
+    )
+    return steps.filter(pk__in=reached.values("call_step_id"))
+
+
+def step_form_locked(step) -> bool:
+    """Whether proposals have reached ``step``, so its form can no longer
+    change."""
+    return reached_steps(
+        proposal_models.CallWorkflowStep.objects.filter(pk=step.pk)
+    ).exists()
+
+
+def _step_form_kept_elsewhere(step, checklist_id) -> bool:
+    """Whether the form ``checklist_id``, which ``step`` stops using, must
+    stay: it is not the call's own, another call uses it, the call applies
+    with it or another of its steps uses it, or it holds answers. Staff and
+    the call's managers may fill a step's form before proposals reach the
+    step, and deleting the form would delete those answers with it."""
+    from waldur_mastermind.proposal import permissions as proposal_permissions
+
+    call = step.call
+    return (
+        proposal_permissions.is_shared_form(call, checklist_id)
+        or call.compliance_checklist_id == checklist_id
+        or call.workflow_steps.exclude(pk=step.pk)
+        .filter(checklist_id=checklist_id)
+        .exists()
+        or checklist_models.ChecklistCompletion.objects.filter(
+            checklist_id=checklist_id
+        ).exists()
+    )
+
+
+@transaction.atomic
+def start_step_form(step, source, name, replacing_id):
+    """Give the workflow step ``step`` a form of its call's own named
+    ``name``: a copy of the form ``source``, or a blank one when ``source``
+    is None.
+
+    As ``start_application_form``: nothing changes if the step uses another
+    form than ``replacing_id`` by now, and the form replaced is deleted only
+    when it was the call's own, nothing else uses it and it holds no answers.
+    Refused once proposals have reached the step.
+    """
+    # Only the step's row: the call and its organisation are read, not locked.
+    step = (
+        proposal_models.CallWorkflowStep.objects.select_for_update(of=("self",))
+        .select_related("call__manager")
+        .get(pk=step.pk)
+    )
+    if step_form_locked(step):
+        raise serializers.ValidationError(STEP_FORM_LOCKED_MESSAGE)
+    previous_id = step.checklist_id  # type: ignore
+    if previous_id != replacing_id:
+        raise serializers.ValidationError({"replacing": [STEP_FORM_CHANGED_MESSAGE]})
+    deleting = previous_id is not None and not _step_form_kept_elsewhere(
+        step, previous_id
+    )
+    call = step.call
+    name = _free_form_name(name, call, previous_id if deleting else None)
+    form = _new_call_form(
+        call, source, name, checklist_enums.ChecklistTypes.WORKFLOW_STEP
+    )
+    step.checklist = form
+    step.save(update_fields=["checklist", "modified"])
+    if deleting:
+        checklist_models.Checklist.objects.filter(pk=previous_id).delete()
+    return step
 
 
 def _clone_concrete_fields(instance, exclude: frozenset[str]) -> dict:
@@ -1566,6 +1667,13 @@ def duplicate_call(
             form_ids.update(
                 source.workflow_steps.values_list("checklist_id", flat=True)  # type: ignore
             )
+        if opts["copy_offerings"]:
+            # The forms asked on each request go with the offerings.
+            form_ids.update(
+                source.requestedoffering_set.values_list(  # type: ignore
+                    "request_checklist_id", flat=True
+                )
+            )
         form_copies = _copy_call_forms(form_ids, source, new_call)
         if application_form_id in form_copies:
             new_call.compliance_checklist = form_copies[application_form_id]
@@ -1584,6 +1692,10 @@ def duplicate_call(
             src_ro.call = new_call
             src_ro.state = RequestedOfferingStates.REQUESTED
             src_ro.approved_by = None
+            # The copy asks its own copy of the request form, when the forms
+            # are copied; the source's otherwise.
+            if src_ro.request_checklist_id in form_copies:
+                src_ro.request_checklist = form_copies[src_ro.request_checklist_id]
             src_ro.save()
             requested_offering_map[src_pk] = src_ro
 

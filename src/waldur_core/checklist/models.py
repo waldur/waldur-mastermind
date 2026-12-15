@@ -11,6 +11,7 @@ import threading
 import unicodedata
 import uuid
 from collections import OrderedDict
+from collections.abc import Callable, Set
 from typing import NamedTuple
 
 from django.contrib.contenttypes.fields import GenericForeignKey
@@ -18,6 +19,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.contrib.postgres.indexes import GinIndex
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models import prefetch_related_objects
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
 from model_utils.models import TimeStampedModel
@@ -116,6 +118,23 @@ UNIQUE_COLUMN_TYPES = frozenset(
         enums.QuestionTypes.PHONE_NUMBER,
     }
 )
+
+
+class _Cell(NamedTuple):
+    """A cell of a repeating group's row, read as an answer to its question
+    when the row's own conditions are decided."""
+
+    answer_data: object
+
+
+# The questions of a repeating group hidden in its rows, by id: a function of
+# a row, or one set for every row.
+HiddenCells = Callable[[dict], Set[int]] | Set[int]
+
+
+def hidden_in(hidden: HiddenCells, row) -> Set[int]:
+    """The ids of the questions ``hidden`` hides in ``row``."""
+    return hidden(row) if callable(hidden) else hidden
 
 
 def _format_decimal(value: decimal.Decimal) -> str:
@@ -283,7 +302,7 @@ class Checklist(
             and (
                 question.is_group_answer_complete(
                     answers[question.id].answer_data,
-                    question.hidden_children_ids(answers, questions),
+                    question.hidden_cells(answers, questions),
                 )
                 if question.is_repeating_group
                 # Below its minimum count, an answer is a draft.
@@ -330,7 +349,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             "the group's answer, one value per row."
         ),
     )
-    section = models.ForeignKey(
+    section = models.ForeignKey["Question"](
         to="self",
         on_delete=models.SET_NULL,
         null=True,
@@ -648,28 +667,86 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         ``all()`` keeps a prefetch of ``children`` usable."""
         return sorted(self.children.all(), key=lambda child: (child.order, child.id))
 
-    def hidden_children_ids(self, answers, questions=None) -> set[int]:
-        """Ids of the group's questions that ``answers`` (question id to
-        answer) hide.
+    def _children_with_dependencies(self) -> list["Question"]:
+        """``get_children`` with each question's ``dependencies`` loaded, in
+        one query at most, so that rows can be judged without more."""
+        children = self.get_children()
+        prefetch_related_objects(children, "dependencies")
+        return children
+
+    def hidden_cells(self, answers, questions=None) -> HiddenCells:
+        """Which of the group's questions each row hides, for ``answers``
+        (question id to answer) to the checklist's top-level questions.
 
         A question of a group may depend on top-level questions of its
-        checklist. Their answers show or hide it in every row, decided as for
-        a top-level question (``utils.visible_question_ids``): a hidden
-        question's cells are kept, but neither checked nor required.
-        ``questions`` are the checklist's top-level questions with their
-        dependencies prefetched; they are loaded only when a question of the
-        group has dependencies. The group's ``children__dependencies`` should
-        be prefetched.
+        checklist, decided as for a top-level question
+        (``utils.visible_question_ids``), and on other questions of its
+        group, decided row by row by the row's own answers to them
+        (``row_hidden_ids``). A hidden question's cells are kept, but neither
+        checked nor required. ``questions`` are the checklist's top-level
+        questions with their dependencies prefetched; they are loaded only
+        when a question of the group depends on one. The group's
+        ``children__dependencies`` should be prefetched.
         """
-        conditional = [
-            child for child in self.get_children() if child.dependencies.all()
+        children = self._children_with_dependencies()
+        if not any(child.dependencies.all() for child in children):
+            return frozenset()
+        child_ids = {child.id for child in children}
+        dependencies = [
+            dependency for child in children for dependency in child.dependencies.all()
         ]
-        if not conditional:
-            return set()
-        if questions is None:
-            questions = self.checklist.get_visibility_questions()
-        shown = utils.visible_question_ids([*questions, *conditional], answers)
-        return {child.id for child in conditional if child.id not in shown}
+        shown = set()
+        if any(dep.depends_on_question_id not in child_ids for dep in dependencies):
+            if questions is None:
+                questions = self.checklist.get_visibility_questions()
+            shown = utils.visible_question_ids(questions, answers)
+
+        def outside(dependency):
+            answer = answers.get(dependency.depends_on_question_id)
+            return (
+                dependency.depends_on_question_id in shown
+                and answer is not None
+                and utils.apply_operator(
+                    answer.answer_data,
+                    dependency.required_answer_value,
+                    dependency.operator,
+                )
+            )
+
+        if not any(dep.depends_on_question_id in child_ids for dep in dependencies):
+            # Only top-level answers decide: every row hides the same.
+            return self.row_hidden_ids({}, outside, children)
+        return lambda row: self.row_hidden_ids(row, outside, children)
+
+    def row_hidden_ids(self, row, outside=None, children=None) -> frozenset[int]:
+        """Ids of the group's questions hidden in ``row``, a row of its
+        answer.
+
+        A condition on another question of the group is met by the row's
+        answer to it, as long as that question is itself shown in the row; a
+        cell that is not a valid answer of its question's type is no answer.
+        ``outside(dependency)`` decides a condition on a question outside the
+        group; without it, such a condition counts as met, as where only the
+        rows are at hand. ``children`` are the group's questions with their
+        dependencies, when the caller judges many rows.
+        """
+        if children is None:
+            children = self._children_with_dependencies()
+        cells = {}
+        if isinstance(row, dict):
+            by_hex = {child.uuid.hex: child for child in children}
+            for key, value in row.items():
+                child = by_hex.get(utils.uuid_hex_or_none(key))
+                if (
+                    child is not None
+                    and value not in (None, "", [])
+                    and utils.is_valid_answer(value, child.question_type)
+                ):
+                    cells[child.id] = _Cell(value)
+        shown = utils.visible_question_ids(
+            children, cells, outside or (lambda dependency: True)
+        )
+        return frozenset(child.id for child in children if child.id not in shown)
 
     def normalize_answer(self, answer_data):
         """The answer as it is stored.
@@ -715,7 +792,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         answer_data,
         stored=None,
         check_phone_format=True,
-        hidden=frozenset(),
+        hidden: HiddenCells = frozenset(),
         every_error=False,
     ) -> list[str]:
         """What keeps a repeating group's rows from being saved, as messages.
@@ -733,8 +810,9 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         ``check_phone_format`` false, phone numbers are not held to E.164
         form at all.
 
-        The cells of ``hidden``, ids of the group's questions hidden for the
-        answers (``hidden_children_ids``), are kept as they are, unchecked.
+        The cells ``hidden`` hides, the group's questions hidden for the
+        answers in each row (``hidden_cells``), are kept as they are,
+        unchecked.
 
         Too many rows, or a broken row, stops the check there unless
         ``every_error`` asks for all of them: the cells and the rules across
@@ -770,6 +848,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                     _("Row %(row)s is not a row of answers.") % {"row": number}
                 )
                 continue
+            row_hidden = hidden_in(hidden, row)
             for key, value in row.items():
                 child = children.get(utils.uuid_hex_or_none(key))
                 if child is None:
@@ -784,7 +863,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                     # as sent, typed in before it was hidden: they are held
                     # to their type, not to its range or phone format.
                     utils.is_valid_answer(value, child.question_type)
-                    if child.id in hidden
+                    if child.id in row_hidden
                     else child.is_valid_answer(
                         value,
                         previous=value
@@ -829,17 +908,13 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             )
         return errors
 
-    def column_rules(self, hidden=frozenset()):
+    def column_rules(self):
         """The group's column totals as ``(question, max, exact)`` and its
         unique columns as questions, leaving out rules on a question that is
-        no longer a fitting question of the group or that is hidden."""
+        no longer a fitting question of the group."""
         if not self.column_totals and not self.unique_columns:
             return [], []
-        children = {
-            child.uuid.hex: child
-            for child in self.get_children()
-            if child.id not in hidden
-        }
+        children = {child.uuid.hex: child for child in self.get_children()}
         totals = []
         for rule in self.column_totals or []:
             if not isinstance(rule, dict):
@@ -862,11 +937,11 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         return totals, unique
 
     @staticmethod
-    def _column_cells(answer_data, child):
+    def _column_cells(answer_data, child, hidden: HiddenCells = frozenset()):
         """The cells of ``child``'s column, as ``(row number, value)``, leaving
-        out rows that do not answer it."""
+        out rows that do not answer it or that ``hidden`` hides it in."""
         for number, row in enumerate(answer_data, start=1):
-            if not isinstance(row, dict):
+            if not isinstance(row, dict) or child.id in hidden_in(hidden, row):
                 continue
             for key, value in row.items():
                 if utils.uuid_hex_or_none(key) == child.uuid.hex and value not in (
@@ -876,10 +951,12 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                 ):
                     yield number, value
 
-    def column_total(self, answer_data, child) -> decimal.Decimal:
-        """The sum of ``child``'s number column over the rows."""
+    def column_total(
+        self, answer_data, child, hidden: HiddenCells = frozenset()
+    ) -> decimal.Decimal:
+        """The sum of ``child``'s number column over the rows that show it."""
         total = decimal.Decimal(0)
-        for _row, value in self._column_cells(answer_data, child):
+        for _row, value in self._column_cells(answer_data, child, hidden):
             if isinstance(value, bool):
                 continue  # refused as a cell of the wrong type
             try:
@@ -890,7 +967,9 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                 continue  # refused as a cell of the wrong type
         return total
 
-    def column_rule_errors(self, answer_data, hidden=frozenset()) -> list[str]:
+    def column_rule_errors(
+        self, answer_data, hidden: HiddenCells = frozenset()
+    ) -> list[str]:
         """What breaks the group's rules across rows, as messages naming the
         column: a number column adding up to more than its total, or the same
         answer in two rows of a unique column. A total that must be met
@@ -898,10 +977,10 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         group to it."""
         if not isinstance(answer_data, list):
             return []
-        totals, unique = self.column_rules(hidden)
+        totals, unique = self.column_rules()
         errors = []
         for child, maximum, _exact in totals:
-            total = self.column_total(answer_data, child)
+            total = self.column_total(answer_data, child, hidden)
             if total > maximum:
                 errors.append(
                     _(
@@ -916,7 +995,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                 )
         for child in unique:
             seen = {}
-            for number, value in self._column_cells(answer_data, child):
+            for number, value in self._column_cells(answer_data, child, hidden):
                 key = _comparable(child, value)
                 if key in seen:
                     errors.append(
@@ -934,25 +1013,29 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                 seen[key] = number
         return errors
 
-    def column_total_shortfalls(self, answer_data, hidden=frozenset()):
+    def column_total_shortfalls(self, answer_data, hidden: HiddenCells = frozenset()):
         """The exact totals the rows do not meet, as ``(question, total,
-        required)``."""
-        totals, _unique = self.column_rules(hidden)
+        required)``. A column that ``hidden`` hides in every row has no total
+        to meet."""
+        totals, _unique = self.column_rules()
         shortfalls = []
+        rows = [row for row in answer_data if isinstance(row, dict)]
         for child, maximum, exact in totals:
-            if not exact:
+            if not exact or all(child.id in hidden_in(hidden, row) for row in rows):
                 continue
-            total = self.column_total(answer_data, child)
+            total = self.column_total(answer_data, child, hidden)
             if total != maximum:
                 shortfalls.append((child, total, maximum))
         return shortfalls
 
-    def is_group_answer_complete(self, answer_data, hidden=frozenset()) -> bool:
+    def is_group_answer_complete(
+        self, answer_data, hidden: HiddenCells = frozenset()
+    ) -> bool:
         """Whether a repeating group is fully answered: its rows can be saved,
         there are at least ``min_items`` of them, and at least one, and every
-        row answers each required question of the group that is shown.
-        ``hidden`` are the ids of the group's questions hidden for the answers
-        (``hidden_children_ids``).
+        row answers each required question of the group that it shows.
+        ``hidden`` hides the group's questions for the answers, row by row
+        (``hidden_cells``).
 
         Phone numbers are not held to E.164 form here: the rows are already
         stored, and an answer saved before the format was checked is still an
@@ -965,17 +1048,15 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             return False
         if self.column_total_shortfalls(answer_data, hidden):
             return False
-        required = [
-            child
-            for child in self.get_children()
-            if child.required and child.id not in hidden
-        ]
+        required = [child for child in self.get_children() if child.required]
         for row in answer_data:
+            row_hidden = hidden_in(hidden, row)
             cells = {utils.uuid_hex_or_none(key): value for key, value in row.items()}
             if any(
                 cells.get(child.uuid.hex) in (None, "", [])
                 or not child.is_answer_complete(cells[child.uuid.hex])
                 for child in required
+                if child.id not in row_hidden
             ):
                 return False
         return True
@@ -1055,18 +1136,25 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
     def iter_group_rows(self, answer_data):
         """Each row of a repeating group's answer as ``(question, value)``
         pairs, in the order of the group's questions, leaving out what the row
-        does not answer."""
+        does not answer and what its own answers hide (``row_hidden_ids``)."""
         if not isinstance(answer_data, list):
             return
-        children = self.get_children()
+        children = self._children_with_dependencies()
+        row_rules = any(child.dependencies.all() for child in children)
         for row in answer_data:
             if not isinstance(row, dict):
                 continue
             cells = {utils.uuid_hex_or_none(key): value for key, value in row.items()}
+            row_hidden = (
+                self.row_hidden_ids(row, children=children)
+                if row_rules
+                else frozenset()
+            )
             yield [
                 (child, cells[child.uuid.hex])
                 for child in children
                 if cells.get(child.uuid.hex) not in (None, "", [])
+                and child.id not in row_hidden
             ]
 
     def group_answer_text(self, answer_data, cell_text) -> str:
