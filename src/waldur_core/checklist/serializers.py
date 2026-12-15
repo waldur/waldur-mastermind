@@ -1040,6 +1040,14 @@ class QuestionAdminSerializer(QuestionSerializer):
                 "rich_text_char_limit must be a positive number."
             )
 
+        # The checks above saw only what the request sent.
+        if (
+            self.instance is not None
+            and question_type
+            and question_type != self.instance.question_type
+        ):
+            reset_for_new_type(attrs, self.instance, question_type)
+
         validate_repeating_group(attrs, self.instance)
         validate_display_only(attrs, self.instance)
         validate_section(attrs, self.instance)
@@ -1457,6 +1465,108 @@ def validate_autofill_source(attrs, instance=None):
 def _holds_answer_value(value) -> bool:
     # False and 0 are answers a trigger can match, so they count as set.
     return value not in (None, [], "")
+
+
+# A review or guidance trigger: its name, operator and value, and what else
+# the request may send to change it.
+_TRIGGERS = (
+    ("review trigger", "operator", "review_answer_value", ()),
+    (
+        "guidance trigger",
+        "guidance_operator",
+        "guidance_answer_value",
+        ("always_show_guidance",),
+    ),
+)
+
+
+def _fits(question_type, operator, value) -> bool:
+    """Whether an answer of ``question_type`` can match ``operator`` and
+    ``value``."""
+    if not utils.is_valid_operator_for_question_type(question_type, operator):
+        return False
+    if operator == "not_empty":
+        return True
+    if value is None:
+        return False
+    # The number checks take True and False for 1 and 0.
+    items = value if isinstance(value, list) else [value]
+    if question_type != enums.QuestionTypes.BOOLEAN and any(
+        isinstance(item, bool) for item in items
+    ):
+        return False
+    return utils.is_valid_condition_value(value, question_type, operator)
+
+
+def _trigger_fits(question_type, operator, value) -> bool:
+    # With no value, only the operator is checked, as the call import does.
+    if _holds_answer_value(value):
+        return _fits(question_type, operator, value)
+    return utils.is_valid_operator_for_question_type(question_type, operator)
+
+
+def reset_for_new_type(attrs, question, question_type):
+    """Fit ``question`` to ``question_type``, the type a write gives it.
+
+    The settings of the old type that the new one doesn't use, and a review
+    or guidance trigger no answer of the new type can match, go back to their
+    defaults, unless the write sends them. A trigger the write sends part of
+    is checked whole, as it would be stored. A condition of another question
+    on this one isn't this question's to drop, so a type it doesn't fit is
+    refused."""
+
+    def default(name):
+        return models.Question._meta.get_field(name).get_default()
+
+    for name in utils.unused_type_fields(question_type):
+        attrs.setdefault(name, default(name))
+    if question_type not in enums.AutofillSources.QUESTION_TYPES:
+        attrs.setdefault("autofill_source", default("autofill_source"))
+    if question_type in enums.QuestionTypes.DISPLAY_ONLY_TYPES:
+        # validate_display_only refuses its triggers and conditions.
+        return
+
+    for label, operator, value, others in _TRIGGERS:
+        names = (operator, value, *others)
+        sent = set(names) & set(attrs)
+        trigger = {
+            name: attrs[name] if name in attrs else getattr(question, name)
+            for name in names
+        }
+        # A review trigger acts on a value; guidance acts unless always shown.
+        if others:
+            active = trigger["always_show_guidance"] is False
+        else:
+            active = _holds_answer_value(trigger[value])
+        if sent:
+            if active and not _trigger_fits(
+                question_type, trigger[operator], trigger[value]
+            ):
+                raise serializers.ValidationError(
+                    f"The {label} can't match an answer of the new type: send "
+                    "its operator and value together, or clear it."
+                )
+            continue
+        is_set = active or trigger[operator] not in ("", default(operator))
+        if is_set and not _trigger_fits(
+            question_type, trigger[operator], trigger[value]
+        ):
+            for name in names:
+                attrs[name] = default(name)
+
+    conditions = [
+        dependency
+        for dependency in question.dependent_questions.select_related("question")
+        if not _fits(
+            question_type, dependency.operator, dependency.required_answer_value
+        )
+    ]
+    if conditions:
+        names = ", ".join(f'"{d.question.description}"' for d in conditions)
+        raise serializers.ValidationError(
+            f"The conditions of {names} on this question can't match an answer "
+            "of the new type: change or remove them before changing its type."
+        )
 
 
 def validate_display_only(attrs, instance=None):

@@ -28,6 +28,51 @@ SELECT_QUESTION_TYPES = frozenset(
     }
 )
 
+_FILE_FIELDS = (
+    "allowed_file_types",
+    "allowed_mime_types",
+    "max_file_size_mb",
+    "max_pdf_pages",
+)
+
+# Fields of a question that only its type uses. Every question row holds them
+# with a default, which the type rules refuse on any other type.
+TYPE_ONLY_FIELDS = {
+    enums.QuestionTypes.NUMBER: ("min_value", "max_value"),
+    enums.QuestionTypes.YEAR: ("min_value", "max_value"),
+    enums.QuestionTypes.RATING: ("min_value", "max_value"),
+    enums.QuestionTypes.LIKERT: (
+        "likert_scale_length",
+        "likert_low_label",
+        "likert_high_label",
+        "likert_allow_na",
+    ),
+    enums.QuestionTypes.RICH_TEXT: ("rich_text_char_limit", "rich_text_toolbar_level"),
+    enums.QuestionTypes.FILE: _FILE_FIELDS,
+    enums.QuestionTypes.MULTIPLE_FILES: (
+        *_FILE_FIELDS,
+        "max_files_count",
+        "min_files_count",
+    ),
+    enums.QuestionTypes.MULTI_SELECT: ("min_selections", "max_selections"),
+    enums.QuestionTypes.REPEATING_GROUP: (
+        "min_items",
+        "max_items",
+        "column_totals",
+        "unique_columns",
+    ),
+}
+
+ALL_TYPE_ONLY_FIELDS = frozenset(
+    name for names in TYPE_ONLY_FIELDS.values() for name in names
+)
+
+
+def unused_type_fields(question_type) -> frozenset[str]:
+    """The type-only fields a question of ``question_type`` does not use."""
+    return ALL_TYPE_ONLY_FIELDS - set(TYPE_ONLY_FIELDS.get(question_type, ()))
+
+
 # Apps that own a checklist register a callable here that raises a
 # ValidationError when its questions must not change; the checklist app cannot
 # know those rules without importing the apps that use it.
