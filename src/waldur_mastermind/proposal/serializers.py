@@ -76,6 +76,7 @@ from waldur_mastermind.proposal import (
     activity,
     archive,
     call_calendar,
+    call_people,
     call_templates,
     change_requests,
     coi_declarations,
@@ -11944,6 +11945,67 @@ class UncontractedGrantSerializer(serializers.Serializer):
 class UncontractedQuerySerializer(serializers.Serializer):
     call_uuid = serializers.UUIDField()
     round_uuid = serializers.UUIDField(required=False)
+
+
+class CallPeopleQuerySerializer(serializers.Serializer):
+    """The filters of a call's people list; documented on the action."""
+
+    kind = serializers.MultipleChoiceField(
+        choices=call_people.PersonKind.ALL, required=False
+    )
+    panel_uuid = serializers.UUIDField(required=False)
+    evaluator_role_uuid = serializers.UUIDField(required=False)
+    user_uuid = serializers.UUIDField(required=False)
+    search_string = serializers.CharField(required=False, allow_blank=True)
+
+
+class CallPersonSerializer(serializers.Serializer):
+    """One position a person holds on a call."""
+
+    user_uuid = serializers.UUIDField(source="user.uuid", format="hex")
+    user_username = serializers.CharField(source="user.username")
+    user_full_name = serializers.CharField(source="user.full_name")
+    user_email = serializers.EmailField(source="user.email")
+    kind = serializers.ChoiceField(
+        choices=call_people.PersonKind.ALL,
+        help_text=(
+            "call_role: a role granted on the call or one of its rounds; "
+            "panel_chair / panel_vice_chair: named on the call, a round or a "
+            "domain panel; panel_member: a member of a domain panel; "
+            "evaluator_role: an evaluator role held on a proposal; "
+            "expert_contract: an expert contract, signed or not."
+        ),
+    )
+    position_name = serializers.CharField(
+        allow_null=True,
+        help_text="The role's name, for a call role or an evaluator role.",
+    )
+    position_uuid = serializers.UUIDField(
+        format="hex",
+        allow_null=True,
+        help_text="The role's UUID, for a call role or an evaluator role.",
+    )
+    scope_type = serializers.ChoiceField(choices=call_people.PositionScope.ALL)
+    scope_uuid = serializers.UUIDField(format="hex")
+    scope_name = serializers.CharField()
+    scope_slug = serializers.CharField(allow_null=True)
+    is_lead = serializers.BooleanField(
+        help_text="Whether the evaluator role's holder is its lead."
+    )
+    contract_signed_on = serializers.DateField(
+        allow_null=True,
+        help_text="When the expert contract was fully signed.",
+    )
+    since = serializers.DateTimeField(
+        allow_null=True,
+        help_text=(
+            "When the role was granted, the evaluator role assigned or the "
+            "contract recorded; empty for a chair's or a panel member's seat."
+        ),
+    )
+    expiration_time = serializers.DateTimeField(
+        allow_null=True, help_text="When a call role's grant expires."
+    )
 
 
 class ProposalRoleAssignmentSerializer(serializers.ModelSerializer):
