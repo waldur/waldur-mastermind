@@ -423,6 +423,38 @@ class Command(BaseCommand):
         visit(data, "$")
         return invalid
 
+    @classmethod
+    def _collect_file_uuids(cls, data):
+        """The ``uuid`` of every object in the payload, as hex. An event's
+        ``scopes`` name objects by uuid rather than carry them, so they are
+        left out."""
+        found = set()
+
+        def visit(node):
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    if key == "uuid" and isinstance(value, str) and value:
+                        found.add(cls._normalize_uuid(value).lower())
+                    elif key != "scopes":
+                        visit(value)
+            elif isinstance(node, list):
+                for item in node:
+                    visit(item)
+
+        visit(data)
+        return found
+
+    def _known_on_dry_run(self, model, uuid):
+        """Whether a dry run finds the ``model`` row ``uuid`` names: in the
+        portal, or among the objects of the file, which a dry run does not
+        write and so cannot look up."""
+        if self._normalize_uuid(uuid).lower() in self.file_uuids:
+            return True
+        try:
+            return model._base_manager.filter(uuid=uuid).exists()
+        except (ValueError, DjangoValidationError):
+            return False
+
     def _validate_uuids(self, data):
         """Report malformed uuids in the payload. Returns True when the data is usable."""
         invalid = self._collect_invalid_uuids(data)
@@ -1026,6 +1058,9 @@ class Command(BaseCommand):
             },
         }
         self.dry_run = False
+        # Every object uuid the input file carries: on a dry run, what a row
+        # refers to may be in the file rather than in the portal.
+        self.file_uuids = set()
         self.update_existing = False
         self.complete_workflow_calls = set()
         self.protect_owned_settings = False
@@ -1120,6 +1155,7 @@ class Command(BaseCommand):
             raise CommandError("Input contains malformed UUID values")
 
         if self.dry_run:
+            self.file_uuids = self._collect_file_uuids(data)
             self.stdout.write(
                 self.style.WARNING("DRY RUN MODE - No changes will be made")
             )
@@ -8825,10 +8861,12 @@ class Command(BaseCommand):
                     existing = Event.objects.filter(uuid=uuid).exists()
                     if existing:
                         if self.update_existing:
+                            self._check_event_scopes(event_data.get("scopes"))
                             self.stats["events"]["updated"] += 1
                         else:
                             self.stats["events"]["skipped"] += 1
                     else:
+                        self._check_event_scopes(event_data.get("scopes"))
                         self.stats["events"]["created"] += 1
             except Exception as e:
                 self.stdout.write(
@@ -8862,6 +8900,24 @@ class Command(BaseCommand):
                 continue
             scopes.append(obj)
         return scopes
+
+    def _check_event_scopes(self, scopes_data):
+        """On a dry run, warn of each scope the portal and the file both lack,
+        as ``_event_scopes`` would on a real run."""
+        for scope in scopes_data or []:
+            try:
+                model = apps.get_model(scope["type"])
+                known = bool(scope.get("uuid")) and self._known_on_dry_run(
+                    model, scope["uuid"]
+                )
+            except (KeyError, LookupError, ValueError, FieldError):
+                known = False
+            if not known:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Event scope {scope.get('type')} {scope.get('uuid')} not found"
+                    )
+                )
 
     @staticmethod
     def _set_event_feeds(event, scopes):
@@ -11186,6 +11242,12 @@ class Command(BaseCommand):
         """The user ``data[key]`` names, or None when it names none."""
         return self._by_uuid(User, data[key], key) if data.get(key) else None
 
+    @staticmethod
+    def _user_references(*keys):
+        """The ``_import_rows`` references of the optional user ``keys``,
+        named by key as ``_user_or_none`` reports them."""
+        return tuple((key, User, key) for key in keys)
+
     def _write_history_row(
         self, model, section, uuid, values, created=None, existing=None
     ):
@@ -11211,11 +11273,19 @@ class Command(BaseCommand):
                     model.objects.filter(pk=row.pk).update(created=created)
         stats["updated" if existing else "created"] += 1
 
-    def _import_rows(self, model, section, rows, required, import_row):
+    def _import_rows(
+        self, model, section, rows, required, import_row, references=(), existing=None
+    ):
         """Import each row on its own: a row that fails is reported and
-        counted, and the others are still imported. A dry run counts the rows
-        without resolving what they refer to: each section is rolled back on
-        its own, so the rows of the same file they name are not there."""
+        counted, and the others are still imported.
+
+        A dry run does not write, and each section is rolled back on its own,
+        so the rows of the same file a row names are not there to resolve.
+        It checks instead that each of the row's ``references``, given as
+        ``(key, model, what)``, names a row the portal or the file has, and
+        reports the row as a real run would when one names neither. Whether
+        the row exists is ``existing(row)``, by default a row of ``model``
+        with its uuid."""
         self.stdout.write(f"Importing {section.replace('_', ' ')}...")
         for row in rows:
             try:
@@ -11223,7 +11293,15 @@ class Command(BaseCommand):
                 if missing:
                     raise ValueError(f"missing {', '.join(missing)}")
                 if self.dry_run:
-                    exists = model._base_manager.filter(uuid=row["uuid"]).exists()
+                    for key, target, what in references:
+                        if row.get(key) and not self._known_on_dry_run(
+                            target, row[key]
+                        ):
+                            raise ValueError(f"{what} {row[key]} not found")
+                    if existing is not None:
+                        exists = existing(row)
+                    else:
+                        exists = model._base_manager.filter(uuid=row["uuid"]).exists()
                     if exists and not self.update_existing:
                         self.stats[section]["skipped"] += 1
                     else:
@@ -11270,8 +11348,25 @@ class Command(BaseCommand):
                 ).first(),
             )
 
+        def existing(data):
+            return (
+                RoundStep.objects.filter(uuid=data["uuid"]).exists()
+                or RoundStep.objects.filter(
+                    round__uuid=data["round_uuid"], call_step__key=data["step"]
+                ).exists()
+            )
+
         self._import_rows(
-            RoundStep, "round_steps", rows, ("uuid", "round_uuid", "step"), import_row
+            RoundStep,
+            "round_steps",
+            rows,
+            ("uuid", "round_uuid", "step"),
+            import_row,
+            references=(
+                ("round_uuid", Round, "round"),
+                *self._user_references("opened_by_uuid"),
+            ),
+            existing=existing,
         )
 
     def import_proposal_runs(self, rows):
@@ -11310,6 +11405,10 @@ class Command(BaseCommand):
             rows,
             ("uuid", "proposal_uuid", "phase"),
             import_row,
+            references=(
+                ("proposal_uuid", Proposal, "proposal"),
+                *self._user_references("opened_by_uuid", "granted_by_uuid"),
+            ),
         )
 
     def import_proposal_role_assignments(self, rows):
@@ -11363,6 +11462,12 @@ class Command(BaseCommand):
             rows,
             ("uuid", "proposal_uuid", "role", "user_uuid"),
             import_row,
+            references=(
+                ("proposal_uuid", Proposal, "proposal"),
+                ("assigned_in_uuid", ProposalWorkflowStepInstance, "step instance"),
+                ("user_uuid", User, "user"),
+                *self._user_references("assigned_by_uuid", "revoked_by_uuid"),
+            ),
         )
         if not self.dry_run:
             self._create_holder_slots({row.get("proposal_uuid") for row in rows})
@@ -11444,6 +11549,12 @@ class Command(BaseCommand):
             rows,
             ("uuid", "proposal_uuid", "step_instance_uuid", "message"),
             import_row,
+            references=(
+                ("proposal_uuid", Proposal, "proposal"),
+                ("step_instance_uuid", ProposalWorkflowStepInstance, "step instance"),
+                ("contribution_uuid", StepContribution, "contribution"),
+                *self._user_references("requested_by_uuid", "closed_by_uuid"),
+            ),
         )
 
     def adopt_step_contribution_answers(self):
