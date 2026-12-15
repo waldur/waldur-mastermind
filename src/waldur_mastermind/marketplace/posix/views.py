@@ -1,8 +1,6 @@
 import logging
 
 from django.contrib.contenttypes.models import ContentType
-from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
 from django.db.models import (
     Count,
     F,
@@ -27,8 +25,6 @@ from waldur_core.core import utils as core_utils
 from waldur_core.core import views as core_views
 from waldur_core.core.permissions import has_support_access
 from waldur_core.core.renderers import PlainTextRenderer
-from waldur_core.logging import event_logger
-from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.utils import (
     get_scope_ids,
@@ -54,6 +50,7 @@ from waldur_mastermind.marketplace.resources import models as resources_models
 from . import ids as posix_ids
 from . import maintenance as posix_maintenance
 from . import project_groups
+from . import services as posix_services
 
 # Where an offering's provider-side settings may be administered from
 # (OFFERING_ADMIN_SOURCES, which can_see_secret_options reads), reached from
@@ -167,6 +164,13 @@ class PosixIdPoolViewSet(core_views.ActionsViewSet):
             Q(service_provider__customer__in=customers)
             | Q(offering__customer__in=customers)
         )
+
+    def perform_update(self, serializer):
+        super().perform_update(serializer)
+        # The update command returns the row it locked, which carries none of
+        # the usage counts annotated above; read it back so the response
+        # reports the pool's utilization instead of zero.
+        serializer.instance = self.get_queryset().get(pk=serializer.instance.pk)
 
     @extend_schema(
         summary="Pool utilization statistics",
@@ -391,50 +395,6 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
     def retrieve(self, request, *args, **kwargs):
         return Response(self._serialize(self.get_object()))
 
-    def _lock_pool(self, provider):
-        pool = posix_ids.provider_pool(provider)
-        if pool is not None:
-            posix_models.PosixIdPool.objects.select_for_update().get(pk=pool.pk)
-
-    def _pin(self, group, gid, allow_outside_range):
-        try:
-            previous = posix_ids.set_project_group_gid(
-                group, gid, allow_outside_range=allow_outside_range
-            )
-        except posix_ids.PosixIdValueConflict as exc:
-            raise rf_exceptions.ValidationError({"gid": str(exc)})
-        except DjangoValidationError as exc:
-            raise rf_exceptions.ValidationError({"gid": exc.messages[0]})
-        if previous != gid:
-            # Emitted after commit so that a refused pin leaves no event.
-            transaction.on_commit(lambda: self._log_gid_change(group, previous, gid))
-        return previous
-
-    def _log_gid_change(self, group, previous, gid):
-        if previous is None:
-            template = (
-                "POSIX project group {group_name} of service provider "
-                "{provider_name} has been pinned to GID {new_gid}."
-            )
-        else:
-            template = (
-                "GID of POSIX project group {group_name} of service provider "
-                "{provider_name} has been changed from {old_gid} to {new_gid}. "
-                "The previous GID is not reused."
-            )
-        event_logger.emit(
-            template,
-            event_type=EventType.MARKETPLACE_PROVIDER_PROJECT_GROUP_GID_UPDATED,
-            event_context={
-                "project": group.project,
-                "group_name": group.name,
-                "provider_name": group.service_provider.customer.name,
-                "old_gid": previous,
-                "new_gid": gid,
-            },
-            scopes=[group.service_provider.customer, group.project],
-        )
-
     @extend_schema(
         summary="Adopt a POSIX project group with a given GID",
         description=(
@@ -457,54 +417,15 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
         data = serializer.validated_data
         provider = data["service_provider"]
         structure_permissions.is_owner(request, self, provider)
-        with transaction.atomic():
-            self._lock_pool(provider)
-            group = self._adopt(
-                provider,
-                data["project"],
-                data["gid"],
-                data.get("name"),
-                data["allow_outside_range"],
-            )
+        group = posix_services.adopt_project_group(
+            provider=provider,
+            project=data["project"],
+            gid=data["gid"],
+            name=data.get("name"),
+            allow_outside_range=data["allow_outside_range"],
+        )
         group = self.get_queryset().get(pk=group.pk)
         return Response(self._serialize(group), status=status.HTTP_201_CREATED)
-
-    def _adopt(self, provider, project, gid, name, allow_outside_range):
-        groups = posix_models.ServiceProviderProjectGroup.objects.filter(
-            service_provider=provider
-        )
-        if groups.filter(project=project).exists():
-            raise rf_exceptions.ValidationError(
-                {
-                    "project": _(
-                        "The project already has a group at this service "
-                        "provider; use Change GID to give it another GID."
-                    )
-                }
-            )
-        name_taken = rf_exceptions.ValidationError(
-            {"name": _("The service provider already has a group of this name.")}
-        )
-        if name and groups.filter(name__iexact=name).exists():
-            raise name_taken
-        try:
-            group, created = project_groups.get_or_create_group(
-                provider, project, name=name
-            )
-        except project_groups.GroupNameTaken:
-            raise name_taken
-        if not created:
-            # Created concurrently by the project's first resource.
-            raise rf_exceptions.ValidationError(
-                {
-                    "project": _(
-                        "The project already has a group at this service "
-                        "provider; use Change GID to give it another GID."
-                    )
-                }
-            )
-        self._pin(group, gid, allow_outside_range)
-        return group
 
     @extend_schema(
         summary="Set the GID of a POSIX project group",
@@ -524,13 +445,11 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
         serializer = posix_serializers.ProjectGroupGidSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        with transaction.atomic():
-            # Pool before group, the order every pinning path takes.
-            self._lock_pool(group.service_provider)
-            group = posix_models.ServiceProviderProjectGroup.objects.select_for_update().get(
-                pk=group.pk
-            )
-            self._pin(group, data["gid"], data["allow_outside_range"])
+        group = posix_services.set_project_group_gid(
+            group=group,
+            gid=data["gid"],
+            allow_outside_range=data["allow_outside_range"],
+        )
         group = self.get_queryset().get(pk=group.pk)
         return Response(self._serialize(group))
 
@@ -559,27 +478,11 @@ class ServiceProviderProjectGroupViewSet(core_views.ActionsViewSet):
         data = serializer.validated_data
         provider = data["service_provider"]
         structure_permissions.is_owner(request, self, provider)
-        ids = []
-        with transaction.atomic():
-            self._lock_pool(provider)
-            for index, entry in enumerate(data["groups"]):
-                try:
-                    group = posix_models.ServiceProviderProjectGroup.objects.filter(
-                        service_provider=provider, project=entry["project"]
-                    ).first()
-                    if group is None:
-                        group = self._adopt(
-                            provider,
-                            entry["project"],
-                            entry["gid"],
-                            entry.get("name"),
-                            data["allow_outside_range"],
-                        )
-                    else:
-                        self._pin(group, entry["gid"], data["allow_outside_range"])
-                except rf_exceptions.ValidationError as exc:
-                    raise rf_exceptions.ValidationError({"groups": {index: exc.detail}})
-                ids.append(group.pk)
+        ids = posix_services.import_project_groups(
+            provider=provider,
+            groups=data["groups"],
+            allow_outside_range=data["allow_outside_range"],
+        )
         groups = list(self.get_queryset().filter(pk__in=ids))
         return Response(self._serialize(groups, many=True))
 

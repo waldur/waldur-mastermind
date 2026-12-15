@@ -37,6 +37,7 @@ from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import (
     service_accounts as accounts_service_accounts,
 )
+from waldur_mastermind.marketplace.accounts import services as accounts_services
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.accounts import warnings as account_warnings
 from waldur_mastermind.marketplace.catalog import models as catalog_models
@@ -879,34 +880,11 @@ class OfferingUserSerializer(
         ):
             raise rf_exceptions.PermissionDenied()
 
-        if not offering.plugin_options.get("service_provider_can_create_offering_user"):
-            raise rf_exceptions.ValidationError(
-                _("It is not allowed to create users for current offering.")
-            )
-
-        # Through the shared creator, so an offering in provider scope gets a
-        # backed account here too. Creating the row directly would insert an
-        # unbacked one, which is the divergence provider scope exists to
-        # remove -- and this is the one public route into it.
-        instance, created = accounts_utils.create_offering_user(
-            validated_data["user"],
-            offering,
+        return accounts_services.create_offering_user(
+            user=validated_data["user"],
+            offering=offering,
             username=validated_data.get("username"),
         )
-        if not created:
-            raise rf_exceptions.ValidationError(
-                _("An account for this user on this offering already exists.")
-            )
-
-        # Set state to OK for backward compatibility when username is provided during creation
-        if (
-            instance.username
-            and instance.state == OfferingUserStates.CREATION_REQUESTED
-        ):
-            instance.set_ok()
-            instance.save(update_fields=["state"])
-
-        return instance
 
     def update(self, instance: accounts_models.OfferingUser, validated_data):
         request = self.context["request"]
@@ -921,9 +899,10 @@ class OfferingUserSerializer(
         ):
             raise rf_exceptions.PermissionDenied()
 
-        instance = super().update(instance, validated_data)
-
-        return instance
+        return accounts_services.update_offering_user(
+            offering_user=instance,
+            updates=validated_data,
+        )
 
 
 class ProviderUsernameCandidateSerializer(serializers.Serializer):
