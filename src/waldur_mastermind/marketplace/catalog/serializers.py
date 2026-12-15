@@ -2548,6 +2548,9 @@ class OfferingComponentSerializer(serializers.ModelSerializer):
         extra_kwargs = {
             "billing_type": {"required": True},
             "limit_period": {"allow_null": True},
+            # The site agent multiplies limits by it and divides usage by it,
+            # so 0 writes zero limits or divides by zero.
+            "unit_factor": {"min_value": 1},
         }
 
     # Declared rather than inferred, so the bounds stay JSON numbers instead of
