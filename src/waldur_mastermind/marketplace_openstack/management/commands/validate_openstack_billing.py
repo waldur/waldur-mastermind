@@ -12,9 +12,9 @@ from waldur_mastermind.marketplace_openstack import (
     CORES_TYPE,
     RAM_TYPE,
     STORAGE_MODE_DYNAMIC,
-    STORAGE_MODE_FIXED,
     utils,
 )
+from waldur_mastermind.marketplace_openstack.options import OpenStackPluginOptions
 from waldur_openstack import models as openstack_models
 from waldur_openstack.backend import OpenStackBackendError
 from waldur_openstack.session import get_placement_client
@@ -107,9 +107,7 @@ class Command(BaseCommand):
         except ObjectDoesNotExist:
             return None
         tracked = set(resource.offering.components.values_list("type", flat=True))
-        storage_mode = (
-            resource.offering.plugin_options.get("storage_mode") or STORAGE_MODE_FIXED
-        )
+        storage_mode = OpenStackPluginOptions.of(resource.offering).storage_mode
         return tracked, storage_mode
 
     def _audit_tenant(self, tenant, tenant_instances, flag_untracked):

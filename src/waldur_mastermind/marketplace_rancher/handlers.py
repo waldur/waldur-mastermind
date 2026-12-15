@@ -14,10 +14,9 @@ from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.resources.utils import get_resource_state
 from waldur_mastermind.marketplace_rancher.const import (
-    DEPLOYMENT_MODE_MANAGED,
-    DEPLOYMENT_MODE_SELF_MANAGED,
     OS_LB_PREFIX,
 )
+from waldur_mastermind.marketplace_rancher.options import RancherPluginOptions
 from waldur_openstack import models as openstack_models
 from waldur_rancher.exceptions import RancherException
 from waldur_rancher.models import Cluster, ClusterPublicIP, RancherUser
@@ -99,10 +98,7 @@ def update_argocd_secret_when_resource_options_changed(
     if resource.state != ResourceStates.OK:
         return
 
-    deployment_mode = resource.offering.plugin_options.get(
-        "deployment_mode", DEPLOYMENT_MODE_SELF_MANAGED
-    )
-    if deployment_mode != DEPLOYMENT_MODE_MANAGED:
+    if not RancherPluginOptions.of(resource.offering).is_managed:
         return
 
     options = cast(dict, resource.options)

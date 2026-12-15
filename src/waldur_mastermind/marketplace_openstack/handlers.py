@@ -46,6 +46,7 @@ from . import (
     tasks,
     utils,
 )
+from .options import OpenStackPluginOptions
 
 logger = logging.getLogger(__name__)
 
@@ -442,7 +443,7 @@ def create_offering_component_for_volume_type(
         )
         return
 
-    storage_mode = offering.plugin_options.get("storage_mode") or STORAGE_MODE_FIXED
+    storage_mode = OpenStackPluginOptions.of(offering).storage_mode
     if storage_mode == STORAGE_MODE_FIXED:
         logger.debug(
             "Skipping synchronization of volume type with "
@@ -677,7 +678,7 @@ def set_mtu_when_network_has_been_created(
     if not resource:
         return
 
-    mtu = resource.offering.plugin_options.get("default_internal_network_mtu")
+    mtu = OpenStackPluginOptions.of(resource.offering).default_internal_network_mtu
 
     if mtu:
         network.mtu = mtu
