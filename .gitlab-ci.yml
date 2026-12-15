@@ -1005,7 +1005,8 @@ Run type checkings:
         src/waldur_mastermind/marketplace/catalog/events.py \
         src/waldur_mastermind/marketplace/accounts/services.py \
         src/waldur_mastermind/marketplace/posix/services.py \
-        src/waldur_mastermind/marketplace/resource_projects/services.py
+        src/waldur_mastermind/marketplace/resource_projects/services.py \
+        src/waldur_mastermind/marketplace/usage/services.py
     - |
       uv run pyright \
         src/waldur_core/structure/models.py \
