@@ -532,9 +532,10 @@ def request_rows(call: models.Call, proposals) -> Iterator[list]:
     yield [
         *REQUEST_HEADERS,
         *(
-            f"{question.checklist.name}: {question.description}"
+            # The question's export alias, when set, heads its column.
+            f"{question.checklist.name}: {question.export_alias or question.description}"
             if several_forms
-            else question.description
+            else question.export_alias or question.description
             for question in questions
         ),
     ]

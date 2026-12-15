@@ -632,8 +632,35 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         ),
     )
 
+    export_alias = models.SlugField(
+        max_length=100,
+        blank=True,
+        default="",
+        help_text=_(
+            "Column header of the question's answers in exports, in place of "
+            "its text. Unique within the checklist."
+        ),
+    )
+    autofill_source = models.CharField(
+        max_length=20,
+        blank=True,
+        default="",
+        choices=enums.AutofillSources.CHOICES,
+        help_text=_(
+            "Profile field of the user filling in the form that is suggested "
+            "as the answer while the question has none."
+        ),
+    )
+
     class Meta:
         ordering = ["checklist", "order", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["checklist", "export_alias"],
+                condition=~models.Q(export_alias=""),
+                name="checklist_question_unique_export_alias",
+            ),
+        ]
 
     def is_visible_for_completion(self, completion, answers=None):
         """Whether the question's own dependency conditions are met.

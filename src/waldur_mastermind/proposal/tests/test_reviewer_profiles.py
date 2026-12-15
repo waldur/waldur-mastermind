@@ -6,6 +6,8 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status, test
 
+from waldur_core.checklist import utils as checklist_utils
+from waldur_core.checklist.enums import AutofillSources
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole, CustomerRole, ProjectRole
 from waldur_core.permissions.models import Role
@@ -634,3 +636,21 @@ class ReviewerProfileVisibilityTest(test.APITestCase):
             self.assertEqual(len(item["expertise_set"]), 1)
             self.assertEqual(len(item["publications"]), 1)
             self.assertIsNotNone(item["publication_request"])
+
+
+class OrcidAutofillTest(TestCase):
+    """A form question may suggest the ORCID of the user's reviewer profile."""
+
+    def test_orcid_comes_from_the_reviewer_profile(self):
+        user = structure_factories.UserFactory()
+        factories.ReviewerProfileFactory(user=user, orcid_id="0000-0002-1825-0097")
+        self.assertEqual(
+            checklist_utils.autofill_value(AutofillSources.ORCID, user),
+            "0000-0002-1825-0097",
+        )
+
+    def test_user_without_a_reviewer_profile_has_none(self):
+        user = structure_factories.UserFactory()
+        self.assertEqual(
+            checklist_utils.autofill_value(AutofillSources.ORCID, user), ""
+        )

@@ -294,6 +294,28 @@ class EvaluationExportTest(PanelExportTestMixin, test.APITestCase):
         # One step: its questions are headed by their text alone.
         self.assertIn("Recommendation", header)
 
+    def test_alias_heads_the_question_column(self):
+        self.score_question.export_alias = "excellence"
+        self.score_question.save()
+        header, *body = self.rows(self.fixture.call_manager, "export-evaluations")
+        self.assertNotIn("Individual reports: =Scientific excellence", header)
+        report = next(
+            row for row in body if row[header.index("Comment")] == "Strong case"
+        )
+        self.assertEqual(report[header.index("Individual reports: excellence")], "4")
+        # A question without an alias keeps its text.
+        self.assertIn("Individual reports: Recommendation", header)
+
+    def test_alias_alone_heads_the_column_of_one_step(self):
+        self.score_question.export_alias = "excellence"
+        self.score_question.save()
+        header, *_body = self.rows(
+            self.fixture.call_manager,
+            "export-evaluations",
+            call_step_uuid=self.reports_step.uuid.hex,
+        )
+        self.assertIn("excellence", header)
+
     def test_panel_filter_keeps_the_panel_proposals(self):
         self.contribute(
             self.instance(self.other, self.reports_step, "active"), self.c_member

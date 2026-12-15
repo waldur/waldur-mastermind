@@ -7,7 +7,9 @@ class ProposalConfig(AppConfig):
     verbose_name = "Proposal"
 
     def ready(self):
+        from waldur_core.checklist.enums import AutofillSources
         from waldur_core.checklist.utils import (
+            AUTOFILL_RESOLVERS,
             CHECKLIST_EDIT_GRANTS,
             CHECKLIST_READ_GRANTS,
         )
@@ -50,6 +52,8 @@ class ProposalConfig(AppConfig):
         # others it uses.
         CHECKLIST_EDIT_GRANTS.append(permissions.editable_call_forms)
         CHECKLIST_READ_GRANTS.append(permissions.readable_call_forms)
+        # A form question may suggest the ORCID of the reviewer profile.
+        AUTOFILL_RESOLVERS[AutofillSources.ORCID] = utils.reviewer_orcid
 
         # Calls are asked before the marketplace pulls an offering, a plan or
         # a component from under them, and follow a component's renaming.

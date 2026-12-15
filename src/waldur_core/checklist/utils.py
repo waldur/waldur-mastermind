@@ -15,6 +15,8 @@ if TYPE_CHECKING:
     from django.db.models import QuerySet
     from rest_framework.request import Request
 
+    from waldur_core.core.models import User
+
     # models imports this module.
     from .models import Checklist, Question
 
@@ -44,6 +46,21 @@ CHECKLIST_EDIT_GRANTS: list[Callable[["Request"], "QuerySet[Checklist]"]] = []
 # Likewise, the checklists a request may read without editing them: the
 # checklist administration shows non-staff these and the ones they may edit.
 CHECKLIST_READ_GRANTS: list[Callable[["Request"], "QuerySet[Checklist]"]] = []
+
+# Apps that keep a profile field an autofill source names register a callable
+# here under the source: given the user, it returns the value, or "" when the
+# user has none. The fields of the user itself need none.
+AUTOFILL_RESOLVERS: dict[str, Callable[["User"], str]] = {}
+
+
+def autofill_value(source: str, user) -> str:
+    """The value ``source`` names for ``user``, "" when there is none."""
+    if source in enums.AutofillSources.USER_FIELDS:
+        value = getattr(user, source, "")
+    else:
+        resolver = AUTOFILL_RESOLVERS.get(source)
+        value = resolver(user) if resolver else ""
+    return (value or "").strip()
 
 
 # E.164: a plus sign, then a country code that does not start with zero and

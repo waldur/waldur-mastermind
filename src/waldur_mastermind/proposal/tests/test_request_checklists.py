@@ -20,7 +20,11 @@ from django.test.utils import CaptureQueriesContext
 from rest_framework import status, test
 
 from waldur_core.checklist import models as checklist_models
-from waldur_core.checklist.enums import ChecklistTypes, QuestionTypes
+from waldur_core.checklist.enums import (
+    AutofillSources,
+    ChecklistTypes,
+    QuestionTypes,
+)
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ProposalRole
@@ -284,6 +288,38 @@ class AnswersTest(RequestChecklistBase):
         response = self.read(self.applicant, plain)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertFalse(completions_of(plain).exists())
+
+
+class AutofillTest(RequestChecklistBase):
+    """Only the applicant team gets its own profile value suggested."""
+
+    def setUp(self):
+        super().setUp()
+        self.node_hours.autofill_source = AutofillSources.ORGANIZATION
+        self.node_hours.save(update_fields=["autofill_source"])
+        self.applicant.organization = "Applicant University"
+        self.applicant.save()
+
+    def suggestion(self, user):
+        user.organization = user.organization or "Reader's own organization"
+        user.save()
+        response = self.read(user, self.old_request)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        [question] = [
+            question
+            for question in response.data["questions"]
+            if question["uuid"] == self.node_hours.uuid.hex
+        ]
+        return question["autofill_value"]
+
+    def test_the_applicant_gets_their_own_value(self):
+        self.assertEqual(self.suggestion(self.applicant), "Applicant University")
+
+    def test_staff_changing_the_applicants_answers_gets_none(self):
+        self.assertIsNone(self.suggestion(self.fixture.staff))
+
+    def test_the_call_manager_gets_none(self):
+        self.assertIsNone(self.suggestion(self.fixture.call_manager))
 
 
 class SubmitTest(RequestChecklistBase):
@@ -644,6 +680,14 @@ class ExportTest(RequestChecklistBase):
         self.assertEqual(row[3], self.requested_offering.offering.name)
         self.assertEqual(row[6], "1000")
         self.assertEqual(row[7], "Many small jobs")
+
+    def test_an_export_alias_heads_its_question_column(self):
+        self.node_hours.export_alias = "node_hours"
+        self.node_hours.save(update_fields=["export_alias"])
+
+        header = next(self._workbook()["Resource requests"].iter_rows(values_only=True))
+
+        self.assertEqual(list(header[-2:]), ["node_hours", "Job profile"])
 
     def test_a_call_without_request_forms_exports_as_before(self):
         models.RequestedOffering.objects.filter(pk=self.requested_offering.pk).update(

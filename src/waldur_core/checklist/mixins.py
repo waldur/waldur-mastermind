@@ -146,11 +146,22 @@ class UserChecklistMixin(BaseChecklistMixin):
         }
 
         response_serializer = checklist_serializers.ChecklistResponseSerializer(
-            response_data, context={"request": request, "completion": completion}
+            response_data,
+            context={
+                "request": request,
+                "completion": completion,
+                "autofill_user": self.checklist_autofill_user(request, obj),
+            },
         )
         return response.Response(
             self.filter_checklist_response(response_serializer.data, obj, request)
         )
+
+    def checklist_autofill_user(self, request, obj):
+        """Hook: the user whose profile suggests answers to ``obj``'s form,
+        when the caller answers it for themselves. None by default, so no
+        answer is suggested."""
+        return None
 
     def filter_checklist_response(self, data, obj, request):
         """Hook: adjust the serialized checklist before it is returned, e.g. to
