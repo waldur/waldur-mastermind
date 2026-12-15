@@ -78,16 +78,16 @@ include:
         - .gitlab-ci.yml # A change to the CI file itself should trigger tests
 
 # For jobs that only *analyse the Python source* — pyright, makemigrations
-# --check, and the two AST checkers. Same as .unit_test_rules with two
+# --check, and the scripts/ source checkers. Same as .unit_test_rules with two
 # differences:
 #
 #   - no `.gitlab-ci.yml`. Editing CI config cannot change what pyright or
 #     makemigrations find in src/, so those jobs were running on every
 #     CI-config-only merge request for nothing. See #293.
-#   - plus `scripts/**/*`, which closes a real gap: two of these jobs run a
-#     checker out of scripts/, but scripts/ was in no filter, so editing
-#     scripts/check_action_request_none.py never ran the job that uses it.
-#     (`Validate documentation` already filters on its own script this way.)
+#   - plus `scripts/**/*`, which closes a real gap: these jobs run checkers out
+#     of scripts/, so editing e.g. scripts/check_us_spelling.py runs the job
+#     that uses it. (`Validate documentation` already filters on its own script
+#     this way.)
 #
 # `Run linters`, `Generate test pipeline` and `Run tests dynamically` stay on
 # .unit_test_rules: the linter validates the YAML itself, and the other two are
@@ -215,14 +215,27 @@ Check STOMP contract compatibility:
       fi
     - python src/waldur_mastermind/marketplace_site_agent/contracts.py --check --base /tmp/base-asyncapi.yaml
 
-Check Action decorators:
+Run Semgrep:
   image: registry.hpc.ut.ee/mirror/library/python:3.13-bookworm
   stage: test
   interruptible: true
-  <<: *source_analysis_rules
+  rules:
+    - if: '$SKIP_TESTS == "true" || $SKIP_TESTS == "yes"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH == "develop"'
+    - if: '$CI_COMMIT_TAG =~ /^\d+\.\d+\.\d+$/'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - src/**/*
+        - semgrep/**/*
+        - scripts/check_nosemgrep.py
+        - .gitlab-ci.yml
   script:
-    - pip install libcst
-    - python scripts/check_action_request_none.py src/
+    # Keep version in sync with .pre-commit-config.yaml `semgrep` hooks.
+    - pip install --quiet semgrep==1.189.0
+    - semgrep --test --metrics=off semgrep/
+    - semgrep scan --config semgrep/ --max-target-bytes 5000000 --metrics=off --error src/
+    - python scripts/check_nosemgrep.py src/
 
 Check module boundaries:
   image: registry.hpc.ut.ee/mirror/library/python:3.13-bookworm

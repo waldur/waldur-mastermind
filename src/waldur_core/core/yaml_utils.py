@@ -33,6 +33,7 @@ def load_yaml(text: str):
 
     Raises ``yaml.YAMLError`` as ``yaml.safe_load`` does.
     """
+    # nosemgrep: semgrep.unsafe-yaml-load -- NoAliasSafeLoader subclasses yaml.SafeLoader [#1696]
     return yaml.load(text, Loader=NoAliasSafeLoader)  # noqa: S506
 
 

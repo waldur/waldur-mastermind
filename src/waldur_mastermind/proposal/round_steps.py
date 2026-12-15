@@ -261,7 +261,7 @@ def _lock_round_step(call_round, call_step):
         round=call_round, call_step=call_step
     )
     return (
-        models.RoundStep.objects.select_for_update()
+        models.RoundStep.objects.select_for_update(of=("self",))
         .select_related("round__call", "call_step")
         .get(pk=round_step.pk)
     )

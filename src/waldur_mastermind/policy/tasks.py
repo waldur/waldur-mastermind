@@ -342,11 +342,11 @@ def _evaluate_resource_against_policy(resource_uuid: str, policy_uuid: str):
                 ),
             )
 
-            # Handle notifications (always send, don't persist state)
-            if "notify" in actions_needed:
-                notify_about_resource_usage.delay(
-                    str(resource.uuid), str(policy.uuid), usage_percentage
-                )
+        # Handle notifications after commit (always send, don't persist state)
+        if "notify" in actions_needed:
+            notify_about_resource_usage.delay(
+                str(resource.uuid), str(policy.uuid), usage_percentage
+            )
 
         # Capture state after evaluation
         resource.refresh_from_db()

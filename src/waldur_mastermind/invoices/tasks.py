@@ -263,7 +263,7 @@ def send_invoice_notification(invoice_uuid, automatic=False):
 
     with transaction.atomic():
         invoice = (
-            models.Invoice.objects.select_for_update(skip_locked=True)
+            models.Invoice.objects.select_for_update(of=("self",), skip_locked=True)
             .filter(
                 uuid=invoice_uuid,
                 state=models.Invoice.States.CREATED,

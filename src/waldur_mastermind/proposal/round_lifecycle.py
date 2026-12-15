@@ -42,7 +42,7 @@ UNDER_EVALUATION = (ProposalStates.SUBMITTED, ProposalStates.IN_REVIEW)
 def _lock_ended_round(call_round):
     """Lock the round and start its lifecycle if the sweep has not yet."""
     call_round = (
-        models.Round.objects.select_for_update()
+        models.Round.objects.select_for_update(of=("self",))
         .select_related("call__manager__customer")
         .get(pk=call_round.pk)
     )

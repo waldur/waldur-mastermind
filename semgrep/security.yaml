@@ -1,0 +1,97 @@
+rules:
+  - id: django-raw-or-extra-sql
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Avoid raw SQL via `.raw()`, `.extra()`, or `RawSQL()`. Prefer Django ORM
+      expressions to prevent SQL injection and dialect coupling.
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/migrations/**"
+    pattern-either:
+      - pattern: $QS.raw(...)
+      - pattern: $QS.extra(...)
+      - pattern: RawSQL(...)
+
+  - id: django-mark-safe
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Avoid `mark_safe()` with unescaped content (XSS risk). Prefer `format_html()`
+      with parameterized arguments.
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/migrations/**"
+    pattern: mark_safe(...)
+
+  - id: python-eval-or-exec
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Do not use `eval()` or `exec()` in production code (arbitrary code execution risk).
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/migrations/**"
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+
+  - id: python-pickle-deserialization
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Do not deserialize untrusted data with `pickle.load()` / `pickle.loads()`
+      (arbitrary code execution risk). Use JSON or a safe schema serializer.
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/migrations/**"
+    pattern-either:
+      - pattern: pickle.load(...)
+      - pattern: pickle.loads(...)
+
+  - id: subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Avoid `subprocess.*(..., shell=True)` (command injection risk). Pass an
+      argument list with `shell=False`.
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/migrations/**"
+    pattern: subprocess.$FUNC(..., shell=True, ...)
+
+  - id: unsafe-yaml-load
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Use `yaml.safe_load(...)` instead of `yaml.load(...)` without `SafeLoader`
+      (arbitrary code execution risk).
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/migrations/**"
+    patterns:
+      - pattern: yaml.load(...)
+      - pattern-not: yaml.load(..., Loader=yaml.SafeLoader, ...)
+      - pattern-not: yaml.load(..., Loader=yaml.CSafeLoader, ...)
+      - pattern-not: yaml.load(..., Loader=SafeLoader, ...)
+      - pattern-not: yaml.load(..., Loader=CSafeLoader, ...)
+
+  - id: tls-verify-disabled
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Do not hardcode `verify=False` on HTTP calls (disables TLS certificate
+      verification). Pass a configurable verification setting instead.
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/migrations/**"
+    pattern-either:
+      - pattern: requests.$METHOD(..., verify=False, ...)
+      - pattern: httpx.$METHOD(..., verify=False, ...)

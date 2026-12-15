@@ -159,6 +159,44 @@ Cross-app imports under `src/` are enforced statically via `tach.toml`
 - See `docs/guides/modularization.md` for target layers, the neighbouring-app
   context map, and the cross-context glossary.
 
+### Static guardrails (`semgrep`)
+
+Repository-local Semgrep rules live in `semgrep/` (`locking.yaml`,
+`http_layer.yaml`, `services.yaml`, `drf_openapi.yaml`, `security.yaml`), each
+with colocated `# ruleid:` / `# ok:` unit tests (`semgrep/*.py`). They enforce:
+
+- ORM locking & transaction safety (`select_for_update(of=("self",))` with
+  `select_related()`, no `Exists()` inside `FOR UPDATE`, `.order_by("pk")` on
+  multi-row `pk__in` locks, no Celery `.delay()`/`.apply_async()` or
+  synchronous `requests`/`httpx` inside `transaction.atomic()`).
+- Service/HTTP layering (`no-atomic-in-migrated-http-layer` for migrated
+  marketplace contexts) and `event_logger.emit(..., scopes=[...])` in
+  marketplace.
+- DRF/OpenAPI invariants (`@extend_schema(request=None)` on mutating `@action`
+  methods that do not use `request` — autofixable via
+  `uv run python scripts/check_action_request_none.py --fix <file>`, no
+  `*_serializer_class = EmptySerializer`, `swagger_fake_view` guard before
+  Constance `config.*` in `Serializer.get_fields()`).
+- Security invariants (no `.raw()`/`.extra()`/`RawSQL()`, `mark_safe()`,
+  `eval()`/`exec()`, `pickle.load(s)`, `subprocess(..., shell=True)`, unsafe
+  `yaml.load()`, or hardcoded `verify=False`).
+
+Commands:
+
+```bash
+uvx semgrep --test --metrics=off semgrep/
+uvx semgrep scan --config semgrep/ --max-target-bytes 5000000 --metrics=off --error src/
+uv run python scripts/check_nosemgrep.py src/
+```
+
+**Suppressing a finding:** bare `# nosemgrep` is rejected by `prek` and CI
+(`scripts/check_nosemgrep.py`). Legitimate exceptions must name the rule ID,
+state a concise justification after `--`, and cite a tracking issue:
+
+```python
+# nosemgrep: semgrep.unsafe-yaml-load -- NoAliasSafeLoader subclasses yaml.SafeLoader [#1696]
+```
+
 #### Marketplace bounded contexts and package anatomy
 
 `waldur_mastermind.marketplace` is organized into 9 bounded contexts. **Before
