@@ -5158,7 +5158,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             request.user,
             checklist_models.Checklist.objects.filter(checklist_type=checklist_type)
             .filter(Q(organization__isnull=True) | Q(organization=customer))
-            .prefetch_related("questions")
+            .with_questions_count()
             .order_by("name"),
             _form_picked_for_call(request),
         )

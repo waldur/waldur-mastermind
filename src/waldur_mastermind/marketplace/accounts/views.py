@@ -1736,11 +1736,20 @@ class OfferingUserChecklistCompletionsViewSet(core_views.ReadOnlyActionsViewSet)
             .select_related("checklist")
             .prefetch_related(
                 "answers",
+                # Only top-level questions: a repeating group's questions are
+                # answered by its rows, read through the group's children.
                 Prefetch(
                     "checklist__questions",
-                    queryset=checklist_models.Question.objects.order_by(
-                        "order"
-                    ).prefetch_related("dependencies", "children__dependencies"),
+                    queryset=checklist_models.Question.objects.filter(
+                        parent__isnull=True
+                    )
+                    .order_by("order", "id")
+                    .prefetch_related(
+                        "dependencies",
+                        "question_options",
+                        "children__question_options",
+                        "children__dependencies",
+                    ),
                 ),
             )
         )
@@ -3505,11 +3514,8 @@ class ServiceProviderComplianceViewSet(rf_viewsets.GenericViewSet):
                 offerings__customer=service_provider.customer,
                 offerings__compliance_checklist__isnull=False,
             )
-            .prefetch_related("questions")
-            .annotate(
-                offerings_count=Count("offerings", distinct=True),
-                questions_count=Count("questions", distinct=True),
-            )
+            .with_questions_count()
+            .annotate(offerings_count=Count("offerings", distinct=True))
             .distinct()
             .order_by("-offerings_count", "name")
         )

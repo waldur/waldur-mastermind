@@ -8123,14 +8123,13 @@ class CallComplianceOverviewSerializer(serializers.Serializer):
         if not call.compliance_checklist:
             return None
 
+        questions = call.compliance_checklist.answerable_questions()
         return {
             "uuid": str(call.compliance_checklist.uuid),
             "name": call.compliance_checklist.name,
             "description": call.compliance_checklist.description,
-            "total_questions": call.compliance_checklist.answerable_questions().count(),
-            "required_questions": call.compliance_checklist.questions.filter(
-                required=True
-            ).count(),
+            "total_questions": questions.count(),
+            "required_questions": questions.filter(required=True).count(),
         }
 
     @extend_schema_field(CallComplianceOverviewProposalSerializer(many=True))
@@ -8186,14 +8185,10 @@ class AvailableChecklistSerializer(serializers.Serializer):
     name = serializers.CharField(read_only=True)
     description = serializers.CharField(read_only=True)
     checklist_type = serializers.CharField(read_only=True)
-    questions_count = serializers.SerializerMethodField()
+    # Annotated by the view (Checklist.objects.with_questions_count).
+    questions_count = serializers.IntegerField(read_only=True)
     category_name = serializers.CharField(read_only=True, allow_null=True)
     category_uuid = serializers.UUIDField(read_only=True, allow_null=True)
-
-    @extend_schema_field(serializers.IntegerField())
-    def get_questions_count(self, obj):
-        # The view prefetches the questions.
-        return sum(not question.is_display_only for question in obj.questions.all())
 
 
 class CallComplianceReviewSerializer(serializers.Serializer):

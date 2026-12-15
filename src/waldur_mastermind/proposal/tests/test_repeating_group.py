@@ -3,6 +3,7 @@ forms of its workflow steps."""
 
 import types
 
+from ddt import data, ddt
 from rest_framework import status, test
 
 from waldur_core.checklist import enums as checklist_enums
@@ -135,6 +136,93 @@ class ApplicantFormRepeatingGroupTest(ApplicantFormMixin, test.APITestCase):
     def test_more_rows_than_allowed_are_refused(self):
         response = self.submit([{self.name.uuid.hex: "x"}] * 3)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+@ddt
+class ComplianceOverviewRepeatingGroupTest(ApplicantFormMixin, test.APITestCase):
+    """The call's compliance overview counts a repeating group as one
+    question, answered by its rows."""
+
+    def overview(self, codes, required):
+        self.group.required = required
+        self.group.save()
+        if codes:
+            response = self.client.post(
+                self.url("submit_answers"),
+                [
+                    {
+                        "question_uuid": self.group.uuid.hex,
+                        "answer_data": [
+                            {self.name.uuid.hex: code}
+                            if code
+                            else {self.kind.uuid.hex: [self.gpu.uuid.hex]}
+                            for code in codes
+                        ],
+                    }
+                ],
+                format="json",
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.client.force_authenticate(self.fixture.call_manager)
+        response = self.client.get(
+            factories.CallFactory.get_protected_url(self.fixture.call)
+            + "compliance_overview/"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        [proposal] = [
+            p for p in response.data["proposals"] if p["uuid"] == self.proposal.uuid.hex
+        ]
+        return response.data["checklist"], proposal["compliance"]
+
+    @data(
+        # rows, group required, group answered
+        ([], True, False),
+        (["LAMMPS"], True, True),
+        (["LAMMPS", "GROMACS"], True, True),
+        (["LAMMPS", None], True, False),  # a row without its required cell
+        ([], False, False),
+        (["LAMMPS"], False, True),
+        (["LAMMPS", "GROMACS"], False, True),
+    )
+    def test_group_is_one_question_answered_by_its_rows(self, case):
+        codes, required, answered = case
+        checklist, compliance = self.overview(codes, required)
+        self.assertEqual(checklist["total_questions"], 1)
+        self.assertEqual(checklist["required_questions"], int(required))
+        self.assertEqual(
+            compliance["completion_percentage"], 100.0 if answered else 0.0
+        )
+        self.assertEqual(
+            compliance["unanswered_required_count"],
+            int(required and not answered),
+        )
+        if codes:  # the stored status is worked out when answers are saved
+            self.assertEqual(compliance["is_completed"], answered or not required)
+
+
+class AvailableChecklistsRepeatingGroupTest(test.APITestCase):
+    def test_repeating_group_counts_as_one_question(self):
+        fixture = fixtures.ProposalFixture()
+        checklist = checklist_factories.ChecklistFactory(
+            checklist_type=checklist_enums.ChecklistTypes.PROPOSAL_COMPLIANCE
+        )
+        checklist_factories.make_form_with_group(checklist)
+        self.client.force_authenticate(fixture.staff)
+
+        response = self.client.get(
+            factories.CallFactory.get_protected_list_url(
+                action="available_compliance_checklists"
+            ),
+            {"customer_uuid": fixture.customer.uuid.hex},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        [row] = [
+            row
+            for row in response.data
+            if row["uuid"].replace("-", "") == checklist.uuid.hex
+        ]
+        self.assertEqual(row["questions_count"], 3)
 
 
 class TopLevelRuleApplicantFormTest(ApplicantFormMixin, test.APITestCase):

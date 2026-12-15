@@ -20,6 +20,7 @@ from django.contrib.postgres.indexes import GinIndex
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import prefetch_related_objects
+from django.db.models.functions import Coalesce
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
 from model_utils.models import TimeStampedModel
@@ -185,6 +186,34 @@ class CompletionProgress(NamedTuple):
 CHECKLIST_FILE_PREFIX = "checklist_files/"
 
 
+class QuestionQuerySet(models.QuerySet):
+    def answerable(self):
+        """The questions a checklist counts: top-level ones that take an
+        answer. A repeating group is one question, its own questions are
+        answered in its rows; titles, instructions and sections take none."""
+        return self.filter(parent__isnull=True).exclude(
+            question_type__in=enums.QuestionTypes.DISPLAY_ONLY_TYPES
+        )
+
+
+class ChecklistQuerySet(models.QuerySet):
+    def with_questions_count(self):
+        """Annotate ``questions_count``, the checklist's answerable questions
+        (``QuestionQuerySet.answerable``), in a subquery so that no join of
+        the outer query can multiply it."""
+        counted = (
+            Question.objects.answerable()
+            .filter(checklist=models.OuterRef("pk"))
+            .order_by()
+            .values("checklist")
+            .annotate(count=models.Count("pk"))
+            .values("count")
+        )
+        return self.annotate(
+            questions_count=Coalesce(models.Subquery(counted), 0),
+        )
+
+
 class Checklist(
     core_models.UuidMixin,
     core_models.NameMixin,
@@ -192,6 +221,8 @@ class Checklist(
     TimeStampedModel,
 ):
     """Main container for metadata questions."""
+
+    objects = ChecklistQuerySet.as_manager()
 
     questions: models.Manager["Question"]
 
@@ -237,10 +268,8 @@ class Checklist(
         )
 
     def answerable_questions(self):
-        """Questions that take an answer: not titles, instructions or sections."""
-        return self.questions.exclude(
-            question_type__in=enums.QuestionTypes.DISPLAY_ONLY_TYPES
-        )
+        """The questions the checklist counts (``QuestionQuerySet.answerable``)."""
+        return Question.objects.answerable().filter(checklist=self)
 
     def get_visibility_questions(self):
         """Top-level questions in display order with only what visibility and
@@ -284,9 +313,14 @@ class Checklist(
         repeating group hidden in every row. Pass ``{}`` for no answers yet,
         and ``questions`` from ``get_visibility_questions()`` when checking many
         sets of answers to one checklist.
+
+        A repeating group is one question, answered by its rows: a question
+        of the group is never counted on its own, even when ``questions``
+        include it.
         """
         if questions is None:
             questions = self.get_visibility_questions()
+        questions = [question for question in questions if question.parent_id is None]
         visible_ids = utils.visible_question_ids(questions, answers)
         visible = [
             question
@@ -330,6 +364,8 @@ class Checklist(
 
 class Question(core_models.UuidMixin, core_models.DescribableMixin):
     """Individual questions with configurable types, ordering, and review trigger logic based on answer values."""
+
+    objects = QuestionQuerySet.as_manager()
 
     checklist = models.ForeignKey(
         to=Checklist,

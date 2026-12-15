@@ -4295,6 +4295,22 @@ class OfferingComplianceChecklistSerializerTest(test.APITestCase):
         self.assertEqual(details["name"], "AI compute eligibility")
         self.assertEqual(details["questions_count"], 3)
 
+    def test_checklist_details_count_a_repeating_group_as_one_question(self):
+        checklist = checklist_factories.ChecklistFactory(
+            checklist_type=checklist_enums.ChecklistTypes.OFFERING_COMPLIANCE,
+        )
+        checklist_factories.make_form_with_group(checklist)
+        self.offering.compliance_checklist = checklist
+        self.offering.save()
+
+        self.client.force_authenticate(self.fixture.owner)
+        response = self.client.get(factories.OfferingFactory.get_url(self.offering))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            response.data["compliance_checklist_details"]["questions_count"], 3
+        )
+
     def test_checklist_details_are_null_without_checklist(self):
         self.client.force_authenticate(self.fixture.owner)
         response = self.client.get(factories.OfferingFactory.get_url(self.offering))
