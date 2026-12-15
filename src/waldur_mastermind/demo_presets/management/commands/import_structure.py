@@ -318,6 +318,8 @@ QUESTION_SETTINGS = (
     "likert_low_label",
     "likert_high_label",
     "likert_allow_na",
+    "export_alias",
+    "autofill_source",
 )
 
 

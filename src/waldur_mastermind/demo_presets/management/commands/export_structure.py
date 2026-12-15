@@ -1722,6 +1722,8 @@ class Command(BaseCommand):
                     "guidance_operator": question.guidance_operator,
                     "rich_text_char_limit": question.rich_text_char_limit,
                     "rich_text_toolbar_level": question.rich_text_toolbar_level,
+                    "export_alias": question.export_alias,
+                    "autofill_source": question.autofill_source,
                     "likert_scale_length": question.likert_scale_length,
                     "likert_low_label": question.likert_low_label,
                     "likert_high_label": question.likert_high_label,

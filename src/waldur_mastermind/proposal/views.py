@@ -7630,6 +7630,14 @@ class ProposalViewSet(
             item.pop("grant_reason", None)
         return serializers.filter_team_member_fields(data, concealed)
 
+    def checklist_autofill_user(self, request, obj):
+        # Only the applicant team answers its own forms. Staff and the call
+        # team changing them answer for the applicant, so they get no
+        # suggestion from their own profile.
+        if proposal_roles.is_on_applicant_team(request.user, obj):
+            return request.user
+        return None
+
     def filter_checklist_response(self, data, obj, request):
         # Each answer names its author, a member of the applicant team: an
         # evaluator sees them only as far as the call's config exposes them.
@@ -11270,7 +11278,20 @@ class ProposalViewSet(
             questions = checklist.get_visible_questions(
                 form_completion, answers=answers
             )
-        context = {"request": request, "completion": form_completion}
+        context = {
+            "request": request,
+            "completion": form_completion,
+            "autofill_user": (
+                request.user
+                if contributions.fills_own_form(
+                    access,
+                    request.user,
+                    proposal_permissions.step_instance_for(obj, call_step),
+                    contribution,
+                )
+                else None
+            ),
+        }
         if completion is not None:
             data = checklist_serializers.ChecklistResponseSerializer(
                 {

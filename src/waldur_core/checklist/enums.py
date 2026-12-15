@@ -144,3 +144,47 @@ class DependencyLogicOperators:
         (AND, _("All conditions must be true (AND)")),
         (OR, _("At least one condition must be true (OR)")),
     ]
+
+
+class AutofillSources:
+    """Where a question's suggested answer comes from: a field of the user
+    filling in the form."""
+
+    FULL_NAME = "full_name"
+    FIRST_NAME = "first_name"
+    LAST_NAME = "last_name"
+    EMAIL = "email"
+    PHONE_NUMBER = "phone_number"
+    ORGANIZATION = "organization"
+    JOB_TITLE = "job_title"
+    # Kept on the user's reviewer profile, by the app that owns it.
+    ORCID = "orcid"
+
+    CHOICES = [
+        (FULL_NAME, _("Full name")),
+        (FIRST_NAME, _("First name")),
+        (LAST_NAME, _("Last name")),
+        (EMAIL, _("Email")),
+        (PHONE_NUMBER, _("Phone number")),
+        (ORGANIZATION, _("Organization")),
+        (JOB_TITLE, _("Job title")),
+        (ORCID, _("ORCID")),
+    ]
+
+    USER_FIELDS = (
+        FULL_NAME,
+        FIRST_NAME,
+        LAST_NAME,
+        EMAIL,
+        PHONE_NUMBER,
+        ORGANIZATION,
+        JOB_TITLE,
+    )
+
+    # The question types whose answer is a single line of text.
+    QUESTION_TYPES = (
+        QuestionTypes.TEXT_INPUT,
+        QuestionTypes.TEXT_AREA,
+        QuestionTypes.EMAIL,
+        QuestionTypes.PHONE_NUMBER,
+    )

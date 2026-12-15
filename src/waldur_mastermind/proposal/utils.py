@@ -2117,3 +2117,13 @@ def template_request_values(template):
     """The limits and attributes a request made from ``template`` carries."""
     offering = template.requested_offering.offering
     return template.limits, normalize_option_values(template.attributes, offering)
+
+
+def reviewer_orcid(user) -> str:
+    """The ORCID on ``user``'s reviewer profile, "" without one."""
+    orcid = (
+        proposal_models.ReviewerProfile.objects.filter(user=user)
+        .values_list("orcid_id", flat=True)
+        .first()
+    )
+    return orcid or ""

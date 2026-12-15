@@ -1072,6 +1072,19 @@ def _may_open_own_slot(user, instance) -> bool:
     return may_contribute(user, instance)
 
 
+def fills_own_form(access, user, instance, contribution) -> bool:
+    """Whether ``user`` answers ``contribution``'s form for themselves.
+
+    Their own contribution, or their team's, while they may still fill it;
+    with no contribution yet, the slot of their own their first answer makes.
+    Not someone reading another's form, nor staff or a call manager filling
+    it in for its contributor.
+    """
+    if contribution is None:
+        return _may_open_own_slot(user, instance)
+    return access.is_filler(contribution) and access.can_fill(contribution)
+
+
 # =============================================================================
 # Slots
 # =============================================================================

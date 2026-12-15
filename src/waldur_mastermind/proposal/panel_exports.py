@@ -460,8 +460,8 @@ def question_columns(call, call_step=None, step_ids=None) -> list[QuestionColumn
 
     Keyed on the step as well as the question: two steps sharing a form are
     answered apart, and their answers stay in columns of their own. A
-    question is headed by its text, and by its step's name as well unless
-    the export covers one step. The steps with a form are those enabled or
+    question is headed by its export alias, or its text without one, and by
+    its step's name as well unless the export covers one step. The steps with a form are those enabled or
     already holding contributions, so a step switched off after it was
     worked on keeps its answers in the file.
     """
@@ -499,7 +499,9 @@ def question_columns(call, call_step=None, step_ids=None) -> list[QuestionColumn
     columns = []
     for step in steps:
         for question in questions.get(step.checklist_id, []):
-            text = _cut(question.description, QUESTION_HEADER_LENGTH)
+            text = question.export_alias or _cut(
+                question.description, QUESTION_HEADER_LENGTH
+            )
             header = text if call_step is not None else f"{step.name}: {text}"
             columns.append(QuestionColumn(step.pk, question, header))
     return columns

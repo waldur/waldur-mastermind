@@ -781,6 +781,49 @@ class CallTransferFormsTest(test.APITestCase):
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
                 self.assertIn(key, response.data)
 
+    def test_alias_and_autofill_source_round_trip(self):
+        self.verdict.export_alias = "verdict"
+        self.verdict.save()
+        checklist_factories.QuestionFactory(
+            checklist=self.form,
+            order=5,
+            description="Your name",
+            question_type=QuestionTypes.TEXT_INPUT,
+            operator="",
+            autofill_source="full_name",
+        )
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        self.assertEqual(questions[0]["export_alias"], "verdict")
+        self.assertEqual(questions[-1]["autofill_source"], "full_name")
+
+        new_call = self.imported_call(yaml.safe_dump(exported))
+
+        form = new_call.workflow_steps.get(key="administrative_check").checklist
+        verdict = form.questions.get(description="Verdict")
+        self.assertEqual(verdict.export_alias, "verdict")
+        name = form.questions.get(description="Your name")
+        self.assertEqual(name.autofill_source, "full_name")
+
+    def test_alias_and_autofill_source_are_checked(self):
+        cases = [
+            # Taken by another question of the form.
+            ({"export_alias": "verdict"}, 1),
+            # Not a slug.
+            ({"export_alias": "the verdict"}, 0),
+            # Not a text question.
+            ({"autofill_source": "email"}, 0),
+        ]
+        for change, index in cases:
+            with self.subTest(change=change):
+                exported = self.export()
+                questions = exported["checklists"][0]["questions"]
+                questions[0]["export_alias"] = "verdict"
+                questions[index].update(change)
+                response = self.import_(exported)
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn(f"checklists[0].questions[{index}]", str(response.data))
+
     def test_dependency_must_name_a_question_and_an_option(self):
         cases = [
             ({"depends_on": 9}, "depends_on"),

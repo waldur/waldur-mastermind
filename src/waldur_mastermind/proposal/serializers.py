@@ -7712,6 +7712,7 @@ class TechnicalAssessmentAnswerSerializer(serializers.Serializer):
     question_uuid = serializers.UUIDField(source="question.uuid")
     question_description = serializers.CharField(source="question.description")
     question_type = serializers.CharField(source="question.question_type")
+    question_export_alias = serializers.CharField(source="question.export_alias")
     answer_data = serializers.JSONField()
     answer_display = serializers.SerializerMethodField()
 

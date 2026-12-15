@@ -427,6 +427,8 @@ class QuestionSerializer(
             "likert_allow_na",
             "rich_text_char_limit",
             "rich_text_toolbar_level",
+            "export_alias",
+            "autofill_source",
             "operator",
             "review_answer_value",
             "always_requires_review",
@@ -450,6 +452,9 @@ class AnswerSerializer(serializers.ModelSerializer):
     question_required = serializers.BooleanField(
         source="question.required", read_only=True
     )
+    question_export_alias = serializers.CharField(
+        source="question.export_alias", read_only=True
+    )
     user_name = serializers.CharField(source="user.full_name", read_only=True)
 
     class Meta:
@@ -460,6 +465,7 @@ class AnswerSerializer(serializers.ModelSerializer):
             "question_description",
             "question_type",
             "question_required",
+            "question_export_alias",
             "answer_data",
             "requires_review",
             "user",
@@ -472,6 +478,7 @@ class AnswerSerializer(serializers.ModelSerializer):
             "question_description",
             "question_type",
             "question_required",
+            "question_export_alias",
             "requires_review",
             "user",
             "user_name",
@@ -570,6 +577,13 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
     )
 
     existing_answer = serializers.SerializerMethodField()
+    autofill_value = serializers.SerializerMethodField(
+        help_text=(
+            "The requesting user's profile value the question's autofill "
+            "source names, to suggest as the answer. Null when the question "
+            "has no autofill source or an answer, or the value is empty."
+        )
+    )
     question_options = serializers.SerializerMethodField()
     user_guidance = serializers.SerializerMethodField()
     dependencies_info = serializers.SerializerMethodField()
@@ -622,6 +636,9 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "likert_allow_na",
             "rich_text_char_limit",
             "rich_text_toolbar_level",
+            "export_alias",
+            "autofill_source",
+            "autofill_value",
             "dependencies_info",
         )
         read_only_fields = (
@@ -655,6 +672,9 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "likert_allow_na",
             "rich_text_char_limit",
             "rich_text_toolbar_level",
+            "export_alias",
+            "autofill_source",
+            "autofill_value",
             "dependencies_info",
         )
 
@@ -698,6 +718,25 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
         ):
             answer_data.pop("requires_review", None)
         return answer_data
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_autofill_value(self, obj):
+        """The answering user's value for the question's autofill source,
+        while the question has no answer in the current completion.
+
+        Only for the user the view names in ``autofill_user``: the one who
+        answers the form for themselves. Anyone else reading it, such as a
+        reviewer or a call manager, gets none, so their own details never
+        land in another person's form.
+        """
+        user = self.context.get("autofill_user")
+        if not obj.autofill_source or user is None:
+            return None
+        if not getattr(user, "is_authenticated", False):
+            return None
+        if self.context.get("completion") and self._answers_by_question().get(obj.id):
+            return None
+        return utils.autofill_value(obj.autofill_source, user) or None
 
     @extend_schema_field(serializers.ListField(allow_null=True))
     def get_question_options(self, obj):
@@ -1007,8 +1046,27 @@ class QuestionAdminSerializer(QuestionSerializer):
         validate_pdf_page_limit(attrs, self.instance)
         validate_count_limits(attrs, self.instance)
         validate_column_rules(attrs, self.instance)
+        validate_export_alias(attrs, self.instance)
+        validate_autofill_source(attrs, self.instance)
+        # A call import runs these rules on a question it has already saved,
+        # with no data bound; the model's own constraint check covers it there.
+        if hasattr(self, "initial_data"):
+            self._validate_export_alias_is_free(attrs)
 
         return attrs
+
+    def _validate_export_alias_is_free(self, attrs):
+        alias = _effective(attrs, self.instance, "export_alias", "")
+        checklist = _effective(attrs, self.instance, "checklist")
+        if not alias or checklist is None:
+            return
+        taken = models.Question.objects.filter(checklist=checklist, export_alias=alias)
+        if self.instance is not None:
+            taken = taken.exclude(pk=self.instance.pk)
+        if taken.exists():
+            raise serializers.ValidationError(
+                {"export_alias": "Another question of the checklist has this alias."}
+            )
 
     class Meta(QuestionSerializer.Meta):
         view_name = "checklists-admin-questions-detail"
@@ -1020,6 +1078,9 @@ class QuestionAdminSerializer(QuestionSerializer):
             "checklist",
             "has_answers",
         ]
+        # validate_export_alias refuses a taken alias with a message on the
+        # field, in place of DRF's generic one for the unique constraint.
+        validators = []
         extra_kwargs = {
             "url": {
                 "lookup_field": "uuid",
@@ -1343,6 +1404,54 @@ def validate_group_move(question, parent, checklist_id):
                 f"The question cannot be moved there: '{dependency.question}' "
                 f"depends on it. {error}"
             )
+
+
+def validate_export_alias(attrs, instance=None):
+    """An export alias heads a column of its own, so it is set only on a
+    question with answers of its own. Its uniqueness within the checklist is
+    checked by the serializer and the model's constraint."""
+    alias = _effective(attrs, instance, "export_alias", "")
+    if not alias:
+        return
+    if _effective(attrs, instance, "question_type") in (
+        enums.QuestionTypes.DISPLAY_ONLY_TYPES
+    ):
+        raise serializers.ValidationError(
+            {
+                "export_alias": "A title, instructions or section takes no "
+                "answer, so it has no export alias."
+            }
+        )
+    if _effective(attrs, instance, "parent") is not None:
+        raise serializers.ValidationError(
+            {
+                "export_alias": "A question inside a repeating group is exported "
+                "in the group's column, so it has no export alias."
+            }
+        )
+
+
+def validate_autofill_source(attrs, instance=None):
+    """An autofill source suggests one line of text for a top-level question."""
+    if not _effective(attrs, instance, "autofill_source", ""):
+        return
+    if (
+        _effective(attrs, instance, "question_type")
+        not in enums.AutofillSources.QUESTION_TYPES
+    ):
+        raise serializers.ValidationError(
+            {
+                "autofill_source": "An autofill source can only be set for text "
+                "input, text area, email and phone number questions."
+            }
+        )
+    if _effective(attrs, instance, "parent") is not None:
+        raise serializers.ValidationError(
+            {
+                "autofill_source": "A question inside a repeating group cannot "
+                "be filled in from the profile."
+            }
+        )
 
 
 def _holds_answer_value(value) -> bool:
