@@ -3730,7 +3730,9 @@ class OfferingComplianceChecklistSerializer(serializers.ModelSerializer):
     offering's own managers could not resolve it.
     """
 
-    questions_count = serializers.IntegerField(source="questions.count", read_only=True)
+    questions_count = serializers.IntegerField(
+        source="answerable_questions.count", read_only=True
+    )
 
     class Meta:
         model = checklist_models.Checklist
