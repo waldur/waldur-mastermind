@@ -2205,3 +2205,28 @@ class OfferingAccessEndpoint(core_models.UuidMixin, core_models.NameMixin):
 
     class Meta:
         app_label = "marketplace"
+
+
+class LoadedOffering(models.Model):
+    """An offering a deployment loaded from its catalog file.
+
+    ``load_offerings`` records each offering it writes here, under the name of
+    the file (``source``), with a digest of the file's entry. An entry whose
+    digest is unchanged is not written again, and an offering recorded for the
+    file that the file no longer lists is one the file removed. Offerings
+    created any other way are never recorded, so a file never removes them.
+    """
+
+    offering = models.OneToOneField(
+        Offering, on_delete=models.CASCADE, related_name="loaded_from"
+    )
+    source = models.CharField(max_length=255, db_index=True)
+    digest = models.CharField(max_length=64)
+    loaded_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        app_label = "marketplace"
+        ordering = ["source", "offering_id"]
+
+    def __str__(self):
+        return f"{self.offering} from {self.source}"

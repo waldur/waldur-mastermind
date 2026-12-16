@@ -93,6 +93,9 @@ class ResourcesOfferingResources:
     def live_resource_count(self, offering) -> int:
         return _live().filter(offering=offering).count()
 
+    def offering_has_resources(self, offering) -> bool:
+        return Resource.objects.filter(offering=offering).exists()
+
     def plan_has_resources(self, plan) -> bool:
         return Resource.objects.filter(plan=plan).exists()
 

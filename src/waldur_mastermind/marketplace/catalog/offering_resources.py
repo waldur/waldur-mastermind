@@ -75,6 +75,9 @@ class OfferingResources(Protocol):
     def live_resource_count(self, offering) -> int:
         """How many live resources use the offering."""
 
+    def offering_has_resources(self, offering) -> bool:
+        """Whether any resource, in any state, uses the offering."""
+
     def plan_has_resources(self, plan) -> bool:
         """Whether any resource, in any state, uses the plan."""
 
