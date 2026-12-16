@@ -74,7 +74,7 @@ def check(policy: models.DRPolicy, now=None) -> str | None:
     more when a new package ends it. The event type sent, if any."""
     with transaction.atomic():
         policy = (
-            models.DRPolicy.objects.select_for_update()
+            models.DRPolicy.objects.select_for_update(of=("self",))
             .select_related("environment", "environment__customer")
             .get(pk=policy.pk)
         )
