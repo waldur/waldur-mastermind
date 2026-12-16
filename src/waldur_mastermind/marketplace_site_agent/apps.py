@@ -99,7 +99,8 @@ class MarketplaceSlurmConfig(AppConfig):
                 # individual offering instead of capping the whole type.
                 limit_precision_advisory=utils.get_limit_precision_advisory,
                 supports_releases=True,
-                release_refusal=capabilities.get_release_refusal,
+                release_change_refusal=capabilities.get_release_change_refusal,
+                release_advisory=capabilities.get_release_advisory,
                 plugin_options_serializer=serializers.AgentPluginOptionsSerializer,
             )
         )

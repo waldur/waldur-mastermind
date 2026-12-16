@@ -293,10 +293,17 @@ def ordered(
 
 
 def integration_refusal(offering: catalog_models.Offering) -> str | None:
-    """Why the integration behind ``offering`` cannot carry releases out, or
-    None. A site agent that does not report support for release changes would
-    mark them done without making them (``PluginSpec.release_refusal``)."""
+    """Why the integration behind ``offering`` supports no releases at all, or
+    None (``PluginSpec.supports_releases``)."""
     return plugins.manager.get_release_refusal(offering)
+
+
+def integration_change_refusal(offering: catalog_models.Offering) -> str | None:
+    """Why the integration behind ``offering`` cannot move a resource to
+    another release, or None. A site agent that does not report support for
+    release changes would mark them done without making them
+    (``PluginSpec.release_change_refusal``)."""
+    return plugins.manager.get_release_change_refusal(offering)
 
 
 def check_new_order_release(

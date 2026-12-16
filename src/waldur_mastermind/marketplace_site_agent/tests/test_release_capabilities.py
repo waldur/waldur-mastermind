@@ -1,5 +1,7 @@
-"""Releases on a site-agent offering need an agent that reports it carries
-release changes out; otherwise it would complete them without making them."""
+"""A site-agent offering may publish releases and take orders for them whatever
+its agents report, with an advisory for the provider. Moving a resource to
+another release needs agents that report they carry it out; others would
+complete the change without making it."""
 
 from rest_framework import status, test
 
@@ -9,6 +11,7 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog.releases import with_edited_order_release
 from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace.tests import fixtures as marketplace_fixtures
@@ -48,28 +51,34 @@ class EnableReleasesTest(test.APITestCase):
             format="json",
         )
 
-    def assert_refused(self, response):
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn(
-            enums.ProcessorCapabilities.RELEASE_CHANGES,
-            str(response.data["plugin_options"]["releases_enabled"]),
+    def advisory(self):
+        self.client.force_authenticate(self.fixture.staff)
+        response = self.client.get(
+            marketplace_factories.OfferingFactory.get_url(self.offering)
         )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return response.data["release_advisory"]
+
+    def assert_allowed_with_advisory(self):
+        response = self.enable()
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.offering.refresh_from_db()
-        self.assertFalse((self.offering.plugin_options or {}).get("releases_enabled"))
+        self.assertTrue(self.offering.plugin_options["releases_enabled"])
+        self.assertIn(enums.ProcessorCapabilities.RELEASE_CHANGES, self.advisory())
 
-    def test_refused_without_an_agent(self):
-        self.assert_refused(self.enable())
+    def test_allowed_with_an_advisory_without_an_agent(self):
+        self.assert_allowed_with_advisory()
 
-    def test_refused_while_an_order_processor_lacks_the_capability(self):
+    def test_allowed_with_an_advisory_while_an_order_processor_lacks_it(self):
         add_processor(self.offering, capabilities=CAPABLE)
         add_processor(self.offering, mode=enums.EVENT_PROCESS_SERVICE_MODE)
-        self.assert_refused(self.enable())
+        self.assert_allowed_with_advisory()
 
     def test_a_reporting_processor_does_not_count(self):
         add_processor(self.offering, mode="report", capabilities=CAPABLE)
-        self.assert_refused(self.enable())
+        self.assert_allowed_with_advisory()
 
-    def test_allowed_when_every_order_processor_reports_it(self):
+    def test_no_advisory_when_every_order_processor_reports_it(self):
         add_processor(self.offering, capabilities=CAPABLE)
         add_processor(
             self.offering, mode=enums.EVENT_PROCESS_SERVICE_MODE, capabilities=CAPABLE
@@ -77,8 +86,38 @@ class EnableReleasesTest(test.APITestCase):
         add_processor(self.offering, mode="report")
         response = self.enable()
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertIsNone(self.advisory())
+
+    def test_the_advisory_is_given_before_releases_are_turned_on(self):
+        self.assertIsNotNone(self.advisory())
+
+    def test_the_public_offering_does_not_carry_the_advisory(self):
+        self.offering.state = OfferingStates.ACTIVE
+        self.offering.shared = True
+        self.offering.save()
+        self.client.force_authenticate(self.fixture.staff)
+        response = self.client.get(
+            marketplace_factories.OfferingFactory.get_public_url(self.offering)
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertNotIn("release_advisory", response.data)
+
+    def test_the_list_answers_only_when_the_field_is_named(self):
+        self.client.force_authenticate(self.fixture.staff)
+        url = marketplace_factories.OfferingFactory.get_list_url()
+        query = {"uuid": self.offering.uuid.hex}
+        self.assertIsNone(self.client.get(url, query).data[0]["release_advisory"])
+        named = self.client.get(url, {**query, "field": "release_advisory"})
+        self.assertIsNotNone(named.data[0]["release_advisory"])
+
+    def test_an_integration_without_releases_is_refused(self):
+        self.offering.type = marketplace_enums.REMOTE_OFFERING
+        self.offering.save()
+        response = self.enable()
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("releases_enabled", response.data["plugin_options"])
         self.offering.refresh_from_db()
-        self.assertTrue(self.offering.plugin_options["releases_enabled"])
+        self.assertFalse((self.offering.plugin_options or {}).get("releases_enabled"))
 
     def test_enabled_offering_keeps_its_other_options_editable(self):
         self.offering.plugin_options = dict(RELEASE_OPTIONS)
@@ -90,10 +129,11 @@ class EnableReleasesTest(test.APITestCase):
             self.offering.plugin_options["release_upgrade_policy"], "patch"
         )
 
-    def test_basic_offering_is_not_checked(self):
+    def test_basic_offering_has_no_advisory(self):
         self.offering.type = marketplace_enums.BASIC_OFFERING
         self.offering.save()
         self.assertEqual(self.enable().status_code, status.HTTP_200_OK)
+        self.assertIsNone(self.advisory())
 
 
 class RegisterCapabilitiesTest(test.APITestCase):
@@ -129,9 +169,9 @@ class RegisterCapabilitiesTest(test.APITestCase):
 
 
 class EnabledWithoutCapabilityTest(test.APITestCase):
-    """An offering whose releases were turned on before its agent stopped
-    reporting the capability (or that predates the check) takes no release
-    changes until it reports it again."""
+    """An offering with releases whose agent does not report the capability
+    takes orders that name a release, but no release changes until the agent
+    reports it."""
 
     def setUp(self):
         self.fixture = marketplace_fixtures.MarketplaceFixture()
@@ -214,10 +254,26 @@ class EnabledWithoutCapabilityTest(test.APITestCase):
         self.report_capability()
         self.assertEqual(self.targets(), ["v1.1.0"])
 
-    def test_ordering_with_a_release_is_refused(self):
-        response = self.order()
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("release_version", response.data)
-        self.report_capability()
+    def test_the_refusal_is_given_to_the_customer(self):
+        self.client.force_authenticate(self.fixture.admin)
+        response = self.client.get(
+            marketplace_factories.ResourceFactory.get_url(
+                self.resource, "release_targets"
+            )
+        )
+        self.assertIn("site agent", response.data["change_refusal"])
+
+    def test_the_release_of_a_pending_order_can_be_edited(self):
+        attributes = with_edited_order_release(
+            self.offering,
+            {"release_version": "v1.0.0"},
+            {"release_version": "v1.1.0"},
+        )
+        self.assertEqual(attributes["release_version"], "v1.1.0")
+
+    def test_ordering_with_a_release_is_allowed(self):
         response = self.order()
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        order = marketplace_models.Order.objects.get(uuid=response.data["uuid"])
+        self.assertEqual(order.attributes["release_version"], "v1.1.0")
+        self.assertEqual(order.resource.options["release_version"], "v1.1.0")

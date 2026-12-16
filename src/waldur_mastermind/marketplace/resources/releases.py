@@ -53,7 +53,7 @@ def unfinished_change(resource: resources_models.Resource):
 def _settings_refusal(offering, settings) -> str | None:
     if not settings.enabled:
         return str(_("This offering has no releases."))
-    unsupported = catalog_releases.integration_refusal(offering)
+    unsupported = catalog_releases.integration_change_refusal(offering)
     if unsupported:
         return str(unsupported)
     if settings.upgrade_policy == catalog_releases.UPGRADE_NONE:

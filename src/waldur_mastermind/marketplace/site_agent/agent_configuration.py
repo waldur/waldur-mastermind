@@ -582,8 +582,8 @@ class AgentSettingsSerializer(serializers.Serializer):
             "Carry out the offering's releases: create a resource on the release "
             "its order names and move it to another release. Takes effect only "
             "with an order-processing backend that supports release changes; the "
-            "agent then reports the release_changes capability, which lets the "
-            "offering publish releases."
+            "agent then reports the release_changes capability, which lets "
+            "customers move resources between releases."
         ),
     )
 

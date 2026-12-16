@@ -138,15 +138,19 @@ class PluginSpec:
     # before the rest of order validation, so the user is told what to order
     # instead of being asked for a plan the offering can never take.
     order_refusal: Callable[[Offering], str | None] | None = None
-    # Whether offerings of this type may publish releases. Only an integration
-    # that leaves a release change to the provider, or carries it out, may:
-    # one that completes or forwards update orders on its own would mark the
-    # change done without making it, or hand it to a backend that knows no
-    # releases.
+    # Whether offerings of this type may publish releases and take orders that
+    # name one. Only an integration that leaves a release to the provider, or
+    # carries it out, may: one that forwards orders would hand the release to a
+    # backend that knows none.
     supports_releases: bool = False
-    # Why an offering of a type that supports releases cannot publish them
-    # now, or None.
-    release_refusal: Callable[[Offering], str | None] | None = None
+    # Why an offering of a type that supports releases cannot move a resource
+    # to another one now, or None. Only the change is refused: an integration
+    # that completes update orders on its own would mark it done without making
+    # it.
+    release_change_refusal: Callable[[Offering], str | None] | None = None
+    # What to tell the provider of an offering whose integration leaves the
+    # delivery of releases to them, or None. It advises and refuses nothing.
+    release_advisory: Callable[[Offering], str | None] | None = None
 
     # -- Catalog management ------------------------------------------------
     # Whether offering components may be created or deleted over the API.
@@ -383,13 +387,30 @@ class PluginManager:
         return refusal(offering)
 
     def get_release_refusal(self, offering) -> str | None:
-        """Why this offering cannot publish releases, or None when it can."""
-        spec = self.get_spec(offering.type)
-        if not spec.supports_releases:
-            return _("This offering's integration cannot carry out release changes.")
-        if spec.release_refusal is None:
+        """Why this offering cannot publish releases or take orders that name
+        one, or None when it can."""
+        if self.get_spec(offering.type).supports_releases:
             return None
-        return spec.release_refusal(offering)
+        return _("This offering's integration does not support releases.")
+
+    def get_release_change_refusal(self, offering) -> str | None:
+        """Why this offering's resources cannot move to another release, or
+        None when they can."""
+        unsupported = self.get_release_refusal(offering)
+        if unsupported:
+            return unsupported
+        refusal = self.get_spec(offering.type).release_change_refusal
+        if refusal is None:
+            return None
+        return refusal(offering)
+
+    def get_release_advisory(self, offering) -> str | None:
+        """What the provider has to do for releases that this offering's
+        integration will not, or None."""
+        advisory = self.get_spec(offering.type).release_advisory
+        if advisory is None:
+            return None
+        return advisory(offering)
 
     def get_resource_model(self, offering_type: str):
         """
