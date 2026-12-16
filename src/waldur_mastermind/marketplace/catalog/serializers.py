@@ -3221,6 +3221,7 @@ class ProviderOfferingDetailsSerializer(
     can_update_options = serializers.SerializerMethodField()
     components = OfferingComponentSerializer(required=False, many=True)
     limit_precision_advisory = serializers.SerializerMethodField()
+    release_advisory = serializers.SerializerMethodField()
     order_count = serializers.SerializerMethodField()
     billing_period_applies = serializers.SerializerMethodField()
     billing_mode_components = serializers.SerializerMethodField()
@@ -3328,6 +3329,7 @@ class ProviderOfferingDetailsSerializer(
             "resource_options",
             "components",
             "limit_precision_advisory",
+            "release_advisory",
             "plugin_options",
             "account_settings",
             "secret_options",
@@ -3621,16 +3623,30 @@ class ProviderOfferingDetailsSerializer(
         carries no precision field to advise about, and the component editor
         reads the offering one at a time.
         """
-        view = self.context.get("view")
-        if view is not None and not getattr(view, "detail", False):
-            request = getattr(view, "request", None)
-            asked_for = request is not None and "limit_precision_advisory" in (
-                request.query_params.getlist("field")
-            )
-            if not asked_for:
-                return None
+        if not self._answers_advisory("limit_precision_advisory"):
+            return None
         advisory = plugins.manager.get_limit_precision_advisory(offering)
         return str(advisory) if advisory else None
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_release_advisory(self, offering: catalog_models.Offering) -> str | None:
+        """What the provider has to do for releases that the offering's
+        integration will not, whether or not releases are turned on yet. Null
+        when there is nothing to say. Answered like limit_precision_advisory:
+        for a single offering, or when a list request names the field."""
+        if not self._answers_advisory("release_advisory"):
+            return None
+        advisory = plugins.manager.get_release_advisory(offering)
+        return str(advisory) if advisory else None
+
+    def _answers_advisory(self, field: str) -> bool:
+        """Whether to run the query behind an advisory ``field``: not for every
+        row of a list, unless the request names the field."""
+        view = self.context.get("view")
+        if view is None or getattr(view, "detail", False):
+            return True
+        request = getattr(view, "request", None)
+        return request is not None and field in request.query_params.getlist("field")
 
     def get_order_count(self, offering: catalog_models.Offering) -> int:
         try:
@@ -3868,7 +3884,8 @@ class PublicOfferingDetailsSerializer(ProviderOfferingDetailsSerializer):
         # limit_precision_advisory names the provider's own backend and exists
         # for the component editor. A consumer browsing the marketplace has
         # nothing to configure with it and no business knowing the provider
-        # runs SLURM. Nor the offering template it was created from.
+        # runs SLURM. Nor release_advisory, which tells the provider what to do
+        # by hand, nor the offering template it was created from.
         fields = tuple(
             f
             for f in ProviderOfferingDetailsSerializer.Meta.fields
@@ -3876,6 +3893,7 @@ class PublicOfferingDetailsSerializer(ProviderOfferingDetailsSerializer):
             not in (
                 "backend_id_rules",
                 "limit_precision_advisory",
+                "release_advisory",
                 "template_uuid",
                 "template_name",
                 "template_version",

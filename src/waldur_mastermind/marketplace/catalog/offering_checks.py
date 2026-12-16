@@ -433,9 +433,9 @@ def check_api_key_options(instance, plugin_options):
 
 
 def check_release_options(instance, plugin_options, offering_type=None):
-    """Releases can be turned on only where the offering's integration carries
-    a release change out (``PluginSpec.release_refusal``). An offering that has
-    them on already is not checked again, so its other options stay editable."""
+    """Releases can be turned on only where the offering's integration supports
+    them (``PluginSpec.supports_releases``). An offering that has them on
+    already is not checked again, so its other options stay editable."""
     if not plugin_options or not plugin_options.get("releases_enabled"):
         return
     if instance is not None and (instance.plugin_options or {}).get("releases_enabled"):
