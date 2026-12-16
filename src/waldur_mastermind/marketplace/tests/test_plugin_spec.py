@@ -8,6 +8,7 @@ from waldur_core.core.executors import BaseExecutor
 from waldur_mastermind.marketplace import plugins
 from waldur_mastermind.marketplace.catalog.serializers import (
     MergedPluginOptionsSerializer,
+    MergedSecretOptionsSerializer,
 )
 from waldur_mastermind.marketplace.orders.processors import BaseOrderProcessor
 
@@ -115,6 +116,42 @@ class PluginSpecRegistrationTest(SimpleTestCase):
         with self.assertRaises(TypeError):
             self.manager.register_plugin_options("not-a-serializer")  # type: ignore[arg-type]
 
+    def test_secret_options_serializers_are_collected_and_deduplicated(self):
+        class SecretSliceA(serializers.Serializer):
+            secret_a = serializers.CharField(required=False)
+
+        class SecretSliceB(serializers.Serializer):
+            secret_b = serializers.CharField(required=False)
+
+        self.manager.register(
+            plugins.PluginSpec(
+                offering_type="Test.A1", secret_options_serializer=SecretSliceA
+            )
+        )
+        self.manager.register(
+            plugins.PluginSpec(
+                offering_type="Test.A2", secret_options_serializer=SecretSliceA
+            )
+        )
+        self.manager.register_secret_options(SecretSliceB)
+        self.manager.register_secret_options(SecretSliceB)
+
+        self.assertEqual(
+            self.manager.get_secret_options_serializers(),
+            (SecretSliceA, SecretSliceB),
+        )
+
+    def test_invalid_secret_options_serializer_is_rejected(self):
+        with self.assertRaises(TypeError):
+            self.manager.register(
+                plugins.PluginSpec(
+                    offering_type="Test.Bad",
+                    secret_options_serializer=dict,  # type: ignore[arg-type]
+                )
+            )
+        with self.assertRaises(TypeError):
+            self.manager.register_secret_options("not-a-serializer")  # type: ignore[arg-type]
+
 
 class MergedPluginOptionsRegistryTest(SimpleTestCase):
     def test_merged_serializer_includes_registered_plugin_fields_and_validators(self):
@@ -177,6 +214,137 @@ class MergedPluginOptionsRegistryTest(SimpleTestCase):
                 MergedPluginOptionsSerializer().get_fields()
 
 
+class MergedSecretOptionsRegistryTest(SimpleTestCase):
+    def test_merged_serializer_includes_registered_secret_fields_and_validators(self):
+        class CustomSecretOptionsSerializer(serializers.Serializer):
+            custom_secret_flag = serializers.BooleanField(required=False)
+            custom_secret_token = serializers.CharField(required=False)
+
+            def validate_custom_secret_token(self, value):
+                if value == "forbidden":
+                    raise serializers.ValidationError("Token is forbidden.")
+                return value.strip()
+
+            def validate(self, attrs):
+                if attrs.get("custom_secret_flag") and not attrs.get(
+                    "custom_secret_token"
+                ):
+                    raise serializers.ValidationError(
+                        "custom_secret_token is required when custom_secret_flag is set."
+                    )
+                return attrs
+
+        test_manager = plugins.PluginManager()
+        test_manager.register(
+            plugins.PluginSpec(
+                offering_type="Test.Custom",
+                secret_options_serializer=CustomSecretOptionsSerializer,
+            )
+        )
+
+        with mock.patch(
+            "waldur_mastermind.marketplace.catalog.serializers.manager", test_manager
+        ):
+            serializer = MergedSecretOptionsSerializer(
+                data={"custom_secret_flag": True, "custom_secret_token": "  ok  "}
+            )
+            self.assertTrue(serializer.is_valid(), serializer.errors)
+            self.assertEqual(serializer.validated_data["custom_secret_token"], "ok")
+
+            bad_field = MergedSecretOptionsSerializer(
+                data={"custom_secret_token": "forbidden"}
+            )
+            self.assertFalse(bad_field.is_valid())
+            self.assertIn("custom_secret_token", bad_field.errors)
+
+            bad_obj = MergedSecretOptionsSerializer(data={"custom_secret_flag": True})
+            self.assertFalse(bad_obj.is_valid())
+            self.assertIn("non_field_errors", bad_obj.errors)
+
+    def test_shared_secret_option_field_keeps_first_definition(self):
+        class FirstSlice(serializers.Serializer):
+            shared_uuid = serializers.CharField(required=False, help_text="first")
+
+        class SecondSlice(serializers.Serializer):
+            shared_uuid = serializers.CharField(required=False, help_text="second")
+
+        test_manager = plugins.PluginManager()
+        test_manager.register_secret_options(FirstSlice)
+        test_manager.register_secret_options(SecondSlice)
+
+        with mock.patch(
+            "waldur_mastermind.marketplace.catalog.serializers.manager", test_manager
+        ):
+            fields = MergedSecretOptionsSerializer().get_fields()
+            self.assertEqual(fields["shared_uuid"].help_text, "first")
+
+    def test_incompatible_duplicate_secret_option_field_raises(self):
+        from django.core.exceptions import ImproperlyConfigured
+
+        class FirstSlice(serializers.Serializer):
+            shared_key = serializers.CharField(required=False)
+
+        class SecondSlice(serializers.Serializer):
+            shared_key = serializers.IntegerField(required=False)
+
+        test_manager = plugins.PluginManager()
+        test_manager.register_secret_options(FirstSlice)
+        test_manager.register_secret_options(SecondSlice)
+
+        with mock.patch(
+            "waldur_mastermind.marketplace.catalog.serializers.manager", test_manager
+        ):
+            with self.assertRaises(ImproperlyConfigured):
+                MergedSecretOptionsSerializer().get_fields()
+
+    def test_slice_validation_collects_all_field_errors_and_forwards_instance_partial(
+        self,
+    ):
+        observed: dict[str, object] = {}
+
+        class MultiFieldSlice(serializers.Serializer):
+            slice_a = serializers.CharField(required=False)
+            slice_b = serializers.CharField(required=False)
+
+            def validate_slice_a(self, value):
+                if value == "bad":
+                    raise serializers.ValidationError("bad a")
+                return value
+
+            def validate_slice_b(self, value):
+                if value == "bad":
+                    raise serializers.ValidationError("bad b")
+                return value
+
+            def validate(self, attrs):
+                observed["instance"] = self.instance
+                observed["partial"] = self.partial
+                return attrs
+
+        test_manager = plugins.PluginManager()
+        test_manager.register_secret_options(MultiFieldSlice)
+
+        with mock.patch(
+            "waldur_mastermind.marketplace.catalog.serializers.manager", test_manager
+        ):
+            bad = MergedSecretOptionsSerializer(
+                data={"slice_a": "bad", "slice_b": "bad"}
+            )
+            self.assertFalse(bad.is_valid())
+            self.assertIn("slice_a", bad.errors)
+            self.assertIn("slice_b", bad.errors)
+
+            sentinel = object()
+            ok = MergedSecretOptionsSerializer(
+                instance=sentinel,
+                data={"slice_a": "good"},
+                partial=True,
+            )
+            self.assertTrue(ok.is_valid(), ok.errors)
+            self.assertIs(observed["instance"], sentinel)
+            self.assertTrue(observed["partial"])
+
+
 class InstalledPluginsHonourTheSpecTest(SimpleTestCase):
     """Annotations are not checked at runtime; this checks the installed plugins."""
 
@@ -202,6 +370,12 @@ class InstalledPluginsHonourTheSpecTest(SimpleTestCase):
                     self.assertTrue(
                         issubclass(
                             spec.plugin_options_serializer, serializers.Serializer
+                        )
+                    )
+                if spec.secret_options_serializer is not None:
+                    self.assertTrue(
+                        issubclass(
+                            spec.secret_options_serializer, serializers.Serializer
                         )
                     )
                 for component in spec.components:

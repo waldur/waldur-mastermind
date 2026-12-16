@@ -135,6 +135,27 @@ class BuiltinOptionTypesTest(SimpleTestCase):
             {"name": "a"},
         )
 
+    def test_required_option_with_default_may_be_left_out(self):
+        # DRF refuses a field built with both required and default; the
+        # default stands in for a missing value, which is not stored.
+        options = {
+            "limit": {
+                "type": "integer",
+                "required": True,
+                "default": 100,
+                "min": 1,
+                "max": 10000,
+            }
+        }
+        self.assertEqual(validate_options(options, {"limit": 111}), {"limit": 111})
+        self.assertEqual(validate_options(options, {}), {})
+
+    def test_required_option_without_default_must_be_given(self):
+        options = {"limit": {"type": "integer", "required": True}}
+        with self.assertRaises(serializers.ValidationError):
+            validate_options(options, {})
+        self.assertEqual(validate_options(options, {}, optional=True), {})
+
 
 class OptionTypeDeclarationTest(SimpleTestCase):
     def test_a_test_declares_a_type_inside_temporary(self):

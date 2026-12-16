@@ -1745,6 +1745,9 @@ class Command(BaseCommand):
                     "guidance_operator": question.guidance_operator,
                     "rich_text_char_limit": question.rich_text_char_limit,
                     "rich_text_toolbar_level": question.rich_text_toolbar_level,
+                    "export_alias": question.export_alias,
+                    "autofill_source": question.autofill_source,
+                    "hidden_from_applicant": question.hidden_from_applicant,
                     "likert_scale_length": question.likert_scale_length,
                     "likert_low_label": question.likert_low_label,
                     "likert_high_label": question.likert_high_label,
@@ -3179,6 +3182,7 @@ class Command(BaseCommand):
             {
                 "code": domain.code,
                 "name": domain.name,
+                "description": domain.description,
                 "sub_domains": [
                     {"code": sub.code, "name": sub.name}
                     for sub in sorted(domain.subdomains.all(), key=lambda sub: sub.code)

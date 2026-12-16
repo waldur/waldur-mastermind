@@ -3,7 +3,9 @@ import json
 import logging
 import os
 import tarfile
+from collections.abc import Mapping
 from enum import Enum
+from typing import Any
 
 from docker.errors import ContainerError, DockerException, ImageNotFound
 from rest_framework import serializers as rf_serializers
@@ -15,6 +17,7 @@ from waldur_kubernetes.exceptions import KubernetesException
 
 from . import serializers
 from .exceptions import JobFailedException
+from .options import ScriptSecretOptions
 
 logger = logging.getLogger(__name__)
 
@@ -259,7 +262,7 @@ REDACTED = "[redacted]"
 MIN_REDACTED_LENGTH = 8
 
 
-def environ_secrets(options) -> list[str]:
+def environ_secrets(options: ScriptSecretOptions | Mapping[str, Any]) -> list[str]:
     """The values of an offering's ``environ`` to keep out of what users see,
     longest first so that a value containing another is replaced whole.
 
@@ -267,14 +270,15 @@ def environ_secrets(options) -> list[str]:
     and also as it appears in a Docker error, which quotes the script's
     stderr as a bytes literal with backslashes and quotes escaped.
     """
+    secret_options = (
+        options
+        if isinstance(options, ScriptSecretOptions)
+        else ScriptSecretOptions.from_dict(options)
+    )
     values = set()
-    for opt in options.get("environ", []):
-        if not isinstance(opt, dict):
-            continue
-        value = opt.get("value", "")
-        value = json.dumps(value) if isinstance(value, dict | list) else str(value)
-        values.add(value)
-        values.add(repr(value.encode("utf-8"))[2:-1])
+    for env in secret_options.environ:
+        values.add(env.value)
+        values.add(repr(env.value.encode("utf-8"))[2:-1])
     return sorted(
         (value for value in values if len(value) >= MIN_REDACTED_LENGTH),
         key=len,
@@ -316,7 +320,7 @@ class ContainerExecutorMixin:
     def send_request(self, user, resource=None, dry_run=False):
         from kubernetes.client.rest import ApiException
 
-        options = self.order.offering.secret_options
+        options = ScriptSecretOptions.of(self.order.offering)
 
         serializer = serializers.OrderSerializer(instance=self.order)
         input_parameters = dict(
@@ -326,11 +330,9 @@ class ContainerExecutorMixin:
             key.upper(): input_parameters[key] for key in input_parameters.keys()
         }
         # update environment with offering-specific parameters
-        for opt in options.get("environ", []):
-            if isinstance(opt, dict):
-                environment.update({opt["name"]: opt["value"]})
+        environment.update(options.as_env_dict())
 
-        language = options["language"]
+        language = options.require_language()
         image = config.DOCKER_IMAGES.get(language)["image"]
         command = config.DOCKER_IMAGES.get(language)["command"]
 
@@ -349,6 +351,9 @@ class ContainerExecutorMixin:
         # are not chained (``from None``) and not logged with their traceback,
         # since both carry the unredacted text.
         secrets = environ_secrets(options)
+        src = options.hook_script(self.hook_type)
+        if src is None:
+            raise KeyError(self.hook_type)
         try:
             environment = {
                 key: json.dumps(value) if isinstance(value, dict | list) else str(value)
@@ -357,7 +362,7 @@ class ContainerExecutorMixin:
             output = execute_script(
                 image=image,
                 command=command,
-                src=options[self.hook_type],
+                src=src,
                 dry_run=dry_run,
                 environment=environment,
             )
@@ -401,16 +406,15 @@ class ContainerExecutorMixin:
         return output
 
     def validate_order(self, request):
-        options = self.order.offering.secret_options
-
-        if self.hook_type not in options:
+        options = ScriptSecretOptions.of(self.order.offering)
+        src = options.hook_script(self.hook_type)
+        if src is None:
             raise rf_serializers.ValidationError("Script is not defined.")
 
-        command = config.DOCKER_IMAGES.get(options["language"])
+        command = config.DOCKER_IMAGES.get(options.language)
         if not command:
             raise rf_serializers.ValidationError("Docker image is not allowed.")
 
-        src = self.order.offering.secret_options[self.hook_type]
         if len(src.encode("utf-8")) > 1024 * 1024:
             raise rf_serializers.ValidationError(
                 "The length of script is more than 1 MB."

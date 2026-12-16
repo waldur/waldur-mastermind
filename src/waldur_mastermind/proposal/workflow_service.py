@@ -391,7 +391,7 @@ def _decision_is_withheld(proposal, instance):
     if not instance.is_allocation_decision:
         return False
     call_round = (
-        models.Round.objects.select_for_update()
+        models.Round.objects.select_for_update(of=("self",))
         .select_related("call")
         .get(pk=proposal.round.pk)
     )
@@ -1568,7 +1568,7 @@ def _enter_parked_step(proposal):
         return None
     next_instance = members[0]
     instance = (
-        proposal.workflow_step_instances.select_for_update()
+        proposal.workflow_step_instances.select_for_update(of=("self",))
         .select_related("call_step")
         .get(pk=next_instance.pk)
     )
@@ -1599,7 +1599,7 @@ def reject_undecided(proposal, completed_by):
     """
     previous_state = proposal.state
     instance = (
-        proposal.workflow_step_instances.select_for_update()
+        proposal.workflow_step_instances.select_for_update(of=("self",))
         .select_related("call_step")
         .filter(
             pk=proposal.current_step_id,
@@ -2030,9 +2030,11 @@ def submit_changes(proposal, user):
         .order_by("pk")
     }
     closed = []
-    for change_request in models.ProposalChangeRequest.objects.select_for_update(
-        of=("self",)
-    ).filter(pk__in=[request.pk for request in pending], closed_at__isnull=True):
+    for change_request in (
+        models.ProposalChangeRequest.objects.select_for_update(of=("self",))
+        .filter(pk__in=[request.pk for request in pending], closed_at__isnull=True)
+        .order_by("pk")
+    ):
         change_requests.close(change_request, ChangeRequestResolutions.SUBMITTED, user)
         change_request.step_instance = instances[change_request.step_instance_id]
         change_request.proposal = proposal

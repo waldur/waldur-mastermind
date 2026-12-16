@@ -5,6 +5,7 @@ from django.db import transaction
 from waldur_mastermind.marketplace import model_lists
 
 from . import key_models, service, tasks
+from .options import ApiKeysPluginOptions
 
 
 def update_api_keys_on_resource_models_change(
@@ -39,7 +40,7 @@ def update_api_keys_when_offering_models_change(
     """
     if (
         created
-        or not instance.plugin_options.get("enable_api_key_provisioning")
+        or not ApiKeysPluginOptions.of(instance).enable_api_key_provisioning
         or not (
             instance.tracker.has_changed("plugin_options")
             or instance.tracker.has_changed("resource_options")
@@ -49,7 +50,7 @@ def update_api_keys_when_offering_models_change(
     plugin_options = instance.tracker.previous("plugin_options")
     resource_options = instance.tracker.previous("resource_options")
     if (
-        not (plugin_options or {}).get("enable_api_key_provisioning")
+        not ApiKeysPluginOptions.from_dict(plugin_options).enable_api_key_provisioning
         or key_models.narrows(plugin_options, resource_options)
         != key_models.narrows_keys(instance)
         or not key_models.same_choices(

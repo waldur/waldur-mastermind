@@ -20,6 +20,8 @@ from django.contrib.postgres.indexes import GinIndex
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import prefetch_related_objects
+from django.db.models.functions import Coalesce
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
 from model_utils.models import TimeStampedModel
@@ -185,6 +187,49 @@ class CompletionProgress(NamedTuple):
 CHECKLIST_FILE_PREFIX = "checklist_files/"
 
 
+def hidden_from_applicant_q(prefix=""):
+    """Matches the questions ``QuestionQuerySet.hidden_from_applicant`` keeps;
+    ``prefix`` reaches them through a relation, such as ``question__``."""
+    condition = models.Q()
+    for path in ("", "section__", "parent__", "parent__section__"):
+        condition |= models.Q(**{f"{prefix}{path}hidden_from_applicant": True})
+    return condition
+
+
+class QuestionQuerySet(models.QuerySet):
+    def answerable(self):
+        """The questions a checklist counts: top-level ones that take an
+        answer. A repeating group is one question, its own questions are
+        answered in its rows; titles, instructions and sections take none."""
+        return self.filter(parent__isnull=True).exclude(
+            question_type__in=enums.QuestionTypes.DISPLAY_ONLY_TYPES
+        )
+
+    def hidden_from_applicant(self):
+        """The questions whose answers the applicant never reads: those marked
+        so, and those in a section marked so. The questions of a repeating
+        group are answered in the group's answer, so they follow the group."""
+        return self.filter(hidden_from_applicant_q())
+
+
+class ChecklistQuerySet(models.QuerySet):
+    def with_questions_count(self):
+        """Annotate ``questions_count``, the checklist's answerable questions
+        (``QuestionQuerySet.answerable``), in a subquery so that no join of
+        the outer query can multiply it."""
+        counted = (
+            Question.objects.answerable()
+            .filter(checklist=models.OuterRef("pk"))
+            .order_by()
+            .values("checklist")
+            .annotate(count=models.Count("pk"))
+            .values("count")
+        )
+        return self.annotate(
+            questions_count=Coalesce(models.Subquery(counted), 0),
+        )
+
+
 class Checklist(
     core_models.UuidMixin,
     core_models.NameMixin,
@@ -192,6 +237,8 @@ class Checklist(
     TimeStampedModel,
 ):
     """Main container for metadata questions."""
+
+    objects = ChecklistQuerySet.as_manager()
 
     questions: models.Manager["Question"]
 
@@ -237,10 +284,8 @@ class Checklist(
         )
 
     def answerable_questions(self):
-        """Questions that take an answer: not titles, instructions or sections."""
-        return self.questions.exclude(
-            question_type__in=enums.QuestionTypes.DISPLAY_ONLY_TYPES
-        )
+        """The questions the checklist counts (``QuestionQuerySet.answerable``)."""
+        return Question.objects.answerable().filter(checklist=self)
 
     def get_visibility_questions(self):
         """Top-level questions in display order with only what visibility and
@@ -284,9 +329,14 @@ class Checklist(
         repeating group hidden in every row. Pass ``{}`` for no answers yet,
         and ``questions`` from ``get_visibility_questions()`` when checking many
         sets of answers to one checklist.
+
+        A repeating group is one question, answered by its rows: a question
+        of the group is never counted on its own, even when ``questions``
+        include it.
         """
         if questions is None:
             questions = self.get_visibility_questions()
+        questions = [question for question in questions if question.parent_id is None]
         visible_ids = utils.visible_question_ids(questions, answers)
         visible = [
             question
@@ -330,6 +380,8 @@ class Checklist(
 
 class Question(core_models.UuidMixin, core_models.DescribableMixin):
     """Individual questions with configurable types, ordering, and review trigger logic based on answer values."""
+
+    objects = QuestionQuerySet.as_manager()
 
     checklist = models.ForeignKey(
         to=Checklist,
@@ -595,8 +647,43 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         ),
     )
 
+    export_alias = models.SlugField(
+        max_length=100,
+        blank=True,
+        default="",
+        help_text=_(
+            "Column header of the question's answers in exports, in place of "
+            "its text. Unique within the checklist."
+        ),
+    )
+    autofill_source = models.CharField(
+        max_length=20,
+        blank=True,
+        default="",
+        choices=enums.AutofillSources.CHOICES,
+        help_text=_(
+            "Profile field of the user filling in the form that is suggested "
+            "as the answer while the question has none."
+        ),
+    )
+    hidden_from_applicant = models.BooleanField(
+        default=False,
+        help_text=_(
+            "Keep the question's answers from the applicant team, such as a "
+            "confidential note to the call team in an evaluation form. On a "
+            "section it applies to every question in it."
+        ),
+    )
+
     class Meta:
         ordering = ["checklist", "order", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["checklist", "export_alias"],
+                condition=~models.Q(export_alias=""),
+                name="checklist_question_unique_export_alias",
+            ),
+        ]
 
     def is_visible_for_completion(self, completion, answers=None):
         """Whether the question's own dependency conditions are met.
@@ -630,6 +717,16 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
     @property
     def is_section(self) -> bool:
         return self.question_type == enums.QuestionTypes.SECTION
+
+    def answers_hidden_from_applicant(self) -> bool:
+        """Whether the applicant never reads its answers: it, its section, its
+        repeating group or the group's section is hidden from them."""
+        return any(
+            question.hidden_from_applicant
+            or (question.section is not None and question.section.hidden_from_applicant)
+            for question in (self, self.parent)
+            if question is not None
+        )
 
     def is_shown_only_with(
         self, other: "Question", through_section: bool = False
@@ -1133,23 +1230,28 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         count = self.answered_count(answer_data)
         return count is not None and count >= minimum
 
-    def iter_group_rows(self, answer_data):
+    def iter_group_rows(self, answer_data, hidden: HiddenCells | None = None):
         """Each row of a repeating group's answer as ``(question, value)``
         pairs, in the order of the group's questions, leaving out what the row
-        does not answer and what its own answers hide (``row_hidden_ids``)."""
+        does not answer and what it hides: ``hidden`` (``hidden_cells``) for
+        the checklist's answers, or, without them, what the row's own answers
+        hide (``row_hidden_ids``)."""
         if not isinstance(answer_data, list):
             return
         children = self._children_with_dependencies()
-        row_rules = any(child.dependencies.all() for child in children)
+        row_rules = hidden is None and any(
+            child.dependencies.all() for child in children
+        )
         for row in answer_data:
             if not isinstance(row, dict):
                 continue
             cells = {utils.uuid_hex_or_none(key): value for key, value in row.items()}
-            row_hidden = (
-                self.row_hidden_ids(row, children=children)
-                if row_rules
-                else frozenset()
-            )
+            if hidden is not None:
+                row_hidden = hidden_in(hidden, row)
+            elif row_rules:
+                row_hidden = self.row_hidden_ids(row, children=children)
+            else:
+                row_hidden = frozenset()
             yield [
                 (child, cells[child.uuid.hex])
                 for child in children
@@ -1157,12 +1259,14 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                 and child.id not in row_hidden
             ]
 
-    def group_answer_text(self, answer_data, cell_text) -> str:
+    def group_answer_text(
+        self, answer_data, cell_text, hidden: HiddenCells | None = None
+    ) -> str:
         """A repeating group's answer as text: a line per row, each cell as
         ``question: value``, with ``cell_text(question, value)`` writing the
-        value."""
+        value. ``hidden`` is as for ``iter_group_rows``."""
         lines = []
-        for row in self.iter_group_rows(answer_data):
+        for row in self.iter_group_rows(answer_data, hidden):
             cells = []
             for child, value in row:
                 text = cell_text(child, value)
@@ -1295,8 +1399,36 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             )
         actual_file_size = len(file_content)
 
+        detected_mime_type = self.check_file_content(name, file_content)
+
+        if validate_only:
+            return True
+
+        # Return processed file metadata (for actual processing)
+        return {
+            "name": file_data.get("name", ""),
+            "size": actual_file_size,
+            "mime_type": detected_mime_type,
+            "content": file_content,  # Include content for storage
+        }
+
+    def file_size_error(self, name, size) -> str | None:
+        """Why a file of ``size`` bytes is too large for this question, as a
+        message naming the limit; None if it is not."""
+        if self.max_file_size_mb and size > self.max_file_size_mb * 1024 * 1024:
+            return _("“%(name)s” is %(size)s MB; the limit is %(limit)s MB.") % {
+                "name": name,
+                "size": f"{size / 1024 / 1024:.1f}",
+                "limit": self.max_file_size_mb,
+            }
+        return None
+
+    def check_file_content(self, name, file_content) -> str:
+        """Check a file's content against this question's limits: extension,
+        detected MIME type, size and PDF pages. Return the detected MIME type,
+        or raise ValueError naming the file and the reason."""
         # Ensure we actually have some content
-        if actual_file_size == 0:
+        if len(file_content) == 0:
             raise ValueError(_("“%(name)s” is empty.") % {"name": name})
 
         # Detect MIME type from actual content for security
@@ -1306,10 +1438,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
 
         # Check file extension if restrictions are set
         if self.allowed_file_types:
-            file_name = file_data.get("name", "")
-            file_ext = (
-                "." + file_name.split(".")[-1].lower() if "." in file_name else ""
-            )
+            file_ext = "." + name.split(".")[-1].lower() if "." in name else ""
             allowed_extensions = [ext.lower() for ext in self.allowed_file_types]
             if file_ext not in allowed_extensions:
                 raise ValueError(
@@ -1333,17 +1462,9 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                     )
 
         # Check file size if limit is set
-        if self.max_file_size_mb:
-            max_size_bytes = self.max_file_size_mb * 1024 * 1024
-            if actual_file_size > max_size_bytes:
-                raise ValueError(
-                    _("“%(name)s” is %(size)s MB; the limit is %(limit)s MB.")
-                    % {
-                        "name": name,
-                        "size": f"{actual_file_size / 1024 / 1024:.1f}",
-                        "limit": self.max_file_size_mb,
-                    }
-                )
+        size_error = self.file_size_error(name, len(file_content))
+        if size_error:
+            raise ValueError(size_error)
 
         if self.max_pdf_pages:
             pages = count_pdf_pages(file_content, name)
@@ -1353,16 +1474,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                     % {"name": name, "pages": pages, "limit": self.max_pdf_pages}
                 )
 
-        if validate_only:
-            return True
-
-        # Return processed file metadata (for actual processing)
-        return {
-            "name": file_data.get("name", ""),
-            "size": actual_file_size,
-            "mime_type": detected_mime_type,
-            "content": file_content,  # Include content for storage
-        }
+        return detected_mime_type
 
     def is_valid_file_answer(self, answer_data) -> bool:
         """Validate file answer data against file constraints."""
@@ -1451,21 +1563,21 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
 
     def _store_file_content(self, filename, content, mime_type):
         """Store file content using Waldur's media system."""
-        # Generate unique filename
+        return str(self._create_file(filename, content, mime_type).uuid)
 
+    def _create_file(self, filename, content, mime_type):
+        """The media file holding ``content``, under a unique name."""
         unique_filename = f"{CHECKLIST_FILE_PREFIX}{uuid.uuid4().hex}_{filename}"
 
         # Create file record
         content_hash = media_utils.get_image_hash(content)
-        file_obj = media_models.File.objects.create(
+        return media_models.File.objects.create(
             content=content,
             size=len(content),
             name=unique_filename,
             mime_type=mime_type,
             hash=content_hash,
         )
-
-        return str(file_obj.uuid)
 
     def should_trigger_review(self, answer_data: any) -> bool | None:
         """Check if this answer should trigger a review"""
@@ -1495,7 +1607,9 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
 
         return False
 
-    def get_answer_display(self, answer_data: any) -> any:
+    def get_answer_display(
+        self, answer_data: any, hidden: HiddenCells | None = None
+    ) -> any:
         """
         Convert answer data to human-readable format.
 
@@ -1504,6 +1618,8 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
 
         Args:
             answer_data: Raw answer data (may contain UUIDs for select-type questions)
+            hidden: For a repeating group, the cells its rows hide, as for
+                ``iter_group_rows``
 
         Returns:
             Human-readable answer data (labels for select-type questions, original data for others)
@@ -1515,7 +1631,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                     child.uuid.hex: child.get_answer_display(value)
                     for child, value in row
                 }
-                for row in self.iter_group_rows(answer_data)
+                for row in self.iter_group_rows(answer_data, hidden)
             ]
 
         if self.question_type not in [
@@ -1869,3 +1985,141 @@ class Answer(core_models.UuidMixin, TimeStampedModel):
         # Update completion status (only if completion is set)
         if self.completion:
             self.completion.update_completion_status()
+
+
+class UploadedAnswerFile(TimeStampedModel):
+    """A file uploaded for a file question of a completion, apart from the
+    answers: an answer sent by the same user to the same question may then
+    name it by its ``stored_file_id``.
+
+    Of the files a user uploaded to a question that no answer names yet,
+    only as many as one answer may hold are kept, the newest. The file of an
+    earlier one is deleted, and its record stays, ``discarded_at`` set, so
+    that an answer naming it is told why it is refused.
+
+    A record is deleted once it is ``UPLOADED_ANSWER_FILE_RETENTION`` old,
+    and its file with it unless an answer names the file. The links are kept
+    loose, so a record outlives its completion, question or user, and its
+    file is still found and deleted.
+    """
+
+    completion = models.ForeignKey(
+        ChecklistCompletion,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="uploaded_files",
+    )
+    question = models.ForeignKey(
+        Question, on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+    user = models.ForeignKey(
+        core_models.User, on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+    file = models.OneToOneField(
+        media_models.File, on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+    stored_file_id = models.UUIDField(
+        db_index=True,
+        help_text=_("The UUID of the stored file, kept once the file is deleted."),
+    )
+    name = models.CharField(
+        max_length=255, help_text=_("The file's name as it was uploaded.")
+    )
+    discarded_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=_(
+            "When the file was deleted for newer uploads to the question, "
+            "beyond the number of files one answer to it may hold."
+        ),
+    )
+
+    def __str__(self):
+        return self.name
+
+    @staticmethod
+    def limit_for(question) -> int | None:
+        """How many files one answer to ``question`` may hold; None if any."""
+        if question.question_type == enums.QuestionTypes.FILE:
+            return 1
+        return question.max_files_count or None
+
+    @classmethod
+    def store(cls, completion, question, user, name, content, mime_type):
+        """Store a file checked against ``question`` for ``user`` to name in
+        an answer to it. Return the entry the answer names it by, with the
+        earlier uploads discarded to keep within the question's limit.
+
+        Call it inside a transaction. A client that uploads again after a
+        failed save leaves the earlier files behind: they are discarded.
+        """
+        completion.lock()
+        # The stored name has a prefix and a UUID before it.
+        file_obj = question._create_file(name[-200:], content, mime_type)
+        cls.objects.create(
+            completion=completion,
+            question=question,
+            user=user,
+            file=file_obj,
+            stored_file_id=file_obj.uuid,
+            name=name,
+        )
+        limit = cls.limit_for(question)
+        return {
+            "name": name,
+            "size": file_obj.size,
+            "mime_type": mime_type,
+            "stored_file_id": str(file_obj.uuid),
+            "limit": limit,
+            "discarded": cls._discard_unnamed_beyond(limit, completion, question, user),
+        }
+
+    @classmethod
+    def _discard_unnamed_beyond(cls, limit, completion, question, user):
+        """Discard the user's uploads to the question that no answer names,
+        beyond the newest ``limit``, and return them as ``{stored_file_id,
+        name}``."""
+        if not limit:
+            return []
+        named = set()
+        for data in completion.answers.filter(question=question).values_list(
+            "answer_data", flat=True
+        ):
+            entries = data if isinstance(data, list) else [data]
+            named |= {
+                utils.uuid_hex_or_none(entry.get("stored_file_id"))
+                for entry in entries
+                if isinstance(entry, dict)
+            }
+        unnamed = [
+            (record_id, file_id, file_uuid, name)
+            for record_id, file_id, file_uuid, name in cls.objects.filter(
+                completion=completion,
+                question=question,
+                user=user,
+                discarded_at__isnull=True,
+            )
+            .order_by("-created", "-id")
+            .values_list("id", "file_id", "stored_file_id", "name")
+            if file_uuid.hex not in named
+        ][limit:]
+        if not unnamed:
+            return []
+        cls.objects.filter(pk__in=[record[0] for record in unnamed]).update(
+            file=None, discarded_at=timezone.now()
+        )
+        delete_files([record[1] for record in unnamed if record[1]])
+        return [
+            {"stored_file_id": file_uuid.hex, "name": name}
+            for _record_id, _file_id, file_uuid, name in unnamed
+        ]
+
+
+def delete_files(file_ids):
+    """Delete media files by id without reading their content."""
+    if file_ids:
+        media_models.File.objects.filter(pk__in=file_ids).only("pk").delete()
+
+
+# How long an uploaded file waits for an answer to name it.
+UPLOADED_ANSWER_FILE_RETENTION = datetime.timedelta(days=7)

@@ -45,6 +45,10 @@ class OfferingResources(Protocol):
         """The ids of the offerings of the resources ``user`` sees, as a
         subquery."""
 
+    def offering_ids_used_in_projects_of(self, user) -> Any:
+        """The ids of the offerings whose live resources are in the projects
+        ``user`` holds a role on, as a subquery."""
+
     def consumer_customer_ids(self, provider_customer_uuid) -> Any:
         """The ids of the customers with resources, in any state, of the
         provider organization's offerings, as a subquery."""
@@ -70,6 +74,9 @@ class OfferingResources(Protocol):
 
     def live_resource_count(self, offering) -> int:
         """How many live resources use the offering."""
+
+    def offering_has_resources(self, offering) -> bool:
+        """Whether any resource, in any state, uses the offering."""
 
     def plan_has_resources(self, plan) -> bool:
         """Whether any resource, in any state, uses the plan."""

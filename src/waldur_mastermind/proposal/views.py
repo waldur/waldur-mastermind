@@ -35,6 +35,7 @@ from rest_framework import (
     decorators,
     exceptions,
     mixins,
+    parsers,
     response,
     status,
     views,
@@ -65,6 +66,7 @@ from waldur_core.core.views import (
     ActionMethodMixin,
     ActionsViewSet,
     ReadOnlyActionsViewSet,
+    count_action,
     no_count_action,
 )
 from waldur_core.logging import event_logger
@@ -100,6 +102,7 @@ from waldur_mastermind.proposal import (
     budgets,
     bulk_decisions,
     call_calendar,
+    call_people,
     call_team,
     call_templates,
     call_transfer,
@@ -5158,7 +5161,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             request.user,
             checklist_models.Checklist.objects.filter(checklist_type=checklist_type)
             .filter(Q(organization__isnull=True) | Q(organization=customer))
-            .prefetch_related("questions")
+            .with_questions_count()
             .order_by("name"),
             _form_picked_for_call(request),
         )
@@ -5414,6 +5417,119 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             permission_factory(
                 PermissionEnum.MANAGE_PROPOSAL_REVIEW,
                 ["*", "manager"],
+            )
+        )
+    ]
+
+    @extend_schema(
+        summary="List the call's people and their positions",
+        description=(
+            "One row per person and position on the call: roles granted on "
+            "the call or its rounds, the panel chairs and vice-chairs of the "
+            "call, its rounds and its domain panels, domain panel members, "
+            "evaluator roles held on its proposals, and expert contracts. "
+            "Ordered by kind, scope and name. Positions are changed where "
+            "they are managed, not here."
+        ),
+        parameters=[
+            OpenApiParameter(
+                "kind",
+                OpenApiTypes.STR,
+                OpenApiParameter.QUERY,
+                many=True,
+                enum=call_people.PersonKind.ALL,
+                description="Kind of position. Repeat to list several.",
+            ),
+            OpenApiParameter(
+                "panel_uuid",
+                OpenApiTypes.UUID,
+                OpenApiParameter.QUERY,
+                description=(
+                    "A domain panel of the call: its chair and members, and the "
+                    "evaluator roles on the proposals routed to it."
+                ),
+                extensions={
+                    "x-waldur-operation-id": "proposal_protected_calls_panels_list"
+                },
+            ),
+            OpenApiParameter(
+                "evaluator_role_uuid",
+                OpenApiTypes.UUID,
+                OpenApiParameter.QUERY,
+                description="An evaluator role of the call: its holders only.",
+                extensions={
+                    "x-waldur-operation-id": (
+                        "proposal_protected_calls_proposal_roles_list"
+                    )
+                },
+            ),
+            OpenApiParameter(
+                "user_uuid",
+                OpenApiTypes.UUID,
+                OpenApiParameter.QUERY,
+                extensions={"x-waldur-operation-id": "users_retrieve"},
+            ),
+            OpenApiParameter(
+                "search_string",
+                OpenApiTypes.STR,
+                OpenApiParameter.QUERY,
+                description="Part of the user's first or last name, email or username.",
+            ),
+        ],
+        responses={200: serializers.CallPersonSerializer(many=True)},
+        filters=False,
+    )
+    @count_action
+    @decorators.action(detail=True, methods=["get"])
+    def people(self, request, uuid=None):
+        call = self.get_object()
+        query = serializers.CallPeopleQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        data = query.validated_data
+        panel = evaluator_role = None
+        if "panel_uuid" in data:
+            panel = models.CallPanel.objects.filter(
+                call=call, uuid=data["panel_uuid"]
+            ).first()
+            if panel is None:
+                raise exceptions.ValidationError(
+                    {"panel_uuid": _("The panel is not one of this call's.")}
+                )
+        if "evaluator_role_uuid" in data:
+            evaluator_role = models.CallProposalRole.objects.filter(
+                call=call, uuid=data["evaluator_role_uuid"]
+            ).first()
+            if evaluator_role is None:
+                raise exceptions.ValidationError(
+                    {
+                        "evaluator_role_uuid": _(
+                            "The evaluator role is not one of this call's."
+                        )
+                    }
+                )
+        rows = call_people.people(
+            call,
+            kinds=data.get("kind"),
+            panel=panel,
+            evaluator_role=evaluator_role,
+            user_uuid=data.get("user_uuid"),
+            search_string=data.get("search_string", ""),
+        )
+        page = self.paginate_queryset(rows)
+        if request.method == "HEAD":
+            return self.get_paginated_response([])
+        return self.get_paginated_response(
+            serializers.CallPersonSerializer(page, many=True).data
+        )
+
+    # Who holds which position names the call's reviewers and evaluators:
+    # read by those who run the call, on the call, its call managing
+    # organisation or the organisation running it, and by support.
+    people_permissions = [
+        proposal_permissions.support_can_read(
+            permission_factory(
+                PermissionEnum.VIEW_CALL_PEOPLE,
+                ["*", "manager", "manager.customer"],
             )
         )
     ]
@@ -7126,6 +7242,42 @@ CALL_TEAM_VIEW = access.custom(
 )
 
 
+# The query parameters naming the step, and the contribution, whose
+# checklist answers are meant.
+STEP_CHECKLIST_ANSWER_PARAMETERS = [
+    OpenApiParameter(
+        name="step",
+        location=OpenApiParameter.QUERY,
+        required=False,
+        description=(
+            "Key of the call step (e.g. technical_assessment). Either "
+            "this or step_uuid is required."
+        ),
+    ),
+    OpenApiParameter(
+        name="step_uuid",
+        location=OpenApiParameter.QUERY,
+        required=False,
+        type=OpenApiTypes.UUID,
+        description="UUID of the call step.",
+        extensions={
+            "x-waldur-operation-id": ("proposal_protected_calls_workflow_steps_list")
+        },
+    ),
+    OpenApiParameter(
+        name="contribution_uuid",
+        location=OpenApiParameter.QUERY,
+        required=False,
+        type=OpenApiTypes.UUID,
+        description=(
+            "UUID of the contribution whose answers are meant. The "
+            "caller's own contribution to the step when left out."
+        ),
+        extensions={"x-waldur-operation-id": "proposal_proposals_contributions_list"},
+    ),
+]
+
+
 class ProposalViewSet(
     FacetsMixin,
     UserChecklistMixin,
@@ -7477,6 +7629,14 @@ class ProposalViewSet(
             item.pop("expiration_time", None)
             item.pop("grant_reason", None)
         return serializers.filter_team_member_fields(data, concealed)
+
+    def checklist_autofill_user(self, request, obj):
+        # Only the applicant team answers its own forms. Staff and the call
+        # team changing them answer for the applicant, so they get no
+        # suggestion from their own profile.
+        if proposal_roles.is_on_applicant_team(request.user, obj):
+            return request.user
+        return None
 
     def filter_checklist_response(self, data, obj, request):
         # Each answer names its author, a member of the applicant team: an
@@ -8156,6 +8316,32 @@ class ProposalViewSet(
     resource_submit_answers_permissions = [
         proposal_permissions.can_update_proposal_attachments
     ]
+
+    @extend_schema(
+        operation_id="proposal_proposals_resource_upload_answer_file",
+        description=(
+            "Upload one file for a file question the call offering asks of "
+            "this resource request, apart from the answers, for "
+            "resource_submit_answers to name by the stored_file_id returned. "
+            "Open to whoever may answer the questions."
+        ),
+        request={
+            "multipart/form-data": checklist_serializers.AnswerFileUploadSerializer
+        },
+        responses={
+            201: checklist_serializers.AnswerFileUploadResponseSerializer,
+            400: {"description": "Validation error or no checklist configured"},
+            404: {"description": "Request not found"},
+        },
+    )
+    def resource_upload_answer_file(self, request, uuid=None, obj_uuid=None):
+        proposal = self.get_object()
+        requested_resource = self._readable_request(proposal, obj_uuid)
+        return self.upload_answer_file_response(
+            request, requested_resource.ensure_request_completion()
+        )
+
+    resource_upload_answer_file_permissions = resource_submit_answers_permissions
 
     @staticmethod
     def _allocation_decision_is_active(proposal) -> bool:
@@ -11092,7 +11278,30 @@ class ProposalViewSet(
             questions = checklist.get_visible_questions(
                 form_completion, answers=answers
             )
-        context = {"request": request, "completion": form_completion}
+        hidden = set()
+        if contribution is not None and contributions.hides_confidential_answers(
+            access, contribution
+        ):
+            hidden = contributions.confidential_question_ids(checklist.pk)
+            questions = [
+                question for question in questions if question.pk not in hidden
+            ]
+        context = {
+            "request": request,
+            "completion": form_completion,
+            # Nor are they counted in its progress.
+            "hidden_question_ids": hidden,
+            "autofill_user": (
+                request.user
+                if contributions.fills_own_form(
+                    access,
+                    request.user,
+                    proposal_permissions.step_instance_for(obj, call_step),
+                    contribution,
+                )
+                else None
+            ),
+        }
         if completion is not None:
             data = checklist_serializers.ChecklistResponseSerializer(
                 {
@@ -11151,42 +11360,7 @@ class ProposalViewSet(
 
     @extend_schema(
         description="Submit answers to a workflow step's checklist.",
-        parameters=[
-            OpenApiParameter(
-                name="step",
-                location=OpenApiParameter.QUERY,
-                required=False,
-                description=(
-                    "Key of the call step (e.g. technical_assessment). Either "
-                    "this or step_uuid is required."
-                ),
-            ),
-            OpenApiParameter(
-                name="step_uuid",
-                location=OpenApiParameter.QUERY,
-                required=False,
-                type=OpenApiTypes.UUID,
-                description="UUID of the call step.",
-                extensions={
-                    "x-waldur-operation-id": (
-                        "proposal_protected_calls_workflow_steps_list"
-                    )
-                },
-            ),
-            OpenApiParameter(
-                name="contribution_uuid",
-                location=OpenApiParameter.QUERY,
-                required=False,
-                type=OpenApiTypes.UUID,
-                description=(
-                    "UUID of the contribution whose answers are meant. The "
-                    "caller's own contribution to the step when left out."
-                ),
-                extensions={
-                    "x-waldur-operation-id": "proposal_proposals_contributions_list"
-                },
-            ),
-        ],
+        parameters=STEP_CHECKLIST_ANSWER_PARAMETERS,
         request=checklist_serializers.AnswerSubmitSerializer(many=True),
         responses={
             200: serializers.ProposalChecklistAnswerSubmitResponseSerializer,
@@ -11198,35 +11372,10 @@ class ProposalViewSet(
     )
     def submit_step_checklist_answers(self, request, uuid=None):
         obj = self.get_object()
-        call_step, error = self._resolve_step_checklist(request, obj)
-        if error is not None:
-            return error
-        contribution, error = self._resolve_step_contribution(request, obj, call_step)
-        if error is not None:
-            return error
         with transaction.atomic():
-            # Lock order as for the step actions: proposal, step,
-            # contribution. Whether the caller may still answer is decided
-            # under the locks, so a submission, or the step's completion,
-            # meanwhile is waited for and then refuses the answers.
-            models.Proposal.objects.select_for_update(of=("self",)).get(pk=obj.pk)
-            instance = (
-                models.ProposalWorkflowStepInstance.objects.select_for_update(
-                    of=("self",)
-                )
-                .select_related("call_step")
-                .get(pk=contribution.proposal_step_id)
-            )
-            contribution = models.StepContribution.objects.select_for_update().get(
-                pk=contribution.pk
-            )
-            contribution.proposal_step = instance
-            if not contributions.user_can_fill(request.user, contribution):
-                raise exceptions.PermissionDenied(
-                    "You cannot answer this contribution, or it is no longer open."
-                )
-            archive.refuse_step(obj, instance)
-            completion = contribution.ensure_checklist_completion(call_step.checklist)
+            completion, instance, error = self._open_step_completion(request, obj)
+            if error is not None:
+                return error
 
             submit_serializer = checklist_serializers.AnswerSubmitSerializer(
                 data=request.data,
@@ -11269,6 +11418,75 @@ class ProposalViewSet(
     submit_step_checklist_answers_permissions = [
         proposal_permissions.can_submit_step_checklist_answers
     ]
+
+    def _open_step_completion(self, request, obj):
+        """Return (completion, step instance, error response) for the
+        contribution a step's answers go to, the caller still filling it.
+
+        Call it inside a transaction: the proposal, the step and the
+        contribution stay locked until it ends.
+        """
+        call_step, error = self._resolve_step_checklist(request, obj)
+        if error is not None:
+            return None, None, error
+        contribution, error = self._resolve_step_contribution(request, obj, call_step)
+        if error is not None:
+            return None, None, error
+        # Lock order as for the step actions: proposal, step, contribution.
+        # Whether the caller may still answer is decided under the locks, so
+        # a submission, or the step's completion, meanwhile is waited for and
+        # then refuses the answers.
+        models.Proposal.objects.select_for_update(of=("self",)).get(pk=obj.pk)
+        instance = (
+            models.ProposalWorkflowStepInstance.objects.select_for_update(of=("self",))
+            .select_related("call_step")
+            .get(pk=contribution.proposal_step_id)
+        )
+        contribution = models.StepContribution.objects.select_for_update().get(
+            pk=contribution.pk
+        )
+        contribution.proposal_step = instance
+        if not contributions.user_can_fill(request.user, contribution):
+            raise exceptions.PermissionDenied(
+                "You cannot answer this contribution, or it is no longer open."
+            )
+        archive.refuse_step(obj, instance)
+        completion = contribution.ensure_checklist_completion(call_step.checklist)
+        return completion, instance, None
+
+    @extend_schema(
+        description=(
+            "Upload one file for a file question of a workflow step's "
+            "checklist, apart from the answers, for "
+            "submit-step-checklist-answers to name by the stored_file_id "
+            "returned. The same caller, step and contribution as the answers."
+        ),
+        parameters=STEP_CHECKLIST_ANSWER_PARAMETERS,
+        request={
+            "multipart/form-data": checklist_serializers.AnswerFileUploadSerializer
+        },
+        responses={
+            201: checklist_serializers.AnswerFileUploadResponseSerializer,
+            400: {"description": "Validation error or no checklist configured"},
+        },
+    )
+    @decorators.action(
+        detail=True,
+        methods=["post"],
+        url_path="upload-step-checklist-answer-file",
+        parser_classes=[parsers.MultiPartParser, parsers.FormParser],
+    )
+    def upload_step_checklist_answer_file(self, request, uuid=None):
+        obj = self.get_object()
+        with transaction.atomic():
+            completion, _instance, error = self._open_step_completion(request, obj)
+            if error is not None:
+                return error
+            return self.upload_answer_file_response(request, completion)
+
+    upload_step_checklist_answer_file_permissions = (
+        submit_step_checklist_answers_permissions
+    )
 
     @extend_schema(
         description=(
@@ -11335,9 +11553,9 @@ class ProposalViewSet(
         contribution, else the proposal's current step -- unless several steps
         of a stage are active, when the request must name one.
         """
-        instances = proposal.workflow_step_instances.select_for_update().select_related(
-            "call_step"
-        )
+        instances = proposal.workflow_step_instances.select_for_update(
+            of=("self",)
+        ).select_related("call_step")
         if step_uuid:
             return instances.filter(call_step__uuid=step_uuid).first()
         if contribution_uuid:
@@ -11563,7 +11781,9 @@ class ProposalViewSet(
                 )
             # Taking out the last open contribution may be what completes it.
             instance = (
-                models.ProposalWorkflowStepInstance.objects.select_for_update()
+                models.ProposalWorkflowStepInstance.objects.select_for_update(
+                    of=("self",)
+                )
                 .select_related("call_step")
                 .get(pk=contribution.proposal_step_id)
             )
@@ -16744,6 +16964,25 @@ class RoundMeetingNoteViewSet(UserChecklistMixin, ActionsViewSet):
     checklist_permissions = []
     completion_status_permissions = []
     submit_answers_permissions = []
+
+    @access.describes(
+        access.custom(
+            "A round report's author while it is a draft and they still write for it."
+        ),
+        needs_object=True,
+    )
+    def _writes_round_report(request, view, obj=None):
+        if obj is None:
+            return
+        if not obj.is_report or not rankings.can_write_note(request.user, obj):
+            raise exceptions.PermissionDenied(
+                _(
+                    "Only the author of a round report answers its form, until "
+                    "the report is submitted."
+                )
+            )
+
+    upload_answer_file_permissions = [_writes_round_report]
 
     @extend_schema(
         request=None,

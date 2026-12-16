@@ -5,6 +5,7 @@ import httpx
 from celery import shared_task
 from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.contenttypes.models import ContentType
+from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
@@ -22,6 +23,7 @@ from waldur_mastermind.marketplace.accounts import (
     service_accounts as accounts_service_accounts,
 )
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.accounts.options import OfferingUserPluginOptions
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import (
     OFFERING_USER_ALLOWED_OFFERING_TYPES,
@@ -887,7 +889,9 @@ def request_offering_user_deletion_for_user(user_uuid: str):
     request_provider_account_deletion_for_user(user)
 
 
-def request_provider_account_deletion_for_user(user) -> None:
+def request_provider_account_deletion_for_user(
+    user, account_id: int | None = None
+) -> None:
     """Release a provider account once the user's last offering account is gone.
 
     The account is the provider's whole directory entry, so it must outlive the
@@ -902,67 +906,100 @@ def request_provider_account_deletion_for_user(user) -> None:
         OfferingUserStates.DELETING,
         OfferingUserStates.ERROR_DELETING,
     ]
-    accounts = accounts_models.ServiceProviderAccount.objects.filter(
-        user=user,
-        state__in=live_states + pending_states,
-    ).annotate(
-        has_live_offering_users=Exists(
-            accounts_models.OfferingUser.objects.filter(
-                service_provider_account=OuterRef("pk"),
+    if account_id is not None:
+        candidate_pks = [account_id]
+    else:
+        # Narrow down without taking row locks so provider accounts that still
+        # have live offering users are neither locked nor re-checked one by one.
+        candidate_pks = list(
+            accounts_models.ServiceProviderAccount.objects.filter(
+                user=user,
+                state__in=live_states + pending_states,
+            )
+            .annotate(
+                has_live_offering_users=Exists(
+                    accounts_models.OfferingUser.objects.filter(
+                        service_provider_account=OuterRef("pk"),
+                        state__in=live_states,
+                    )
+                )
+            )
+            .filter(has_live_offering_users=False)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+    if not candidate_pks:
+        return
+
+    with transaction.atomic():
+        accounts = (
+            accounts_models.ServiceProviderAccount.objects.select_for_update(
+                of=("self",)
+            )
+            .filter(
+                pk__in=candidate_pks,
+                user=user,
+                state__in=live_states + pending_states,
+            )
+            .order_by("pk")
+        )
+
+        for account in accounts:
+            # Separate queries after acquiring the row lock guarantee a fresh
+            # READ COMMITTED snapshot (unlike correlated EXISTS in SELECT ... FOR UPDATE).
+            has_live_offering_users = accounts_models.OfferingUser.objects.filter(
+                service_provider_account=account,
                 state__in=live_states,
-            )
-        ),
-        has_pending_offering_users=Exists(
-            accounts_models.OfferingUser.objects.filter(
-                service_provider_account=OuterRef("pk"),
+            ).exists()
+            if has_live_offering_users:
+                continue
+            has_pending_offering_users = accounts_models.OfferingUser.objects.filter(
+                service_provider_account=account,
                 state__in=pending_states,
-            )
-        ),
-    )
-    for account in accounts.filter(has_live_offering_users=False):
-        old_state = account.state
-        if account.state == OfferingUserStates.CREATION_REQUESTED:
-            # An account still waiting for a username was never provisioned
-            # anywhere, so there is nothing for a provider to tear down: it goes
-            # straight to DELETED. CREATION_REQUESTED is not a legal source for
-            # request_deletion, so calling it here would raise rather than clean
-            # up. Mirrors request_offering_user_deletion_for_user.
-            logger.info(
-                "Provider account %s of user %s was never provisioned and no "
-                "offering account reads through it any more, marking it deleted.",
-                account,
-                user,
-            )
-            account.set_deleted()
-        elif not account.has_pending_offering_users:
-            # Every reader is gone for good. The provider tore the directory
-            # entry down (or parked it) when it acknowledged the last offering
-            # account, and nothing exposes provider-account state actions to it,
-            # so the account is a projection to complete here rather than a
-            # request to leave open indefinitely.
-            logger.info(
-                "Every offering account of user %s reading through provider account "
-                "%s is deleted, completing its deletion.",
-                user,
-                account,
-            )
-            if account.state in live_states:
+            ).exists()
+            old_state = account.state
+            if account.state == OfferingUserStates.CREATION_REQUESTED:
+                # An account still waiting for a username was never provisioned
+                # anywhere, so there is nothing for a provider to tear down: it goes
+                # straight to DELETED. CREATION_REQUESTED is not a legal source for
+                # request_deletion, so calling it here would raise rather than clean
+                # up. Mirrors request_offering_user_deletion_for_user.
+                logger.info(
+                    "Provider account %s of user %s was never provisioned and no "
+                    "offering account reads through it any more, marking it deleted.",
+                    account,
+                    user,
+                )
+                account.set_deleted()
+            elif not has_pending_offering_users:
+                # Every reader is gone for good. The provider tore the directory
+                # entry down (or parked it) when it acknowledged the last offering
+                # account, and nothing exposes provider-account state actions to it,
+                # so the account is a projection to complete here rather than a
+                # request to leave open indefinitely.
+                logger.info(
+                    "Every offering account of user %s reading through provider account "
+                    "%s is deleted, completing its deletion.",
+                    user,
+                    account,
+                )
+                if account.state in live_states:
+                    account.request_deletion()
+                if account.state != OfferingUserStates.DELETING:
+                    account.set_deleting()
+                account.set_deleted()
+            elif account.state in live_states:
+                # Some offering account is still being torn down: request, and let
+                # the last acknowledgement complete it.
+                logger.info(
+                    "No offering account of user %s reads through provider account %s any "
+                    "more, requesting its deletion.",
+                    user,
+                    account,
+                )
                 account.request_deletion()
-            if account.state != OfferingUserStates.DELETING:
-                account.set_deleting()
-            account.set_deleted()
-        elif account.state in live_states:
-            # Some offering account is still being torn down: request, and let
-            # the last acknowledgement complete it.
-            logger.info(
-                "No offering account of user %s reads through provider account %s any "
-                "more, requesting its deletion.",
-                user,
-                account,
-            )
-            account.request_deletion()
-        if account.state != old_state:
-            account.save(update_fields=["state"])
+            if account.state != old_state:
+                account.save(update_fields=["state"])
 
 
 def _with_offering_users(resources):
@@ -1011,7 +1048,9 @@ def _create_or_restore_offering_user(user, offering):
             logger.info("An offering user for %s in %s already exists", user, offering)
         return
 
-    if not offering.plugin_options.get("service_provider_can_create_offering_user"):
+    if not OfferingUserPluginOptions.of(
+        offering
+    ).service_provider_can_create_offering_user:
         return
     accounts_utils.create_offering_user(user, offering)
 
@@ -1097,7 +1136,9 @@ def create_offering_users_for_offering_in_project(
     if offering is None or project is None:
         return
     # Switched off again before this ran.
-    if not offering.plugin_options.get("service_provider_can_create_offering_user"):
+    if not OfferingUserPluginOptions.of(
+        offering
+    ).service_provider_can_create_offering_user:
         return
     has_account = set(
         accounts_models.OfferingUser.objects.filter(offering=offering).values_list(

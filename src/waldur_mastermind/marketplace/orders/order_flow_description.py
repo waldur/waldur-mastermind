@@ -28,6 +28,7 @@ from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.models import Role, RolePermission
 from waldur_mastermind.marketplace import plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     REMOTE_OFFERING,
@@ -152,7 +153,7 @@ def orderer_roles(offering: catalog_models.Offering):
         content_type__model__in=("customer", "project"),
         permissions__permission=PermissionEnum.CREATE_ORDER.value,
     )
-    restricted = (offering.plugin_options or {}).get("restricted_to_roles") or []
+    restricted = LifecyclePluginOptions.of(offering).restricted_to_roles
     if restricted:
         roles = roles.filter(name__in=restricted)
     return roles.distinct().order_by("content_type__model", "name")
@@ -165,7 +166,7 @@ class SimulatedConsumerFacts:
         self.offering = offering
         self.kind = kind
         self.orderer = orderer
-        self.options = offering.plugin_options or {}
+        self.options = LifecyclePluginOptions.of(offering)
 
     @property
     def _terminate(self):
@@ -177,7 +178,7 @@ class SimulatedConsumerFacts:
 
     @property
     def held_for_purchase_order(self):
-        if self._terminate or not self.options.get("require_purchase_order_upload"):
+        if self._terminate or not self.options.require_purchase_order_upload:
             return False
         # Until one is attached.
         return None
@@ -196,7 +197,7 @@ class SimulatedConsumerFacts:
 
     @property
     def autoapprove_disabled(self):
-        return bool(not self._terminate and self.options.get("disable_autoapprove"))
+        return not self._terminate and self.options.disable_autoapprove
 
     @property
     def offering_is_private(self):
@@ -210,7 +211,7 @@ class SimulatedConsumerFacts:
     def service_provider_project_autoapprove(self):
         if not (
             self.offering.shared
-            and self.options.get("auto_approve_in_service_provider_projects") is True
+            and self.options.auto_approve_in_service_provider_projects
         ):
             return False
         if self.orderer.kind == ORDERER_PROVIDER_OWNER:
@@ -232,7 +233,7 @@ class SimulatedConsumerFacts:
 
     @property
     def creator_holds_auto_approve_role(self):
-        roles = self.options.get("auto_approve_for_roles") or []
+        roles = self.options.auto_approve_for_roles
         if not roles:
             return False
         if self._any:
@@ -253,11 +254,10 @@ class SimulatedProviderFacts:
         self.offering_type = offering.type
         self.orderer = orderer
         self.orderer_approves = consumer_verdict == "skipped"
-        options = offering.plugin_options or {}
-        self.auto_approve_remote_orders = bool(
-            options.get("auto_approve_remote_orders")
-        )
-        self.auto_approve_marketplace_script = options.get(
+        self.auto_approve_remote_orders = LifecyclePluginOptions.of(
+            offering
+        ).auto_approve_remote_orders
+        self.auto_approve_marketplace_script = (offering.plugin_options or {}).get(
             "auto_approve_marketplace_script", True
         )
 

@@ -76,6 +76,7 @@ from waldur_mastermind.proposal import (
     activity,
     archive,
     call_calendar,
+    call_people,
     call_templates,
     change_requests,
     coi_declarations,
@@ -7671,11 +7672,12 @@ def _scalar_display(value) -> str | None:
     return str(value)
 
 
-def answer_display(question, value):
+def answer_display(question, value, hidden=None):
     """An answer as text: option labels for select questions, file names and
-    sizes for file questions, a line per row for a repeating group."""
+    sizes for file questions, a line per row for a repeating group, without
+    the cells ``hidden`` (``Question.hidden_cells``) hides."""
     if question.question_type == checklist_enums.QuestionTypes.REPEATING_GROUP:
-        return question.group_answer_text(value, answer_display) or None
+        return question.group_answer_text(value, answer_display, hidden) or None
     if question.question_type in ("single_select", "multi_select"):
         option_uuids = value if isinstance(value, list) else [value]
         labels = list(
@@ -7706,17 +7708,21 @@ def answer_display(question, value):
 class TechnicalAssessmentAnswerSerializer(serializers.Serializer):
     """One reviewer's answer to a technical-assessment question, with a
     human-readable ``answer_display``: option labels for select questions,
-    file names and sizes for file questions."""
+    file names and sizes for file questions. A repeating group leaves out the
+    cells in the context's ``hidden_cells`` (group id to
+    ``Question.hidden_cells``)."""
 
     question_uuid = serializers.UUIDField(source="question.uuid")
     question_description = serializers.CharField(source="question.description")
     question_type = serializers.CharField(source="question.question_type")
+    question_export_alias = serializers.CharField(source="question.export_alias")
     answer_data = serializers.JSONField()
     answer_display = serializers.SerializerMethodField()
 
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_answer_display(self, obj):
-        return answer_display(obj.question, obj.answer_data)
+        hidden = self.context.get("hidden_cells", {}).get(obj.question_id)
+        return answer_display(obj.question, obj.answer_data, hidden)
 
 
 class ContributionDelegationCandidateSerializer(serializers.Serializer):
@@ -7915,7 +7921,28 @@ class StepContributionSerializer(serializers.Serializer):
         return bool(access) and access.can_fill(obj)
 
     def _unanswered(self, obj):
-        return contributions.unanswered_required_count(obj)
+        return contributions.unanswered_required_count(
+            obj, excluded=self._hidden_question_ids(obj)
+        )
+
+    def _hidden_question_ids(self, obj) -> set[int]:
+        """The questions of the step's form whose answers the reader may not
+        see: those kept from the applicant, for the applicant team. Without a
+        request the reader is unknown, so they are kept back too."""
+        checklist_id = obj.proposal_step.call_step.checklist_id
+        access = self._access()
+        if checklist_id is None or (
+            access is not None
+            and not contributions.hides_confidential_answers(access, obj)
+        ):
+            return set()
+        # A list of contributions shares this serializer: one query per form.
+        cache = getattr(self, "_confidential_by_checklist", None)
+        if cache is None:
+            cache = self._confidential_by_checklist = {}
+        if checklist_id not in cache:
+            cache[checklist_id] = contributions.confidential_question_ids(checklist_id)
+        return cache[checklist_id]
 
     @extend_schema_field(serializers.BooleanField())
     def get_checklist_completed(self, obj):
@@ -7965,14 +7992,32 @@ class StepContributionWithAnswersSerializer(StepContributionSerializer):
 
     @extend_schema_field(TechnicalAssessmentAnswerSerializer(many=True))
     def get_answers(self, obj):
-        completion = obj.get_checklist_completion(obj.proposal_step.call_step.checklist)
+        checklist = obj.proposal_step.call_step.checklist
+        completion = obj.get_checklist_completion(checklist)
         if completion is None:
             return []
+        hidden = self._hidden_question_ids(obj)
+        latest = contributions.latest_answers(completion)
+        answers = [
+            answer for answer in latest.values() if answer.question_id not in hidden
+        ]
         answers = sorted(
-            contributions.latest_answers(completion).values(),
-            key=lambda answer: (answer.question.order, answer.question_id),
+            answers, key=lambda answer: (answer.question.order, answer.question_id)
         )
-        return TechnicalAssessmentAnswerSerializer(answers, many=True).data
+        # The cells of each group the form's answers hide.
+        hidden_cells = {}
+        if any(answer.question.is_repeating_group for answer in answers):
+            questions = getattr(obj, "_checklist_questions", {}).get(checklist.id)
+            if questions is None:
+                questions = list(checklist.get_visibility_questions())
+            hidden_cells = {
+                question.id: question.hidden_cells(latest, questions)
+                for question in questions
+                if question.is_repeating_group and question.id in latest
+            }
+        return TechnicalAssessmentAnswerSerializer(
+            answers, many=True, context={"hidden_cells": hidden_cells}
+        ).data
 
 
 class SubmitStepContributionSerializer(serializers.Serializer):
@@ -8123,14 +8168,13 @@ class CallComplianceOverviewSerializer(serializers.Serializer):
         if not call.compliance_checklist:
             return None
 
+        questions = call.compliance_checklist.answerable_questions()
         return {
             "uuid": str(call.compliance_checklist.uuid),
             "name": call.compliance_checklist.name,
             "description": call.compliance_checklist.description,
-            "total_questions": call.compliance_checklist.answerable_questions().count(),
-            "required_questions": call.compliance_checklist.questions.filter(
-                required=True
-            ).count(),
+            "total_questions": questions.count(),
+            "required_questions": questions.filter(required=True).count(),
         }
 
     @extend_schema_field(CallComplianceOverviewProposalSerializer(many=True))
@@ -8186,14 +8230,10 @@ class AvailableChecklistSerializer(serializers.Serializer):
     name = serializers.CharField(read_only=True)
     description = serializers.CharField(read_only=True)
     checklist_type = serializers.CharField(read_only=True)
-    questions_count = serializers.SerializerMethodField()
+    # Annotated by the view (Checklist.objects.with_questions_count).
+    questions_count = serializers.IntegerField(read_only=True)
     category_name = serializers.CharField(read_only=True, allow_null=True)
     category_uuid = serializers.UUIDField(read_only=True, allow_null=True)
-
-    @extend_schema_field(serializers.IntegerField())
-    def get_questions_count(self, obj):
-        # The view prefetches the questions.
-        return sum(not question.is_display_only for question in obj.questions.all())
 
 
 class CallComplianceReviewSerializer(serializers.Serializer):
@@ -11944,6 +11984,67 @@ class UncontractedGrantSerializer(serializers.Serializer):
 class UncontractedQuerySerializer(serializers.Serializer):
     call_uuid = serializers.UUIDField()
     round_uuid = serializers.UUIDField(required=False)
+
+
+class CallPeopleQuerySerializer(serializers.Serializer):
+    """The filters of a call's people list; documented on the action."""
+
+    kind = serializers.MultipleChoiceField(
+        choices=call_people.PersonKind.ALL, required=False
+    )
+    panel_uuid = serializers.UUIDField(required=False)
+    evaluator_role_uuid = serializers.UUIDField(required=False)
+    user_uuid = serializers.UUIDField(required=False)
+    search_string = serializers.CharField(required=False, allow_blank=True)
+
+
+class CallPersonSerializer(serializers.Serializer):
+    """One position a person holds on a call."""
+
+    user_uuid = serializers.UUIDField(source="user.uuid", format="hex")
+    user_username = serializers.CharField(source="user.username")
+    user_full_name = serializers.CharField(source="user.full_name")
+    user_email = serializers.EmailField(source="user.email")
+    kind = serializers.ChoiceField(
+        choices=call_people.PersonKind.ALL,
+        help_text=(
+            "call_role: a role granted on the call or one of its rounds; "
+            "panel_chair / panel_vice_chair: named on the call, a round or a "
+            "domain panel; panel_member: a member of a domain panel; "
+            "evaluator_role: an evaluator role held on a proposal; "
+            "expert_contract: an expert contract, signed or not."
+        ),
+    )
+    position_name = serializers.CharField(
+        allow_null=True,
+        help_text="The role's name, for a call role or an evaluator role.",
+    )
+    position_uuid = serializers.UUIDField(
+        format="hex",
+        allow_null=True,
+        help_text="The role's UUID, for a call role or an evaluator role.",
+    )
+    scope_type = serializers.ChoiceField(choices=call_people.PositionScope.ALL)
+    scope_uuid = serializers.UUIDField(format="hex")
+    scope_name = serializers.CharField()
+    scope_slug = serializers.CharField(allow_null=True)
+    is_lead = serializers.BooleanField(
+        help_text="Whether the evaluator role's holder is its lead."
+    )
+    contract_signed_on = serializers.DateField(
+        allow_null=True,
+        help_text="When the expert contract was fully signed.",
+    )
+    since = serializers.DateTimeField(
+        allow_null=True,
+        help_text=(
+            "When the role was granted, the evaluator role assigned or the "
+            "contract recorded; empty for a chair's or a panel member's seat."
+        ),
+    )
+    expiration_time = serializers.DateTimeField(
+        allow_null=True, help_text="When a call role's grant expires."
+    )
 
 
 class ProposalRoleAssignmentSerializer(serializers.ModelSerializer):

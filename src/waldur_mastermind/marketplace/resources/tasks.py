@@ -22,6 +22,7 @@ from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import exceptions, hooks, plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     OrderStates,
@@ -181,7 +182,7 @@ def _follow_grace_window(resource, today, open_grace_ids):
     if (
         in_grace
         and resource.state != ResourceStates.TERMINATING
-        and (resource.offering.plugin_options or {}).get("supports_pausing")
+        and LifecyclePluginOptions.of(resource.offering).supports_pausing
     ):
         resources_utils.pause_for_grace(resource, today)
     resources_utils.sync_grace_period_signal(resource, today)

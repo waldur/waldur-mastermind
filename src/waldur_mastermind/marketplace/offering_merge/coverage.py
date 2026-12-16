@@ -581,6 +581,12 @@ MERGE_COVERAGE: dict[str, CoverageEntry] = _entries(
         area=AREA_OFFERING_CONFIGURATION,
     ),
     E(
+        "marketplace.LoadedOffering.offering",
+        KEEP_ON_SOURCE,
+        "The catalog file pins the source by UUID; the record stays with it.",
+        area=AREA_OFFERING_CONFIGURATION,
+    ),
+    E(
         "marketplace.OfferingUserAttributeConfig.offering",
         KEEP_ON_SOURCE,
         "Offering configuration; the target has its own.",

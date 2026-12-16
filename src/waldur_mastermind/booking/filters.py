@@ -74,6 +74,7 @@ class SchedulesOrderingFilter(OrderingFilter):
         ):
             # This code works if the first record is the earliest booking.
             # TODO: Add model 'Slot'
+            # nosemgrep: semgrep.django-raw-or-extra-sql -- hardcoded static JSON ordering expression, no user input [#1696]
             qs = qs.extra(
                 select={
                     "schedules": "((marketplace_resource.attributes::json->'schedules'->>0)::json->>'start')"

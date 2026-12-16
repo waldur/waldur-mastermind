@@ -44,6 +44,7 @@ from waldur_mastermind.marketplace.catalog.options import (
     derived_limits,
     secret_options,
 )
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     OrderStates,
@@ -182,7 +183,7 @@ def offering_requires_start_date(offering: catalog_models.Offering) -> bool:
     """Orders for new resources of the offering must carry a start date."""
     return bool(
         config.ENABLE_ORDER_START_DATE
-        and (offering.plugin_options or {}).get("is_order_start_date_required")
+        and LifecyclePluginOptions.of(offering).is_order_start_date_required
     )
 
 
@@ -256,9 +257,9 @@ def _check_minimal_team_count(project, offering) -> None:
 
 
 def _check_required_team_role(project, offering) -> None:
-    required_role_name = offering.plugin_options.get(
-        "required_team_role_for_provisioning"
-    )
+    required_role_name = LifecyclePluginOptions.of(
+        offering
+    ).required_team_role_for_provisioning
     if not required_role_name:
         return
     project_ct = ContentType.objects.get_for_model(structure_models.Project)
@@ -310,7 +311,7 @@ def _check_maximal_resource_count(project, offering) -> None:
 
 
 def _check_unique_resource_per_attribute(project, offering, attributes) -> None:
-    unique_attr = offering.plugin_options.get("unique_resource_per_attribute")
+    unique_attr = LifecyclePluginOptions.of(offering).unique_resource_per_attribute
     if not unique_attr:
         return
     new_attr_value = attributes.get(unique_attr)

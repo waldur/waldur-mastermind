@@ -8,9 +8,11 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ReviewerChecklistMixin`](#reviewerchecklistmixin) | `waldur_core.checklist.mixins` | Mixin for ViewSets that provide checklist review functionality to reviewers |
 | [`UserChecklistMixin`](#userchecklistmixin) | `waldur_core.checklist.mixins` | Mixin for ViewSets that provide checklist functionality to end users |
 | [`DependenciesInfoMixin`](#dependenciesinfomixin) | `waldur_core.checklist.serializers` | Serves a question's ``dependencies_info``: the conditions on other questions'... |
+| [`AnswerFileUploadMixin`](#answerfileuploadmixin) | `waldur_core.checklist.tests.test_answer_file_upload` | No description available |
 | [`ColumnRuleMixin`](#columnrulemixin) | `waldur_core.checklist.tests.test_column_rules` | No description available |
 | [`CountLimitMixin`](#countlimitmixin) | `waldur_core.checklist.tests.test_count_limits` | No description available |
 | [`FormMixin`](#formmixin) | `waldur_core.checklist.tests.test_duplicate` | A form with a select question, a question shown for one of its options, a sec... |
+| [`AdminMixin`](#adminmixin) | `waldur_core.checklist.tests.test_export_alias_autofill` | No description available |
 | [`LatestAnswerTestMixin`](#latestanswertestmixin) | `waldur_core.checklist.tests.test_latest_answers` | No description available |
 | [`LayoutMixin`](#layoutmixin) | `waldur_core.checklist.tests.test_layout_elements` | No description available |
 | [`PageCountCacheMixin`](#pagecountcachemixin) | `waldur_core.checklist.tests.test_pdf_page_limit` | Each test counts afresh: the page counts of a process are kept |
@@ -206,6 +208,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`PoolRoundSerializerMixin`](#poolroundserializermixin) | `waldur_mastermind.proposal.serializers` | The round of a pool invitation: on a call whose team is per round, every invi... |
 | [`ReadRestrictedSerializerMixin`](#readrestrictedserializermixin) | `waldur_mastermind.proposal.serializers` | ``field`` narrows what its own list or object returns when read, and nothing ... |
 | [`_RoundStepChoiceMixin`](#_roundstepchoicemixin) | `waldur_mastermind.proposal.serializers` | Names a call step of the round's call by step_uuid or its key |
+| [`UploadClientMixin`](#uploadclientmixin) | `waldur_mastermind.proposal.tests.test_answer_file_upload` | No description available |
 | [`AnsweredFormMixin`](#answeredformmixin) | `waldur_mastermind.proposal.tests.test_answered_call_forms` | No description available |
 | [`ApplicantCapacityMixin`](#applicantcapacitymixin) | `waldur_mastermind.proposal.tests.test_applicant_capacity` | No description available |
 | [`ApplicantIdentityTestMixin`](#applicantidentitytestmixin) | `waldur_mastermind.proposal.tests.test_applicant_identity_paths` | No description available |
@@ -320,6 +323,9 @@ Provides actions for users filling in checklists or viewing their answers:
 - checklist: Get checklist questions with existing answers (hides review logic)
 - completion_status: Get completion status (hides review triggers)
 - submit_answers: Submit answers to checklist questions
+- upload_answer_file: Upload one file for a file question, for
+
+  submit_answers to name by its stored_file_id
 
 Security Design:
 This mixin hides all review logic information to prevent users from gaming
@@ -330,6 +336,9 @@ Default permissions are IsAdminUser but should be overridden with app-specific p
 - checklist_permissions = [permission_factory(...)]
 - completion_status_permissions = [permission_factory(...)]
 - submit_answers_permissions = [permission_factory(...)]
+
+upload_answer_file is held to the permissions and validators of
+submit_answers unless a viewset sets its own.
 
 **Base classes:** `BaseChecklistMixin`
 
@@ -342,6 +351,12 @@ Default permissions are IsAdminUser but should be overridden with app-specific p
 Serves a question's ``dependencies_info``: the conditions on other
 questions' answers that show it. Declare the field as a
 ``SerializerMethodField``.
+
+### AnswerFileUploadMixin
+
+**Module:** `waldur_core.checklist.tests.test_answer_file_upload`
+
+**Description:** No description available.
 
 ### ColumnRuleMixin
 
@@ -363,6 +378,12 @@ questions' answers that show it. Declare the field as a
 
 A form with a select question, a question shown for one of its
 options, a section and a repeating group with rules across rows.
+
+### AdminMixin
+
+**Module:** `waldur_core.checklist.tests.test_export_alias_autofill`
+
+**Description:** No description available.
 
 ### LatestAnswerTestMixin
 
@@ -2659,6 +2680,12 @@ request's ``field`` names the fields of that answer for.
 **Description:**
 
 Names a call step of the round's call by step_uuid or its key.
+
+### UploadClientMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_answer_file_upload`
+
+**Description:** No description available.
 
 ### AnsweredFormMixin
 

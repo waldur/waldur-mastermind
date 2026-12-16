@@ -34,6 +34,7 @@ from waldur_core.core.exceptions import IncorrectStateException
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.posix import models as posix_models
+from waldur_mastermind.marketplace.posix.options import GLAuthPluginOptions
 
 logger = logging.getLogger(__name__)
 
@@ -706,14 +707,11 @@ def pool_sourced_namespaces(offering) -> set:
     so ``gid_source`` says nothing about it and its GID always comes from the
     pool.
     """
-    plugin_options = offering.plugin_options or {}
-    if not plugin_options.get("enable_posix_account", True):
+    glauth_options = GLAuthPluginOptions.of(offering)
+    if not glauth_options.enable_posix_account:
         return set()
-    return {
-        namespace
-        for namespace in NAMESPACES
-        if plugin_options.get(f"{namespace}_source", "pool") == "pool"
-    }
+    sources = {UID: glauth_options.uid_source, GID: glauth_options.gid_source}
+    return {namespace for namespace in NAMESPACES if sources[namespace] == "pool"}
 
 
 def _pool_ids_still_in_use_by(user_id: int) -> set:

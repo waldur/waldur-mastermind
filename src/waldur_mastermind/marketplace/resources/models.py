@@ -35,6 +35,7 @@ from waldur_mastermind.marketplace.catalog.models import (
     OfferingComponent,
     Plan,
 )
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.enums import (
     RESOURCE_SLUG_MAX_LENGTH,
     BillingTypes,
@@ -543,15 +544,15 @@ class Resource(
         )
 
     def generate_slug(self):
-        plugin_options = (
-            (self.offering.plugin_options or {}) if self.offering_id else {}
+        options = (
+            LifecyclePluginOptions.of(self.offering)
+            if self.offering_id
+            else LifecyclePluginOptions()
         )
-        template = plugin_options.get("resource_slug_template")
-        if template:
-            return self._generate_template_slug(template)
-        max_length = plugin_options.get("resource_slug_max_length")
-        if max_length:
-            return self._generate_name_slug(max_length)
+        if options.resource_slug_template:
+            return self._generate_template_slug(options.resource_slug_template)
+        if options.resource_slug_max_length:
+            return self._generate_name_slug(options.resource_slug_max_length)
         return super().generate_slug()
 
     def _generate_name_slug(self, max_length):
@@ -1113,9 +1114,10 @@ class Resource(
 
         components, plan_components = self._prepaid_quote_components(new_limits)
 
-        stretches = (self.offering.plugin_options or {}).get(
-            "renewal_limit_decrease_policy"
-        ) == RenewalLimitDecreasePolicies.STRETCH_PAID_TERM
+        stretches = (
+            LifecyclePluginOptions.of(self.offering).renewal_limit_decrease_policy
+            == RenewalLimitDecreasePolicies.STRETCH_PAID_TERM
+        )
         paid_up_end_date = (
             self.get_stretched_end_date(components, today, current_end_date)
             if stretches
@@ -1288,7 +1290,7 @@ class Resource(
         )
         stretches = (
             stretch
-            and (self.offering.plugin_options or {}).get("limit_decrease_policy")
+            and LifecyclePluginOptions.of(self.offering).limit_decrease_policy
             == LimitDecreasePolicies.STRETCH_PAID_TERM
         )
         new_end_date = (

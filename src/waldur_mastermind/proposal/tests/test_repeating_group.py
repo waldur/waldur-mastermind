@@ -3,6 +3,7 @@ forms of its workflow steps."""
 
 import types
 
+from ddt import data, ddt
 from rest_framework import status, test
 
 from waldur_core.checklist import enums as checklist_enums
@@ -12,6 +13,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ProposalRole
 from waldur_mastermind.proposal import dry_run, panel_exports, serializers
 from waldur_mastermind.proposal.tests import factories, fixtures
+from waldur_mastermind.proposal.tests.test_panel_exports import PanelExportTestMixin
 
 QuestionTypes = checklist_enums.QuestionTypes
 
@@ -135,6 +137,93 @@ class ApplicantFormRepeatingGroupTest(ApplicantFormMixin, test.APITestCase):
     def test_more_rows_than_allowed_are_refused(self):
         response = self.submit([{self.name.uuid.hex: "x"}] * 3)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+@ddt
+class ComplianceOverviewRepeatingGroupTest(ApplicantFormMixin, test.APITestCase):
+    """The call's compliance overview counts a repeating group as one
+    question, answered by its rows."""
+
+    def overview(self, codes, required):
+        self.group.required = required
+        self.group.save()
+        if codes:
+            response = self.client.post(
+                self.url("submit_answers"),
+                [
+                    {
+                        "question_uuid": self.group.uuid.hex,
+                        "answer_data": [
+                            {self.name.uuid.hex: code}
+                            if code
+                            else {self.kind.uuid.hex: [self.gpu.uuid.hex]}
+                            for code in codes
+                        ],
+                    }
+                ],
+                format="json",
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.client.force_authenticate(self.fixture.call_manager)
+        response = self.client.get(
+            factories.CallFactory.get_protected_url(self.fixture.call)
+            + "compliance_overview/"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        [proposal] = [
+            p for p in response.data["proposals"] if p["uuid"] == self.proposal.uuid.hex
+        ]
+        return response.data["checklist"], proposal["compliance"]
+
+    @data(
+        # rows, group required, group answered
+        ([], True, False),
+        (["LAMMPS"], True, True),
+        (["LAMMPS", "GROMACS"], True, True),
+        (["LAMMPS", None], True, False),  # a row without its required cell
+        ([], False, False),
+        (["LAMMPS"], False, True),
+        (["LAMMPS", "GROMACS"], False, True),
+    )
+    def test_group_is_one_question_answered_by_its_rows(self, case):
+        codes, required, answered = case
+        checklist, compliance = self.overview(codes, required)
+        self.assertEqual(checklist["total_questions"], 1)
+        self.assertEqual(checklist["required_questions"], int(required))
+        self.assertEqual(
+            compliance["completion_percentage"], 100.0 if answered else 0.0
+        )
+        self.assertEqual(
+            compliance["unanswered_required_count"],
+            int(required and not answered),
+        )
+        if codes:  # the stored status is worked out when answers are saved
+            self.assertEqual(compliance["is_completed"], answered or not required)
+
+
+class AvailableChecklistsRepeatingGroupTest(test.APITestCase):
+    def test_repeating_group_counts_as_one_question(self):
+        fixture = fixtures.ProposalFixture()
+        checklist = checklist_factories.ChecklistFactory(
+            checklist_type=checklist_enums.ChecklistTypes.PROPOSAL_COMPLIANCE
+        )
+        checklist_factories.make_form_with_group(checklist)
+        self.client.force_authenticate(fixture.staff)
+
+        response = self.client.get(
+            factories.CallFactory.get_protected_list_url(
+                action="available_compliance_checklists"
+            ),
+            {"customer_uuid": fixture.customer.uuid.hex},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        [row] = [
+            row
+            for row in response.data
+            if row["uuid"].replace("-", "") == checklist.uuid.hex
+        ]
+        self.assertEqual(row["questions_count"], 3)
 
 
 class TopLevelRuleApplicantFormTest(ApplicantFormMixin, test.APITestCase):
@@ -383,3 +472,88 @@ class RepeatingGroupDisplayTest(test.APITestCase):
         self.assertEqual(answer[0][cores.uuid.hex], 100)
         self.assertEqual(self.group.column_total_shortfalls(answer, hidden), [])
         self.assertTrue(self.group.is_group_answer_complete(answer, hidden))
+
+
+class GroupCellsHiddenByTheFormTest(PanelExportTestMixin, test.APITestCase):
+    """A report's "Cores" column is asked only of parallel runs, and its GPU
+    model only in a GPU row. Cores typed in while the run was parallel are
+    kept once it no longer is, but reviewers and exports leave them out."""
+
+    def setUp(self):
+        super().setUp()
+        self.parallel = checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            description="Runs in parallel",
+            question_type=QuestionTypes.BOOLEAN,
+            operator="",
+            order=3,
+        )
+        self.group, self.name, self.kind, self.gpu = make_group(self.checklist)
+        self.model = self.column("GPU model", QuestionTypes.TEXT_INPUT, 3)
+        self.cores = self.column("Cores", QuestionTypes.NUMBER, 4)
+        for question, depends_on, operator, value in (
+            (self.model, self.kind, "in", [self.gpu.uuid.hex]),
+            (self.cores, self.parallel, "equals", True),
+        ):
+            checklist_factories.QuestionDependencyFactory(
+                question=question,
+                depends_on_question=depends_on,
+                operator=operator,
+                required_answer_value=value,
+            )
+        rows = [
+            {
+                self.name.uuid.hex: "LAMMPS",
+                self.kind.uuid.hex: [self.gpu.uuid.hex],
+                self.model.uuid.hex: "A100",
+                self.cores.uuid.hex: 64,
+            },
+            {
+                self.name.uuid.hex: "GROMACS",
+                self.model.uuid.hex: "H100",
+                self.cores.uuid.hex: 32,
+            },
+        ]
+        self.answer(self.p_report, self.group, rows)
+
+    def column(self, description, question_type, order):
+        return checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            parent=self.group,
+            description=description,
+            question_type=question_type,
+            operator="",
+            order=order,
+        )
+
+    def export_cell(self):
+        header, *body = self.rows(self.fixture.call_manager, "export-evaluations")
+        report = next(
+            row for row in body if row[header.index("Comment")] == "Strong case"
+        )
+        return report[header.index("Individual reports: Codes")]
+
+    def reviewer_display(self):
+        answers = serializers.StepContributionWithAnswersSerializer().get_answers(
+            self.p_report
+        )
+        return next(
+            answer["answer_display"]
+            for answer in answers
+            if answer["question_uuid"] == str(self.group.uuid)
+        )
+
+    def test_cells_hidden_by_the_form_are_left_out(self):
+        self.answer(self.p_report, self.parallel, False)
+        expected = "Code: LAMMPS; Kind: GPU; GPU model: A100\nCode: GROMACS"
+        self.assertEqual(self.export_cell(), expected)
+        self.assertEqual(self.reviewer_display(), expected)
+
+    def test_cells_shown_by_the_form_are_kept(self):
+        self.answer(self.p_report, self.parallel, True)
+        expected = (
+            "Code: LAMMPS; Kind: GPU; GPU model: A100; Cores: 64\n"
+            "Code: GROMACS; Cores: 32"
+        )
+        self.assertEqual(self.export_cell(), expected)
+        self.assertEqual(self.reviewer_display(), expected)

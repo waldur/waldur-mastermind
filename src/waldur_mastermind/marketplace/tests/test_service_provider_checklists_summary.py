@@ -80,6 +80,28 @@ class ServiceProviderChecklistsSummaryTest(test.APITestCase):
             compliance_checklist=None,
         )
 
+    def test_repeating_group_counts_as_one_question(self):
+        checklist = checklist_factories.ChecklistFactory()
+        checklist_factories.make_form_with_group(checklist)
+        factories.OfferingFactory(
+            customer=self.fixture.customer, compliance_checklist=checklist
+        )
+        self.client.force_authenticate(user=self.fixture.owner)
+        url = factories.ServiceProviderFactory.get_compliance_url(
+            self.service_provider, "checklists-summary"
+        )
+
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        [item] = [
+            item
+            for item in response.data
+            if item["checklist_uuid"] == str(checklist.uuid)
+        ]
+        self.assertEqual(item["questions_count"], 3)
+        self.assertEqual(item["offerings_count"], 1)
+
     def test_checklists_summary_success(self):
         """Test successful retrieval of checklists summary."""
         self.client.force_authenticate(user=self.fixture.owner)

@@ -1,0 +1,129 @@
+rules:
+  - id: select-for-update-with-select-related-no-of
+    languages: [python]
+    severity: ERROR
+    message: >-
+      `select_for_update()` combined with `select_related()` without `of=("self",)`
+      locks every joined table and fails on PostgreSQL when any joined FK is nullable.
+      Pass `of=("self",)` explicitly.
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/migrations/**"
+    patterns:
+      - pattern-either:
+          - pattern: $QS.select_for_update(...).select_related(...)
+          - pattern: $QS.select_for_update(...).$A(...).select_related(...)
+          - pattern: $QS.select_related(...).select_for_update(...)
+          - pattern: $QS.select_related(...).$A(...).select_for_update(...)
+      - pattern-not: $QS.select_for_update(..., of=$OF, ...).select_related(...)
+      - pattern-not: $QS.select_for_update(..., of=$OF, ...).$A(...).select_related(...)
+      - pattern-not: $QS.select_related(...).select_for_update(..., of=$OF, ...)
+      - pattern-not: $QS.select_related(...).$A(...).select_for_update(..., of=$OF, ...)
+
+  - id: select-for-update-with-annotate-exists
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Correlated `Exists(...)` inside `SELECT ... FOR UPDATE` can evaluate against a
+      stale READ COMMITTED snapshot taken before the row lock is acquired. Pre-filter
+      candidate PKs without a lock, then lock and re-check with `.exists()`.
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/migrations/**"
+    pattern-either:
+      - pattern: $QS.select_for_update(...).annotate(..., $K=Exists(...), ...)
+      - pattern: $QS.select_for_update(...).$A(...).annotate(..., $K=Exists(...), ...)
+      - pattern: $QS.annotate(..., $K=Exists(...), ...).select_for_update(...)
+      - pattern: $QS.annotate(..., $K=Exists(...), ...).$A(...).select_for_update(...)
+
+  - id: select-for-update-pk-in-without-order-by
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Multi-row `select_for_update().filter(pk__in=...)` without deterministic
+      `.order_by("pk")` can deadlock when concurrent transactions lock overlapping
+      rows in different scan orders. Chain `.order_by("pk")`.
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/migrations/**"
+    patterns:
+      - pattern-either:
+          - pattern: $QS.select_for_update(...).filter(..., pk__in=$PKS, ...)
+          - pattern: $QS.select_for_update(...).$A(...).filter(..., pk__in=$PKS, ...)
+          - pattern: $QS.filter(..., pk__in=$PKS, ...).select_for_update(...)
+      - pattern-not-inside: $X.order_by(...)
+      - pattern-not-inside: $X.first()
+      - pattern-not-inside: |
+          $VAR = $QS.select_for_update(...).filter(..., pk__in=$PKS, ...)
+          ...
+          $VAR.order_by(...)
+      - pattern-not-inside: |
+          if $COND:
+            $VAR = $QS.select_for_update(...).filter(..., pk__in=$PKS, ...)
+          ...
+          $VAR.select_related(...).first()
+      - pattern-not-inside: |
+          $VAR = $QS.select_for_update(...).filter(..., pk__in=$PKS, ...)
+          ...
+          $VAR.first()
+
+  - id: celery-delay-inside-atomic
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Calling `.delay()` or `.apply_async()` directly inside `transaction.atomic()`
+      allows the Celery worker to run before commit or after rollback. Schedule it
+      via `transaction.on_commit(...)`.
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/migrations/**"
+    patterns:
+      - pattern-either:
+          - pattern-inside: |
+              with transaction.atomic(...):
+                ...
+          - pattern-inside: |
+              @transaction.atomic
+              def $FN(...):
+                ...
+          - pattern-inside: |
+              @transaction.atomic(...)
+              def $FN(...):
+                ...
+      - pattern-either:
+          - pattern: $TASK.delay(...)
+          - pattern: $TASK.apply_async(...)
+      - pattern-not-inside: transaction.on_commit(...)
+
+  - id: http-io-inside-atomic
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Synchronous HTTP calls (`requests` / `httpx`) inside `transaction.atomic()`
+      hold database locks across network I/O. Move the call outside the transaction
+      or schedule it via `transaction.on_commit(...)`.
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/migrations/**"
+    patterns:
+      - pattern-either:
+          - pattern-inside: |
+              with transaction.atomic(...):
+                ...
+          - pattern-inside: |
+              @transaction.atomic
+              def $FN(...):
+                ...
+          - pattern-inside: |
+              @transaction.atomic(...)
+              def $FN(...):
+                ...
+      - pattern-either:
+          - pattern: requests.$METHOD(...)
+          - pattern: httpx.$METHOD(...)
+      - pattern-not-inside: transaction.on_commit(...)

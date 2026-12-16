@@ -114,4 +114,16 @@ waldur override_roles /etc/waldur/permissions-override.yaml
 echo "INFO: Deleting stale permissions from DB"
 waldur drop_stale_permissions
 
+# The deployment's offering catalog, where WALDUR_OFFERINGS_FILE names it.
+OFFERINGS_FILE="${WALDUR_OFFERINGS_FILE:-/etc/waldur/offerings.yaml}"
+if [ -f "$OFFERINGS_FILE" ]; then
+    echo "INFO: Loading the offering catalog from $OFFERINGS_FILE"
+    # A bad entry is reported and the others load. What becomes of an
+    # offering removed from the file is WALDUR_OFFERINGS_PRUNE (none, archive
+    # or delete; none only reports it). A file that cannot be read changes
+    # nothing and must not stop a deployment.
+    waldur load_offerings "$OFFERINGS_FILE" \
+        || echo "WARNING: the offering catalog was not loaded."
+fi
+
 exit 0

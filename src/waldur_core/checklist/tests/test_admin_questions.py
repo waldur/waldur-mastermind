@@ -498,3 +498,308 @@ class QuestionAdminPatchWhitelistTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         number_question.refresh_from_db()
         self.assertEqual(number_question.min_value, 10)
+
+
+_TYPE_SETTINGS = {
+    enums.QuestionTypes.NUMBER: {"min_value": 1, "max_value": 10},
+    enums.QuestionTypes.YEAR: {"min_value": 2000, "max_value": 2030},
+    enums.QuestionTypes.RATING: {"min_value": 1, "max_value": 5},
+    enums.QuestionTypes.LIKERT: {
+        "likert_scale_length": enums.LikertScaleLengths.SEVEN,
+        "likert_low_label": "Bad",
+        "likert_high_label": "Good",
+        "likert_allow_na": True,
+    },
+    enums.QuestionTypes.RICH_TEXT: {
+        "rich_text_char_limit": 500,
+        "rich_text_toolbar_level": enums.RichTextToolbarLevels.MINIMAL,
+    },
+    enums.QuestionTypes.FILE: {
+        "allowed_file_types": [".pdf"],
+        "allowed_mime_types": ["application/pdf"],
+        "max_file_size_mb": 5,
+        "max_pdf_pages": 10,
+    },
+    enums.QuestionTypes.MULTIPLE_FILES: {
+        "required": True,
+        "allowed_file_types": [".pdf"],
+        "max_file_size_mb": 5,
+        "max_files_count": 3,
+        "min_files_count": 1,
+    },
+    enums.QuestionTypes.MULTI_SELECT: {
+        "required": True,
+        "min_selections": 1,
+        "max_selections": 2,
+    },
+    enums.QuestionTypes.REPEATING_GROUP: {"min_items": 1, "max_items": 3},
+}
+
+
+@ddt
+class QuestionAdminTypeChangeTest(test.APITestCase):
+    """A new type resets the settings of the old one that it doesn't use, so
+    the form can still be exported and imported (#1592)."""
+
+    def setUp(self):
+        self.fixture = structure_fixtures.CustomerFixture()
+        self.client.force_authenticate(self.fixture.staff)
+
+    def _question(self, question_type):
+        return factories.QuestionFactory(
+            question_type=question_type, **_TYPE_SETTINGS[question_type]
+        )
+
+    def _patch(self, question, payload):
+        return self.client.patch(
+            factories.QuestionFactory.get_admin_url(question), payload, format="json"
+        )
+
+    @data(*_TYPE_SETTINGS)
+    def test_changing_to_text_input_resets_settings(self, question_type):
+        question = self._question(question_type)
+
+        response = self._patch(
+            question, {"question_type": enums.QuestionTypes.TEXT_INPUT}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        question.refresh_from_db()
+        for name in _TYPE_SETTINGS[question_type]:
+            if name == "required":
+                continue
+            field = models.Question._meta.get_field(name)
+            self.assertEqual(getattr(question, name), field.get_default(), name)
+
+    def test_settings_the_new_type_uses_are_kept(self):
+        question = self._question(enums.QuestionTypes.NUMBER)
+
+        response = self._patch(question, {"question_type": enums.QuestionTypes.RATING})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        question.refresh_from_db()
+        self.assertEqual(question.min_value, 1)
+        self.assertEqual(question.max_value, 10)
+
+    def test_multiple_files_to_file_keeps_file_settings(self):
+        question = self._question(enums.QuestionTypes.MULTIPLE_FILES)
+
+        response = self._patch(question, {"question_type": enums.QuestionTypes.FILE})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        question.refresh_from_db()
+        self.assertEqual(question.allowed_file_types, [".pdf"])
+        self.assertEqual(question.max_file_size_mb, 5)
+        self.assertIsNone(question.max_files_count)
+        self.assertIsNone(question.min_files_count)
+
+    def test_same_type_keeps_settings(self):
+        question = self._question(enums.QuestionTypes.NUMBER)
+
+        response = self._patch(
+            question,
+            {"question_type": enums.QuestionTypes.NUMBER, "description": "Renamed"},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        question.refresh_from_db()
+        self.assertEqual(question.min_value, 1)
+        self.assertEqual(question.max_value, 10)
+
+    def test_autofill_source_is_kept_for_another_text_type(self):
+        question = factories.QuestionFactory(
+            question_type=enums.QuestionTypes.TEXT_INPUT,
+            autofill_source=enums.AutofillSources.EMAIL,
+        )
+
+        response = self._patch(question, {"question_type": enums.QuestionTypes.EMAIL})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        question.refresh_from_db()
+        self.assertEqual(question.autofill_source, enums.AutofillSources.EMAIL)
+
+    def test_sending_a_setting_the_new_type_does_not_use_is_refused(self):
+        question = self._question(enums.QuestionTypes.NUMBER)
+
+        response = self._patch(
+            question,
+            {"question_type": enums.QuestionTypes.TEXT_INPUT, "min_value": 1},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("Min and max values", str(response.data))
+        question.refresh_from_db()
+        self.assertEqual(question.question_type, enums.QuestionTypes.NUMBER)
+
+    def _select(self, **kwargs):
+        question = factories.QuestionFactory(
+            question_type=enums.QuestionTypes.SINGLE_SELECT, operator="", **kwargs
+        )
+        option = factories.QuestionOptionFactory(question=question)
+        return question, [option.uuid.hex]
+
+    def test_review_trigger_the_new_type_cannot_match_is_cleared(self):
+        question, value = self._select()
+        question.operator = "in"
+        question.review_answer_value = value
+        question.save()
+
+        response = self._patch(
+            question, {"question_type": enums.QuestionTypes.TEXT_INPUT}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        question.refresh_from_db()
+        self.assertEqual(question.operator, "equals")
+        self.assertEqual(question.review_answer_value, [])
+
+    def test_guidance_trigger_the_new_type_cannot_match_is_cleared(self):
+        question, value = self._select()
+        question.guidance_operator = "in"
+        question.guidance_answer_value = value
+        question.always_show_guidance = False
+        question.save()
+
+        response = self._patch(
+            question, {"question_type": enums.QuestionTypes.TEXT_INPUT}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        question.refresh_from_db()
+        self.assertEqual(question.guidance_operator, "equals")
+        self.assertEqual(question.guidance_answer_value, [])
+        self.assertTrue(question.always_show_guidance)
+
+    def test_trigger_the_new_type_can_match_is_kept(self):
+        question, value = self._select()
+        question.operator = "in"
+        question.review_answer_value = value
+        question.save()
+
+        response = self._patch(
+            question, {"question_type": enums.QuestionTypes.MULTI_SELECT}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        question.refresh_from_db()
+        self.assertEqual(question.operator, "in")
+        self.assertEqual(question.review_answer_value, value)
+
+    def test_condition_the_new_type_cannot_match_is_refused(self):
+        parent, value = self._select()
+        child = factories.QuestionFactory(
+            checklist=parent.checklist, description="Why?"
+        )
+        factories.QuestionDependencyFactory(
+            question=child,
+            depends_on_question=parent,
+            operator="in",
+            required_answer_value=value,
+        )
+
+        response = self._patch(
+            parent, {"question_type": enums.QuestionTypes.TEXT_INPUT}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('"Why?"', str(response.data))
+        parent.refresh_from_db()
+        self.assertEqual(parent.question_type, enums.QuestionTypes.SINGLE_SELECT)
+
+    def test_any_answer_condition_allows_the_new_type(self):
+        parent, _ = self._select()
+        factories.QuestionDependencyFactory(
+            question=factories.QuestionFactory(checklist=parent.checklist),
+            depends_on_question=parent,
+            operator="not_empty",
+            required_answer_value=[],
+        )
+
+        response = self._patch(
+            parent, {"question_type": enums.QuestionTypes.TEXT_INPUT}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def _guided_select(self):
+        question, value = self._select()
+        question.guidance_operator = "in"
+        question.guidance_answer_value = value
+        question.always_show_guidance = False
+        question.save()
+        return question
+
+    def test_part_of_a_trigger_that_cannot_match_is_refused(self):
+        question = self._guided_select()
+
+        response = self._patch(
+            question,
+            {
+                "question_type": enums.QuestionTypes.TEXT_INPUT,
+                "guidance_answer_value": ["foo"],
+            },
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("guidance trigger", str(response.data))
+        question.refresh_from_db()
+        self.assertEqual(question.question_type, enums.QuestionTypes.SINGLE_SELECT)
+
+    def test_guidance_always_shown_is_not_checked(self):
+        question = self._guided_select()
+
+        response = self._patch(
+            question,
+            {
+                "question_type": enums.QuestionTypes.TEXT_INPUT,
+                "always_show_guidance": True,
+            },
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def _yes_no(self):
+        return factories.QuestionFactory(
+            question_type=enums.QuestionTypes.BOOLEAN,
+            operator="equals",
+            review_answer_value=True,
+        )
+
+    def test_yes_no_trigger_is_cleared_on_a_number(self):
+        question = self._yes_no()
+
+        response = self._patch(question, {"question_type": enums.QuestionTypes.NUMBER})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        question.refresh_from_db()
+        self.assertEqual(question.review_answer_value, [])
+
+    def test_yes_no_condition_refuses_a_number(self):
+        question = self._yes_no()
+        factories.QuestionDependencyFactory(
+            question=factories.QuestionFactory(checklist=question.checklist),
+            depends_on_question=question,
+            operator="equals",
+            required_answer_value=True,
+        )
+
+        response = self._patch(question, {"question_type": enums.QuestionTypes.RATING})
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_guidance_with_no_value_the_new_type_cannot_use_is_cleared(self):
+        question = factories.QuestionFactory(
+            question_type=enums.QuestionTypes.NUMBER,
+            operator="",
+            guidance_operator="equals",
+            guidance_answer_value=[],
+            always_show_guidance=False,
+        )
+
+        response = self._patch(
+            question, {"question_type": enums.QuestionTypes.TEXT_INPUT}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        question.refresh_from_db()
+        self.assertTrue(question.always_show_guidance)

@@ -20,6 +20,7 @@ from waldur_mastermind.marketplace.resources import services as resources_servic
 from waldur_mastermind.marketplace.usage import serializers as usage_serializers
 from waldur_mastermind.marketplace_script import models as marketplace_script_models
 from waldur_mastermind.marketplace_script import serializers, utils
+from waldur_mastermind.marketplace_script.options import ScriptSecretOptions
 from waldur_mastermind.marketplace_script.utils import (
     WALDUR_K8S_LABELS,
     DeploymentOptions,
@@ -44,8 +45,8 @@ def pull_resource(resource_id):
     resource = resources_models.Resource.objects.get(id=resource_id)
 
     # We use secret_options the same like in ContainerExecutorMixin.send_request
-    options = resource.offering.secret_options
-    if "pull" not in options:
+    options = ScriptSecretOptions.of(resource.offering)
+    if options.pull is None:
         logger.debug("Missing pull script, skipping")
         return
     serializer = serializers.ResourceSerializer(instance=resource)
@@ -55,17 +56,15 @@ def pull_resource(resource_id):
     }
     # Scripts receive ORDER_UUID as for an order; a pull has none, so the run gets one
     environment["ORDER_UUID"] = f"{resource.uuid}-{uuid.uuid4().hex[:8]}"
-    for opt in options.get("environ", []):
-        if isinstance(opt, dict):
-            environment.update({opt["name"]: opt["value"]})
+    environment.update(options.as_env_dict())
 
-    language = options["language"]
+    language = options.require_language()
     image = config.DOCKER_IMAGES.get(language)["image"]
     command = config.DOCKER_IMAGES.get(language)["command"]
 
     try:
         output = utils.execute_script(
-            image=image, command=command, src=options["pull"], environment=environment
+            image=image, command=command, src=options.pull, environment=environment
         )
         if output:
             last_line = output.splitlines()[-1]
@@ -154,8 +153,8 @@ def remove_old_dry_runs():
 def resource_options_have_been_changed(resource_id, options_old):
     resource = resources_models.Resource.objects.get(id=resource_id)
 
-    options = resource.offering.secret_options
-    if "resource_options_handler" not in options:
+    options = ScriptSecretOptions.of(resource.offering)
+    if options.resource_options_handler is None:
         logger.debug("Missing resource options handler script, skipping")
         return
     serializer = serializers.ResourceSerializer(instance=resource)
@@ -165,15 +164,13 @@ def resource_options_have_been_changed(resource_id, options_old):
     }
     # Scripts receive ORDER_UUID as for an order; an options change has none
     environment["ORDER_UUID"] = f"{resource.uuid}-{uuid.uuid4().hex[:8]}"
-    for opt in options.get("environ", []):
-        if isinstance(opt, dict):
-            environment.update({opt["name"]: opt["value"]})
+    environment.update(options.as_env_dict())
     # Encoded like the serializer values above: a raw dict would reach the
     # script as a Python repr, which json.loads() cannot read.
     environment["RESOURCE_OPTIONS_OLD"] = json.dumps(options_old)
     environment["RESOURCE_OPTIONS"] = json.dumps(resource.options)
 
-    language = options["language"]
+    language = options.require_language()
     image = config.DOCKER_IMAGES.get(language)["image"]
     command = config.DOCKER_IMAGES.get(language)["command"]
 
@@ -181,7 +178,7 @@ def resource_options_have_been_changed(resource_id, options_old):
         utils.execute_script(
             image=image,
             command=command,
-            src=options["resource_options_handler"],
+            src=options.resource_options_handler,
             environment=environment,
         )
     except Exception as e:

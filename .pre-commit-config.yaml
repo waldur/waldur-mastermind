@@ -6,7 +6,7 @@ repos:
       - id: end-of-file-fixer
         exclude: ^docs/
       - id: check-yaml
-        files: ^src/|docker/
+        files: ^(src|docker|semgrep)/
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.14.10
@@ -47,6 +47,33 @@ repos:
         additional_dependencies:
           # Keep in sync with the `tach` group in pyproject.toml / uv.lock.
           - 'tach==0.35.3'
+
+      - id: nosemgrep-format
+        name: require rule ID, reason, and issue on nosemgrep comments
+        entry: python scripts/check_nosemgrep.py
+        language: python
+        files: '^src/.*\.py$'
+        exclude: '(^|/)(tests|migrations)/'
+
+      - id: semgrep
+        name: run Semgrep static guardrails
+        entry: semgrep scan --config semgrep/ --max-target-bytes 5000000 --metrics=off --no-git-ignore --error --quiet
+        language: python
+        files: '^src/.*\.py$'
+        exclude: '(^|/)(tests|migrations)/'
+        additional_dependencies:
+          # Keep in sync with .gitlab-ci.yml `Run Semgrep` job.
+          - 'semgrep==1.189.0'
+
+      - id: semgrep-test
+        name: run Semgrep rule unit tests
+        entry: semgrep --test --metrics=off semgrep/
+        language: python
+        pass_filenames: false
+        files: '^semgrep/'
+        additional_dependencies:
+          # Keep in sync with .gitlab-ci.yml `Run Semgrep` job.
+          - 'semgrep==1.189.0'
 
       - id: mermaid-validate
         name: validate mermaid diagrams

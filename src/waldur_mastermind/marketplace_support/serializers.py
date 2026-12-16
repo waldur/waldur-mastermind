@@ -7,7 +7,7 @@ from rest_framework import serializers
 from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.support import models as support_models
 
-from .options import SupportPluginOptions
+from .options import SupportPluginOptions, SupportSecretOptions
 
 logger = logging.getLogger(__name__)
 
@@ -72,5 +72,12 @@ def add_issue(sender, fields, **kwargs):
 SupportPluginOptionsSerializer = serializer_from_options(
     SupportPluginOptions,
     "SupportPluginOptionsSerializer",
+    module=__name__,
+)
+
+
+SupportSecretOptionsSerializer = serializer_from_options(
+    SupportSecretOptions,
+    "SupportSecretOptionsSerializer",
     module=__name__,
 )

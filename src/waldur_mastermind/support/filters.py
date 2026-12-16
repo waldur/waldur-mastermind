@@ -30,6 +30,7 @@ class KeyOrderingFilter(django_filters.OrderingFilter):
         if isinstance(value, collections.abc.Iterable) and any(
             v in ["key", "-key"] for v in value
         ):
+            # nosemgrep: semgrep.django-raw-or-extra-sql -- hardcoded static regex ordering expression, no user input [#1696]
             qs = qs.extra(
                 select={"num_key": r"COALESCE(substring(key from '\d+'), '0')::int"}
             )

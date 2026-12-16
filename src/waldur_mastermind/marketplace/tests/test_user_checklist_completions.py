@@ -1,7 +1,11 @@
+from ddt import data, ddt
 from django.contrib.contenttypes.models import ContentType
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rest_framework import status, test
 
+from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
@@ -677,3 +681,126 @@ class OfferingUserChecklistCompletionsViewSetTest(test.APITestCase):
             completion_uuid = self.client.get(self.url).data[0]["uuid"]
             response = self.client.delete(f"{self.url}{completion_uuid}/")
             self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+
+
+@ddt
+class OfferingUserChecklistRepeatingGroupProgressTest(test.APITestCase):
+    """A repeating group is one question in the list's progress, answered by
+    its rows, as it is in the checklist's own progress."""
+
+    def setUp(self):
+        self.fixture = marketplace_fixtures.MarketplaceFixture()
+        self.user = self.fixture.user
+        self.checklist = checklist_factories.ChecklistFactory()
+        offering = factories.OfferingFactory(
+            customer=self.fixture.customer,
+            plugin_options={"service_provider_can_create_offering_user": True},
+        )
+        offering.compliance_checklist = self.checklist
+        offering.save()
+        offering_user = factories.OfferingUserFactory(
+            offering=offering, user=self.user, username="group_user"
+        )
+        self.completion, _ = checklist_models.ChecklistCompletion.objects.get_or_create(
+            checklist=self.checklist,
+            scope_content_type=ContentType.objects.get_for_model(models.OfferingUser),
+            scope_object_id=offering_user.id,
+        )
+        self.other = checklist_factories.QuestionFactory(
+            checklist=self.checklist, operator="", order=0
+        )
+        self.url = reverse("marketplace-offering-user-checklist-completion-list")
+        self.client.force_authenticate(self.user)
+
+    def make_group(self, order=1, kind_required=False, **kwargs):
+        group = checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            question_type=checklist_enums.QuestionTypes.REPEATING_GROUP,
+            operator="",
+            order=order,
+            **kwargs,
+        )
+        code = checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            parent=group,
+            question_type=checklist_enums.QuestionTypes.TEXT_INPUT,
+            required=True,
+            operator="",
+            order=1,
+        )
+        # Whether a row answers a required multi-select column depends on
+        # the column's options.
+        kind = checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            parent=group,
+            question_type=checklist_enums.QuestionTypes.MULTI_SELECT,
+            required=kind_required,
+            min_selections=1 if kind_required else None,
+            operator="",
+            order=2,
+        )
+        gpu = checklist_factories.QuestionOptionFactory(question=kind, label="GPU")
+        self.answer_group = lambda: checklist_factories.AnswerFactory(
+            completion=self.completion,
+            question=group,
+            answer_data=[{code.uuid.hex: "lammps", kind.uuid.hex: [gpu.uuid.hex]}],
+        )
+        return group, code
+
+    def get_result(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        (result,) = response.data
+        return result
+
+    @data(
+        # rows, group required, group answered
+        ([], True, False),
+        (["lammps"], True, True),
+        (["lammps", "gromacs", "namd"], True, True),
+        (["lammps", None], True, False),  # a row without its required cell
+        ([], False, False),
+        (["lammps"], False, True),
+        (["lammps", "gromacs", "namd"], False, True),
+    )
+    def test_group_is_one_question_answered_by_its_rows(self, case):
+        codes, required, answered = case
+        group, code = self.make_group(required=required)
+        if codes:
+            checklist_factories.AnswerFactory(
+                completion=self.completion,
+                question=group,
+                answer_data=[
+                    {code.uuid.hex: value} if value else {} for value in codes
+                ],
+            )
+
+        result = self.get_result()
+
+        progress = self.completion.get_progress()
+        self.assertEqual(result["completion_percentage"], progress.percentage)
+        self.assertEqual(
+            result["unanswered_required_questions"],
+            len(progress.unanswered_required_question_ids),
+        )
+        self.assertEqual(result["completion_percentage"], 50.0 if answered else 0.0)
+        self.assertEqual(
+            result["unanswered_required_questions"],
+            1 if required and not answered else 0,
+        )
+
+    def test_query_count_does_not_grow_with_groups(self):
+        def count_queries():
+            self.get_result()  # warm up per-request caches
+            with CaptureQueriesContext(connection) as queries:
+                self.get_result()
+            return len(queries)
+
+        self.make_group(order=1, required=True, kind_required=True)
+        self.answer_group()
+        one_group = count_queries()
+        for order in range(2, 5):
+            self.make_group(order=order, required=True, kind_required=True)
+            self.answer_group()
+        self.assertEqual(self.get_result()["completion_percentage"], 80.0)
+        self.assertEqual(count_queries(), one_group)

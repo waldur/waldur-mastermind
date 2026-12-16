@@ -35,5 +35,6 @@ class LexisConfig(AppConfig):
                 offering_type=self.service_name,
                 get_available_resource_actions=get_available_resource_actions,
                 plugin_options_serializer=serializers.HeappePluginOptionsSerializer,
+                secret_options_serializer=serializers.HeappeSecretOptionsSerializer,
             )
         )

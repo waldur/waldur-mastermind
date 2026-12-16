@@ -7,6 +7,7 @@ from waldur_core.core import views as core_views
 from waldur_mastermind.marketplace.enums import OrderTypes
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace_support import utils
+from waldur_mastermind.marketplace_support.options import SupportSecretOptions
 
 logger = logging.getLogger(__name__)
 
@@ -22,9 +23,9 @@ class IssueViewSet(core_views.ActionsViewSet):
             order,
             summary=summary,
             description=utils.format_create_description(order),
-            confirmation_comment=order.offering.secret_options.get(
-                "template_confirmation_comment"
-            ),
+            confirmation_comment=SupportSecretOptions.of(
+                order.offering
+            ).template_confirmation_comment,
         )
         return Response(status=status.HTTP_201_CREATED, data={"uuid": issue.uuid.hex})
 

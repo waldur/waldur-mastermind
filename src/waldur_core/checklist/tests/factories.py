@@ -63,6 +63,23 @@ class QuestionFactory(
         return "http://testserver" + reverse("checklists-admin-questions-list")
 
 
+def make_form_with_group(checklist, columns=4):
+    """A title, two questions and a repeating group of ``columns`` questions:
+    the checklist counts three questions, the group as one."""
+    QuestionFactory(
+        checklist=checklist, question_type=enums.QuestionTypes.TITLE, operator=""
+    )
+    QuestionFactory.create_batch(2, checklist=checklist, operator="")
+    group = QuestionFactory(
+        checklist=checklist,
+        question_type=enums.QuestionTypes.REPEATING_GROUP,
+        operator="",
+    )
+    for order in range(columns):
+        QuestionFactory(checklist=checklist, parent=group, operator="", order=order)
+    return group
+
+
 class QuestionOptionFactory(factory.django.DjangoModelFactory):
     class Meta:
         model = models.QuestionOption

@@ -23,6 +23,7 @@ from waldur_openstack.backend import OpenStackBackend
 from waldur_openstack.exceptions import OpenStackBackendError
 
 from . import utils
+from .options import OpenStackPluginOptions
 
 logger = logging.getLogger(__name__)
 
@@ -46,17 +47,9 @@ class TenantCreateProcessor(processors.BaseCreateResourceProcessor):
         order = self.order
         payload = get_order_post_data(order, self.get_fields())
         # check for default override
-        mtu = order.offering.plugin_options.get("default_internal_network_mtu")
-        if mtu:
-            # validate if MTU is a valid range and pass it as a default for the first network in a tenant
-            try:
-                value = int(mtu)
-                if 68 <= value <= 9000:
-                    payload["mtu"] = value
-            except ValueError:
-                logger.warning(
-                    f"Invalid MTU value: {mtu} in {order.offering}. Skipping."
-                )
+        mtu = OpenStackPluginOptions.of(order.offering).default_internal_network_mtu
+        if mtu is not None and 68 <= mtu <= 9000:
+            payload["mtu"] = mtu
 
         limits = self.get_filled_limits()
         if limits:
@@ -204,7 +197,7 @@ class InstanceCreateProcessor(TenantMixin, processors.BaseCreateResourceProcesso
         issue: log a warning and let the order proceed rather than blocking it.
         """
         offering = self.order.offering
-        if not offering.plugin_options.get("pre_flight_check_enabled"):
+        if not OpenStackPluginOptions.of(offering).pre_flight_check_enabled:
             return
 
         tenant = offering.scope

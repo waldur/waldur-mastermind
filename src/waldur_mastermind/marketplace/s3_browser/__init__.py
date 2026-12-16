@@ -38,6 +38,7 @@ from waldur_mastermind.marketplace.enums import S3BrowserFlavors
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 from .client import S3Client, S3ClientError, S3ConnectionError, S3TimeoutError
+from .options import S3BrowserPluginOptions
 
 logger = logging.getLogger(__name__)
 
@@ -174,12 +175,11 @@ _ERROR_STATUS = {
 
 
 def is_enabled(offering: catalog_models.Offering) -> bool:
-    return bool((offering.plugin_options or {}).get(PLUGIN_OPTION))
+    return S3BrowserPluginOptions.of(offering).enable_s3_browser
 
 
 def flavor_name(offering: catalog_models.Offering) -> str:
-    name = (offering.plugin_options or {}).get(FLAVOR_OPTION) or GENERIC
-    return name if name in FLAVORS else GENERIC
+    return S3BrowserPluginOptions.of(offering).s3_browser_flavor
 
 
 def flavor_of(offering: catalog_models.Offering) -> Flavor:

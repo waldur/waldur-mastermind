@@ -19,6 +19,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 
 from . import managers
+from .options import ApiKeysPluginOptions
 
 
 class ResourceApiKey(
@@ -204,7 +205,7 @@ class ResourceApiKey(
     @staticmethod
     def is_managed_for(resource) -> bool:
         """Whether the offering's backend supports per-key governance."""
-        return bool(resource.offering.plugin_options.get("enable_api_key_provisioning"))
+        return ApiKeysPluginOptions.of(resource.offering).enable_api_key_provisioning
 
     @property
     def is_managed(self) -> bool:

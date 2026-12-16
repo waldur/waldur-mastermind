@@ -164,6 +164,9 @@ class PluginSpec:
     # Merged into catalog's MergedPluginOptionsSerializer at runtime so
     # catalog never imports integration apps.
     plugin_options_serializer: type[drf_serializers.Serializer] | None = None
+    # Serializer declaring this plugin's offering secret_options keys.
+    # Merged into catalog's MergedSecretOptionsSerializer at runtime.
+    secret_options_serializer: type[drf_serializers.Serializer] | None = None
 
     # -- Import and pull ---------------------------------------------------
     # Name of the backend method listing resources that can be imported.
@@ -207,6 +210,9 @@ class PluginManager:
         self._extra_plugin_options_serializers: list[
             type[drf_serializers.Serializer]
         ] = []
+        self._extra_secret_options_serializers: list[
+            type[drf_serializers.Serializer]
+        ] = []
 
     @property
     def backends(self) -> _AliasedBackends:
@@ -218,7 +224,7 @@ class PluginManager:
         self._backends = _AliasedBackends(value)
 
     @staticmethod
-    def _check_plugin_options_serializer(serializer_cls: Any) -> None:
+    def _check_options_serializer(serializer_cls: Any, label: str) -> None:
         from rest_framework import serializers as drf_serializers
 
         if not (
@@ -226,8 +232,7 @@ class PluginManager:
             and issubclass(serializer_cls, drf_serializers.Serializer)
         ):
             raise TypeError(
-                "plugin_options_serializer must be a DRF Serializer subclass, "
-                f"not {serializer_cls!r}."
+                f"{label} must be a DRF Serializer subclass, not {serializer_cls!r}."
             )
 
     def register(self, spec: PluginSpec) -> None:
@@ -237,7 +242,13 @@ class PluginManager:
                 f"manager.register() takes a PluginSpec, not {type(spec).__name__}."
             )
         if spec.plugin_options_serializer is not None:
-            self._check_plugin_options_serializer(spec.plugin_options_serializer)
+            self._check_options_serializer(
+                spec.plugin_options_serializer, "plugin_options_serializer"
+            )
+        if spec.secret_options_serializer is not None:
+            self._check_options_serializer(
+                spec.secret_options_serializer, "secret_options_serializer"
+            )
         self.backends[spec.offering_type] = spec
 
     def register_plugin_options(
@@ -248,9 +259,17 @@ class PluginManager:
         Used by integrations and marketplace sub-contexts (such as FirecREST or
         POSIX/GLAuth) that add plugin_options keys to offerings of other types.
         """
-        self._check_plugin_options_serializer(serializer_cls)
+        self._check_options_serializer(serializer_cls, "plugin_options_serializer")
         if serializer_cls not in self._extra_plugin_options_serializers:
             self._extra_plugin_options_serializers.append(serializer_cls)
+
+    def register_secret_options(
+        self, serializer_cls: type[drf_serializers.Serializer]
+    ) -> None:
+        """Register a secret_options serializer not tied to a single offering type."""
+        self._check_options_serializer(serializer_cls, "secret_options_serializer")
+        if serializer_cls not in self._extra_secret_options_serializers:
+            self._extra_secret_options_serializers.append(serializer_cls)
 
     def get_plugin_options_serializers(
         self,
@@ -262,6 +281,20 @@ class PluginManager:
             if cls is not None and cls not in seen:
                 seen.append(cls)
         for cls in self._extra_plugin_options_serializers:
+            if cls not in seen:
+                seen.append(cls)
+        return tuple(seen)
+
+    def get_secret_options_serializers(
+        self,
+    ) -> tuple[type[drf_serializers.Serializer], ...]:
+        """All registered secret_options serializers, deduplicated in registration order."""
+        seen: list[type[drf_serializers.Serializer]] = []
+        for spec in self.backends.values():
+            cls = spec.secret_options_serializer
+            if cls is not None and cls not in seen:
+                seen.append(cls)
+        for cls in self._extra_secret_options_serializers:
             if cls not in seen:
                 seen.append(cls)
         return tuple(seen)

@@ -85,6 +85,7 @@ from waldur_mastermind.marketplace_remote.constants import (
     TEAM_SYNC_LIMITS,
     USAGE_HISTORY_LIMITS,
 )
+from waldur_mastermind.marketplace_remote.options import RemoteServiceSecretOptions
 from waldur_mastermind.marketplace_remote.utils import (
     get_client_for_offering,
     keep_local_plugin_options,
@@ -158,7 +159,7 @@ class OfferingPullTask(BackgroundPullTask):
             logger.warning(
                 "Remote Waldur is unreachable while pulling offering %s (%s): %s",
                 local_offering,
-                local_offering.secret_options.get("api_url", ""),
+                RemoteServiceSecretOptions.of(local_offering).api_url or "",
                 exc,
             )
         except UnexpectedStatus as exc:
@@ -1552,7 +1553,7 @@ def sync_remote_project_permissions():
         for offering in offerings:
             local_permissions = utils.collect_local_permissions(offering, project)
             client = utils.get_client_for_offering(offering)
-            api_url = offering.secret_options.get("api_url", "")
+            api_url = RemoteServiceSecretOptions.of(offering).api_url or ""
 
             try:
                 remote_project = utils.get_remote_project(offering, project, client)
@@ -1798,13 +1799,11 @@ def delete_remote_project(serialized_project):
     clients = {}
 
     for offering in offerings:
-        if (
-            "api_url" not in offering.secret_options.keys()
-            or "token" not in offering.secret_options.keys()
-        ):
+        remote_secrets = RemoteServiceSecretOptions.of(offering)
+        if remote_secrets.api_url is None or remote_secrets.token is None:
             continue
 
-        clients[offering.secret_options["api_url"]] = offering.secret_options["token"]
+        clients[remote_secrets.api_url] = remote_secrets.token
 
     for api_url, token in clients.items():
         try:
@@ -1861,13 +1860,11 @@ def clean_remote_projects():
             OfferingStates.UNAVAILABLE,
         ),
     ):
-        if (
-            "api_url" not in offering.secret_options.keys()
-            or "token" not in offering.secret_options.keys()
-        ):
+        remote_secrets = RemoteServiceSecretOptions.of(offering)
+        if remote_secrets.api_url is None or remote_secrets.token is None:
             continue
 
-        clients[offering.secret_options["api_url"]] = offering.secret_options["token"]
+        clients[remote_secrets.api_url] = remote_secrets.token
 
     for api_url, token in clients.items():
         try:

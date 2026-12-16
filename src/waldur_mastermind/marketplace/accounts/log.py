@@ -19,4 +19,5 @@ def log_offering_user_initial_password_revealed(
         f"revealed to {event_logger.literal(acting_user(user))}.",
         event_type=EventType.MARKETPLACE_OFFERING_USER_INITIAL_PASSWORD_REVEALED,
         event_context={"offering_user": offering_user},
+        scopes=[offering_user.offering, offering_user.offering.customer],
     )

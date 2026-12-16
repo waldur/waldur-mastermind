@@ -594,6 +594,7 @@ def tenant_usage_billing_poll():
     from waldur_mastermind.marketplace.catalog import models as catalog_models
     from waldur_mastermind.marketplace.enums import OPENSTACK_TENANT_OFFERING
     from waldur_mastermind.marketplace.resources import models as resources_models
+    from waldur_mastermind.marketplace_openstack.options import OpenStackPluginOptions
 
     offerings = (
         catalog_models.Offering.objects.filter(type=OPENSTACK_TENANT_OFFERING)
@@ -602,9 +603,9 @@ def tenant_usage_billing_poll():
     )
 
     for offering in offerings:
-        interval_minutes = offering.plugin_options.get(
-            "usage_poll_interval_minutes", 60
-        )
+        interval_minutes = OpenStackPluginOptions.of(
+            offering
+        ).usage_poll_interval_minutes
         interval_minutes = max(15, min(1440, interval_minutes))
 
         throttle_key = f"usage_poll_throttle_{offering.uuid}"

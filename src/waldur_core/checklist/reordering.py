@@ -4,7 +4,7 @@ sections, in one change that is saved whole or not at all."""
 from django.db import transaction
 from rest_framework import exceptions
 
-from . import answered_changes, enums, handlers, locks, models, utils
+from . import answered_changes, enums, handlers, hidden_answers, locks, models, utils
 
 
 def _refuse(message):
@@ -112,3 +112,5 @@ def reorder_questions(checklist, placements, limits_answered_changes):
                     f'question "{question.description}", so the question cannot '
                     "be inside it."
                 )
+        if moved:
+            hidden_answers.check_conditions(checklist)

@@ -151,7 +151,9 @@ def _restore(row, amount) -> decimal.Decimal:
         .filter(total__gt=0)
     )
     lots = sorted(
-        models.CreditLot.objects.select_for_update().filter(pk__in=outstanding),
+        models.CreditLot.objects.select_for_update()
+        .filter(pk__in=outstanding)
+        .order_by("pk"),
         key=lambda lot: (Kinds.DRAW_ORDER.index(lot.kind), lot.created, lot.id),
         reverse=True,
     )

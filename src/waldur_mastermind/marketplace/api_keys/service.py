@@ -55,6 +55,7 @@ from waldur_mastermind.marketplace.usage import spending_limits
 from . import agent, key_models, log, models
 from . import cost as api_key_cost
 from . import key_spending_limits as api_key_spending_limits
+from .options import ApiKeysPluginOptions
 
 logger = logging.getLogger(__name__)
 
@@ -1135,7 +1136,7 @@ def offering_models_changed(
     """
     before_choices = (
         model_lists.offered(resource_options)
-        if (plugin_options or {}).get("enable_api_key_provisioning")
+        if ApiKeysPluginOptions.from_dict(plugin_options).enable_api_key_provisioning
         else None
     )
     resource_ids = (

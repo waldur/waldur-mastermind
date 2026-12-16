@@ -17,13 +17,13 @@
       "target": "<= 6",
       "ratchet": {
         "http_transactions": {
-          "value": 18,
+          "value": 6,
           "better": "lower"
         }
       },
       "info": {
-        "views": 17,
-        "serializers": 1
+        "views": 6,
+        "serializers": 0
       }
     },
     "M3": {
@@ -43,7 +43,7 @@
         "Order": 17,
         "Resource": 29,
         "Offering": 26,
-        "unresolved_dynamic_registrations": 17
+        "unresolved_dynamic_registrations": 18
       }
     },
     "M4": {
@@ -75,13 +75,13 @@
       "target": "0 unignored",
       "ratchet": {
         "bypass_imports": {
-          "value": 215,
+          "value": 214,
           "better": "lower"
         }
       },
       "info": {
-        "read_model_imports": 448,
-        "public_imports": 461
+        "read_model_imports": 452,
+        "public_imports": 499
       }
     },
     "M6": {
@@ -108,7 +108,7 @@
           "better": "lower"
         },
         "back_edge_imports": {
-          "value": 21,
+          "value": 20,
           "better": "lower"
         }
       },
@@ -154,7 +154,7 @@
         }
       },
       "info": {
-        "complexity_15_or_more": 30
+        "complexity_15_or_more": 29
       }
     },
     "M11": {
@@ -162,7 +162,7 @@
       "target": "all services, events, pricing",
       "ratchet": {
         "pyright_files": {
-          "value": 36,
+          "value": 54,
           "better": "higher"
         }
       },

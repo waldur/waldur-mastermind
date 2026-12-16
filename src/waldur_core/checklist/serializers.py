@@ -10,7 +10,7 @@ from waldur_core.core import serializers as core_serializers
 from waldur_core.core.openapi_extensions import AnyJSONField
 from waldur_core.structure import models as structure_models
 
-from . import answered_changes, enums, models, utils
+from . import answered_changes, enums, hidden_answers, models, utils
 
 
 class _EditableOnly:
@@ -142,6 +142,17 @@ class ChecklistSerializer(
             raise serializers.ValidationError(
                 "The checklist has titles, instructions or sections, which can "
                 "only be used in the forms of a call: delete them before "
+                "changing its type."
+            )
+
+        if (
+            self.instance
+            and value != enums.ChecklistTypes.WORKFLOW_STEP
+            and self.instance.questions.filter(hidden_from_applicant=True).exists()
+        ):
+            raise serializers.ValidationError(
+                "The checklist has questions hidden from the applicant, which "
+                "only a workflow step form can have: clear the setting before "
                 "changing its type."
             )
 
@@ -306,7 +317,7 @@ class QuestionDependencySerializer(
             )
         error = dependency_error(
             question, depends_on_question, operator, required_answer_value
-        )
+        ) or hidden_answers.condition_error(question, depends_on_question)
         if error:
             raise serializers.ValidationError(error)
         if operator == "not_empty":
@@ -427,6 +438,9 @@ class QuestionSerializer(
             "likert_allow_na",
             "rich_text_char_limit",
             "rich_text_toolbar_level",
+            "export_alias",
+            "autofill_source",
+            "hidden_from_applicant",
             "operator",
             "review_answer_value",
             "always_requires_review",
@@ -450,6 +464,9 @@ class AnswerSerializer(serializers.ModelSerializer):
     question_required = serializers.BooleanField(
         source="question.required", read_only=True
     )
+    question_export_alias = serializers.CharField(
+        source="question.export_alias", read_only=True
+    )
     user_name = serializers.CharField(source="user.full_name", read_only=True)
 
     class Meta:
@@ -460,6 +477,7 @@ class AnswerSerializer(serializers.ModelSerializer):
             "question_description",
             "question_type",
             "question_required",
+            "question_export_alias",
             "answer_data",
             "requires_review",
             "user",
@@ -472,6 +490,7 @@ class AnswerSerializer(serializers.ModelSerializer):
             "question_description",
             "question_type",
             "question_required",
+            "question_export_alias",
             "requires_review",
             "user",
             "user_name",
@@ -570,6 +589,13 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
     )
 
     existing_answer = serializers.SerializerMethodField()
+    autofill_value = serializers.SerializerMethodField(
+        help_text=(
+            "The requesting user's profile value the question's autofill "
+            "source names, to suggest as the answer. Null when the question "
+            "has no autofill source or an answer, or the value is empty."
+        )
+    )
     question_options = serializers.SerializerMethodField()
     user_guidance = serializers.SerializerMethodField()
     dependencies_info = serializers.SerializerMethodField()
@@ -622,6 +648,10 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "likert_allow_na",
             "rich_text_char_limit",
             "rich_text_toolbar_level",
+            "export_alias",
+            "autofill_source",
+            "autofill_value",
+            "hidden_from_applicant",
             "dependencies_info",
         )
         read_only_fields = (
@@ -655,6 +685,10 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "likert_allow_na",
             "rich_text_char_limit",
             "rich_text_toolbar_level",
+            "export_alias",
+            "autofill_source",
+            "autofill_value",
+            "hidden_from_applicant",
             "dependencies_info",
         )
 
@@ -698,6 +732,25 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
         ):
             answer_data.pop("requires_review", None)
         return answer_data
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_autofill_value(self, obj):
+        """The answering user's value for the question's autofill source,
+        while the question has no answer in the current completion.
+
+        Only for the user the view names in ``autofill_user``: the one who
+        answers the form for themselves. Anyone else reading it, such as a
+        reviewer or a call manager, gets none, so their own details never
+        land in another person's form.
+        """
+        user = self.context.get("autofill_user")
+        if not obj.autofill_source or user is None:
+            return None
+        if not getattr(user, "is_authenticated", False):
+            return None
+        if self.context.get("completion") and self._answers_by_question().get(obj.id):
+            return None
+        return utils.autofill_value(obj.autofill_source, user) or None
 
     @extend_schema_field(serializers.ListField(allow_null=True))
     def get_question_options(self, obj):
@@ -1001,14 +1054,42 @@ class QuestionAdminSerializer(QuestionSerializer):
                 "rich_text_char_limit must be a positive number."
             )
 
+        # The checks above saw only what the request sent.
+        if (
+            self.instance is not None
+            and question_type
+            and question_type != self.instance.question_type
+        ):
+            reset_for_new_type(attrs, self.instance, question_type)
+
         validate_repeating_group(attrs, self.instance)
         validate_display_only(attrs, self.instance)
         validate_section(attrs, self.instance)
         validate_pdf_page_limit(attrs, self.instance)
         validate_count_limits(attrs, self.instance)
         validate_column_rules(attrs, self.instance)
+        validate_export_alias(attrs, self.instance)
+        validate_autofill_source(attrs, self.instance)
+        validate_hidden_from_applicant(attrs, self.instance)
+        # A call import runs these rules on a question it has already saved,
+        # with no data bound; the model's own constraint check covers it there.
+        if hasattr(self, "initial_data"):
+            self._validate_export_alias_is_free(attrs)
 
         return attrs
+
+    def _validate_export_alias_is_free(self, attrs):
+        alias = _effective(attrs, self.instance, "export_alias", "")
+        checklist = _effective(attrs, self.instance, "checklist")
+        if not alias or checklist is None:
+            return
+        taken = models.Question.objects.filter(checklist=checklist, export_alias=alias)
+        if self.instance is not None:
+            taken = taken.exclude(pk=self.instance.pk)
+        if taken.exists():
+            raise serializers.ValidationError(
+                {"export_alias": "Another question of the checklist has this alias."}
+            )
 
     class Meta(QuestionSerializer.Meta):
         view_name = "checklists-admin-questions-detail"
@@ -1020,6 +1101,9 @@ class QuestionAdminSerializer(QuestionSerializer):
             "checklist",
             "has_answers",
         ]
+        # validate_export_alias refuses a taken alias with a message on the
+        # field, in place of DRF's generic one for the unique constraint.
+        validators = []
         extra_kwargs = {
             "url": {
                 "lookup_field": "uuid",
@@ -1345,9 +1429,195 @@ def validate_group_move(question, parent, checklist_id):
             )
 
 
+def validate_export_alias(attrs, instance=None):
+    """An export alias heads a column of its own, so it is set only on a
+    question with answers of its own. Its uniqueness within the checklist is
+    checked by the serializer and the model's constraint."""
+    alias = _effective(attrs, instance, "export_alias", "")
+    if not alias:
+        return
+    if _effective(attrs, instance, "question_type") in (
+        enums.QuestionTypes.DISPLAY_ONLY_TYPES
+    ):
+        raise serializers.ValidationError(
+            {
+                "export_alias": "A title, instructions or section takes no "
+                "answer, so it has no export alias."
+            }
+        )
+    if _effective(attrs, instance, "parent") is not None:
+        raise serializers.ValidationError(
+            {
+                "export_alias": "A question inside a repeating group is exported "
+                "in the group's column, so it has no export alias."
+            }
+        )
+
+
+def validate_autofill_source(attrs, instance=None):
+    """An autofill source suggests one line of text for a top-level question."""
+    if not _effective(attrs, instance, "autofill_source", ""):
+        return
+    if (
+        _effective(attrs, instance, "question_type")
+        not in enums.AutofillSources.QUESTION_TYPES
+    ):
+        raise serializers.ValidationError(
+            {
+                "autofill_source": "An autofill source can only be set for text "
+                "input, text area, email and phone number questions."
+            }
+        )
+    if _effective(attrs, instance, "parent") is not None:
+        raise serializers.ValidationError(
+            {
+                "autofill_source": "A question inside a repeating group cannot "
+                "be filled in from the profile."
+            }
+        )
+
+
+def validate_hidden_from_applicant(attrs, instance=None):
+    """Answers are kept from the applicant only in the forms evaluators fill
+    in; the applicant reads their own. A section keeps the answers of its
+    questions, a repeating group those of its rows."""
+    if not _effective(attrs, instance, "hidden_from_applicant", False):
+        return
+    checklist = _effective(attrs, instance, "checklist")
+    if (
+        checklist is not None
+        and checklist.checklist_type != enums.ChecklistTypes.WORKFLOW_STEP
+    ):
+        raise serializers.ValidationError(
+            {
+                "hidden_from_applicant": "Only a question of a workflow step "
+                "form can be hidden from the applicant."
+            }
+        )
+    if _effective(attrs, instance, "question_type") in (
+        enums.QuestionTypes.TITLE,
+        enums.QuestionTypes.INSTRUCTIONS,
+    ):
+        raise serializers.ValidationError(
+            {
+                "hidden_from_applicant": "A title or instructions takes no "
+                "answer, so there is nothing to hide."
+            }
+        )
+    if _effective(attrs, instance, "parent") is not None:
+        raise serializers.ValidationError(
+            {
+                "hidden_from_applicant": "A question inside a repeating group is "
+                "answered in the group's answer: hide the group instead."
+            }
+        )
+
+
 def _holds_answer_value(value) -> bool:
     # False and 0 are answers a trigger can match, so they count as set.
     return value not in (None, [], "")
+
+
+# A review or guidance trigger: its name, operator and value, and what else
+# the request may send to change it.
+_TRIGGERS = (
+    ("review trigger", "operator", "review_answer_value", ()),
+    (
+        "guidance trigger",
+        "guidance_operator",
+        "guidance_answer_value",
+        ("always_show_guidance",),
+    ),
+)
+
+
+def _fits(question_type, operator, value) -> bool:
+    """Whether an answer of ``question_type`` can match ``operator`` and
+    ``value``."""
+    if not utils.is_valid_operator_for_question_type(question_type, operator):
+        return False
+    if operator == "not_empty":
+        return True
+    if value is None:
+        return False
+    # The number checks take True and False for 1 and 0.
+    items = value if isinstance(value, list) else [value]
+    if question_type != enums.QuestionTypes.BOOLEAN and any(
+        isinstance(item, bool) for item in items
+    ):
+        return False
+    return utils.is_valid_condition_value(value, question_type, operator)
+
+
+def _trigger_fits(question_type, operator, value) -> bool:
+    # With no value, only the operator is checked, as the call import does.
+    if _holds_answer_value(value):
+        return _fits(question_type, operator, value)
+    return utils.is_valid_operator_for_question_type(question_type, operator)
+
+
+def reset_for_new_type(attrs, question, question_type):
+    """Fit ``question`` to ``question_type``, the type a write gives it.
+
+    The settings of the old type that the new one doesn't use, and a review
+    or guidance trigger no answer of the new type can match, go back to their
+    defaults, unless the write sends them. A trigger the write sends part of
+    is checked whole, as it would be stored. A condition of another question
+    on this one isn't this question's to drop, so a type it doesn't fit is
+    refused."""
+
+    def default(name):
+        return models.Question._meta.get_field(name).get_default()
+
+    for name in utils.unused_type_fields(question_type):
+        attrs.setdefault(name, default(name))
+    if question_type not in enums.AutofillSources.QUESTION_TYPES:
+        attrs.setdefault("autofill_source", default("autofill_source"))
+    if question_type in enums.QuestionTypes.DISPLAY_ONLY_TYPES:
+        # validate_display_only refuses its triggers and conditions.
+        return
+
+    for label, operator, value, others in _TRIGGERS:
+        names = (operator, value, *others)
+        sent = set(names) & set(attrs)
+        trigger = {
+            name: attrs[name] if name in attrs else getattr(question, name)
+            for name in names
+        }
+        # A review trigger acts on a value; guidance acts unless always shown.
+        if others:
+            active = trigger["always_show_guidance"] is False
+        else:
+            active = _holds_answer_value(trigger[value])
+        if sent:
+            if active and not _trigger_fits(
+                question_type, trigger[operator], trigger[value]
+            ):
+                raise serializers.ValidationError(
+                    f"The {label} can't match an answer of the new type: send "
+                    "its operator and value together, or clear it."
+                )
+            continue
+        is_set = active or trigger[operator] not in ("", default(operator))
+        if is_set and not _trigger_fits(
+            question_type, trigger[operator], trigger[value]
+        ):
+            for name in names:
+                attrs[name] = default(name)
+
+    conditions = [
+        dependency
+        for dependency in question.dependent_questions.select_related("question")
+        if not _fits(
+            question_type, dependency.operator, dependency.required_answer_value
+        )
+    ]
+    if conditions:
+        names = ", ".join(f'"{d.question.description}"' for d in conditions)
+        raise serializers.ValidationError(
+            f"The conditions of {names} on this question can't match an answer "
+            "of the new type: change or remove them before changing its type."
+        )
 
 
 def validate_display_only(attrs, instance=None):
@@ -1476,6 +1746,32 @@ def stored_file_ids(question, answer_data) -> set[str]:
     }
 
 
+# What an answer keeps of an already-stored file: the entry the upload
+# returns, as files sent inline are stored.
+STORED_FILE_ENTRY_KEYS = ("name", "size", "mime_type", "stored_file_id")
+
+
+def trim_stored_file_entries(question, answer_data):
+    """A file answer with only the entry keys in each already-stored file,
+    so that whatever else a client sends with it, such as the rest of the
+    upload's response, is not saved. Files sent inline are kept as sent."""
+    if question.question_type not in FILE_QUESTION_TYPES:
+        return answer_data
+
+    def trim(entry):
+        if (
+            isinstance(entry, dict)
+            and "stored_file_id" in entry
+            and "content" not in entry
+        ):
+            return {key: entry[key] for key in STORED_FILE_ENTRY_KEYS if key in entry}
+        return entry
+
+    if isinstance(answer_data, list):
+        return [trim(entry) for entry in answer_data]
+    return trim(answer_data)
+
+
 class AnswerSubmitSerializer(serializers.Serializer):
     """Generic serializer for submitting checklist answers."""
 
@@ -1596,6 +1892,7 @@ class AnswerSubmitSerializer(serializers.Serializer):
         if answer_data is not None:
             self._refuse_files_from_elsewhere(question, completion, answer_data)
             self._refuse_repeated_files(question, answer_data)
+            attrs["answer_data"] = trim_stored_file_entries(question, answer_data)
 
         errors = self._rows_broken_by_shown_columns(completion).get(question.id)
         if errors:
@@ -1846,7 +2143,8 @@ class AnswerSubmitSerializer(serializers.Serializer):
         elsewhere -- another completion, or another question with other
         limits -- is therefore refused: only one this question already holds
         may be sent again, which is what a client resaving the answers it
-        loaded does.
+        loaded does, or one the sender uploaded to this question of this
+        completion with ``upload_answer_file``.
         """
         sent = stored_file_ids(question, answer_data)
         if not sent:
@@ -1860,15 +2158,148 @@ class AnswerSubmitSerializer(serializers.Serializer):
         ):
             held |= stored_file_ids(None, data)
         if sent - held:
+            held |= self._uploaded_here(question, completion, sent - held)
+        if sent - held:
+            self._refuse_discarded_uploads(question, completion, sent - held)
             raise serializers.ValidationError(
                 f"Answer to the question '{question}' names a stored file that "
                 "was not uploaded to this question. Upload the file instead."
             )
 
+    def _uploaded_here(self, question, completion, ids):
+        """Those of ``ids`` that name a file the sender uploaded to this
+        question of this completion."""
+        by_hex = {utils.uuid_hex_or_none(file_id): file_id for file_id in ids}
+        by_hex.pop(None, None)
+        uploaded = self._uploads(question, completion, by_hex).filter(
+            discarded_at__isnull=True, file__isnull=False
+        )
+        return {
+            by_hex[file_uuid.hex]
+            for file_uuid in uploaded.values_list("stored_file_id", flat=True)
+        }
+
+    def _refuse_discarded_uploads(self, question, completion, ids):
+        """Refuse a file the sender uploaded to this question and that was
+        discarded for newer uploads, saying so."""
+        by_hex = {utils.uuid_hex_or_none(file_id): file_id for file_id in ids}
+        by_hex.pop(None, None)
+        discarded = list(
+            self._uploads(question, completion, by_hex)
+            .filter(discarded_at__isnull=False)
+            .values_list("name", flat=True)
+        )
+        if not discarded:
+            return
+        limit = models.UploadedAnswerFile.limit_for(question)
+        raise serializers.ValidationError(
+            _(
+                "%(files)s: replaced by a newer upload to the question "
+                "'%(question)s', which keeps at most %(limit)s unsaved "
+                "file(s). Send the newer upload, or upload this file again."
+            )
+            % {
+                "files": ", ".join(f"“{name}”" for name in sorted(discarded)),
+                "question": question,
+                "limit": limit,
+            }
+        )
+
+    def _uploads(self, question, completion, by_hex):
+        """The sender's uploads to this question of this completion among
+        the file ids ``by_hex`` holds."""
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not by_hex or not completion.pk or user is None or user.is_anonymous:
+            return models.UploadedAnswerFile.objects.none()
+        return models.UploadedAnswerFile.objects.filter(
+            completion=completion,
+            question=question,
+            user=user,
+            stored_file_id__in=list(by_hex),
+        )
+
+
+class AnswerFileUploadSerializer(serializers.Serializer):
+    """One file for a file question, sent apart from the answers."""
+
+    question_uuid = serializers.UUIDField(
+        help_text=_("The FILE or MULTIPLE_FILES question the file answers.")
+    )
+    file = serializers.FileField(allow_empty_file=True)
+
+    def validate(self, attrs):
+        completion = self.context["completion"]
+        question = completion.checklist.questions.filter(
+            uuid=attrs["question_uuid"]
+        ).first()
+        if question is None:
+            raise serializers.ValidationError(
+                {"question_uuid": _("The question does not belong to this checklist.")}
+            )
+        if question.question_type not in FILE_QUESTION_TYPES:
+            raise serializers.ValidationError(
+                {"question_uuid": _("The question does not take files.")}
+            )
+        upload = attrs["file"]
+        name = upload.name or ""
+        # The size first: it reads nothing, while the other checks read the
+        # file and may count its pages in a child process.
+        error = question.file_size_error(name, upload.size)
+        if error is None:
+            content = upload.read()
+            try:
+                attrs["mime_type"] = question.check_file_content(name, content)
+            except ValueError as e:
+                error = str(e)
+            except Exception:
+                error = _("The file could not be read.")
+        if error:
+            raise serializers.ValidationError(
+                {"file": f"{question.description}: {error}"}
+            )
+        attrs.update(question=question, name=name, content=content)
+        return attrs
+
+
+class DiscardedAnswerFileSerializer(serializers.Serializer):
+    """An earlier upload deleted to make room for a newer one."""
+
+    stored_file_id = serializers.CharField()
+    name = serializers.CharField()
+
+
+class AnswerFileUploadResponseSerializer(serializers.Serializer):
+    """A file stored for a question: the entry an answer names it by, and
+    the earlier uploads it replaced."""
+
+    name = serializers.CharField()
+    size = serializers.IntegerField()
+    mime_type = serializers.CharField()
+    stored_file_id = serializers.CharField()
+    limit = serializers.IntegerField(
+        allow_null=True,
+        help_text=_(
+            "How many of the caller's uploads to the question that no saved "
+            "answer names are kept: the number of files one answer may hold "
+            "(1 for a FILE question). Null if there is no limit."
+        ),
+    )
+    discarded = DiscardedAnswerFileSerializer(
+        many=True,
+        help_text=_(
+            "The caller's earlier uploads to the question, not yet named by a "
+            "saved answer, that this upload pushed beyond the limit: their "
+            "files are deleted, and submit_answers refuses their "
+            "stored_file_id. Empty when none were."
+        ),
+    )
+
 
 class ChecklistCompletionSerializer(serializers.ModelSerializer):
     """Generic serializer for checklist completion status (basic view - no review triggers)."""
 
+    is_completed = serializers.SerializerMethodField()
     completion_percentage = serializers.SerializerMethodField()
     unanswered_required_questions = serializers.SerializerMethodField()
     checklist_name = serializers.CharField(source="checklist.name", read_only=True)
@@ -1900,11 +2331,29 @@ class ChecklistCompletionSerializer(serializers.ModelSerializer):
         )
 
     def _get_progress(self, obj):
-        """Worked out once per serialization; the completion may change between."""
+        """Worked out once per serialization; the completion may change between.
+
+        The questions in the context's ``hidden_question_ids``, whose answers
+        the reader may not see, are left out: no question shown depends on
+        one of them, so the rest keep their visibility."""
         if getattr(self, "_progress_for", None) is not obj:
             self._progress_for = obj
-            self._progress = obj.get_progress()
+            hidden = self.context.get("hidden_question_ids")
+            questions = None
+            if hidden:
+                questions = [
+                    question
+                    for question in obj.checklist.get_visibility_questions()
+                    if question.id not in hidden
+                ]
+            self._progress = obj.get_progress(questions=questions)
         return self._progress
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_is_completed(self, obj):
+        if self.context.get("hidden_question_ids"):
+            return not self._get_progress(obj).unanswered_required_question_ids
+        return obj.is_completed
 
     @extend_schema_field(serializers.FloatField())
     def get_completion_percentage(self, obj):

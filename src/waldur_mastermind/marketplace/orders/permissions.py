@@ -22,6 +22,7 @@ from waldur_mastermind.marketplace.catalog.permissions import (
     offering_is_restricted,
     user_holds_restricted_role,
 )
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.enums import (
     OrderTypes,
 )
@@ -122,7 +123,7 @@ def offering_auto_approve_roles(offering) -> list:
     """Role names whose orders skip consumer review for this offering
     (plugin_options['auto_approve_for_roles'], empty if none). Independent of
     restricted_to_roles: governs approval, not visibility/ordering."""
-    return offering.plugin_options.get("auto_approve_for_roles") or []
+    return list(LifecyclePluginOptions.of(offering).auto_approve_for_roles)
 
 
 def user_can_approve_order_as_consumer(
@@ -160,7 +161,7 @@ def order_is_held_for_purchase_order(order: orders_models.Order) -> bool:
     """
     return (
         order.type != OrderTypes.TERMINATE
-        and order.offering.plugin_options.get("require_purchase_order_upload", False)
+        and LifecyclePluginOptions.of(order.offering).require_purchase_order_upload
         and not order.attachment
     )
 
@@ -180,8 +181,9 @@ def order_autoapprove_is_disabled(order: orders_models.Order) -> bool:
     termination in TERMINATING with no consumer-side owner action possible to
     clear it.
     """
-    return order.type != OrderTypes.TERMINATE and order.offering.plugin_options.get(
-        "disable_autoapprove", False
+    return (
+        order.type != OrderTypes.TERMINATE
+        and LifecyclePluginOptions.of(order.offering).disable_autoapprove
     )
 
 
@@ -234,8 +236,9 @@ class ConsumerReviewFacts:
         return bool(
             offering.shared
             and offering.customer == self.order.project.customer
-            and offering.plugin_options.get("auto_approve_in_service_provider_projects")
-            is True
+            and LifecyclePluginOptions.of(
+                offering
+            ).auto_approve_in_service_provider_projects
         )
 
     @functools.cached_property
@@ -351,9 +354,9 @@ def check_order_creation_permission_for_options(
     if resource is None:
         return
 
-    if not resource.offering.plugin_options.get(
-        "create_orders_on_resource_option_change"
-    ):
+    if not LifecyclePluginOptions.of(
+        resource.offering
+    ).create_orders_on_resource_option_change:
         return
 
     check_order_creation_permission_as_consumer(request, view, resource)

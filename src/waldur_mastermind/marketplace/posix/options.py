@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
-from waldur_mastermind.marketplace.plugin_options import PluginOptions, option
+from waldur_mastermind.marketplace.plugin_options import (
+    EMPTY_MAPPING,
+    PluginOptions,
+    option,
+)
+from waldur_mastermind.marketplace.secret_options import SecretOptions
 
 PosixIdSource = Literal["pool", "user_attribute"]
 
@@ -19,8 +25,8 @@ class GLAuthPluginOptions(PluginOptions):
             "offerings that only need a username."
         ),
     )
-    resource_role_map: dict[str, str] = option(
-        default_factory=dict,
+    resource_role_map: Mapping[str, str] = option(
+        default=EMPTY_MAPPING,
         api_default=dict,
         help_text=(
             "Mapping of Waldur role names (on Resource scope) to "
@@ -29,8 +35,8 @@ class GLAuthPluginOptions(PluginOptions):
             '{"PI": "admin", "Member": "member"}.'
         ),
     )
-    resource_project_role_map: dict[str, str] = option(
-        default_factory=dict,
+    resource_project_role_map: Mapping[str, str] = option(
+        default=EMPTY_MAPPING,
         api_default=dict,
         help_text=(
             "Mapping of Waldur role names (on ResourceProject scope) to "
@@ -87,4 +93,11 @@ class GLAuthPluginOptions(PluginOptions):
             "Emit the Waldur username as a GLAuth waldurUsername custom "
             "attribute, alongside the generated POSIX login name."
         ),
+    )
+
+
+@dataclass(frozen=True, repr=False)
+class GLAuthSecretOptions(SecretOptions):
+    shared_user_password: str | None = option(
+        help_text="GLAuth shared user password",
     )

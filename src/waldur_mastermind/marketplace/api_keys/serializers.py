@@ -11,6 +11,7 @@ from waldur_core.core.chart_spec import ChartSpecSerializer
 from waldur_core.core.models import User
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.marketplace.enums import ResourceApiKeyActions
+from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace.shared.fields import (
     MAX_DAILY_USAGE_ITEMS,
     ComponentDailyUsageItemSerializer,
@@ -24,6 +25,7 @@ from waldur_mastermind.marketplace.shared.spending_limit_serializers import (
 from waldur_mastermind.marketplace.usage import spending_limits
 
 from . import key_models, key_spending_limits, models
+from .options import ApiKeysPluginOptions
 
 
 def format_estimated_cost(cost: Decimal) -> str:
@@ -575,3 +577,10 @@ class ResourceApiKeySetKeySerializer(serializers.Serializer):
 
 class ResourceApiKeySetErredSerializer(serializers.Serializer):
     error_message = serializers.CharField()
+
+
+ApiKeysPluginOptionsSerializer = serializer_from_options(
+    ApiKeysPluginOptions,
+    "ApiKeysPluginOptionsSerializer",
+    module=__name__,
+)

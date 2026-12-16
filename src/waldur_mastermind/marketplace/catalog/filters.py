@@ -39,6 +39,7 @@ from waldur_core.structure.managers import (
 from waldur_mastermind.marketplace import hooks, plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import offering_resources, provider_accounts
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.enums import (
     OfferingStates,
     expand_offering_types,
@@ -274,7 +275,12 @@ class OfferingFilter(
     )
     user_has_offering_user = django_filters.BooleanFilter(
         method="filter_user_has_offering_user",
-        label="User Has Offering User",
+        label="User Has Offering User. Deprecated, use user_uses_offering.",
+        widget=BooleanWidget,
+    )
+    user_uses_offering = django_filters.BooleanFilter(
+        method="filter_user_uses_offering",
+        label="User uses offering",
         widget=BooleanWidget,
     )
     can_create_offering_user = django_filters.BooleanFilter(
@@ -481,6 +487,20 @@ class OfferingFilter(
             return queryset.filter(id__in=held)
         else:
             return queryset.exclude(id__in=held)
+
+    def filter_user_uses_offering(self, queryset, name, value):
+        if value is None:
+            return queryset
+
+        request = self.request
+        if not request or not request.user or request.user.is_anonymous:
+            return queryset.none() if value else queryset
+
+        used = catalog_utils.offerings_used_by_user_q(request.user)
+        if value:
+            return queryset.filter(used)
+        else:
+            return queryset.exclude(used)
 
     def filter_query(self, queryset, name, value):
         if is_uuid_like(value):

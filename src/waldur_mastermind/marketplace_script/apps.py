@@ -23,6 +23,7 @@ class MarketplaceScriptConfig(AppConfig):
                 can_update_limits=True,
                 is_interruptible=True,
                 plugin_options_serializer=serializers.ScriptPluginOptionsSerializer,
+                secret_options_serializer=serializers.ScriptSecretOptionsSerializer,
             )
         )
 

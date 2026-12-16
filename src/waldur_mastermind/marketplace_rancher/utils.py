@@ -22,6 +22,8 @@ from waldur_openstack.models import Instance, Tenant
 from waldur_rancher.exceptions import RancherException
 from waldur_rancher.models import Cluster
 
+from .options import RancherPluginOptions
+
 logger = logging.getLogger(__name__)
 
 
@@ -135,10 +137,9 @@ def submit_update_order(resource: Resource, new_limits: dict):
 
 class UnifiedRancherUsageCollector:
     def collect_usage(self, resource: Resource) -> dict[str, int]:
-        deployment_mode = resource.offering.plugin_options.get("deployment_mode")
         cluster = cast(Cluster, resource.scope)
 
-        if deployment_mode == "managed":
+        if RancherPluginOptions.of(resource.offering).is_managed:
             return self._collect_managed_usage(cluster)
         else:
             return self._collect_self_managed_usage(cluster)

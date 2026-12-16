@@ -38,9 +38,7 @@ from waldur_mastermind.marketplace.resources.utils import (
 )
 from waldur_mastermind.marketplace.usage.utils import import_current_usages
 from waldur_mastermind.marketplace_openstack import (
-    BILL_INACTIVE_INSTANCES_OPTION,
     BILLING_SOURCE_PLACEMENT,
-    BILLING_SOURCE_QUOTA,
     CORES_TYPE,
     INACTIVE_INSTANCE_STATES,
     RAM_TYPE,
@@ -49,6 +47,10 @@ from waldur_mastermind.marketplace_openstack import (
     STORAGE_TYPE,
 )
 from waldur_mastermind.marketplace_openstack import models as openstack_billing_models
+from waldur_mastermind.marketplace_openstack.options import (
+    OpenStackPluginOptions,
+    OpenStackSecretOptions,
+)
 from waldur_openstack import (
     executors as openstack_executors,
 )
@@ -169,7 +171,7 @@ def get_offering(offering_type, scope):
 
 
 def import_quotas(offering: catalog_models.Offering, source_values):
-    storage_mode = offering.plugin_options.get("storage_mode") or STORAGE_MODE_FIXED
+    storage_mode = OpenStackPluginOptions.of(offering).storage_mode
 
     result_values = {
         CORES_TYPE: source_values.get(TenantQuotas.vcpu.name, 0),
@@ -217,11 +219,11 @@ def compute_usage_values(
     interval as idle.
     """
     quota_usages = import_quotas(resource.offering, tenant.quota_usages)
-    plugin_options = resource.offering.plugin_options or {}
-    billing_source = plugin_options.get("billing_source") or BILLING_SOURCE_QUOTA
+    options = OpenStackPluginOptions.of(resource.offering)
+    billing_source = options.billing_source
     # Only an explicit false turns billing of stopped servers off; unset or a
     # null written outside the API keeps the default of billing everything.
-    bill_inactive = plugin_options.get(BILL_INACTIVE_INSTANCES_OPTION) is not False
+    bill_inactive = options.bill_inactive_instances
 
     servers = None
     if not bill_inactive:
@@ -350,7 +352,7 @@ def fill_omitted_tenant_limits(
     if not limits:
         return limits
     keys = {CORES_TYPE, RAM_TYPE}
-    storage_mode = offering.plugin_options.get("storage_mode") or STORAGE_MODE_FIXED
+    storage_mode = OpenStackPluginOptions.of(offering).storage_mode
     if storage_mode == STORAGE_MODE_FIXED:
         keys.add(STORAGE_TYPE)
     omitted = {key: 0 for key in sorted(keys & limit_types) if limits.get(key) is None}
@@ -358,6 +360,7 @@ def fill_omitted_tenant_limits(
 
 
 def map_limits_to_quotas(limits, offering: catalog_models.Offering, is_create=True):
+    options = OpenStackPluginOptions.of(offering)
     quotas = {
         TenantQuotas.vcpu.name: limits.get(CORES_TYPE),
         TenantQuotas.ram.name: limits.get(RAM_TYPE),
@@ -366,19 +369,15 @@ def map_limits_to_quotas(limits, offering: catalog_models.Offering, is_create=Tr
     if is_create:
         quotas.update(
             {
-                TenantQuotas.instances.name: offering.plugin_options.get(
-                    "max_instances"
-                ),
-                TenantQuotas.volumes.name: offering.plugin_options.get("max_volumes"),
-                TenantQuotas.security_group_count.name: offering.plugin_options.get(
-                    "max_security_groups"
-                ),
+                TenantQuotas.instances.name: options.max_instances,
+                TenantQuotas.volumes.name: options.max_volumes,
+                TenantQuotas.security_group_count.name: options.max_security_groups,
             }
         )
 
     quotas = {k: v for k, v in quotas.items() if v is not None}
 
-    storage_mode = offering.plugin_options.get("storage_mode") or STORAGE_MODE_FIXED
+    storage_mode = options.storage_mode
     if storage_mode == STORAGE_MODE_FIXED:
         quotas[TenantQuotas.storage.name] = limits.get(STORAGE_TYPE)
     else:
@@ -420,9 +419,7 @@ def import_limits_when_storage_mode_is_switched(resource: resources_models.Resou
     if not tenant:
         return
 
-    storage_mode = (
-        resource.offering.plugin_options.get("storage_mode") or STORAGE_MODE_FIXED
-    )
+    storage_mode = OpenStackPluginOptions.of(resource.offering).storage_mode
 
     raw_limits = tenant.quota_limits
     raw_usages = tenant.quota_usages
@@ -1574,8 +1571,8 @@ def _get_external_ip(offering, floating_ip_address):
         if subnet.public_ip_range
     ]
     mappings.extend(
-        (entry["floating_ip"], entry["external_ip"])
-        for entry in offering.secret_options.get("ipv4_external_ip_mapping", [])
+        (entry.floating_ip, entry.external_ip)
+        for entry in OpenStackSecretOptions.of(offering).ipv4_external_ip_mapping
     )
     if not mappings:
         return None

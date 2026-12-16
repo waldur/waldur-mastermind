@@ -89,6 +89,11 @@ def _copy_questions(questions, checklist, orders=None):
             # Set below, once every question they may point at exists.
             parent_id=None,
             section_id=None,
+            # An alias names one question of a checklist: a copy within the
+            # same checklist goes without.
+            export_alias=(
+                "" if question.checklist_id == checklist.pk else question.export_alias
+            ),
         )
         question_map[question.pk] = (question, copy)
 

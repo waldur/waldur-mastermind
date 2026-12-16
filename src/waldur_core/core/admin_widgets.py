@@ -18,7 +18,7 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.forms import fields as forms_fields
 from django.forms.utils import flatatt
-from django.utils.safestring import mark_safe
+from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 
 from waldur_core.core import fields as core_fields
@@ -43,8 +43,7 @@ class CopyButtonMixin:
             "class": "button copy-button",
             "data-target-id": target,
         }
-        result += f"<a {flatatt(button_attrs)}>Copy</a>"
-        return mark_safe(result)  # noqa: S308
+        return format_html("{}<a {}>Copy</a>", result, flatatt(button_attrs))
 
 
 # A UTF-16 surrogate in a Python string is always unpaired: it cannot be sent

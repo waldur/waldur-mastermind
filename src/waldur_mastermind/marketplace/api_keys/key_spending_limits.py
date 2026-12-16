@@ -57,6 +57,7 @@ from waldur_mastermind.marketplace.enums import SpendingLimitPeriods
 from waldur_mastermind.marketplace.usage import spending_limits
 
 from . import models
+from .options import ApiKeysPluginOptions
 
 PERIODS = SpendingLimitPeriods.ORDER
 MONTH = SpendingLimitPeriods.MONTH
@@ -73,12 +74,12 @@ DAILY_USAGE_OPTION = "api_key_daily_usage"
 
 def limits_offered(offering) -> bool:
     """Whether consumers may set limits on the offering's keys; on unless turned off."""
-    return (offering.plugin_options or {}).get(LIMITS_OPTION) is not False
+    return ApiKeysPluginOptions.of(offering).api_key_limits
 
 
 def daily_usage_reported(offering) -> bool:
     """Whether the provider declares that each key's usage is reported per day."""
-    return (offering.plugin_options or {}).get(DAILY_USAGE_OPTION) is True
+    return ApiKeysPluginOptions.of(offering).api_key_daily_usage
 
 
 def offered_periods(resource) -> dict[str, set[str]]:

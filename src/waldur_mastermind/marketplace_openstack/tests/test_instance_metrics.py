@@ -23,7 +23,13 @@ from waldur_mastermind.marketplace.tests import factories as marketplace_factori
 from waldur_mastermind.marketplace_metrics import enums as metrics_enums
 from waldur_mastermind.marketplace_metrics import ingest
 from waldur_mastermind.marketplace_metrics import models as metrics_models
-from waldur_mastermind.marketplace_openstack import metrics, models, tasks
+from waldur_mastermind.marketplace_openstack import (
+    INSTANCE_METRICS_ENABLED_OPTION,
+    INSTANCE_METRICS_OPTION,
+    metrics,
+    models,
+    tasks,
+)
 from waldur_mastermind.marketplace_openstack.tests.utils import BaseOpenStackTest
 from waldur_openstack import models as openstack_models
 from waldur_openstack.backend import OpenStackBackend
@@ -104,9 +110,9 @@ class BaseInstanceMetricsTest(BaseOpenStackTest):
         self.provider = marketplace_factories.OfferingFactory(
             type=OPENSTACK_TENANT_OFFERING,
             plugin_options={
-                metrics.INSTANCE_METRICS_ENABLED_OPTION: True,
+                INSTANCE_METRICS_ENABLED_OPTION: True,
                 metrics.POLL_INTERVAL_OPTION: 15,
-                metrics.INSTANCE_METRICS_OPTION: [
+                INSTANCE_METRICS_OPTION: [
                     metrics.CPU_TIME,
                     metrics.CPU_UTILIZATION,
                     metrics.NETWORK_IO,
@@ -446,17 +452,17 @@ class InstanceMetricsTest(BaseInstanceMetricsTest):
         archived = metrics_enums.OfferingMetricStates.ARCHIVED
         active = metrics_enums.OfferingMetricStates.ACTIVE
 
-        self.configure(**{metrics.INSTANCE_METRICS_OPTION: [metrics.CPU_TIME]})
+        self.configure(**{INSTANCE_METRICS_OPTION: [metrics.CPU_TIME]})
         self.assertEqual(self.states()[metrics.NETWORK_IO], archived)
         self.assertEqual(self.states()[metrics.CPU_TIME], active)
 
         # Empty picks all of them, the two never adopted included.
-        self.configure(**{metrics.INSTANCE_METRICS_OPTION: []})
+        self.configure(**{INSTANCE_METRICS_OPTION: []})
         self.assertEqual(set(self.states().values()), {active})
         self.assertEqual(set(self.states()), set(metrics.INSTANCE_METRIC_KEYS))
 
     def test_turning_metrics_off_hides_them_and_stops_polling(self):
-        self.configure(**{metrics.INSTANCE_METRICS_ENABLED_OPTION: False})
+        self.configure(**{INSTANCE_METRICS_ENABLED_OPTION: False})
 
         self.assertEqual(
             set(self.states().values()),
@@ -480,9 +486,7 @@ class InstanceMetricsTest(BaseInstanceMetricsTest):
     )
     def test_changing_the_settings_resyncs_the_tenants(self, sync):
         with self.captureOnCommitCallbacks(execute=True):
-            self.provider.plugin_options[metrics.INSTANCE_METRICS_ENABLED_OPTION] = (
-                False
-            )
+            self.provider.plugin_options[INSTANCE_METRICS_ENABLED_OPTION] = False
             self.provider.save()
 
         sync.delay.assert_called_once_with(self.provider.id)
@@ -517,7 +521,7 @@ class InstanceMetricsTest(BaseInstanceMetricsTest):
         self.assertEqual(sample.counters["nics"]["tap1"], {"receive": 0, "transmit": 0})
 
     def show(self, *keys):
-        self.configure(**{metrics.INSTANCE_METRICS_OPTION: list(keys)})
+        self.configure(**{INSTANCE_METRICS_OPTION: list(keys)})
 
     def volume(self, backend_id):
         """A volume in the tenant, as its tenant's volume offering provides it."""
@@ -785,7 +789,7 @@ class InstanceMetricsTest(BaseInstanceMetricsTest):
 
         self.configure(
             **{
-                metrics.INSTANCE_METRICS_OPTION: [
+                INSTANCE_METRICS_OPTION: [
                     metrics.CPU_TIME,
                     metrics.NETWORK_IO,
                 ]
@@ -1035,7 +1039,7 @@ class InstanceMetricsPollingApiTest(BaseInstanceMetricsTest):
         task.apply_async.assert_not_called()
 
     def test_nothing_to_speed_up_where_the_provider_collects_nothing(self):
-        self.configure(**{metrics.INSTANCE_METRICS_ENABLED_OPTION: False})
+        self.configure(**{INSTANCE_METRICS_ENABLED_OPTION: False})
 
         response, _ = self.post(
             "faster_updates", self.fixture.manager, {"interval_minutes": 5, "hours": 1}

@@ -66,6 +66,12 @@ the offering's settings
     filled-in offering template, as a draft offering with the sections the
     import parameters name, in one transaction; ``catalog.offering_checks.check_import_size`` bounds
     the document first.
+``catalogue`` -- a deployment's offering catalog
+    ``load_offering_catalogue`` writes the offerings a catalog file lists,
+    each through ``import_offering_document`` as a system actor in its own
+    transaction, records them (``LoadedOffering``) and reports, archives or
+    deletes the ones the file removed (``PRUNE_MODES``);
+    ``export_offering_catalogue`` writes such a file.
 ``_common``
     ``OfferingActor`` and the offering row lock the others share.
 ``check_endpoint_url``
@@ -85,6 +91,12 @@ from waldur_mastermind.marketplace.catalog.offering_checks import (  # noqa: F40
 )
 from waldur_mastermind.marketplace.catalog.services._common import (  # noqa: F401
     OfferingActor,
+)
+from waldur_mastermind.marketplace.catalog.services.catalogue import (  # noqa: F401
+    PRUNE_MODES,
+    CatalogueReport,
+    export_offering_catalogue,
+    load_offering_catalogue,
 )
 from waldur_mastermind.marketplace.catalog.services.categories import (  # noqa: F401
     create_attribute,
