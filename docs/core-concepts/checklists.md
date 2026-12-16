@@ -51,6 +51,9 @@ Individual questions with configurable types, ordering, conditional user guidanc
 - **Country**: Country selection (supports `in`/`not_in` operators for regional triggers)
 - **Rating**: Rating scale input (e.g., 1-5, 1-10) with min/max validation
 - **Datetime**: Combined date and time input (ISO 8601 format)
+- **Likert**: Agreement scale of 3, 5 or 7 points with labelled ends and an optional N/A
+- **Rich Text**: Formatted long text with an optional character limit
+- **Repeating Group**: A block of questions (`Question.parent`) answered once per row; the group's answer holds the rows
 - **Title**, **Instructions**, **Section**: Layout elements that take no answer (see below)
 
 **Features:**
@@ -69,9 +72,19 @@ These types structure a form and are never answered. Their text is the question'
 - **Section** is a heading that questions join through `Question.section`. A question in a section is still answered and counted on its own; hiding the section (through its own dependencies) hides its questions.
 - They are never required, never counted in completion progress, and take no review triggers or conditional guidance. An answer sent to one is refused.
 - They may have dependencies, but no dependency may point at one. A section cannot depend on a question inside it.
-- Only the forms of a call can have them: checklists of type `proposal_compliance` or `workflow_step`. A checklist that holds them keeps to these types.
+- Only the forms of a call can have them: checklists of type `proposal_compliance`, `workflow_step` or `resource_request` (`ChecklistTypes.CALL_FORM_TYPES`). A checklist that holds them keeps to these types.
 - Sections don't nest. A question inside a repeating group cannot set a section; the repeating group itself may sit in one.
 - A question that already has answers or dependents cannot become a layout element, and a section that holds questions keeps its type.
+
+#### Export Alias, Autofill Source and Hiding Answers from the Applicant
+
+Three settings of a question in the forms of a call:
+
+- **`export_alias`**: a slug of up to 100 characters that heads the question's column in the evaluations export and the proposals export's resource requests sheet, in place of its text. It is unique within a checklist when set, and is refused on a layout element and on a question inside a repeating group, whose answers are exported in the group's column. Answers expose it as `question_export_alias`.
+- **`autofill_source`**: a profile field (`AutofillSources`) suggested as the answer while the question has none, for `text_input`, `text_area`, `email` and `phone_number` questions at the top level of a form. The checklist response carries it as `autofill_value`, only for the user the view's `checklist_autofill_user` hook names: the one filling in the form for themselves. Anyone else reading it gets none. User fields are read from the user; other sources register a resolver in `utils.AUTOFILL_RESOLVERS`, as proposal does for ORCID.
+- **`hidden_from_applicant`**: keeps the question's answers from the applicant team, such as a confidential note in an evaluation form. It is offered on `workflow_step` checklists only, and not on a title, instructions or a question inside a repeating group; on a section it covers every question in it, and a group's questions follow the group. `hidden_answers.check_conditions` refuses a condition that would give a hidden answer away, `answered_changes` keeps the setting once such answers exist, and a scope's `hides_answers_kept_from_applicant(user)` decides who is kept from them, files included (`media_access`).
+
+Changing a question's type resets the settings only the old type used (`utils.unused_type_fields`), clears `autofill_source` when the new type does not take it, and clears a review or guidance trigger no answer of the new type can match. It is refused while another question's condition on it could not match the new type.
 
 #### NUMBER, YEAR, and RATING Question Type Validation
 
@@ -442,6 +455,24 @@ Conditional visibility logic - questions can depend on other questions' answers 
 - `in`: Value exists in list
 - `not_in`: Value does not exist in list
 - `not_empty`: Has any answer; takes no `required_answer_value`
+
+**Questions of a repeating group:** a question inside a group may depend on a
+top-level question of its checklist, which shows or hides it in every row, or
+on another question of the same group, which is decided row by row from that
+row's answer. `Question.hidden_cells(answers)` gives, for the checklist's
+top-level answers, the group's questions hidden in every row, or a function of
+the row when the group's own answers decide; `Question.row_hidden_ids(row)`
+decides one row, and without `outside` counts a condition on a top-level
+question as met. A top-level question cannot depend on a question inside a
+group, and neither can a question of another group; a question cannot depend
+on its own group. A hidden cell is kept in `answer_data`, but is held only to
+its question's type, is not required, and is left out of column totals and
+unique columns. It is also left out wherever a group's answer is read as text:
+exports, `answer_display` of step contribution answers and the proposal PDF,
+`request_answers`, and `utils.serialize_completion_answers`. Pass the hidden
+cells to these (`utils.group_hidden_cells` caches the form's questions across
+many answers). The raw `answer_data` the API returns still holds hidden cells.
+Moving a question between groups re-checks its dependencies and those on it.
 
 **Dependency Logic Operators:**
 
