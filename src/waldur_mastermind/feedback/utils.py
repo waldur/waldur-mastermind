@@ -335,6 +335,7 @@ def delete_reports(reports, user):
     locked = list(
         models.FeedbackReport.objects.select_for_update()
         .filter(pk__in=[report.pk for report in reports])
+        .order_by("pk")
         .values_list("pk", "uuid")
     )
     if not locked:
