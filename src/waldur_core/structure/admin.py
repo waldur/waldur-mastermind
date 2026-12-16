@@ -653,8 +653,8 @@ class VirtualMachineAdmin(ResourceAdmin):
 
 
 class OrganizationGroupAdmin(admin.ModelAdmin):
-    list_display = ("name", "parent", "uuid")
-    search_fields = ["name"]
+    list_display = ("name", "parent", "backend_id", "uuid")
+    search_fields = ["name", "backend_id"]
 
 
 class AffiliatedOrganizationAdmin(admin.ModelAdmin):
