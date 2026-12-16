@@ -730,6 +730,77 @@ class ExportTest(RequestChecklistBase):
         self.assertIn("Job profile: Many small jobs", cells)
 
 
+class GroupCellsHiddenByTheFormTest(RequestChecklistBase):
+    """A request's "Cores" column is asked only of parallel runs. Cores typed
+    in while the run was parallel are kept once it no longer is, but the
+    request's answers, which the proposal PDF and the call export show, leave
+    them out."""
+
+    def setUp(self):
+        super().setUp()
+        self.parallel = checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            description="Runs in parallel",
+            question_type=QuestionTypes.BOOLEAN,
+            operator="",
+            order=3,
+        )
+        self.group = checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            description="Codes",
+            question_type=QuestionTypes.REPEATING_GROUP,
+            operator="",
+            order=4,
+        )
+        self.code = self.column("Code", QuestionTypes.TEXT_INPUT, 1)
+        self.cores = self.column("Cores", QuestionTypes.NUMBER, 2)
+        checklist_factories.QuestionDependencyFactory(
+            question=self.cores,
+            depends_on_question=self.parallel,
+            operator="equals",
+            required_answer_value=True,
+        )
+        self.request = self.new_request()
+        response = self.answer(
+            self.applicant,
+            self.request,
+            [
+                (self.parallel, True),
+                (
+                    self.group,
+                    [{self.code.uuid.hex: "LAMMPS", self.cores.uuid.hex: 64}],
+                ),
+            ],
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def column(self, description, question_type, order):
+        return checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            parent=self.group,
+            description=description,
+            question_type=question_type,
+            operator="",
+            order=order,
+        )
+
+    def group_text(self):
+        requests = list(
+            models.RequestedResource.objects.filter(pk=self.request.pk).select_related(
+                "requested_offering"
+            )
+        )
+        answers = request_checklists.answers_by_request(requests)[self.request.pk]
+        return next(text for question, text in answers if question == self.group)
+
+    def test_a_cell_hidden_by_the_form_is_left_out(self):
+        self.answer(self.applicant, self.request, [(self.parallel, False)])
+        self.assertEqual(self.group_text(), "Code: LAMMPS")
+
+    def test_a_cell_shown_by_the_form_is_kept(self):
+        self.assertEqual(self.group_text(), "Code: LAMMPS; Cores: 64")
+
+
 class ResourceRowTest(SimpleTestCase):
     def test_answers_follow_the_requested_amounts(self):
         row = proposal_pdf._resource_row(

@@ -13,6 +13,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ProposalRole
 from waldur_mastermind.proposal import dry_run, panel_exports, serializers
 from waldur_mastermind.proposal.tests import factories, fixtures
+from waldur_mastermind.proposal.tests.test_panel_exports import PanelExportTestMixin
 
 QuestionTypes = checklist_enums.QuestionTypes
 
@@ -471,3 +472,88 @@ class RepeatingGroupDisplayTest(test.APITestCase):
         self.assertEqual(answer[0][cores.uuid.hex], 100)
         self.assertEqual(self.group.column_total_shortfalls(answer, hidden), [])
         self.assertTrue(self.group.is_group_answer_complete(answer, hidden))
+
+
+class GroupCellsHiddenByTheFormTest(PanelExportTestMixin, test.APITestCase):
+    """A report's "Cores" column is asked only of parallel runs, and its GPU
+    model only in a GPU row. Cores typed in while the run was parallel are
+    kept once it no longer is, but reviewers and exports leave them out."""
+
+    def setUp(self):
+        super().setUp()
+        self.parallel = checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            description="Runs in parallel",
+            question_type=QuestionTypes.BOOLEAN,
+            operator="",
+            order=3,
+        )
+        self.group, self.name, self.kind, self.gpu = make_group(self.checklist)
+        self.model = self.column("GPU model", QuestionTypes.TEXT_INPUT, 3)
+        self.cores = self.column("Cores", QuestionTypes.NUMBER, 4)
+        for question, depends_on, operator, value in (
+            (self.model, self.kind, "in", [self.gpu.uuid.hex]),
+            (self.cores, self.parallel, "equals", True),
+        ):
+            checklist_factories.QuestionDependencyFactory(
+                question=question,
+                depends_on_question=depends_on,
+                operator=operator,
+                required_answer_value=value,
+            )
+        rows = [
+            {
+                self.name.uuid.hex: "LAMMPS",
+                self.kind.uuid.hex: [self.gpu.uuid.hex],
+                self.model.uuid.hex: "A100",
+                self.cores.uuid.hex: 64,
+            },
+            {
+                self.name.uuid.hex: "GROMACS",
+                self.model.uuid.hex: "H100",
+                self.cores.uuid.hex: 32,
+            },
+        ]
+        self.answer(self.p_report, self.group, rows)
+
+    def column(self, description, question_type, order):
+        return checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            parent=self.group,
+            description=description,
+            question_type=question_type,
+            operator="",
+            order=order,
+        )
+
+    def export_cell(self):
+        header, *body = self.rows(self.fixture.call_manager, "export-evaluations")
+        report = next(
+            row for row in body if row[header.index("Comment")] == "Strong case"
+        )
+        return report[header.index("Individual reports: Codes")]
+
+    def reviewer_display(self):
+        answers = serializers.StepContributionWithAnswersSerializer().get_answers(
+            self.p_report
+        )
+        return next(
+            answer["answer_display"]
+            for answer in answers
+            if answer["question_uuid"] == str(self.group.uuid)
+        )
+
+    def test_cells_hidden_by_the_form_are_left_out(self):
+        self.answer(self.p_report, self.parallel, False)
+        expected = "Code: LAMMPS; Kind: GPU; GPU model: A100\nCode: GROMACS"
+        self.assertEqual(self.export_cell(), expected)
+        self.assertEqual(self.reviewer_display(), expected)
+
+    def test_cells_shown_by_the_form_are_kept(self):
+        self.answer(self.p_report, self.parallel, True)
+        expected = (
+            "Code: LAMMPS; Kind: GPU; GPU model: A100; Cores: 64\n"
+            "Code: GROMACS; Cores: 32"
+        )
+        self.assertEqual(self.export_cell(), expected)
+        self.assertEqual(self.reviewer_display(), expected)

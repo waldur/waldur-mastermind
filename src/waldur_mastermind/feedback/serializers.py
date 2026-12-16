@@ -1,4 +1,5 @@
 import json
+from functools import cached_property
 from io import BytesIO
 
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -304,7 +305,15 @@ class FeedbackRequestSerializer(serializers.ModelSerializer):
     @extend_schema_field(ProjectMetadataAnswerSerializer(many=True))
     def get_answers(self, request) -> list[dict]:
         completion = request.checklist_completion
-        return serialize_completion_answers(completion) if completion else []
+        if not completion:
+            return []
+        return serialize_completion_answers(completion, self._visibility_questions)
+
+    @cached_property
+    def _visibility_questions(self) -> dict:
+        """The questions each survey's form reads, shared by a list of
+        requests: a list serializes all of them with one child."""
+        return {}
 
 
 class FeedbackDistributionItemSerializer(serializers.Serializer):

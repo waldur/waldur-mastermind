@@ -1,7 +1,7 @@
 from django.test import TestCase
 from rest_framework import status, test
 
-from waldur_core.checklist import enums, models, serializers
+from waldur_core.checklist import enums, models, serializers, utils
 from waldur_core.checklist.tests import factories
 from waldur_core.checklist.tests.test_repeating_group import (
     GROUP,
@@ -308,6 +308,86 @@ class RowRuleDisplayTest(RowRuleMixin, TestCase):
         text = group.group_answer_text(rows, lambda question, value: str(value))
         self.assertIn("A100", text)
         self.assertNotIn("H100", text)
+
+    def make_parallel(self, runs_in_parallel):
+        # "Cores" is asked only when the project runs in parallel.
+        parallel = factories.QuestionFactory(
+            checklist=self.checklist,
+            question_type=enums.QuestionTypes.BOOLEAN,
+            operator="",
+            order=0,
+        )
+        self.rule(self.cores, parallel, True, operator="equals")
+        self.answer(parallel, runs_in_parallel)
+        # Typed in while the project ran in parallel, and kept.
+        self.rows = [
+            self.gpu_row(model="A100", cores=64),
+            self.cpu_row(model="H100", cores=32),
+        ]
+        self.answer(self.group, self.rows)
+
+    def shown(self, runs_in_parallel):
+        self.make_parallel(runs_in_parallel)
+        group = self.group_from_db()
+        hidden = group.hidden_cells(self.completion.get_latest_answers())
+        return group, hidden
+
+    def test_cell_hidden_by_a_top_level_answer_is_left_out(self):
+        group, hidden = self.shown(False)
+        text = group.group_answer_text(
+            self.rows, lambda question, value: str(value), hidden
+        )
+        self.assertEqual(
+            text.splitlines(),
+            [
+                f"{self.code.description}: lammps; "
+                f"{self.kind.description}: ['{self.gpu.uuid.hex}']; GPU model: A100",
+                f"{self.code.description}: gromacs; "
+                f"{self.kind.description}: ['{self.cpu.uuid.hex}']",
+            ],
+        )
+        self.assertEqual(
+            [set(row) for row in group.get_answer_display(self.rows, hidden)],
+            [
+                {self.code.uuid.hex, self.kind.uuid.hex, self.model.uuid.hex},
+                {self.code.uuid.hex, self.kind.uuid.hex},
+            ],
+        )
+
+    def test_cell_shown_by_a_top_level_answer_is_kept(self):
+        group, hidden = self.shown(True)
+        self.assertEqual(
+            [
+                [child.id for child, _value in row]
+                for row in group.iter_group_rows(self.rows, hidden)
+            ],
+            [
+                [self.code.id, self.cores.id, self.kind.id, self.model.id],
+                [self.code.id, self.cores.id, self.kind.id],
+            ],
+        )
+
+    def test_completion_answers_leave_out_cells_hidden_by_a_top_level_answer(self):
+        self.make_parallel(False)
+        completion = (
+            models.ChecklistCompletion.objects.filter(pk=self.completion.pk)
+            .prefetch_related(
+                "answers__question__question_options",
+                "answers__question__children__dependencies",
+            )
+            .get()
+        )
+        answers = utils.serialize_completion_answers(completion)
+        group = next(
+            entry for entry in answers if entry["question_uuid"] == self.group.uuid.hex
+        )
+        self.assertEqual(
+            [set(row) for row in group["answer"]],
+            [
+                {self.code.uuid.hex, self.kind.uuid.hex, self.model.uuid.hex},
+                {self.code.uuid.hex, self.kind.uuid.hex},
+            ],
+        )
 
     def test_rows_are_judged_without_a_query_per_row(self):
         # The group's questions and their rules are read once, not per row.

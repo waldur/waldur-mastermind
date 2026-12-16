@@ -482,8 +482,9 @@ class ProjectListSerializer(serializers.ListSerializer):
 
     def _bulk_fetch_project_metadata(self, project_ids):
         completions = fetch_project_metadata_completions(project_ids)
+        visibility = {}
         return {
-            project_id: serialize_completion_answers(completion)
+            project_id: serialize_completion_answers(completion, visibility)
             for project_id, completion in completions.items()
         }
 
@@ -544,7 +545,10 @@ def fetch_project_metadata_completions(project_ids):
         scope_content_type=content_type,
         scope_object_id__in=project_ids,
         checklist__checklist_type=ChecklistTypes.PROJECT_METADATA,
-    ).prefetch_related("answers__question__question_options")
+    ).prefetch_related(
+        "answers__question__question_options",
+        "answers__question__children__dependencies",
+    )
     return {completion.scope_object_id: completion for completion in completions}
 
 
