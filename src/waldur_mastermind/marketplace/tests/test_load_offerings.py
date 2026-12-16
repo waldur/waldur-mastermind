@@ -262,7 +262,7 @@ class LoadOfferingsTest(CatalogueTestCase):
         with mock.patch.object(
             dependents,
             "dependents",
-            side_effect=lambda change, obj: (
+            side_effect=lambda change, obj, user=None: (
                 [refusal] if change == dependents.Changes.COMPONENT_CHANGED else []
             ),
         ):
@@ -375,7 +375,7 @@ class RemovedOfferingsTest(CatalogueTestCase):
         with mock.patch.object(
             dependents,
             "dependents",
-            side_effect=lambda change, obj: (
+            side_effect=lambda change, obj, user=None: (
                 [refusal] if change == dependents.Changes.OFFERING_DELETED else []
             ),
         ):
