@@ -137,9 +137,6 @@ def _state_actions(current: int, desired: int) -> list[OfferingStateAction]:
     if desired == OfferingStates.DRAFT:
         return ["draft"]
     actions: list[OfferingStateAction] = []
-    if current == OfferingStates.ARCHIVED:
-        actions.append("draft")
-        current = OfferingStates.DRAFT
     if current != OfferingStates.ACTIVE:
         actions.append("activate")
     if desired == OfferingStates.PAUSED:
@@ -275,6 +272,9 @@ def _load_entry(entry, offering_uuid, source, user, force, report) -> None:
         raise EntryError(
             _("the offering is loaded from another catalog file, %s.") % record.source
         )
+    if existing and existing.state == OfferingStates.ARCHIVED:
+        _keep_archived(existing, state, source, digest, report)
+        return
     if existing and record and record.digest == digest and not force:
         report.unchanged.append(_label(existing))
         return
@@ -310,6 +310,26 @@ def _load_entry(entry, offering_uuid, source, user, force, report) -> None:
         offering=offering, defaults={"source": source, "digest": digest}
     )
     (report.created if imported.created else report.updated).append(_label(offering))
+
+
+def _keep_archived(offering, state, source, digest, report) -> None:
+    """An archived offering is not loaded: it is not edited, as the offering
+    API does not edit one, and it is not brought back, since a merge archives
+    the offerings it merged and those must stay archived. Someone moves it
+    to draft to have the file load it again."""
+    if state != "archived":
+        report.warnings.append(
+            _(
+                "%s is archived, so it is left as it is. Move it to draft to "
+                "load it from the file again, or list it as archived."
+            )
+            % _label(offering)
+        )
+        return
+    catalog_models.LoadedOffering.objects.update_or_create(
+        offering=offering, defaults={"source": source, "digest": digest}
+    )
+    report.unchanged.append(_label(offering))
 
 
 def _remove(record, prune, user, report) -> None:
