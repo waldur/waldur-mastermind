@@ -682,6 +682,28 @@ options:
 
 ```
 
+## export_offerings
+
+Write offerings as a catalog file that load_offerings reads: those loaded from a catalog file, a provider's, or the ones named. Secret options are never written.
+
+```bash
+
+usage: waldur export_offerings [-o OUTPUT] [--source SOURCE]
+                               [--provider PROVIDER] [--offering OFFERING]
+                               [--include-archived] [--include-media]
+
+options:
+  -o, --output OUTPUT  File to write; the standard output if omitted.
+  --source SOURCE      Export the offerings loaded from this catalog file
+                       name.
+  --provider PROVIDER  Export the offerings of the organization with this
+                       slug.
+  --offering OFFERING  Export the offering with this UUID; may be repeated.
+  --include-archived   Export archived offerings too.
+  --include-media      Write screenshots and files into the catalog, in full.
+
+```
+
 ## export_roles
 
 Export roles configuration to YAML format.
@@ -1174,6 +1196,40 @@ options:
                       Without this flag, orphaned rows are only reported.
                       Never enabled by default (e.g. by initdb) — an
                       unattended boot should not delete data.
+
+```
+
+## load_offerings
+
+Load the offering catalog a deployment declares in a YAML file (/etc/waldur/offerings.yaml), as initdb does on every deployment. Each entry pins an offering by uuid and holds the document the offering export writes. An offering the file no longer lists, or lists with state: absent, is reported; --prune archives or deletes it.
+
+```bash
+
+usage: waldur load_offerings [--source SOURCE] [--prune {none,archive,delete}]
+                             [--allow-empty] [--force] [--user USER]
+                             [--dry-run] [--strict]
+                             catalogue_file
+
+positional arguments:
+  catalogue_file        The catalog YAML file.
+
+options:
+  --source SOURCE       The name the loaded offerings are recorded under,
+                        which tells which offerings the file removed. Defaults
+                        to the file's name.
+  --prune {none,archive,delete}
+                        What becomes of an offering the file removed: none
+                        reports it, archive stops its orders and keeps its
+                        resources, delete deletes it when no resource ever
+                        used it and archives it otherwise. Defaults to
+                        WALDUR_OFFERINGS_PRUNE, else none.
+  --allow-empty         Let an empty file remove every offering loaded from
+                        it.
+  --force               Write every entry again, unchanged ones too.
+  --user USER           Username named on the revisions and changes the load
+                        makes.
+  --dry-run             Report what would change and write nothing.
+  --strict              Exit with an error if any entry could not be loaded.
 
 ```
 
