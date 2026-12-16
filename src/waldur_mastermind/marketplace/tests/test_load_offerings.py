@@ -7,14 +7,22 @@ import yaml
 from django.core.management import CommandError, call_command
 from django.test import TestCase
 from django.urls import reverse
+from rest_framework import exceptions as rf_exceptions
 from rest_framework import test
 
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import dependents, models
 from waldur_mastermind.marketplace.catalog import services as catalog_services
-from waldur_mastermind.marketplace.enums import BASIC_OFFERING, BillingTypes
+from waldur_mastermind.marketplace.enums import (
+    BASIC_OFFERING,
+    SITE_AGENT_OFFERING,
+    BillingTypes,
+)
 from waldur_mastermind.marketplace.tests import factories, fixtures
+from waldur_mastermind.marketplace.tests.test_catalog_services import (
+    dependent_refusing,
+)
 
 States = models.Offering.States
 UUID_1 = "f3000000000000000000000000000001"
@@ -501,3 +509,313 @@ class SystemImportTest(TestCase):
         self.assertTrue(imported.created)
         self.assertEqual(imported.offering.uuid.hex, UUID_1)
         self.assertEqual(imported.offering.state, States.DRAFT)
+
+
+class ExistingOfferingChecksTest(CatalogueTestCase):
+    """A load changes an existing offering only as the catalog API would."""
+
+    def setUp(self):
+        super().setUp()
+        self.load([make_entry()])
+        self.plan = self.offering().plans.get()
+
+    def use_plan(self):
+        factories.ResourceFactory(offering=self.offering(), plan=self.plan)
+
+    def changed_entry(self, change):
+        entry = make_entry()
+        change(entry["document"])
+        return entry
+
+    def test_a_new_unit_of_a_plan_in_use_is_refused(self):
+        self.use_plan()
+
+        def change(document):
+            document["plans"][0]["unit"] = "day"
+
+        output = self.load([self.changed_entry(change)])
+
+        self.assertIn("1 errors", output)
+        self.plan.refresh_from_db()
+        self.assertEqual(self.plan.unit, "month")
+
+    def test_archiving_a_plan_is_refused_while_a_dependent_forbids_it(self):
+        def change(document):
+            document["plans"][0]["archived"] = True
+
+        with dependent_refusing(dependents.Changes.PLAN_ARCHIVED):
+            output = self.load([self.changed_entry(change)])
+
+        self.assertIn("1 errors", output)
+        self.plan.refresh_from_db()
+        self.assertFalse(self.plan.archived)
+
+    def test_a_new_price_of_a_plan_in_use_applies_from_the_next_period(self):
+        self.use_plan()
+
+        def change(document):
+            document["plans"][0]["components"][0]["price"] = 0.75
+
+        output = self.load([self.changed_entry(change)])
+
+        price = self.plan.components.get()
+        self.assertEqual(price.price, 0.5)
+        self.assertEqual(price.future_price, 0.75)
+        self.assertIn("applies from the next billing period", output)
+
+    def test_a_new_price_of_an_unused_plan_applies_at_once(self):
+        def change(document):
+            document["plans"][0]["components"][0]["price"] = 0.75
+
+        self.load([self.changed_entry(change)])
+
+        self.assertEqual(self.plan.components.get().price, 0.75)
+
+    def test_a_basic_offering_becomes_a_site_agent_one(self):
+        def change(document):
+            document["offering"]["type"] = SITE_AGENT_OFFERING
+
+        self.load([self.changed_entry(change)])
+
+        self.assertEqual(self.offering().type, SITE_AGENT_OFFERING)
+
+    def test_a_type_that_is_not_swappable_is_refused(self):
+        def change(document):
+            document["offering"]["type"] = "Marketplace.Script"
+
+        output = self.load([self.changed_entry(change)])
+
+        self.assertIn("cannot be swapped to", output)
+        self.assertEqual(self.offering().type, BASIC_OFFERING)
+
+    def price_entry(self, **price):
+        def change(document):
+            row = {"component_type": "cpu", **price}
+            document["plans"][0]["components"] = [row]
+
+        return self.changed_entry(change)
+
+    def set_prices(self, price, future_price):
+        self.plan.components.update(price=price, future_price=future_price)
+
+    def assert_prices(self, price, future_price):
+        row = self.plan.components.get()
+        self.assertEqual((row.price, row.future_price), (price, future_price))
+
+    def test_a_future_price_already_in_effect_does_not_hide_a_new_price(self):
+        # copy_future_price_to_current_price leaves the future price set.
+        self.use_plan()
+        self.set_prices(7, 7)
+
+        output = self.load([self.price_entry(price=10, future_price=None)])
+
+        self.assert_prices(7, 10)
+        self.assertIn("applies from the next billing period", output)
+
+    def test_a_file_written_before_its_future_price_took_effect_changes_nothing(self):
+        self.use_plan()
+        self.set_prices(7, 7)
+
+        output = self.load([self.price_entry(price=5, future_price=7)])
+
+        self.assert_prices(7, 7)
+        self.assertNotIn("applies from the next billing period", output)
+
+    def test_a_price_set_back_before_it_took_effect_is_kept(self):
+        self.use_plan()
+        self.set_prices(5, 7)
+
+        self.load([self.price_entry(price=5)])
+
+        self.assert_prices(5, 5)
+
+    def test_a_new_price_of_an_unused_plan_drops_an_old_future_price(self):
+        self.set_prices(7, 7)
+
+        self.load([self.price_entry(price=10)])
+
+        self.assert_prices(10, None)
+
+    def test_a_new_price_row_of_a_plan_in_use_is_not_billed_at_once(self):
+        self.use_plan()
+        self.plan.components.all().delete()
+
+        self.load([self.price_entry(price=3)])
+
+        self.assert_prices(0, 3)
+
+    def test_an_archived_plan_is_not_brought_back(self):
+        self.plan.archived = True
+        self.plan.save(update_fields=["archived"])
+
+        def change(document):
+            document["plans"][0]["archived"] = False
+
+        output = self.load([self.changed_entry(change)])
+
+        self.plan.refresh_from_db()
+        self.assertTrue(self.plan.archived)
+        self.assertIn("is archived, and stays so", output)
+
+    def load_terms(self, *terms):
+        def change(document):
+            document["terms_of_service"] = list(terms)
+
+        return self.load([self.changed_entry(change)], "--force")
+
+    def terms(self):
+        return list(
+            self.offering()
+            .terms_of_service_configs.order_by("id")
+            .values_list("terms_of_service", "is_active")
+        )
+
+    def test_unversioned_terms_of_service_keep_one_row(self):
+        self.load_terms({"terms_of_service": "Be nice.", "is_active": True})
+        self.load_terms({"terms_of_service": "Be nice.", "is_active": True})
+
+        self.assertEqual(self.terms(), [("Be nice.", True)])
+
+    def test_new_unversioned_terms_keep_the_text_users_accepted(self):
+        self.load_terms({"terms_of_service": "Be nice.", "is_active": True})
+        self.load_terms({"terms_of_service": "Be nicer.", "is_active": True})
+
+        self.assertEqual(self.terms(), [("Be nice.", False), ("Be nicer.", True)])
+
+    def test_older_terms_of_the_same_version_do_not_replace_the_active_ones(self):
+        for version in ("", "1.0"):
+            with self.subTest(version=version):
+                self.offering().terms_of_service_configs.all().delete()
+                current = {
+                    "terms_of_service": "New",
+                    "is_active": True,
+                    "version": version,
+                }
+                older = {**current, "terms_of_service": "Old", "is_active": False}
+
+                # Twice: into an offering without terms, and onto its own.
+                self.load_terms(current, older)
+                self.load_terms(current, older)
+
+                self.assertEqual(self.terms(), [("New", True), ("Old", False)])
+
+    def test_reconsent_is_not_turned_on_for_existing_terms(self):
+        terms = {"terms_of_service": "Be nice.", "is_active": True, "version": "1"}
+        self.load_terms(terms)
+
+        output = self.load_terms({**terms, "requires_reconsent": True})
+
+        self.assertFalse(
+            self.offering().terms_of_service_configs.get().requires_reconsent
+        )
+        self.assertIn("give them a new version", output)
+
+
+class ArchivedOfferingTest(CatalogueTestCase):
+    """An archived offering, a merge's source among them, stays archived."""
+
+    def setUp(self):
+        super().setUp()
+        self.load([make_entry()])
+        catalog_services.change_offering_state(
+            offering=self.offering(), action="archive", actor=None
+        )
+
+    def test_a_listed_archived_offering_is_left_alone_with_a_warning(self):
+        output = self.load([make_entry()], "--force")
+
+        offering = self.offering()
+        self.assertEqual(offering.state, States.ARCHIVED)
+        self.assertIn("is archived, so it is left as it is", output)
+        self.assertIn("0 errors", output)
+
+    def test_an_offering_listed_as_archived_is_unchanged(self):
+        output = self.load([make_entry(state="archived")])
+
+        self.assertEqual(self.offering().state, States.ARCHIVED)
+        self.assertIn("1 unchanged", output)
+        self.assertNotIn("is archived, so", output)
+
+    def test_one_moved_to_draft_is_loaded_again(self):
+        catalog_services.change_offering_state(
+            offering=self.offering(), action="draft", actor=None
+        )
+
+        self.load([make_entry()], "--force")
+
+        self.assertEqual(self.offering().state, States.ACTIVE)
+
+    def test_an_import_onto_an_archived_offering_is_refused(self):
+        offering = self.offering()
+        with self.assertRaises(rf_exceptions.ValidationError):
+            catalog_services.import_offering_document(
+                import_data=make_entry()["document"],
+                params={
+                    "customer": offering.customer,
+                    "category": offering.category,
+                    "offering_uuid": UUID_1,
+                    "overwrite_existing": True,
+                },
+                actor=catalog_services.OfferingActor.system(None),
+            )
+
+
+class ExportAgentConfigurationTest(TestCase):
+    def test_only_a_site_agent_offering_exports_its_agent_configuration(self):
+        basic = factories.OfferingFactory(
+            type=BASIC_OFFERING, agent_configuration={"left": "over"}
+        )
+        agent = factories.OfferingFactory(
+            type=SITE_AGENT_OFFERING, agent_configuration={"backend": "slurm"}
+        )
+
+        entries = {
+            entry["uuid"]: entry["document"]
+            for entry in catalog_services.export_offering_catalogue([basic, agent])
+        }
+
+        self.assertNotIn("agent_configuration", entries[basic.uuid.hex])
+        self.assertEqual(
+            entries[agent.uuid.hex]["agent_configuration"], {"backend": "slurm"}
+        )
+
+
+class ImportOntoExistingOfferingTest(TestCase):
+    """What the API import, which does not keep the state, is refused."""
+
+    def setUp(self):
+        self.offering = factories.OfferingFactory(
+            type=BASIC_OFFERING, state=States.ACTIVE
+        )
+        factories.ServiceProviderFactory(customer=self.offering.customer)
+
+    def import_document(self, **params):
+        return catalog_services.import_offering_document(
+            import_data={
+                "offering": {"name": self.offering.name, "type": BASIC_OFFERING}
+            },
+            params={
+                "customer": self.offering.customer,
+                "category": self.offering.category,
+                "overwrite_existing": True,
+                **params,
+            },
+            actor=catalog_services.OfferingActor.system(None),
+        )
+
+    def test_it_is_not_withdrawn_while_a_dependent_forbids_it(self):
+        with (
+            dependent_refusing(dependents.Changes.OFFERING_WITHDRAWN),
+            self.assertRaises(dependents.DependentsConflict),
+        ):
+            self.import_document()
+
+        self.offering.refresh_from_db()
+        self.assertEqual(self.offering.state, States.ACTIVE)
+
+    def test_the_project_must_be_the_organizations_own(self):
+        with self.assertRaises(rf_exceptions.ValidationError):
+            self.import_document(project=structure_factories.ProjectFactory())
+
+        own = structure_factories.ProjectFactory(customer=self.offering.customer)
+        self.assertEqual(self.import_document(project=own).offering.project, own)

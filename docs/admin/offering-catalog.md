@@ -1,8 +1,8 @@
 # Offering Catalog File
 
 A deployment can declare its offerings in a YAML file, the way it declares its
-roles in `custom-roles.yaml`. `initdb` loads `/etc/waldur/offerings.yaml` on
-every deployment when the file exists, so the offerings stay in step with the
+roles in `custom-roles.yaml`. `initdb` loads `/etc/waldur/offerings.yaml`, or
+the file `WALDUR_OFFERINGS_FILE` names, on every deployment when the file exists, so the offerings stay in step with the
 file kept in Git: an offering is created when an entry is added, updated when
 its entry changes, and reported — or withdrawn — when its entry is removed.
 
@@ -66,6 +66,20 @@ A section the file owns is written, never pruned: a component, plan or
 endpoint left out of the document stays as it is, and a renamed plan is a new
 plan beside the old one. Archive a plan or remove a component in the UI.
 
+An existing offering is changed only as the catalog API would change it:
+
+- a plan's unit is not changed, and a plan is not archived, while what is built
+  on it refuses that (resources using the plan refuse a new unit), and an
+  archived plan stays archived;
+- a new component price of a plan that resources use applies from the next
+  billing period: it is stored as the plan's future price. A `future_price` in
+  the document goes before its `price`;
+- the type changes only between basic and site-agent offerings;
+- terms of service of a version the offering has are updated rather than added
+  again. Terms without a version are known by their text, so a new text is
+  added and the text users accepted is kept. Give terms a new version to ask
+  for consent again: `requires_reconsent` is not changed on existing terms.
+
 Changes are checked as for a provider, not as for staff: a change that what is
 built on the offering refuses to anyone but staff (a pause while proposals
 wait on it, say) is refused by the load too. `--user <staff username>` loads
@@ -89,7 +103,14 @@ What happens to it is the prune mode, `WALDUR_OFFERINGS_PRUNE` for `initdb`:
 
 The loader never terminates resources; `waldur archive_offering terminate`
 remains the tool for that. An archived offering is no longer recorded for the
-file, so the file may list it again later.
+file.
+
+An archived offering is never loaded, whoever archived it: it is not edited,
+as the offering API does not edit one, and it is not brought back, since an
+offering merge archives the offerings it merged. A file that lists it in
+another state gets a warning on each load; list it with `state: archived`, or
+drop the entry, to stop the warning. To bring the offering back, move it to
+draft in the UI; the next load writes it as the file says.
 
 Three safeguards keep a mistake from withdrawing the catalog:
 

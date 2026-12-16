@@ -1059,7 +1059,9 @@ class ImportOfferingDocumentTest(test.APITestCase):
         )
 
     def test_an_existing_offering_is_overwritten_only_when_asked(self):
-        factories.OfferingFactory(customer=self.customer, name="Imported")
+        factories.OfferingFactory(
+            customer=self.customer, name="Imported", type=BASIC_OFFERING
+        )
         with self.assertRaises(rf_exceptions.ValidationError):
             catalog_services.import_offering_document(
                 import_data=import_document(), params=self.params, actor=self.actor
