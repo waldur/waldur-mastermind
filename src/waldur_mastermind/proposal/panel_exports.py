@@ -34,6 +34,7 @@ from django.db.models import Exists, OuterRef, Prefetch, Q
 from django.utils.translation import gettext as _
 
 from waldur_core.checklist import models as checklist_models
+from waldur_core.checklist import utils as checklist_utils
 from waldur_core.checklist.enums import QuestionTypes
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.permissions.enums import PermissionEnum
@@ -522,17 +523,18 @@ def _option_key(value) -> str:
         return str(value)
 
 
-def answer_value(question, answer_data):
+def answer_value(question, answer_data, hidden=None):
     """An answer as a cell: option labels for a selection, file names for
     files, Yes or No, a number where the question takes one, else its text.
     A structured value with no reading of its own is written as JSON rather
-    than dropped, so nothing answered goes missing."""
+    than dropped, so nothing answered goes missing. A repeating group leaves
+    out the cells ``hidden`` (``Question.hidden_cells``) hides."""
     if answer_data in (None, "", []):
         return ""
     question_type = question.question_type
     if question_type == QuestionTypes.REPEATING_GROUP:
         # A line per row, each cell headed by its question.
-        return question.group_answer_text(answer_data, answer_value)
+        return question.group_answer_text(answer_data, answer_value, hidden)
     if question_type in (QuestionTypes.SINGLE_SELECT, QuestionTypes.MULTI_SELECT):
         labels = _option_labels(question)
         values = answer_data if isinstance(answer_data, list) else [answer_data]
@@ -726,13 +728,16 @@ def evaluation_rows(viewer: Viewer, call, proposals, call_step=None) -> Iterator
             *(column.header for column in columns),
         ]
     )
+    # A form's top-level questions, read once per export if a group's
+    # question depends on one.
+    visibility: dict = {}
     for batch, by_proposal in batches:
         for proposal_id in batch:
             for contribution in sorted(by_proposal.get(proposal_id, []), key=_sort_key):
-                yield _evaluation_row(viewer, contribution, columns)
+                yield _evaluation_row(viewer, contribution, columns, visibility)
 
 
-def _evaluation_row(viewer, contribution, columns) -> list:
+def _evaluation_row(viewer, contribution, columns, visibility) -> list:
     row = Row(
         proposal=contribution.proposal_step.proposal,
         contribution=contribution,
@@ -743,10 +748,20 @@ def _evaluation_row(viewer, contribution, columns) -> list:
     completion = contribution.get_checklist_completion(call_step.checklist)
     if completion is not None:
         answers = contributions.latest_answers(completion)
+
+    def cell(question):
+        answer = answers[question.pk]
+        if not question.is_repeating_group:
+            return answer_value(question, answer.answer_data)
+        hidden = checklist_utils.group_hidden_cells(
+            question, answers, visibility, call_step.checklist
+        )
+        return answer_value(question, answer.answer_data, hidden)
+
     return [
         *(column.value(row) for column in EVALUATION_COLUMNS),
         *(
-            answer_value(column.question, answers[column.question.pk].answer_data)
+            cell(column.question)
             if column.call_step_id == call_step.pk and column.question.pk in answers
             else ""
             for column in columns

@@ -202,7 +202,8 @@ class FeedbackRequestViewSet(UserChecklistMixin, ActionsViewSet):
                 Prefetch(
                     "checklist_completions",
                     queryset=checklist_models.ChecklistCompletion.objects.prefetch_related(
-                        "answers__question__question_options"
+                        "answers__question__question_options",
+                        "answers__question__children__dependencies",
                     ),
                 )
             )

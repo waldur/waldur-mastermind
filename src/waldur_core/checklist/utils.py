@@ -570,7 +570,22 @@ def latest_answers_by_question(answers) -> dict:
     return latest
 
 
-def serialize_completion_answers(completion) -> list[dict]:
+def group_hidden_cells(group, answers, visibility: dict, checklist=None):
+    """``group.hidden_cells`` for ``answers`` (question id to answer).
+
+    ``visibility`` maps a checklist id to its ``get_visibility_questions()``
+    and is shared by the calls for many answers, so that each checklist's
+    top-level questions are read once, and only if a question of a group
+    depends on one. ``checklist`` is the group's, when the caller has it.
+    """
+    if group.checklist_id not in visibility:
+        visibility[group.checklist_id] = (
+            checklist or group.checklist
+        ).get_visibility_questions()
+    return group.hidden_cells(answers, visibility[group.checklist_id])
+
+
+def serialize_completion_answers(completion, visibility=None) -> list[dict]:
     """Render a checklist completion's answers as a list of read-only dicts.
 
     Each entry is ``{question_uuid, question, question_type, answer, modified}``,
@@ -579,19 +594,35 @@ def serialize_completion_answers(completion) -> list[dict]:
     value: for select-type questions the stored option UUIDs are resolved to labels
     via ``Question.get_answer_display``. ``modified`` is the answer's last save time.
 
-    Pass a completion whose ``answers__question__question_options`` are prefetched to
-    avoid N+1 queries.
+    A repeating group's rows leave out the cells the completion's answers
+    hide. ``visibility`` is as for ``group_hidden_cells``: share it between
+    the calls for many completions.
+
+    Pass a completion whose ``answers__question__question_options`` and
+    ``answers__question__children__dependencies`` are prefetched to avoid N+1
+    queries.
     """
+    if visibility is None:
+        visibility = {}
+    latest = latest_answers_by_question(completion.answers.all())
     answers = sorted(
-        latest_answers_by_question(completion.answers.all()).values(),
+        latest.values(),
         key=lambda answer: (answer.question.order, answer.question_id),
     )
+
+    def display(answer):
+        question = answer.question
+        if not question.is_repeating_group:
+            return question.get_answer_display(answer.answer_data)
+        hidden = group_hidden_cells(question, latest, visibility)
+        return question.get_answer_display(answer.answer_data, hidden)
+
     return [
         {
             "question_uuid": answer.question.uuid.hex,
             "question": answer.question.description,
             "question_type": answer.question.question_type,
-            "answer": answer.question.get_answer_display(answer.answer_data),
+            "answer": display(answer),
             "min_value": answer.question.min_value,
             "max_value": answer.question.max_value,
             "likert_scale_length": answer.question.likert_scale_length,

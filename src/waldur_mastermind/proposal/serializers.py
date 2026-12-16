@@ -7672,11 +7672,12 @@ def _scalar_display(value) -> str | None:
     return str(value)
 
 
-def answer_display(question, value):
+def answer_display(question, value, hidden=None):
     """An answer as text: option labels for select questions, file names and
-    sizes for file questions, a line per row for a repeating group."""
+    sizes for file questions, a line per row for a repeating group, without
+    the cells ``hidden`` (``Question.hidden_cells``) hides."""
     if question.question_type == checklist_enums.QuestionTypes.REPEATING_GROUP:
-        return question.group_answer_text(value, answer_display) or None
+        return question.group_answer_text(value, answer_display, hidden) or None
     if question.question_type in ("single_select", "multi_select"):
         option_uuids = value if isinstance(value, list) else [value]
         labels = list(
@@ -7707,7 +7708,9 @@ def answer_display(question, value):
 class TechnicalAssessmentAnswerSerializer(serializers.Serializer):
     """One reviewer's answer to a technical-assessment question, with a
     human-readable ``answer_display``: option labels for select questions,
-    file names and sizes for file questions."""
+    file names and sizes for file questions. A repeating group leaves out the
+    cells in the context's ``hidden_cells`` (group id to
+    ``Question.hidden_cells``)."""
 
     question_uuid = serializers.UUIDField(source="question.uuid")
     question_description = serializers.CharField(source="question.description")
@@ -7718,7 +7721,8 @@ class TechnicalAssessmentAnswerSerializer(serializers.Serializer):
 
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_answer_display(self, obj):
-        return answer_display(obj.question, obj.answer_data)
+        hidden = self.context.get("hidden_cells", {}).get(obj.question_id)
+        return answer_display(obj.question, obj.answer_data, hidden)
 
 
 class ContributionDelegationCandidateSerializer(serializers.Serializer):
@@ -7993,15 +7997,27 @@ class StepContributionWithAnswersSerializer(StepContributionSerializer):
         if completion is None:
             return []
         hidden = self._hidden_question_ids(obj)
+        latest = contributions.latest_answers(completion)
         answers = [
-            answer
-            for answer in contributions.latest_answers(completion).values()
-            if answer.question_id not in hidden
+            answer for answer in latest.values() if answer.question_id not in hidden
         ]
         answers = sorted(
             answers, key=lambda answer: (answer.question.order, answer.question_id)
         )
-        return TechnicalAssessmentAnswerSerializer(answers, many=True).data
+        # The cells of each group the form's answers hide.
+        hidden_cells = {}
+        if any(answer.question.is_repeating_group for answer in answers):
+            questions = getattr(obj, "_checklist_questions", {}).get(checklist.id)
+            if questions is None:
+                questions = list(checklist.get_visibility_questions())
+            hidden_cells = {
+                question.id: question.hidden_cells(latest, questions)
+                for question in questions
+                if question.is_repeating_group and question.id in latest
+            }
+        return TechnicalAssessmentAnswerSerializer(
+            answers, many=True, context={"hidden_cells": hidden_cells}
+        ).data
 
 
 class SubmitStepContributionSerializer(serializers.Serializer):

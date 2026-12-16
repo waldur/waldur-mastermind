@@ -1230,23 +1230,28 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         count = self.answered_count(answer_data)
         return count is not None and count >= minimum
 
-    def iter_group_rows(self, answer_data):
+    def iter_group_rows(self, answer_data, hidden: HiddenCells | None = None):
         """Each row of a repeating group's answer as ``(question, value)``
         pairs, in the order of the group's questions, leaving out what the row
-        does not answer and what its own answers hide (``row_hidden_ids``)."""
+        does not answer and what it hides: ``hidden`` (``hidden_cells``) for
+        the checklist's answers, or, without them, what the row's own answers
+        hide (``row_hidden_ids``)."""
         if not isinstance(answer_data, list):
             return
         children = self._children_with_dependencies()
-        row_rules = any(child.dependencies.all() for child in children)
+        row_rules = hidden is None and any(
+            child.dependencies.all() for child in children
+        )
         for row in answer_data:
             if not isinstance(row, dict):
                 continue
             cells = {utils.uuid_hex_or_none(key): value for key, value in row.items()}
-            row_hidden = (
-                self.row_hidden_ids(row, children=children)
-                if row_rules
-                else frozenset()
-            )
+            if hidden is not None:
+                row_hidden = hidden_in(hidden, row)
+            elif row_rules:
+                row_hidden = self.row_hidden_ids(row, children=children)
+            else:
+                row_hidden = frozenset()
             yield [
                 (child, cells[child.uuid.hex])
                 for child in children
@@ -1254,12 +1259,14 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                 and child.id not in row_hidden
             ]
 
-    def group_answer_text(self, answer_data, cell_text) -> str:
+    def group_answer_text(
+        self, answer_data, cell_text, hidden: HiddenCells | None = None
+    ) -> str:
         """A repeating group's answer as text: a line per row, each cell as
         ``question: value``, with ``cell_text(question, value)`` writing the
-        value."""
+        value. ``hidden`` is as for ``iter_group_rows``."""
         lines = []
-        for row in self.iter_group_rows(answer_data):
+        for row in self.iter_group_rows(answer_data, hidden):
             cells = []
             for child, value in row:
                 text = cell_text(child, value)
@@ -1600,7 +1607,9 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
 
         return False
 
-    def get_answer_display(self, answer_data: any) -> any:
+    def get_answer_display(
+        self, answer_data: any, hidden: HiddenCells | None = None
+    ) -> any:
         """
         Convert answer data to human-readable format.
 
@@ -1609,6 +1618,8 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
 
         Args:
             answer_data: Raw answer data (may contain UUIDs for select-type questions)
+            hidden: For a repeating group, the cells its rows hide, as for
+                ``iter_group_rows``
 
         Returns:
             Human-readable answer data (labels for select-type questions, original data for others)
@@ -1620,7 +1631,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                     child.uuid.hex: child.get_answer_display(value)
                     for child, value in row
                 }
-                for row in self.iter_group_rows(answer_data)
+                for row in self.iter_group_rows(answer_data, hidden)
             ]
 
         if self.question_type not in [
