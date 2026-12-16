@@ -15,16 +15,20 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 class OfferingActor:
     """Who changes an offering, with the request for the checks that read it."""
 
-    user: User
+    user: User | None
     call: Request | None = None
+    #: No caller stands behind the change: a deployment loads it. Checks on
+    #: the caller's rights do not apply then; checks on the data do. Set only
+    #: by ``system()``, never inferred from a missing request.
+    is_system: bool = False
 
     @classmethod
     def from_request(cls, request: Request) -> OfferingActor:
         return cls(user=cast(User, request.user), call=request)
 
     @classmethod
-    def system(cls, user: User) -> OfferingActor:
-        return cls(user=user)
+    def system(cls, user: User | None) -> OfferingActor:
+        return cls(user=user, is_system=True)
 
     @property
     def request(self) -> Request:

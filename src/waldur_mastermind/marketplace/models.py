@@ -15,6 +15,7 @@ from waldur_mastermind.marketplace.catalog.models import (  # noqa: F401
     CategoryGroup,
     CategoryHelpArticle,
     InternalNameValidator,
+    LoadedOffering,
     Offering,
     OfferingAccessEndpoint,
     OfferingAccessSubnet,
