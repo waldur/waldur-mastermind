@@ -4455,6 +4455,10 @@
     {
       "key": "infosystem.disaster_recovery",
       "value": true
+    },
+    {
+      "key": "user.show_micro_apps",
+      "value": true
     }
   ],
   "dr_stores": [

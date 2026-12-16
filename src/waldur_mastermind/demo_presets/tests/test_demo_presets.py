@@ -1661,6 +1661,9 @@ class OpenStackCloudPresetTest(test.APITestCase):
             "infosystem.resilience",
             "infosystem.cost_estimation",
             "infosystem.disaster_recovery",
+            # The costs and resilience pages are micro-apps, which are off
+            # until the operator offers them.
+            "user.show_micro_apps",
         ):
             with self.subTest(feature=key):
                 self.assertTrue(Feature.objects.get(key=key).value)
