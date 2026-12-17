@@ -517,6 +517,22 @@ class PATListFilterPublicCatalogTest(test.APITestCase):
         self.use_token(self.bound_customer)
         self.assertIn(restricted.uuid.hex, self.list_uuids())
 
+    def customer_facet(self):
+        facets = self.get("facets/?facet=customer")
+        (customer,) = [f for f in facets if f["name"] == "customer"]
+        return {v["value"].replace("-", ""): v["count"] for v in customer["values"]}
+
+    def test_facets_count_what_the_list_shows(self):
+        other = self.other_customer.uuid.hex
+
+        self.use_session()
+        self.assertIn(other, self.customer_facet())
+
+        self.use_token(self.bound_customer)
+        counts = self.customer_facet()
+        self.assertNotIn(other, counts)
+        self.assertEqual(counts.get(self.provider_offering.customer.uuid.hex), 1)
+
     def test_resource_offering_details_are_not_narrowed(self):
         # Outside the public catalog the plans are the user's, as before.
         CustomerRole.OWNER.add_permission(PermissionEnum.LIST_RESOURCES)

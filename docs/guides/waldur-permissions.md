@@ -824,6 +824,9 @@ that call `Model.objects.filter(...)` directly without going through
 endpoints — are **not** filtered. If you add such a view and it returns
 data for an entity in `TYPE_MAP`, call `PATScopeListFilter().filter_queryset(...)`
 on the queryset yourself before serialising.
+The `facets` action of `FacetsMixin` (`waldur_core.core.facets`) runs the
+view's backends itself, so it does this for the rows it counts: facets count
+what the list shows a bound token.
 
 ### Performance notes for scoped-PAT hot paths
 

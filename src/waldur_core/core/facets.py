@@ -49,6 +49,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from waldur_core.core.views import no_count_action
+from waldur_core.permissions.pat_filtering import PATScopeListFilter
 
 FACET_PARAM = "facet"
 FACET_LIMIT_PARAM = "facet_limit"
@@ -276,6 +277,9 @@ class FacetsMixin:
         for backend in self.filter_backends:
             if not issubclass(backend, DjangoFilterBackend):
                 queryset = backend().filter_queryset(request, queryset, self)
+        # The list's filter_queryset applies a personal access token's
+        # bindings after the view's backends; facets must count the same rows.
+        queryset = PATScopeListFilter().filter_queryset(request, queryset, self)
         filterset_class = DjangoFilterBackend().get_filterset_class(self, queryset)
 
         result = []
