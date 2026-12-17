@@ -14,19 +14,21 @@ from __future__ import annotations
 import base64
 import dataclasses
 import datetime
+import os
+import re
 from typing import Any
 from uuid import UUID
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.base import ContentFile
 from django.db import transaction
-from django.db.models import DecimalField
+from django.utils.text import get_valid_filename
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
 
+from waldur_core.core import events as domain_events
 from waldur_core.core import validators as core_validators
 from waldur_core.core.permissions import has_staff_access
-from waldur_core.core.serializers import HTMLCleanField
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission_on_any_source
 from waldur_core.structure import models as structure_models
@@ -38,6 +40,7 @@ from waldur_mastermind.marketplace import option_registry as option_types
 from waldur_mastermind.marketplace.catalog import (
     agent_configuration as agent_configuration_policy,
 )
+from waldur_mastermind.marketplace.catalog import events as catalog_events
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import (
     offering_checks,
@@ -51,8 +54,21 @@ from waldur_mastermind.marketplace.catalog.options import (
     option_order,
 )
 from waldur_mastermind.marketplace.catalog.services._common import OfferingActor
+from waldur_mastermind.marketplace.catalog.services._import_values import (
+    _clean_html_values,
+    _import_error,
+    _import_fields,
+    _import_list,
+    _import_lookup,
+    _import_mapping,
+    _import_value,
+)
 from waldur_mastermind.marketplace.catalog.services.components import (
     update_offering_component,
+)
+from waldur_mastermind.marketplace.catalog.services.configuration import (
+    _check_options_stay_paired,
+    _paired,
 )
 from waldur_mastermind.marketplace.enums import (
     SWAPPABLE_OFFERING_TYPES,
@@ -113,8 +129,17 @@ class _PartGate:
 
     def require_owner(self) -> None:
         """Files and organization groups: an owner of the organization."""
-        if not self.is_open:
+        if self.is_open:
+            return
+        try:
             structure_permissions.is_owner(self.actor.request, None, self.offering)
+        except rf_exceptions.PermissionDenied:
+            raise rf_exceptions.PermissionDenied(
+                _(
+                    "This import changes files or organization groups, which "
+                    "takes an owner of the organization."
+                )
+            ) from None
 
     def components(self) -> None:
         """Before a component changes."""
@@ -125,110 +150,6 @@ class _PartGate:
         """Before a plan or a price of it changes."""
         offering_checks.check_offering_owns_plans(self.offering)
         self.require(permission, ["customer"])
-
-
-def _import_error(path, message):
-    return rf_exceptions.ValidationError({path: [message]})
-
-
-def _import_mapping(value, path):
-    """Return an imported mapping; a missing or null one is empty."""
-    if value is None:
-        return {}
-    if not isinstance(value, dict):
-        raise _import_error(path, "Expected a mapping.")
-    return value
-
-
-def _import_list(data, key, path=None):
-    """Return the list of mappings stored under key.
-
-    A null section is treated as an absent one: it imports nothing, the same
-    way a null value is treated as an absent value everywhere else here.
-    """
-    path = path or key
-    items = data.get(key)
-    if items is None:
-        return []
-    if not isinstance(items, list):
-        raise _import_error(path, "Expected a list.")
-    for index, item in enumerate(items):
-        _import_mapping(item, f"{path}[{index}]")
-    return [item or {} for item in items]
-
-
-def _is_decimal(field) -> bool:
-    return isinstance(field, DecimalField)
-
-
-def _import_value(field: Any, value, path):
-    """Convert one imported value to the Python type of a model field.
-
-    Raises a 400 naming the field instead of letting the database reject it.
-    """
-    if isinstance(value, dict | list):
-        raise _import_error(path, "Expected a single value.")
-    if _is_decimal(field) and isinstance(value, float):
-        # The export writes decimals as numbers, so 0.05 arrives as a float.
-        # Parsed as a float it would keep its binary digits (0.05000...0277)
-        # and fail the digit checks; its shortest repr is the value meant.
-        value = repr(value)
-    try:
-        value = field.to_python(value)
-        if value not in field.empty_values:
-            if field.choices and value not in {
-                choice for choice, _label in field.flatchoices
-            }:
-                raise DjangoValidationError(
-                    f"'{value}' is not a valid choice.", code="invalid_choice"
-                )
-            field.run_validators(value)
-    except DjangoValidationError as e:
-        raise rf_exceptions.ValidationError({path: e.messages})
-    return value
-
-
-def _import_fields(model, data, field_names, path):
-    """Return the imported values of field_names that should be written.
-
-    A missing key, or null for a column that cannot hold null, is left out, so
-    the object keeps its current value on update and its model default on
-    create. A nullable column takes null as a value.
-    """
-    values = {}
-    for name in field_names:
-        if name not in data:
-            continue
-        field = model._meta.get_field(name)
-        value = data[name]
-        if value is None:
-            if field.null:
-                values[name] = None
-            continue
-        values[name] = _import_value(field, value, f"{path}.{name}")
-    return values
-
-
-def _clean_html_values(model, values, field_names, path):
-    """Clean the HTML among ``values``, as the API's serializers clean it."""
-    for name in field_names:
-        if not values.get(name):
-            continue
-        field = HTMLCleanField(
-            allow_blank=True, max_length=model._meta.get_field(name).max_length
-        )
-        try:
-            values[name] = field.run_validation(values[name])
-        except rf_exceptions.ValidationError as error:
-            raise rf_exceptions.ValidationError({f"{path}.{name}": error.detail})
-
-
-def _import_lookup(model, data, key, path):
-    """Return the required, non-empty value that identifies an imported object."""
-    value = data.get(key)
-    if value is None or value == "":
-        raise _import_error(f"{path}.{key}", "This field is required.")
-    return _import_value(model._meta.get_field(key), value, f"{path}.{key}")
 
 
 def _import_plugin_options(offering, import_data, params, actor, warnings):
@@ -242,13 +163,32 @@ def _import_plugin_options(offering, import_data, params, actor, warnings):
     ):
         if value is not None and not isinstance(value, dict):
             raise rf_exceptions.ValidationError({section: _("Expected a mapping.")})
-    if offering.pk and (plugin_options is not None or agent_configuration is not None):
-        _check_integration_import(offering, plugin_options or {}, actor)
-    plugin_options, agent_configuration = (
-        agent_configuration_policy.get().import_prepare(
-            offering, agent_configuration, plugin_options, warnings
-        )
+    policy = agent_configuration_policy.get()
+    # What the caller may see of the configuration: taking a right guess of a
+    # hidden one for an unchanged export would confirm it.
+    visible = (
+        offering.agent_configuration or {}
+        if actor.is_system
+        else policy.export(actor.request, offering)
     )
+
+    def unchanged():
+        return plugin_options in (
+            None,
+            offering.plugin_options,
+        ) and agent_configuration in (None, visible)
+
+    same = bool(offering.pk) and unchanged()
+    if offering.pk and not same:
+        _check_integration_import(offering, plugin_options or {}, actor)
+    plugin_options, agent_configuration = policy.import_prepare(
+        offering, agent_configuration, plugin_options, warnings
+    )
+    if same:
+        if unchanged():
+            return
+        # Legacy settings among the stored plugin options were moved.
+        _check_integration_import(offering, plugin_options or {}, actor)
 
     if plugin_options is not None:
         plugin_options = _validated_import_options(
@@ -270,6 +210,17 @@ def _import_plugin_options(offering, import_data, params, actor, warnings):
                         plugin_options[key] = existing.plugin_options[key]
             offering_checks.check_staff_only_plugin_options(
                 actor.request, existing, plugin_options, replace=True
+            )
+        stored_scope = existing and existing.plugin_options.get("account_scope")
+        if stored_scope and "account_scope" not in plugin_options:
+            # Left out, it would be cleared, which switches it: refused when
+            # the document asks for it (_check_integration_import).
+            plugin_options["account_scope"] = stored_scope
+            warnings.append(
+                _(
+                    "The document has no account_scope, so the offering keeps "
+                    "its own: change it with update_integration."
+                )
             )
         offering_checks.check_uses_robot_accounts(existing, plugin_options)
         offering_checks.check_api_key_options(existing, plugin_options)
@@ -294,6 +245,33 @@ def _import_plugin_options(offering, import_data, params, actor, warnings):
         offering.agent_configuration = agent_configuration_policy.get().import_validate(
             offering, agent_configuration, component_types
         )
+
+
+def _import_local_plugin_options(offering, plugin_options, actor, warnings):
+    """Of plugin options that another Waldur sets, write the ones this Waldur
+    sets itself; the others stay, with a warning when they differ."""
+    plugin_options = _import_mapping(plugin_options, "plugin_options")
+    local = plugins.manager.get_local_plugin_options(offering.type)
+    stored = offering.plugin_options or {}
+    changes = {
+        key: value
+        for key, value in plugin_options.items()
+        if key not in stored or stored[key] != value
+    }
+    if changes.keys() - local:
+        _warn_synced(["plugin_options"], warnings)
+    changes = {key: value for key, value in changes.items() if key in local}
+    if not changes:
+        return
+    _check_integration_import(offering, {}, actor)
+    changes = _validated_import_options(
+        catalog_serializers.MergedPluginOptionsSerializer,
+        changes,
+        "plugin_options",
+        warnings,
+        instance=offering,
+    )
+    offering.plugin_options = {**stored, **changes}
 
 
 def _check_integration_import(offering, plugin_options, actor):
@@ -326,15 +304,18 @@ def _check_integration_import(offering, plugin_options, actor):
         )
 
 
-def _validated_import_options(serializer_class, options, section, warnings):
+def _validated_import_options(
+    serializer_class, options, section, warnings, instance=None
+):
     """Validate one imported options section, keeping only the keys it names.
 
     A key no serializer declares is dropped, as an update through the API
-    would drop it, and reported as a warning.
+    would drop it, and reported as a warning. ``instance`` is the offering
+    for the checks that look at it.
     """
     if not isinstance(options, dict):
         raise rf_exceptions.ValidationError({section: _("Expected a mapping.")})
-    serializer = serializer_class(data=options)
+    serializer = serializer_class(instance, data=options)
     if not serializer.is_valid():
         raise rf_exceptions.ValidationError({section: serializer.errors})
     dropped = sorted(set(options) - set(serializer.fields))
@@ -520,12 +501,21 @@ def _import_offering_plans(offering, plans_data, gate: _PartGate):
         values = _import_fields(
             catalog_models.Plan, plan_data, PLAN_IMPORT_FIELDS, path
         )
-        _clean_html_values(catalog_models.Plan, values, _PLAN_HTML_FIELDS, path)
-        plan, created = catalog_models.Plan.objects.get_or_create(
-            offering=offering,
-            name=plan_name,
-            defaults=values,
+        # A name is not unique among an offering's plans.
+        named = list(offering.plans.filter(name=plan_name)[:2])
+        if len(named) > 1:
+            raise _import_error(
+                f"{path}.name", _("The offering has several plans of this name.")
+            )
+        plan = named[0] if named else None
+        created = plan is None
+        _clean_html_values(
+            catalog_models.Plan, values, _PLAN_HTML_FIELDS, path, stored=plan
         )
+        if plan is None:
+            plan = catalog_models.Plan.objects.create(
+                offering=offering, name=plan_name, **values
+            )
         plan_in_use = not created and offering_resources.get().plan_has_resources(plan)
 
         if created:
@@ -593,6 +583,37 @@ def _import_offering_plans(offering, plans_data, gate: _PartGate):
     return warnings
 
 
+def _holds_content(stored, content) -> bool:
+    """Whether the file field ``stored`` holds this base64 content already."""
+    if not stored:
+        return False
+    try:
+        # Decoded and measured first: a stored file is read only for a
+        # document that carries as much, not once per entry of a few bytes.
+        decoded = base64.b64decode(content)
+        if stored.size != len(decoded):
+            return False
+        with stored.open("rb") as stored_file:
+            return stored_file.read() == decoded
+    except (OSError, TypeError, ValueError):
+        # Unreadable on either side: let the import write it, or warn.
+        return False
+
+
+def _is_stored_as(stored, filename) -> bool:
+    """Whether ``stored`` may be what storing a file as ``filename`` gave: the
+    storage tidies the name, and adds a suffix to one that is taken."""
+    if not isinstance(filename, str):
+        return False
+    stem, extension = os.path.splitext(get_valid_filename(os.path.basename(filename)))
+    return bool(
+        re.fullmatch(
+            rf"{re.escape(stem)}(_[a-zA-Z0-9]{{7}})?{re.escape(extension)}",
+            os.path.basename(stored.name),
+        )
+    )
+
+
 def _import_offering_screenshots(offering, screenshots_data, gate: _PartGate):
     """Import offering screenshots."""
     warnings = []
@@ -608,19 +629,26 @@ def _import_offering_screenshots(offering, screenshots_data, gate: _PartGate):
         )
         description = values.get("description", "")
         existing = offering.screenshots.filter(name=screenshot_name).first()
+        image_content = screenshot_data.get("image_content")
         if existing is None:
             gate.require(PermissionEnum.CREATE_OFFERING_SCREENSHOT, ["customer"])
-        elif (
-            screenshot_data.get("image_content")
-            or values.get("description", existing.description) != existing.description
-        ):
-            gate.require(PermissionEnum.UPDATE_OFFERING_SCREENSHOT, ["customer"])
+        else:
+            # The image's file is named after the screenshot, whatever name
+            # the document gives it.
+            if image_content and _holds_content(existing.image, image_content):
+                image_content = None
+            if (
+                image_content
+                or values.get("description", existing.description)
+                != existing.description
+            ):
+                gate.require(PermissionEnum.UPDATE_OFFERING_SCREENSHOT, ["customer"])
 
         # Check if we have base64 content to import
-        if screenshot_data.get("image_content"):
+        if image_content:
             try:
                 # Decode base64 content
-                image_content = base64.b64decode(screenshot_data["image_content"])
+                image = base64.b64decode(image_content)
                 filename = (
                     screenshot_data.get("image_filename") or f"{screenshot_name}.png"
                 )
@@ -633,7 +661,7 @@ def _import_offering_screenshots(offering, screenshots_data, gate: _PartGate):
                 )
 
                 # Save the image content
-                screenshot.image.save(filename, ContentFile(image_content), save=True)
+                screenshot.image.save(filename, ContentFile(image), save=True)
 
                 if not created and "description" in values:
                     screenshot.description = description
@@ -671,17 +699,26 @@ def _import_offering_files(offering, files_data, gate: _PartGate):
         file_name = _import_lookup(
             catalog_models.OfferingFile, file_data, "name", f"files[{index}]"
         )
+        existing = offering.files.filter(name=file_name).first()
+        content = file_data.get("file_content")
         if (
-            file_data.get("file_content")
-            or not offering.files.filter(name=file_name).exists()
+            existing
+            and content
+            and (
+                not file_data.get("filename")
+                or _is_stored_as(existing.file, file_data["filename"])
+            )
+            and _holds_content(existing.file, content)
         ):
+            continue
+        if content or existing is None:
             gate.require_owner()
 
         # Check if we have base64 content to import
-        if file_data.get("file_content"):
+        if content:
             try:
                 # Decode base64 content
-                content = base64.b64decode(file_data["file_content"])
+                decoded = base64.b64decode(content)
                 filename = file_data.get("filename") or file_name
 
                 # Create or update file with content
@@ -692,7 +729,7 @@ def _import_offering_files(offering, files_data, gate: _PartGate):
                 )
 
                 # Save the file content
-                offering_file.file.save(filename, ContentFile(content), save=True)
+                offering_file.file.save(filename, ContentFile(decoded), save=True)
 
             except Exception as e:
                 warnings.append(f"Failed to import file '{file_name}': {str(e)}")
@@ -869,9 +906,6 @@ def _import_offering_data(import_data, params, actor: OfferingActor):
         catalog_models.Offering, offering_data, "name", "offering"
     )
     warnings: list[str] = []
-    _clean_html_values(
-        catalog_models.Offering, offering_values, _OFFERING_HTML_FIELDS, "offering"
-    )
     customer = _target_customer(params, actor.user)
     structure_utils.check_customer_blocked_or_archived(customer)
     category = _target_category(params, offering_data, warnings)
@@ -908,14 +942,24 @@ def _import_offering_data(import_data, params, actor: OfferingActor):
 
     # Set optional project
     project = params.get("project")
-    if project:
+    if project and project != offering.project:
         # The offering can be ordered in its project, so another
         # organization's project would open it to that organization.
         if project.customer_id != customer.id:
             raise rf_exceptions.ValidationError(
                 {"project": [_("The project belongs to another organization.")]}
             )
-        offering.project = project
+        if gate.is_open:
+            offering.project = project
+        else:
+            # As ``billable`` and ``shared``: the API sets it only when it
+            # creates an offering, and it opens the offering to the project.
+            warnings.append(
+                _(
+                    "The project was not imported: an import does not change "
+                    "the project of an existing offering."
+                )
+            )
 
     # Update JSON fields based on import parameters
     # Note: plugin_options, secret_options, and resource_options are exported
@@ -923,19 +967,28 @@ def _import_offering_data(import_data, params, actor: OfferingActor):
     # A null JSON section keeps the current value: the columns are not nullable.
     # Imported options go through the same serializers as create and
     # update_integration, so an import cannot store what the API refuses.
-    plugin_options = import_data.get("plugin_options")
     if params.get("import_plugin_options", True):
-        if "plugin_options" not in synced:
+        if "plugin_options" in synced:
+            _import_local_plugin_options(
+                offering, import_data.get("plugin_options"), actor, warnings
+            )
+        else:
             _import_plugin_options(offering, import_data, params, actor, warnings)
-        elif plugin_options not in (None, offering.plugin_options):
-            _warn_synced(["plugin_options"], warnings)
     if (
         params.get("import_secret_options", False)
         and import_data.get("secret_options") is not None
     ):
         _import_secret_options(offering, import_data, actor, warnings)
-    _import_option_forms(offering, offering_data, import_data, gate, synced, warnings)
+    forms_changed = _import_option_forms(
+        offering, offering_data, import_data, gate, synced, warnings
+    )
     _save_imported_offering(offering, actor)
+    if forms_changed and not created:
+        # As the option commands: resources get the values of the options
+        # they lack.
+        domain_events.publish(
+            catalog_events.OfferingResourceOptionsChanged(offering=offering)
+        )
     return gate, warnings
 
 
@@ -1027,6 +1080,13 @@ def _target_offering(offering_values, customer, category, params, actor, warning
         .first()
     )
 
+    _clean_html_values(
+        catalog_models.Offering,
+        offering_values,
+        _OFFERING_HTML_FIELDS,
+        "offering",
+        stored=existing_offering,
+    )
     if existing_offering:
         if not params.get("overwrite_existing", False):
             raise rf_exceptions.ValidationError(
@@ -1139,29 +1199,75 @@ def _import_secret_options(offering, import_data, actor, warnings):
     offering.secret_options = secret_options
 
 
-def _import_option_forms(offering, offering_data, import_data, gate, synced, warnings):
+def _import_option_form(form, path):
+    """An imported option form, in order; a 400 when it is not a mapping of
+    option mappings."""
+    form = _import_mapping(form, path)
+    for name, option in _import_mapping(form.get("options"), f"{path}.options").items():
+        if not isinstance(option, dict):
+            raise _import_error(f"{path}.options.{name}", "Expected a mapping.")
+    return option_order.normalize_options_order(form)
+
+
+def _set_option_forms(offering, forms, gate) -> bool:
+    """Set the order and resource option ``forms`` that the document changes,
+    as ``update_offering_options`` and ``update_offering_resource_options``
+    do: paired with each other, and with no pairing ended that a resource
+    depends on. Returns whether they change anything."""
+    if "options" in forms:
+        gate.require(PermissionEnum.UPDATE_OFFERING_OPTIONS)
+    options = forms.get("options", offering.options)
+    order_options = (options or {}).get("options")
+    resource_options = forms.get("resource_options", offering.resource_options)
+    if (resource_options or {}).get("options"):
+        try:
+            resource_options = _paired(resource_options, order_options)
+        except rf_exceptions.ValidationError:
+            # A change all the same: the permission for it is asked first.
+            gate.require(PermissionEnum.UPDATE_OFFERING_OPTIONS)
+            raise
+    if "options" not in forms and (
+        option_order.normalize_options_order(resource_options)
+        == option_order.normalize_options_order(offering.resource_options)
+    ):
+        # The document only lacked what the pairing adds.
+        return False
+    gate.require(PermissionEnum.UPDATE_OFFERING_OPTIONS)
+    if not gate.created:
+        _check_options_stay_paired(
+            offering, resource_options, order_options, gate.actor.user
+        )
+    offering.options = options
+    offering.resource_options = resource_options
+    return True
+
+
+def _import_option_forms(
+    offering, offering_data, import_data, gate, synced, warnings
+) -> bool:
     """Set the attributes and the order and resource option forms, in order
-    and with the provider's own sites and references."""
+    and with the provider's own sites and references. Returns whether a form
+    changed."""
     attributes = offering_data.get("attributes")
     if attributes is not None and attributes != offering.attributes:
         gate.require(PermissionEnum.UPDATE_OFFERING_ATTRIBUTES)
         offering.attributes = attributes
 
+    forms = {}
     for key, section in (
         ("options", offering_data),
         ("resource_options", import_data),
     ):
-        form = section.get(key)
-        if form is None:
+        if section.get(key) in (None, getattr(offering, key)):
             continue
-        stored = option_order.normalize_options_order(getattr(offering, key))
-        if option_order.normalize_options_order(form) == stored:
+        form = _import_option_form(section[key], key)
+        if form == option_order.normalize_options_order(getattr(offering, key)):
             continue
         if key in synced:
             _warn_synced([key], warnings)
             continue
-        gate.require(PermissionEnum.UPDATE_OFFERING_OPTIONS)
-        setattr(offering, key, form)
+        forms[key] = form
+    changed = bool(forms) and _set_option_forms(offering, forms, gate)
 
     # Imported options skip OfferingOptionsSerializer; their order still
     # has to name every option once, or forms leave some out.
@@ -1184,6 +1290,7 @@ def _import_option_forms(offering, offering_data, import_data, gate, synced, war
             )
         except rf_exceptions.ValidationError as e:
             raise rf_exceptions.ValidationError({key: e.detail})
+    return changed
 
 
 def _save_imported_offering(offering, actor: OfferingActor):
@@ -1246,6 +1353,72 @@ _SYNCED_SECTION = _(
 )
 
 
+def _differs(stored, model, data, field_names, path) -> bool:
+    """Whether an entry of the document sets a field to something else than
+    the ``stored`` object has. Only for a warning, so a value that cannot be
+    read is merely another one."""
+    try:
+        values = _import_fields(model, data, field_names, path)
+    except rf_exceptions.ValidationError:
+        return True
+    return any(getattr(stored, name) != value for name, value in values.items())
+
+
+def _components_differ(offering, components_data) -> bool:
+    stored = {component.type: component for component in offering.components.all()}
+    for index, data in enumerate(components_data):
+        component = stored.get(str(data.get("type")))
+        if component is None or _differs(
+            component,
+            catalog_models.OfferingComponent,
+            data,
+            COMPONENT_IMPORT_FIELDS,
+            f"components[{index}]",
+        ):
+            return True
+        if "spending_limit_periods" in data and (
+            data["spending_limit_periods"] or {}
+        ) != (component.spending_limit_periods or {}):
+            return True
+    return False
+
+
+def _plans_differ(offering, plans_data) -> bool:
+    # A plan replaced at its source leaves an archived one of the same name.
+    stored: dict[str, list] = {}
+    for plan in offering.plans.prefetch_related("components__component"):
+        stored.setdefault(plan.name, []).append(plan)
+    return any(
+        all(
+            _plan_differs(plan, data, f"plans[{index}]")
+            for plan in stored.get(str(data.get("name")), [])
+        )
+        for index, data in enumerate(plans_data)
+    )
+
+
+def _plan_differs(plan, data, path) -> bool:
+    if _differs(plan, catalog_models.Plan, data, PLAN_IMPORT_FIELDS, path):
+        return True
+    prices = {row.component.type: row for row in plan.components.all()}
+    path = f"{path}.components"
+    try:
+        rows = _import_list(data, "components", path)
+    except rf_exceptions.ValidationError:
+        return True
+    for index, row in enumerate(rows):
+        price = prices.get(str(row.get("component_type")))
+        if price is None or _differs(
+            price,
+            catalog_models.PlanComponent,
+            row,
+            PLAN_COMPONENT_IMPORT_FIELDS,
+            f"{path}[{index}]",
+        ):
+            return True
+    return False
+
+
 def import_offering_document(
     *, import_data: dict[str, Any], params: dict[str, Any], actor: OfferingActor
 ) -> OfferingImport:
@@ -1277,14 +1450,14 @@ def import_offering_document(
                     _import_offering_components(offering, components_data, gate)
                 )
                 sections.extend(str(c["type"]) for c in components_data)
-            elif components_data:
+            elif _components_differ(offering, components_data):
                 warnings.append(_SYNCED_SECTION % {"section": _("components")})
         if params.get("import_plans", True) and "plans" in import_data:
             plans_data = _import_list(import_data, "plans")
             if gate.created or plugins.manager.can_manage_plans(offering.type):
                 warnings.extend(_import_offering_plans(offering, plans_data, gate))
                 sections.append("plans")
-            elif plans_data:
+            elif _plans_differ(offering, plans_data):
                 warnings.append(_SYNCED_SECTION % {"section": _("plans")})
         for section, switch, importer in _SECTIONS:
             if params.get(switch, True) and section in import_data:

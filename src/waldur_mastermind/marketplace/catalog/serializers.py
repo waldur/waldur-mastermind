@@ -6171,7 +6171,7 @@ class ExportComponentDataSerializer(serializers.Serializer):
     measured_unit = serializers.CharField()
     unit_factor = serializers.FloatField(allow_null=True)
     limit_period = serializers.CharField(allow_null=True, allow_blank=True)
-    limit_amount = serializers.IntegerField(allow_null=True)
+    limit_amount = serializers.FloatField(allow_null=True)
     limit_increase_only = serializers.BooleanField()
     article_code = serializers.CharField(allow_blank=True)
     backend_id = serializers.CharField(allow_blank=True)

@@ -35,6 +35,7 @@ class MarketplaceRemoteConfig(AppConfig):
                 plan_fields_that_cannot_be_edited=constants.PLAN_FIELDS,
                 can_manage_plans=False,
                 synced_offering_fields=constants.OFFERING_FIELDS,
+                local_plugin_options=constants.LOCAL_PLUGIN_OPTIONS,
                 secret_options_serializer=serializers.RemoteServiceSecretOptionsSerializer,
             )
         )

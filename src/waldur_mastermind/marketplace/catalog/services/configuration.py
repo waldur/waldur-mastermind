@@ -449,19 +449,7 @@ def update_offering_resource_options(
         offering = _lock_offering(offering)
         order_options = (offering.options or {}).get("options")
         resource_options = _paired(resource_options, order_options)
-        removed = derived_limits.paired_resource_options(
-            offering.resource_options, order_options
-        ) - derived_limits.paired_resource_options(resource_options, order_options)
-        for name in sorted(removed):
-            refusing = dependents.refusals(
-                dependents.Changes.OPTION_UNPAIRED,
-                dependents.OfferingOption(offering, name),
-                actor,
-            )
-            if refusing:
-                raise rf_exceptions.ValidationError(
-                    {"resource_options": [dependents.summary(refusing)]}
-                )
+        _check_options_stay_paired(offering, resource_options, order_options, actor)
         offering.resource_options = resource_options
         offering.save()
         # Resources created before a k8s_egress_rules option was added get
@@ -470,6 +458,24 @@ def update_offering_resource_options(
             catalog_events.OfferingResourceOptionsChanged(offering=offering)
         )
     return offering
+
+
+def _check_options_stay_paired(offering, resource_options, order_options, actor):
+    """Refuse forms that end a pairing ``offering`` has while something
+    depending on it forbids that for ``actor``."""
+    removed = derived_limits.paired_resource_options(
+        offering.resource_options, (offering.options or {}).get("options")
+    ) - derived_limits.paired_resource_options(resource_options, order_options)
+    for name in sorted(removed):
+        refusing = dependents.refusals(
+            dependents.Changes.OPTION_UNPAIRED,
+            dependents.OfferingOption(offering, name),
+            actor,
+        )
+        if refusing:
+            raise rf_exceptions.ValidationError(
+                {"resource_options": [dependents.summary(refusing)]}
+            )
 
 
 def _paired(resource_options, order_options):

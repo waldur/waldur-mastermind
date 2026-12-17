@@ -1,10 +1,14 @@
 import base64
+import copy
 import textwrap
 from decimal import Decimal
+from unittest import mock
 
 import yaml
 from ddt import data, ddt
 from django.contrib.contenttypes.models import ContentType
+from django.core.files.base import ContentFile
+from django.db.models.fields.files import FieldFile
 from django.urls import reverse
 from rest_framework import status, test
 
@@ -36,6 +40,9 @@ from waldur_mastermind.marketplace.import_fields import (
     TERMS_OF_SERVICE_IMPORT_FIELDS,
 )
 from waldur_mastermind.marketplace.tests import factories, fixtures
+from waldur_mastermind.marketplace.tests.test_derived_limits import (
+    PAIRED_RESOURCE_OPTIONS,
+)
 
 
 def make_service_provider(customer):
@@ -2041,12 +2048,15 @@ class ExistingOfferingPartsTest(test.APITestCase):
         for part, (permission, document) in CHANGED_PARTS.items():
             with self.subTest(part=part):
                 self.role.add_permission(permission)
+                before = self.exported()
 
                 response = self.import_document(document)
 
                 self.assertEqual(
                     response.status_code, status.HTTP_200_OK, response.data
                 )
+                self.offering.refresh_from_db()
+                self.assertNotEqual(self.exported(), before)
 
     def test_an_unchanged_export_needs_no_further_permission(self):
         document = yaml.safe_load(yaml.safe_dump(self.exported()))
@@ -2054,6 +2064,239 @@ class ExistingOfferingPartsTest(test.APITestCase):
         response = self.import_document(document)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def export_as_staff(self):
+        self.client.force_authenticate(self.fixture.staff)
+        response = self.client.post(
+            factories.OfferingFactory.get_url(self.offering, "export_offering")
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return response.data["export_data"]
+
+    def test_an_unchanged_default_export_needs_no_further_permission(self):
+        """With what the default export holds and the API did not store: an
+        image, a file, plugin options, zero coordinates, a fractional limit
+        and HTML from before it was cleaned."""
+        self.offering.latitude = 51.5
+        self.offering.longitude = 0.0
+        self.offering.description = "R & D "
+        self.offering.plugin_options = {"account_scope": "offering"}
+        self.offering.save()
+        self.offering.plans.update(description="R & D ")
+        self.offering.components.update(limit_amount="7.35")
+        screenshot = self.offering.screenshots.get()
+        screenshot.image.save("front.png", ContentFile(b"image"), save=True)
+        guide = models.OfferingFile.objects.create(offering=self.offering, name="Guide")
+        guide.file.save("guide.txt", ContentFile(b"guide"), save=True)
+        names = (screenshot.image.name, guide.file.name)
+
+        response = self.import_document(self.export_as_staff())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["warnings"], [])
+        self.offering.refresh_from_db()
+        self.assertEqual(self.offering.longitude, 0.0)
+        self.assertEqual(self.offering.description, "R & D ")
+        self.assertEqual(self.offering.components.get().limit_amount, Decimal("7.35"))
+        screenshot.refresh_from_db()
+        guide.refresh_from_db()
+        self.assertEqual((screenshot.image.name, guide.file.name), names)
+
+    def test_changed_content_needs_the_permission(self):
+        screenshot = self.offering.screenshots.get()
+        screenshot.image.save("front.png", ContentFile(b"image"), save=True)
+        guide = models.OfferingFile.objects.create(offering=self.offering, name="Guide")
+        guide.file.save("guide.txt", ContentFile(b"guide"), save=True)
+        document = self.export_as_staff()
+        changed = base64.b64encode(b"other").decode()
+
+        for section, key in (
+            ("screenshots", "image_content"),
+            ("files", "file_content"),
+        ):
+            with self.subTest(section=section):
+                entry = {**document[section][0], key: changed}
+
+                response = self.import_document({section: [entry]})
+
+                self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.assertIn("takes an owner", str(response.data))
+        self.role.add_permission(PermissionEnum.UPDATE_OFFERING_SCREENSHOT)
+        response = self.import_document(
+            {"screenshots": [{**document["screenshots"][0], "image_content": changed}]}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        screenshot.refresh_from_db()
+        self.assertEqual(screenshot.image.read(), b"other")
+
+    def test_the_same_content_is_not_stored_again(self):
+        """Whatever file name the document gives an image, and whatever suffix
+        the storage gave a file."""
+        content = base64.b64encode(b"content").decode()
+        other = models.OfferingFile.objects.create(
+            offering=factories.OfferingFactory(), name="Guide"
+        )
+        other.file.save("my guide.txt", ContentFile(b"other"), save=True)
+        document = {
+            "screenshots": [
+                {"name": "Front", "image_content": content, "image_filename": "a.png"}
+            ],
+            "files": [
+                {"name": "Guide", "file_content": content, "filename": "my guide.txt"}
+            ],
+        }
+        response = self.import_document(document, user=self.fixture.staff)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        screenshot = self.offering.screenshots.get()
+        guide = self.offering.files.get()
+        self.assertNotEqual(guide.file.name, other.file.name)
+
+        response = self.import_document(document)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.role.add_permission(PermissionEnum.UPDATE_OFFERING_SCREENSHOT)
+        document["screenshots"][0]["description"] = "The front page"
+        response = self.import_document(document)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self.offering.screenshots.get().description, "The front page")
+        self.assertEqual(self.offering.screenshots.get().image, screenshot.image)
+        self.assertEqual(self.offering.files.get().file, guide.file)
+
+        # Under another name it is another file.
+        document["files"][0]["filename"] = "manual.txt"
+        response = self.import_document(document)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_a_stored_file_is_read_only_for_as_much_content(self):
+        self.role.add_permission(PermissionEnum.UPDATE_OFFERING_SCREENSHOT)
+        screenshot = self.offering.screenshots.get()
+        screenshot.image.save("front.png", ContentFile(b"image" * 10), save=True)
+
+        with mock.patch.object(FieldFile, "open") as opened:
+            response = self.import_document(
+                {
+                    "screenshots": [
+                        {"name": "Front", "image_content": "a"} for _ in range(3)
+                    ]
+                }
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(len(response.data["warnings"]), 3)
+        opened.assert_not_called()
+
+    def test_a_guess_of_a_hidden_agent_configuration_is_not_confirmed(self):
+        configuration = {"backend_settings": {"default_account": "root"}}
+        self.offering.type = SITE_AGENT_OFFERING
+        self.offering.agent_configuration = configuration
+        self.offering.save()
+
+        for guess in (configuration, {}, {"backend_settings": {}}):
+            with self.subTest(guess=guess):
+                response = self.import_document({"agent_configuration": guess})
+                self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_stored_legacy_settings_are_moved(self):
+        self.role.add_permission(PermissionEnum.UPDATE_OFFERING_INTEGRATION)
+        self.offering.plugin_options = {"default_account": "root"}
+        self.offering.save()
+
+        response = self.import_document(
+            {
+                "offering": {"type": SITE_AGENT_OFFERING},
+                "plugin_options": {"default_account": "root"},
+            },
+            user=self.fixture.staff,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.offering.refresh_from_db()
+        self.assertEqual(self.offering.plugin_options, {})
+        self.assertEqual(
+            self.offering.agent_configuration,
+            {"backend_settings": {"default_account": "root"}},
+        )
+
+    def test_the_permission_comes_before_what_cannot_be_paired(self):
+        document = {"resource_options": copy.deepcopy(PAIRED_RESOURCE_OPTIONS)}
+
+        response = self.import_document(document)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.role.add_permission(PermissionEnum.UPDATE_OFFERING_OPTIONS)
+        response = self.import_document(document)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_an_infinite_number_is_refused(self):
+        response = self.import_document(
+            {"components": [{"type": "cpu", "unit_factor": float("inf")}]}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("components[0].unit_factor", response.data)
+
+    def test_changed_plugin_options_need_the_integration_permission(self):
+        document = {"plugin_options": {"auto_approve_remote_orders": True}}
+
+        response = self.import_document(document)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.role.add_permission(PermissionEnum.UPDATE_OFFERING_INTEGRATION)
+        response = self.import_document(document)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.offering.refresh_from_db()
+        self.assertTrue(self.offering.plugin_options["auto_approve_remote_orders"])
+
+    def test_the_project_is_kept_with_a_warning(self):
+        project = structure_factories.ProjectFactory(customer=self.customer)
+        for user in (self.user, self.fixture.staff):
+            with self.subTest(staff=user.is_staff):
+                response = self.import_document({}, user=user, project=project.uuid.hex)
+
+                self.assertEqual(
+                    response.status_code, status.HTTP_200_OK, response.data
+                )
+                self.assertIn("project was not imported", str(response.data))
+                self.offering.refresh_from_db()
+                self.assertIsNone(self.offering.project)
+
+        response = self.import_document(
+            {"offering": {"name": "New"}}, project=project.uuid.hex
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(models.Offering.objects.get(name="New").project, project)
+
+    def test_an_account_scope_left_out_is_kept(self):
+        self.role.add_permission(PermissionEnum.UPDATE_OFFERING_INTEGRATION)
+        self.offering.plugin_options = {"account_scope": "offering"}
+        self.offering.save()
+
+        response = self.import_document({"plugin_options": {}})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertIn("account_scope", str(response.data["warnings"]))
+        self.offering.refresh_from_db()
+        self.assertEqual(self.offering.plugin_options["account_scope"], "offering")
+
+    def test_several_plans_of_one_name_are_refused(self):
+        factories.PlanFactory(offering=self.offering, name="Default")
+
+        response = self.import_document({"plans": [{"name": "Default"}]})
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("plans[0].name", response.data)
+
+    def test_option_forms_of_another_shape_are_refused(self):
+        for form in (5, ["a"], "a", {"options": ["a"]}, {"options": {"a": 5}}):
+            for document in (
+                {"offering": {"options": form}},
+                {"resource_options": form},
+            ):
+                with self.subTest(document=document):
+                    response = self.import_document(document, user=self.fixture.staff)
+
+                    self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_a_new_offering_needs_only_the_permission_to_create_it(self):
         document = {"offering": {"name": "New"}}
