@@ -233,6 +233,21 @@ class ResourceTemplateEnforcementTestCase(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("not been confirmed", str(response.data))
 
+    def test_template_linked_to_another_calls_offering_refused(self):
+        # Such links were possible before templates were held to their call.
+        other_offering = proposal_factories.RequestedOfferingFactory(
+            call=proposal_factories.CallFactory(),
+            state=RequestedOfferingStates.ACCEPTED,
+        )
+        self.basic.requested_offering = other_offering
+        self.basic.save(update_fields=["requested_offering"])
+
+        response = self.request_template(self.basic)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("call_resource_template_uuid", response.data)
+        self.assertFalse(self.proposal.requestedresource_set.exists())
+
     def test_submit_refused_with_a_template_requested_twice(self):
         for _ in range(2):
             proposal_factories.RequestedResourceFactory(
