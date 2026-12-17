@@ -112,6 +112,7 @@ from waldur_mastermind.proposal.models import (
     CallDocument,
     CallManagingOrganisation,
     CallOfferingComponent,
+    CallOwnedForm,
     CallPanel,
     CallProposalRole,
     CallResourcePool,
@@ -447,6 +448,9 @@ class Command(BaseCommand):
             ),
             "call_workflow_steps": self.log_export_step(
                 "call_workflow_steps", self.export_call_workflow_steps
+            ),
+            "call_owned_forms": self.log_export_step(
+                "call_owned_forms", self.export_call_owned_forms
             ),
             "call_coi_configurations": self.log_export_step(
                 "call_coi_configurations", self.export_call_coi_configurations
@@ -1701,12 +1705,15 @@ class Command(BaseCommand):
     def export_checklists(self):
         """Export checklist data."""
         checklists = []
-        for checklist in Checklist.objects.order_by("name"):
+        for checklist in Checklist.objects.select_related("organization").order_by(
+            "name"
+        ):
             checklist_data = {
                 "uuid": checklist.uuid.hex,
                 "name": checklist.name,
                 "description": checklist.description,
                 "checklist_type": checklist.checklist_type,
+                "organization_uuid": _uuid(checklist.organization),
                 "created": checklist.created.isoformat() if checklist.created else None,
                 "modified": checklist.modified.isoformat()
                 if checklist.modified
@@ -2331,6 +2338,18 @@ class Command(BaseCommand):
             for role in CallProposalRole.objects.select_related("call").order_by(
                 "call__name", "key"
             )
+        ]
+
+    def export_call_owned_forms(self):
+        """The forms calls own: whoever may update the call edits them."""
+        return [
+            {
+                "call_uuid": owned.call.uuid.hex,
+                "checklist_uuid": owned.checklist.uuid.hex,
+            }
+            for owned in CallOwnedForm.objects.select_related(
+                "call", "checklist"
+            ).order_by("call__uuid", "checklist__uuid")
         ]
 
     def export_call_workflow_steps(self):
