@@ -340,6 +340,13 @@ MAIL_TYPES = (
                 "",
             ),
             (
+                "released_reports",
+                "The reports released to the applicant that they read now, "
+                "such as the final feedback: each with step_name and text, "
+                "the text they read on the proposal.",
+                [],
+            ),
+            (
                 "allocated_resources",
                 "The resources granted: each with name, provider_name and plan_name.",
                 [],

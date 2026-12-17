@@ -6909,6 +6909,14 @@ class ProposalSerializer(
             ):
                 outcome = None
             instance.proposal = obj
+            if reader == "applicant" and access.awaits_results(instance):
+                # Still under evaluation to them, as on the step list.
+                if status in (
+                    WorkflowStepInstanceStatuses.COMPLETED,
+                    WorkflowStepInstanceStatuses.EXPIRED,
+                ):
+                    status = WorkflowStepInstanceStatuses.ACTIVE
+                outcome = None
             audience = ProposalWorkflowStepInstanceSerializer.label_audience(
                 request.user, instance, access, side=reader
             )
@@ -12869,6 +12877,7 @@ class CallWorkflowStepSerializer(
             "min_reviewers",
             "min_score_threshold",
             "applicant_visible",
+            "applicant_visibility_timing",
             "completer",
             "responsible_role",
             "completer_proposal_role",
@@ -13301,6 +13310,11 @@ class CallWorkflowStepSerializer(
             )
         candidate.status_labels = self._current(attrs, "status_labels", {}) or {}
         candidate.applicant_visible = self._current(attrs, "applicant_visible", False)
+        candidate.applicant_visibility_timing = self._current(
+            attrs,
+            "applicant_visibility_timing",
+            enums.ApplicantVisibilityTimings.ON_COMPLETION,
+        )
         if self.instance is not None:
             self._refuse_applicant_rules_on_internal_step(attrs, candidate)
         if "input_steps" in attrs:
@@ -13929,6 +13943,17 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
         slug_field="uuid", read_only=True, allow_null=True
     )
     applicant_visible = serializers.SerializerMethodField()
+    applicant_visibility_timing = serializers.ChoiceField(
+        source="call_step.applicant_visibility_timing",
+        choices=enums.ApplicantVisibilityTimings.CHOICES,
+        read_only=True,
+        help_text=(
+            "When the applicant learns how the step ended: on_completion, or "
+            "at_results_publication -- until the proposal's decision is "
+            "released, the applicant side reads the step as active, without "
+            "outcome, completion or released report."
+        ),
+    )
     duration_in_days = serializers.SerializerMethodField()
     is_required = serializers.SerializerMethodField()
     rejection_reason = serializers.SerializerMethodField()
@@ -14128,6 +14153,7 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             "completed_by",
             "deadline",
             "applicant_visible",
+            "applicant_visibility_timing",
             "duration_in_days",
             "is_required",
             "checklist_status",
@@ -14254,6 +14280,23 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             data["rejection_reason"] = None
             data["completed_at"] = None
             data["completed_by"] = None
+        # A step shown at results publication is still under evaluation, as
+        # far as the applicant side can tell, until the proposal's decision
+        # is released: whatever it concluded, and a report released in
+        # advance, wait for that.
+        if self._withholds_until_results(instance):
+            if instance.status in (
+                WorkflowStepInstanceStatuses.COMPLETED,
+                WorkflowStepInstanceStatuses.EXPIRED,
+            ):
+                data["status"] = WorkflowStepInstanceStatuses.ACTIVE
+                data["completed_at"] = None
+            data["decided_automatically"] = False
+            data["outcome"] = None
+            data["outcome_reason"] = ""
+            data["rejection_reason"] = None
+            data["completed_by"] = None
+            data["released_at"] = None
         # The view leaves the flag out for readers it does not narrow.
         if "can_view_step_outcome" in self.context and not self._context_flag(
             "can_view_step_outcome", instance
@@ -14304,6 +14347,38 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             return False
         access = access or contributions.Access(user)
         return access.offering_scope(instance.proposal) is not None
+
+    def _withholds_until_results(self, instance) -> bool:
+        request = self.context.get("request")
+        if request is None:
+            return False
+        return self.withholds_until_results_from(
+            request.user,
+            instance,
+            access=contributions.access_for(request),
+            readers=self.context.setdefault("_reads_from_outside", {}),
+        )
+
+    @classmethod
+    def withholds_until_results_from(
+        cls, user, instance, access=None, readers=None
+    ) -> bool:
+        """Whether ``user``, reading ``instance`` from the applicant's side,
+        is kept from how it ended until the proposal's decision is released
+        (``contributions.awaits_results``): the applicant team, and a
+        provider reading the proposal from outside the evaluation on a step
+        whose work they do not hold. The call team and the evaluators read
+        it as it is. Mail about the step tells them no more."""
+        call_step = instance.call_step
+        if call_step is None or not call_step.shown_at_results_publication:
+            return False
+        access = access or contributions.Access(user)
+        reader = cls.reader_side(user, instance.proposal, access, readers)
+        if reader is None:
+            return False
+        if reader == "outside" and access.holds_step_work(instance):
+            return False
+        return access.awaits_results(instance)
 
     def _hides_internal_step(self, instance) -> bool:
         request = self.context.get("request")
@@ -16645,6 +16720,13 @@ class WorkflowDescriptionChecklistSerializer(serializers.Serializer):
 
 class WorkflowDescriptionApplicantSerializer(serializers.Serializer):
     visible = serializers.BooleanField()
+    visibility_timing = serializers.ChoiceField(
+        choices=enums.ApplicantVisibilityTimings.CHOICES,
+        help_text=(
+            "When the applicant learns how the step ended: on its completion, "
+            "or once the proposal's decision is released to them."
+        ),
+    )
     label_kind = serializers.ChoiceField(
         choices=[
             "configured",

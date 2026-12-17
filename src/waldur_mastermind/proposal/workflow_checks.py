@@ -49,6 +49,7 @@ from waldur_mastermind.proposal import (
 from waldur_mastermind.proposal import workflow_description as wd
 from waldur_mastermind.proposal.enums import (
     AWARD_RESPONSE_KEY,
+    ApplicantVisibilityTimings,
     AutomaticDecisionGuards,
     BudgetEnforcement,
     ContributionOutcomes,
@@ -1342,6 +1343,52 @@ def input_not_earlier(context):
                         "input": source["name"] if source else input_key,
                     },
                     [_ref("step", "input_steps", key, detail=input_key)],
+                )
+            )
+    return findings
+
+
+@rule(
+    "applicant_input_at_results",
+    WARNING,
+    gettext_lazy("Applicant reads a step shown at results publication"),
+)
+def applicant_input_at_results(context):
+    """An applicant step reading a step whose outcome the applicant learns
+    only at results publication (``applicant_visibility_timing``): the
+    timing holds for its outputs too, so the applicant reads that input as
+    still under evaluation when they act on it."""
+    findings = []
+    for step in context.enabled:
+        if (
+            step["kind"] != StepKinds.APPLICANT_ACTION
+            and step["completer"] != ResponsibleRoles.APPLICANT
+        ):
+            continue
+        for input_key in step["input_steps"]:
+            source = context.by_key.get(input_key)
+            if (
+                source is None
+                or source["applicant"]["visibility_timing"]
+                != ApplicantVisibilityTimings.AT_RESULTS_PUBLICATION
+            ):
+                continue
+            findings.append(
+                context.finding(
+                    step["key"],
+                    "input_steps",
+                    _(
+                        "Applicant step '%(step)s' reads step '%(input)s', which "
+                        "is shown to the applicant at results publication: the "
+                        "applicant won't read it until the results are "
+                        "published. Show '%(input)s' on completion if the "
+                        "applicant is to answer it."
+                    )
+                    % {"step": step["name"], "input": source["name"]},
+                    [
+                        _ref("step", "input_steps", step["key"], detail=input_key),
+                        _ref("step", "applicant_visibility_timing", input_key),
+                    ],
                 )
             )
     return findings

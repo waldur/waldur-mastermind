@@ -18,7 +18,10 @@ An assessment step configured ``release_to_applicant`` -- a consolidated
 report, final feedback -- is released to the applicant once completed, by its
 completer or a call manager, with an edited text if they wish. Released, it
 is the applicant's to read whatever the call says about reviews; before, it
-is not.
+is not. On a step shown at results publication
+(``CallWorkflowStep.applicant_visibility_timing``) the release prepares the
+text in advance: the applicant reads it once the proposal's decision is
+released to them, with the results.
 """
 
 import dataclasses
@@ -159,9 +162,13 @@ def step_outputs(user, instance, access=None):
             and contributions.is_input_output(contribution, side, access)
         ]
         contributions.prefetch_answers(readable)
+        # The reviews of a step shown at results publication wait for the
+        # decision's release on the applicant's side, as its contributions
+        # do (``contributions.is_input_output``).
         reviews = (
             _submitted_reviews(input_instance)
             if _collects_reviews(input_instance.call_step)
+            and not (applicant_side and access.awaits_results(input_instance))
             else []
         )
         outputs.append(StepOutput(input_instance, readable, reviews, applicant_side))
@@ -281,6 +288,25 @@ def released_instances(proposal):
         .select_related("call_step__checklist", "released_by")
         .order_by("order", "id")
     )
+
+
+def applicant_released_instances(proposal):
+    """The proposal's step instances whose released report the applicant
+    team reads now, in path order: none while the decision is held, and a
+    step shown at results publication only once the decision is released to
+    the applicant -- as ``released_reports`` answers them."""
+    if proposal.decision_held:
+        return []
+    released = None
+    instances = []
+    for instance in released_instances(proposal):
+        if instance.call_step.shown_at_results_publication:
+            if released is None:
+                released = proposal.results_released()
+            if not released:
+                continue
+        instances.append(instance)
+    return instances
 
 
 def reads_as_call_team(user, proposal) -> bool:

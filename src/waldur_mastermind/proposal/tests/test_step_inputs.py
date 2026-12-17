@@ -31,11 +31,13 @@ from waldur_mastermind.proposal import (
     workflow_service,
 )
 from waldur_mastermind.proposal.enums import (
+    ApplicantVisibilityTimings,
     CallStates,
     ContributorSources,
     NotificationRuleTriggers,
     OutcomeSets,
     ProposalRoleEligibility,
+    ProposalStates,
     ResponsibleRoles,
     StepContributionStatuses,
     StepKinds,
@@ -357,6 +359,51 @@ class ApplicantResponseTest(StepInputsTestMixin, test.APITestCase):
         self.assertEqual(response.data[2]["step"]["outcome"], "no_response")
 
 
+class ApplicantInputShownAtResultsTest(StepInputsTestMixin, test.APITestCase):
+    """An applicant step reading a step shown at results publication: the
+    step's timing is the call's configuration, so the applicant reads it as
+    still under evaluation until the decision is released -- its
+    contributions and its reviews alike. The workflow check warns of it."""
+
+    def test_contributions_wait_for_the_results(self):
+        self.questions_step.applicant_visibility_timing = (
+            ApplicantVisibilityTimings.AT_RESULTS_PUBLICATION
+        )
+        self.questions_step.save()
+        self.reach_response_step()
+        response = self.inputs(self.applicant, self.response_step)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        review_output, questions_output = response.data
+        self.assertEqual(
+            questions_output["step"]["status"], WorkflowStepInstanceStatuses.ACTIVE
+        )
+        self.assertEqual(questions_output["contributions"], [])
+        # The other input is read as before.
+        self.assertEqual(len(review_output["reviews"]), 1)
+        # Those evaluating the proposal read it all.
+        response = self.inputs(self.manager, self.response_step)
+        _review_output, questions_output = response.data
+        self.assertEqual(len(questions_output["contributions"]), 1)
+
+    def test_reviews_wait_for_the_results(self):
+        self.review_step.applicant_visibility_timing = (
+            ApplicantVisibilityTimings.AT_RESULTS_PUBLICATION
+        )
+        self.review_step.save()
+        self.reach_response_step()
+        response = self.inputs(self.applicant, self.response_step)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        review_output, questions_output = response.data
+        self.assertEqual(
+            review_output["step"]["status"], WorkflowStepInstanceStatuses.ACTIVE
+        )
+        self.assertEqual(review_output["reviews"], [])
+        self.assertEqual(len(questions_output["contributions"]), 1)
+        response = self.inputs(self.manager, self.response_step)
+        review_output, _questions_output = response.data
+        self.assertEqual(len(review_output["reviews"]), 1)
+
+
 class EvaluatorInputsTest(StepInputsTestMixin, test.APITestCase):
     def test_rapporteurs_read_the_reviews_questions_and_response(self):
         self.reach_response_step()
@@ -629,6 +676,37 @@ class ReleaseTest(StepInputsTestMixin, test.APITestCase):
         self.assertFalse(contributions.user_can_read(self.applicant, contribution))
         [report] = self.released(self.manager)
         self.assertEqual(len(report["contributions"]), 1)
+
+    def test_the_results_mail_carries_the_report_as_written(self):
+        self.reach_consolidated_step()
+        # Released as written: no edited text stands in for the report.
+        response = self.release(self.manager)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        [report] = self.released(self.applicant)
+        self.assertEqual(report["text"], "")
+        [contribution] = report["contributions"]
+        [answer] = contribution["answers"]
+
+        [mail] = tasks.proposal_state_update_mails(
+            self.proposal, ProposalStates.IN_REVIEW, ProposalStates.ACCEPTED
+        )
+        # The same words the applicant reads through the API, without who
+        # wrote them, which the API keeps from them too.
+        self.assertEqual(
+            mail.context["released_reports"],
+            [
+                {
+                    "step_name": report["step_name"],
+                    "text": f"{answer['question_description']}: "
+                    f"{answer['answer_display']}",
+                }
+            ],
+        )
+        self.assertIn("smaller allocation", mail.context["released_reports"][0]["text"])
+        self.assertIsNone(contribution["contributor_uuid"])
+        self.assertNotIn(
+            self.rapporteur_1.full_name, mail.context["released_reports"][0]["text"]
+        )
 
     def test_release_is_refused_before_completion_twice_and_elsewhere(self):
         self.reach_response_step()

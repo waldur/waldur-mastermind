@@ -697,6 +697,7 @@ COMMON_STEP_FIELDS = (
     "checklist",
     "checklist_required",
     "applicant_visible",
+    "applicant_visibility_timing",
     "completer",
     "completer_proposal_role",
     "transition_mode",
@@ -1002,6 +1003,29 @@ class RoundLifecycleStates:
     # The round's ranking is what the decision body works from: fixed once
     # the round goes to it.
     RANKING_LOCKED = frozenset({DECIDING, RESULTS_PUBLISHED, CLOSED})
+
+
+class ApplicantVisibilityTimings:
+    """When the applicant team learns how a step of the evaluation ended.
+
+    ``on_completion`` shows it as soon as the step ends: its outcome and
+    conditions where the step is ``applicant_visible``, its report once
+    released where it is ``release_to_applicant``. ``at_results_publication``
+    keeps the step "under evaluation" for the applicant side -- no outcome,
+    no conditions, no released report -- until the proposal's decision is
+    released to the applicant: when it is made on a call publishing results
+    immediately, when the round's results are published on one publishing
+    them with the round. A proposal the workflow ends early (rejected at the
+    step, say) is decided then.
+    """
+
+    ON_COMPLETION = "on_completion"
+    AT_RESULTS_PUBLICATION = "at_results_publication"
+
+    CHOICES = (
+        (ON_COMPLETION, "On completion of the step"),
+        (AT_RESULTS_PUBLICATION, "At publication of the results"),
+    )
 
 
 class ResultsPublication:

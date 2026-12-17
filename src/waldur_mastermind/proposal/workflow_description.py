@@ -46,6 +46,7 @@ from waldur_mastermind.proposal import (
 from waldur_mastermind.proposal.enums import (
     SCORE_SPREAD_ABOVE,
     STEP_KINDS_MAP,
+    ApplicantVisibilityTimings,
     AutomaticDecisionGuards,
     BudgetEnforcement,
     ContributorSources,
@@ -989,6 +990,8 @@ class _Describer:
             "label_counts": _label_counts(step.get("status_labels")),
             "applicant": {
                 "visible": bool(step.get("applicant_visible")),
+                "visibility_timing": step.get("applicant_visibility_timing")
+                or ApplicantVisibilityTimings.ON_COMPLETION,
                 "label_kind": label_kind,
                 "label": label,
                 # Every label the applicant reads for the step, by state.

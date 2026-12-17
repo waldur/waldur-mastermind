@@ -1885,6 +1885,19 @@ class CallWorkflowStep(
         default=False,
         help_text="Whether the applicant can see step details (not just status).",
     )
+    applicant_visibility_timing = models.CharField(
+        max_length=32,
+        choices=enums.ApplicantVisibilityTimings.CHOICES,
+        default=enums.ApplicantVisibilityTimings.ON_COMPLETION,
+        help_text=(
+            "When the applicant learns how the step ended: on_completion, as "
+            "soon as it ends; at_results_publication, once the proposal's "
+            "decision is released to the applicant. Until then the step reads "
+            "as under evaluation to them, without its outcome, conditions or "
+            "released report. What they then see is what applicant_visible "
+            "and release_to_applicant say."
+        ),
+    )
 
     # Responsibility and transition behavior
     completer = models.CharField(
@@ -2947,6 +2960,7 @@ class CallWorkflowStep(
                     )
                 }
             )
+        self._clean_applicant_visibility_timing(kind)
         self._clean_discussion(kind)
         self._clean_contributions(kind)
         self._clean_run_condition()
@@ -3101,6 +3115,35 @@ class CallWorkflowStep(
         refusal = self.round_scoped_refusal(kind)
         if refusal:
             raise DjangoValidationError({"round_scoped": refusal})
+
+    @property
+    def shown_at_results_publication(self) -> bool:
+        """Whether the applicant learns how the step ended only once the
+        proposal's decision is released to them."""
+        return (
+            self.applicant_visibility_timing
+            == enums.ApplicantVisibilityTimings.AT_RESULTS_PUBLICATION
+        )
+
+    def _clean_applicant_visibility_timing(self, kind):
+        """Only a step of the evaluation that the applicant does not complete
+        waits for the results: the applicant answered their own step, and a
+        step after the award runs on a proposal already decided."""
+        if not self.shown_at_results_publication:
+            return
+        if (
+            kind.id == enums.StepKinds.APPLICANT_ACTION
+            or self.completer == enums.ResponsibleRoles.APPLICANT
+        ):
+            reason = "The applicant completes this step; its outcome is theirs."
+        elif self.is_post_award:
+            reason = (
+                "A step of an extension or closing runs on a decided proposal; "
+                "there are no results to wait for."
+            )
+        else:
+            return
+        raise DjangoValidationError({"applicant_visibility_timing": reason})
 
     def _clean_phase(self):
         """A step of an extension or closing runs on an accepted proposal:
@@ -4883,6 +4926,35 @@ class Proposal(
     def workflow_step(self) -> str | None:
         """Key of the proposal's current call step, None outside the workflow."""
         return self.current_step.step if self.current_step_id else None
+
+    def results_released(self) -> bool:
+        """Whether the proposal's decision has been released to the applicant.
+
+        Accepted or rejected, the workflow has ended and told them -- a
+        proposal rejected before the allocation decision included. Still in
+        review, or canceled, once its allocation decision has been taken and
+        is not held for the round's publication: an award awaiting the
+        applicant's response, or one they declined, which cancels the
+        proposal -- what they were told with the results stays theirs. A
+        proposal canceled before the decision, withdrawn say, was never told.
+        Never while the decision is held: on a call publishing results with
+        the round, that is until the round publishes them. Queries the step
+        instances of a proposal in review or canceled.
+        """
+        if self.decision_held:
+            return False
+        if self.state in (ProposalStates.ACCEPTED, ProposalStates.REJECTED):
+            return True
+        if self.state not in (ProposalStates.IN_REVIEW, ProposalStates.CANCELED):
+            return False
+        return self.workflow_step_instances.filter(
+            is_allocation_decision=True,
+            run__isnull=True,
+            status__in=(
+                enums.WorkflowStepInstanceStatuses.COMPLETED,
+                enums.WorkflowStepInstanceStatuses.EXPIRED,
+            ),
+        ).exists()
 
     @property
     def checklist_completion(self):

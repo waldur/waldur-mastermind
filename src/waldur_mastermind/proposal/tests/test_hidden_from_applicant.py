@@ -16,7 +16,7 @@ from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.permissions.fixtures import ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.proposal import serializers
+from waldur_mastermind.proposal import serializers, tasks
 from waldur_mastermind.proposal.tests.test_proposal_pdf import _flat
 from waldur_mastermind.proposal.tests.test_step_inputs import StepInputsTestMixin
 
@@ -96,6 +96,17 @@ class HiddenFromApplicantTest(StepInputsTestMixin, test.APITestCase):
         self.assertNotIn(NOTE, str(report))
         [report] = self.released(self.manager)
         self.assertIn(NOTE, str(report))
+
+    def test_the_results_mail_leaves_the_note_out(self):
+        self.reach_consolidated_step()
+        response = self.release(self.manager)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.proposal.refresh_from_db()
+        [report] = tasks.applicant_report_texts(self.proposal)
+        self.assertIn(
+            "Consolidated: fund it, with a smaller allocation.", report["text"]
+        )
+        self.assertNotIn(NOTE, report["text"])
 
     def test_a_step_shown_to_applicants_leaves_the_note_out(self):
         self.call.reviews_visible_to_submitters = True

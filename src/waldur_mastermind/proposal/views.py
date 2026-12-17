@@ -9249,7 +9249,9 @@ class ProposalViewSet(
             "such as the consolidated report or final feedback. For the call "
             "team, and for the applicant team once released -- whatever the "
             "call says about showing reviews -- unless the decision is held "
-            "for the round's publication."
+            "for the round's publication. The report of a step shown at "
+            "results publication reaches the applicant team only once the "
+            "proposal's decision is released to them."
         ),
         responses={200: serializers.ReleasedReportSerializer(many=True)},
     )
@@ -9270,7 +9272,9 @@ class ProposalViewSet(
                     user, proposal, instance, access
                 )
             )
-            if not (call_team or readable):
+            # A step shown at results publication keeps its report, released
+            # in advance, until the decision is released too.
+            if not (call_team or (readable and not access.awaits_results(instance))):
                 continue
             report = step_inputs.report_contributions(instance)
             if not call_team and instance.released_text:
