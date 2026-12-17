@@ -28,12 +28,13 @@ from waldur_core.user_actions.providers import (
     register_provider,
 )
 from waldur_mastermind.marketplace.catalog.utils import (
+    ACCESS_WAITS_ON_CONSENT_Q,
     get_offering_expiration_reminders,
     offerings_used_by_user_q,
 )
 
 from . import models
-from .enums import REMOTE_OFFERING, OrderStates, ResourceStates
+from .enums import OrderStates, ResourceStates
 from .orders.permissions import user_can_approve_order_as_consumer
 
 User = get_user_model()
@@ -588,37 +589,25 @@ class DashboardTOSAcceptanceProvider(BaseDashboardProvider):
     display_name = "Terms of Service Acceptance"
 
     def get_dashboard_pending_actions(self, user: User) -> list[dict[str, Any]]:
-        # The prompt has to name the same audience the enforcement does.
-        # ENFORCE_USER_CONSENT_FOR_OFFERINGS and the staff/support skip are
-        # both gates in permissions.check_tos_consent_permission; without them
-        # the dashboard nags people no endpoint would ever block.
+        # The prompt has to name the same audience the enforcement does:
+        # without ENFORCE_USER_CONSENT_FOR_OFFERINGS nothing waits on consent,
+        # and staff and support never consent.
         if not config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
             return []
         if user.is_staff or user.is_support:
             return []
 
-        # The offerings the user has an account of, or a live resource of in a
-        # project they hold a role on: the same audience as the ToS page
-        # (user_uses_offering). An account alone is not enough, as the account
-        # of a remote offering, or of one whose provider creates accounts only
-        # for users who consented, appears only after the user consented.
-        # "Offerings I can see a resource of" is too wide: it includes
-        # TERMINATED resources, and organization owners who are not in the
-        # project, and neither ever needs the consent.
-        #
-        # Of those, only offerings where consent is enforced:
-        # check_tos_consent_permission enforces it on offerings with
-        # service_provider_can_create_offering_user, and the remote sync
-        # (marketplace_remote.utils.get_consent_gated_offerings) on remote
-        # offerings. An OfferingUser row is no proof of the plugin option: the
-        # rancher handler, the remote sync and set_offerings_username create
-        # rows without it.
+        # Who the terms bind (catalog_utils.offerings_used_by_user_q: an
+        # account, or a project role with a live resource), prompted where
+        # their access waits on consent (catalog_utils.ACCESS_WAITS_ON_CONSENT_Q),
+        # as the resource banner (user_requires_reconsent) is. An account alone
+        # is not enough, as such an account appears only after the user
+        # consented. An OfferingUser row is no proof of the plugin option
+        # either: the rancher handler, the remote sync and
+        # set_offerings_username create rows without it.
         offerings = (
             models.Offering.objects.filter(offerings_used_by_user_q(user))
-            .filter(
-                Q(plugin_options__service_provider_can_create_offering_user=True)
-                | Q(type=REMOTE_OFFERING)
-            )
+            .filter(ACCESS_WAITS_ON_CONSENT_Q)
             .values_list("id", flat=True)
         )
 
@@ -640,7 +629,7 @@ class DashboardTOSAcceptanceProvider(BaseDashboardProvider):
         for terms in active_terms:
             offering = terms.offering
             # requires_reconsent gates the version comparison everywhere else
-            # (permissions.check_tos_consent, serializers.get_has_user_consent,
+            # (resources serializers.get_user_requires_reconsent, get_has_user_consent,
             # tasks.send_tos_reconsent_notification). Comparing unconditionally
             # re-prompted everyone who already consented whenever a provider
             # edited its terms without asking for re-consent.

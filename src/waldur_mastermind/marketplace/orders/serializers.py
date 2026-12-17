@@ -122,7 +122,16 @@ class BaseOrderSerializer(BaseItemSerializer):
     state = serializers.SerializerMethodField()
     limits = serializers.DictField(child=LimitValueField(), required=False)
     accepting_terms_of_service = serializers.BooleanField(
-        required=False, write_only=True
+        required=False,
+        write_only=True,
+        help_text=(
+            "Records the orderer's consent to the offering's active Terms of "
+            "Service. Send true only when the user has seen and accepted "
+            "them, never as a default of a client or integration: the order "
+            "does not need it, and the consent decides whether the provider "
+            "sees the user's account and whether a remote offering pushes "
+            "them to the remote project."
+        ),
     )
 
     def get_state(self, obj) -> OrderStatesType:
@@ -731,7 +740,6 @@ class OrderCreateSerializer(
             attributes=dict(attrs.get("attributes", {})),
             spending_limits=attrs.get("spending_limits"),
             start_date=attrs.get("start_date"),
-            accepting_terms_of_service=attrs.get("accepting_terms_of_service", False),
         )
         if "attributes" in attrs:
             attrs["attributes"] = self.checked_order.attributes

@@ -204,8 +204,12 @@ User agreements can also be managed through the Django admin interface at
 
 The Marketplace Terms of Service functionality enables service providers to define
 Terms of Service for their specific marketplace offerings and track user consent.
-If consent enforcement is active, users must accept the Terms of Service before
-accessing certain resources.
+Terms of Service are terms of use: they bind the people who use a resource, its
+project team. If consent enforcement is active, a team member's access on the
+provider's side waits on their consent: their account of the offering, and
+their membership of the remote project of a remote offering. Nothing in the
+Waldur API waits on consent: nobody is refused an order or a change of a
+resource for want of it.
 
 ### Overview
 
@@ -213,24 +217,39 @@ The Marketplace Terms of Service system consists of three main components:
 
 1. **Terms of Service Configurations** - Service providers define ToS documents with versioning support
 2. **User Consents** - Users grant consent to specific ToS versions for offerings
-3. **Consent Enforcement** - System enforces consent requirements for resource access
+3. **Consent Enforcement** - The provider gets a project team member's account, or the remote portal their membership, only after consent
 
 ### Key Features
 
 - **Versioning**: Track different versions of Terms of Service
 - **Re-consent Requirements**: Force users to re-consent when ToS is updated
-- **Grace Periods**: Allow time for users to update consent before access is revoked
+- **Grace Periods**: Allow time for users to update consent before their access on the provider's side is withdrawn
 - **Consent Tracking**: Comprehensive tracking of user consents and revocations
-- **Order Integration**: Require ToS acceptance during order creation
+- **Order Integration**: Accept the ToS while placing an order
 
 ### Configuration
 
 #### Enabling ToS Enforcement
 
-ToS consent enforcement is controlled by the `ENFORCE_USER_CONSENT_FOR_OFFERINGS` setting. When enabled, users must have active consent to access resources from offerings that:
+ToS consent enforcement is controlled by the `ENFORCE_USER_CONSENT_FOR_OFFERINGS` setting. When enabled, a user's access on the provider's side waits on their active consent, for offerings with active Terms of Service that:
 
-- Have active Terms of Service configured
-- Have `service_provider_can_create_offering_user` enabled in the offering's plugin options
+- Have `service_provider_can_create_offering_user` enabled in the offering's plugin options: the provider does not see the user's offering account until they consent; or
+- Are remote offerings: the user is not pushed to the remote portal until they consent.
+
+On other offerings the terms are shown, but nothing waits on consent.
+
+#### Who Consents
+
+The terms bind every project role (member, admin, manager) on a project with a
+live resource of the offering, and holders of an account of the offering. The
+ToS page lists those offerings for them; on the offerings where access waits on
+consent, the dashboard prompts them and `user_requires_reconsent` flags the
+resource until they accept.
+
+Nobody is refused an order, or a change of a resource (limits, plan, options,
+renewal), for want of consent: ordering or changing a resource is not use of
+it. Organization roles, the provider and site-wide grants are not asked to
+consent unless they also hold a project role.
 
 ### API Endpoints
 
@@ -626,7 +645,7 @@ Authorization: Token <service-provider-token>
 
 ### Order Integration
 
-When creating an order for an offering with Terms of Service, you must include the `accepting_terms_of_service` field.
+When creating an order for an offering with Terms of Service, the orderer may accept the terms with the order by including the `accepting_terms_of_service` field.
 
 #### Create Order with ToS Acceptance
 
@@ -650,13 +669,19 @@ Authorization: Token <user-token>
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `accepting_terms_of_service` | Boolean | Conditional | Must be `true` if offering has ToS |
+| `accepting_terms_of_service` | Boolean | No | `true` records the orderer's consent to the active ToS |
 
 **Validation:**
 
-- If the offering has active Terms of Service, `accepting_terms_of_service` must be `true`
+- The order is placed whether or not the terms are accepted
 - If provided as `true`, a consent record is automatically created for the user
-- If the user already has active consent, the order proceeds normally
+- If the user already has active consent, nothing changes
+
+Send `true` only when the user has seen and accepted the terms, for example
+by ticking a checkbox next to them. A client or integration (an SDK, Ansible,
+a CLI) must not send it by default: the order does not need it, and the
+recorded consent is what lets the provider see the user's account and a
+remote offering push the user to the remote project.
 
 ## Workflows
 
@@ -789,9 +814,9 @@ Authorization: Token <user-token>
 When `requires_reconsent=True` is set on a ToS configuration:
 
 1. **Grace Period**: Users have `grace_period_days` (default: 60) to update their consent
-2. **During Grace Period**: Users retain access even with outdated consent
-3. **After Grace Period**: Users lose access if consent version doesn't match active ToS version
-4. **Automatic Enforcement**: The system checks consent version when accessing resources
+2. **During Grace Period**: Users keep their access on the provider's side even with outdated consent
+3. **After Grace Period**: An outdated consent is revoked, and the user's access on the provider's side waits on consent again
+4. **Automatic Enforcement**: The account shown to the provider and the remote push follow the consent; orders and resource changes never wait on it
 
 ## Best Practices
 
@@ -821,8 +846,8 @@ When `requires_reconsent=True` is set on a ToS configuration:
 ## Related Endpoints
 
 - **Offerings**: `/api/marketplace-provider-offerings/` - Check `has_terms_of_service` field
-- **Orders**: `/api/marketplace-orders/` - Include `accepting_terms_of_service` when creating orders
-- **Resources**: Resource access is automatically enforced based on consent status
+- **Orders**: `/api/marketplace-orders/` - Optionally include `accepting_terms_of_service` when creating orders
+- **Resources**: `user_requires_reconsent` flags resources whose terms the current user, on the project team, still has to accept
 
 ## Configuration Settings
 

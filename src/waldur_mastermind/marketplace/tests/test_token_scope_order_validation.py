@@ -15,8 +15,7 @@ from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.permissions.tests.pat_utils import STAFF, SUPPORT, use_pat
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
-from waldur_mastermind.marketplace import models
-from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
+from waldur_mastermind.marketplace.enums import OfferingStates
 from waldur_mastermind.marketplace.tests import factories
 
 CREATE_ORDER = PermissionEnum.CREATE_ORDER.value
@@ -158,80 +157,3 @@ class RestrictedOfferingTokenScopeTest(
     def test_staff_token_with_support_scope_acts_as_support(self):
         use_pat(self.client, self.staff, SUPPORT, *self.scopes)
         self.assert_allowed()
-
-
-@enabled
-class TermsOfServiceTokenScopeTest(OrderValidationTokenScopeMixin, test.APITestCase):
-    """`OrderCreateSerializer._validate_terms_of_service`: the offering has
-    Terms of Service nobody here has accepted, and the order does not accept
-    them. Staff and support are exempt."""
-
-    support_is_exempt = True
-
-    def make_offering(self):
-        offering = factories.OfferingFactory(state=OfferingStates.ACTIVE, shared=True)
-        models.OfferingTermsOfService.objects.create(
-            offering=offering, terms_of_service="Terms", version="1", is_active=True
-        )
-        return offering
-
-    def assert_allowed(self):
-        super().assert_allowed()
-        self.assertFalse(models.UserOfferingConsent.objects.exists())
-
-    def assert_refused(self):
-        response = super().assert_refused()
-        self.assertIn("Terms of service", str(response.data))
-
-
-@enabled
-class TerminateTermsOfServiceTokenScopeTest(
-    OrderValidationTokenScopeMixin, test.APITestCase
-):
-    """`confirm_order_request_user_has_offering_consent`, which every order
-    passes through, reached here by terminating an existing resource of an
-    offering that creates offering users and has Terms of Service nobody here
-    has accepted. Staff and support are exempt."""
-
-    allowed_status = status.HTTP_200_OK
-    support_is_exempt = True
-    scopes = (TERMINATE,)
-
-    def setUp(self):
-        super().setUp()
-        CustomerRole.OWNER.add_permission(PermissionEnum.TERMINATE_RESOURCE)
-        CustomerRole.OWNER.add_permission(PermissionEnum.LIST_RESOURCES)
-        self.resource = factories.ResourceFactory(
-            project=self.fixture.project,
-            offering=self.offering,
-            plan=self.plan,
-            state=ResourceStates.OK,
-        )
-
-    def make_offering(self):
-        offering = factories.OfferingFactory(
-            state=OfferingStates.ACTIVE,
-            shared=True,
-            plugin_options={"service_provider_can_create_offering_user": True},
-        )
-        models.OfferingTermsOfService.objects.create(
-            offering=offering, terms_of_service="Terms", version="1", is_active=True
-        )
-        return offering
-
-    def submit(self):
-        return self.client.post(
-            factories.ResourceFactory.get_url(self.resource, "terminate"),
-            {},
-            format="json",
-        )
-
-    def assert_allowed(self):
-        super().assert_allowed()
-        self.assertTrue(models.Order.objects.filter(resource=self.resource).exists())
-        self.assertFalse(models.UserOfferingConsent.objects.exists())
-
-    def assert_refused(self):
-        response = super().assert_refused()
-        self.assertIn("Terms of Service", str(response.data))
-        self.assertFalse(models.Order.objects.filter(resource=self.resource).exists())

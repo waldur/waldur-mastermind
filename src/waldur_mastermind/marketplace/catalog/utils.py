@@ -40,6 +40,7 @@ from waldur_mastermind.marketplace.catalog import offering_resources, provider_a
 from waldur_mastermind.marketplace.catalog.limits import (
     validate_component_precision_is_supported,
 )
+from waldur_mastermind.marketplace.enums import REMOTE_OFFERING
 
 
 def create_screenshot_thumbnail(screenshot):
@@ -441,14 +442,39 @@ def annotate_aggregated_offering_count(queryset, request):
     )
 
 
+# Terms of Service are terms of use: they bind the people who use a resource,
+# its project team, and are asked of them before they get access. Ordering or
+# changing a resource is not use, so nothing refuses those for want of
+# consent, to anyone.
+#
+# The offerings whose access waits on consent, where the terms are asked:
+# - with service_provider_can_create_offering_user, Waldur creates the user's
+#   account of the offering, and the provider sees the account
+#   (accounts.utils.filter_offering_users_queryset_by_consent) only once the
+#   user has accepted the terms;
+# - a remote offering pushes a project member to the remote team only once
+#   they have accepted them (marketplace_remote.utils.get_consent_gated_offerings).
+ACCESS_WAITS_ON_CONSENT_Q = Q(
+    plugin_options__service_provider_can_create_offering_user=True
+) | Q(type=REMOTE_OFFERING)
+
+
+def offering_access_waits_on_consent(offering) -> bool:
+    """:data:`ACCESS_WAITS_ON_CONSENT_Q` for one offering."""
+    return offering.type == REMOTE_OFFERING or bool(
+        offering.plugin_options.get("service_provider_can_create_offering_user")
+    )
+
+
 def offerings_used_by_user_q(user) -> Q:
     """The offerings ``user`` holds an account of, or that have a live resource
-    in a project the user holds a role on.
+    in a project the user holds a role on: those whose Terms of Service bind
+    the user. Every project role counts; an organization role does not, as
+    it manages the projects without using their resources.
 
-    These are the offerings whose Terms of Service concern the user. An account
-    alone is not enough: the account of a remote offering, or of one whose
-    provider creates accounts only for users who accepted the terms, appears
-    only after the user accepted them.
+    An account alone is not enough: the account of a remote offering, or of
+    one whose provider creates accounts only for users who accepted the
+    terms, appears only after the user accepted them.
     """
     return Q(id__in=provider_accounts.get().offering_ids_with_account_of(user)) | Q(
         id__in=offering_resources.get().offering_ids_used_in_projects_of(user)

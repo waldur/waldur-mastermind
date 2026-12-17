@@ -59,6 +59,7 @@ from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import offering_checks
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
+from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.fields import PublicPlanField
 from waldur_mastermind.marketplace.catalog.options import (
     display_limits,
@@ -1028,10 +1029,7 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
                 ).values_list("offering_id", "username")
             )
         if "user_requires_reconsent" in fields:
-            page.requires_reconsent = self._load_requires_reconsent(
-                user,
-                {resource.offering_id: resource.offering for resource in resources},
-            )
+            page.requires_reconsent = self._load_requires_reconsent(user, resources)
 
     @staticmethod
     def _load_api_key_counts(resources) -> dict[int, dict[str, int]]:
@@ -1040,19 +1038,36 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         return {resource.id: counts.get(resource.id, {}) for resource in resources}
 
     @staticmethod
-    def _load_requires_reconsent(user, offerings) -> dict:
-        """``get_user_requires_reconsent`` for many offerings, by offering id."""
+    def _load_requires_reconsent(user, resources) -> dict:
+        """``get_user_requires_reconsent`` for a page of resources, by resource
+        id."""
         if not config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
             return {}
         if user.is_staff or user.is_support:
             return {}
-        candidates = [
-            offering_id
-            for offering_id, offering in offerings.items()
-            if offering.plugin_options.get(
-                "service_provider_can_create_offering_user", False
-            )
+        # The terms bind the resource's project team, every project role:
+        # catalog_utils.offerings_used_by_user_q for given resources, on the
+        # offerings the dashboard prompts for too. An organization role
+        # manages the projects without using the resources.
+        gated = [
+            resource
+            for resource in resources
+            if catalog_utils.offering_access_waits_on_consent(resource.offering)
         ]
+        if not gated:
+            return {}
+        team_projects = set(
+            permission_models.UserRole.objects.filter(
+                is_active=True,
+                user=user,
+                content_type=ContentType.objects.get_for_model(
+                    structure_models.Project
+                ),
+                object_id__in={resource.project_id for resource in gated},
+            ).values_list("object_id", flat=True)
+        )
+        bound = [resource for resource in gated if resource.project_id in team_projects]
+        candidates = {resource.offering_id for resource in bound}
         active_tos = {
             tos.offering_id: tos
             for tos in catalog_models.OfferingTermsOfService.objects.filter(
@@ -1065,16 +1080,20 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         ):
             # The default ordering puts the consent .first() would pick first.
             consents.setdefault(consent.offering_id, consent)
-        result = {}
+        by_offering = {}
         for offering_id, tos in active_tos.items():
             consent = consents.get(offering_id)
             if consent is None:
-                result[offering_id] = True
+                by_offering[offering_id] = True
             else:
-                result[offering_id] = (
+                by_offering[offering_id] = (
                     tos.requires_reconsent and consent.version != tos.version
                 )
-        return result
+        return {
+            resource.id: by_offering[resource.offering_id]
+            for resource in bound
+            if resource.offering_id in by_offering
+        }
 
     def _page(self, resource) -> ResourcePage | None:
         return getattr(resource, "serialization_page", None)
@@ -1382,47 +1401,18 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
         return resource_api_keys.get().has_keys(resource)
 
     def get_user_requires_reconsent(self, resource: resources_models.Resource) -> bool:
-        """Check if the current user needs to re-consent for this resource's offering."""
+        """Whether the current user is on the resource's project team and has
+        not accepted the offering's current Terms of Service."""
         page = self._page(resource)
         if page and page.requires_reconsent is not None:
-            return page.requires_reconsent.get(resource.offering_id, False)
-
-        if not config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
-            return False
+            return page.requires_reconsent.get(resource.id, False)
 
         request = self.context.get("request")
         if not request or not request.user or request.user.is_anonymous:
             return False
-
-        user = request.user
-        offering = resource.offering
-
-        if (
-            user.is_staff
-            or user.is_support
-            or not offering.plugin_options.get(
-                "service_provider_can_create_offering_user", False
-            )
-            or not offering.has_terms_of_service()
-        ):
-            return False
-
-        consent = catalog_models.UserOfferingConsent.objects.filter(
-            user=user,
-            offering=offering,
-            revocation_date__isnull=True,
-        ).first()
-
-        if not consent:
-            return True
-
-        # Check if active ToS requires reconsent AND user's version is outdated
-        active_tos = offering.terms_of_service_configs.filter(is_active=True).first()
-
-        if not active_tos or not active_tos.requires_reconsent:
-            return False
-
-        return consent.version != active_tos.version
+        return self._load_requires_reconsent(request.user, [resource]).get(
+            resource.id, False
+        )
 
     @extend_schema_field(OrderDetailsSerializer)
     def get_order_in_progress(self, resource: resources_models.Resource):

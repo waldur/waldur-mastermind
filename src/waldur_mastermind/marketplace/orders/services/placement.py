@@ -353,7 +353,6 @@ def _run_stages(
                     attributes=attributes,
                     spending_limits=spending_limits,
                     start_date=start_date,
-                    accepting_terms_of_service=accepting_terms_of_service,
                     skip=skip,
                 )
                 passed.append(stage)
@@ -564,23 +563,21 @@ def record_offering_consent(
     accepting_terms_of_service: bool,
     preview: Preview | None = None,
 ) -> None:
-    """Record the consent of a user who accepts the terms with the order (a
-    remote offering pushes only consenting users). Only where the provider
-    creates offering users is every order refused without it."""
+    """Record the consent of a user who accepts the terms with the order.
+
+    No order is refused without it: Terms of Service are terms of use, and
+    ordering or changing a resource is not use. The consent recorded here is
+    what gives a project member access (a remote offering pushes only users
+    who consented, and the provider sees only their accounts).
+    """
     offering = order.offering
+    if not accepting_terms_of_service:
+        return
     if has_support_access(actor.request):
         return
     if not offering.has_terms_of_service():
         return
     if offering.check_user_consent(actor.user):
-        return
-    if not accepting_terms_of_service:
-        if offering.plugin_options.get(
-            "service_provider_can_create_offering_user", False
-        ):
-            raise serializers.ValidationError(
-                _("You must accept Terms of Service before creating orders.")
-            )
         return
     if preview is not None:
         # A preview records no consent; the order placed for real does.

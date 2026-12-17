@@ -526,12 +526,6 @@ class _Describer:
                 active=config.ENABLE_ORDER_START_DATE
                 and self.options.get("is_order_start_date_required"),
             )
-            add(
-                "user_consent",
-                "The orderer must accept the offering's terms of service.",
-                Source("constance", "ENFORCE_USER_CONSENT_FOR_OFFERINGS"),
-                active=config.ENFORCE_USER_CONSENT_FOR_OFFERINGS,
-            )
         if kind.key == "update_limits":
             add(
                 "limit_increase_only",

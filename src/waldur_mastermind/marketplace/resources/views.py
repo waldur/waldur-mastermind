@@ -931,7 +931,6 @@ class BaseResourceViewSet(
         )
 
     update_options_permissions = [
-        resources_permissions.check_tos_consent_permission,
         permission_factory(
             PermissionEnum.UPDATE_RESOURCE_OPTIONS,
             ["project", "project.customer", "offering.customer"],
@@ -1574,7 +1573,6 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         resources_serializers.SetResourceSpendingLimitsSerializer
     )
     set_spending_limits_permissions = [
-        resources_permissions.check_tos_consent_permission,
         permission_factory(
             PermissionEnum.UPDATE_RESOURCE_LIMITS,
             ["project", "project.customer"],
@@ -1672,7 +1670,6 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     )
 
     switch_plan_permissions = [
-        resources_permissions.check_tos_consent_permission,
         permission_factory(
             PermissionEnum.SWITCH_RESOURCE_PLAN,
             ["project", "project.customer"],
@@ -1680,7 +1677,6 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         orders_permissions.check_order_creation_permission,
     ]
     reallocate_limits_permissions = [
-        resources_permissions.check_tos_consent_permission,
         permission_factory(
             PermissionEnum.UPDATE_RESOURCE_LIMITS,
             ["project", "project.customer"],
@@ -1688,7 +1684,6 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         orders_permissions.check_order_creation_permission,
     ]
     update_limits_permissions = [
-        resources_permissions.check_tos_consent_permission,
         permission_factory(
             PermissionEnum.UPDATE_RESOURCE_LIMITS,
             ["project", "project.customer"],
@@ -1703,7 +1698,6 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     # Moving to another release is a change of what the resource runs, asked
     # for as an options change is: by who may change its options.
     switch_release_permissions = [
-        resources_permissions.check_tos_consent_permission,
         permission_factory(
             PermissionEnum.UPDATE_RESOURCE_OPTIONS,
             ["project", "project.customer", "offering.customer"],
@@ -1758,7 +1752,6 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     renew_serializer_class = resources_serializers.ResourceRenewSerializer
 
     renew_permissions = [
-        resources_permissions.check_tos_consent_permission,
         permission_factory(
             PermissionEnum.UPDATE_RESOURCE_LIMITS,  # Re-use existing permission
             ["project", "project.customer"],

@@ -30,7 +30,6 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from waldur_core.configuration import config
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.models import NAME_LENGTH
-from waldur_core.core.permissions import has_support_access
 from waldur_core.permissions import models as permission_models
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import utils as structure_utils
@@ -130,7 +129,6 @@ def clean_new_order(
     attributes: dict[str, Any],
     spending_limits: dict[str, Any] | None,
     start_date: datetime.date | None,
-    accepting_terms_of_service: bool,
     skip: OrderCheckSkip = OrderCheckSkip.NONE,
 ) -> CheckedNewOrder:
     """The order form values and spending limits of a new resource, checked
@@ -148,8 +146,6 @@ def clean_new_order(
             raise serializers.ValidationError({"offering": refusal})
     if not skip & OrderCheckSkip.ORDER_FORM:
         _check_resource_name(attributes)
-    if not skip & OrderCheckSkip.TERMS_OF_SERVICE:
-        _check_terms_of_service(actor, offering, accepting_terms_of_service)
     if not skip & OrderCheckSkip.AVAILABILITY and project.is_removed:
         raise serializers.ValidationError(
             _("Cannot create orders for terminated projects.")
@@ -197,23 +193,6 @@ def _check_resource_name(attributes: dict[str, Any]) -> None:
                 )
                 % NAME_LENGTH
             }
-        )
-
-
-def _check_terms_of_service(
-    actor: OrderActor,
-    offering: catalog_models.Offering,
-    accepting_terms_of_service: bool,
-) -> None:
-    if not config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
-        return
-    if not offering.has_terms_of_service():
-        return
-    if has_support_access(actor.request):
-        return
-    if not accepting_terms_of_service and not offering.check_user_consent(actor.user):
-        raise serializers.ValidationError(
-            _("Terms of service for offering '%s' have not been accepted.") % offering
         )
 
 

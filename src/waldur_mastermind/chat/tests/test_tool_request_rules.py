@@ -600,9 +600,11 @@ class CreateVMOrderRulesTest(CreateVMBaseTest):
         self.assertEqual(self.create_vm()["type"], "success")
 
     @override_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=True)
-    def test_terms_of_service_not_accepted_is_refused(self):
+    def test_terms_of_service_not_accepted_is_not_refused(self):
+        # Ordering is not use: the terms are asked of the project team before
+        # they get access, not of the orderer.
         self.offering.update_terms_of_service("Terms")
-        self.assertRefused(self.create_vm(), "Terms of service")
+        self.assertEqual(self.create_vm()["type"], "success")
 
     def test_offering_outside_the_organization_groups_is_refused(self):
         self.offering.shared = True

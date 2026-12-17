@@ -232,9 +232,10 @@ class TermsOfServicePreviewTest(OpenStackPreviewBase):
         self.instance_offering.save()
         self.instance_offering.update_terms_of_service("Terms", "1.0")
 
-    def test_refused_until_the_user_accepts_the_terms(self):
+    def test_submittable_without_accepting_the_terms(self):
+        # Ordering is not use: no order waits on consent.
         data = self.preview(self.instance_arguments())["data"]
-        self.assertFalse(data["can_submit"])
+        self.assertTrue(data["can_submit"], data["checks"])
 
     def test_accepting_the_terms_records_no_consent(self):
         saved = []

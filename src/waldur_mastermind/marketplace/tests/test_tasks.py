@@ -1498,23 +1498,19 @@ class ResourceEndDateTest(test.APITestCase):
         self.assertEqual(order.created_by, contact)
         self.assertTrue(order.placed_automatically)
 
-    @override_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=True)
-    def test_requester_refused_by_terms_of_service_leaves_it_to_the_robot(self):
+    def test_requester_refused_by_the_order_checks_leaves_it_to_the_robot(self):
         # A requester who may terminate the resource but is refused by the
         # order's own checks would be refused on every run: the robot orders it.
+        # Here the offering is limited to organization groups the project's
+        # organization is not in, which staff (the robot) override.
         ProjectRole.ADMIN.add_permission(PermissionEnum.TERMINATE_RESOURCE)
         self.addCleanup(
             ProjectRole.ADMIN.delete_permission, PermissionEnum.TERMINATE_RESOURCE
         )
         offering = self.resource.offering
-        offering.plugin_options = {
-            **(offering.plugin_options or {}),
-            "service_provider_can_create_offering_user": True,
-        }
-        offering.save()
-        models.OfferingTermsOfService.objects.create(
-            offering=offering, terms_of_service="ToS", version="1.0", is_active=True
-        )
+        offering.shared = True
+        offering.save(update_fields=["shared"])
+        offering.organization_groups.add(structure_factories.OrganizationGroupFactory())
         self.resource.end_date_requested_by = self.fixture.admin
         self.resource.save()
 
