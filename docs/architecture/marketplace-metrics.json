@@ -43,7 +43,7 @@
         "Order": 17,
         "Resource": 29,
         "Offering": 26,
-        "unresolved_dynamic_registrations": 17
+        "unresolved_dynamic_registrations": 18
       }
     },
     "M4": {
@@ -61,7 +61,7 @@
       },
       "info": {
         "custom_signals": 2,
-        "dependents": 8,
+        "dependents": 9,
         "detail_loaders": 1,
         "hook_slots": 14,
         "protocol_ports": 6,
@@ -75,13 +75,13 @@
       "target": "0 unignored",
       "ratchet": {
         "bypass_imports": {
-          "value": 233,
+          "value": 214,
           "better": "lower"
         }
       },
       "info": {
-        "read_model_imports": 427,
-        "public_imports": 462
+        "read_model_imports": 452,
+        "public_imports": 499
       }
     },
     "M6": {

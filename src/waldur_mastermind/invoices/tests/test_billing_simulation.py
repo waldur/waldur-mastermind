@@ -1574,6 +1574,33 @@ class CreditProjectionTest(SimulationTestBase):
         self.assertEqual(during.current.credit_compensation, Decimal("8.90"))
 
 
+class OneAtATimeTest(SimulationTestBase):
+    """Two simulations for one organization at once deadlock on its invoice,
+    so each waits for the organization's lock first."""
+
+    def test_a_simulation_holds_the_organization_lock(self):
+        held = []
+        simulate = billing_simulation._simulate
+
+        def spy(*args, **kwargs):
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' "
+                    "AND classid = %s AND objid = %s AND granted "
+                    "AND pid = pg_backend_pid()",
+                    [billing_simulation.SIMULATION_LOCK, self.customer.pk],
+                )
+                held.append(cursor.fetchone()[0])
+            return simulate(*args, **kwargs)
+
+        with (
+            freeze_time("2026-11-20"),
+            mock.patch.object(billing_simulation, "_simulate", spy),
+        ):
+            billing_simulation.simulate(self.customer, [])
+        self.assertEqual(held, [1])
+
+
 class QuarterlyCreationTest(SimulationTestBase):
     """A quarterly limit is billed its whole quarter when the resource is
     created, whatever month of the quarter that is."""

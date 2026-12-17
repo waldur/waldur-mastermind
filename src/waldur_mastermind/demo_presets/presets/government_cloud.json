@@ -188,6 +188,11 @@
       "uuid": "b1c2d3e4f5a6789012345678abcdef02",
       "title": "Secure Data Services",
       "description": "GDPR-compliant storage and database services with encryption"
+    },
+    {
+      "uuid": "b1c2d3e4f5a6789012345678abcdef03",
+      "title": "Services",
+      "description": "Support, consulting, key management and data exchange ordered with an information system"
     }
   ],
   "categories": [
@@ -226,6 +231,30 @@
       "title": "Private Cloud",
       "description": "OpenStack tenants backing secure Kubernetes clusters",
       "group_uuid": "b1c2d3e4f5a6789012345678abcdef01"
+    },
+    {
+      "uuid": "d1000000000000000000000000000007",
+      "title": "Support",
+      "description": "Service desk and operations support for information systems",
+      "group_uuid": "b1c2d3e4f5a6789012345678abcdef03"
+    },
+    {
+      "uuid": "d1000000000000000000000000000008",
+      "title": "Consultancy",
+      "description": "Architecture, migration and security consulting by the day",
+      "group_uuid": "b1c2d3e4f5a6789012345678abcdef03"
+    },
+    {
+      "uuid": "d1000000000000000000000000000009",
+      "title": "Hardware security modules",
+      "description": "Dedicated HSMs for signing and key management",
+      "group_uuid": "b1c2d3e4f5a6789012345678abcdef03"
+    },
+    {
+      "uuid": "d100000000000000000000000000000a",
+      "title": "Data exchange",
+      "description": "Secure data exchange between public sector information systems",
+      "group_uuid": "b1c2d3e4f5a6789012345678abcdef03"
     }
   ],
   "service_providers": [
@@ -537,6 +566,50 @@
       "scope_type": "structure.servicesettings",
       "scope_uuid": "0510000000000000000000000000000a",
       "description": "Government-certified OpenStack tenant providing the compute infrastructure for secure Kubernetes clusters. Select it as the infrastructure of a datacenter when configuring a cluster."
+    },
+    {
+      "uuid": "f3000000000000000000000000000001",
+      "name": "Managed service support",
+      "type": "Marketplace.Basic",
+      "state": 2,
+      "shared": true,
+      "billable": true,
+      "category_uuid": "d1000000000000000000000000000007",
+      "customer_uuid": "b1000000000000000000000000000001",
+      "description": "Service desk, monitoring and incident response for an information system, with extra hours when needed."
+    },
+    {
+      "uuid": "f3000000000000000000000000000002",
+      "name": "Architecture and migration consulting",
+      "type": "Marketplace.Basic",
+      "state": 2,
+      "shared": true,
+      "billable": true,
+      "category_uuid": "d1000000000000000000000000000008",
+      "customer_uuid": "b1000000000000000000000000000001",
+      "description": "Senior architects for design reviews, migrations and security assessments, billed by the day."
+    },
+    {
+      "uuid": "f3000000000000000000000000000003",
+      "name": "Dedicated HSM",
+      "type": "Marketplace.Basic",
+      "state": 2,
+      "shared": true,
+      "billable": true,
+      "category_uuid": "d1000000000000000000000000000009",
+      "customer_uuid": "b1000000000000000000000000000001",
+      "description": "FIPS 140-3 level 3 hardware security modules for signing keys and certificates, operated in our data centers."
+    },
+    {
+      "uuid": "f3000000000000000000000000000004",
+      "name": "Data exchange security server",
+      "type": "Marketplace.Basic",
+      "state": 2,
+      "shared": true,
+      "billable": true,
+      "category_uuid": "d100000000000000000000000000000a",
+      "customer_uuid": "b1000000000000000000000000000001",
+      "description": "A managed security server joining the information system to the national data exchange layer."
     }
   ],
   "offering_endpoints": [
@@ -970,6 +1043,90 @@
       "description": "Encrypted block storage",
       "billing_type": "limit",
       "measured_unit": "GB"
+    },
+    {
+      "uuid": "c3000000000000000000000000000001",
+      "offering_uuid": "f3000000000000000000000000000001",
+      "type": "support",
+      "name": "Support subscription",
+      "description": "Support subscription",
+      "billing_type": "fixed",
+      "measured_unit": "month"
+    },
+    {
+      "uuid": "c3000000000000000000000000000002",
+      "offering_uuid": "f3000000000000000000000000000001",
+      "type": "extra_hours",
+      "name": "Extra support hours",
+      "description": "Extra support hours",
+      "billing_type": "limit",
+      "measured_unit": "hours",
+      "limit_period": "month"
+    },
+    {
+      "uuid": "c3000000000000000000000000000003",
+      "offering_uuid": "f3000000000000000000000000000002",
+      "type": "days",
+      "name": "Consultant days",
+      "description": "Consultant days",
+      "billing_type": "limit",
+      "measured_unit": "days",
+      "limit_period": "total"
+    },
+    {
+      "uuid": "c3000000000000000000000000000004",
+      "offering_uuid": "f3000000000000000000000000000002",
+      "type": "kickoff",
+      "name": "Kick-off workshop",
+      "description": "Kick-off workshop",
+      "billing_type": "one",
+      "measured_unit": "workshop"
+    },
+    {
+      "uuid": "c3000000000000000000000000000005",
+      "offering_uuid": "f3000000000000000000000000000003",
+      "type": "hsm",
+      "name": "HSM partition",
+      "description": "HSM partition",
+      "billing_type": "fixed",
+      "measured_unit": "month"
+    },
+    {
+      "uuid": "c3000000000000000000000000000006",
+      "offering_uuid": "f3000000000000000000000000000003",
+      "type": "setup",
+      "name": "Setup and key ceremony",
+      "description": "Setup and key ceremony",
+      "billing_type": "one",
+      "measured_unit": "setup"
+    },
+    {
+      "uuid": "c3000000000000000000000000000007",
+      "offering_uuid": "f3000000000000000000000000000004",
+      "type": "server",
+      "name": "Managed security server",
+      "description": "Managed security server",
+      "billing_type": "fixed",
+      "measured_unit": "month"
+    },
+    {
+      "uuid": "c3000000000000000000000000000008",
+      "offering_uuid": "f3000000000000000000000000000004",
+      "type": "joining",
+      "name": "Joining the data exchange",
+      "description": "Joining the data exchange",
+      "billing_type": "one",
+      "measured_unit": "joining"
+    },
+    {
+      "uuid": "c3000000000000000000000000000009",
+      "offering_uuid": "f3000000000000000000000000000004",
+      "type": "subsystems",
+      "name": "Subsystems",
+      "description": "Subsystems",
+      "billing_type": "limit",
+      "measured_unit": "subsystems",
+      "limit_period": "month"
     }
   ],
   "plans": [
@@ -1087,6 +1244,42 @@
       "offering_uuid": "f2000000000000000000000000000004",
       "unit": "month",
       "description": "Premium Helsinki DC VPC with 99.99% SLA and 24/7 support"
+    },
+    {
+      "uuid": "13000000000000000000000000000001",
+      "name": "Business hours",
+      "offering_uuid": "f3000000000000000000000000000001",
+      "unit": "month"
+    },
+    {
+      "uuid": "13000000000000000000000000000002",
+      "name": "Around the clock",
+      "offering_uuid": "f3000000000000000000000000000001",
+      "unit": "month"
+    },
+    {
+      "uuid": "13000000000000000000000000000003",
+      "name": "Time and materials",
+      "offering_uuid": "f3000000000000000000000000000002",
+      "unit": "month"
+    },
+    {
+      "uuid": "13000000000000000000000000000004",
+      "name": "Single partition",
+      "offering_uuid": "f3000000000000000000000000000003",
+      "unit": "month"
+    },
+    {
+      "uuid": "13000000000000000000000000000005",
+      "name": "High-availability pair",
+      "offering_uuid": "f3000000000000000000000000000003",
+      "unit": "month"
+    },
+    {
+      "uuid": "13000000000000000000000000000006",
+      "name": "Managed security server",
+      "offering_uuid": "f3000000000000000000000000000004",
+      "unit": "month"
     }
   ],
   "plan_components": [
@@ -1304,6 +1497,84 @@
       "plan_uuid": "11000000000000000000000000000005",
       "component_uuid": "c1000000000000000000000000000503",
       "price": "0.005",
+      "amount": 0
+    },
+    {
+      "plan_uuid": "13000000000000000000000000000001",
+      "component_uuid": "c3000000000000000000000000000001",
+      "price": "450.00",
+      "amount": 1
+    },
+    {
+      "plan_uuid": "13000000000000000000000000000001",
+      "component_uuid": "c3000000000000000000000000000002",
+      "price": "85.00",
+      "amount": 0
+    },
+    {
+      "plan_uuid": "13000000000000000000000000000002",
+      "component_uuid": "c3000000000000000000000000000001",
+      "price": "1200.00",
+      "amount": 1
+    },
+    {
+      "plan_uuid": "13000000000000000000000000000002",
+      "component_uuid": "c3000000000000000000000000000002",
+      "price": "95.00",
+      "amount": 0
+    },
+    {
+      "plan_uuid": "13000000000000000000000000000003",
+      "component_uuid": "c3000000000000000000000000000003",
+      "price": "800.00",
+      "amount": 0
+    },
+    {
+      "plan_uuid": "13000000000000000000000000000003",
+      "component_uuid": "c3000000000000000000000000000004",
+      "price": "500.00",
+      "amount": 1
+    },
+    {
+      "plan_uuid": "13000000000000000000000000000004",
+      "component_uuid": "c3000000000000000000000000000005",
+      "price": "1200.00",
+      "amount": 1
+    },
+    {
+      "plan_uuid": "13000000000000000000000000000004",
+      "component_uuid": "c3000000000000000000000000000006",
+      "price": "800.00",
+      "amount": 1
+    },
+    {
+      "plan_uuid": "13000000000000000000000000000005",
+      "component_uuid": "c3000000000000000000000000000005",
+      "price": "2200.00",
+      "amount": 1
+    },
+    {
+      "plan_uuid": "13000000000000000000000000000005",
+      "component_uuid": "c3000000000000000000000000000006",
+      "price": "1200.00",
+      "amount": 1
+    },
+    {
+      "plan_uuid": "13000000000000000000000000000006",
+      "component_uuid": "c3000000000000000000000000000007",
+      "price": "150.00",
+      "amount": 1
+    },
+    {
+      "plan_uuid": "13000000000000000000000000000006",
+      "component_uuid": "c3000000000000000000000000000008",
+      "price": "500.00",
+      "amount": 1
+    },
+    {
+      "plan_uuid": "13000000000000000000000000000006",
+      "component_uuid": "c3000000000000000000000000000009",
+      "price": "20.00",
       "amount": 0
     }
   ],

@@ -6,7 +6,7 @@ from waldur_core.core import events as domain_events
 from waldur_core.core.middleware import skip_side_effects
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.enums import ResourceStates
-from waldur_mastermind.marketplace.resources import events, handlers
+from waldur_mastermind.marketplace.resources import events, handlers, lifecycle
 from waldur_mastermind.marketplace.tests import factories
 
 S = ResourceStates
@@ -148,3 +148,50 @@ class ResourceLifecycleTest(test.APITestCase):
         self.move(S.OK)
 
         self.assertEqual(seen_by_receiver, [True])
+
+
+class ResourceRenamedTest(test.APITestCase):
+    def setUp(self):
+        self.seen = []
+        domain_events.subscribe_in_transaction(
+            events.ResourceSaveEvent, self.seen.append, dispatch_uid="test-renamed"
+        )
+        self.addCleanup(domain_events.unsubscribe, "test-renamed")
+        self.resource = factories.ResourceFactory(name="old", state=S.OK)
+
+    def test_a_rename_carries_the_name_it_replaced(self):
+        self.resource.name = "new"
+        self.resource.save()
+
+        (renamed,) = self.seen
+        self.assertIsInstance(renamed, events.ResourceRenamed)
+        self.assertEqual(renamed.old_name, "old")
+        self.assertIs(renamed.resource, self.resource)
+
+    def test_a_rename_is_not_a_lifecycle_event(self):
+        lifecycle = []
+        domain_events.subscribe_in_transaction(
+            events.ResourceLifecycleEvent,
+            lifecycle.append,
+            dispatch_uid="test-renamed-lifecycle",
+        )
+        self.addCleanup(domain_events.unsubscribe, "test-renamed-lifecycle")
+
+        self.resource.name = "new"
+        self.resource.save()
+
+        self.assertEqual(lifecycle, [])
+
+    def test_a_save_that_does_not_write_the_name_does_not_rename(self):
+        self.resource.name = "new"
+        self.resource.limits = {"cpu": 4}
+        self.resource.save(update_fields=["limits"])
+
+        self.assertEqual(
+            [type(event) for event in self.seen], [events.ResourceLimitsChanged]
+        )
+
+    def test_a_rename_opens_a_transaction(self):
+        self.resource.name = "new"
+        self.assertTrue(lifecycle.may_announce(self.resource, None))
+        self.assertFalse(lifecycle.may_announce(self.resource, ["description"]))

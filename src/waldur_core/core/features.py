@@ -494,6 +494,35 @@ class WaldurDeploymentSection(FeatureSection):
     enable_disclaimer_area = Feature("Enable disclaimer area below the footer.")
 
 
+class InfosystemSection(FeatureSection):
+    class Meta:
+        key = "infosystem"
+        description = (
+            "Infosystems: systems made of resources, priced and analyzed together"
+        )
+
+    enabled = Feature(
+        "Show infosystems, their components and the resources bound to them, "
+        "and enable their API. Each module below also needs this. Experimental.",
+        scope=SCOPE_USER,
+    )
+    resilience = Feature(
+        "Analyze the resilience of an infosystem: single points of failure, "
+        "the sites it spans and the components with fewer or more resources "
+        "than expected.",
+        scope=SCOPE_USER,
+    )
+    cost_estimation = Feature(
+        "Estimate what a change to an infosystem costs, and suggest priced "
+        "changes. Off while the portal conceals prices.",
+        scope=SCOPE_USER,
+    )
+    disaster_recovery = Feature(
+        "Plan copies of the resources of an infosystem at other sites.",
+        scope=SCOPE_USER,
+    )
+
+
 class ResellerSection(FeatureSection):
     class Meta:
         key = "reseller"
@@ -566,6 +595,26 @@ def targeted_keys(user) -> frozenset[str]:
     return _targeted_keys_resolver(user)
 
 
+# Returns the keys that some active FeatureRule turns on for its audience.
+# Installed by waldur_core.users at startup, like the resolver above.
+_audience_keys_resolver: Callable[[], frozenset[str]] | None = None
+
+
+def set_audience_keys_resolver(resolver: Callable[[], frozenset[str]]) -> None:
+    global _audience_keys_resolver
+    _audience_keys_resolver = resolver
+
+
+# Answers whether active FeatureRules turn all of the given keys on for one
+# same user. Installed by waldur_core.users at startup, like those above.
+_together_resolver: Callable[[frozenset[str]], bool] | None = None
+
+
+def set_together_resolver(resolver: Callable[[frozenset[str]], bool]) -> None:
+    global _together_resolver
+    _together_resolver = resolver
+
+
 def is_enabled(key: str, user=None) -> bool:
     """Current value of a feature flag, falling back to its declared default.
 
@@ -579,3 +628,33 @@ def is_enabled(key: str, user=None) -> bool:
     if enabled or user is None or not is_user_scoped(key):
         return enabled
     return key in targeted_keys(user)
+
+
+def is_enabled_for_anyone(key: str) -> bool:
+    """Whether a flag is on for at least someone: globally, or for the users
+    an active FeatureRule selects.
+
+    For work that no signed-in user drives (Celery tasks, signal handlers,
+    anonymous links, service accounts) on behalf of what the users with the
+    flag set up. Gating such work on ``is_enabled(key)`` alone stops it for
+    every user a rule turned the flag on for.
+    """
+    if is_enabled(key):
+        return True
+    if not is_user_scoped(key) or _audience_keys_resolver is None:
+        return False
+    return key in _audience_keys_resolver()
+
+
+def are_enabled_for_anyone(keys) -> bool:
+    """Whether the flags are all on for at least one same user: each one
+    globally, or by rules that select that user. Two rules for different
+    users do not add up to it."""
+    scoped = frozenset(key for key in keys if not is_enabled(key))
+    if not scoped:
+        return True
+    if not all(is_user_scoped(key) for key in scoped):
+        return False
+    if len(scoped) == 1:
+        return is_enabled_for_anyone(next(iter(scoped)))
+    return _together_resolver is not None and _together_resolver(scoped)

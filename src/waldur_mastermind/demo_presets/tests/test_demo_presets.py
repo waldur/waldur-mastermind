@@ -18,12 +18,13 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db.models import Count
 from django.test import TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import status, test
 
 from waldur_core.checklist.models import Answer
-from waldur_core.core.models import User
+from waldur_core.core.models import Feature, User
 from waldur_core.permissions.enums import OFFERING_EVALUATOR
 from waldur_core.permissions.models import Role, UserRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -35,6 +36,12 @@ from waldur_mastermind.demo_presets.time_shift import (
     rebase_to_current_month,
     resolve_relative_dates,
 )
+from waldur_mastermind.infosystem import dependencies as infosystem_dependencies
+from waldur_mastermind.infosystem import models as infosystem_models
+from waldur_mastermind.infosystem.drim import gates as dr_gates
+from waldur_mastermind.infosystem.drim import protection as dr_protection
+from waldur_mastermind.infosystem.drim import protocol as dr_protocol
+from waldur_mastermind.infosystem.drim import validation as dr_validation
 from waldur_mastermind.invoices.models import Invoice, InvoiceItem
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
@@ -1337,6 +1344,8 @@ class OpenStackCloudPresetTest(test.APITestCase):
             skip_roles=False,
         )
         assert result["success"], result["message"]
+        # A failing section only warns; the preset must load whole.
+        assert "Import of" not in result["output"], result["output"]
         cls.tenants = list(Tenant.objects.all())
         assert cls.tenants
 
@@ -1420,6 +1429,244 @@ class OpenStackCloudPresetTest(test.APITestCase):
                         name=openstack_utils.get_offering_name_for_volume(tenant)
                     ).exists()
                 )
+
+    def test_infosystem_components_are_bound_to_the_preset_resources(self):
+        environment = infosystem_models.InfosystemEnvironment.objects.get(
+            infosystem__name="Analytics Platform", name="Production"
+        )
+        bound = {
+            component.name: component.bindings.filter(unbound_at__isnull=True).count()
+            for component in environment.components.all()
+        }
+        self.assertEqual(bound["Workers"], 9)
+        self.assertEqual(bound["Database"], 2)
+        for name, count in bound.items():
+            with self.subTest(component=name):
+                self.assertGreater(count, 0)
+
+    def test_infosystem_analysis_has_an_availability_and_findings(self):
+        environment = infosystem_models.InfosystemEnvironment.objects.get(
+            infosystem__name="Analytics Platform", name="Production"
+        )
+        owner = User.objects.get(username="owner")
+        self.client.force_authenticate(owner)
+        response = self.client.get(
+            reverse(
+                "infosystem-environment-analysis",
+                kwargs={"uuid": environment.uuid.hex},
+            )
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["availability"]["status"], "known")
+        self.assertEqual(response.data["sites"], ["Data center North"])
+        self.assertTrue(response.data["single_points_of_failure"])
+
+    def test_security_group_rules_reproduce_the_dependencies(self):
+        """Every dependency on a network port is one the security-group rules
+        admit, and detection finds nothing the preset does not declare."""
+        for environment in infosystem_models.InfosystemEnvironment.objects.all():
+            declared = set(
+                infosystem_models.Dependency.objects.filter(
+                    environment=environment, port__isnull=False
+                ).values_list("from_component__name", "to_component__name", "port")
+            )
+            detection = infosystem_dependencies.detect(
+                infosystem_dependencies.bound_groups(environment)
+            )
+            detected = {
+                (edge.from_key.name, edge.to_key.name, edge.port)
+                for edge in detection.edges
+            }
+            with self.subTest(environment=str(environment)):
+                self.assertEqual(detected, declared)
+                self.assertTrue(all(edge.specific for edge in detection.edges))
+                created, _ = infosystem_dependencies.detect_for_environment(environment)
+                self.assertEqual(created, [])
+
+    def _protected_environment(self):
+        return infosystem_models.InfosystemEnvironment.objects.get(
+            infosystem__name="Analytics Platform", name="Production"
+        )
+
+    def test_the_dr_history_targets_the_beta_cloud(self):
+        policy = self._protected_environment().dr_policy
+        self.assertEqual(policy.rpo_seconds, 24 * 3600)
+        self.assertEqual(policy.rto_seconds, 8 * 3600)
+        self.assertIsNone(policy.validate_every_seconds)
+        self.assertTrue(policy.store.secret_key)
+        profile = policy.profiles.get()
+        self.assertEqual(profile.target_offering.name, "OpenStack Cloud Beta")
+        operations = policy.environment.dr_operations.all()
+        self.assertEqual(
+            collections.Counter((o.operation, o.state) for o in operations),
+            {
+                ("backup", "COMPLETED"): 2,
+                ("validate", "COMPLETED"): 2,
+                ("recover", "FAILED"): 1,
+                ("recover", "COMPLETED"): 1,
+            },
+        )
+        for operation in operations:
+            with self.subTest(operation=operation.operation, state=operation.state):
+                self.assertEqual(
+                    operation.last_seq, operation.events.order_by("-seq").first().seq
+                )
+                self.assertLessEqual(operation.created, operation.finished_at)
+
+    def test_each_operation_carries_what_the_service_would_have_sent(self):
+        environment = self._protected_environment()
+        gate = environment.dr_policy.gates.get()
+        for operation in environment.dr_operations.all():
+            with self.subTest(operation=operation.operation, state=operation.state):
+                spec = operation.manifest["spec"]
+                if operation.operation == "backup":
+                    self.assertEqual(operation.gate_specs, {})
+                    continue
+                self.assertTrue(operation.parameters["indexChecksum"])
+                # An operation names only its own gates.
+                self.assertEqual(
+                    {g["operation"] for g in spec.get("gates", [])}
+                    - {operation.operation},
+                    set(),
+                )
+                if operation.operation == "recover":
+                    self.assertEqual(operation.parameters["profile"], "site-b")
+                    self.assertEqual([p["name"] for p in spec["profiles"]], ["site-b"])
+                    self.assertEqual(list(operation.gate_specs), [gate.uuid.hex])
+                else:
+                    self.assertEqual(operation.gate_specs, {})
+
+    def test_the_protection_is_current_and_validated_at_every_level(self):
+        environment = self._protected_environment()
+        self.client.force_authenticate(User.objects.get(username="owner"))
+        response = self.client.get(
+            reverse(
+                "infosystem-environment-dr-policy",
+                kwargs={"uuid": environment.uuid.hex},
+            )
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["protection_status"]["status"], "ok")
+        self.assertEqual(response.data["last_validation"]["verdict"], "passed")
+        self.assertEqual(response.data["last_validation"]["number"], 2)
+        for run in infosystem_models.DRValidationRun.objects.filter(
+            environment=environment
+        ):
+            with self.subTest(run=run.number):
+                self.assertEqual(
+                    list(
+                        run.levels.order_by("position").values_list("level", "verdict")
+                    ),
+                    [
+                        ("package", "passed"),
+                        ("infrastructure", "passed"),
+                        ("connectivity", "passed"),
+                        ("application", "passed"),
+                    ],
+                )
+                for level in run.levels.all():
+                    self.assertTrue(level.checks, level.level)
+                self.assertEqual(
+                    run.executed, sum(len(level.checks) for level in run.levels.all())
+                )
+
+    def test_every_recovery_was_approved_by_two_others(self):
+        for run in infosystem_models.DRGateRun.objects.filter(
+            operation__operation="recover"
+        ):
+            with self.subTest(run=run.uuid):
+                self.assertEqual(run.state, "cleared")
+                approvers = {action.user for action in run.actions.all()}
+                self.assertEqual(len(approvers), 2)
+                self.assertNotIn(run.operation.requested_by, approvers)
+                for user in approvers:
+                    self.assertTrue(
+                        UserRole.objects.filter(
+                            user=user,
+                            role__name="INFOSYSTEM.DR_APPROVER",
+                            object_id=run.operation.environment_id,
+                            is_active=True,
+                        ).exists()
+                    )
+
+    def test_the_periodic_dr_tasks_find_nothing_to_do(self):
+        policy = self._protected_environment().dr_policy
+        self.assertIsNone(dr_protection.check(policy))
+        self.assertEqual(dr_protocol.fail_stale(), [])
+        self.assertEqual(dr_validation.schedule(), [])
+        self.assertEqual(dr_gates.expire(), [])
+
+    def test_production_estimates_bill_the_tenant_each_runs_in(self):
+        """OpenStack is billed on its tenants only, so each production
+        environment binds its tenant and its estimate shows that cost."""
+        self.client.force_authenticate(User.objects.get(username="owner"))
+        for environment in infosystem_models.InfosystemEnvironment.objects.filter(
+            kind="production"
+        ):
+            response = self.client.post(
+                reverse(
+                    "infosystem-environment-estimate",
+                    kwargs={"uuid": environment.uuid.hex},
+                ),
+                {"changes": []},
+                format="json",
+            )
+            with self.subTest(environment=str(environment)):
+                self.assertEqual(
+                    response.status_code, status.HTTP_200_OK, response.data
+                )
+                self.assertGreater(
+                    decimal.Decimal(response.data["environment_current_monthly"]), 0
+                )
+
+    def test_the_calculator_quotes_a_shipped_template_on_the_preset(self):
+        template = infosystem_models.InfosystemTemplate.objects.get(
+            key="three-tier-web"
+        )
+        environment = infosystem_models.InfosystemEnvironment.objects.filter(
+            kind="production"
+        ).first()
+        self.client.force_authenticate(User.objects.get(username="owner"))
+        response = self.client.post(
+            reverse("infosystem-template-quote", kwargs={"uuid": template.uuid.hex}),
+            {
+                "customer": environment.customer.uuid.hex,
+                "project": environment.project.uuid.hex,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(response.data["complete"], response.data)
+        self.assertGreater(decimal.Decimal(response.data["monthly"]), 0)
+        # Compute is quoted as capacity of the private clouds.
+        clouds = set(
+            Offering.objects.filter(type="OpenStack.Tenant").values_list(
+                "uuid", flat=True
+            )
+        )
+        chosen = {row["chosen_offering_uuid"] for row in response.data["components"]}
+        self.assertTrue(chosen & {cloud.hex for cloud in clouds}, chosen)
+
+    def test_infosystem_roles_and_features_are_loaded(self):
+        environment = infosystem_models.InfosystemEnvironment.objects.get(
+            infosystem__name="Analytics Platform", name="Production"
+        )
+        self.assertTrue(
+            environment.has_user(
+                User.objects.get(username="manager"), "INFOSYSTEM.MANAGER"
+            )
+        )
+        for key in (
+            "infosystem.enabled",
+            "infosystem.resilience",
+            "infosystem.cost_estimation",
+            "infosystem.disaster_recovery",
+            # The costs and resilience pages are micro-apps, which are off
+            # until the operator offers them.
+            "user.show_micro_apps",
+        ):
+            with self.subTest(feature=key):
+                self.assertTrue(Feature.objects.get(key=key).value)
 
 
 class SrcpPresetTest(test.APITestCase):

@@ -17,6 +17,8 @@ class UserConfig(AppConfig):
         from waldur_core.users.scim.server import matching as scim_matching
 
         features.set_targeted_keys_resolver(feature_rules.targeted_keys)
+        features.set_audience_keys_resolver(feature_rules.audience_keys)
+        features.set_together_resolver(feature_rules.someone_targeted_for_all)
         core_hooks.register_scim_match_attribute_validator(
             lambda value: scim_matching.validate_waldur_attribute(value)
         )

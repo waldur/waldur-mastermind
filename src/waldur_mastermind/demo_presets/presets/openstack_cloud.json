@@ -2,11 +2,13 @@
   "_metadata": {
     "title": "OpenStack Cloud",
     "description": "Two OpenStack clouds (alpha, beta) with tenants, instances, volumes, networks, security groups and floating IPs. Demonstrates marketplace resource management with real backend model scope linking; with emulators mapped, both clouds load into openstack-emulators under the preset's backend IDs.",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "scenarios": [
       "OpenStack cloud management demo",
       "Marketplace resource lifecycle",
-      "Multi-tenant cloud environment"
+      "Multi-tenant cloud environment",
+      "Infosystem resilience and availability",
+      "Infosystem disaster recovery history"
     ]
   },
   "user_agreements": [
@@ -88,6 +90,44 @@
       "organization": "Demo Organization",
       "job_title": "Software Developer",
       "agreement_date": "2025-01-01T00:00:00Z"
+    },
+    {
+      "uuid": "00000000000000000000000000000006",
+      "username": "security-officer",
+      "email": "security-officer@demo.waldur.com",
+      "first_name": "Security",
+      "last_name": "Officer",
+      "is_active": true,
+      "password": "demo",
+      "phone_number": "+37256001006",
+      "organization": "Demo Organization",
+      "job_title": "Information Security Officer",
+      "agreement_date": "2025-01-01T00:00:00Z"
+    },
+    {
+      "uuid": "00000000000000000000000000000007",
+      "username": "service-owner",
+      "email": "service-owner@demo.waldur.com",
+      "first_name": "Service",
+      "last_name": "Owner",
+      "is_active": true,
+      "password": "demo",
+      "phone_number": "+37256001007",
+      "organization": "Demo Organization",
+      "job_title": "Analytics Service Owner",
+      "agreement_date": "2025-01-01T00:00:00Z"
+    },
+    {
+      "uuid": "00000000000000000000000000000008",
+      "username": "dr-agent",
+      "email": "dr-agent@demo.waldur.com",
+      "first_name": "DR",
+      "last_name": "Agent",
+      "is_active": true,
+      "phone_number": "+37256001008",
+      "organization": "Demo Organization",
+      "job_title": "Disaster recovery service account",
+      "agreement_date": "2025-01-01T00:00:00Z"
     }
   ],
   "ssh_public_keys": [
@@ -155,6 +195,69 @@
       "description": "OpenStack block storage volumes",
       "group_uuid": "a1b2c3d4e5f6789012345678abcdef01",
       "default_volume_category": true
+    },
+    {
+      "uuid": "e3000000000000000000000000000004",
+      "title": "Managed databases",
+      "description": "Databases run and backed up by the provider",
+      "group_uuid": "a1b2c3d4e5f6789012345678abcdef01"
+    },
+    {
+      "uuid": "e3000000000000000000000000000005",
+      "title": "Object storage",
+      "description": "S3-compatible buckets for files and backups",
+      "group_uuid": "a1b2c3d4e5f6789012345678abcdef01"
+    }
+  ],
+  "category_components": [
+    {
+      "uuid": "e5000000000000000000000000000001",
+      "category_uuid": "e3000000000000000000000000000002",
+      "type": "vcpu",
+      "name": "vCPU",
+      "measured_unit": "cores"
+    },
+    {
+      "uuid": "e5000000000000000000000000000002",
+      "category_uuid": "e3000000000000000000000000000002",
+      "type": "ram",
+      "name": "RAM",
+      "measured_unit": "GB"
+    },
+    {
+      "uuid": "e5000000000000000000000000000003",
+      "category_uuid": "e3000000000000000000000000000002",
+      "type": "storage",
+      "name": "Storage",
+      "measured_unit": "GB"
+    },
+    {
+      "uuid": "e5000000000000000000000000000004",
+      "category_uuid": "e3000000000000000000000000000004",
+      "type": "vcpu",
+      "name": "vCPU",
+      "measured_unit": "cores"
+    },
+    {
+      "uuid": "e5000000000000000000000000000005",
+      "category_uuid": "e3000000000000000000000000000004",
+      "type": "ram",
+      "name": "RAM",
+      "measured_unit": "GB"
+    },
+    {
+      "uuid": "e5000000000000000000000000000006",
+      "category_uuid": "e3000000000000000000000000000004",
+      "type": "storage",
+      "name": "Storage",
+      "measured_unit": "GB"
+    },
+    {
+      "uuid": "e5000000000000000000000000000007",
+      "category_uuid": "e3000000000000000000000000000005",
+      "type": "storage",
+      "name": "Storage",
+      "measured_unit": "GB"
     }
   ],
   "service_providers": [
@@ -504,6 +607,28 @@
       "scope_type": "openstack.tenant",
       "scope_uuid": "ab000000000000000000000000000004",
       "description": "Block storage volumes in the Web Production tenant"
+    },
+    {
+      "uuid": "f300000000000000000000000000000b",
+      "name": "Managed PostgreSQL",
+      "type": "Marketplace.Basic",
+      "state": 2,
+      "shared": true,
+      "billable": true,
+      "category_uuid": "e3000000000000000000000000000004",
+      "customer_uuid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "description": "PostgreSQL run by the provider, with daily backups and a standby replica."
+    },
+    {
+      "uuid": "f300000000000000000000000000000c",
+      "name": "Object Storage",
+      "type": "Marketplace.Basic",
+      "state": 2,
+      "shared": true,
+      "billable": true,
+      "category_uuid": "e3000000000000000000000000000005",
+      "customer_uuid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "description": "S3-compatible buckets, replicated across two sites."
     }
   ],
   "offering_components": [
@@ -514,7 +639,8 @@
       "name": "CPU Cores",
       "description": "Number of virtual CPU cores",
       "billing_type": "limit",
-      "measured_unit": "cores"
+      "measured_unit": "cores",
+      "parent_uuid": "e5000000000000000000000000000001"
     },
     {
       "uuid": "c3000000000000000000000000000002",
@@ -523,7 +649,8 @@
       "name": "RAM",
       "description": "Amount of RAM in GB",
       "billing_type": "limit",
-      "measured_unit": "GB"
+      "measured_unit": "GB",
+      "parent_uuid": "e5000000000000000000000000000002"
     },
     {
       "uuid": "c3000000000000000000000000000003",
@@ -532,7 +659,8 @@
       "name": "Storage",
       "description": "Storage capacity in GB",
       "billing_type": "limit",
-      "measured_unit": "GB"
+      "measured_unit": "GB",
+      "parent_uuid": "e5000000000000000000000000000003"
     },
     {
       "uuid": "c3000000000000000000000000000004",
@@ -541,7 +669,8 @@
       "name": "CPU Cores",
       "description": "Number of virtual CPU cores",
       "billing_type": "limit",
-      "measured_unit": "cores"
+      "measured_unit": "cores",
+      "parent_uuid": "e5000000000000000000000000000001"
     },
     {
       "uuid": "c3000000000000000000000000000005",
@@ -550,7 +679,8 @@
       "name": "RAM",
       "description": "Amount of RAM in GB",
       "billing_type": "limit",
-      "measured_unit": "GB"
+      "measured_unit": "GB",
+      "parent_uuid": "e5000000000000000000000000000002"
     },
     {
       "uuid": "c3000000000000000000000000000006",
@@ -559,7 +689,44 @@
       "name": "Storage",
       "description": "Storage capacity in GB",
       "billing_type": "limit",
-      "measured_unit": "GB"
+      "measured_unit": "GB",
+      "parent_uuid": "e5000000000000000000000000000003"
+    },
+    {
+      "uuid": "c40000000000000000000000000000b1",
+      "offering_uuid": "f300000000000000000000000000000b",
+      "type": "vcpu",
+      "name": "vCPU",
+      "billing_type": "limit",
+      "measured_unit": "cores",
+      "parent_uuid": "e5000000000000000000000000000004"
+    },
+    {
+      "uuid": "c40000000000000000000000000000b2",
+      "offering_uuid": "f300000000000000000000000000000b",
+      "type": "ram",
+      "name": "RAM",
+      "billing_type": "limit",
+      "measured_unit": "GB",
+      "parent_uuid": "e5000000000000000000000000000005"
+    },
+    {
+      "uuid": "c40000000000000000000000000000b3",
+      "offering_uuid": "f300000000000000000000000000000b",
+      "type": "storage",
+      "name": "Storage",
+      "billing_type": "limit",
+      "measured_unit": "GB",
+      "parent_uuid": "e5000000000000000000000000000006"
+    },
+    {
+      "uuid": "c40000000000000000000000000000c1",
+      "offering_uuid": "f300000000000000000000000000000c",
+      "type": "storage",
+      "name": "Storage",
+      "billing_type": "limit",
+      "measured_unit": "GB",
+      "parent_uuid": "e5000000000000000000000000000007"
     }
   ],
   "plans": [
@@ -590,6 +757,20 @@
       "offering_uuid": "f3000000000000000000000000000008",
       "unit": "month",
       "description": "Large cloud environment for production workloads"
+    },
+    {
+      "uuid": "b40000000000000000000000000000b1",
+      "name": "Standard",
+      "offering_uuid": "f300000000000000000000000000000b",
+      "unit": "month",
+      "description": "Daily backups and a standby replica"
+    },
+    {
+      "uuid": "b40000000000000000000000000000c1",
+      "name": "Standard",
+      "offering_uuid": "f300000000000000000000000000000c",
+      "unit": "month",
+      "description": "Pay for the space reserved"
     }
   ],
   "plan_components": [
@@ -664,6 +845,30 @@
       "component_uuid": "c3000000000000000000000000000006",
       "price": "0.08",
       "amount": 0
+    },
+    {
+      "plan_uuid": "b40000000000000000000000000000b1",
+      "component_uuid": "c40000000000000000000000000000b1",
+      "price": "9.00",
+      "amount": 0
+    },
+    {
+      "plan_uuid": "b40000000000000000000000000000b1",
+      "component_uuid": "c40000000000000000000000000000b2",
+      "price": "3.00",
+      "amount": 0
+    },
+    {
+      "plan_uuid": "b40000000000000000000000000000b1",
+      "component_uuid": "c40000000000000000000000000000b3",
+      "price": "0.20",
+      "amount": 0
+    },
+    {
+      "plan_uuid": "b40000000000000000000000000000c1",
+      "component_uuid": "c40000000000000000000000000000c1",
+      "price": "0.03",
+      "amount": 0
     }
   ],
   "openstack_tenants": [
@@ -715,12 +920,12 @@
         {
           "name": "security_group_count",
           "limit": 10,
-          "usage": 4
+          "usage": 6
         },
         {
           "name": "security_group_rule_count",
           "limit": 50,
-          "usage": 5
+          "usage": 6
         },
         {
           "name": "network_count",
@@ -792,12 +997,12 @@
         {
           "name": "security_group_count",
           "limit": 15,
-          "usage": 4
+          "usage": 10
         },
         {
           "name": "security_group_rule_count",
           "limit": 75,
-          "usage": 5
+          "usage": 12
         },
         {
           "name": "network_count",
@@ -1433,6 +1638,163 @@
           "description": ""
         }
       ]
+    },
+    {
+      "uuid": "a6000000000000000000000000000010",
+      "name": "analytics-gateway",
+      "description": "Held by the gateway; the services it calls admit it",
+      "backend_id": "sg-data-analytics-gateway",
+      "state": 3,
+      "tenant_uuid": "ab000000000000000000000000000002",
+      "rules": []
+    },
+    {
+      "uuid": "a6000000000000000000000000000011",
+      "name": "analytics-scheduler",
+      "description": "Job API, from the gateway",
+      "backend_id": "sg-data-analytics-scheduler",
+      "state": 3,
+      "tenant_uuid": "ab000000000000000000000000000002",
+      "rules": [
+        {
+          "direction": "ingress",
+          "ethertype": "IPv4",
+          "protocol": "tcp",
+          "from_port": 8080,
+          "to_port": 8080,
+          "cidr": "",
+          "remote_group_uuid": "a6000000000000000000000000000010",
+          "description": "From analytics-gateway"
+        }
+      ]
+    },
+    {
+      "uuid": "a6000000000000000000000000000012",
+      "name": "analytics-notebooks",
+      "description": "Notebook server, from the gateway",
+      "backend_id": "sg-data-analytics-notebooks",
+      "state": 3,
+      "tenant_uuid": "ab000000000000000000000000000002",
+      "rules": [
+        {
+          "direction": "ingress",
+          "ethertype": "IPv4",
+          "protocol": "tcp",
+          "from_port": 8888,
+          "to_port": 8888,
+          "cidr": "",
+          "remote_group_uuid": "a6000000000000000000000000000010",
+          "description": "From analytics-gateway"
+        }
+      ]
+    },
+    {
+      "uuid": "a6000000000000000000000000000013",
+      "name": "analytics-monitoring",
+      "description": "Held by the monitoring server; the exporters it scrapes admit it",
+      "backend_id": "sg-data-analytics-monitoring",
+      "state": 3,
+      "tenant_uuid": "ab000000000000000000000000000002",
+      "rules": []
+    },
+    {
+      "uuid": "a6000000000000000000000000000014",
+      "name": "analytics-workers",
+      "description": "Task queue from the scheduler, metrics from monitoring",
+      "backend_id": "sg-data-analytics-workers",
+      "state": 3,
+      "tenant_uuid": "ab000000000000000000000000000002",
+      "rules": [
+        {
+          "direction": "ingress",
+          "ethertype": "IPv4",
+          "protocol": "tcp",
+          "from_port": 6379,
+          "to_port": 6379,
+          "cidr": "",
+          "remote_group_uuid": "a6000000000000000000000000000011",
+          "description": "From analytics-scheduler"
+        },
+        {
+          "direction": "ingress",
+          "ethertype": "IPv4",
+          "protocol": "tcp",
+          "from_port": 9100,
+          "to_port": 9100,
+          "cidr": "",
+          "remote_group_uuid": "a6000000000000000000000000000013",
+          "description": "From analytics-monitoring"
+        }
+      ]
+    },
+    {
+      "uuid": "a6000000000000000000000000000015",
+      "name": "analytics-database",
+      "description": "PostgreSQL, from the scheduler, the workers and the notebooks",
+      "backend_id": "sg-data-analytics-database",
+      "state": 3,
+      "tenant_uuid": "ab000000000000000000000000000002",
+      "rules": [
+        {
+          "direction": "ingress",
+          "ethertype": "IPv4",
+          "protocol": "tcp",
+          "from_port": 5432,
+          "to_port": 5432,
+          "cidr": "",
+          "remote_group_uuid": "a6000000000000000000000000000011",
+          "description": "From analytics-scheduler"
+        },
+        {
+          "direction": "ingress",
+          "ethertype": "IPv4",
+          "protocol": "tcp",
+          "from_port": 5432,
+          "to_port": 5432,
+          "cidr": "",
+          "remote_group_uuid": "a6000000000000000000000000000014",
+          "description": "From analytics-workers"
+        },
+        {
+          "direction": "ingress",
+          "ethertype": "IPv4",
+          "protocol": "tcp",
+          "from_port": 5432,
+          "to_port": 5432,
+          "cidr": "",
+          "remote_group_uuid": "a6000000000000000000000000000012",
+          "description": "From analytics-notebooks"
+        }
+      ]
+    },
+    {
+      "uuid": "a6000000000000000000000000000016",
+      "name": "shop-web",
+      "description": "Held by the web front end; the application server admits it",
+      "backend_id": "sg-web-production-shop-web",
+      "state": 3,
+      "tenant_uuid": "ab000000000000000000000000000001",
+      "rules": []
+    },
+    {
+      "uuid": "a6000000000000000000000000000017",
+      "name": "shop-app",
+      "description": "Application API, from the web front end",
+      "backend_id": "sg-web-production-shop-app",
+      "state": 3,
+      "tenant_uuid": "ab000000000000000000000000000001",
+      "rules": [
+        {
+          "direction": "ingress",
+          "ethertype": "IPv4",
+          "protocol": "tcp",
+          "from_port": 8080,
+          "to_port": 8080,
+          "cidr": "",
+          "remote_group_uuid": "a6000000000000000000000000000016",
+          "description": "From shop-web"
+        }
+      ]
     }
   ],
   "openstack_instances": [
@@ -1457,7 +1819,8 @@
       "security_group_uuids": [
         "a6000000000000000000000000000001",
         "a6000000000000000000000000000002",
-        "a6000000000000000000000000000003"
+        "a6000000000000000000000000000003",
+        "a6000000000000000000000000000016"
       ]
     },
     {
@@ -1481,7 +1844,8 @@
       "security_group_uuids": [
         "a6000000000000000000000000000001",
         "a6000000000000000000000000000002",
-        "a6000000000000000000000000000003"
+        "a6000000000000000000000000000003",
+        "a6000000000000000000000000000017"
       ]
     },
     {
@@ -1504,7 +1868,8 @@
       "directly_connected_ips": "",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000014"
       ]
     },
     {
@@ -1527,7 +1892,8 @@
       "directly_connected_ips": "",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000014"
       ]
     },
     {
@@ -1550,7 +1916,8 @@
       "directly_connected_ips": "",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000014"
       ]
     },
     {
@@ -1573,7 +1940,8 @@
       "directly_connected_ips": "",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000014"
       ]
     },
     {
@@ -1596,7 +1964,8 @@
       "directly_connected_ips": "",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000014"
       ]
     },
     {
@@ -1619,7 +1988,8 @@
       "directly_connected_ips": "",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000014"
       ]
     },
     {
@@ -1642,7 +2012,8 @@
       "directly_connected_ips": "",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000014"
       ]
     },
     {
@@ -1665,7 +2036,8 @@
       "directly_connected_ips": "",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000014"
       ]
     },
     {
@@ -1688,7 +2060,8 @@
       "directly_connected_ips": "",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000014"
       ]
     },
     {
@@ -1711,7 +2084,8 @@
       "directly_connected_ips": "",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000011"
       ]
     },
     {
@@ -1734,7 +2108,8 @@
       "directly_connected_ips": "",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000015"
       ]
     },
     {
@@ -1757,7 +2132,8 @@
       "directly_connected_ips": "",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000015"
       ]
     },
     {
@@ -1780,7 +2156,8 @@
       "directly_connected_ips": "",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000013"
       ]
     },
     {
@@ -1804,7 +2181,8 @@
       "security_group_uuids": [
         "a6000000000000000000000000000005",
         "a6000000000000000000000000000006",
-        "a6000000000000000000000000000007"
+        "a6000000000000000000000000000007",
+        "a6000000000000000000000000000010"
       ]
     },
     {
@@ -1828,7 +2206,8 @@
       "security_group_uuids": [
         "a6000000000000000000000000000005",
         "a6000000000000000000000000000006",
-        "a6000000000000000000000000000007"
+        "a6000000000000000000000000000007",
+        "a6000000000000000000000000000012"
       ]
     },
     {
@@ -2305,7 +2684,8 @@
       "security_group_uuids": [
         "a6000000000000000000000000000001",
         "a6000000000000000000000000000002",
-        "a6000000000000000000000000000003"
+        "a6000000000000000000000000000003",
+        "a6000000000000000000000000000016"
       ]
     },
     {
@@ -2331,7 +2711,8 @@
       "security_group_uuids": [
         "a6000000000000000000000000000001",
         "a6000000000000000000000000000002",
-        "a6000000000000000000000000000003"
+        "a6000000000000000000000000000003",
+        "a6000000000000000000000000000017"
       ]
     },
     {
@@ -2356,7 +2737,8 @@
       "status": "ACTIVE",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000014"
       ]
     },
     {
@@ -2381,7 +2763,8 @@
       "status": "ACTIVE",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000014"
       ]
     },
     {
@@ -2406,7 +2789,8 @@
       "status": "ACTIVE",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000014"
       ]
     },
     {
@@ -2431,7 +2815,8 @@
       "status": "ACTIVE",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000014"
       ]
     },
     {
@@ -2456,7 +2841,8 @@
       "status": "ACTIVE",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000014"
       ]
     },
     {
@@ -2481,7 +2867,8 @@
       "status": "ACTIVE",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000014"
       ]
     },
     {
@@ -2506,7 +2893,8 @@
       "status": "ACTIVE",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000014"
       ]
     },
     {
@@ -2531,7 +2919,8 @@
       "status": "ACTIVE",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000014"
       ]
     },
     {
@@ -2556,7 +2945,8 @@
       "status": "ACTIVE",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000014"
       ]
     },
     {
@@ -2581,7 +2971,8 @@
       "status": "ACTIVE",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000011"
       ]
     },
     {
@@ -2606,7 +2997,8 @@
       "status": "ACTIVE",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000015"
       ]
     },
     {
@@ -2631,7 +3023,8 @@
       "status": "ACTIVE",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000015"
       ]
     },
     {
@@ -2656,7 +3049,8 @@
       "status": "ACTIVE",
       "security_group_uuids": [
         "a6000000000000000000000000000005",
-        "a6000000000000000000000000000006"
+        "a6000000000000000000000000000006",
+        "a6000000000000000000000000000013"
       ]
     },
     {
@@ -2682,7 +3076,8 @@
       "security_group_uuids": [
         "a6000000000000000000000000000005",
         "a6000000000000000000000000000006",
-        "a6000000000000000000000000000007"
+        "a6000000000000000000000000000007",
+        "a6000000000000000000000000000010"
       ]
     },
     {
@@ -2708,7 +3103,8 @@
       "security_group_uuids": [
         "a6000000000000000000000000000005",
         "a6000000000000000000000000000006",
-        "a6000000000000000000000000000007"
+        "a6000000000000000000000000000007",
+        "a6000000000000000000000000000012"
       ]
     },
     {
@@ -3549,6 +3945,950 @@
       "role_name": "PROJECT.MEMBER",
       "scope_type": "structure.project",
       "scope_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "uuid": "ae000000000000000000000000000010",
+      "user_uuid": "00000000000000000000000000000004",
+      "role_name": "INFOSYSTEM.MANAGER",
+      "scope_type": "infosystem.infosystemenvironment",
+      "scope_uuid": "16000000000000000000000000000001",
+      "is_active": true
+    },
+    {
+      "uuid": "ae000000000000000000000000000011",
+      "user_uuid": "00000000000000000000000000000005",
+      "role_name": "INFOSYSTEM.VIEWER",
+      "scope_type": "infosystem.infosystemenvironment",
+      "scope_uuid": "16000000000000000000000000000001",
+      "is_active": true
+    },
+    {
+      "uuid": "ae000000000000000000000000000012",
+      "user_uuid": "00000000000000000000000000000006",
+      "role_name": "INFOSYSTEM.DR_APPROVER",
+      "scope_type": "infosystem.infosystemenvironment",
+      "scope_uuid": "16000000000000000000000000000001",
+      "is_active": true
+    },
+    {
+      "uuid": "ae000000000000000000000000000013",
+      "user_uuid": "00000000000000000000000000000007",
+      "role_name": "INFOSYSTEM.DR_APPROVER",
+      "scope_type": "infosystem.infosystemenvironment",
+      "scope_uuid": "16000000000000000000000000000001",
+      "is_active": true
+    },
+    {
+      "uuid": "ae000000000000000000000000000014",
+      "user_uuid": "00000000000000000000000000000008",
+      "role_name": "INFOSYSTEM.DR_SERVICE",
+      "scope_type": "infosystem.infosystemenvironment",
+      "scope_uuid": "16000000000000000000000000000001",
+      "is_active": true
+    },
+    {
+      "uuid": "ae000000000000000000000000000015",
+      "user_uuid": "00000000000000000000000000000006",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "uuid": "ae000000000000000000000000000016",
+      "user_uuid": "00000000000000000000000000000007",
+      "role_name": "PROJECT.MEMBER",
+      "scope_type": "structure.project",
+      "scope_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  ],
+  "infosystem_templates": [
+    "three-tier-web",
+    "internal-application",
+    "document-archive"
+  ],
+  "offering_sites": [
+    {
+      "offering_uuid": "f3000000000000000000000000000001",
+      "site": "Data center North",
+      "jurisdiction": "EE"
+    }
+  ],
+  "offering_promises": [
+    {
+      "uuid": "19000000000000000000000000000001",
+      "offering_uuid": "f3000000000000000000000000000001",
+      "availability": "99.950",
+      "source": "contract",
+      "note": "Service agreement: availability of the data center."
+    },
+    {
+      "uuid": "19000000000000000000000000000002",
+      "offering_uuid": "f3000000000000000000000000000002",
+      "availability": "99.900",
+      "source": "contract",
+      "note": "Service agreement: virtual machines."
+    },
+    {
+      "uuid": "19000000000000000000000000000003",
+      "offering_uuid": "f3000000000000000000000000000003",
+      "availability": "99.900",
+      "source": "contract",
+      "note": "Service agreement: virtual machines."
+    },
+    {
+      "uuid": "19000000000000000000000000000004",
+      "offering_uuid": "f3000000000000000000000000000004",
+      "availability": "99.900",
+      "source": "contract",
+      "note": "Service agreement: virtual machines."
+    },
+    {
+      "uuid": "19000000000000000000000000000005",
+      "offering_uuid": "f3000000000000000000000000000005",
+      "availability": "99.950",
+      "source": "contract",
+      "note": "Service agreement: block storage."
+    },
+    {
+      "uuid": "19000000000000000000000000000006",
+      "offering_uuid": "f3000000000000000000000000000006",
+      "availability": "99.950",
+      "source": "contract",
+      "note": "Service agreement: block storage."
+    },
+    {
+      "uuid": "19000000000000000000000000000007",
+      "offering_uuid": "f3000000000000000000000000000007",
+      "availability": "99.950",
+      "source": "contract",
+      "note": "Service agreement: block storage."
+    }
+  ],
+  "infosystems": [
+    {
+      "uuid": "15000000000000000000000000000001",
+      "customer_uuid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "Analytics Platform",
+      "description": "Batch analytics for the organization: a job scheduler, a pool of workers, a replicated database and notebooks for analysts.",
+      "external_ref": "SYS-0142"
+    },
+    {
+      "uuid": "15000000000000000000000000000002",
+      "customer_uuid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "Customer Web Shop",
+      "description": "The public web shop: a web front end and an application server, with a staging copy for testing releases.",
+      "external_ref": "SYS-0087"
+    }
+  ],
+  "infosystem_environments": [
+    {
+      "uuid": "16000000000000000000000000000001",
+      "infosystem_uuid": "15000000000000000000000000000001",
+      "name": "Production",
+      "kind": "production",
+      "state": "active",
+      "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "availability_target": "99.500",
+      "description": "Runs in the Data Analytics tenant."
+    },
+    {
+      "uuid": "16000000000000000000000000000002",
+      "infosystem_uuid": "15000000000000000000000000000002",
+      "name": "Production",
+      "kind": "production",
+      "state": "active",
+      "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "availability_target": "99.900",
+      "description": "Runs in the Web Production tenant."
+    },
+    {
+      "uuid": "16000000000000000000000000000003",
+      "infosystem_uuid": "15000000000000000000000000000002",
+      "name": "Staging",
+      "kind": "staging",
+      "state": "active",
+      "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "description": "Release testing in the Dev Sandbox tenant."
+    }
+  ],
+  "infosystem_components": [
+    {
+      "uuid": "17000000000000000000000000000001",
+      "environment_uuid": "16000000000000000000000000000001",
+      "name": "Gateway",
+      "role": "web",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000003",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "analytics-gateway"
+      },
+      "expected_min": 1,
+      "expected_max": 1,
+      "description": "Entry point for users and API clients.",
+      "entry_point": true
+    },
+    {
+      "uuid": "17000000000000000000000000000002",
+      "environment_uuid": "16000000000000000000000000000001",
+      "name": "Job scheduler",
+      "role": "application",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000003",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "analytics-scheduler"
+      },
+      "expected_min": 1,
+      "expected_max": 1,
+      "description": "Queues analytics jobs and hands them to the workers."
+    },
+    {
+      "uuid": "17000000000000000000000000000003",
+      "environment_uuid": "16000000000000000000000000000001",
+      "name": "Workers",
+      "role": "application",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000003",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "analytics-worker-*"
+      },
+      "expected_min": 9,
+      "expected_max": 12,
+      "description": "Run the analytics jobs; six are enough to keep up.",
+      "required_count": 6
+    },
+    {
+      "uuid": "17000000000000000000000000000004",
+      "environment_uuid": "16000000000000000000000000000001",
+      "name": "Database",
+      "role": "database",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000003",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "analytics-db-*"
+      },
+      "expected_min": 2,
+      "expected_max": 2,
+      "description": "PostgreSQL primary with a streaming replica.",
+      "required_count": 1
+    },
+    {
+      "uuid": "17000000000000000000000000000005",
+      "environment_uuid": "16000000000000000000000000000001",
+      "name": "Shared data volume",
+      "role": "other",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000006",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "analytics-data"
+      },
+      "expected_min": 1,
+      "expected_max": 1,
+      "description": "Input data sets shared by the workers."
+    },
+    {
+      "uuid": "17000000000000000000000000000006",
+      "environment_uuid": "16000000000000000000000000000001",
+      "name": "Notebooks",
+      "role": "application",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000003",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "analytics-jupyter"
+      },
+      "expected_min": 1,
+      "expected_max": 1,
+      "description": "Jupyter for analysts; the platform runs without it.",
+      "critical": false
+    },
+    {
+      "uuid": "17000000000000000000000000000007",
+      "environment_uuid": "16000000000000000000000000000001",
+      "name": "Monitoring",
+      "role": "monitoring",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000003",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "analytics-monitor"
+      },
+      "expected_min": 1,
+      "expected_max": 1,
+      "description": "Metrics and alerting."
+    },
+    {
+      "uuid": "17000000000000000000000000000008",
+      "environment_uuid": "16000000000000000000000000000002",
+      "name": "Web front end",
+      "role": "web",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000002",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "web-frontend-*"
+      },
+      "expected_min": 2,
+      "expected_max": 2,
+      "description": "Serves the shop pages; a second one is planned."
+    },
+    {
+      "uuid": "17000000000000000000000000000009",
+      "environment_uuid": "16000000000000000000000000000002",
+      "name": "Application server",
+      "role": "application",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000002",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "web-backend-*"
+      },
+      "expected_min": 1,
+      "expected_max": 2,
+      "description": "Shop logic, cart and checkout."
+    },
+    {
+      "uuid": "1700000000000000000000000000000a",
+      "environment_uuid": "16000000000000000000000000000002",
+      "name": "Application data",
+      "role": "other",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000005",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "web-backend-01-data"
+      },
+      "expected_min": 1,
+      "expected_max": 1,
+      "description": "Orders and product images."
+    },
+    {
+      "uuid": "1700000000000000000000000000000b",
+      "environment_uuid": "16000000000000000000000000000003",
+      "name": "Shop (all in one)",
+      "role": "application",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000004",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "dev-test-vm"
+      },
+      "expected_min": 1,
+      "expected_max": 1,
+      "description": "Web and application server together, for release tests."
+    },
+    {
+      "uuid": "1700000000000000000000000000000c",
+      "environment_uuid": "16000000000000000000000000000001",
+      "name": "Cloud capacity",
+      "role": "other",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000001",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "Data Analytics"
+      },
+      "expected_min": 1,
+      "expected_max": 1,
+      "critical": false,
+      "description": "The Data Analytics tenant: the cores, RAM and storage reserved for this environment."
+    },
+    {
+      "uuid": "1700000000000000000000000000000d",
+      "environment_uuid": "16000000000000000000000000000002",
+      "name": "Cloud capacity",
+      "role": "other",
+      "kind": "bound",
+      "selector": {
+        "type": "resource",
+        "offering_uuid": "f3000000000000000000000000000001",
+        "project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "name_glob": "Web Production"
+      },
+      "expected_min": 1,
+      "expected_max": 1,
+      "critical": false,
+      "description": "The Web Production tenant: the cores, RAM and storage reserved for this environment."
+    }
+  ],
+  "infosystem_dependencies": [
+    {
+      "uuid": "18000000000000000000000000000001",
+      "from_component_uuid": "17000000000000000000000000000001",
+      "to_component_uuid": "17000000000000000000000000000002",
+      "type": "depends_on",
+      "criticality": "hard",
+      "port": 8080,
+      "protocol": "tcp",
+      "origin": "detected",
+      "confirmed": true
+    },
+    {
+      "uuid": "18000000000000000000000000000002",
+      "from_component_uuid": "17000000000000000000000000000001",
+      "to_component_uuid": "17000000000000000000000000000006",
+      "type": "depends_on",
+      "criticality": "soft",
+      "port": 8888,
+      "protocol": "tcp",
+      "origin": "detected",
+      "confirmed": true
+    },
+    {
+      "uuid": "18000000000000000000000000000003",
+      "from_component_uuid": "17000000000000000000000000000002",
+      "to_component_uuid": "17000000000000000000000000000003",
+      "type": "depends_on",
+      "criticality": "hard",
+      "port": 6379,
+      "protocol": "tcp",
+      "origin": "user",
+      "confirmed": true
+    },
+    {
+      "uuid": "18000000000000000000000000000004",
+      "from_component_uuid": "17000000000000000000000000000002",
+      "to_component_uuid": "17000000000000000000000000000004",
+      "type": "depends_on",
+      "criticality": "hard",
+      "port": 5432,
+      "protocol": "tcp",
+      "origin": "detected",
+      "confirmed": true
+    },
+    {
+      "uuid": "18000000000000000000000000000005",
+      "from_component_uuid": "17000000000000000000000000000003",
+      "to_component_uuid": "17000000000000000000000000000004",
+      "type": "depends_on",
+      "criticality": "hard",
+      "port": 5432,
+      "protocol": "tcp",
+      "origin": "detected",
+      "confirmed": true
+    },
+    {
+      "uuid": "18000000000000000000000000000006",
+      "from_component_uuid": "17000000000000000000000000000003",
+      "to_component_uuid": "17000000000000000000000000000005",
+      "type": "depends_on",
+      "criticality": "hard",
+      "port": null,
+      "protocol": null,
+      "origin": "user",
+      "confirmed": true
+    },
+    {
+      "uuid": "18000000000000000000000000000007",
+      "from_component_uuid": "17000000000000000000000000000006",
+      "to_component_uuid": "17000000000000000000000000000004",
+      "type": "depends_on",
+      "criticality": "soft",
+      "port": 5432,
+      "protocol": "tcp",
+      "origin": "detected",
+      "confirmed": false
+    },
+    {
+      "uuid": "18000000000000000000000000000008",
+      "from_component_uuid": "17000000000000000000000000000007",
+      "to_component_uuid": "17000000000000000000000000000003",
+      "type": "connects_to",
+      "criticality": "soft",
+      "port": 9100,
+      "protocol": "tcp",
+      "origin": "user",
+      "confirmed": true
+    },
+    {
+      "uuid": "18000000000000000000000000000009",
+      "from_component_uuid": "17000000000000000000000000000008",
+      "to_component_uuid": "17000000000000000000000000000009",
+      "type": "depends_on",
+      "criticality": "hard",
+      "port": 8080,
+      "protocol": "tcp",
+      "origin": "detected",
+      "confirmed": true
+    },
+    {
+      "uuid": "1800000000000000000000000000000a",
+      "from_component_uuid": "17000000000000000000000000000009",
+      "to_component_uuid": "1700000000000000000000000000000a",
+      "type": "depends_on",
+      "criticality": "hard",
+      "port": null,
+      "protocol": null,
+      "origin": "user",
+      "confirmed": true
+    }
+  ],
+  "features": [
+    {
+      "key": "infosystem.enabled",
+      "value": true
+    },
+    {
+      "key": "infosystem.resilience",
+      "value": true
+    },
+    {
+      "key": "infosystem.cost_estimation",
+      "value": true
+    },
+    {
+      "key": "infosystem.disaster_recovery",
+      "value": true
+    },
+    {
+      "key": "user.show_micro_apps",
+      "value": true
+    }
+  ],
+  "dr_stores": [
+    {
+      "uuid": "18000000000000000000000000000001",
+      "customer_uuid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "Site B backup store",
+      "endpoint": "https://s3.site-b.example.org",
+      "bucket": "analytics-dr",
+      "region": "site-b",
+      "access_key": "DEMO-ACCESS-KEY",
+      "secret_key": "demo-secret-key-not-a-real-credential",
+      "encryption": "client-side",
+      "object_lock_days": 30
+    }
+  ],
+  "dr_profiles": [
+    {
+      "uuid": "19000000000000000000000000000001",
+      "customer_uuid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "Site B",
+      "target_offering_uuid": "f3000000000000000000000000000008",
+      "target_project_uuid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  ],
+  "dr_policies": [
+    {
+      "environment_uuid": "16000000000000000000000000000001",
+      "store_uuid": "18000000000000000000000000000001",
+      "profile_uuids": [
+        "19000000000000000000000000000001"
+      ],
+      "schedule": "0 1 * * *",
+      "retention": {
+        "daily": 7,
+        "weekly": 4
+      },
+      "rpo_seconds": 86400,
+      "rto_seconds": 28800,
+      "validate_every_seconds": null,
+      "consistency": "crash",
+      "address_mode": "static-remap",
+      "application_checks": [
+        {
+          "type": "http",
+          "from": "dr-service",
+          "target": "analytics-gateway:443/"
+        },
+        {
+          "type": "tcp",
+          "from": "dr-service",
+          "target": "analytics-db-primary:5432"
+        }
+      ],
+      "created": "-30d"
+    }
+  ],
+  "dr_gates": [
+    {
+      "uuid": "1b000000000000000000000000000001",
+      "environment_uuid": "16000000000000000000000000000001",
+      "kind": "approval",
+      "operation": "recover",
+      "title": "Approve failover to Site B",
+      "approvals_required": 2,
+      "order": 0,
+      "instructions": "Confirm that Site A is down and that the analytics team is ready to work from Site B."
+    }
+  ],
+  "dr_operations": [
+    {
+      "uuid": "1c000000000000000000000000000001",
+      "environment_uuid": "16000000000000000000000000000001",
+      "operation": "backup",
+      "state": "COMPLETED",
+      "requested_by_uuid": "00000000000000000000000000000004",
+      "claimed_by_uuid": "00000000000000000000000000000008",
+      "created": "-3000m",
+      "claimed": "-2999m",
+      "finished": "-2960m",
+      "stage": "upload",
+      "events": [
+        {
+          "event": "accepted",
+          "at": "-3000m"
+        },
+        {
+          "event": "started",
+          "at": "-2999m",
+          "payload": {
+            "stage": "snapshot"
+          }
+        },
+        {
+          "event": "progress",
+          "at": "-2990m",
+          "payload": {
+            "stage": "artifact-capture",
+            "progressPercent": 30
+          }
+        },
+        {
+          "event": "progress",
+          "at": "-2975m",
+          "payload": {
+            "stage": "upload",
+            "progressPercent": 70
+          }
+        },
+        {
+          "event": "package-stored",
+          "at": "-2960m",
+          "payload": {
+            "indexChecksum": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+          }
+        },
+        {
+          "event": "completed",
+          "at": "-2960m"
+        }
+      ],
+      "package": {
+        "uuid": "1d000000000000000000000000000001",
+        "created": "-2960m",
+        "index_checksum": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "size_bytes": 51539607552
+      }
+    },
+    {
+      "uuid": "1c000000000000000000000000000002",
+      "environment_uuid": "16000000000000000000000000000001",
+      "operation": "validate",
+      "state": "COMPLETED",
+      "requested_by_uuid": "00000000000000000000000000000004",
+      "claimed_by_uuid": "00000000000000000000000000000008",
+      "created": "-2880m",
+      "claimed": "-2879m",
+      "finished": "-2825m",
+      "stage": "verify",
+      "package_of": "1c000000000000000000000000000001",
+      "events": [
+        {
+          "event": "accepted",
+          "at": "-2880m"
+        },
+        {
+          "event": "started",
+          "at": "-2879m",
+          "payload": {
+            "stage": "restore"
+          }
+        },
+        {
+          "event": "progress",
+          "at": "-2850m",
+          "payload": {
+            "stage": "verify",
+            "progressPercent": 60
+          }
+        },
+        {
+          "event": "validation-summary",
+          "at": "-2825m",
+          "payload": {
+            "verdict": "passed"
+          }
+        },
+        {
+          "event": "completed",
+          "at": "-2825m"
+        }
+      ],
+      "validation": {
+        "uuid": "1e000000000000000000000000000001",
+        "number": 1,
+        "verdict": "passed",
+        "started": "-2879m",
+        "finished": "-2825m",
+        "clone_seconds": 402,
+        "level_seconds": {
+          "package": 212,
+          "infrastructure": 95,
+          "connectivity": 71,
+          "application": 38
+        },
+        "report_sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+        "public_key_fingerprint": "SHA256:demoPresetKey0="
+      }
+    },
+    {
+      "uuid": "1c000000000000000000000000000003",
+      "environment_uuid": "16000000000000000000000000000001",
+      "operation": "recover",
+      "state": "FAILED",
+      "requested_by_uuid": "00000000000000000000000000000004",
+      "claimed_by_uuid": "00000000000000000000000000000008",
+      "created": "-1800m",
+      "claimed": "-1799m",
+      "finished": "-1705m",
+      "reason_code": "internal-error",
+      "stage": "verify",
+      "progress_percent": 65,
+      "package_of": "1c000000000000000000000000000001",
+      "profile_uuid": "19000000000000000000000000000001",
+      "events": [
+        {
+          "event": "accepted",
+          "at": "-1800m"
+        },
+        {
+          "event": "started",
+          "at": "-1799m",
+          "payload": {
+            "stage": "restore"
+          }
+        },
+        {
+          "event": "progress",
+          "at": "-1730m",
+          "payload": {
+            "stage": "verify",
+            "progressPercent": 65
+          }
+        },
+        {
+          "event": "failed",
+          "at": "-1705m",
+          "payload": {
+            "reasonCode": "internal-error",
+            "detail": {
+              "cause": "boot-timeout"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "uuid": "1c000000000000000000000000000004",
+      "environment_uuid": "16000000000000000000000000000001",
+      "operation": "recover",
+      "state": "COMPLETED",
+      "requested_by_uuid": "00000000000000000000000000000004",
+      "claimed_by_uuid": "00000000000000000000000000000008",
+      "created": "-1200m",
+      "claimed": "-1199m",
+      "finished": "-1050m",
+      "stage": "verify",
+      "package_of": "1c000000000000000000000000000001",
+      "profile_uuid": "19000000000000000000000000000001",
+      "events": [
+        {
+          "event": "accepted",
+          "at": "-1200m"
+        },
+        {
+          "event": "started",
+          "at": "-1199m",
+          "payload": {
+            "stage": "restore"
+          }
+        },
+        {
+          "event": "progress",
+          "at": "-1130m",
+          "payload": {
+            "stage": "verify",
+            "progressPercent": 70
+          }
+        },
+        {
+          "event": "state-changed",
+          "at": "-1130m",
+          "payload": {
+            "state": "WAITING_INPUT"
+          }
+        },
+        {
+          "event": "state-changed",
+          "at": "-1075m",
+          "payload": {
+            "state": "RUNNING"
+          }
+        },
+        {
+          "event": "completed",
+          "at": "-1050m"
+        }
+      ],
+      "gate_runs": [
+        {
+          "uuid": "1f000000000000000000000000000001",
+          "gate_uuid": "1b000000000000000000000000000001",
+          "state": "cleared",
+          "opened": "-1130m",
+          "cleared": "-1075m",
+          "actions": [
+            {
+              "user_uuid": "00000000000000000000000000000006",
+              "kind": "approve",
+              "at": "-1110m",
+              "comment": "Site A is unreachable; failover approved."
+            },
+            {
+              "user_uuid": "00000000000000000000000000000007",
+              "kind": "approve",
+              "at": "-1075m",
+              "comment": "Analytics team informed."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "uuid": "1c000000000000000000000000000005",
+      "environment_uuid": "16000000000000000000000000000001",
+      "operation": "backup",
+      "state": "COMPLETED",
+      "requested_by_uuid": "00000000000000000000000000000004",
+      "claimed_by_uuid": "00000000000000000000000000000008",
+      "created": "-240m",
+      "claimed": "-239m",
+      "finished": "-200m",
+      "stage": "upload",
+      "events": [
+        {
+          "event": "accepted",
+          "at": "-240m"
+        },
+        {
+          "event": "started",
+          "at": "-239m",
+          "payload": {
+            "stage": "snapshot"
+          }
+        },
+        {
+          "event": "progress",
+          "at": "-230m",
+          "payload": {
+            "stage": "artifact-capture",
+            "progressPercent": 30
+          }
+        },
+        {
+          "event": "progress",
+          "at": "-215m",
+          "payload": {
+            "stage": "upload",
+            "progressPercent": 70
+          }
+        },
+        {
+          "event": "package-stored",
+          "at": "-200m",
+          "payload": {
+            "indexChecksum": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+          }
+        },
+        {
+          "event": "completed",
+          "at": "-200m"
+        }
+      ],
+      "package": {
+        "uuid": "1d000000000000000000000000000002",
+        "created": "-200m",
+        "index_checksum": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "size_bytes": 54760833024
+      }
+    },
+    {
+      "uuid": "1c000000000000000000000000000006",
+      "environment_uuid": "16000000000000000000000000000001",
+      "operation": "validate",
+      "state": "COMPLETED",
+      "requested_by_uuid": "00000000000000000000000000000004",
+      "claimed_by_uuid": "00000000000000000000000000000008",
+      "created": "-180m",
+      "claimed": "-179m",
+      "finished": "-125m",
+      "stage": "verify",
+      "package_of": "1c000000000000000000000000000005",
+      "events": [
+        {
+          "event": "accepted",
+          "at": "-180m"
+        },
+        {
+          "event": "started",
+          "at": "-179m",
+          "payload": {
+            "stage": "restore"
+          }
+        },
+        {
+          "event": "progress",
+          "at": "-150m",
+          "payload": {
+            "stage": "verify",
+            "progressPercent": 60
+          }
+        },
+        {
+          "event": "validation-summary",
+          "at": "-125m",
+          "payload": {
+            "verdict": "passed"
+          }
+        },
+        {
+          "event": "completed",
+          "at": "-125m"
+        }
+      ],
+      "validation": {
+        "uuid": "1e000000000000000000000000000002",
+        "number": 2,
+        "verdict": "passed",
+        "started": "-179m",
+        "finished": "-125m",
+        "clone_seconds": 402,
+        "level_seconds": {
+          "package": 212,
+          "infrastructure": 95,
+          "connectivity": 71,
+          "application": 38
+        },
+        "report_sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+        "public_key_fingerprint": "SHA256:demoPresetKey0="
+      }
     }
   ]
 }

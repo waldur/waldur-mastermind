@@ -14,9 +14,11 @@ while resources are past creation, a plan's unit is not changed while
 resources use the plan, and an option is not unpaired while resources hold a
 value changed since ordering.
 
-A provider is ``provider(change, obj)`` returning a ``Dependent`` or None.
-``change`` names what is about to happen (one of ``Changes``), ``obj`` is the
-offering, plan or component, or an ``OfferingOption``.
+A provider is ``provider(change, obj, user)`` returning a ``Dependent`` or
+None. ``change`` names what is about to happen (one of ``Changes``), ``obj`` is
+the offering, plan or component, or an ``OfferingOption``, and ``user`` is who
+asks (None when no one does), so that a provider names only what that user
+may see.
 """
 
 import dataclasses
@@ -85,11 +87,11 @@ def register_provider(provider) -> None:
         _providers.append(provider)
 
 
-def dependents(change: str, obj) -> list[Dependent]:
+def dependents(change: str, obj, user=None) -> list[Dependent]:
     return [
         dependent
         for provider in _providers
-        if (dependent := provider(change, obj)) is not None
+        if (dependent := provider(change, obj, user)) is not None
     ]
 
 
@@ -105,7 +107,7 @@ def _refusing(found: list[Dependent], user) -> list[Dependent]:
 def refusals(change: str, obj, user=None) -> list[Dependent]:
     """The dependents that forbid ``change`` of ``obj`` for ``user`` (None:
     as for anyone but staff), for a caller that refuses with its own status."""
-    return _refusing(dependents(change, obj), user)
+    return _refusing(dependents(change, obj, user), user)
 
 
 def summary(found: list[Dependent]) -> str:
@@ -120,7 +122,7 @@ class DependentsConflict(exceptions.APIException):
 def guard(change: str, obj, user) -> list[Dependent]:
     """Refuse ``change`` of ``obj`` if what depends on it forbids it for
     ``user``; otherwise return the dependents, for the caller to report."""
-    found = dependents(change, obj)
+    found = dependents(change, obj, user)
     refusing = _refusing(found, user)
     if refusing:
         raise DependentsConflict(

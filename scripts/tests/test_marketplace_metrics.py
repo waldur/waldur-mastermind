@@ -62,6 +62,28 @@ def test_marketplace_openstack_files_are_outside_the_marketplace_and_count_as_ex
     }
 
 
+def test_kernel_modules_are_public_only_at_the_top_level():
+    importer = source(
+        "waldur_mastermind.infosystem.bindings",
+        """
+        from waldur_mastermind.marketplace import billing_mode, dependents
+        from waldur_mastermind.marketplace.dependents import dependents_of
+        from waldur_mastermind.marketplace.resources import offering_dependents
+        from waldur_mastermind.marketplace.resources.dependents import x
+        """,
+    )
+    found = metrics.external_imports([importer])
+    assert [s.text for s in found["public"]] == [
+        f"{MP}.billing_mode",
+        f"{MP}.dependents",
+        f"{MP}.dependents.dependents_of",
+    ]
+    assert [s.text for s in found["bypass"]] == [
+        f"{MP}.resources.offering_dependents",
+        f"{MP}.resources.dependents.x",
+    ]
+
+
 def test_tach_ignored_imports_are_skipped():
     importer = source(
         "waldur_mastermind.invoices.billing",

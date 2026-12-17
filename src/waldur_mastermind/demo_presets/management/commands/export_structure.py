@@ -58,6 +58,7 @@ from waldur_mastermind.marketplace.accounts.models import (
 )
 from waldur_mastermind.marketplace.catalog.models import (
     Category,
+    CategoryComponent,
     CategoryGroup,
     Offering,
     OfferingComponent,
@@ -309,6 +310,9 @@ class Command(BaseCommand):
                 "category_groups", self.export_category_groups
             ),
             "categories": self.log_export_step("categories", self.export_categories),
+            "category_components": self.log_export_step(
+                "category_components", self.export_category_components
+            ),
             "offering_groups": self.log_export_step(
                 "offering_groups", self.export_offering_groups
             ),
@@ -921,6 +925,22 @@ class Command(BaseCommand):
             )
         return categories
 
+    def export_category_components(self):
+        """Export the components categories define."""
+        return [
+            {
+                "uuid": component.uuid.hex,
+                "category_uuid": component.category.uuid.hex,
+                "type": component.type,
+                "name": component.name,
+                "description": component.description,
+                "measured_unit": component.measured_unit,
+            }
+            for component in CategoryComponent.objects.select_related(
+                "category"
+            ).order_by("category__title", "type")
+        ]
+
     def export_offerings(self):
         """Export marketplace offering data."""
         offerings = []
@@ -1283,13 +1303,16 @@ class Command(BaseCommand):
     def export_offering_components(self):
         """Export offering component data."""
         components = []
-        for component in OfferingComponent.objects.select_related("offering").order_by(
-            "offering", "name"
-        ):
+        for component in OfferingComponent.objects.select_related(
+            "offering", "parent"
+        ).order_by("offering", "name"):
             components.append(
                 {
                     "uuid": component.uuid.hex,
                     "offering_uuid": component.offering.uuid.hex,
+                    "parent_uuid": component.parent.uuid.hex
+                    if component.parent
+                    else None,
                     "offering_name": component.offering.name,
                     "type": component.type,
                     "name": component.name,
@@ -3901,6 +3924,10 @@ class Command(BaseCommand):
                         "from_port": rule.from_port,
                         "to_port": rule.to_port,
                         "cidr": rule.cidr,
+                        "remote_group_uuid": rule.remote_group.uuid.hex
+                        if rule.remote_group
+                        else None,
+                        "backend_id": rule.backend_id,
                         "description": rule.description,
                     }
                     for rule in security_group.rules.all()
@@ -3908,7 +3935,7 @@ class Command(BaseCommand):
             }
             for security_group in SecurityGroup.objects.select_related(
                 "tenant"
-            ).prefetch_related("rules")
+            ).prefetch_related("rules__remote_group")
         ]
 
     def export_openstack_ports(self):

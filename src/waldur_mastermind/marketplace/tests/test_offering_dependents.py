@@ -132,7 +132,7 @@ class RefusalsTest(test.APITestCase):
             offering=self.offering, unit=UnitPriceMixin.Units.PER_MONTH
         )
 
-        def provider(change, obj):
+        def provider(change, obj, user):
             if change == Changes.PLAN_UNIT_CHANGED:
                 return dependents.Dependent("A call bills by it.", blocks=True)
 

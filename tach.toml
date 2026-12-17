@@ -112,6 +112,7 @@ depends_on = [
     "waldur_mastermind.common",
     "waldur_mastermind.demo_presets",
     "waldur_mastermind.feedback",
+    "waldur_mastermind.infosystem",
     "waldur_mastermind.invoices",
     "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.accounts",
@@ -146,6 +147,7 @@ depends_on = [
     "waldur_mastermind.chat",
     "waldur_mastermind.common",
     "waldur_mastermind.feedback",
+    "waldur_mastermind.infosystem",
     "waldur_mastermind.invoices",
     "waldur_mastermind.marketplace",
     "waldur_mastermind.marketplace.accounts",
@@ -694,6 +696,24 @@ depends_on = [
 path = "waldur_mastermind.google"
 layer = "supporting"
 depends_on = []
+
+[[modules]]
+path = "waldur_mastermind.infosystem"
+depends_on = [
+    "waldur_core.configuration",
+    "waldur_core.logging",
+    "waldur_core.permissions",
+    "waldur_core.structure",
+    "waldur_mastermind.common",
+    "waldur_mastermind.invoices",
+    "waldur_mastermind.marketplace.billing_mode",
+    "waldur_mastermind.marketplace.catalog",
+    "waldur_mastermind.marketplace.dependents",
+    "waldur_mastermind.marketplace.enums",
+    "waldur_mastermind.marketplace.orders",
+    "waldur_mastermind.marketplace.resources",
+    "waldur_openstack",
+]
 
 [[modules]]
 path = "waldur_mastermind.invoices"

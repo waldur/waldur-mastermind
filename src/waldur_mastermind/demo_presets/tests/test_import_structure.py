@@ -51,6 +51,7 @@ from waldur_mastermind.invoices.tests import factories as invoices_factories
 from waldur_mastermind.marketplace.enums import SITE_AGENT_OFFERING, RobotAccountStates
 from waldur_mastermind.marketplace.models import (
     Category,
+    CategoryComponent,
     ComponentUsage,
     Offering,
     OfferingComponent,
@@ -8296,3 +8297,49 @@ class QuestionSettingsImportTest(TestCase):
             self.assert_settings(
                 Question.objects.get(uuid=question.uuid), self.DEFAULTS
             )
+
+
+class ImportCategoryComponentsTest(TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.temp_dir)
+        self.path = os.path.join(self.temp_dir, "structure.json")
+        self.category = Category.objects.create(title="Virtual machines")
+
+    def test_a_failed_row_does_not_lose_the_rows_after_it(self):
+        # The category already has a ram component under another uuid, so
+        # the first row breaks the (type, category) uniqueness.
+        CategoryComponent.objects.create(
+            category=self.category, type="ram", name="RAM", measured_unit="GB"
+        )
+        category_uuid = self.category.uuid.hex
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "category_components": [
+                        {
+                            "uuid": "e5000000000000000000000000000001",
+                            "category_uuid": category_uuid,
+                            "type": "ram",
+                            "name": "RAM",
+                        },
+                        {
+                            "uuid": "e5000000000000000000000000000002",
+                            "category_uuid": category_uuid,
+                            "type": "cores",
+                            "name": "Cores",
+                        },
+                    ]
+                },
+                f,
+            )
+        call_command("import_structure", input=self.path, stdout=StringIO())
+        self.assertEqual(
+            set(self.category.components.values_list("type", flat=True)),
+            {"ram", "cores"},
+        )
+        self.assertTrue(
+            CategoryComponent.objects.filter(
+                uuid="e5000000000000000000000000000002"
+            ).exists()
+        )

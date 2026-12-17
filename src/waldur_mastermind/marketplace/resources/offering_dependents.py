@@ -25,7 +25,7 @@ def _refusal(summary):
     return dependents.Dependent(summary, blocks_staff=True)
 
 
-def provider(change, obj):
+def provider(change, obj, user=None):
     if change == Changes.OFFERING_DELETED:
         return _offering_deleted(obj)
     if change == Changes.COMPONENT_REMOVED:

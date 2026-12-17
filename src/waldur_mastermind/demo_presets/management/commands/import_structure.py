@@ -54,7 +54,11 @@ from waldur_core.structure.models import (
     UserAgreement,
 )
 from waldur_core.users.models import GroupInvitation, Invitation, PermissionRequest
-from waldur_mastermind.demo_presets import media, settings_reset
+from waldur_mastermind.demo_presets import (
+    infosystem_sections,
+    media,
+    settings_reset,
+)
 from waldur_mastermind.demo_presets.management.commands.cleanup_structure import (
     ROLES_RESTART_WARNING,
 )
@@ -86,6 +90,7 @@ from waldur_mastermind.marketplace.accounts.models import (
 from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.catalog.models import (
     Category,
+    CategoryComponent,
     CategoryGroup,
     Offering,
     OfferingAccessEndpoint,
@@ -337,7 +342,7 @@ def _current_part_names(parts):
     ]
 
 
-class Command(BaseCommand):
+class Command(infosystem_sections.InfosystemSections, BaseCommand):
     help = """
     Import comprehensive Waldur structure data from JSON format.
 
@@ -518,6 +523,12 @@ class Command(BaseCommand):
             "projects": {"created": 0, "updated": 0, "skipped": 0, "errors": 0},
             "category_groups": {"created": 0, "updated": 0, "skipped": 0, "errors": 0},
             "categories": {"created": 0, "updated": 0, "skipped": 0, "errors": 0},
+            "category_components": {
+                "created": 0,
+                "updated": 0,
+                "skipped": 0,
+                "errors": 0,
+            },
             "offerings": {"created": 0, "updated": 0, "skipped": 0, "errors": 0},
             "project_estimated_cost_policies": {
                 "created": 0,
@@ -1061,6 +1072,13 @@ class Command(BaseCommand):
                 "errors": 0,
             },
         }
+        for section in infosystem_sections.SECTIONS:
+            self.stats[section] = {
+                "created": 0,
+                "updated": 0,
+                "skipped": 0,
+                "errors": 0,
+            }
         self.dry_run = False
         # Every object uuid the input file carries: on a dry run, what a row
         # refers to may be in the file rather than in the portal.
@@ -1284,6 +1302,12 @@ class Command(BaseCommand):
         )
         self._safe_import(
             "categories", lambda: self.import_categories(data.get("categories", []))
+        )
+        self._safe_import(
+            "category_components",
+            lambda: self.import_category_components(
+                data.get("category_components", [])
+            ),
         )
 
         # Import OpenStack backend models (before offerings, so offering scope linking works)
@@ -1514,6 +1538,9 @@ class Command(BaseCommand):
 
         # Import orders (depends on resources, projects, users, plans)
         self._safe_import("orders", lambda: self.import_orders(data.get("orders", [])))
+
+        # Infosystems, after the resources their components bind to.
+        self.import_infosystem_sections(data)
 
         if not skip_roles:
             self._safe_import("roles", lambda: self.import_roles(data.get("roles", [])))
@@ -3705,6 +3732,62 @@ class Command(BaseCommand):
                 )
                 self.stats["categories"]["errors"] += 1
 
+    def import_category_components(self, components_data):
+        """Import the components a category defines, which offering
+        components of any category may link to (``parent_uuid``) so their
+        offerings are priced as that category's."""
+        self.stdout.write("Importing category components...")
+        stats = self.stats["category_components"]
+
+        for component_data in components_data:
+            try:
+                uuid = component_data.get("uuid")
+                component_type = component_data.get("type")
+                category = Category.objects.filter(
+                    uuid=component_data.get("category_uuid")
+                ).first()
+                if not uuid or not component_type or category is None:
+                    self.stdout.write(
+                        self.style.WARNING(
+                            f"Skipping category component {uuid}: no type or "
+                            "no such category"
+                        )
+                    )
+                    stats["errors"] += 1
+                    continue
+
+                defaults = {
+                    "category": category,
+                    "type": component_type,
+                    "name": component_data.get("name", component_type),
+                    "description": component_data.get("description", ""),
+                    "measured_unit": component_data.get("measured_unit", ""),
+                }
+                existing = CategoryComponent.objects.filter(uuid=uuid).exists()
+                if existing and not self.update_existing:
+                    stats["skipped"] += 1
+                    continue
+                if not self.dry_run:
+                    # A savepoint per row: a failed row must not abort the
+                    # section's transaction for the rows after it.
+                    with transaction.atomic():
+                        if existing:
+                            CategoryComponent.objects.filter(uuid=uuid).update(
+                                **defaults
+                            )
+                        else:
+                            CategoryComponent.objects.create(uuid=uuid, **defaults)
+                stats["updated" if existing else "created"] += 1
+
+            except Exception as e:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Failed to import category component "
+                        f"{component_data.get('uuid')}: {e}"
+                    )
+                )
+                stats["errors"] += 1
+
     def _imported_agent_configuration(self, uuid, offering_data):
         """The agent configuration to store for an imported offering.
 
@@ -5334,8 +5417,21 @@ class Command(BaseCommand):
                     self.stats["offering_components"]["errors"] += 1
                     continue
 
+                parent = None
+                parent_uuid = component_data.get("parent_uuid")
+                if parent_uuid:
+                    parent = CategoryComponent.objects.filter(uuid=parent_uuid).first()
+                    if parent is None:
+                        self.stdout.write(
+                            self.style.WARNING(
+                                f"Category component {parent_uuid} not found "
+                                f"for offering component {uuid}"
+                            )
+                        )
+
                 defaults = {
                     "offering": offering,
+                    "parent": parent,
                     "type": component_type,
                     "name": component_data.get("name", ""),
                     "description": component_data.get("description", ""),
@@ -14544,9 +14640,12 @@ class Command(BaseCommand):
                 self.stats["openstack_subnets"]["errors"] += 1
 
     def import_openstack_security_groups(self, security_groups_data):
-        """Import OpenStack security groups together with their rules."""
+        """Import OpenStack security groups together with their rules. The
+        rules are written once every group is in, as a rule may admit traffic
+        from another group of the section (``remote_group_uuid``)."""
         self.stdout.write("Importing OpenStack security groups...")
 
+        with_rules = []
         for item in security_groups_data:
             try:
                 if not item.get("uuid"):
@@ -14565,23 +14664,7 @@ class Command(BaseCommand):
                     self._openstack_tenant_resource_defaults(tenant, item),
                 )
                 if security_group is not None and "rules" in item:
-                    # The rules are replaced as a whole: a rule has no identity
-                    # of its own in a dump to match an existing one against.
-                    with transaction.atomic():
-                        security_group.rules.all().delete()
-                        SecurityGroupRule.objects.bulk_create(
-                            SecurityGroupRule(
-                                security_group=security_group,
-                                direction=rule.get("direction", "ingress"),
-                                ethertype=rule.get("ethertype", "IPv4"),
-                                protocol=rule.get("protocol", ""),
-                                from_port=rule.get("from_port"),
-                                to_port=rule.get("to_port"),
-                                cidr=rule.get("cidr", ""),
-                                description=rule.get("description", ""),
-                            )
-                            for rule in item["rules"]
-                        )
+                    with_rules.append((security_group, item))
 
             except Exception as e:
                 self.stdout.write(
@@ -14590,6 +14673,52 @@ class Command(BaseCommand):
                     )
                 )
                 self.stats["openstack_security_groups"]["errors"] += 1
+
+        for security_group, item in with_rules:
+            try:
+                # The rules are replaced as a whole: a rule has no identity
+                # of its own in a dump to match an existing one against.
+                with transaction.atomic():
+                    security_group.rules.all().delete()
+                    SecurityGroupRule.objects.bulk_create(
+                        SecurityGroupRule(
+                            security_group=security_group,
+                            direction=rule.get("direction", "ingress"),
+                            ethertype=rule.get("ethertype", "IPv4"),
+                            protocol=rule.get("protocol", ""),
+                            from_port=rule.get("from_port"),
+                            to_port=rule.get("to_port"),
+                            cidr=rule.get("cidr", ""),
+                            remote_group=self._remote_security_group(
+                                security_group, rule.get("remote_group_uuid")
+                            ),
+                            backend_id=rule.get("backend_id", ""),
+                            description=rule.get("description", ""),
+                        )
+                        for rule in item["rules"]
+                    )
+            except Exception as e:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Failed to import the rules of security group "
+                        f"{item.get('uuid')}: {e}"
+                    )
+                )
+                self.stats["openstack_security_groups"]["errors"] += 1
+
+    def _remote_security_group(self, security_group, remote_uuid):
+        """The group a rule admits traffic from: one of the same tenant, as
+        in Neutron."""
+        if not remote_uuid:
+            return None
+        remote = SecurityGroup.objects.filter(
+            uuid=remote_uuid, tenant=security_group.tenant
+        ).first()
+        if remote is None:
+            raise ValueError(
+                f"remote group {remote_uuid} is not a group of the same tenant"
+            )
+        return remote
 
     def import_openstack_ports(self, ports_data):
         """Import OpenStack ports, which give instances their internal IPs."""

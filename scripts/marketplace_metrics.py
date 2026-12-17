@@ -112,6 +112,10 @@ PUBLIC_SURFACE = {
     "option_registry",
 }
 
+# Kernel modules that are public as a whole (#1495). Matched by their full
+# dotted name, so a ``dependents`` part deeper in a context stays internal.
+PUBLIC_KERNEL_MODULES = {f"{MP}.billing_mode", f"{MP}.dependents"}
+
 
 def in_package(name: str, package: str) -> bool:
     """Whether the dotted ``name`` is ``package`` or inside it."""
@@ -761,6 +765,8 @@ def classify_marketplace_target(target: str) -> str:
         return "read_model"
     if any(part in PUBLIC_SURFACE for part in parts):
         return "public"
+    if any(in_package(target, module) for module in PUBLIC_KERNEL_MODULES):
+        return "public"
     return "bypass"
 
 
@@ -771,7 +777,8 @@ def external_imports(files: Iterable[SourceFile]) -> dict[str, list[Site]]:
     outside ``waldur_mastermind.marketplace`` whose target is inside it.
     ``bypass`` targets are outside the public surface (``PUBLIC_SURFACE``:
     models, enums, services, queries, events, plugins, processors,
-    api_extensions). ``read_model`` targets (``models``) are allowed and
+    api_extensions, and the kernel modules in ``PUBLIC_KERNEL_MODULES``).
+    ``read_model`` targets (``models``) are allowed and
     reported apart. Imports carrying a ``tach-ignore`` directive are skipped,
     as tach skips them.
     """
