@@ -512,9 +512,11 @@ class NestedCallActionHyperlinkedRelatedField(serializers.HyperlinkedRelatedFiel
         return self.reverse(view_name, kwargs=kwargs, request=request, format=format)
 
     def get_object(self, view_name, view_args, view_kwargs):
-        lookup_value = view_kwargs.get("obj_uuid")
-        lookup_kwargs = {self.lookup_field: lookup_value}
-        return self.get_queryset().get(**lookup_kwargs)
+        # A link resolves only to an object of the call it names.
+        return self.get_queryset().get(
+            call__uuid=view_kwargs.get("uuid"),
+            **{self.lookup_field: view_kwargs.get("obj_uuid")},
+        )
 
 
 class NonWorkingPeriodSerializer(serializers.Serializer):
@@ -1700,26 +1702,57 @@ class CallResourceTemplateSerializer(
             )
         )
 
-    def validate_requested_offering(self, requested_offering):
-        if hasattr(self, "initial_data") and "call" in self.context:
-            call = self.context["call"]
-            if requested_offering.call != call:
-                raise serializers.ValidationError(
-                    "Requested offering must belong to the same call"
-                )
-            if requested_offering.state != RequestedOfferingStates.ACCEPTED:
-                raise serializers.ValidationError(
-                    "Requested offering must be in accepted state"
-                )
-        return requested_offering
+    def _validate_offering_of_call(self, attrs):
+        """A template may only be set to an offering of its own call.
+
+        Checked only when the offering is set or changed, so a template
+        linked to another call's offering before this was enforced can still
+        be edited and repointed; a request through it is refused. Another
+        call's offering is reported as missing, as the link field does for
+        one that does not exist, so the error does not reveal what other
+        calls offer.
+
+        The offering need not be accepted yet: a call manager may prepare
+        templates while the provider has yet to accept it, as a call import
+        does, and a request through a template is refused until it is. A
+        canceled offering is refused, as it can never be accepted.
+        """
+        requested_offering = attrs.get("requested_offering")
+        if requested_offering is None or (
+            self.instance is not None
+            and requested_offering.pk == self.instance.requested_offering_id
+        ):
+            return
+        # On create, the parent call is passed in the data or the context;
+        # on update it is the template's own.
+        if "call" in attrs:
+            call_id = attrs["call"].id
+        elif self.instance is not None:
+            call_id = self.instance.call_id
+        else:
+            call_id = getattr(self.context.get("call"), "id", None)
+        if requested_offering.call_id != call_id:
+            raise serializers.ValidationError(
+                {
+                    "requested_offering": self.fields[
+                        "requested_offering"
+                    ].error_messages["does_not_exist"]
+                },
+                code="does_not_exist",
+            )
+        if requested_offering.state == RequestedOfferingStates.CANCELED:
+            raise serializers.ValidationError(
+                {"requested_offering": _("Requested offering has been canceled.")}
+            )
 
     def validate(self, attrs):
+        requested_offering = attrs.get("requested_offering") or getattr(
+            self.instance, "requested_offering", None
+        )
+        self._validate_offering_of_call(attrs)
         # Requests take these values unchanged, so they are checked here,
         # where the call manager can still correct them.
         if "attributes" in attrs or "requested_offering" in attrs:
-            requested_offering = attrs.get("requested_offering") or getattr(
-                self.instance, "requested_offering", None
-            )
             attributes = attrs.get(
                 "attributes", getattr(self.instance, "attributes", None)
             )
@@ -1739,9 +1772,6 @@ class CallResourceTemplateSerializer(
                 _validate_required_options(attributes, offering)
         # A template is a default the applicant starts from: it must lie
         # inside the bounds the call's budgets set for its offering.
-        requested_offering = attrs.get("requested_offering") or (
-            self.instance.requested_offering if self.instance else None
-        )
         limits = attrs.get("limits", self.instance.limits if self.instance else {})
         if requested_offering is not None:
             conflicts = budgets.template_conflicts(requested_offering, limits)
@@ -3223,6 +3253,16 @@ class RequestedResourceSerializer(
                     {"call_resource_template_uuid": _("Resource template not found.")}
                 )
 
+            # A template linked to another call's offering before that was
+            # refused must not bring the offering into this call's proposals.
+            if template.requested_offering.call_id != call.id:
+                raise serializers.ValidationError(
+                    {
+                        "call_resource_template_uuid": _(
+                            "Resource template's offering does not belong to this call."
+                        )
+                    }
+                )
             if template.requested_offering.state != RequestedOfferingStates.ACCEPTED:
                 raise serializers.ValidationError(
                     _("Offering has not been confirmed by service provider.")

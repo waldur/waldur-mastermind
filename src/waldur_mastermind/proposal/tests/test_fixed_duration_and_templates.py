@@ -4,6 +4,7 @@ Uses Factory pattern for cleaner test setup.
 """
 
 import datetime
+import uuid
 
 from django.utils import timezone
 from rest_framework import status
@@ -60,6 +61,176 @@ class CallResourceTemplateTestCase(APITestCase):
         self.assertTrue(template.is_required)
         self.assertEqual(template.call, self.call)
         self.assertEqual(template.requested_offering, self.requested_offering)
+
+    def _offering_url(self, requested_offering, call=None):
+        return proposal_factories.RequestedOfferingFactory.get_url(
+            call=call or requested_offering.call,
+            requested_offering=requested_offering,
+        )
+
+    def _create_template(self, offering_url, name="Template"):
+        self.client.force_authenticate(self.staff_user)
+        return self.client.post(
+            proposal_factories.CallResourceTemplateFactory.get_list_url(self.call),
+            {
+                "name": name,
+                "requested_offering": offering_url,
+                "limits": {"storage": 100},
+            },
+            format="json",
+        )
+
+    def _patch_template(self, template, **payload):
+        self.client.force_authenticate(self.staff_user)
+        return self.client.patch(
+            proposal_factories.CallResourceTemplateFactory.get_url(
+                call=self.call, template=template
+            ),
+            {"name": template.name, **payload},
+            format="json",
+        )
+
+    def _other_call_offering(self):
+        requested_offering = proposal_factories.RequestedOfferingFactory(
+            call=proposal_factories.CallFactory(),
+            state=RequestedOfferingStates.ACCEPTED,
+        )
+        proposal_factories.add_limit_component(requested_offering, "storage")
+        return requested_offering
+
+    def test_template_can_be_prepared_before_the_provider_accepts(self):
+        # A request through the template is refused until the offering is
+        # accepted, so the template itself does not wait for the provider.
+        pending = proposal_factories.RequestedOfferingFactory(
+            call=self.call, state=RequestedOfferingStates.REQUESTED
+        )
+        proposal_factories.add_limit_component(pending, "storage")
+
+        response = self._create_template(self._offering_url(pending))
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+    def test_template_of_a_canceled_offering_is_refused(self):
+        # It could never be requested, and once a call has templates they
+        # are the only way to request.
+        canceled = proposal_factories.RequestedOfferingFactory(
+            call=self.call, state=RequestedOfferingStates.CANCELED
+        )
+        proposal_factories.add_limit_component(canceled, "storage")
+        template = proposal_factories.CallResourceTemplateFactory(
+            call=self.call, requested_offering=self.requested_offering
+        )
+
+        created = self._create_template(self._offering_url(canceled))
+        moved = self._patch_template(
+            template, requested_offering=self._offering_url(canceled)
+        )
+
+        for response in (created, moved):
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn("canceled", str(response.data["requested_offering"]))
+        template.refresh_from_db()
+        self.assertEqual(template.requested_offering, self.requested_offering)
+
+    def test_template_of_an_offering_canceled_later_still_takes_edits(self):
+        template = proposal_factories.CallResourceTemplateFactory(
+            call=self.call, requested_offering=self.requested_offering
+        )
+        self.requested_offering.state = RequestedOfferingStates.CANCELED
+        self.requested_offering.save(update_fields=["state"])
+
+        # The edit form sends the offering back unchanged.
+        response = self._patch_template(
+            template,
+            description="Edited",
+            requested_offering=self._offering_url(self.requested_offering),
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_offering_of_another_call_is_not_found(self):
+        other_offering = self._other_call_offering()
+        own_url = self._offering_url(self.requested_offering)
+        missing = self._create_template(
+            own_url.replace(self.requested_offering.uuid.hex, uuid.uuid4().hex)
+        )
+        self.assertEqual(missing.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("requested_offering", missing.data)
+
+        for offering_url in (
+            # Linked under its own call.
+            self._offering_url(other_offering),
+            # Linked under this call.
+            self._offering_url(other_offering, call=self.call),
+        ):
+            with self.subTest(offering_url=offering_url):
+                response = self._create_template(offering_url)
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                # Told apart from an offering that does not exist at all, it
+                # would reveal what other calls offer.
+                self.assertEqual(
+                    response.data["requested_offering"],
+                    missing.data["requested_offering"],
+                )
+        self.assertFalse(models.CallResourceTemplate.objects.exists())
+
+    def test_template_cannot_be_moved_to_an_offering_of_another_call(self):
+        template = proposal_factories.CallResourceTemplateFactory(
+            call=self.call, requested_offering=self.requested_offering
+        )
+
+        response = self._patch_template(
+            template,
+            requested_offering=self._offering_url(self._other_call_offering()),
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("requested_offering", response.data)
+        template.refresh_from_db()
+        self.assertEqual(template.requested_offering, self.requested_offering)
+
+    def test_template_linked_to_another_calls_offering_can_still_be_edited(self):
+        # Such links were possible before the check was enforced; a request
+        # through one is refused, but the call manager can still edit it.
+        other_offering = self._other_call_offering()
+        template = proposal_factories.CallResourceTemplateFactory(
+            call=self.call, requested_offering=other_offering
+        )
+
+        renamed = self._patch_template(template, description="Edited")
+        # The edit form sends the offering back as it was read.
+        sent_back = self._patch_template(
+            template,
+            description="Edited again",
+            requested_offering=self._offering_url(other_offering),
+        )
+        repointed = self._patch_template(
+            template, requested_offering=self._offering_url(self.requested_offering)
+        )
+
+        for response in (renamed, sent_back, repointed):
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        template.refresh_from_db()
+        self.assertEqual(template.description, "Edited again")
+        self.assertEqual(template.requested_offering, self.requested_offering)
+
+    def test_template_can_be_moved_to_an_offering_not_yet_accepted(self):
+        template = proposal_factories.CallResourceTemplateFactory(
+            call=self.call, requested_offering=self.requested_offering
+        )
+        pending = proposal_factories.RequestedOfferingFactory(
+            call=self.call, state=RequestedOfferingStates.REQUESTED
+        )
+        proposal_factories.add_limit_component(pending, "storage")
+
+        response = self._patch_template(
+            template, requested_offering=self._offering_url(pending)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        template.refresh_from_db()
+        self.assertEqual(template.requested_offering, pending)
 
     def test_list_resource_templates(self):
         """Test listing resource templates for a call."""
