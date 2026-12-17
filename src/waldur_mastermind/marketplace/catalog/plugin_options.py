@@ -370,6 +370,13 @@ class LifecyclePluginOptions(PluginOptions):
             "SCIM_MEMBERSHIP_SYNC_ENABLED is on."
         ),
     )
+    software_requests_enabled: bool = option(
+        default=False,
+        help_text=(
+            "Let signed-in users request installation of software from the "
+            "offering's Software tab. Off when unset."
+        ),
+    )
     scim_login_nodes: tuple[str, ...] = option(
         default=(),
         allow_empty=True,

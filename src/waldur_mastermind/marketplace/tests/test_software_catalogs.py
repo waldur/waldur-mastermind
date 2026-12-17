@@ -1880,7 +1880,8 @@ class SoftwareCatalogCpuTargetsTest(test.APITestCase):
                 )
             )
         ]
-        self.assertEqual(len(catalog_reads), 1)
+        # One read collects the catalogs the caller may see, one reads this one.
+        self.assertEqual(len(catalog_reads), 2)
         self.assertEqual(scanned_tables, [])
         sapphire = next(
             row

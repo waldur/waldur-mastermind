@@ -231,7 +231,9 @@ from waldur_mastermind.marketplace.slurm_qos.models import (  # noqa: E402, F401
     TRESStringValidator,
 )
 from waldur_mastermind.marketplace.software_catalog.models import (  # noqa: E402, F401
+    OfferingSoftwareAvailability,
     OfferingSoftwareCatalog,
+    PendingSoftwareCatalogImport,
     SoftwareCatalog,
     SoftwarePackage,
     SoftwareTarget,

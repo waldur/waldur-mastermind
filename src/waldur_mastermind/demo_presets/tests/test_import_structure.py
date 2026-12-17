@@ -3665,8 +3665,66 @@ class ImportStructureCommandTest(TestCase):
         self.assertEqual(catalog.description, "EESSI software catalog")
         self.assertEqual(catalog.metadata, {"arch_mapping": {"x86_64": "generic"}})
         self.assertTrue(catalog.auto_update_enabled)
+        self.assertFalse(catalog.pushed)
 
         self.assertIn("Created: 1", output)
+
+    def test_import_keeps_a_pushed_catalog_pushable(self):
+        data = {
+            "software_catalogs": [
+                {
+                    "uuid": "44444444-4444-4444-4444-444444444444",
+                    "name": "Cluster A software",
+                    "version": "2026.10",
+                    "catalog_type": "binary_runtime",
+                    "auto_update_enabled": False,
+                    "pushed": True,
+                }
+            ]
+        }
+        self._create_test_json(data)
+
+        self._call_import_command("-i", self.test_file_path)
+
+        self.assertTrue(
+            SoftwareCatalog.objects.get(
+                uuid="44444444-4444-4444-4444-444444444444"
+            ).pushed
+        )
+
+    def test_import_keeps_the_owner_of_a_pushed_catalog(self):
+        owner = structure_factories.CustomerFactory()
+        catalogs = [
+            {
+                "uuid": "55555555-5555-5555-5555-555555555555",
+                "name": "Cluster A software",
+                "version": "2026.10",
+                "catalog_type": "binary_runtime",
+                "pushed": True,
+                "owner_customer_uuid": owner.uuid.hex,
+            },
+            {
+                "uuid": "66666666-6666-6666-6666-666666666666",
+                "name": "Cluster B software",
+                "version": "2026.10",
+                "catalog_type": "binary_runtime",
+                "pushed": True,
+                "owner_customer_uuid": uuid.uuid4().hex,
+            },
+        ]
+        self._create_test_json({"software_catalogs": catalogs})
+
+        output = self._call_import_command("-i", self.test_file_path)
+
+        self.assertEqual(
+            SoftwareCatalog.objects.get(uuid=catalogs[0]["uuid"]).owner, owner
+        )
+        # Its organization is not in this database, and a catalog goes with
+        # its organization.
+        self.assertFalse(
+            SoftwareCatalog.objects.filter(uuid=catalogs[1]["uuid"]).exists()
+        )
+        self.assertIn("skipping it", output)
 
     def test_import_offering_partitions(self):
         """Test that importing offering partitions creates partition objects."""
@@ -3715,6 +3773,7 @@ class ImportStructureCommandTest(TestCase):
                 "partition_uuid": partition.uuid.hex,
                 "enabled_cpu_family": ["x86_64", "aarch64"],
                 "enabled_cpu_microarchitectures": ["generic", "zen3"],
+                "tracks_installation": True,
             }
         ]
 
@@ -3733,6 +3792,7 @@ class ImportStructureCommandTest(TestCase):
         self.assertEqual(link.partition, partition)
         self.assertEqual(link.enabled_cpu_family, ["x86_64", "aarch64"])
         self.assertEqual(link.enabled_cpu_microarchitectures, ["generic", "zen3"])
+        self.assertTrue(link.tracks_installation)
 
         self.assertIn("Created: 1", output)
 
@@ -3762,6 +3822,66 @@ class ImportStructureCommandTest(TestCase):
         self.assertEqual(link.offering, offering)
         self.assertEqual(link.catalog, catalog)
         self.assertIsNone(link.partition)
+        # Exported before links carried it: no tracking.
+        self.assertFalse(link.tracks_installation)
+
+    def test_import_switching_tracking_off_forgets_the_installed_versions(self):
+        link = marketplace_factories.OfferingSoftwareCatalogFactory(
+            tracks_installation=True
+        )
+        version = marketplace_factories.SoftwareVersionFactory(
+            package=marketplace_factories.SoftwarePackageFactory(catalog=link.catalog)
+        )
+        link.availability.create(version=version, installed=True)
+        self._create_test_json(
+            {
+                "offering_software_catalogs": [
+                    {
+                        "uuid": link.uuid.hex,
+                        "offering_uuid": link.offering.uuid.hex,
+                        "catalog_uuid": link.catalog.uuid.hex,
+                        "tracks_installation": False,
+                    }
+                ]
+            }
+        )
+
+        self._call_import_command("-i", self.test_file_path, "--update")
+
+        link.refresh_from_db()
+        self.assertFalse(link.tracks_installation)
+        self.assertFalse(link.availability.exists())
+
+    def test_import_moving_a_link_to_another_catalog_forgets_the_installed_versions(
+        self,
+    ):
+        link = marketplace_factories.OfferingSoftwareCatalogFactory(
+            tracks_installation=True
+        )
+        version = marketplace_factories.SoftwareVersionFactory(
+            package=marketplace_factories.SoftwarePackageFactory(catalog=link.catalog)
+        )
+        link.availability.create(version=version, installed=True)
+        other_catalog = marketplace_factories.SoftwareCatalogFactory()
+        self._create_test_json(
+            {
+                "offering_software_catalogs": [
+                    {
+                        "uuid": link.uuid.hex,
+                        "offering_uuid": link.offering.uuid.hex,
+                        "catalog_uuid": other_catalog.uuid.hex,
+                        "tracks_installation": True,
+                    }
+                ]
+            }
+        )
+
+        self._call_import_command("-i", self.test_file_path, "--update")
+
+        link.refresh_from_db()
+        self.assertEqual(link.catalog, other_catalog)
+        self.assertTrue(link.tracks_installation)
+        self.assertFalse(link.availability.exists())
 
     def test_import_software_catalogs_skip_existing(self):
         """Test that import skips existing software catalogs."""

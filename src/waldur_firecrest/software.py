@@ -13,6 +13,8 @@ catalog, it has a build the partition's nodes will load:
   GPUs; CPU-only builds still run there.
 - The link's ``enabled_cpu_family`` / ``enabled_cpu_microarchitectures`` limit
   which targets count at all.
+- A link that tracks installation offers only the versions marked installed
+  for it, and extensions of a package with an installed version.
 
 Other catalog types (Spack) carry no CPU targets and are not filtered by CPU.
 """
@@ -23,6 +25,9 @@ from django.db.models import Exists, OuterRef, Q
 
 from waldur_mastermind.marketplace.software_catalog import (
     models as software_catalog_models,
+)
+from waldur_mastermind.marketplace.software_catalog import (
+    queries as software_catalog_queries,
 )
 from waldur_mastermind.marketplace.software_catalog.loaders.eessi import (
     is_eessi_catalog,
@@ -143,6 +148,14 @@ def _other_catalog_versions_q(catalog, partition) -> Q:
 
 def _link_versions_q(link, partition) -> Q:
     """Versions of one linked catalog that are offered on ``partition``."""
+    offered = _link_build_versions_q(link, partition)
+    if link.tracks_installation:
+        offered &= software_catalog_queries.installed_on_link_q(link)
+    return offered
+
+
+def _link_build_versions_q(link, partition) -> Q:
+    """Versions of one linked catalog with a build ``partition`` can run."""
     catalog = link.catalog
     if not is_eessi_catalog(catalog):
         return _other_catalog_versions_q(catalog, partition)

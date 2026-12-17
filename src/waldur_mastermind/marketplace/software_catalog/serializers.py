@@ -1,3 +1,7 @@
+import uuid as uuid_lib
+
+from django.db.models import Prefetch
+from django.utils.text import format_lazy
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -7,7 +11,7 @@ from waldur_mastermind.marketplace.slurm_qos.serializers import (
     PartitionSummarySerializer,
 )
 
-from . import models, software_modules
+from . import availability, models, services, software_modules
 
 
 class SoftwareCatalogUUIDSerializer(serializers.Serializer):
@@ -36,6 +40,45 @@ class RemoveSoftwareCatalogSerializer(serializers.Serializer):
     )
 
 
+def get_requested_offering_uuid(request) -> str | None:
+    """The ``offering_uuid`` query parameter, if valid and of an offering the caller can see.
+
+    An offering the caller can neither order nor manage is treated as absent,
+    so its installation state reads as null rather than leaking.
+    """
+    value = request.query_params.get("offering_uuid") if request else None
+    if not value:
+        return None
+    try:
+        value = uuid_lib.UUID(value).hex
+    except ValueError:
+        return None
+    if not availability.offering_visible(request, value):
+        return None
+    return value
+
+
+INSTALLED_NULL_HELP_TEXT = _(
+    "Null without offering_uuid, for an offering the caller can neither "
+    "order nor manage, for extension packages, or when the offering's link "
+    "to the catalog does not track installation."
+)
+
+
+def installed_field(help_text):
+    """The ``installed`` field: the ``software_installed`` annotation, null if absent.
+
+    The serializers' ``setup_eager_loading`` annotate ``software_installed``
+    only when the request names an offering the caller can see.
+    """
+    return serializers.BooleanField(
+        source="software_installed",
+        read_only=True,
+        allow_null=True,
+        help_text=format_lazy("{} {}", help_text, INSTALLED_NULL_HELP_TEXT),
+    )
+
+
 class SoftwareCatalogSerializer(serializers.HyperlinkedModelSerializer):
     """Serializer for unified SoftwareCatalog model."""
 
@@ -46,6 +89,26 @@ class SoftwareCatalogSerializer(serializers.HyperlinkedModelSerializer):
         source="get_catalog_type_display", read_only=True
     )
     supports_cpu_target_restrictions = serializers.BooleanField(read_only=True)
+    pushed = serializers.BooleanField(
+        read_only=True,
+        help_text=_(
+            "Whether push_catalog created this catalog; only such catalogs accept "
+            "pushes"
+        ),
+    )
+    owner_uuid = serializers.SlugRelatedField(
+        source="owner",
+        slug_field="uuid",
+        read_only=True,
+        allow_null=True,
+        help_text=_(
+            "Organization that owns this pushed catalog: only its offerings may "
+            "push to it or link it, except by staff"
+        ),
+    )
+    owner_name = serializers.CharField(
+        source="owner.name", read_only=True, allow_null=True, default=None
+    )
 
     class Meta:
         model = models.SoftwareCatalog
@@ -63,6 +126,9 @@ class SoftwareCatalogSerializer(serializers.HyperlinkedModelSerializer):
             "description",
             "metadata",
             "auto_update_enabled",
+            "pushed",
+            "owner_uuid",
+            "owner_name",
             "last_update_attempt",
             "last_successful_update",
             "update_errors",
@@ -89,6 +155,35 @@ class SoftwareCatalogSerializer(serializers.HyperlinkedModelSerializer):
                 "lookup_field": "uuid",
             }
         }
+
+    def validate(self, attrs):
+        """Refuse a duplicate as the unique_together validator used to.
+
+        Uniqueness is now two conditional constraints, for which DRF builds
+        no validator. Name, version and type are unique within the
+        catalog's owner; CRUD never sets an owner, so a new catalog has none.
+        """
+        attrs = super().validate(attrs)
+        identity = {}
+        for field in ("name", "version", "catalog_type"):
+            if field in attrs:
+                identity[field] = attrs[field]
+            elif self.instance is not None:
+                identity[field] = getattr(self.instance, field)
+            else:
+                identity[field] = models.SoftwareCatalog._meta.get_field(
+                    field
+                ).get_default()
+        owner = self.instance.owner if self.instance else None
+        duplicates = models.SoftwareCatalog.objects.filter(**identity, owner=owner)
+        if self.instance is not None:
+            duplicates = duplicates.exclude(pk=self.instance.pk)
+        if duplicates.exists():
+            raise serializers.ValidationError(
+                _("The fields name, version, catalog_type must make a unique set."),
+                code="unique",
+            )
+        return attrs
 
     @extend_schema_field(serializers.IntegerField())
     def get_package_count(self, obj):
@@ -186,6 +281,9 @@ class NestedSoftwareVersionSerializer(serializers.ModelSerializer):
     extensions = serializers.SerializerMethodField()
     toolchain = serializers.SerializerMethodField()
     toolchain_families_compatibility = serializers.SerializerMethodField()
+    installed = installed_field(
+        _("Whether this version is installed for the offering given by offering_uuid.")
+    )
 
     class Meta:
         model = models.SoftwareVersion
@@ -200,6 +298,7 @@ class NestedSoftwareVersionSerializer(serializers.ModelSerializer):
             "extensions",
             "toolchain",
             "toolchain_families_compatibility",
+            "installed",
         )
 
     @extend_schema_field(SoftwareModuleSerializer(allow_null=True))
@@ -263,6 +362,9 @@ class SoftwarePackageSerializer(serializers.HyperlinkedModelSerializer):
     categories = serializers.ListField(child=serializers.CharField(), read_only=True)
     licenses = serializers.ListField(child=serializers.CharField(), read_only=True)
     maintainers = serializers.ListField(child=serializers.CharField(), read_only=True)
+    installed = installed_field(
+        _("Whether any version is installed for the offering given by offering_uuid.")
+    )
 
     class Meta:
         model = models.SoftwarePackage
@@ -288,6 +390,7 @@ class SoftwarePackageSerializer(serializers.HyperlinkedModelSerializer):
             "version_count",
             "extension_count",
             "versions",
+            "installed",
         )
         read_only_fields = (
             "url",
@@ -312,6 +415,21 @@ class SoftwarePackageSerializer(serializers.HyperlinkedModelSerializer):
                 "lookup_field": "uuid",
             },
         }
+
+    @staticmethod
+    def eager_load(queryset, request=None):
+        versions = models.SoftwareVersion.objects.prefetch_related("targets")
+        offering_uuid = get_requested_offering_uuid(request)
+        if offering_uuid:
+            queryset = queryset.annotate(
+                software_installed=availability.package_installed(offering_uuid)
+            )
+            versions = versions.annotate(
+                software_installed=availability.version_installed(offering_uuid)
+            )
+        return queryset.prefetch_related(
+            Prefetch("versions", queryset=versions), "parent_softwares", "extensions"
+        )
 
     @extend_schema_field(serializers.IntegerField())
     def get_version_count(self, obj):
@@ -339,6 +457,9 @@ class SoftwareVersionSerializer(serializers.HyperlinkedModelSerializer):
     extensions = serializers.SerializerMethodField()
     toolchain = serializers.SerializerMethodField()
     toolchain_families_compatibility = serializers.SerializerMethodField()
+    installed = installed_field(
+        _("Whether this version is installed for the offering given by offering_uuid.")
+    )
 
     class Meta:
         model = models.SoftwareVersion
@@ -360,6 +481,7 @@ class SoftwareVersionSerializer(serializers.HyperlinkedModelSerializer):
             "extensions",
             "toolchain",
             "toolchain_families_compatibility",
+            "installed",
         )
         read_only_fields = fields
         extra_kwargs = {
@@ -368,6 +490,15 @@ class SoftwareVersionSerializer(serializers.HyperlinkedModelSerializer):
                 "lookup_field": "uuid",
             }
         }
+
+    @staticmethod
+    def eager_load(queryset, request=None):
+        offering_uuid = get_requested_offering_uuid(request)
+        if not offering_uuid:
+            return queryset
+        return queryset.annotate(
+            software_installed=availability.version_installed(offering_uuid)
+        )
 
     @extend_schema_field(serializers.IntegerField())
     def get_target_count(self, obj):
@@ -467,6 +598,21 @@ class SoftwareModuleResolveSerializer(serializers.Serializer):
         ),
     )
 
+    def validate_offering_uuid(self, offering):
+        # An offering the caller can neither order nor manage reads like an
+        # unknown one, as the offering_uuid filters do: the catalogs it links,
+        # pushed ones included, stay as private as the offering.
+        request = self.context.get("request")
+        if request is not None and not availability.offering_visible(
+            request, offering.uuid
+        ):
+            raise serializers.ValidationError(
+                self.fields["offering_uuid"]
+                .error_messages["does_not_exist"]
+                .format(slug_name="uuid", value=self.initial_data["offering_uuid"])
+            )
+        return offering
+
 
 class ResolvedSoftwareNewerVersionSerializer(serializers.Serializer):
     uuid = serializers.UUIDField()
@@ -527,7 +673,29 @@ class ResolvedSoftwareModuleSerializer(serializers.Serializer):
         return ResolvedSoftwareVersionSerializer(obj, context=self.context).data
 
 
-class OfferingSoftwareCatalogSerializer(serializers.ModelSerializer):
+class VisibleCatalogFieldMixin:
+    """Narrows the ``catalog`` field to the catalogs the request's user may read.
+
+    A hidden pushed catalog is then refused as an unknown uuid would be, in
+    the same error and next to any other field's, so a link request does not
+    reveal that it exists.
+    """
+
+    def get_fields(self):
+        fields = super().get_fields()
+        if getattr(self.context.get("view"), "swagger_fake_view", False):
+            return fields
+        request = self.context.get("request")
+        if request is not None and "catalog" in fields:
+            fields["catalog"].queryset = models.SoftwareCatalog.objects.filter_for_user(
+                request.user
+            )
+        return fields
+
+
+class OfferingSoftwareCatalogSerializer(
+    VisibleCatalogFieldMixin, serializers.ModelSerializer
+):
     """Serializer for OfferingSoftwareCatalog model."""
 
     offering_name = serializers.CharField(source="offering.name", read_only=True)
@@ -575,6 +743,7 @@ class OfferingSoftwareCatalogSerializer(serializers.ModelSerializer):
             "enabled_cpu_microarchitectures",
             "partition",
             "partition_name",
+            "tracks_installation",
         )
 
     def validate(self, attrs):
@@ -586,7 +755,9 @@ class OfferingSoftwareCatalogSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class OfferingSoftwareCatalogUpdateSerializer(serializers.ModelSerializer):
+class OfferingSoftwareCatalogUpdateSerializer(
+    VisibleCatalogFieldMixin, serializers.ModelSerializer
+):
     """Serializer for updating OfferingSoftwareCatalog model."""
 
     offering_catalog_uuid = serializers.SlugRelatedField(
@@ -625,6 +796,7 @@ class OfferingSoftwareCatalogUpdateSerializer(serializers.ModelSerializer):
             "enabled_cpu_family",
             "enabled_cpu_microarchitectures",
             "partition",
+            "tracks_installation",
         )
 
     def validate_catalog(self, catalog):
@@ -647,6 +819,10 @@ class OfferingSoftwareCatalogUpdateSerializer(serializers.ModelSerializer):
                 _("Partition does not belong to this offering.")
             )
         return partition
+
+    def update(self, instance, validated_data):
+        validated_data.pop("offering_catalog_uuid", None)
+        return services.update_link(instance, validated_data)
 
 
 class NestedSoftwareCatalogSerializer(serializers.ModelSerializer):
@@ -675,6 +851,7 @@ class NestedSoftwareCatalogSerializer(serializers.ModelSerializer):
             "enabled_cpu_microarchitectures",
             "package_count",
             "partition",
+            "tracks_installation",
         )
 
     @extend_schema_field(serializers.IntegerField())

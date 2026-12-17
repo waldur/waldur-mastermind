@@ -1050,7 +1050,7 @@ class CatalogCleanupTasksTest(TestCase):
             catalog=self.old_catalog
         )
 
-        self.assertFalse(_delete_if_unlinked(selected[0]))
+        self.assertFalse(_delete_if_unlinked(selected[0], cutoff))
         self.assertTrue(SoftwareCatalog.objects.filter(pk=self.old_catalog.pk).exists())
         self.assertTrue(OfferingSoftwareCatalog.objects.filter(pk=link.pk).exists())
 
@@ -1135,30 +1135,19 @@ class CatalogCleanupTasksTest(TestCase):
         )
 
     def _drop_name_version_type_unique(self):
-        """Drop UNIQUE (name, version, catalog_type) for true-duplicate inserts.
+        """Drop the uniqueness of (name, version, catalog_type) among ownerless rows.
 
-        Django's alter_unique_together cannot always resolve the truncated
-        Postgres constraint name; drop by definition instead. TestCase
-        rollback restores the constraint — do not re-add it mid-test.
+        It is a partial unique index, so true duplicates can only be inserted
+        without it. TestCase rollback restores it.
         """
         from django.db import connection
 
         with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                SELECT conname FROM pg_constraint
-                WHERE conrelid = 'marketplace_softwarecatalog'::regclass
-                  AND contype = 'u'
-                  AND pg_get_constraintdef(oid) = 'UNIQUE (name, version, catalog_type)'
-                """
-            )
-            row = cursor.fetchone()
-            self.assertIsNotNone(
-                row, "Expected UNIQUE (name, version, catalog_type) on SoftwareCatalog"
-            )
-            cursor.execute(
-                f'ALTER TABLE marketplace_softwarecatalog DROP CONSTRAINT "{row[0]}"'
-            )
+            # The deferred owner foreign key queues a trigger event per row the
+            # test created, and Postgres refuses to alter a table with pending
+            # events: fire them first.
+            cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+            cursor.execute("DROP INDEX software_catalog_unique_without_owner")
 
     def _insert_true_duplicate(self, template, *, last_successful_update):
         """Insert a second row with the same (name, version, catalog_type)."""

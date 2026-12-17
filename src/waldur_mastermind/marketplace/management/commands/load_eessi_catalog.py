@@ -184,7 +184,7 @@ class Command(BaseCommand):
             if not no_sync:
                 try:
                     catalog = SoftwareCatalog.objects.get(
-                        name=catalog_name, version=catalog_version
+                        name=catalog_name, version=catalog_version, owner=None
                     )
                     existing_packages = list(
                         SoftwarePackage.objects.filter(catalog=catalog).values_list(
@@ -206,6 +206,7 @@ class Command(BaseCommand):
             catalog, catalog_created = SoftwareCatalog.objects.get_or_create(
                 name=catalog_name,
                 version=catalog_version,
+                owner=None,
                 defaults={
                     "catalog_type": "binary_runtime",
                     "source_url": "https://software.eessi.io/",
@@ -226,6 +227,9 @@ class Command(BaseCommand):
                 catalog.description = f"European Environment for Scientific Software Installations {catalog_version}"
                 catalog.metadata = {"architectures": architectures}
                 catalog.last_successful_update = timezone.now()
+                # Upstream content now: a push must not overwrite it. Only
+                # catalogs with no owner are looked up, so no organization's.
+                catalog.pushed = False
                 catalog.save()
                 self.stdout.write("Updated existing software catalog")
 

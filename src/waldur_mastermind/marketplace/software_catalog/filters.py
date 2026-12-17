@@ -1,13 +1,15 @@
 import django_filters
 from django.db.models import Exists, OuterRef, Q
+from django.utils.translation import gettext_lazy as _
 from django_filters import DateFromToRangeFilter
 from django_filters.widgets import BooleanWidget
+from rest_framework import exceptions as rf_exceptions
 
 from waldur_core.core import filters as core_filters
 from waldur_core.core.facets import Facet
 from waldur_core.core.filters import LooseMultipleChoiceFilter
 
-from . import models
+from . import availability, models
 
 
 class SoftwareCatalogFilter(django_filters.FilterSet):
@@ -29,6 +31,25 @@ class SoftwareCatalogFilter(django_filters.FilterSet):
         widget=BooleanWidget,
         label="Auto-update enabled",
         help_text="Filter catalogs by auto-update status",
+    )
+    pushed = django_filters.BooleanFilter(
+        widget=BooleanWidget,
+        label="Pushed",
+        help_text="Filter catalogs created by push_catalog (true) or loaded from "
+        "an upstream source (false)",
+    )
+    owner_customer_uuid = core_filters.RelatedUUIDFilter(
+        view_name="customer-detail",
+        field_name="owner__uuid",
+        label="Owner organization UUID",
+        help_text="Filter pushed catalogs owned by an organization",
+    )
+    linkable_by_customer_uuid = core_filters.RelatedUUIDFilter(
+        view_name="customer-detail",
+        method="filter_linkable_by_customer",
+        label="Linkable by organization UUID",
+        help_text="Filter catalogs an organization's offerings may link: those "
+        "loaded from an upstream source, and those pushed for that organization",
     )
 
     o = django_filters.OrderingFilter(
@@ -52,9 +73,78 @@ class SoftwareCatalogFilter(django_filters.FilterSet):
         model = models.SoftwareCatalog
         fields = ["name", "version", "catalog_type"]
 
+    def filter_linkable_by_customer(self, queryset, name, value):
+        # The rule of may_link_catalog_to_offering for anyone but staff.
+        return queryset.filter(Q(pushed=False) | Q(owner__uuid=value))
 
-class SoftwarePackageFilter(django_filters.FilterSet):
+
+def cpu_available_versions(value: list[str], microarchitecture: bool = False) -> Q:
+    """Versions available for any of the given CPU families or microarchitectures.
+
+    A version of a pushed catalog without CPU targets is of unknown
+    architecture, as a site agent pushes it from its module tree, and counts
+    as available on every CPU. Upstream catalogs are not widened: Spack
+    versions carry no CPU targets and so match no CPU filter, as before
+    catalogs could be pushed. A CPU target without a microarchitecture
+    matches every requested microarchitecture: no microarchitecture is mapped
+    to its family, so a client bounds it to one family by also sending
+    ``cpu_family``.
+    """
+    cpu_targets = models.SoftwareTarget.objects.filter(
+        version=OuterRef("pk"), target_type="cpu_architecture"
+    )
+    if microarchitecture:
+        matching = cpu_targets.filter(
+            Q(target_subtype__in=value) | Q(target_subtype="")
+        )
+    else:
+        matching = cpu_targets.filter(target_name__in=value)
+    unknown_architecture = ~Q(Exists(cpu_targets)) & Q(package__catalog__pushed=True)
+    return Q(Exists(matching)) | unknown_architecture
+
+
+class OfferingSoftwareFilterMixin:
+    """The ``offering_uuid`` and ``installed`` filters of packages, versions and targets.
+
+    An offering the caller can neither order nor manage matches nothing, the
+    same as an unknown uuid, so its links and installation state stay as
+    private as the offering.
+
+    ``catalog_lookup`` is the path from the filtered model to its catalog.
+    ``installed_expression`` builds, from an offering uuid, the same
+    expression the serializer's ``installed`` field is computed from, so the
+    filter and the field always agree: rows whose link does not track
+    installation match neither true nor false.
+    """
+
+    catalog_lookup = "catalog"
+    installed_expression = None
+
+    def filter_offering_uuid(self, queryset, name, value):
+        if not availability.offering_visible(self.request, value):
+            return queryset.none()
+        return queryset.filter(
+            **{f"{self.catalog_lookup}__offerings__offering__uuid": value}
+        ).distinct()
+
+    def filter_installed(self, queryset, name, value):
+        offering_uuid = self.form.cleaned_data.get("offering_uuid")
+        if not offering_uuid:
+            raise rf_exceptions.ValidationError(
+                {"installed": _("The installed filter requires offering_uuid.")}
+            )
+        if not availability.offering_visible(self.request, offering_uuid):
+            return queryset.none()
+        expression = self.installed_expression(offering_uuid)
+        return queryset.alias(installed_filter=expression).filter(
+            installed_filter=value
+        )
+
+
+class SoftwarePackageFilter(OfferingSoftwareFilterMixin, django_filters.FilterSet):
     """Filter for SoftwarePackage model."""
+
+    installed_expression = staticmethod(availability.package_installed)
 
     query = django_filters.CharFilter(
         method="filter_query",
@@ -65,7 +155,18 @@ class SoftwarePackageFilter(django_filters.FilterSet):
         view_name="marketplace-provider-offering-detail",
         method="filter_offering_uuid",
         label="Offering UUID",
-        help_text="Filter packages available for a specific offering",
+        help_text="Filter packages available for a specific offering. An offering "
+        "the caller can neither order nor manage matches no packages.",
+    )
+    installed = django_filters.BooleanFilter(
+        method="filter_installed",
+        widget=BooleanWidget,
+        label="Installed",
+        help_text="Filter packages with any version installed for offering_uuid (true), "
+        "or with none installed (false). Requires offering_uuid; extension "
+        "packages and packages of catalogs whose link does not track "
+        "installation match neither, and an offering the caller can neither "
+        "order nor manage matches nothing.",
     )
     catalog_uuid = core_filters.RelatedUUIDFilter(
         view_name="marketplace-category-group-detail",
@@ -116,12 +217,16 @@ class SoftwarePackageFilter(django_filters.FilterSet):
     cpu_family = LooseMultipleChoiceFilter(
         method="filter_cpu_family",
         label="CPU Family",
-        help_text="Filter packages available for any of the given CPU families (e.g., x86_64, aarch64)",
+        help_text="Filter packages available for any of the given CPU families (e.g., x86_64, aarch64). "
+        "Versions of pushed catalogs without CPU targets count as available "
+        "on every CPU.",
     )
     cpu_microarchitecture = LooseMultipleChoiceFilter(
         method="filter_cpu_microarchitecture",
         label="CPU Microarchitecture",
-        help_text="Filter packages available for any of the given CPU microarchitectures (e.g., generic, amd/zen3, intel/sapphirerapids)",
+        help_text="Filter packages available for any of the given CPU microarchitectures (e.g., generic, amd/zen3, intel/sapphirerapids). "
+        "Versions of pushed catalogs without CPU targets count as available "
+        "on every CPU.",
     )
     has_version = django_filters.CharFilter(
         method="filter_has_version",
@@ -208,23 +313,25 @@ class SoftwarePackageFilter(django_filters.FilterSet):
         model = models.SoftwarePackage
         fields = ["catalog_uuid", "name", "description"]
 
-    def filter_offering_uuid(self, queryset, name, value):
-        """Filter packages available for specific offering."""
-        return queryset.filter(catalog__offerings__offering__uuid=value).distinct()
-
     def filter_cpu_family(self, queryset, name, value: list[str]):
         """Filter packages with versions available for CPU family."""
         return queryset.filter(
-            versions__targets__target_type="cpu_architecture",
-            versions__targets__target_name__in=value,
-        ).distinct()
+            Exists(
+                models.SoftwareVersion.objects.filter(package=OuterRef("pk")).filter(
+                    cpu_available_versions(value)
+                )
+            )
+        )
 
     def filter_cpu_microarchitecture(self, queryset, name, value: list[str]):
         """Filter packages with versions available for CPU microarchitecture."""
         return queryset.filter(
-            versions__targets__target_type="cpu_architecture",
-            versions__targets__target_subtype__in=value,
-        ).distinct()
+            Exists(
+                models.SoftwareVersion.objects.filter(package=OuterRef("pk")).filter(
+                    cpu_available_versions(value, microarchitecture=True)
+                )
+            )
+        )
 
     def filter_has_version(self, queryset, name, value):
         """Filter packages that have a specific version."""
@@ -288,8 +395,11 @@ class SoftwarePackageFilter(django_filters.FilterSet):
         ).distinct()
 
 
-class SoftwareVersionFilter(django_filters.FilterSet):
+class SoftwareVersionFilter(OfferingSoftwareFilterMixin, django_filters.FilterSet):
     """Filter for SoftwareVersion model."""
+
+    catalog_lookup = "package__catalog"
+    installed_expression = staticmethod(availability.version_installed)
 
     package_uuid = core_filters.RelatedUUIDFilter(
         view_name="marketplace-software-package-detail", field_name="package__uuid"
@@ -300,6 +410,15 @@ class SoftwareVersionFilter(django_filters.FilterSet):
     )
     offering_uuid = core_filters.RelatedUUIDFilter(
         view_name="marketplace-provider-offering-detail", method="filter_offering_uuid"
+    )
+    installed = django_filters.BooleanFilter(
+        method="filter_installed",
+        widget=BooleanWidget,
+        label="Installed",
+        help_text="Filter versions installed (true) or not installed (false) for "
+        "offering_uuid. Requires offering_uuid; versions of extension packages "
+        "and of catalogs whose link does not track installation match neither, "
+        "and an offering the caller can neither order nor manage matches nothing.",
     )
     package_name = django_filters.CharFilter(
         field_name="package__name", lookup_expr="icontains"
@@ -371,22 +490,11 @@ class SoftwareVersionFilter(django_filters.FilterSet):
         model = models.SoftwareVersion
         fields = ["package_uuid", "version"]
 
-    def filter_offering_uuid(self, queryset, name, value):
-        return queryset.filter(
-            package__catalog__offerings__offering__uuid=value
-        ).distinct()
-
     def filter_cpu_family(self, queryset, name, value: list[str]):
-        return queryset.filter(
-            targets__target_type="cpu_architecture",
-            targets__target_name__in=value,
-        ).distinct()
+        return queryset.filter(cpu_available_versions(value))
 
     def filter_cpu_microarchitecture(self, queryset, name, value: list[str]):
-        return queryset.filter(
-            targets__target_type="cpu_architecture",
-            targets__target_subtype__in=value,
-        ).distinct()
+        return queryset.filter(cpu_available_versions(value, microarchitecture=True))
 
     def filter_toolchain_families_compatibility(self, queryset, name, value):
         """Filter versions compatible with a specific toolchain family."""
@@ -424,8 +532,10 @@ def _iexact_any(field: str, values) -> Q:
     return query
 
 
-class SoftwareTargetFilter(django_filters.FilterSet):
+class SoftwareTargetFilter(OfferingSoftwareFilterMixin, django_filters.FilterSet):
     """Filter for SoftwareTarget model."""
+
+    catalog_lookup = "version__package__catalog"
 
     version_uuid = core_filters.RelatedUUIDFilter(
         view_name="marketplace-software-version-detail", field_name="version__uuid"
@@ -500,11 +610,6 @@ class SoftwareTargetFilter(django_filters.FilterSet):
     class Meta:
         model = models.SoftwareTarget
         fields = ["cpu_family", "cpu_microarchitecture", "target_type", "target_name"]
-
-    def filter_offering_uuid(self, queryset, name, value):
-        return queryset.filter(
-            version__package__catalog__offerings__offering__uuid=value
-        ).distinct()
 
     def filter_cpu_family(self, queryset, name, value: list[str]):
         return queryset.filter(target_type="cpu_architecture").filter(

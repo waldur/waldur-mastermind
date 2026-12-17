@@ -299,6 +299,9 @@ class PermissionEnum(StrEnum):
 
     CREATE_MATRIX_ROOM = "MATRIX_ROOM.CREATE"
 
+    # Held on the offering a push names, its organization or its service provider.
+    PUSH_SOFTWARE_CATALOG = "SOFTWARE_CATALOG.PUSH"
+
     CREATE_PROJECT_PERMISSION = "PROJECT.CREATE_PERMISSION"
     CREATE_CUSTOMER_PERMISSION = "CUSTOMER.CREATE_PERMISSION"
     CREATE_OFFERING_PERMISSION = "OFFERING.CREATE_PERMISSION"
@@ -619,6 +622,8 @@ PERMISSION_TARGET_SCOPES: dict[str, tuple[str, ...]] = {
     "ROUND": ("call",),
     "SERVICE_ACCOUNT": ("project",),
     "SERVICE_PROVIDER": ("service_provider",),
+    # A push names its offering, which links and owns the catalog.
+    "SOFTWARE_CATALOG": ("offering",),
     "STAFF": (),
     "SUPPORT": (),
 }
@@ -780,6 +785,7 @@ def categorize_permission(category, action):
         "OPENSTACK_INSTANCE": "Openstack",
         "OPENSTACK_ROUTER": "Openstack",
         "RESOURCE_PROJECT": "Team members",
+        "SOFTWARE_CATALOG": "Software catalog",
         "INFOSYSTEM": "Team members" if "PERMISSION" in action else "Infosystem",
     }
 

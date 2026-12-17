@@ -64,9 +64,11 @@ def is_eessi_catalog(catalog: SoftwareCatalog) -> bool:
     """An EESSI catalog, whatever staff have renamed it to.
 
     ``binary_runtime`` alone is not enough: it is also the default type of a
-    catalog created by hand.
+    catalog created by hand. A pushed catalog is never EESSI, whatever its
+    name or metadata: both come from the pusher, and taking it for EESSI
+    would make FirecREST load an EESSI module in every job on its offerings.
     """
-    if catalog.catalog_type != "binary_runtime":
+    if catalog.pushed or catalog.catalog_type != "binary_runtime":
         return False
     metadata = catalog.metadata or {}
     return catalog.name.upper() == "EESSI" or any(

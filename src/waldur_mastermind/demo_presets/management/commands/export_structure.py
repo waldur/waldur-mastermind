@@ -3572,7 +3572,9 @@ class Command(BaseCommand):
     def export_software_catalogs(self):
         """Export software catalog definitions (not package content)."""
         catalogs = []
-        for catalog in SoftwareCatalog.objects.all().order_by("name", "catalog_type"):
+        for catalog in SoftwareCatalog.objects.select_related("owner").order_by(
+            "name", "catalog_type"
+        ):
             catalogs.append(
                 {
                     "uuid": catalog.uuid.hex,
@@ -3583,6 +3585,10 @@ class Command(BaseCommand):
                     "description": catalog.description,
                     "metadata": catalog.metadata,
                     "auto_update_enabled": catalog.auto_update_enabled,
+                    "pushed": catalog.pushed,
+                    "owner_customer_uuid": catalog.owner.uuid.hex
+                    if catalog.owner
+                    else None,
                     "last_update_attempt": catalog.last_update_attempt.isoformat()
                     if catalog.last_update_attempt
                     else None,
@@ -3689,6 +3695,8 @@ class Command(BaseCommand):
                 "catalog_name": link.catalog.name,
                 "enabled_cpu_family": link.enabled_cpu_family,
                 "enabled_cpu_microarchitectures": link.enabled_cpu_microarchitectures,
+                # Not the installed versions: package content is not exported.
+                "tracks_installation": link.tracks_installation,
                 "created": link.created.isoformat() if link.created else None,
                 "modified": link.modified.isoformat() if link.modified else None,
             }

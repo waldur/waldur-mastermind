@@ -7,6 +7,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from rest_framework import test
 
+from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models
 
 from . import factories
@@ -45,6 +46,65 @@ class LoadEessiCatalogCommandTest(test.APITestCase):
         json.dump(data, temp_file)
         temp_file.close()
         return temp_file.name
+
+    def test_loading_into_a_pushed_catalog_makes_it_unpushable(self):
+        # A staff push without an offering: no owner, so upstream's namespace.
+        catalog = factories.SoftwareCatalogFactory(
+            name="Cluster X",
+            version="2023.06",
+            catalog_type="binary_runtime",
+            auto_update_enabled=False,
+            pushed=True,
+        )
+
+        call_command(
+            "load_eessi_catalog",
+            "--json-file",
+            self.create_temp_json_file(),
+            "--catalog-name",
+            "Cluster X",
+            "--catalog-version",
+            "2023.06",
+            "--update-existing",
+            stdout=StringIO(),
+        )
+
+        catalog.refresh_from_db()
+        self.assertFalse(catalog.pushed)
+        self.assertTrue(catalog.packages.filter(name="Python").exists())
+
+    def test_loading_leaves_an_organizations_catalog_of_the_same_name_alone(self):
+        owner = structure_factories.CustomerFactory()
+        owned = factories.SoftwareCatalogFactory(
+            name="Cluster X",
+            version="2023.06",
+            catalog_type="binary_runtime",
+            auto_update_enabled=False,
+            pushed=True,
+            owner=owner,
+        )
+
+        call_command(
+            "load_eessi_catalog",
+            "--json-file",
+            self.create_temp_json_file(),
+            "--catalog-name",
+            "Cluster X",
+            "--catalog-version",
+            "2023.06",
+            "--update-existing",
+            stdout=StringIO(),
+        )
+
+        owned.refresh_from_db()
+        self.assertTrue(owned.pushed)
+        self.assertEqual(owned.owner, owner)
+        self.assertFalse(owned.packages.exists())
+        self.assertTrue(
+            models.SoftwareCatalog.objects.get(name="Cluster X", owner=None)
+            .packages.filter(name="Python")
+            .exists()
+        )
 
     def test_dry_run_shows_what_would_be_done(self):
         """Test dry run mode shows correct information without making changes."""

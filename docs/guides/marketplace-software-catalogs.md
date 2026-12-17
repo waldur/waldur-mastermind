@@ -133,7 +133,7 @@ Configure automated updates through the settings:
 #### General Settings
 
 - `SOFTWARE_CATALOG_UPDATE_EXISTING_PACKAGES`: Update existing packages during refresh (default: true)
-- `SOFTWARE_CATALOG_CLEANUP_ENABLED`: Enable automatic cleanup of old catalog data (default: false)
+- `SOFTWARE_CATALOG_CLEANUP_ENABLED`: Enable automatic cleanup of old catalog data (default: true)
 - `SOFTWARE_CATALOG_RETENTION_DAYS`: Number of days to retain catalogs that have not been successfully updated (default: 90)
 
 ### Scheduled Updates
@@ -156,13 +156,15 @@ The `update_software_catalogs` task runs daily at 3 AM and:
 
 The `cleanup_old_software_catalogs` task runs daily at 4 AM (after updates) when `SOFTWARE_CATALOG_CLEANUP_ENABLED` is true:
 
-1. **True duplicates only**: Rows that share the same `(name, version, catalog_type)` — for example two EESSI `2026.06` catalogs — are collapsed to the newest row. Offering links are remapped when safe. **Distinct versions are never collapsed** (EESSI `2023.06` and `2026.06` both remain).
+1. **True duplicates only**: Rows that share the same `(name, version, catalog_type, owner)` — for example two EESSI `2026.06` catalogs — are collapsed to the newest row. Offering links are remapped when safe. **Distinct versions are never collapsed** (EESSI `2023.06` and `2026.06` both remain).
 2. **Retention**: A catalog whose `last_successful_update` is older than `SOFTWARE_CATALOG_RETENTION_DAYS` is deleted only if all of these hold:
     - no offering or partition links to it;
     - its source's daily update is enabled (`SOFTWARE_CATALOG_EESSI_UPDATE_ENABLED` / `SOFTWARE_CATALOG_SPACK_UPDATE_ENABLED`);
     - its `auto_update_enabled` is `true`.
 
     A catalog that nothing refreshes keeps its import date, so it is treated as pinned rather than stale. A linked catalog that has fallen out of the retention window is kept, and the task logs a warning for it.
+
+A catalog pushed through the API (see [Pushed Catalogs](#pushed-catalogs-and-installation-state)) has no upstream source: only pushes refresh it. Retention cleanup deletes one when no push has loaded into it within `SOFTWARE_CATALOG_RETENTION_DAYS` (or, if none ever loaded, it was created before that), no push is waiting to load, and no offering links to it (a link to a partition is an offering link too). A pushed catalog still linked is kept however old it is; its owner can delete it (see [Ownership and Visibility](#ownership-and-visibility)).
 
 ### Manual Trigger
 
@@ -317,10 +319,11 @@ When a user looks for software for a job, Waldur offers a version from a linked 
 - The link's `enabled_cpu_family` and `enabled_cpu_microarchitectures` limit which builds count. Short values saved by older clients (`zen3`) match the full subtype (`amd/zen3`).
 - The partition's `cpu_arch` is resolved through the catalog's `architectures_map` to the build EESSI loads on those nodes (in EESSI 2023.06, `x86_64/amd/zen5` uses the `x86_64/amd/zen4` build), and the version needs a target for that build. A target without a microarchitecture counts as a build for the whole family. A CPU the map lists with no build gets no EESSI software; a CPU the map does not list (or a catalog without a map) is matched on its family only.
 - When the partition declares `gpu_arch`, versions with GPU builds must include it. CPU-only versions are still offered.
+- A link that tracks installation offers only the versions marked installed for it, in any catalog type. An extension (numpy in Python) is offered when one of its parent packages has a version installed for the link.
 
 For other catalogs, a version built only for other CPU families is not offered; versions without CPU targets, such as Spack recipes, always are.
 
-A catalog counts as EESSI when its type is `binary_runtime` and either its name is `EESSI` or its metadata carries the loader's `architectures_map`. Renaming an imported catalog therefore keeps its `module load EESSI/<version>` line and its daily refresh.
+A catalog counts as EESSI when its type is `binary_runtime` and either its name is `EESSI` or its metadata carries the loader's `architectures_map`. Renaming an imported catalog therefore keeps its `module load EESSI/<version>` line and its daily refresh. A pushed catalog never counts as EESSI, whatever its name or metadata.
 
 Before a job is submitted, Waldur warns (without blocking) when the job loads more than one EESSI version, and when a `module load` or `spack load` line names catalog software that is not offered on the partition. A bare name (`GROMACS`) or a version without its toolchain suffix (`GROMACS/2024.1`) counts as offered when a matching build is. Modules the linked catalogs do not know, such as the site's own, are not checked.
 
@@ -621,6 +624,8 @@ curl -X POST "https://your-waldur.example.com/api/marketplace-provider-offerings
   }'
 ```
 
+A pushed catalog can be linked only to offerings of the organization that owns it, except by staff; see [Ownership and Visibility](#ownership-and-visibility).
+
 ### Update Offering Software Catalog Configuration
 
 ```bash
@@ -655,6 +660,140 @@ curl "https://your-waldur.example.com/api/marketplace-provider-offerings/{offeri
 
 # Get software packages available for an offering
 curl "https://your-waldur.example.com/api/marketplace-software-packages/?offering_uuid=offering-uuid"
+```
+
+## Pushed Catalogs and Installation State
+
+Staff, or an offering's managers and its organization's owners, can create and fill a catalog in one call instead of loading it from an upstream source, typically from a site agent that publishes the software its cluster offers. Offering managers record which versions of a linked catalog are installed.
+
+### Push a Catalog
+
+`push_catalog` takes staff, or `SOFTWARE_CATALOG.PUSH` on the offering the push names (see [Push Without a Staff Account](#push-without-a-staff-account)). A pushed catalog is identified by `(name, version, catalog_type)` within the organization of the offering the push names (see [Ownership and Visibility](#ownership-and-visibility)). A push into an existing catalog of the same identity updates it, and with `sync: true` replaces its content, so give each cluster's catalog its own name within the organization. Another organization may push the same name: it gets its own catalog. The identity of a catalog an upstream loader manages, including one loaded with `--catalog-name`, cannot be pushed. The names `EESSI` and `Spack` are reserved for those loaders under any type and in any case (`eessi` is refused too). To mark the installed versions of a linked EESSI catalog, use `set_software_availability` instead.
+
+```bash
+curl -X POST "https://your-waldur.example.com/api/marketplace-software-catalogs/push_catalog/" \
+  -H "Authorization: Token staff-token" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Cluster A software",
+    "version": "2026.10",
+    "catalog_type": "binary_runtime",
+    "description": "Modules installed on cluster A",
+    "sync": true,
+    "offering_uuid": "offering-uuid",
+    "tracks_installation": true,
+    "packages": [
+      {
+        "name": "GROMACS",
+        "homepage": "https://www.gromacs.org/",
+        "versions": [
+          {
+            "version": "2024.1",
+            "module_version": "2024.1-foss-2023b",
+            "targets": [
+              {"target_type": "cpu_architecture", "target_name": "x86_64", "target_subtype": "amd/zen3"}
+            ]
+          },
+          {"version": "2025.1", "module_version": "2025.1-foss-2024a", "installed": false}
+        ]
+      }
+    ]
+  }'
+```
+
+- The payload mirrors the loader dataclasses (`software_catalog/loaders/base.py`): packages → versions → targets. Extensions set `is_extension` and name their parents, which must be top-level packages of the same payload.
+- A homepage that is not a valid URL of at most 200 characters is dropped; it does not reject the push.
+- The catalog is created if it does not exist, owned by the organization of `offering_uuid`. With `offering_uuid`, it is linked to the offering if it is not linked yet. Anyone but staff must name `offering_uuid` and hold `SOFTWARE_CATALOG.PUSH` on that offering, its organization or its service provider.
+- The payload is validated, stored, and loaded by the `marketplace.load_pushed_software_catalog` Celery task. The response is `202` with `catalog_uuid` and `offering_catalog_uuid` (null without `offering_uuid`); the outcome appears in the catalog's `last_update_attempt`, `last_successful_update` and `update_errors`.
+- The catalog's `description`, `source_url` and `metadata` are set from each payload, so every chunk carries them.
+- Existing packages, versions and targets are updated to the payload. With `sync: true`, those absent from it are deleted; with `sync: false` they are kept. A package listed with no versions keeps no versions under `sync: true`; upstream refreshes, which also sync, treat such a package the same way.
+- `tracks_installation` (requires `offering_uuid`) is applied to the offering's link when the payload loads, not when it is accepted. On a tracking link, each pushed top-level version is recorded as installed, or not installed with `"installed": false`, in the same transaction as the load, so the link never tracks installation without that state. Unset, the link's setting is left as it is.
+- Payloads pushed before the previous one is loaded are loaded in order, so a large catalog can be pushed in chunks with `sync: false`; an extension goes in the same chunk as its parents. A payload with `sync: true` replaces the content pushed before it. If it fails to load, it replaces nothing: the pushes before it load as if it had not been sent, from the previous `sync: true` payload or the oldest one, and its error is in `update_errors`. The `tracks_installation` and `installed` state those earlier pushes carried for their offerings is still applied, against the content that loads and before any later push for the same offering, so the later push wins.
+- `SOFTWARE_CATALOG_PUSH_MAX_CATALOGS` (default 20, `0` for no limit) bounds the number of pushed catalogs an organization owns. A push that would create one more returns 400; pushes into existing catalogs, and staff pushes, are not limited.
+- `SOFTWARE_CATALOG_PUSH_MAX_ENTRIES` (default 100000) bounds the number of packages, versions and targets in one push. The request body is also bounded by the reverse proxy in front of the API: the Helm chart's API ingress accepts 10 MB. Entries vary a lot in size; EESSI's top-level modules take about 0.5 KB each, its extensions about 1.5 KB, so a push near the entry limit needs a larger proxy limit or chunks.
+- A pushed catalog is refreshed only by later pushes. `cleanup_old_software_catalogs` expires one that no push has loaded within `SOFTWARE_CATALOG_RETENTION_DAYS` once no offering links it and no push is waiting to load (see [Scheduled Cleanup](#scheduled-cleanup)).
+
+### Push Without a Staff Account
+
+A push for an offering is authorized by `SOFTWARE_CATALOG.PUSH`, held on that offering, its organization or its service provider. `permissions.yaml` grants it to offering managers, organization owners and service provider managers, so a site agent's account pushes for the offerings it manages with no extra grant. A deployment can remove it from those roles with `drop_permissions` in `permissions-override.yaml`, or give it to a narrower role in `custom-roles.yaml` (see [Assign to Roles via permissions.yaml](waldur-permissions.md#2-assign-to-roles-via-permissionsyaml)).
+
+A personal access token for the agent lists `SOFTWARE_CATALOG.PUSH`. It may be bound to the offering it pushes for when the role is held on that offering (an offering manager); a token bound to the offering cannot use a role held on its organization.
+
+The permission says for which offerings an account may publish; ownership says which catalogs it may write. A site-wide role that carries `SOFTWARE_CATALOG.PUSH` pushes for every offering, into catalogs owned by each offering's organization, so grant it site-wide only to an account trusted with every provider's catalogs.
+
+### Ownership and Visibility
+
+A push that creates a catalog makes the organization of the offering it names the catalog's owner. The owner never changes. A push looks its catalog up by name, version and type among the catalogs of that organization, so two organizations pushing `Cluster XYZ 2026` get two catalogs and neither learns of the other.
+
+| Who | Pushes to the catalog | Links it to an offering | Deletes it |
+|---|---|---|---|
+| Staff | When the push names an offering of the owner (a staff push without an offering reaches only the catalog of that name with no owner) | Any offering | Always |
+| Holder of `SOFTWARE_CATALOG.PUSH` on an offering (offering manager, organization owner, service provider manager) | When that offering belongs to the owner | The offering the push names, if it belongs to the owner, through the push itself | Only when held on the owning organization or its service provider |
+| Holder of `OFFERING.UPDATE` on an offering | Never, without the push permission | Offerings of the owner, with `add_software_catalog`, if they can see the catalog: a member of the owning organization always can, an offering manager only through an offering they see that links it. A catalog they cannot see is refused as an unknown UUID. | Never |
+
+- Every offering of the owner pushes to and links its catalog, so two clusters of one provider can share one catalog. Two offerings of the same provider that push the same name write into the same catalog.
+- An organization owns at most `SOFTWARE_CATALOG_PUSH_MAX_CATALOGS` pushed catalogs (default 20). An agent that puts a date into the catalog name or version therefore stops at the limit instead of adding a catalog every night.
+- Deleting a catalog deletes its links to offerings. An offering manager alone cannot delete one, because the catalog may be linked to other offerings of the organization.
+- A catalog no push created (EESSI, Spack), or that staff pushed without an offering, has no owner. Catalogs without an owner share one namespace: a staff push without an offering writes into the one of that name, and only staff can push to or delete it. A catalog no push created is linked to any offering, as before.
+- When the owning organization is deleted, its pushed catalogs are deleted with it.
+
+A pushed catalog lists what one cluster offers, so it is shown where its offerings are. The catalog, package, version and target endpoints, including `cpu_targets`, show:
+
+- Catalogs no push created, to everyone who may browse the marketplace (anonymous visitors too, while `ANONYMOUS_USER_CAN_VIEW_OFFERINGS` is on).
+- A pushed catalog to anyone who can see an offering it is linked to, in the marketplace (the same rule as the public offering list, organization groups included) or as staff of that offering's provider. The software of a public offering is therefore visible before ordering, and that of a private offering stays as private as the offering.
+- A pushed catalog to members of the organization that owns it, including when it is linked to no offering yet.
+- Everything to staff and support.
+
+A catalog hidden from the caller is not found by UUID.
+
+Catalogs carry `owner_uuid` and `owner_name`. To list the catalogs an organization's offerings may link, as in an "Add catalog" picker, filter with `linkable_by_customer_uuid`: catalogs no push created and those the organization owns. `pushed` and `owner_customer_uuid` filter on each half.
+
+```bash
+curl "https://your-waldur.example.com/api/marketplace-software-catalogs/?linkable_by_customer_uuid=customer-uuid"
+```
+
+### Record What Is Installed
+
+Installation state is kept per offering link, so a shared catalog such as EESSI can be linked and only the locally installed versions marked. The caller needs `OFFERING.UPDATE` or `SOFTWARE_CATALOG.PUSH` on the offering, its organization or its service provider (an offering manager, organization owner or service provider manager), so a site agent's token scoped to pushing can record it too. `tracks_installation: true` switches tracking on for the link in the same transaction; it can also be set on the link with `update_software_catalog`.
+
+```bash
+curl -X POST "https://your-waldur.example.com/api/marketplace-provider-offerings/{offering_uuid}/set_software_availability/" \
+  -H "Authorization: Token your-token" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "offering_catalog_uuid": "offering-catalog-uuid",
+    "tracks_installation": true,
+    "sync": true,
+    "items": [
+      {"module": "GROMACS/2024.1-foss-2023b", "installed": true},
+      {"package": "Python", "version": "3.12.1", "installed": false}
+    ]
+  }'
+```
+
+- An item names a version by Lmod module name or by package and version. Both match among the catalog's top-level packages on `module_version` first; without such a match, a version string names every version with that `version`, so `GROMACS 2024.1` covers all of its builds.
+- With `sync: true`, versions not named by the call become not installed. On a tracking link, a version never named is not installed.
+- The response counts the versions marked installed and not installed and returns `unmatched` items; they are not an error. The same size limit applies to `items`.
+- A link that does not track installation rejects the call unless it sets `tracks_installation: true`; until then every version of it counts as available.
+- Switching tracking off, with a push or `update_software_catalog`, deletes the link's installation state. Switched back on, the link starts from nothing installed.
+
+### Read Installation State
+
+Package and version payloads carry `installed` when the request has `offering_uuid`: `true` or `false` on a tracking link, `null` otherwise. A package is installed when any of its versions is; nested versions carry their own state. Extension packages are never matched by availability items, so they are `null` and follow their parent.
+
+```bash
+# Versions not installed for an offering
+curl "https://your-waldur.example.com/api/marketplace-software-versions/?offering_uuid=offering-uuid&installed=false"
+
+# Packages with at least one installed version
+curl "https://your-waldur.example.com/api/marketplace-software-packages/?offering_uuid=offering-uuid&installed=true"
+```
+
+The `installed` filter requires `offering_uuid`. Extensions, and rows of catalogs whose link does not track installation, match neither `true` nor `false`.
+
+An `offering_uuid` of an offering the caller can neither order nor manage reads as an unknown one: the `offering_uuid` and `installed` filters return an empty list and `installed` is `null`, so a private offering's software and catalog links stay as private as the offering.
+
+The `cpu_family` and `cpu_microarchitecture` filters count a version of a pushed catalog without CPU targets, as pushed from a cluster's module tree, as available on every CPU (upstream versions without CPU targets, such as Spack's, match no CPU filter), and a CPU target without a microarchitecture as matching every `cpu_microarchitecture` value. Send `cpu_family` as well to keep such targets to their family.
 
 ## Catalog Management Commands
 
@@ -696,7 +835,7 @@ Both loaders handle:
 
 ### Catalog Management (Staff Only)
 
-- **SoftwareCatalog**: Only staff can create/modify catalogs
+- **SoftwareCatalog**: Only staff can create/modify catalogs through the CRUD endpoints; pushed catalogs are created by `push_catalog` (see [Pushed Catalogs and Installation State](#pushed-catalogs-and-installation-state)), and the organization that owns one may delete it
 - **SoftwarePackage**: Only staff can manage package information
 - **SoftwareVersion**: Only staff can manage version data
 - **SoftwareTarget**: Only staff can manage target information
@@ -705,6 +844,8 @@ Both loaders handle:
 ### Offering Integration (Offering Managers)
 
 - **OfferingSoftwareCatalog**: Offering managers can associate catalogs with their offerings through offering actions (`add_software_catalog`, `update_software_catalog`, `remove_software_catalog`)
+- **Pushed catalogs and installation state**: Staff, or holders of `SOFTWARE_CATALOG.PUSH` on an offering of the organization that owns the catalog, push catalogs with `push_catalog`; offering managers and site agents record installed versions with `set_software_availability`
+- **Reading catalogs**: catalogs no push created are public; a pushed catalog is shown to who can see an offering it is linked to and to its owning organization
 
 ## Integration Details
 

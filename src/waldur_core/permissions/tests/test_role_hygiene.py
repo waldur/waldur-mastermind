@@ -258,6 +258,21 @@ class PermissionScopeCheckTest(test.APITestCase):
         role.add_permission(PermissionEnum.STAFF_ACCESS)
         self.assertIn("cross-scope-permission", checks_for("PROJECT.RESEARCHER"))
 
+    def test_software_catalog_push_is_reported_only_off_the_offering_path(self):
+        Role.objects.create(
+            name="PROJECT.PUBLISHER",
+            description="Publisher",
+            content_type=content_type("structure", "project"),
+        ).add_permission(PermissionEnum.PUSH_SOFTWARE_CATALOG)
+        Role.objects.create(
+            name="CUSTOMER.PUBLISHER",
+            description="Publisher",
+            content_type=content_type("structure", "customer"),
+        ).add_permission(PermissionEnum.PUSH_SOFTWARE_CATALOG)
+
+        self.assertIn("cross-scope-permission", checks_for("PROJECT.PUBLISHER"))
+        self.assertNotIn("cross-scope-permission", checks_for("CUSTOMER.PUBLISHER"))
+
 
 class RoleLabelCheckTest(test.APITestCase):
     def test_missing_description_is_reported(self):
