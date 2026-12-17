@@ -38,6 +38,8 @@ class LifecyclePluginOptionsPersistenceTest(test.APITestCase):
         ("enable_resource_limit_change_requests", False),
         ("enable_scim_entitlements", True),
         ("enable_scim_entitlements", False),
+        ("software_requests_enabled", True),
+        ("software_requests_enabled", False),
         ("display_prepaid_limits_as_total", True),
         ("display_prepaid_limits_as_total", False),
         ("show_order_period_totals", True),

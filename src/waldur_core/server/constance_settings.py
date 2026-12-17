@@ -1761,6 +1761,17 @@ CONSTANCE_CONFIG = {
         90,
         "Number of days to retain old catalog versions",
     ),
+    "SOFTWARE_CATALOG_PUSH_MAX_ENTRIES": (
+        100000,
+        "Maximum number of entries in one software catalog push: packages, "
+        "versions and targets of a pushed catalog, or items of an availability update",
+    ),
+    "SOFTWARE_CATALOG_PUSH_MAX_CATALOGS": (
+        20,
+        "Maximum number of pushed software catalogs an organization may own. "
+        "A push that would create one more is refused; pushes into existing "
+        "catalogs and staff pushes are not limited. 0 means no limit.",
+    ),
     # System Logging settings
     "SYSTEM_LOG_ENABLED": (
         False,
@@ -2657,6 +2668,8 @@ CONSTANCE_CONFIG_FIELDSETS = {
         "SOFTWARE_CATALOG_UPDATE_EXISTING_PACKAGES",
         "SOFTWARE_CATALOG_CLEANUP_ENABLED",
         "SOFTWARE_CATALOG_RETENTION_DAYS",
+        "SOFTWARE_CATALOG_PUSH_MAX_ENTRIES",
+        "SOFTWARE_CATALOG_PUSH_MAX_CATALOGS",
     ),
     "Software catalog EESSI": (
         "SOFTWARE_CATALOG_EESSI_UPDATE_ENABLED",

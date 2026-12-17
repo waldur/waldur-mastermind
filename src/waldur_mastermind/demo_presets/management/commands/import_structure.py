@@ -134,6 +134,10 @@ from waldur_mastermind.marketplace.software_catalog.models import (
     OfferingSoftwareCatalog,
     SoftwareCatalog,
 )
+from waldur_mastermind.marketplace.software_catalog.services import (
+    forget_installation,
+    lock_link,
+)
 from waldur_mastermind.marketplace.usage.models import (
     ComponentUsage,
     ComponentUserUsage,
@@ -3157,6 +3161,29 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     ),
                     "update_errors": catalog_data.get("update_errors", ""),
                 }
+                if "pushed" in catalog_data:
+                    # An older export has no key: leave an existing row's flag.
+                    defaults["pushed"] = catalog_data["pushed"]
+                if "owner_customer_uuid" in catalog_data:
+                    # Likewise for the owner. Customers import first. A
+                    # catalog goes with its organization, so one whose
+                    # organization is missing is not imported.
+                    owner_uuid = catalog_data["owner_customer_uuid"]
+                    owner = (
+                        Customer.objects.filter(uuid=owner_uuid).first()
+                        if owner_uuid
+                        else None
+                    )
+                    if owner_uuid and owner is None:
+                        self.stdout.write(
+                            self.style.WARNING(
+                                f"Software catalog {uuid}: owner organization "
+                                f"{owner_uuid} not found, skipping it"
+                            )
+                        )
+                        self.stats["software_catalogs"]["skipped"] += 1
+                        continue
+                    defaults["owner"] = owner
 
                 if not self.dry_run:
                     existing = SoftwareCatalog.objects.filter(uuid=uuid).first()
@@ -3482,6 +3509,9 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                         "enabled_cpu_microarchitectures", []
                     ),
                     "partition": partition,
+                    # Installed versions are not exported, as package content
+                    # is not: the site agent records them again.
+                    "tracks_installation": link_data.get("tracks_installation", False),
                 }
 
                 if not self.dry_run:
@@ -3489,9 +3519,19 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     if existing:
                         if self.update_existing:
                             with transaction.atomic():
+                                # The catalog before the link, as a load of a
+                                # pushed catalog takes them.
+                                existing = lock_link(existing)
                                 OfferingSoftwareCatalog.objects.filter(
                                     uuid=uuid
                                 ).update(**defaults)
+                                if (
+                                    not defaults["tracks_installation"]
+                                    or existing.catalog_id != catalog.id
+                                ):
+                                    # No state without tracking, nor for the
+                                    # versions of a catalog no longer linked.
+                                    forget_installation(existing)
                             self.stats["offering_software_catalogs"]["updated"] += 1
                         else:
                             self.stats["offering_software_catalogs"]["skipped"] += 1

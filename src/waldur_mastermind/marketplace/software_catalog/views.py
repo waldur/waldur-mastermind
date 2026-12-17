@@ -1,21 +1,28 @@
 import logging
 
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
+from django.utils.translation import gettext_lazy as _
 from django_filters.rest_framework import DjangoFilterBackend
-from drf_spectacular.utils import extend_schema, extend_schema_view
+from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from rest_framework import exceptions as rf_exceptions
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from waldur_core.configuration import config
+from waldur_core.core import access
 from waldur_core.core import views as core_views
+from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.facets import FacetsMixin
 from waldur_core.core.mixins import EagerLoadMixin
+from waldur_core.core.permissions import has_staff_access
 from waldur_core.core.serializers import RestrictedSerializerMixin
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
 from waldur_core.structure import permissions as structure_permissions
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.shared.permissions import any_permission
 from waldur_mastermind.marketplace.shared.public_access import (
     PUBLIC_CATALOG_ACCESS,
     PublicViewsetMixin,
@@ -26,9 +33,50 @@ from waldur_mastermind.marketplace.software_catalog.loaders import (
     detect_spack_version,
 )
 
-from . import filters, models, serializers, software_modules, tasks
+from . import (
+    availability,
+    filters,
+    models,
+    permissions,
+    push,
+    push_serializers,
+    serializers,
+    services,
+    software_modules,
+    tasks,
+)
+from .managers import SoftwareCatalogQuerySet
 
 logger = logging.getLogger(__name__)
+
+OFFERING_CATALOG_NOT_FOUND = _("Software catalog association not found.")
+
+
+class SoftwareCatalogVisibilityMixin:
+    """Narrows a software catalog viewset to the catalogs the caller may read.
+
+    ``catalog_lookup`` is the path from the viewset's model to its catalog.
+    The visible catalogs are collected once, as ids, so a list of thousands
+    of packages filters on a short list instead of repeating the offering
+    visibility query for each row.
+    """
+
+    catalog_lookup = "catalog"
+
+    @access.shows(SoftwareCatalogQuerySet.USER_VISIBILITY)
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if getattr(self, "swagger_fake_view", False):
+            return queryset
+        user = self.request.user
+        if SoftwareCatalogQuerySet.sees_all(user):
+            return queryset
+        catalog_ids = list(
+            models.SoftwareCatalog.objects.filter_for_user(user).values_list(
+                "id", flat=True
+            )
+        )
+        return queryset.filter(**{f"{self.catalog_lookup}__in": catalog_ids})
 
 
 @extend_schema_view(
@@ -54,10 +102,15 @@ logger = logging.getLogger(__name__)
     ),
     destroy=extend_schema(
         summary="Delete a software catalog",
-        description="Deletes a software catalog. Requires staff permissions.",
+        description=(
+            "Deletes a software catalog and its links to offerings. Staff, or, "
+            "for a pushed catalog an organization owns, anyone holding "
+            "SOFTWARE_CATALOG.PUSH on that organization or its service provider."
+        ),
     ),
 )
 class SoftwareCatalogViewSet(
+    SoftwareCatalogVisibilityMixin,
     PublicViewsetMixin,
     EagerLoadMixin,
     RestrictedSerializerMixin,
@@ -65,20 +118,33 @@ class SoftwareCatalogViewSet(
 ):
     """ViewSet for SoftwareCatalog model with standard DRF patterns."""
 
-    queryset = models.SoftwareCatalog.objects.all()
+    catalog_lookup = "pk"
+    queryset = models.SoftwareCatalog.objects.select_related("owner")
     serializer_class = serializers.SoftwareCatalogSerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend,)
     filterset_class = filters.SoftwareCatalogFilter
 
     unsafe_methods_permissions = [structure_permissions.is_staff]
+    # The organization that owns a pushed catalog may delete it; upstream
+    # catalogs and those with no owner have no source and stay staff-only.
+    destroy_permissions = [
+        permission_factory(
+            PermissionEnum.PUSH_SOFTWARE_CATALOG, ["owner", "owner.serviceprovider"]
+        )
+    ]
     # cpu_targets has the same visibility as catalog retrieve.
     public_actions = ("list", "retrieve", "cpu_targets")
+    access_filtered_actions = ("cpu_targets",)
     access_declarations = {
         "list": [PUBLIC_CATALOG_ACCESS],
         "retrieve": [PUBLIC_CATALOG_ACCESS],
         "cpu_targets": [PUBLIC_CATALOG_ACCESS],
+        "push_catalog": [permissions.PUSHES_TO_OWN_CATALOG],
     }
+
+    def perform_destroy(self, instance):
+        services.delete_catalog(instance)
 
     @extend_schema(
         summary="Discover available software catalog versions",
@@ -127,6 +193,7 @@ class SoftwareCatalogViewSet(
                 models.SoftwareCatalog.objects.filter(
                     name=source["name"],
                     catalog_type=source["catalog_type"],
+                    owner=None,
                 )
                 .order_by("-modified")
                 .values_list("version", flat=True)
@@ -203,7 +270,7 @@ class SoftwareCatalogViewSet(
             ) from e
 
         if models.SoftwareCatalog.objects.filter(
-            name=name, catalog_type=catalog_type, version=version
+            name=name, catalog_type=catalog_type, version=version, owner=None
         ).exists():
             raise rf_exceptions.ValidationError(
                 f"A catalog with name={name}, version={version}, "
@@ -218,6 +285,75 @@ class SoftwareCatalogViewSet(
 
     import_catalog_permissions = [structure_permissions.is_staff]
     import_catalog_serializer_class = serializers.SoftwareCatalogImportSerializer
+
+    @extend_schema(
+        summary="Push a software catalog",
+        description=(
+            "Creates or updates the catalog identified by name, version and type, "
+            "within the organization of the offering named by offering_uuid (or "
+            "among catalogs with no owner, for a staff push without one), from a "
+            "payload of packages, versions and targets. The payload is "
+            "validated, then loaded by a Celery task: the response is 202 and the "
+            "outcome is reported in the catalog's last_update_attempt, "
+            "last_successful_update and update_errors. With sync, packages, "
+            "versions and targets absent from the payload are deleted. With "
+            "offering_uuid, the catalog is linked to the offering; with "
+            "tracks_installation as well, the link's installation tracking and the "
+            "installed state of the pushed versions are written in the same "
+            "transaction as the load. Staff, or anyone holding "
+            "SOFTWARE_CATALOG.PUSH on the offering named by offering_uuid, its "
+            "organization or its service provider; anyone but staff must name "
+            "one. A push that creates a catalog makes the offering's "
+            "organization its owner, so two organizations' catalogs of the same "
+            "name are separate. Anyone but staff may create at most "
+            "SOFTWARE_CATALOG_PUSH_MAX_CATALOGS catalogs per organization. The "
+            "name, version and type of a catalog an upstream loader manages "
+            "(EESSI, Spack, under any name) cannot be pushed."
+        ),
+        request=push_serializers.SoftwareCatalogPushSerializer,
+        responses={202: push_serializers.SoftwareCatalogPushResponseSerializer},
+    )
+    @action(detail=False, methods=["post"])
+    def push_catalog(self, request):
+        serializer = push_serializers.SoftwareCatalogPushSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        payload = dict(serializer.validated_data)
+        sync = payload.pop("sync")
+        offering = payload.pop("offering", None)
+        tracks_installation = payload.pop("tracks_installation", None)
+        # can_push_software_catalog has checked the offering for anyone but staff.
+        is_staff = has_staff_access(request)
+
+        try:
+            catalog, offering_catalog = push.stage_import(
+                payload,
+                sync,
+                offering=offering,
+                tracks_installation=tracks_installation,
+                limit_catalogs=not is_staff,
+            )
+        except push.UpstreamCatalogError:
+            raise rf_exceptions.ValidationError({"name": push.UPSTREAM_CATALOG_MESSAGE})
+        except push.CatalogLimitError as error:
+            raise rf_exceptions.ValidationError(
+                {"name": push.CATALOG_LIMIT_MESSAGE % {"limit": error.limit}}
+            )
+        transaction.on_commit(
+            lambda: tasks.load_pushed_software_catalog.delay(catalog.uuid.hex)
+        )
+
+        response_serializer = push_serializers.SoftwareCatalogPushResponseSerializer(
+            {
+                "catalog_uuid": catalog.uuid,
+                "offering_catalog_uuid": offering_catalog.uuid
+                if offering_catalog
+                else None,
+            }
+        )
+        return Response(response_serializer.data, status=status.HTTP_202_ACCEPTED)
+
+    push_catalog_permissions = [permissions.can_push_software_catalog]
+    push_catalog_serializer_class = push_serializers.SoftwareCatalogPushSerializer
 
     @extend_schema(
         request=None,
@@ -274,13 +410,17 @@ class SoftwareCatalogViewSet(
     ),
 )
 class SoftwarePackageViewSet(
-    FacetsMixin, PublicViewsetMixin, EagerLoadMixin, core_views.ActionsViewSet
+    SoftwareCatalogVisibilityMixin,
+    FacetsMixin,
+    PublicViewsetMixin,
+    EagerLoadMixin,
+    core_views.ActionsViewSet,
 ):
     """ViewSet for SoftwarePackage model with standard DRF patterns."""
 
-    queryset = models.SoftwarePackage.objects.select_related(
-        "catalog"
-    ).prefetch_related("versions__targets", "parent_softwares", "extensions")
+    # Versions, their targets and relatives are prefetched by the serializer's
+    # eager_load, which annotates installation state for offering_uuid.
+    queryset = models.SoftwarePackage.objects.select_related("catalog")
     serializer_class = serializers.SoftwarePackageSerializer
     lookup_field = "uuid"
     filter_backends = (DjangoFilterBackend,)
@@ -324,10 +464,14 @@ class SoftwarePackageViewSet(
     ),
 )
 class SoftwareVersionViewSet(
-    PublicViewsetMixin, EagerLoadMixin, core_views.ActionsViewSet
+    SoftwareCatalogVisibilityMixin,
+    PublicViewsetMixin,
+    EagerLoadMixin,
+    core_views.ActionsViewSet,
 ):
     """ViewSet for SoftwareVersion model with standard DRF patterns."""
 
+    catalog_lookup = "package__catalog"
     queryset = models.SoftwareVersion.objects.select_related(
         "package__catalog"
     ).prefetch_related("targets")
@@ -410,10 +554,14 @@ class SoftwareVersionViewSet(
     ),
 )
 class SoftwareTargetViewSet(
-    PublicViewsetMixin, EagerLoadMixin, core_views.ActionsViewSet
+    SoftwareCatalogVisibilityMixin,
+    PublicViewsetMixin,
+    EagerLoadMixin,
+    core_views.ActionsViewSet,
 ):
     """ViewSet for SoftwareTarget model with standard DRF patterns."""
 
+    catalog_lookup = "version__package__catalog"
     queryset = models.SoftwareTarget.objects.select_related("version__package__catalog")
     serializer_class = serializers.SoftwareTargetSerializer
     lookup_field = "uuid"
@@ -436,6 +584,36 @@ class ProviderOfferingSoftwareCatalogMixin:
     visibility applied, as for every other action there.
     """
 
+    access_declarations = {
+        "add_software_catalog": [permissions.LINKS_OWN_PUSHED_CATALOG],
+        "update_software_catalog": [permissions.LINKS_OWN_PUSHED_CATALOG],
+    }
+
+    def _get_offering_catalog(self, offering, offering_catalog_uuid):
+        try:
+            return models.OfferingSoftwareCatalog.objects.get(
+                uuid=offering_catalog_uuid, offering=offering
+            )
+        except (
+            models.OfferingSoftwareCatalog.DoesNotExist,
+            ValueError,
+            DjangoValidationError,
+        ):
+            raise rf_exceptions.NotFound(OFFERING_CATALOG_NOT_FOUND)
+
+    def _ensure_catalog_may_be_linked(self, catalog, offering):
+        if not permissions.may_link_catalog_to_offering(
+            self.request, catalog, offering
+        ):
+            raise rf_exceptions.ValidationError(
+                {
+                    "catalog": _(
+                        "This catalog is pushed for another organization's "
+                        "offerings, or by staff, and cannot be linked to this one."
+                    )
+                }
+            )
+
     @extend_schema(
         summary="Add a software catalog to an offering",
         description="Associates a software catalog with an offering and configures enabled CPU architectures.",
@@ -447,8 +625,13 @@ class ProviderOfferingSoftwareCatalogMixin:
         offering: catalog_models.Offering = self.get_object()
         data = request.data.copy()
         data["offering"] = offering.uuid.hex
-        serializer = serializers.OfferingSoftwareCatalogSerializer(data=data)
+        serializer = serializers.OfferingSoftwareCatalogSerializer(
+            data=data, context=self.get_serializer_context()
+        )
         serializer.is_valid(raise_exception=True)
+        self._ensure_catalog_may_be_linked(
+            serializer.validated_data["catalog"], offering
+        )
         serializer.save()
 
         return Response(
@@ -469,9 +652,20 @@ class ProviderOfferingSoftwareCatalogMixin:
 
     @extend_schema(
         summary="Update software catalog configuration",
-        description="Updates the configuration of a software catalog associated with an offering, such as enabled architectures or partition.",
+        description=(
+            "Updates the configuration of a software catalog associated with an "
+            "offering, such as enabled architectures or partition. Switching "
+            "tracks_installation off deletes the link's installation state."
+        ),
         request=serializers.OfferingSoftwareCatalogUpdateSerializer,
-        responses={200: serializers.OfferingSoftwareCatalogSerializer},
+        responses={
+            200: serializers.OfferingSoftwareCatalogSerializer,
+            404: OpenApiResponse(description=OFFERING_CATALOG_NOT_FOUND),
+            409: OpenApiResponse(
+                description="The association moved to another catalog during "
+                "the call; retry."
+            ),
+        },
     )
     @action(
         detail=True,
@@ -479,22 +673,32 @@ class ProviderOfferingSoftwareCatalogMixin:
     )
     def update_software_catalog(self, request, uuid=None):
         offering = self.get_object()
-        offering_catalog_uuid = request.data.get("offering_catalog_uuid")
-        try:
-            offering_catalog = models.OfferingSoftwareCatalog.objects.get(
-                uuid=offering_catalog_uuid, offering=offering
-            )
-        except models.OfferingSoftwareCatalog.DoesNotExist:
-            return Response(
-                {"error": "Software catalog association not found"},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+        offering_catalog = self._get_offering_catalog(
+            offering, request.data.get("offering_catalog_uuid")
+        )
 
         serializer = serializers.OfferingSoftwareCatalogUpdateSerializer(
-            offering_catalog, data=request.data, partial=True
+            offering_catalog,
+            data=request.data,
+            partial=True,
+            context=self.get_serializer_context(),
         )
         serializer.is_valid(raise_exception=True)
-        updated_catalog = serializer.save()
+        new_catalog = serializer.validated_data.get("catalog")
+        if new_catalog is not None and new_catalog.pk != offering_catalog.catalog_id:
+            self._ensure_catalog_may_be_linked(new_catalog, offering)
+        try:
+            updated_catalog = serializer.save()
+        except (
+            models.OfferingSoftwareCatalog.DoesNotExist,
+            models.OfferingSoftwareCatalog.NotUpdated,
+        ):
+            # Removed after the lookup above.
+            raise rf_exceptions.NotFound(OFFERING_CATALOG_NOT_FOUND)
+        except services.CatalogLinkMovedError:
+            raise IncorrectStateException(
+                _("Software catalog association changed, retry.")
+            )
 
         response_serializer = serializers.OfferingSoftwareCatalogSerializer(
             updated_catalog, context=self.get_serializer_context()
@@ -516,7 +720,14 @@ class ProviderOfferingSoftwareCatalogMixin:
         summary="Remove a software catalog from an offering",
         description="Disassociates a software catalog from an offering.",
         request=serializers.RemoveSoftwareCatalogSerializer,
-        responses={204: None},
+        responses={
+            204: None,
+            404: OpenApiResponse(description=OFFERING_CATALOG_NOT_FOUND),
+            409: OpenApiResponse(
+                description="The association moved to another catalog during "
+                "the call; retry."
+            ),
+        },
     )
     @action(
         detail=True,
@@ -524,18 +735,19 @@ class ProviderOfferingSoftwareCatalogMixin:
     )
     def remove_software_catalog(self, request, uuid=None):
         offering = self.get_object()
-        offering_catalog_uuid = request.data.get("offering_catalog_uuid")
-        try:
-            offering_catalog = models.OfferingSoftwareCatalog.objects.get(
-                uuid=offering_catalog_uuid, offering=offering
-            )
-        except models.OfferingSoftwareCatalog.DoesNotExist:
-            return Response(
-                {"error": "Software catalog association not found"},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+        offering_catalog = self._get_offering_catalog(
+            offering, request.data.get("offering_catalog_uuid")
+        )
 
-        offering_catalog.delete()
+        try:
+            services.remove_link(offering_catalog)
+        except models.OfferingSoftwareCatalog.DoesNotExist:
+            # Removed after the lookup above.
+            raise rf_exceptions.NotFound(OFFERING_CATALOG_NOT_FOUND)
+        except services.CatalogLinkMovedError:
+            raise IncorrectStateException(
+                _("Software catalog association changed, retry.")
+            )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     remove_software_catalog_serializer_class = (
@@ -546,5 +758,87 @@ class ProviderOfferingSoftwareCatalogMixin:
         permission_factory(
             PermissionEnum.UPDATE_OFFERING,
             ["*", "customer", "customer.serviceprovider"],
+        )
+    ]
+
+    @extend_schema(
+        summary="Record which software versions are installed",
+        description=(
+            "Marks versions of a catalog linked to the offering as installed or "
+            "not installed. The link must track installation, or the call must "
+            "switch tracking on with tracks_installation, which it does in the "
+            "same transaction. Items name a version by package and version, or "
+            "by Lmod module name; both match module_version first, then version. "
+            "With sync, versions absent from the items become not installed. "
+            "Items that match no version are returned in unmatched rather than "
+            "rejected."
+        ),
+        request=push_serializers.SetSoftwareAvailabilitySerializer,
+        responses={
+            200: push_serializers.SoftwareAvailabilityResultSerializer,
+            404: OpenApiResponse(description=OFFERING_CATALOG_NOT_FOUND),
+            400: OpenApiResponse(
+                description="Invalid items, or the link does not track installation "
+                "and the call does not switch tracking on."
+            ),
+            409: OpenApiResponse(
+                description="The association moved to another catalog during "
+                "the call; retry."
+            ),
+        },
+    )
+    @action(detail=True, methods=["post"])
+    def set_software_availability(self, request, uuid=None):
+        offering = self.get_object()
+        serializer = push_serializers.SetSoftwareAvailabilitySerializer(
+            data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+        offering_catalog = self._get_offering_catalog(
+            offering, serializer.validated_data["offering_catalog_uuid"]
+        )
+        try:
+            result = availability.set_availability(
+                offering_catalog,
+                serializer.validated_data["items"],
+                sync=serializer.validated_data["sync"],
+                tracks_installation=serializer.validated_data["tracks_installation"],
+            )
+        except models.OfferingSoftwareCatalog.DoesNotExist:
+            # Removed after the lookup above.
+            raise rf_exceptions.NotFound(OFFERING_CATALOG_NOT_FOUND)
+        except services.CatalogLinkMovedError:
+            raise IncorrectStateException(
+                _("Software catalog association changed, retry.")
+            )
+        except availability.InstallationNotTrackedError:
+            raise rf_exceptions.ValidationError(
+                {
+                    "offering_catalog_uuid": _(
+                        "This software catalog link does not track installation."
+                    )
+                }
+            )
+        response_serializer = push_serializers.SoftwareAvailabilityResultSerializer(
+            result
+        )
+        return Response(response_serializer.data, status=status.HTTP_200_OK)
+
+    set_software_availability_serializer_class = (
+        push_serializers.SetSoftwareAvailabilitySerializer
+    )
+
+    # A site agent pushing the catalog writes the same state, so its push
+    # permission is enough here too.
+    set_software_availability_permissions = [
+        any_permission(
+            permission_factory(
+                PermissionEnum.UPDATE_OFFERING,
+                ["*", "customer", "customer.serviceprovider"],
+            ),
+            permission_factory(
+                PermissionEnum.PUSH_SOFTWARE_CATALOG,
+                permissions.PUSH_SOFTWARE_CATALOG_SOURCES,
+            ),
         )
     ]

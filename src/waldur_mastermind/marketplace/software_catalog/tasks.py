@@ -16,7 +16,7 @@ from waldur_mastermind.marketplace.software_catalog.loaders.spack import (
     SpackCatalogLoader,
 )
 
-from . import models
+from . import models, push
 
 logger = logging.getLogger(__name__)
 
@@ -197,6 +197,8 @@ def _update_catalog_with_error_handling(loader, catalog_name: str, catalog_type:
         models.SoftwareCatalog.objects.filter(
             name=catalog_name,
             catalog_type=catalog_type,
+            owner=None,
+            pushed=False,
         )
         .order_by("-modified")
         .first()
@@ -250,15 +252,29 @@ SPACK_METADATA_MARKERS = ("data_source",)
 
 
 def _source_catalogs_q(catalog_config) -> Q:
-    """Catalogs loaded from this source: same type, and its name or metadata."""
+    """Catalogs loaded from this source: same type, and its name or metadata.
+
+    Only catalogs no push created: a pushed catalog is never refreshed from
+    upstream, whatever its name or metadata.
+    """
     from_source = Q(name__iexact=catalog_config["name"])
     for key in catalog_config["metadata_markers"]:
         from_source |= Q(metadata__has_key=key)
-    return Q(catalog_type=catalog_config["catalog_type"]) & from_source
+    return (
+        Q(
+            catalog_type=catalog_config["catalog_type"],
+            owner__isnull=True,
+            pushed=False,
+        )
+        & from_source
+    )
 
 
 def catalog_config_for(catalog):
     """The source configuration a stored catalog is refreshed from, if any."""
+    if catalog.pushed:
+        # A pushed catalog has no upstream.
+        return None
     metadata = catalog.metadata or {}
     for catalog_config in _get_catalog_configs():
         if catalog.catalog_type != catalog_config["catalog_type"]:
@@ -336,7 +352,7 @@ def import_software_catalog(name, catalog_type):
     # Defensive check: API already rejects an existing (name, type, version),
     # but the async task can race or be called directly.
     if models.SoftwareCatalog.objects.filter(
-        name=name, catalog_type=catalog_type, version=loader.catalog_version
+        name=name, catalog_type=catalog_type, version=loader.catalog_version, owner=None
     ).exists():
         raise ValueError(
             f"A catalog with name={name}, version={loader.catalog_version}, "
@@ -423,19 +439,26 @@ def update_single_software_catalog(catalog_uuid_hex):
     logger.info(f"Successfully updated catalog {catalog.name} (uuid={catalog.uuid})")
 
 
+@shared_task(name="marketplace.load_pushed_software_catalog")
+def load_pushed_software_catalog(catalog_uuid_hex):
+    """Load the payloads pushed for a software catalog."""
+    return push.load_pending_import(catalog_uuid_hex)
+
+
 @shared_task(name="marketplace.cleanup_old_software_catalogs")
 def cleanup_old_software_catalogs():
     """
     Periodic task to clean up old and duplicate software catalog data.
 
     This task performs two cleanup operations:
-    1. Removes true duplicate catalogs — same (name, version, catalog_type) —
-       keeping only the newest row. Different versions of the same catalog
+    1. Removes true duplicate catalogs — same (name, version, catalog_type,
+       owner) — keeping only the newest row. Different versions of the same catalog
        (e.g. EESSI 2023.06 and 2026.06) are intentional and are never collapsed.
     2. Removes catalogs that haven't been updated within the retention period,
        but only those the daily update refreshes (their source's update setting
-       is on and their auto_update_enabled is set) and that no offering links
-       to. A catalog nobody refreshes, or one in use, is kept.
+       is on and their auto_update_enabled is set), or pushed ones, which
+       only pushes refresh, and only those no offering links to. A catalog
+       nobody refreshes, or one in use, is kept.
 
     This task respects the SOFTWARE_CATALOG_CLEANUP_ENABLED setting.
     """
@@ -454,18 +477,19 @@ def cleanup_old_software_catalogs():
     deleted_count = 0
     deleted_catalogs = []
 
-    # Step 1: Remove true duplicates (same name + version + catalog_type)
+    # Step 1: Remove true duplicates (same name + version + catalog_type + owner)
     duplicates_deleted = _cleanup_duplicate_catalogs()
     deleted_count += duplicates_deleted
 
     # Step 2: Find catalogs that haven't been updated within the retention period.
-    # Age only means "stale" for a catalog the daily update is meant to refresh.
-    # A catalog nobody refreshes keeps its import date forever, and a linked one
-    # is in use: deleting either would cascade to the offerings' catalog links.
+    # Age only means "stale" for a catalog something is meant to refresh: the
+    # daily update for an upstream catalog, pushes for a pushed one. A catalog
+    # nobody refreshes keeps its import date forever, and a linked one is in
+    # use: deleting either would cascade to the offerings' catalog links.
     old_catalogs = _stale_catalogs(cutoff_date)
 
     for catalog in old_catalogs:
-        if not _delete_if_unlinked(catalog):
+        if not _delete_if_unlinked(catalog, cutoff_date):
             continue
         catalog_info = {
             "name": catalog.name,
@@ -507,34 +531,51 @@ def cleanup_old_software_catalogs():
 def _stale_catalogs(cutoff_date):
     """Catalogs that retention cleanup may delete.
 
-    Only catalogs that the daily update refreshes (their source's update
-    setting is on and their own ``auto_update_enabled`` is set), that no
-    offering links to, and that have not been refreshed since ``cutoff_date``.
+    Only catalogs that something refreshes, that no offering links to, and
+    that have not been refreshed since ``cutoff_date``. Upstream catalogs are
+    refreshed by the daily update when their source's update setting is on
+    and their own ``auto_update_enabled`` is set. Pushed catalogs, with or
+    without an owner, are refreshed by pushes: one is stale when no push has
+    loaded since ``cutoff_date`` (or, if none ever loaded, it was created
+    before) and none is waiting to.
     """
     refreshed_sources = Q(pk__in=[])
     for catalog_config in _get_catalog_configs():
         if getattr(config, catalog_config["enabled_setting"], False):
             refreshed_sources |= _source_catalogs_q(catalog_config)
 
-    expired = models.SoftwareCatalog.objects.filter(
-        refreshed_sources,
-        auto_update_enabled=True,
-        last_successful_update__lt=cutoff_date,
+    stale_upstream = refreshed_sources & Q(
+        auto_update_enabled=True, last_successful_update__lt=cutoff_date
     )
+    expired = models.SoftwareCatalog.objects.filter(
+        stale_upstream | _stale_pushed_q(cutoff_date)
+    ).distinct()
     for catalog in expired.filter(offerings__isnull=False).distinct():
-        logger.warning(
+        # A linked pushed catalog nobody pushes any more is the provider's
+        # business; an upstream one falling behind is worth a warning.
+        log = logger.info if catalog.pushed else logger.warning
+        log(
             f"Keeping catalog {catalog.name} v{catalog.version}: it has not been "
-            f"refreshed since {catalog.last_successful_update.date()}, but "
-            f"offerings still link to it"
+            f"refreshed since {cutoff_date.date()}, but offerings still link to it"
         )
     return expired.filter(offerings__isnull=True)
 
 
-def _delete_if_unlinked(catalog) -> bool:
+def _stale_pushed_q(cutoff_date) -> Q:
+    """Pushed catalogs no push has refreshed since ``cutoff_date``."""
+    return Q(pushed=True, pending_imports__isnull=True) & (
+        Q(last_successful_update__lt=cutoff_date)
+        | Q(last_successful_update__isnull=True, created__lt=cutoff_date)
+    )
+
+
+def _delete_if_unlinked(catalog, cutoff_date) -> bool:
     """Delete a catalog unless an offering has linked to it since it was selected.
 
-    Inserting a link takes a key-share lock on the catalog row, which conflicts
-    with this row lock, so no link can appear between the check and the delete.
+    Inserting a link, or staging a push, takes a key-share lock on the catalog
+    row, which conflicts with this row lock, so neither can appear between
+    the check and the delete. A pushed catalog is checked again for being
+    stale, as a push may have loaded or been staged since it was selected.
     """
     with transaction.atomic():
         locked = (
@@ -544,6 +585,13 @@ def _delete_if_unlinked(catalog) -> bool:
         )
         if locked is None or locked.offerings.exists():
             return False
+        if (
+            locked.pushed
+            and not models.SoftwareCatalog.objects.filter(
+                _stale_pushed_q(cutoff_date), pk=locked.pk
+            ).exists()
+        ):
+            return False
         locked.delete()
     return True
 
@@ -551,7 +599,7 @@ def _delete_if_unlinked(catalog) -> bool:
 def _cleanup_duplicate_catalogs():
     """
     Remove true duplicate catalogs, keeping the newest per
-    (name, version, catalog_type).
+    (name, version, catalog_type, owner).
 
     Multiple versions of the same catalog name/type (e.g. EESSI 2023.06 and
     2026.06) are valid and must not be collapsed. The model unique constraint
@@ -565,7 +613,9 @@ def _cleanup_duplicate_catalogs():
     from django.db.models import Count
 
     duplicated_groups = (
-        models.SoftwareCatalog.objects.values("name", "version", "catalog_type")
+        models.SoftwareCatalog.objects.values(
+            "name", "version", "catalog_type", "owner"
+        )
         .annotate(count=Count("id"))
         .filter(count__gt=1)
     )
@@ -577,6 +627,7 @@ def _cleanup_duplicate_catalogs():
                 name=group["name"],
                 version=group["version"],
                 catalog_type=group["catalog_type"],
+                owner=group["owner"],
             ).order_by("-last_successful_update", "-created")
         )
 

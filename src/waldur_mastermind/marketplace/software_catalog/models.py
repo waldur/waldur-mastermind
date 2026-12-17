@@ -1,8 +1,12 @@
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 from model_utils.models import TimeStampedModel
 
 from waldur_core.core import models as core_models
+from waldur_core.structure import models as structure_models
+
+from . import managers
 
 
 class SoftwareCatalog(core_models.UuidMixin, TimeStampedModel):
@@ -13,6 +17,17 @@ class SoftwareCatalog(core_models.UuidMixin, TimeStampedModel):
     - binary_runtime: Pre-compiled software (EESSI)
     - source_package: Build recipes (Spack)
     - package_manager: Package manager repos (conda-forge, PyPI)
+
+    Staff load catalogs from upstream (EESSI, Spack). Staff, or holders of
+    ``SOFTWARE_CATALOG.PUSH`` on an offering, push other catalogs through
+    ``push_catalog``. A pushed catalog belongs to the organization of the
+    offering named by the push that created it; anyone but staff may link it
+    only to that organization's offerings.
+
+    Name, version and type identify a catalog within its owner: each
+    organization's pushes have their own names, and the catalogs with no
+    owner (upstream ones, and those staff pushed without an offering) share
+    one namespace.
     """
 
     CATALOG_TYPE_CHOICES = [
@@ -50,12 +65,45 @@ class SoftwareCatalog(core_models.UuidMixin, TimeStampedModel):
         default=True,
         help_text=_("Whether to automatically update this catalog via scheduled tasks"),
     )
+    # Set when push_catalog creates the catalog, and cleared when an upstream
+    # loader writes into it: a push may update only a catalog that has it.
+    pushed = models.BooleanField(
+        default=False,
+        editable=False,
+        help_text=_("Whether this catalog was created by push_catalog"),
+    )
+    # Set from the offering of the push that created the catalog, and never
+    # changed after: catalogs that no push created, or that a staff push
+    # without an offering created, have none. The catalog lists software of the owner's
+    # offerings only, so it goes with the organization.
+    owner = models.ForeignKey(
+        structure_models.Customer,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        editable=False,
+        related_name="owned_software_catalogs",
+        help_text=_("Organization whose offerings push to this catalog"),
+    )
     last_update_attempt = models.DateTimeField(null=True, blank=True)
     last_successful_update = models.DateTimeField(null=True, blank=True)
     update_errors = models.TextField(blank=True)
 
+    objects = managers.SoftwareCatalogQuerySet.as_manager()
+
     class Meta:
-        unique_together = ("name", "version", "catalog_type")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["name", "version", "catalog_type"],
+                condition=models.Q(owner__isnull=True),
+                name="software_catalog_unique_without_owner",
+            ),
+            models.UniqueConstraint(
+                fields=["name", "version", "catalog_type", "owner"],
+                condition=models.Q(owner__isnull=False),
+                name="software_catalog_unique_per_owner",
+            ),
+        ]
         ordering = ["name", "catalog_type", "version", "id"]
 
     def __str__(self):
@@ -294,9 +342,77 @@ class OfferingSoftwareCatalog(core_models.UuidMixin, TimeStampedModel):
             "Optional SLURM partition this software catalog is associated with"
         ),
     )
+    tracks_installation = models.BooleanField(
+        default=False,
+        help_text=_(
+            "Whether the offering records which versions of this catalog are installed. "
+            "When disabled, every version counts as available."
+        ),
+    )
 
     class Meta:
         unique_together = ("offering", "catalog")
 
     def __str__(self):
         return f"{self.offering.name} - {self.catalog}"
+
+
+class OfferingSoftwareAvailability(TimeStampedModel):
+    """Whether a version of a linked catalog is installed for the offering.
+
+    Only read when the link tracks installation. A version without a row is
+    not installed.
+    """
+
+    offering_catalog = models.ForeignKey(
+        OfferingSoftwareCatalog,
+        on_delete=models.CASCADE,
+        related_name="availability",
+    )
+    version = models.ForeignKey(
+        SoftwareVersion,
+        on_delete=models.CASCADE,
+        related_name="offering_availability",
+    )
+    installed = models.BooleanField(default=False)
+
+    class Meta:
+        unique_together = ("offering_catalog", "version")
+
+    def __str__(self):
+        return f"{self.offering_catalog} - {self.version}: {self.installed}"
+
+
+class PendingSoftwareCatalogImport(TimeStampedModel):
+    """A catalog payload pushed through ``push_catalog``, waiting to be loaded.
+
+    The payload is stored rather than passed to Celery, because a full
+    catalog is larger than a broker message should be. The load task loads
+    the rows of a catalog oldest first, skipping the payloads of those older
+    than the newest row with ``sync`` that loads, which replaces them; a
+    ``sync`` row that fails to load replaces nothing. The offering link state
+    the skipped rows carry is still recorded.
+
+    A push may name an offering link: its ``tracks_installation`` and the
+    ``installed`` state of the pushed versions are then written in the same
+    transaction as the load.
+    """
+
+    catalog = models.ForeignKey(
+        SoftwareCatalog,
+        on_delete=models.CASCADE,
+        related_name="pending_imports",
+    )
+    offering_catalog = models.ForeignKey(
+        "OfferingSoftwareCatalog",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="pending_imports",
+    )
+    tracks_installation = models.BooleanField(null=True, blank=True)
+    payload = models.JSONField(encoder=DjangoJSONEncoder)
+    sync = models.BooleanField(default=False)
+
+    def __str__(self):
+        return f"{self.catalog} ({self.created})"

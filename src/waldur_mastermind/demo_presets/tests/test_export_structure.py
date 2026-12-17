@@ -1540,7 +1540,19 @@ class ExportStructureCommandTest(TestCase):
             exported_catalog["metadata"], {"arch_mapping": {"x86_64": "generic"}}
         )
         self.assertTrue(exported_catalog["auto_update_enabled"])
+        self.assertFalse(exported_catalog["pushed"])
+        self.assertIsNone(exported_catalog["owner_customer_uuid"])
         self.assertIsNotNone(exported_catalog["created"])
+
+    def test_export_the_owner_of_a_pushed_catalog(self):
+        owner = structure_factories.CustomerFactory()
+        marketplace_factories.SoftwareCatalogFactory(pushed=True, owner=owner)
+
+        self._call_export_command()
+        exported_catalog = self._load_exported_json()["software_catalogs"][0]
+
+        self.assertTrue(exported_catalog["pushed"])
+        self.assertEqual(exported_catalog["owner_customer_uuid"], owner.uuid.hex)
 
     def test_export_offering_partitions(self):
         """Test that export captures offering partition data."""
@@ -1584,6 +1596,7 @@ class ExportStructureCommandTest(TestCase):
             partition=partition,
             enabled_cpu_family=["x86_64", "aarch64"],
             enabled_cpu_microarchitectures=["generic", "zen3"],
+            tracks_installation=True,
         )
 
         self._call_export_command()
@@ -1603,6 +1616,7 @@ class ExportStructureCommandTest(TestCase):
         self.assertEqual(
             exported_link["enabled_cpu_microarchitectures"], ["generic", "zen3"]
         )
+        self.assertTrue(exported_link["tracks_installation"])
         self.assertIsNotNone(exported_link["created"])
 
     def test_export_offering_software_catalogs_without_partition(self):

@@ -3,7 +3,10 @@ from django.test.utils import CaptureQueriesContext
 from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.permissions.fixtures import OfferingRole
+from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures
+from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.software_catalog import software_modules
 
 from . import factories
@@ -362,6 +365,44 @@ class SoftwareModuleResolveTest(test.APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def _make_offering_private(self):
+        self.offering.shared = False
+        self.offering.state = models.Offering.States.DRAFT
+        self.offering.save()
+
+    def test_private_offering_reads_like_an_unknown_one(self):
+        self._make_offering_private()
+        unknown = factories.OfferingFactory.build().uuid.hex
+
+        response = self.resolve("GROMACS/2024.1-foss-2023b")
+        unknown_response = self.client.post(
+            self.url,
+            {"offering_uuid": unknown, "modules": ["GROMACS/2024.1-foss-2023b"]},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            str(response.data["offering_uuid"][0]),
+            str(unknown_response.data["offering_uuid"][0]).replace(
+                unknown, self.offering.uuid.hex
+            ),
+        )
+
+    def test_private_offering_resolves_for_its_organization_and_managers(self):
+        self._make_offering_private()
+        owner = fixtures.CustomerFixture()
+        self.offering.customer = owner.customer
+        self.offering.save()
+        manager = structure_factories.UserFactory()
+        self.offering.add_user(manager, OfferingRole.MANAGER)
+
+        for user in (owner.owner, manager, self.fixture.staff):
+            self.client.force_authenticate(user)
+            response = self.resolve("GROMACS/2024.1-foss-2023b")
+            self.assertEqual(response.status_code, status.HTTP_200_OK, user)
+            self.assertEqual(response.data[0]["version"]["uuid"], self.version.uuid.hex)
 
     @override_config(ANONYMOUS_USER_CAN_VIEW_OFFERINGS=False)
     def test_non_staff_user_can_resolve_when_offerings_are_private(self):

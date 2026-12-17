@@ -5,6 +5,7 @@ Tests the EESSI and Spack catalog loaders using real data snapshots
 to ensure accurate parsing and database loading.
 """
 
+import copy
 import json
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -14,6 +15,7 @@ from django.test import TestCase
 from django.utils import timezone
 from freezegun import freeze_time
 
+from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace.models import (
     SoftwareCatalog,
     SoftwarePackage,
@@ -21,7 +23,13 @@ from waldur_mastermind.marketplace.models import (
     SoftwareVersion,
 )
 from waldur_mastermind.marketplace.software_catalog.loaders.base import (
+    BaseCatalogLoader,
+    CatalogData,
     CatalogLoadError,
+    PackageData,
+    PackageWithVersions,
+    VersionData,
+    VersionWithTargets,
 )
 from waldur_mastermind.marketplace.software_catalog.loaders.eessi import (
     EESSICatalogLoader,
@@ -356,6 +364,51 @@ class SpackCatalogLoaderTest(BaseLoaderTestCase):
             ]
             self.assertGreater(len(default_targets), 0)
 
+    def _load_spack(self, mock_get, data, sync):
+        mock_response = Mock()
+        mock_response.json.return_value = data
+        mock_response.raise_for_status.return_value = None
+        mock_get.return_value = mock_response
+        SpackCatalogLoader(catalog_version="test").load_catalog(
+            update_existing=True, dry_run=False, sync=sync
+        )
+
+    def _spack_data_with_empty_versions(self):
+        data = copy.deepcopy(self.spack_data)
+        name = next(iter(data["packages"]))
+        data["packages"][name]["version"] = []
+        return name, data
+
+    @patch("requests.get")
+    def test_sync_deletes_the_versions_of_a_package_listed_without_any(self, mock_get):
+        # The source is the whole truth on a sync: a package it lists with
+        # no versions has none left, as a package it leaves out is deleted.
+        self._load_spack(mock_get, self.spack_data, sync=True)
+        name, data = self._spack_data_with_empty_versions()
+        package = SoftwarePackage.objects.get(
+            catalog__name="Spack", catalog__version="test", name=name
+        )
+        self.assertTrue(package.versions.exists())
+
+        self._load_spack(mock_get, data, sync=True)
+
+        package.refresh_from_db()
+        self.assertFalse(package.versions.exists())
+
+    @patch("requests.get")
+    def test_without_sync_a_package_listed_without_versions_keeps_them(self, mock_get):
+        self._load_spack(mock_get, self.spack_data, sync=True)
+        name, data = self._spack_data_with_empty_versions()
+        package = SoftwarePackage.objects.get(
+            catalog__name="Spack", catalog__version="test", name=name
+        )
+        count = package.versions.count()
+        self.assertGreater(count, 0)
+
+        self._load_spack(mock_get, data, sync=False)
+
+        self.assertEqual(package.versions.count(), count)
+
     @patch("requests.get")
     def test_database_loading(self, mock_get):
         """Test loading Spack data into database models."""
@@ -478,6 +531,61 @@ class CatalogLoaderIntegrationTest(BaseLoaderTestCase):
         # Package count might vary depending on data, but shouldn't dramatically increase
         current_package_count = SoftwarePackage.objects.count()
         self.assertLessEqual(current_package_count, original_package_count * 2)
+
+    @patch("requests.get")
+    def test_loading_into_a_pushed_catalog_makes_it_unpushable(self, mock_get):
+        mock_response = Mock()
+        mock_response.json.return_value = self.eessi_software_data
+        mock_response.raise_for_status.return_value = None
+        mock_get.return_value = mock_response
+        # A staff push without an offering: no owner, so upstream's namespace.
+        pushed = SoftwareCatalog.objects.create(
+            name="EESSI",
+            version="2023.06",
+            catalog_type="binary_runtime",
+            auto_update_enabled=False,
+            pushed=True,
+        )
+
+        EESSICatalogLoader(catalog_version="2023.06").load_catalog(
+            update_existing=True, dry_run=False
+        )
+
+        pushed.refresh_from_db()
+        self.assertFalse(pushed.pushed)
+        self.assertTrue(pushed.packages.exists())
+
+    @patch("requests.get")
+    def test_loading_leaves_an_organizations_catalog_of_the_same_name_alone(
+        self, mock_get
+    ):
+        mock_response = Mock()
+        mock_response.json.return_value = self.eessi_software_data
+        mock_response.raise_for_status.return_value = None
+        mock_get.return_value = mock_response
+        owner = structure_factories.CustomerFactory()
+        owned = SoftwareCatalog.objects.create(
+            name="EESSI",
+            version="2023.06",
+            catalog_type="binary_runtime",
+            auto_update_enabled=False,
+            pushed=True,
+            owner=owner,
+        )
+
+        EESSICatalogLoader(catalog_version="2023.06").load_catalog(
+            update_existing=True, dry_run=False
+        )
+
+        owned.refresh_from_db()
+        self.assertTrue(owned.pushed)
+        self.assertEqual(owned.owner, owner)
+        self.assertFalse(owned.packages.exists())
+        upstream = SoftwareCatalog.objects.get(
+            name="EESSI", version="2023.06", owner=None
+        )
+        self.assertFalse(upstream.pushed)
+        self.assertTrue(upstream.packages.exists())
 
     def test_error_handling_resilience(self):
         """Test that loader errors are properly handled and cataloged."""
@@ -1128,3 +1236,129 @@ class EESSIGromacsDuplicateVersionsTest(BaseLoaderTestCase):
         self.assertTrue(cuda_version.targets.exclude(gpu_architectures=[]).exists())
         cpu_version = versions.get(module_version="2024.4-foss-2023b")
         self.assertFalse(cpu_version.targets.exclude(gpu_architectures=[]).exists())
+
+
+class ExtensionNamedLikeModuleLoader(BaseCatalogLoader):
+    """Lists Cython as a top-level module and as an extension of Python."""
+
+    def __init__(self):
+        super().__init__("EESSI", "2023.06", "binary_runtime")
+
+    def fetch_catalog_data(self):
+        def package(name, description, is_extension, module_version, parents=()):
+            version = VersionData(version="3.0.8", module_version=module_version)
+            return PackageWithVersions(
+                package_data=PackageData(
+                    name=name,
+                    description=description,
+                    is_extension=is_extension,
+                    parent_software_names=list(parents),
+                ),
+                versions={version.storage_key: VersionWithTargets(version)},
+            )
+
+        return CatalogData(
+            name="EESSI",
+            version="2023.06",
+            catalog_type="binary_runtime",
+            packages={
+                "Python": package(
+                    "Python", "Python interpreter", False, "3.11.5-GCCcore-13.2.0"
+                ),
+                "Cython": package(
+                    "Cython", "C extensions for Python", False, "3.0.8-GCCcore-13.2.0"
+                ),
+                "python:Cython": package(
+                    "Cython", "Bundled with Python", True, "", parents=["Python"]
+                ),
+            },
+        )
+
+
+class ExtensionNamedLikeModuleTest(TestCase):
+    def _load_twice(self, sync):
+        ExtensionNamedLikeModuleLoader().load_catalog(update_existing=True, sync=sync)
+        catalog = SoftwareCatalog.objects.get(name="EESSI")
+        ExtensionNamedLikeModuleLoader().load_catalog(
+            update_existing=True, catalog=catalog, sync=sync
+        )
+        return SoftwarePackage.objects.get(catalog=catalog, name="Cython")
+
+    def assert_top_level_package_kept(self, cython):
+        self.assertFalse(cython.is_extension)
+        self.assertEqual(cython.description, "C extensions for Python")
+        self.assertEqual(
+            list(cython.parent_softwares.values_list("name", flat=True)), ["Python"]
+        )
+        self.assertEqual(
+            list(cython.versions.values_list("module_version", flat=True)),
+            ["3.0.8-GCCcore-13.2.0"],
+        )
+
+    def test_refresh_keeps_top_level_package(self):
+        self.assert_top_level_package_kept(self._load_twice(sync=False))
+
+    def test_sync_refresh_keeps_top_level_package_versions(self):
+        cython = self._load_twice(sync=False)
+        version_id = cython.versions.get().id
+
+        cython = self._load_twice(sync=True)
+
+        self.assert_top_level_package_kept(cython)
+        self.assertEqual(cython.versions.get().id, version_id)
+
+
+class ExtensionOfTwoEcosystemsLoader(BaseCatalogLoader):
+    """Lists arrow as an extension of both Python and R, as EESSI does."""
+
+    def __init__(self):
+        super().__init__("EESSI", "2023.06", "binary_runtime")
+
+    def fetch_catalog_data(self):
+        def package(name, is_extension, version, module_version="", parents=()):
+            data = VersionData(version=version, module_version=module_version)
+            return PackageWithVersions(
+                package_data=PackageData(
+                    name=name,
+                    is_extension=is_extension,
+                    parent_software_names=list(parents),
+                ),
+                versions={data.storage_key: VersionWithTargets(data)},
+            )
+
+        return CatalogData(
+            name="EESSI",
+            version="2023.06",
+            catalog_type="binary_runtime",
+            packages={
+                "Python": package("Python", False, "3.13.1", "3.13.1-GCCcore-14.2.0"),
+                "R": package("R", False, "4.5.1", "4.5.1-gfbf-2025a"),
+                "python:arrow": package("arrow", True, "1.3.0", parents=["Python"]),
+                "r:arrow": package("arrow", True, "21.0.0", parents=["R"]),
+            },
+        )
+
+
+class ExtensionOfTwoEcosystemsTest(TestCase):
+    def load(self, catalog=None):
+        ExtensionOfTwoEcosystemsLoader().load_catalog(
+            update_existing=True, catalog=catalog, sync=True
+        )
+        return SoftwareCatalog.objects.get(name="EESSI")
+
+    def test_sync_refresh_keeps_the_versions_of_both_ecosystems(self):
+        catalog = self.load()
+        arrow = SoftwarePackage.objects.get(catalog=catalog, name="arrow")
+        ids = set(arrow.versions.values_list("id", flat=True))
+
+        self.load(catalog)
+
+        self.assertEqual(
+            sorted(arrow.versions.values_list("version", flat=True)),
+            ["1.3.0", "21.0.0"],
+        )
+        self.assertEqual(set(arrow.versions.values_list("id", flat=True)), ids)
+        self.assertEqual(
+            sorted(arrow.parent_softwares.values_list("name", flat=True)),
+            ["Python", "R"],
+        )

@@ -1,6 +1,9 @@
 from django.test import TestCase
 
 from waldur_firecrest import scripts, software
+from waldur_mastermind.marketplace.software_catalog import (
+    models as software_catalog_models,
+)
 from waldur_mastermind.marketplace.tests import factories
 
 ZEN4_MAP = {
@@ -195,6 +198,23 @@ class FindSoftwareTest(SoftwareTestBase):
         (match,) = software.find_software(self.offering, query="gromacs")
         self.assertEqual(match.setup, ["module load EESSI/2023.06"])
 
+    def test_pushed_catalog_is_never_taken_for_eessi(self):
+        # Name and metadata come from the pusher; neither makes it EESSI.
+        for name, metadata in (
+            ("eessi", {}),
+            ("Cluster A", {"architectures": ["x86_64/amd/zen4"]}),
+            ("Cluster B", {"architectures_map": ZEN4_MAP}),
+        ):
+            with self.subTest(name=name):
+                catalog = factories.SoftwareCatalogFactory(
+                    name=name,
+                    version="2026",
+                    catalog_type="binary_runtime",
+                    metadata=metadata,
+                    pushed=True,
+                )
+                self.assertEqual(software.catalog_setup(catalog), [])
+
 
 class ModuleWarningsTest(SoftwareTestBase):
     def setUp(self):
@@ -271,3 +291,76 @@ class ModuleWarningsTest(SoftwareTestBase):
         self.link.delete()
         result = self.validate(["module load anything/1.0"])
         self.assertEqual(result.warnings, [])
+
+
+class InstallationTrackingTest(SoftwareTestBase):
+    """A link that tracks installation offers the versions installed for it."""
+
+    def setUp(self):
+        super().setUp()
+        self.installed = self.add_version("2024.1", ("x86_64/amd/zen4", []))
+        self.removed = self.add_version("2023.3", ("x86_64/amd/zen4", []))
+        self.unknown = self.add_version("2022.5", ("x86_64/amd/zen4", []))
+        self.python = factories.SoftwarePackageFactory(
+            catalog=self.eessi, name="Python"
+        )
+        self.numpy = factories.SoftwarePackageFactory(
+            catalog=self.eessi, name="numpy", is_extension=True
+        )
+        self.numpy.parent_softwares.add(self.python)
+        self.add_version("1.26", ("x86_64/amd/zen4", []), package=self.numpy)
+        self.link.tracks_installation = True
+        self.link.save()
+        self.mark(self.installed, True)
+        self.mark(self.removed, False)
+
+    def mark(self, version, installed):
+        software_catalog_models.OfferingSoftwareAvailability.objects.create(
+            offering_catalog=self.link, version=version, installed=installed
+        )
+
+    def test_only_installed_versions_are_offered(self):
+        self.assertEqual(self.found(), ["2024.1"])
+
+    def test_without_tracking_every_version_is_offered(self):
+        self.link.tracks_installation = False
+        self.link.save()
+
+        self.assertEqual(self.found(), ["2022.5", "2023.3", "2024.1"])
+
+    def test_extension_follows_its_parent_package(self):
+        self.assertEqual(self.found(query="numpy"), [])
+
+        self.mark(self.add_version("3.12", package=self.python), True)
+
+        self.assertEqual(self.found(query="numpy"), ["1.26"])
+
+    def test_extension_of_a_package_installed_only_for_another_link_is_not_offered(
+        self,
+    ):
+        other = factories.OfferingSoftwareCatalogFactory(
+            offering=factories.OfferingFactory(),
+            catalog=self.eessi,
+            tracks_installation=True,
+        )
+        software_catalog_models.OfferingSoftwareAvailability.objects.create(
+            offering_catalog=other,
+            version=self.add_version("3.12", package=self.python),
+            installed=True,
+        )
+
+        self.assertEqual(self.found(query="numpy"), [])
+
+    def test_module_not_installed_warns(self):
+        self.partition("x86_64/amd/zen4")
+        spec = scripts.JobSpec(
+            name="job",
+            commands="true",
+            partition="batch",
+            modules=["module load EESSI/2023.06", "module load GROMACS/2023.3"],
+        )
+
+        result = scripts.validate(spec, self.offering)
+
+        self.assertEqual(len(result.warnings), 1)
+        self.assertIn("'module load GROMACS/2023.3'", result.warnings[0])
