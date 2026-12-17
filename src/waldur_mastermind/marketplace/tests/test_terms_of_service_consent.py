@@ -27,8 +27,11 @@ from waldur_core.logging.models import Event, Feed
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
     CustomerRole,
+    GlobalRole,
     ProjectRole,
+    ServiceProviderRole,
 )
+from waldur_core.permissions.utils import grant_global_role
 from waldur_core.structure.tests.factories import (
     CustomerFactory,
     ProjectFactory,
@@ -44,6 +47,7 @@ from waldur_mastermind.marketplace.catalog.tasks import (
     update_daily_consent_history,
 )
 from waldur_mastermind.marketplace.enums import (
+    REMOTE_OFFERING,
     BillingTypes,
     OfferingStates,
     OrderTypes,
@@ -51,6 +55,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.posix import glauth as posix_glauth
+from waldur_mastermind.marketplace.resources import serializers as resources_serializers
 from waldur_mastermind.marketplace.tests.factories import (
     CategoryFactory,
     OfferingComponentFactory,
@@ -60,6 +65,7 @@ from waldur_mastermind.marketplace.tests.factories import (
     ResourceFactory,
     ServiceProviderFactory,
 )
+from waldur_mastermind.marketplace.user_actions import DashboardTOSAcceptanceProvider
 
 User = get_user_model()
 
@@ -1157,20 +1163,29 @@ class TermsOfServiceConsentTest(APITestCase):
         self.assertIsNone(consent.revocation_date)
         self.assertEqual(consent.version, self.tos_config.version)
 
-    def test_order_without_accepted_terms_is_refused_without_offering_users(self):
-        self.offering.plugin_options = {}
-        self.offering.save()
-        self.client.force_authenticate(user=self.user)
-        order_data = {
-            "offering": OfferingFactory.get_public_url(self.offering),
-            "project": ProjectFactory.get_url(self.project),
-            "plan": PlanFactory.get_public_url(self.plan),
-            "attributes": {"name": "Test Resource"},
-        }
+    def test_order_without_accepted_terms_is_placed(self):
+        # Ordering is not use of the resource: the terms are asked of the
+        # project team before they get access, not of the orderer.
+        for plugin_options in (
+            {},
+            {"service_provider_can_create_offering_user": True},
+        ):
+            with self.subTest(plugin_options=plugin_options):
+                self.offering.plugin_options = plugin_options
+                self.offering.save()
+                self.client.force_authenticate(user=self.user)
+                order_data = {
+                    "offering": OfferingFactory.get_public_url(self.offering),
+                    "project": ProjectFactory.get_url(self.project),
+                    "plan": PlanFactory.get_public_url(self.plan),
+                    "attributes": {"name": "Test Resource"},
+                }
 
-        response = self.client.post(OrderFactory.get_list_url(), order_data)
+                response = self.client.post(OrderFactory.get_list_url(), order_data)
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(
+                    response.status_code, status.HTTP_201_CREATED, response.data
+                )
         self.assertFalse(
             models.UserOfferingConsent.objects.filter(
                 user=self.user, offering=self.offering
@@ -2821,8 +2836,10 @@ class ResourceConsentUIFieldsTest(APITestCase):
         self.assertIsNotNone(resource_data)
         self.assertFalse(resource_data["user_requires_reconsent"])
 
-    def test_update_limits_requires_tos_consent(self):
-        """Test that updating resource limits requires ToS consent."""
+    def test_update_limits_does_not_require_tos_consent(self):
+        """Changing a resource is not use of it: no consent is asked."""
+        ProjectRole.MANAGER.add_permission(PermissionEnum.UPDATE_RESOURCE_LIMITS)
+        ProjectRole.MANAGER.add_permission(PermissionEnum.CREATE_ORDER)
         models.OfferingTermsOfService.objects.create(
             offering=self.offering,
             terms_of_service="Terms of Service",
@@ -2832,14 +2849,16 @@ class ResourceConsentUIFieldsTest(APITestCase):
 
         self.client.force_authenticate(user=self.user)
 
-        update_limits_data = {"limits": self.resource.limits}
-        update_limits_url = (
-            f"/api/marketplace-resources/{self.resource.uuid}/update_limits/"
+        response = self.client.post(
+            f"/api/marketplace-resources/{self.resource.uuid}/update_limits/",
+            {"limits": {"storage": 124}},
         )
-
-        response = self.client.post(update_limits_url, update_limits_data)
-        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
-        self.assertIn("Terms of Service consent required", response.data["detail"])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertFalse(
+            models.UserOfferingConsent.objects.filter(
+                user=self.user, offering=self.offering
+            ).exists()
+        )
 
     def test_update_limits_allowed_with_tos_consent(self):
         """Test that updating resource limits is allowed with ToS consent."""
@@ -3588,6 +3607,11 @@ class OfferingUserUsesOfferingTest(APITestCase):
         )
         self.client.force_authenticate(user=self.user)
 
+    def add_owner(self, customer=None):
+        # A role that may change the limits of the organization's resources.
+        CustomerRole.OWNER.add_permission(PermissionEnum.UPDATE_RESOURCE_LIMITS)
+        (customer or self.project.customer).add_user(self.user, CustomerRole.OWNER)
+
     def list_uuids(self, value):
         response = self.client.get(self.list_url, {"user_uses_offering": value})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -3643,8 +3667,230 @@ class OfferingUserUsesOfferingTest(APITestCase):
 
         self.assertEqual(self.list_uuids("true"), set())
 
+    def test_every_project_role_uses_offering(self):
+        for role in (ProjectRole.MEMBER, ProjectRole.ADMIN, ProjectRole.MANAGER):
+            with self.subTest(role=role.name):
+                self.project.add_user(self.user, role)
+                self.assertEqual(self.list_uuids("true"), {self.offering.uuid.hex})
+                self.project.remove_user(self.user)
+
+    def test_organization_owner_without_project_role_does_not_use_offering(self):
+        # An owner manages the projects without using their resources, even
+        # one allowed to change them.
+        self.add_owner()
+
+        self.assertEqual(self.list_uuids("true"), set())
+        response = self.client.get(self.detail_url)
+        self.assertFalse(response.data["user_uses_offering"])
+
+    def test_organization_owner_on_the_project_team_uses_offering(self):
+        self.add_owner()
+        self.project.add_user(self.user, ProjectRole.MEMBER)
+
+        self.assertEqual(self.list_uuids("true"), {self.offering.uuid.hex})
+
+    def test_site_wide_permission_does_not_use_offering(self):
+        role = GlobalRole.get("GLOBAL.RESOURCE_OPS")
+        role.add_permission(PermissionEnum.UPDATE_RESOURCE_LIMITS)
+        grant_global_role(self.user, role)
+
+        self.assertEqual(self.list_uuids("true"), set())
+
 
 @override_constance_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=True)
+class ConsentBindsProjectTeamTest(APITestCase):
+    """Terms of Service are terms of use: they bind the resource's project
+    team, every project role, before they get access. Nobody is refused an
+    order or a change of the resource for want of consent; organization roles,
+    the provider and site-wide grants are not asked for it at all."""
+
+    def setUp(self):
+        for permission in (
+            PermissionEnum.LIST_RESOURCES,
+            PermissionEnum.CREATE_ORDER,
+            PermissionEnum.UPDATE_RESOURCE_LIMITS,
+        ):
+            ProjectRole.MANAGER.add_permission(permission)
+            CustomerRole.OWNER.add_permission(permission)
+        ServiceProviderRole.MANAGER.add_permission(PermissionEnum.LIST_RESOURCES)
+
+        self.provider = CustomerFactory()
+        self.consumer = CustomerFactory()
+        self.project = ProjectFactory(customer=self.consumer)
+        self.offering = OfferingFactory(
+            customer=self.provider,
+            shared=True,
+            state=OfferingStates.ACTIVE,
+            plugin_options={"service_provider_can_create_offering_user": True},
+        )
+        OfferingComponentFactory(
+            offering=self.offering, type="cpu", billing_type=BillingTypes.LIMIT
+        )
+        self.plan = PlanFactory(offering=self.offering)
+        models.OfferingTermsOfService.objects.create(
+            offering=self.offering, terms_of_service="Terms", is_active=True
+        )
+        self.resource = ResourceFactory(
+            project=self.project,
+            offering=self.offering,
+            plan=self.plan,
+            limits={"cpu": 5},
+            state=ResourceStates.OK,
+        )
+
+    def team_member(self, role=None):
+        user = UserFactory()
+        self.project.add_user(user, role or ProjectRole.MEMBER)
+        return user
+
+    def owner(self):
+        user = UserFactory()
+        self.consumer.add_user(user, CustomerRole.OWNER)
+        return user
+
+    def site_wide(self):
+        user = UserFactory()
+        role = GlobalRole.get("GLOBAL.RESOURCE_OPS")
+        for permission in (
+            PermissionEnum.LIST_RESOURCES,
+            PermissionEnum.CREATE_ORDER,
+            PermissionEnum.UPDATE_RESOURCE_LIMITS,
+        ):
+            role.add_permission(permission)
+        grant_global_role(user, role)
+        return user
+
+    def assertChangesLimitsWithoutConsent(self, user):
+        # Through the placement of the update order, where the order checks
+        # run, not only past the permission checks.
+        self.client.force_authenticate(user)
+        response = self.client.post(
+            reverse(
+                "marketplace-resource-update-limits",
+                kwargs={"uuid": self.resource.uuid.hex},
+            ),
+            {"limits": {"cpu": 10}},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(
+            models.Order.objects.filter(
+                resource=self.resource, type=OrderTypes.UPDATE, created_by=user
+            ).exists()
+        )
+        self.assertFalse(
+            models.UserOfferingConsent.objects.filter(
+                user=user, offering=self.offering
+            ).exists()
+        )
+
+    def requires_reconsent(self, user):
+        request = RequestFactory().get("/")
+        request.user = user
+        serializer = resources_serializers.ResourceSerializer(
+            context={"request": request}
+        )
+        single = serializer.get_user_requires_reconsent(self.resource)
+        batched = serializer._load_requires_reconsent(user, [self.resource])
+        self.assertEqual(single, batched.get(self.resource.id, False))
+        return single
+
+    def test_organization_owner_changes_limits_without_consent(self):
+        # The ticket: an owner on no project team changing an allocation.
+        self.assertChangesLimitsWithoutConsent(self.owner())
+
+    def test_project_manager_changes_limits_without_consent(self):
+        self.assertChangesLimitsWithoutConsent(self.team_member(ProjectRole.MANAGER))
+
+    def test_site_wide_grant_changes_limits_without_consent(self):
+        self.assertChangesLimitsWithoutConsent(self.site_wide())
+
+    def test_organization_owner_orders_without_consent(self):
+        CustomerRole.OWNER.add_permission(PermissionEnum.LIST_PROJECTS)
+        user = self.owner()
+        self.client.force_authenticate(user)
+        response = self.client.post(
+            OrderFactory.get_list_url(),
+            {
+                "offering": OfferingFactory.get_public_url(self.offering),
+                "project": ProjectFactory.get_url(self.project),
+                "plan": PlanFactory.get_public_url(self.plan),
+                "attributes": {"name": "Allocation"},
+                "limits": {"cpu": 10},
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertFalse(
+            models.UserOfferingConsent.objects.filter(
+                user=user, offering=self.offering
+            ).exists()
+        )
+
+    def test_banner_is_shown_to_every_project_role(self):
+        for role in (ProjectRole.MEMBER, ProjectRole.ADMIN, ProjectRole.MANAGER):
+            with self.subTest(role=role.name):
+                self.assertTrue(self.requires_reconsent(self.team_member(role)))
+
+    def test_banner_is_not_shown_outside_the_project_team(self):
+        provider = UserFactory()
+        self.provider.add_user(provider, ServiceProviderRole.MANAGER)
+
+        self.assertFalse(self.requires_reconsent(self.owner()))
+        self.assertFalse(self.requires_reconsent(provider))
+        self.assertFalse(self.requires_reconsent(self.site_wide()))
+
+    def test_banner_is_shown_to_an_owner_on_the_project_team(self):
+        user = self.owner()
+        self.project.add_user(user, ProjectRole.MEMBER)
+
+        self.assertTrue(self.requires_reconsent(user))
+
+    def test_banner_is_not_shown_after_consent(self):
+        user = self.team_member()
+        models.UserOfferingConsent.objects.create(
+            user=user, offering=self.offering, version=""
+        )
+
+        self.assertFalse(self.requires_reconsent(user))
+
+    def test_banner_and_dashboard_ask_on_remote_offering_without_plugin_option(
+        self,
+    ):
+        # The remote sync pushes a project member only once they consented,
+        # whatever the plugin option: the resource asks as the dashboard does.
+        self.offering.type = REMOTE_OFFERING
+        self.offering.plugin_options = {}
+        self.offering.save()
+        member = self.team_member()
+
+        self.assertTrue(self.requires_reconsent(member))
+        self.assertEqual(
+            len(DashboardTOSAcceptanceProvider().get_dashboard_pending_actions(member)),
+            1,
+        )
+        self.assertFalse(self.requires_reconsent(self.owner()))
+
+    def test_neither_asks_where_access_does_not_wait_on_consent(self):
+        self.offering.plugin_options = {}
+        self.offering.save()
+        member = self.team_member()
+
+        self.assertFalse(self.requires_reconsent(member))
+        self.assertEqual(
+            DashboardTOSAcceptanceProvider().get_dashboard_pending_actions(member), []
+        )
+
+    def test_dashboard_prompts_the_project_team_only(self):
+        provider = DashboardTOSAcceptanceProvider()
+
+        self.assertEqual(
+            len(provider.get_dashboard_pending_actions(self.team_member())), 1
+        )
+        self.assertEqual(provider.get_dashboard_pending_actions(self.owner()), [])
+        self.assertEqual(provider.get_dashboard_pending_actions(self.site_wide()), [])
+
+
 class TermsOfServiceConsentEventLoggingTest(APITestCase):
     """Test event logging for Terms of Service consent operations."""
 

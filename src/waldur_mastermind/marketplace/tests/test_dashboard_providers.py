@@ -94,9 +94,9 @@ class DashboardTOSAcceptanceProviderTest(test.APITestCase):
         CustomerRole.OWNER.add_permission(PermissionEnum.LIST_RESOURCES)
 
     def create_terms(self, plugin_options=None, offering_type=None, **kwargs):
-        # service_provider_can_create_offering_user is one of the four gates in
-        # check_tos_consent_permission, so an offering without it is never
-        # actually blocked on consent and must not be prompted for either.
+        # With service_provider_can_create_offering_user (or a remote
+        # offering), the user's access waits on consent; without it nothing
+        # does, so the offering must not be prompted for.
         offering = OfferingFactory(
             plugin_options=(
                 {"service_provider_can_create_offering_user": True}
@@ -144,7 +144,8 @@ class DashboardTOSAcceptanceProviderTest(test.APITestCase):
     def test_skips_tos_item_when_reconsent_is_not_required(self):
         # A provider that edits its terms and bumps the version without asking
         # for re-consent must not re-prompt users who already consented — the
-        # same gate check_tos_consent and send_tos_reconsent_notification apply.
+        # same rule user_requires_reconsent and send_tos_reconsent_notification
+        # apply.
         offering = self.create_terms(version="2", requires_reconsent=False)
         OfferingUserFactory(offering=offering, user=self.owner)
         marketplace_models.UserOfferingConsent.objects.create(
@@ -224,8 +225,9 @@ class DashboardTOSAcceptanceProviderTest(test.APITestCase):
         self.assertEqual(len(self.get_items(self.fixture.member)), 1)
 
     def test_skips_owner_without_project_role(self):
-        # Organization owners are not pushed to the remote team, nor do they
-        # get accounts for the project's resources.
+        # The terms bind the project team. An owner manages the projects,
+        # even one allowed to change their resources, without using them.
+        CustomerRole.OWNER.add_permission(PermissionEnum.UPDATE_RESOURCE_LIMITS)
         offering = self.create_terms()
         ResourceFactory(
             project=self.fixture.project, offering=offering, state=ResourceStates.OK
@@ -236,8 +238,8 @@ class DashboardTOSAcceptanceProviderTest(test.APITestCase):
     def test_skips_offering_that_cannot_create_offering_users(self):
         # An OfferingUser row is not proof the plugin option is on: the rancher
         # handler, the remote sync task and set_offerings_username all create
-        # them without it. check_tos_consent_permission returns early for such
-        # an offering, so prompting for it names terms nothing enforces.
+        # them without it. Nothing waits on consent for such an offering, so
+        # prompting for it names terms nothing enforces.
         offering = self.create_terms(plugin_options={})
         OfferingUserFactory(offering=offering, user=self.owner)
 

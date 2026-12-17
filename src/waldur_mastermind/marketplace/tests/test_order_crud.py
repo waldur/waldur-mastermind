@@ -1319,7 +1319,9 @@ class OrderTermsOfServiceCreateTest(BaseOrderCreateTest):
         self.assertTrue(models.Order.objects.filter(created_by=user).exists())
 
     @override_constance_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=True)
-    def test_user_cannot_create_order_if_terms_of_service_have_been_not_accepted(self):
+    def test_user_can_create_order_if_terms_of_service_have_been_not_accepted(self):
+        # Ordering is not use: the terms are asked of the project team before
+        # they get access, not of the orderer.
         user = self.fixture.admin
         offering = factories.OfferingFactory(state=OfferingStates.ACTIVE)
         models.OfferingTermsOfService.objects.create(
@@ -1333,13 +1335,13 @@ class OrderTermsOfServiceCreateTest(BaseOrderCreateTest):
             "attributes": {},
         }
         response = self.create_order(user, offering=offering, add_payload=add_payload)
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(
-            str(response.content, "utf-8"),
-            '{"non_field_errors":["Terms of service for offering \'%s\' have not been accepted."]}'
-            % offering,
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(models.Order.objects.filter(created_by=user).exists())
+        self.assertFalse(
+            models.UserOfferingConsent.objects.filter(
+                user=user, offering=offering
+            ).exists()
         )
-        self.assertFalse(models.Order.objects.filter(created_by=user).exists())
 
 
 class OrderNameValidationTest(BaseOrderCreateTest):

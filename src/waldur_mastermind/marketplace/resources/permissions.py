@@ -3,7 +3,6 @@
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions
 
-from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core.permissions import has_staff_access, has_support_access
 from waldur_core.permissions.enums import PermissionEnum
@@ -164,55 +163,6 @@ user_can_set_end_date_as_provider = permission_factory(
     PermissionEnum.SET_RESOURCE_END_DATE,
     ["offering.customer", "offering"],
 )
-
-
-def check_tos_consent_permission(request, view, obj=None):
-    """
-    Check if user has consented to Terms of Service for the resource's offering.
-    """
-    if not obj:
-        return
-
-    if not config.ENFORCE_USER_CONSENT_FOR_OFFERINGS:
-        return
-
-    user = request.user
-    offering = obj.offering
-    if has_support_access(request):
-        return
-
-    if not offering.plugin_options.get(
-        "service_provider_can_create_offering_user", False
-    ):
-        return
-
-    if not offering.has_terms_of_service():
-        return
-
-    consent = catalog_models.UserOfferingConsent.objects.filter(
-        user=user,
-        offering=offering,
-        revocation_date__isnull=True,
-    ).first()
-
-    if not consent:
-        raise exceptions.PermissionDenied(
-            f"Terms of Service consent required for offering '{offering.name}'. "
-            f"Please accept the Terms of Service before accessing this resource."
-        )
-
-    # If grace period has expired and consent version doesn't match,
-    active_tos = offering.terms_of_service_configs.filter(is_active=True).first()
-    if (
-        active_tos
-        and active_tos.requires_reconsent
-        and not active_tos.is_grace_period_active()
-        and consent.version != active_tos.version
-    ):
-        raise exceptions.PermissionDenied(
-            f"Your Terms of Service consent for '{offering.name}' has expired. "
-            f"Please accept the updated Terms of Service (version {active_tos.version}) "
-        )
 
 
 def check_order_creation_permission_for_limit_change_request(
