@@ -125,6 +125,11 @@ class TrustSensitiveChangesTest(test.APITestCase):
             self.changes(old, new), ["backend_settings.storage_path_mapping"]
         )
 
+    def test_trimming_whitespace_from_a_stored_setting_is_no_change(self):
+        stored = changed("backend_settings.rest_api.url", "http://slurmrestd:6820 ")
+
+        self.assertEqual(self.changes(stored, copy.deepcopy(CONFIGURATION)), [])
+
     def test_other_settings_are_not_sensitive(self):
         new = changed("backend_settings.default_account", "other")
         new["backend_components"] = {"node": {"unit_factor_reporting": 60}}
@@ -536,6 +541,19 @@ class UpdateIntegrationTrustTest(AgentConfigurationTrustTestMixin, test.APITestC
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
         self.assertIn("backend_settings.rest_api.token_file", str(response.data))
+        self.assertEqual(self.stored(), CONFIGURATION)
+
+    def test_resaving_a_padded_sensitive_setting_needs_no_permission(self):
+        # Stored before saving trimmed settings: the save trims it, which must
+        # not read as a change to where the agent connects.
+        self.withdraw_from_offering_managers()
+        padded = changed("backend_settings.rest_api.url", "http://slurmrestd:6820 ")
+        self.offering.agent_configuration = padded
+        self.offering.save(update_fields=["agent_configuration"])
+
+        response = self.update(self.offering_manager, padded)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(self.stored(), CONFIGURATION)
 
     def test_role_backend_needs_the_permission(self):

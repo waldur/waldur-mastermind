@@ -293,6 +293,49 @@ class AgentConfigurationUpdateTest(AgentConfigurationTestMixin, test.APITestCase
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
+    def test_surrounding_whitespace_is_trimmed_from_settings(self):
+        # A space pasted after an endpoint became part of the host name the agent
+        # resolved, and every order failed on DNS.
+        response = self.update(
+            {
+                "order_processing_backend": "my-cluster",
+                "custom_backends": ["my-cluster"],
+                "backend_settings": {
+                    "s3_endpoint": "https://s3.example.com ",
+                    "nested": {"url": "\thttps://nested.example.com\n"},
+                    "hosts": [" a.example.com"],
+                    "timeout": 30,
+                },
+            }
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.offering.refresh_from_db()
+        self.assertEqual(
+            self.offering.agent_configuration["backend_settings"],
+            {
+                "s3_endpoint": "https://s3.example.com",
+                "nested": {"url": "https://nested.example.com"},
+                "hosts": ["a.example.com"],
+                "timeout": 30,
+            },
+        )
+
+    def test_whitespace_is_trimmed_before_the_schema_checks_settings(self):
+        settings = {**WALDUR_BACKEND["backend_settings"]}
+        settings["target_offering_uuid"] += " "
+
+        response = self.update({**WALDUR_BACKEND, "backend_settings": settings})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.offering.refresh_from_db()
+        self.assertEqual(
+            self.offering.agent_configuration["backend_settings"][
+                "target_offering_uuid"
+            ],
+            "a" * 32,
+        )
+
     def test_custom_backend_setting_named_like_a_credential_is_refused(self):
         # Deliberately strict: no catalog plugin declares ssh_key_path as a
         # plain setting, and a custom backend has no schema to declare it, so
