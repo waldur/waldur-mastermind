@@ -5,7 +5,9 @@ manager would, so a schema change that breaks one fails here first.
 """
 
 import decimal
+import json
 import re
+from unittest import mock
 
 from rest_framework import status, test
 
@@ -17,10 +19,12 @@ from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import (
     call_templates,
     call_transfer,
+    dry_run,
     models,
     panels,
     workflow_checks,
     workflow_description,
+    workflow_service,
 )
 from waldur_mastermind.proposal.enums import (
     AllocationTimes,
@@ -33,12 +37,15 @@ from waldur_mastermind.proposal.enums import (
     OutcomeSets,
     ProposalFieldStates,
     ProposalRoleEligibility,
+    ProposalStates,
     ResponsibleRoles,
     ResultsPublication,
     StepKinds,
     WorkflowPhases,
+    WorkflowStepInstanceStatuses,
 )
 from waldur_mastermind.proposal.tests import factories
+from waldur_mastermind.proposal.tests.test_workflow_dry_run import DryRunMixin
 
 EXTREME_SCALE_STEPS = [
     ("administrative_check", StepKinds.DECISION, OutcomeSets.ELIGIBILITY),
@@ -535,10 +542,84 @@ class CallTemplateImportTest(test.APITestCase):
             ],
         )
 
+    def test_regular_access_follows_the_jus_process(self):
+        """The JU holds no Domain Panel meeting: the domain and its chair are
+        settled before the technical assessment, beside which the chair
+        assigns the rapporteurs, and the Lead Rapporteur alone writes the
+        consolidated report once both individual reports are in."""
+        template = call_templates.load("regular_access")
+        self.assertEqual(workflow_checks.errors(workflow_checks.check(template)), [])
+        call = models.Call.objects.get(
+            uuid=self.import_template("regular_access").data["call_uuid"]
+        )
+        steps = list(call.workflow_steps.order_by("order", "id"))
+        self.assertEqual(
+            [s.key for s in steps if s.phase == WorkflowPhases.EVALUATION],
+            [
+                "administrative_check",
+                "domain_panel_chair_assignment",
+                "technical_assessment",
+                "rapporteur_assignment",
+                "individual_reports",
+                "consolidated_report",
+                "super_panel_meeting",
+                "final_feedback",
+                "allocation_decision",
+                "award_response",
+            ],
+        )
+        self.assertEqual([s.order for s in steps], list(range(len(steps))))
+        step = {s.key: s for s in steps}
+        stages = models.CallWorkflowStep.stages(steps)
+        stage = {s.key: stages[s.pk] for s in steps}
+        self.assertLess(
+            stage["domain_panel_chair_assignment"], stage["technical_assessment"]
+        )
+        self.assertEqual(stage["rapporteur_assignment"], stage["technical_assessment"])
+        self.assertLess(stage["technical_assessment"], stage["individual_reports"])
+        self.assertLess(stage["individual_reports"], stage["consolidated_report"])
+
+        rapporteur = call.proposal_roles.get(key="rapporteur")
+        individual = step["individual_reports"]
+        self.assertEqual(
+            individual.contributor_source, f"proposal_role:{rapporteur.pk}"
+        )
+        self.assertEqual(
+            (individual.min_contributions, individual.max_contributions), (2, 2)
+        )
+        # Both reports in, the consolidated report starts with no one moving
+        # the proposal on by hand.
+        self.assertEqual(individual.transition_mode, "automatic_on_completion")
+
+        consolidated = step["consolidated_report"]
+        self.assertEqual(
+            consolidated.contributor_source, f"proposal_role:{rapporteur.pk}"
+        )
+        self.assertTrue(consolidated.contributors_lead_only)
+        self.assertEqual(consolidated.completer, ResponsibleRoles.PROPOSAL_ROLE)
+        self.assertEqual(consolidated.completer_proposal_role, rapporteur)
+        self.assertEqual(
+            set(consolidated.input_steps.values_list("key", flat=True)),
+            {"technical_assessment", "individual_reports"},
+        )
+        self.assertNotIn(
+            "domain_panel_meeting",
+            step["super_panel_meeting"].input_steps.values_list("key", flat=True),
+        )
+        self.assertNotIn(
+            "Domain Panel meeting report",
+            [c["name"] for c in template["checklists"]],
+        )
+        # Nor does any text of the template, the call's description first,
+        # still describe the meeting.
+        text = json.dumps(template)
+        for stale in ("Domain Panel meeting", "Domain Panel and Super Panel"):
+            self.assertNotIn(stale, text)
+
     def test_meetings_run_once_per_round(self):
         expected = {
             "extreme_scale": {"committee_meeting"},
-            "regular_access": {"domain_panel_meeting", "super_panel_meeting"},
+            "regular_access": {"super_panel_meeting"},
             "ai_factory_large_scale": {"ranking_list_adoption"},
             "single_panel_review": {"panel_meeting"},
             "technical_and_scientific_review": {"panel_meeting"},
@@ -560,10 +641,6 @@ class CallTemplateImportTest(test.APITestCase):
                 for step in round_steps:
                     self.assertIsNone(step.round_scoped_refusal(), step.key)
         regular = models.Call.objects.filter(name__icontains="Regular").last()
-        domain = regular.workflow_steps.get(key="domain_panel_meeting")
-        self.assertTrue(
-            domain.contributor_source.startswith(ContributorSources.PROPOSAL_ROLE)
-        )
         self.assertEqual(
             regular.workflow_steps.get(key="super_panel_meeting").contributor_source,
             f"{ContributorSources.CALL_ROLE}:{ResponsibleRoles.PANEL_CHAIR}",
@@ -819,3 +896,154 @@ class CatalogueTemplatesTest(test.APITestCase):
             for step in call_templates.load("rapid_access")["workflow_steps"]
         }
         self.assertTrue(steps["allocation_decision"]["decides_automatically"])
+
+
+class RegularAccessWalkTest(DryRunMixin, test.APITestCase):
+    """A Regular Access proposal walked through the dry run, as the engine
+    runs it, and on a real proposal where the dry run would do the work."""
+
+    def test_the_lead_rapporteur_consolidates_after_both_reports(self):
+        call = self.import_template("regular_access")
+        actions = [{"step": "administrative_check", "outcome": "eligible"}]
+        data = self.ok(call, actions)
+        self.assertEqual(
+            self.step(data, "domain_panel_chair_assignment")["status"], "active"
+        )
+        self.assertEqual(self.step(data, "technical_assessment")["status"], "pending")
+
+        actions.append({"step": "domain_panel_chair_assignment", "outcome": "done"})
+        data = self.ok(call, actions)
+        self.assertEqual(self.step(data, "technical_assessment")["status"], "active")
+        self.assertEqual(self.step(data, "rapporteur_assignment")["status"], "active")
+
+        actions += [
+            {"step": "technical_assessment", "outcome": "feasible"},
+            {"step": "rapporteur_assignment", "outcome": "done"},
+            {"advance": True},
+        ]
+        data = self.ok(call, actions)
+        individual = self.step(data, "individual_reports")
+        self.assertEqual(individual["status"], "active")
+        self.assertEqual(len(individual["contributions"]), 2)
+        (lead,) = [
+            entry["text"].split(" is assigned as ")[0]
+            for entry in data["log"]
+            if entry["kind"] == "evaluator_assigned"
+            and entry["text"].endswith("Rapporteur (lead).")
+        ]
+
+        actions.append({"step": "individual_reports", "contributions": [{"slot": 0}]})
+        data = self.ok(call, actions)
+        self.assertEqual(self.step(data, "consolidated_report")["status"], "pending")
+        actions += [
+            {"step": "individual_reports", "contributions": [{"slot": 1}]},
+            {"step": "individual_reports", "outcome": "done"},
+        ]
+        told = []
+        message = dry_run._Run.message
+
+        def record(run, mail, trigger, instance=None):
+            if (
+                trigger == NotificationRuleTriggers.STEP_STARTED
+                and instance is not None
+                and instance.step == "consolidated_report"
+            ):
+                told.append(sorted(user.full_name for user in mail.recipients))
+            return message(run, mail, trigger, instance)
+
+        with mock.patch.object(dry_run._Run, "message", record):
+            data = self.ok(call, actions)
+        # Told the consolidated report is theirs to write: the Lead
+        # Rapporteur, and not the second one.
+        self.assertEqual(told, [[lead]])
+        self.assertEqual(
+            [
+                c["status"]
+                for c in self.step(data, "individual_reports")["contributions"]
+            ],
+            ["submitted", "submitted"],
+        )
+        consolidated = self.step(data, "consolidated_report")
+        self.assertEqual(consolidated["status"], "active")
+        # One report, the Lead Rapporteur's: the second rapporteur has none.
+        self.assertEqual([c["label"] for c in consolidated["contributions"]], [lead])
+
+    def test_one_individual_report_does_not_complete_the_step(self):
+        """The dry run writes every report a step still waits for before
+        completing it; on a real proposal, the individual reports cannot be
+        completed with one report in."""
+        call = self.import_template("regular_access")
+        # Straight to the individual reports, the rapporteurs already
+        # assigned.
+        models.CallWorkflowStep.objects.filter(
+            call=call,
+            key__in=[
+                "administrative_check",
+                "domain_panel_chair_assignment",
+                "technical_assessment",
+                "rapporteur_assignment",
+            ],
+        ).update(is_enabled=False)
+        proposal = factories.ProposalFactory(
+            round=factories.RoundFactory(call=call), state=ProposalStates.SUBMITTED
+        )
+        role = call.proposal_roles.get(key="rapporteur")
+        lead = structure_factories.UserFactory()
+        second = structure_factories.UserFactory()
+        for user in (lead, second):
+            models.ProposalRoleAssignment.objects.create(
+                proposal=proposal, role=role, user=user, is_lead=user == lead
+            )
+        workflow_service.create_step_instances(proposal)
+        workflow_service.activate_first_step(proposal)
+        proposal.refresh_from_db()
+        instance = proposal.current_step
+        self.assertEqual(instance.step, "individual_reports")
+        url = factories.ProposalFactory.get_url(proposal, action="{}")
+
+        def submit_report(user):
+            contribution = instance.contributions.get(contributor=user)
+            self.client.force_authenticate(user)
+            response = self.client.post(
+                url.format("submit-step-checklist-answers")
+                + f"?step_uuid={instance.call_step.uuid.hex}"
+                + f"&contribution_uuid={contribution.uuid.hex}",
+                [
+                    {
+                        "question_uuid": question.uuid.hex,
+                        "answer_data": dry_run.example_answer(question),
+                    }
+                    for question in instance.call_step.checklist.questions.all()
+                ],
+                format="json",
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+            response = self.client.post(
+                url.format("submit_contribution"),
+                {"contribution_uuid": contribution.uuid.hex},
+                format="json",
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+        def complete():
+            self.client.force_authenticate(lead)
+            return self.client.post(
+                url.format("complete_workflow_step"),
+                {"step_uuid": instance.uuid.hex, "outcome": "done"},
+                format="json",
+            )
+
+        submit_report(lead)
+        response = complete()
+        self.assertEqual(
+            response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+        )
+        self.assertIn("1 of 2 required", str(response.data))
+        instance.refresh_from_db()
+        self.assertEqual(instance.status, WorkflowStepInstanceStatuses.ACTIVE)
+
+        submit_report(second)
+        response = complete()
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        proposal.refresh_from_db()
+        self.assertEqual(proposal.current_step.step, "consolidated_report")

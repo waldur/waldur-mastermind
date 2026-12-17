@@ -1109,6 +1109,27 @@ class DemoPresetLoadTest(test.APITestCase):
         with self.subTest(awaiting_coi="reviewer_biology"):
             self.assertIn(("confirm_no_coi", cryo_em), tasks("reviewer_biology"))
 
+        # Routed away from Universe Sciences, whose chair is recused, the
+        # Fusion Plasma proposal has its Domain Panel Chair, who assigns the
+        # rapporteurs while the partitions assess it.
+        fusion = uuid.UUID("ca600000000000000000000000000010")
+        with self.subTest(assigning_rapporteurs="reviewer_computing"):
+            chair = proposal_models.ProposalRoleAssignment.objects.get(
+                proposal__uuid=fusion, role__key="domain_panel_chair"
+            )
+            self.assertEqual(chair.user.username, "reviewer_computing")
+            self.assertEqual(chair.proposal.panel.key, "engineering-mathematics-cs")
+            self.assertEqual(
+                dict(
+                    proposal_models.ProposalWorkflowStepInstance.objects.filter(
+                        proposal__uuid=fusion,
+                        step__in=["technical_assessment", "rapporteur_assignment"],
+                    ).values_list("step", "status")
+                ),
+                {"technical_assessment": "active", "rapporteur_assignment": "active"},
+            )
+            self.assertIn(("assign", fusion), tasks("reviewer_computing"))
+
         with self.subTest(contract="expert_nuclear"):
             self.assertEqual(positions("expert_nuclear"), ["expert_contract"])
             contract = proposal_models.ExpertContract.objects.get(
