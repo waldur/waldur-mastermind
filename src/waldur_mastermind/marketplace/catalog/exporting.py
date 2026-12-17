@@ -23,7 +23,7 @@ from waldur_mastermind.marketplace.enums import SITE_AGENT_OFFERING
 
 
 def _decimal(value):
-    """A decimal component field as the export writes numbers: a float, or None."""
+    """A number as the export writes it: a float, or None. Zero is a number."""
     return float(value) if value is not None else None
 
 
@@ -53,8 +53,8 @@ def export_offering_document(
             "state": offering.get_state_display(),
             "category_name": offering.category.title if offering.category else None,
             "country": offering.country,
-            "latitude": float(offering.latitude) if offering.latitude else None,
-            "longitude": float(offering.longitude) if offering.longitude else None,
+            "latitude": _decimal(offering.latitude),
+            "longitude": _decimal(offering.longitude),
             "access_url": offering.access_url,
             "paused_reason": offering.paused_reason,
         }
@@ -165,7 +165,7 @@ def _components(offering: catalog_models.Offering) -> list[dict[str, Any]]:
                 if component.unit_factor
                 else None,
                 "limit_period": component.limit_period,
-                "limit_amount": component.limit_amount,
+                "limit_amount": _decimal(component.limit_amount),
                 "limit_increase_only": component.limit_increase_only,
                 "article_code": component.article_code,
                 "backend_id": component.backend_id,

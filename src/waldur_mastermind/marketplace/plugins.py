@@ -162,6 +162,9 @@ class PluginSpec:
     # Offering fields kept in step with a source outside this Waldur, which
     # would overwrite a local change: an import leaves them alone.
     synced_offering_fields: Sequence[str] = ()
+    # The plugin_options keys this Waldur sets itself although plugin_options
+    # is synced: an import writes them as the API does.
+    local_plugin_options: Sequence[str] = ()
     # Resource attribute keys holding secrets, for example a VPC password.
     # A callable is evaluated on every lookup, so it may depend on settings.
     secret_attributes: Sequence[str] | Callable[[], Sequence[str]] = ()
@@ -497,6 +500,9 @@ class PluginManager:
 
     def get_synced_offering_fields(self, offering_type: str) -> frozenset[str]:
         return frozenset(self.get_spec(offering_type).synced_offering_fields)
+
+    def get_local_plugin_options(self, offering_type: str) -> frozenset[str]:
+        return frozenset(self.get_spec(offering_type).local_plugin_options)
 
     def can_manage_plans(self, offering_type: str) -> bool:
         return self.get_spec(offering_type).can_manage_plans

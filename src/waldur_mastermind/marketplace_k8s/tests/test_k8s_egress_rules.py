@@ -11,6 +11,7 @@ from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace import models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
 from waldur_mastermind.marketplace.option_registry import validate_options
 from waldur_mastermind.marketplace.orders import utils as orders_utils
@@ -395,6 +396,30 @@ class EgressResourceOptionPairingTest(test.APITestCase):
         ):
             resource.refresh_from_db()
             self.assertEqual(resource.options["egress"], expected)
+
+    def test_existing_resources_get_their_ordered_rules_from_an_import(self):
+        resource = factories.ResourceFactory(
+            offering=self.offering,
+            state=ResourceStates.OK,
+            attributes={"cluster_config": {"egress_rules": [NETWORK_RULE]}},
+            options={},
+        )
+
+        catalog_services.import_offering_document(
+            import_data={
+                "offering": {"name": self.offering.name},
+                "resource_options": copy.deepcopy(EGRESS_RESOURCE_OPTIONS),
+            },
+            params={
+                "customer": self.offering.customer,
+                "category": self.offering.category,
+                "overwrite_existing": True,
+            },
+            actor=catalog_services.OfferingActor.system(None),
+        )
+
+        resource.refresh_from_db()
+        self.assertEqual(resource.options, {"egress": [NETWORK_RULE]})
 
 
 class EgressResourceOptionUpdateTest(test.APITestCase):

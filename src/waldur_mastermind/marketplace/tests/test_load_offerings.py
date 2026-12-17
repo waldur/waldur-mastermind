@@ -13,16 +13,22 @@ from rest_framework import test
 from waldur_core.structure import models as structure_models
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import dependents, models
+from waldur_mastermind.marketplace.catalog import events as catalog_events
 from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     REMOTE_OFFERING,
     SITE_AGENT_OFFERING,
     BillingTypes,
+    ResourceStates,
 )
 from waldur_mastermind.marketplace.tests import factories, fixtures
 from waldur_mastermind.marketplace.tests.test_catalog_services import (
     dependent_refusing,
+)
+from waldur_mastermind.marketplace.tests.test_derived_limits import (
+    DATABASE_OPTIONS,
+    PAIRED_RESOURCE_OPTIONS,
 )
 
 States = models.Offering.States
@@ -803,6 +809,143 @@ class CatalogueLoadChecksTest(CatalogueTestCase):
         self.assertEqual(offering.plans.get().components.get().price, 0.5)
         # Its source does not set this one.
         self.assertEqual(offering.vendor_details, "Ours")
+
+    def test_a_remote_offering_takes_the_options_this_waldur_sets(self):
+        models.Offering.objects.filter(uuid=UUID_1).update(
+            type=REMOTE_OFFERING,
+            plugin_options={"enable_resource_limit_change_requests": False, "kept": 1},
+        )
+        entry = self.changed_entry(type=REMOTE_OFFERING)
+        entry["document"]["plugin_options"] = {
+            "enable_resource_limit_change_requests": True
+        }
+
+        output = self.load([entry])
+
+        self.assertNotIn("Not imported", output)
+        self.assertEqual(
+            self.offering().plugin_options,
+            {"enable_resource_limit_change_requests": True, "kept": 1},
+        )
+
+    def test_a_prepaid_remote_offering_takes_no_end_date_requests(self):
+        models.Offering.objects.filter(uuid=UUID_1).update(type=REMOTE_OFFERING)
+        self.offering().components.update(
+            billing_type=BillingTypes.ONE_TIME, is_prepaid=True
+        )
+        entry = self.changed_entry(type=REMOTE_OFFERING)
+        entry["document"]["plugin_options"] = {
+            "enable_resource_end_date_change_requests": True
+        }
+
+        output = self.load([entry])
+
+        self.assertIn("Prepaid offerings extend through renewal", output)
+        self.assertEqual(self.offering().plugin_options, {})
+
+    def test_an_unchanged_remote_offering_gives_no_warning(self):
+        models.Offering.objects.filter(uuid=UUID_1).update(
+            type=REMOTE_OFFERING,
+            description="R & D",
+            plugin_options={"auto_approve_remote_orders": True},
+        )
+        # A plan the remote replaced by one of the same name.
+        factories.PlanFactory(offering=self.offering(), name="Default", archived=True)
+        exported = catalog_services.export_offering_catalogue([self.offering()])
+
+        output = self.load(exported, "--force")
+
+        self.assertIn("1 updated", output)
+        self.assertNotIn("ot imported", output)
+
+        # A change is reported, as is one that cannot be read.
+        for section, change in (
+            ("components", {"name": "Renamed"}),
+            ("components", {"type": ["cpu"]}),
+            ("components", {"max_value": "many"}),
+            ("components", {"unit_factor": float("inf")}),
+            ("plans", {"components": 5}),
+            ("plans", {"unit": "day"}),
+            ("plans", {"components": [{"component_type": "cpu", "price": 9}]}),
+        ):
+            with self.subTest(section=section, change=change):
+                entry = copy.deepcopy(exported)
+                entry[0]["document"][section][0].update(change)
+
+                output = self.load(entry, "--force")
+
+                self.assertIn(f"The {section} were not imported", output)
+
+    def test_an_account_scope_left_out_is_kept(self):
+        models.Offering.objects.filter(uuid=UUID_1).update(
+            plugin_options={"account_scope": "offering"}
+        )
+        entry = self.changed_entry()
+        entry["document"]["plugin_options"] = {}
+
+        output = self.load([entry], "--force")
+
+        self.assertIn("keeps its own", output)
+        self.assertEqual(self.offering().plugin_options, {"account_scope": "offering"})
+
+    def load_paired_options(self):
+        entry = self.changed_entry(options=copy.deepcopy(DATABASE_OPTIONS))
+        entry["document"]["resource_options"] = copy.deepcopy(PAIRED_RESOURCE_OPTIONS)
+        self.load([entry])
+        return entry
+
+    def test_an_option_the_limits_of_a_resource_need_is_not_removed(self):
+        entry = self.load_paired_options()
+        offering = self.offering()
+        stored = offering.resource_options
+        resource = factories.ResourceFactory(
+            offering=offering,
+            state=ResourceStates.OK,
+            attributes={"storage": 200},
+            options={"storage": 300},
+        )
+        entry["document"]["resource_options"] = {"order": [], "options": {}}
+
+        output = self.load([entry])
+
+        self.assertIn("cannot be removed or re-paired", output)
+        self.assertEqual(self.offering().resource_options, stored)
+
+        # The value ordered is the value held, so nothing depends on it.
+        resource.options = {"storage": 200}
+        resource.save()
+        output = self.load([entry])
+
+        self.assertIn("0 errors", output)
+        self.assertEqual(self.offering().resource_options["options"], {})
+
+    def test_resource_options_follow_the_order_options(self):
+        entry = self.load_paired_options()
+        option = entry["document"]["offering"]["options"]["options"]["storage"]
+        option["max"] = 9000
+
+        self.load([entry])
+
+        paired = self.offering().resource_options["options"]["storage"]
+        self.assertEqual(paired["max"], 9000)
+
+    def test_resources_get_the_values_of_a_new_paired_option(self):
+        entry = self.changed_entry(options=copy.deepcopy(DATABASE_OPTIONS))
+        self.load([entry])
+        with mock.patch(
+            "waldur_mastermind.marketplace.catalog.services.importing"
+            ".domain_events.publish"
+        ) as publish:
+            self.load([entry], "--force")
+            publish.assert_not_called()
+            entry["document"]["resource_options"] = copy.deepcopy(
+                PAIRED_RESOURCE_OPTIONS
+            )
+            self.load([entry])
+
+        event = publish.call_args.args[0]
+        self.assertIsInstance(event, catalog_events.OfferingResourceOptionsChanged)
+        self.assertEqual(event.offering, self.offering())
 
     def test_cleaned_html_does_not_count_as_a_change(self):
         entry = self.changed_entry(description="<p>A & B</p><script>x()</script>")

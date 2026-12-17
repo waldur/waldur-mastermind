@@ -83,7 +83,20 @@ An existing offering is changed only as the catalog API would change it:
   parent;
 - an offering synchronized from another Waldur keeps what that Waldur sets:
   its name, descriptions, options, plugin options, components and plans. The
-  load reports what it left alone, and writes the rest of the entry.
+  load reports what it left alone, and writes the rest of the entry. Two plugin
+  options are set here all the same, as they say what this portal's users may
+  ask for: `enable_resource_end_date_change_requests` and
+  `enable_resource_limit_change_requests`;
+- plugin options are replaced as a whole, except `account_scope`: left out, it
+  keeps its value, and another value is refused. Change it in the API, which
+  checks the accounts people have already;
+- removing a resource option that a live resource's limits are calculated from,
+  because its value changed since ordering, is refused;
+- a resource option that follows an order option (`component_formula`,
+  `k8s_egress_rules`) is refused without it, for a new offering too.
+
+A refused change is an error for its entry: nothing of the entry is written, and
+the next load tries it again.
 
 An entry of a blocked or archived organization is refused, for a new offering
 too. The HTML of an offering's `description`, `full_description` and
