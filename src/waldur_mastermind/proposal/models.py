@@ -9711,3 +9711,41 @@ class CalendarFeed(TimeStampedModel):
 
     def __str__(self):
         return f"Calendar feed of {self.user}"
+
+
+class WorkflowMailDelivery(models.Model):
+    """One recipient's copy of a workflow mail about a proposal: the
+    per-recipient record ``broadcast_mail`` wrote for it, with what the
+    workflow sent it for -- its template, trigger, audience and step -- which
+    that record does not know.
+
+    Written as the mail goes out (``tasks.deliver_all``), for every outcome
+    the record has: sent, failed or switched off. It goes when the record
+    does, at the record's retention or with the recipient's account. The call
+    team reads them per round (``sent_mails``).
+    """
+
+    proposal = models.ForeignKey(
+        Proposal, on_delete=models.CASCADE, related_name="workflow_mail_deliveries"
+    )
+    delivery = models.OneToOneField(
+        "logging.NotificationDelivery", on_delete=models.CASCADE, related_name="+"
+    )
+    template = models.CharField(max_length=255)
+    trigger = models.CharField(max_length=255, blank=True)
+    audience = models.CharField(
+        max_length=255, blank=True, help_text="The role addressed; never a person."
+    )
+    step_instance = models.ForeignKey(
+        ProposalWorkflowStepInstance,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+
+    class Meta:
+        ordering = ["-id"]
+
+    def __str__(self):
+        return f"{self.template} ({self.trigger}) on {self.proposal_id}"
