@@ -159,6 +159,9 @@ class PluginSpec:
     can_manage_plans: bool = True
     # Plan fields that cannot be edited over the API.
     plan_fields_that_cannot_be_edited: Sequence[str] = ()
+    # Offering fields kept in step with a source outside this Waldur, which
+    # would overwrite a local change: an import leaves them alone.
+    synced_offering_fields: Sequence[str] = ()
     # Resource attribute keys holding secrets, for example a VPC password.
     # A callable is evaluated on every lookup, so it may depend on settings.
     secret_attributes: Sequence[str] | Callable[[], Sequence[str]] = ()
@@ -491,6 +494,9 @@ class PluginManager:
 
     def get_plan_fields_that_cannot_be_edited(self, offering_type: str) -> list[str]:
         return list(self.get_spec(offering_type).plan_fields_that_cannot_be_edited)
+
+    def get_synced_offering_fields(self, offering_type: str) -> frozenset[str]:
+        return frozenset(self.get_spec(offering_type).synced_offering_fields)
 
     def can_manage_plans(self, offering_type: str) -> bool:
         return self.get_spec(offering_type).can_manage_plans
