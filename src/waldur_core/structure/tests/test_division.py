@@ -26,6 +26,7 @@ class OrganizationGroupListTest(test.APITestCase):
         """Test of organization_groups' list filter by name and parent UUID."""
         organization_group_parent = factories.OrganizationGroupFactory()
         self.organization_group_1.parent = organization_group_parent
+        self.organization_group_1.backend_id = "ext-org-1001"
         self.organization_group_1.save()
         rows = [
             {
@@ -37,6 +38,11 @@ class OrganizationGroupListTest(test.APITestCase):
                 "name": "name_exact",
                 "valid": self.organization_group_1.name,
                 "invalid": self.organization_group_1.name[2:],
+            },
+            {
+                "name": "backend_id",
+                "valid": "ext-org-1001",
+                "invalid": "ext-org-100",
             },
             {
                 "name": "parent",
@@ -112,6 +118,7 @@ class OrganizationGroupCreateTest(test.APITestCase):
         url = factories.OrganizationGroupFactory.get_list_url()
         payload = {
             "name": "testcrud",
+            "backend_id": "ext-org-1001",
         }
         response = self.client.post(url, payload)
         return response
@@ -122,6 +129,7 @@ class OrganizationGroupCreateTest(test.APITestCase):
         organization_group = factories.OrganizationGroupFactory(name="testcrud")
         payload = {
             "name": "updated_testcrud",
+            "backend_id": "ext-org-2002",
         }
         response = self.client.put(
             factories.OrganizationGroupFactory.get_url(organization_group), payload
@@ -134,8 +142,11 @@ class OrganizationGroupCreateTest(test.APITestCase):
     def test_staff_user_can_create_organization_group(self, user):
         response = self.create_organization_group(user)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["backend_id"], "ext-org-1001")
         self.assertTrue(
-            models.OrganizationGroup.objects.filter(name="testcrud").exists()
+            models.OrganizationGroup.objects.filter(
+                name="testcrud", backend_id="ext-org-1001"
+            ).exists()
         )
 
     @data("owner", "user", "customer_support", "admin", "manager")
@@ -149,9 +160,20 @@ class OrganizationGroupCreateTest(test.APITestCase):
     def test_staff_user_can_update_organization_group(self, user):
         response = self.update_organization_group(user)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["backend_id"], "ext-org-2002")
         self.assertTrue(
-            models.OrganizationGroup.objects.filter(name="updated_testcrud").exists()
+            models.OrganizationGroup.objects.filter(
+                name="updated_testcrud", backend_id="ext-org-2002"
+            ).exists()
         )
+
+    def test_backend_id_is_optional(self):
+        self.client.force_authenticate(self.fixture.staff)
+        response = self.client.post(
+            factories.OrganizationGroupFactory.get_list_url(), {"name": "no-backend"}
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["backend_id"], "")
 
     @data("owner", "user", "customer_support", "admin", "manager")
     def test_non_staff_user_can_not_update_organization_group(self, user):

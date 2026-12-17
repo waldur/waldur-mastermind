@@ -1431,6 +1431,7 @@ class OrganizationGroupFilter(NameFilterSet):
         model = models.OrganizationGroup
         fields = [
             "name",
+            "backend_id",
         ]
 
 

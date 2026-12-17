@@ -257,7 +257,9 @@ class BasePermission(models.Model):
         raise NotImplementedError
 
 
-class OrganizationGroup(core_models.UuidMixin, core_models.NameMixin, models.Model):
+class OrganizationGroup(
+    core_models.UuidMixin, core_models.NameMixin, core_models.BackendMixin, models.Model
+):
     """
     Hierarchical organization grouping model.
 

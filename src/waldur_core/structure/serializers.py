@@ -1173,6 +1173,7 @@ class OrganizationGroupSerializer(serializers.HyperlinkedModelSerializer):
             "parent_name",
             "parent",
             "customers_count",
+            "backend_id",
         )
         extra_kwargs = {
             "url": {"view_name": "organization-group-detail", "lookup_field": "uuid"},
