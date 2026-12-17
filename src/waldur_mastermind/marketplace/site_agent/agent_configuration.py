@@ -597,6 +597,17 @@ class AgentSettingsSerializer(serializers.Serializer):
         return dict(super().to_internal_value(data))
 
 
+def strip_whitespace(value: Any) -> Any:
+    """``value`` with surrounding whitespace trimmed from every string, at any depth."""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, dict):
+        return {key: strip_whitespace(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [strip_whitespace(item) for item in value]
+    return value
+
+
 class AgentConfigurationSerializer(serializers.Serializer):
     """The agent side of a site-agent offering, minus its secrets.
 
@@ -642,6 +653,14 @@ class AgentConfigurationSerializer(serializers.Serializer):
                     {key: [_("Unknown agent configuration key.")] for key in unknown}
                 )
         return super().to_internal_value(data)
+
+    def validate_backend_settings(self, value):
+        # Settings are pasted into the integration form, where a trailing space is
+        # invisible. The named fields above are CharFields, which trim; these are
+        # free-form, so a space after an endpoint was stored and became part of the
+        # host name the agent tried to resolve. No setting means anything by
+        # surrounding whitespace.
+        return strip_whitespace(value)
 
     def validate(self, attrs):
         errors: dict[str, Any] = {}
@@ -1221,6 +1240,11 @@ def trust_sensitive_changes(
       and the agent may read it. Fail closed rather than guess.
     """
     old, new = old or {}, new or {}
+    if isinstance(old.get("backend_settings"), dict):
+        # Saving trims the settings, so a value stored before that started would
+        # read as changed on every save, and a user who may not touch where the
+        # agent connects could no longer save the form at all.
+        old = {**old, "backend_settings": strip_whitespace(old["backend_settings"])}
     changed = {
         field
         for field in BACKEND_FIELDS
