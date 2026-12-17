@@ -15,7 +15,7 @@
   },
   "call": {
     "name": "Regular Access",
-    "description": "Access to the peta-scale and pre-exascale systems for scientific, industry and public administration applicants. Proposals are evaluated together after each cut-off: administrative check, technical assessment per partition, two rapporteurs assigned by the Domain Panel Chair, the Domain Panel and Super Panel meetings, and the final feedback before the allocation decision.",
+    "description": "Access to the peta-scale and pre-exascale systems for scientific, industry and public administration applicants. Proposals are evaluated together after each cut-off: administrative check, assignment of the Domain Panel Chair, technical assessment per partition alongside the assignment of two rapporteurs by the Domain Panel Chair, the rapporteurs' individual reports and the Lead Rapporteur's consolidated report, the Super Panel meeting, and the final feedback before the allocation decision.",
     "reference_code": "",
     "external_url": null,
     "reviewer_identity_visible_to_submitters": false,
@@ -116,7 +116,7 @@
     {
       "key": "domain_panel_chair",
       "name": "Domain Panel Chair",
-      "description": "The chair of the Domain Panel the proposal is routed to, assigned when the Domain Panel Chair assignment starts. Assigns the rapporteurs, reports the panel's meeting outcome and writes the final feedback.",
+      "description": "The chair of the Domain Panel the proposal is routed to, assigned when the Domain Panel Chair assignment starts. Assigns the rapporteurs and writes the final feedback.",
       "eligible_from": "panel:chair",
       "min_holders": 1,
       "max_holders": 1,
@@ -125,7 +125,7 @@
     {
       "key": "rapporteur",
       "name": "Rapporteur",
-      "description": "A member of the proposal's Domain Panel who evaluates it. Each proposal has two: the Lead Rapporteur, marked as the lead, and the Second Rapporteur.",
+      "description": "A member of the proposal's Domain Panel who evaluates it. Each proposal has two: the Lead Rapporteur, marked as the lead, and the Second Rapporteur. Both write an individual report; the Lead Rapporteur also writes the consolidated report.",
       "eligible_from": "panel:member",
       "min_holders": 2,
       "max_holders": 2,
@@ -220,6 +220,84 @@
       "order": 0
     },
     {
+      "key": "domain_panel_chair_assignment",
+      "kind": "assignment",
+      "name": "Domain Panel Chair assignment",
+      "description": "Once the proposal passes the administrative check, and before its technical assessment, it goes to the Domain Panel covering its research domain and that panel's chair is assigned as its Domain Panel Chair, who confirms having no conflict of interest. The Access Resource Committee chair or vice-chair checks the routing, moves the proposal to another panel when its topic calls for it, and completes the step.",
+      "status_labels": {
+        "evaluators": {
+          "active": "Pending DPC assignment",
+          "completed": "DPC assigned"
+        }
+      },
+      "outcome_set": "done",
+      "completer": "panel_chair",
+      "completer_proposal_role": null,
+      "on_negative": "reject",
+      "is_enabled": true,
+      "duration_in_days": 7,
+      "transition_mode": "automatic_on_completion",
+      "contributor_source": "none",
+      "input_steps": [],
+      "assigns_roles": [
+        "domain_panel_chair"
+      ],
+      "criteria": [],
+      "checklist": null,
+      "requires_coi_confirmation": true,
+      "notification_rules": [
+        {
+          "trigger": "deadline_approaching",
+          "recipient": "responsible_role",
+          "days_before": 1,
+          "is_enabled": true,
+          "notified_proposal_roles": [],
+          "proposal_role": null
+        },
+        {
+          "trigger": "deadline_approaching",
+          "recipient": "call_managers",
+          "days_before": 1,
+          "is_enabled": true,
+          "notified_proposal_roles": [],
+          "proposal_role": null
+        },
+        {
+          "trigger": "step_expired",
+          "recipient": "responsible_role",
+          "days_before": null,
+          "is_enabled": true,
+          "notified_proposal_roles": [],
+          "proposal_role": null
+        },
+        {
+          "trigger": "step_expired",
+          "recipient": "call_managers",
+          "days_before": null,
+          "is_enabled": true,
+          "notified_proposal_roles": [],
+          "proposal_role": null
+        },
+        {
+          "trigger": "step_started",
+          "recipient": "panel_chair",
+          "days_before": null,
+          "is_enabled": true,
+          "notified_proposal_roles": [],
+          "proposal_role": null
+        },
+        {
+          "trigger": "step_completed",
+          "recipient": "proposal_role",
+          "days_before": null,
+          "is_enabled": true,
+          "notified_proposal_roles": [],
+          "proposal_role": "domain_panel_chair"
+        }
+      ],
+      "order": 1
+    },
+    {
       "key": "technical_assessment",
       "kind": "assessment",
       "name": "Technical assessment",
@@ -288,92 +366,13 @@
           "proposal_role": null
         }
       ],
-      "order": 1
-    },
-    {
-      "key": "domain_panel_chair_assignment",
-      "kind": "assignment",
-      "name": "Domain Panel Chair assignment",
-      "description": "Alongside the technical assessment, the proposal goes to the Domain Panel covering its research domain and that panel's chair is assigned as its Domain Panel Chair, who confirms having no conflict of interest. The Access Resource Committee chair or vice-chair checks the routing, moves the proposal to another panel when its topic calls for it, and completes the step.",
-      "status_labels": {
-        "evaluators": {
-          "active": "Pending DPC assignment",
-          "completed": "DPC assigned"
-        }
-      },
-      "outcome_set": "done",
-      "completer": "panel_chair",
-      "completer_proposal_role": null,
-      "on_negative": "reject",
-      "is_enabled": true,
-      "duration_in_days": 7,
-      "transition_mode": "automatic_on_completion",
-      "parallel_with_previous": true,
-      "contributor_source": "none",
-      "input_steps": [],
-      "assigns_roles": [
-        "domain_panel_chair"
-      ],
-      "criteria": [],
-      "checklist": null,
-      "requires_coi_confirmation": true,
-      "notification_rules": [
-        {
-          "trigger": "deadline_approaching",
-          "recipient": "responsible_role",
-          "days_before": 1,
-          "is_enabled": true,
-          "notified_proposal_roles": [],
-          "proposal_role": null
-        },
-        {
-          "trigger": "deadline_approaching",
-          "recipient": "call_managers",
-          "days_before": 1,
-          "is_enabled": true,
-          "notified_proposal_roles": [],
-          "proposal_role": null
-        },
-        {
-          "trigger": "step_expired",
-          "recipient": "responsible_role",
-          "days_before": null,
-          "is_enabled": true,
-          "notified_proposal_roles": [],
-          "proposal_role": null
-        },
-        {
-          "trigger": "step_expired",
-          "recipient": "call_managers",
-          "days_before": null,
-          "is_enabled": true,
-          "notified_proposal_roles": [],
-          "proposal_role": null
-        },
-        {
-          "trigger": "step_started",
-          "recipient": "panel_chair",
-          "days_before": null,
-          "is_enabled": true,
-          "notified_proposal_roles": [],
-          "proposal_role": null
-        },
-        {
-          "trigger": "step_completed",
-          "recipient": "proposal_role",
-          "days_before": null,
-          "is_enabled": true,
-          "notified_proposal_roles": [],
-          "proposal_role": "domain_panel_chair"
-        }
-      ],
       "order": 2
     },
     {
       "key": "rapporteur_assignment",
       "kind": "assignment",
       "name": "Rapporteur assignment",
-      "description": "The Domain Panel Chair assigns two panel members as the proposal's rapporteurs, one of them marked as the Lead Rapporteur. Each confirms having no conflict of interest.",
+      "description": "Alongside the technical assessment, the Domain Panel Chair assigns two panel members as the proposal's rapporteurs, one of them marked as the Lead Rapporteur. Each confirms having no conflict of interest.",
       "status_labels": {
         "evaluators": {
           "active": "Pending Rapporteur assignment",
@@ -387,10 +386,9 @@
       "is_enabled": true,
       "duration_in_days": 7,
       "transition_mode": "automatic_on_completion",
+      "parallel_with_previous": true,
       "contributor_source": "none",
-      "input_steps": [
-        "technical_assessment"
-      ],
+      "input_steps": [],
       "assigns_roles": [
         "rapporteur"
       ],
@@ -453,7 +451,7 @@
       "key": "individual_reports",
       "kind": "assessment",
       "name": "Individual reports",
-      "description": "Each rapporteur writes an individual report scoring the proposal on excellence, innovation and impact, and quality and efficiency of the implementation. The call managers then open the Domain Panel meeting.",
+      "description": "Each rapporteur writes an individual report scoring the proposal on excellence, innovation and impact, and quality and efficiency of the implementation. Once both are submitted, the Lead Rapporteur writes the consolidated report.",
       "status_labels": {
         "evaluators": {
           "active": "Pending Individual Report",
@@ -470,7 +468,7 @@
       "on_negative": "reject",
       "is_enabled": true,
       "duration_in_days": 21,
-      "transition_mode": "manual",
+      "transition_mode": "automatic_on_completion",
       "contributor_source": "proposal_role:rapporteur",
       "input_steps": [
         "technical_assessment"
@@ -574,94 +572,10 @@
       "order": 4
     },
     {
-      "key": "domain_panel_meeting",
-      "kind": "assessment",
-      "name": "Domain Panel meeting",
-      "description": "Run once per round: the call managers open it for the round once the round's proposals have reached it. Each Domain Panel Chair then writes one round report for the panel's meeting, covering the proposals of the domain, and ranks them there with their consolidated score and a resource recommendation. A proposal moves on once every report covering it is submitted.",
-      "status_labels": {
-        "evaluators": {
-          "active": "Pending DP Chair overview",
-          "completed": "DP Chair overview submitted"
-        }
-      },
-      "outcome_set": "done",
-      "completer": "proposal_role",
-      "completer_proposal_role": "domain_panel_chair",
-      "on_negative": "reject",
-      "is_enabled": true,
-      "duration_in_days": 14,
-      "transition_mode": "automatic_on_completion",
-      "round_scoped": true,
-      "contributor_source": "proposal_role:domain_panel_chair",
-      "input_steps": [
-        "technical_assessment",
-        "individual_reports"
-      ],
-      "assigns_roles": [],
-      "criteria": [],
-      "checklist": {
-        "name": "Domain Panel meeting report",
-        "checklist_type": "workflow_step"
-      },
-      "min_contributions": null,
-      "max_contributions": null,
-      "notification_rules": [
-        {
-          "trigger": "deadline_approaching",
-          "recipient": "responsible_role",
-          "days_before": 1,
-          "is_enabled": true,
-          "notified_proposal_roles": [],
-          "proposal_role": null
-        },
-        {
-          "trigger": "deadline_approaching",
-          "recipient": "call_managers",
-          "days_before": 1,
-          "is_enabled": true,
-          "notified_proposal_roles": [],
-          "proposal_role": null
-        },
-        {
-          "trigger": "step_expired",
-          "recipient": "responsible_role",
-          "days_before": null,
-          "is_enabled": true,
-          "notified_proposal_roles": [],
-          "proposal_role": null
-        },
-        {
-          "trigger": "step_expired",
-          "recipient": "call_managers",
-          "days_before": null,
-          "is_enabled": true,
-          "notified_proposal_roles": [],
-          "proposal_role": null
-        },
-        {
-          "trigger": "contribution_declined",
-          "recipient": "call_managers",
-          "days_before": null,
-          "is_enabled": true,
-          "notified_proposal_roles": [],
-          "proposal_role": null
-        },
-        {
-          "trigger": "contribution_declined",
-          "recipient": "panel_chair",
-          "days_before": null,
-          "is_enabled": true,
-          "notified_proposal_roles": [],
-          "proposal_role": null
-        }
-      ],
-      "order": 5
-    },
-    {
       "key": "consolidated_report",
       "kind": "assessment",
       "name": "Consolidated report",
-      "description": "The Domain Panel Chair writes the consolidated report from the individual reports and the Domain Panel meeting outcome, or hands it to one of the rapporteurs to write. The call managers then open the Super Panel meeting.",
+      "description": "The Lead Rapporteur consolidates both individual reports and the technical assessment into one report. The call managers then open the Super Panel meeting.",
       "status_labels": {
         "evaluators": {
           "active": "Pending Consolidated Report",
@@ -670,17 +584,16 @@
       },
       "outcome_set": "done",
       "completer": "proposal_role",
-      "completer_proposal_role": "domain_panel_chair",
+      "completer_proposal_role": "rapporteur",
       "on_negative": "reject",
       "is_enabled": true,
       "duration_in_days": 7,
       "transition_mode": "manual",
-      "contributor_source": "proposal_role:domain_panel_chair",
-      "delegable_to": "proposal_role:rapporteur",
+      "contributor_source": "proposal_role:rapporteur",
+      "contributors_lead_only": true,
       "input_steps": [
         "technical_assessment",
-        "individual_reports",
-        "domain_panel_meeting"
+        "individual_reports"
       ],
       "assigns_roles": [],
       "criteria": [],
@@ -688,7 +601,6 @@
         "name": "Consolidated report",
         "checklist_type": "workflow_step"
       },
-      "contributors_lead_only": false,
       "min_contributions": 1,
       "max_contributions": 1,
       "notification_rules": [
@@ -758,14 +670,14 @@
         },
         {
           "trigger": "contribution_declined",
-          "recipient": "panel_chair",
+          "recipient": "proposal_role",
           "days_before": null,
           "is_enabled": true,
           "notified_proposal_roles": [],
-          "proposal_role": null
+          "proposal_role": "domain_panel_chair"
         }
       ],
-      "order": 6
+      "order": 5
     },
     {
       "key": "super_panel_meeting",
@@ -790,7 +702,6 @@
       "input_steps": [
         "technical_assessment",
         "individual_reports",
-        "domain_panel_meeting",
         "consolidated_report"
       ],
       "assigns_roles": [],
@@ -842,7 +753,7 @@
           "proposal_role": null
         }
       ],
-      "order": 7
+      "order": 6
     },
     {
       "key": "final_feedback",
@@ -952,7 +863,7 @@
           "proposal_role": null
         }
       ],
-      "order": 8
+      "order": 7
     },
     {
       "key": "allocation_decision",
@@ -1026,7 +937,7 @@
           "proposal_role": null
         }
       ],
-      "order": 9
+      "order": 8
     },
     {
       "key": "award_response",
@@ -1126,7 +1037,7 @@
           "proposal_role": null
         }
       ],
-      "order": 10
+      "order": 9
     },
     {
       "completer_proposal_role": null,
@@ -1209,7 +1120,7 @@
           "proposal_role": null
         }
       ],
-      "order": 11,
+      "order": 10,
       "status_labels": {
         "applicant": {
           "completed": "Extension request submitted"
@@ -1281,7 +1192,7 @@
           "proposal_role": null
         }
       ],
-      "order": 12,
+      "order": 11,
       "status_labels": {
         "evaluators": {
           "active": "Pending extension request assessment",
@@ -1375,7 +1286,7 @@
           "proposal_role": null
         }
       ],
-      "order": 13,
+      "order": 12,
       "status_labels": {
         "applicant": {
           "active": "Pending extension request results",
@@ -1483,7 +1394,7 @@
           "proposal_role": null
         }
       ],
-      "order": 14,
+      "order": 13,
       "status_labels": {
         "applicant": {
           "active": "Pending final report",
@@ -1556,7 +1467,7 @@
           "proposal_role": null
         }
       ],
-      "order": 15,
+      "order": 14,
       "status_labels": {
         "applicant": {
           "active": "Final report submitted",
@@ -1614,30 +1525,15 @@
       ]
     },
     {
-      "name": "Domain Panel meeting report",
-      "checklist_type": "workflow_step",
-      "description": "The Domain Panel's meeting for its proposals of the cut-off. Each proposal's consolidated score, rank within the domain and resource recommendation are entered in the report's ranking.",
-      "questions": [
-        {
-          "description": "Panel comments",
-          "required": true,
-          "question_type": "rich_text",
-          "user_guidance": "The panel's discussion of its proposals at the meeting.",
-          "rich_text_char_limit": 10000,
-          "rich_text_toolbar_level": "minimal"
-        }
-      ]
-    },
-    {
       "name": "Consolidated report",
       "checklist_type": "workflow_step",
-      "description": "The rapporteurs' consolidated report, written after the Domain Panel meeting.",
+      "description": "The Lead Rapporteur's consolidated report, written once both individual reports are submitted.",
       "questions": [
         {
           "description": "Consolidated report",
           "required": true,
           "question_type": "rich_text",
-          "user_guidance": "Consolidate the individual reports and the Domain Panel meeting outcome into one report.",
+          "user_guidance": "Consolidate the individual reports and the technical assessment into one report.",
           "rich_text_char_limit": 10000,
           "rich_text_toolbar_level": "minimal"
         }
@@ -1738,31 +1634,23 @@
             "outcome": "eligible"
           },
           {
-            "step": "technical_assessment",
-            "outcome": "feasible"
-          },
-          {
             "step": "domain_panel_chair_assignment",
             "outcome": "done"
           },
           {
-            "advance": true
+            "step": "technical_assessment",
+            "outcome": "feasible"
           },
           {
             "step": "rapporteur_assignment",
             "outcome": "done"
           },
           {
-            "step": "individual_reports",
-            "outcome": "done"
-          },
-          {
             "advance": true
           },
           {
-            "step": "domain_panel_meeting",
-            "outcome": "done",
-            "round_step": true
+            "step": "individual_reports",
+            "outcome": "done"
           },
           {
             "step": "consolidated_report",
@@ -1916,6 +1804,14 @@
         },
         {
           "notified": {
+            "actor": "proposal_role:rapporteur",
+            "trigger": "step_started",
+            "step": "consolidated_report",
+            "count": 1
+          }
+        },
+        {
+          "notified": {
             "actor": "proposal_role_lead:rapporteur",
             "trigger": "step_started",
             "step": "final_feedback"
@@ -1923,7 +1819,7 @@
         },
         {
           "step_status": {
-            "step": "domain_panel_meeting",
+            "step": "consolidated_report",
             "status": "completed",
             "outcome": "done"
           }
@@ -2000,7 +1896,7 @@
     {
       "key": "changes_requested_at_administrative_check",
       "name": "Changes requested at the administrative check",
-      "description": "The office asks for changes, the applicant submits them and the proposal is then found eligible; the technical assessment starts together with the Domain Panel Chair assignment.",
+      "description": "The office asks for changes, the applicant submits them and the proposal is then found eligible; the Domain Panel Chair assignment starts, and the technical assessment waits for it.",
       "request": {
         "offerings": 2,
         "actions": [
@@ -2038,14 +1934,14 @@
         },
         {
           "step_status": {
-            "step": "technical_assessment",
+            "step": "domain_panel_chair_assignment",
             "status": "active"
           }
         },
         {
           "step_status": {
-            "step": "domain_panel_chair_assignment",
-            "status": "active"
+            "step": "technical_assessment",
+            "status": "pending"
           }
         },
         {
@@ -2069,31 +1965,23 @@
             "outcome": "eligible"
           },
           {
-            "step": "technical_assessment",
-            "outcome": "feasible"
-          },
-          {
             "step": "domain_panel_chair_assignment",
             "outcome": "done"
           },
           {
-            "advance": true
+            "step": "technical_assessment",
+            "outcome": "feasible"
           },
           {
             "step": "rapporteur_assignment",
             "outcome": "done"
           },
           {
-            "step": "individual_reports",
-            "outcome": "done"
-          },
-          {
             "advance": true
           },
           {
-            "step": "domain_panel_meeting",
-            "outcome": "done",
-            "round_step": true
+            "step": "individual_reports",
+            "outcome": "done"
           },
           {
             "step": "consolidated_report",
@@ -2262,31 +2150,23 @@
             "outcome": "eligible"
           },
           {
-            "step": "technical_assessment",
-            "outcome": "feasible"
-          },
-          {
             "step": "domain_panel_chair_assignment",
             "outcome": "done"
           },
           {
-            "advance": true
+            "step": "technical_assessment",
+            "outcome": "feasible"
           },
           {
             "step": "rapporteur_assignment",
             "outcome": "done"
           },
           {
-            "step": "individual_reports",
-            "outcome": "done"
-          },
-          {
             "advance": true
           },
           {
-            "step": "domain_panel_meeting",
-            "outcome": "done",
-            "round_step": true
+            "step": "individual_reports",
+            "outcome": "done"
           },
           {
             "step": "consolidated_report",

@@ -218,14 +218,14 @@ class ContributionDeclinedTemplateTest(test.APITestCase):
 
     def test_eurohpc_templates_tell_whoever_assigns_the_contributor(self):
         regular = self._steps("regular_access")
-        self.assertIn(
-            (NotificationRuleRecipients.PROPOSAL_ROLE, "domain_panel_chair"),
-            self._declined(regular["individual_reports"]),
-        )
-        self.assertIn(
-            (NotificationRuleRecipients.PANEL_CHAIR, None),
-            self._declined(regular["consolidated_report"]),
-        )
+        # The Domain Panel Chair assigns the rapporteurs, the lead of whom
+        # writes the consolidated report.
+        for key in ("individual_reports", "consolidated_report"):
+            self.assertIn(
+                (NotificationRuleRecipients.PROPOSAL_ROLE, "domain_panel_chair"),
+                self._declined(regular[key]),
+                key,
+            )
         extreme = self._steps("extreme_scale")
         for key in ("rapporteur_questions", "individual_reports", "final_feedback"):
             self.assertIn(

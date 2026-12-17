@@ -787,7 +787,7 @@ class TemplatesTest(test.APITestCase):
                 "innovation_group_evaluation",
             ),
             ("extreme_scale", "technical_assessment", "rapporteur_assignment"),
-            ("regular_access", "technical_assessment", "domain_panel_chair_assignment"),
+            ("regular_access", "technical_assessment", "rapporteur_assignment"),
         ):
             steps, call = self._steps(name)
             stages = CallWorkflowStep.stages(
