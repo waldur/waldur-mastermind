@@ -18,6 +18,7 @@ from waldur_core.configuration import config
 from waldur_core.core import access
 from waldur_core.core import exceptions as core_exceptions
 from waldur_core.core import validators as core_validators
+from waldur_core.core.facets import FacetsMixin
 from waldur_core.core.models import User
 from waldur_core.core.views import ActionsViewSet
 from waldur_core.logging import event_logger
@@ -382,12 +383,13 @@ def not_escalated(report):
         raise exceptions.ValidationError("The report is already escalated.")
 
 
-class FeedbackReportViewSet(ActionsViewSet):
+class FeedbackReportViewSet(FacetsMixin, ActionsViewSet):
     queryset = models.FeedbackReport.objects.select_related(
         "user", "collector", "assignee", "issue"
     )
     filter_backends = [DjangoFilterBackend]
     filterset_class = filters.FeedbackReportFilterSet
+    facet_fields = filters.FEEDBACK_REPORT_FACETS
     lookup_field = "uuid"
     disabled_actions = ["update"]
     throttle_scope = "feedback_report"
@@ -410,7 +412,12 @@ class FeedbackReportViewSet(ActionsViewSet):
         # Only sending is throttled; triage and reading are not.
         if self.action == "create":
             return [ScopedRateThrottle()]
-        return super().get_throttles()
+        # The default ScopedRateThrottle would read throttle_scope too.
+        return [
+            throttle
+            for throttle in super().get_throttles()
+            if not isinstance(throttle, ScopedRateThrottle)
+        ]
 
     def get_serializer_class(self):
         user = self.request.user
@@ -485,6 +492,7 @@ class FeedbackReportViewSet(ActionsViewSet):
         )
 
     bulk_delete_permissions = [structure_permissions.is_staff]
+    facets_permissions = [structure_permissions.is_staff_or_support]
 
     @extend_schema(
         description="Create a support request from the report, with the author "
