@@ -22,12 +22,12 @@ from __future__ import annotations
 
 import datetime
 import logging
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 
 from django.db import transaction
-from django.db.models import Q, Sum
+from django.db.models import Sum
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
@@ -47,6 +47,7 @@ from waldur_mastermind.marketplace.usage import (
     daily_usage,
     spending_limits,
 )
+from waldur_mastermind.marketplace.usage import locks as usage_locks
 from waldur_mastermind.marketplace.usage import log as usage_log
 from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_mastermind.marketplace.usage import utils as usage_utils
@@ -68,34 +69,6 @@ def is_plan_period_closed(
     if plan_period.end is None:
         return False
     return plan_period.end < core_utils.month_start(today or datetime.date.today())
-
-
-def _lock_usage_rows(
-    *,
-    resource_pk: int,
-    billing_periods: Iterable[datetime.date],
-    component_id: int | None = None,
-    component_usage_pks: Iterable[int] = (),
-) -> None:
-    """Lock the resource's ``ComponentUsage`` rows a command is about to write.
-
-    Takes the rows of ``billing_periods`` (of ``component_id`` only, when given)
-    and the rows in ``component_usage_pks``, in primary key order, so that the
-    ``Resource`` lock taken after them follows the order of every other
-    ``ComponentUsage`` writer (see the module docstring).
-    """
-    rows = Q(
-        billing_period__in={core_utils.month_start(p).date() for p in billing_periods}
-    )
-    if component_id is not None:
-        rows &= Q(component_id=component_id)
-    rows |= Q(pk__in=set(component_usage_pks))
-    list(
-        usage_models.ComponentUsage.objects.select_for_update()
-        .filter(rows, resource_id=resource_pk)
-        .order_by("pk")
-        .values_list("pk", flat=True)
-    )
 
 
 def get_reportable_components_map(
@@ -399,18 +372,13 @@ def record_usage(
 
     recorded: list[usage_models.ComponentUsage] = []
     with transaction.atomic():
-        _lock_usage_rows(
+        locked_resource = usage_locks.lock_usage_and_resource(
             resource_pk=resolved_resource.pk,
             billing_periods=(
                 ([billing_period] if usages else [])
                 + [entry["date"] for entry in daily_usages]
             ),
-        )
-        # of=("self",) because Resource.plan is nullable.
-        locked_resource = (
-            resources_models.Resource.objects.select_for_update(of=("self",))
-            .select_related("offering", "plan", "plan__offering")
-            .get(pk=resolved_resource.pk)
+            resource_select_related=("offering", "plan", "plan__offering"),
         )
         components_map = check_usage_report_invariants(
             resource=locked_resource,
@@ -525,7 +493,7 @@ def record_user_usages(
         resource_pk: int = (
             getattr(component_usage, "resource_id", None) or component_usage.resource.pk
         )
-        _lock_usage_rows(
+        usage_locks.lock_usage_and_resource(
             resource_pk=resource_pk,
             billing_periods=[
                 timezone.localtime(item["date"])
@@ -537,9 +505,6 @@ def record_user_usages(
                 or component_usage.component.pk
             ),
             component_usage_pks=[component_usage.pk],
-        )
-        resources_models.Resource.objects.select_for_update(of=("self",)).get(
-            pk=resource_pk
         )
         locked_cu = usage_models.ComponentUsage.objects.select_related(
             "resource", "component"

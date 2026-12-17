@@ -6,11 +6,11 @@ from datetime import timedelta
 from decimal import Decimal
 from unittest import mock
 
-from django.db import connection, transaction
-from django.test.utils import CaptureQueriesContext
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import status, test
 
+from waldur_core.core.tests.concurrency import capture_row_locks
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event
 from waldur_core.permissions.enums import PermissionEnum
@@ -855,14 +855,15 @@ class DecisionEnforcementTest(BudgetTestBase):
             self.budget(offered_total=1000),
         ]
         proposal = self.make_decidable(10)
-        with transaction.atomic(), CaptureQueriesContext(connection) as queries:
+        with transaction.atomic(), capture_row_locks() as locks:
             locked = budgets.locked_pools(proposal.round)
         self.assertEqual([p.pk for p in locked], sorted(p.pk for p in pools))
-        locks = [q["sql"] for q in queries.captured_queries if "FOR UPDATE" in q["sql"]]
-        self.assertEqual(len(locks), 2)
-        self.assertIn('FROM "proposal_round"', locks[0])
-        self.assertIn('FROM "proposal_callresourcepool"', locks[1])
-        self.assertIn('ORDER BY "proposal_callresourcepool"."id" ASC', locks[1])
+        locks.assert_order([models.Round, models.CallResourcePool])
+        self.assertTrue(locks.select_events[1].ordered)
+        self.assertIn(
+            'ORDER BY "proposal_callresourcepool"."id" ASC',
+            locks.select_events[1].sql,
+        )
 
     def test_the_call_team_sees_where_the_award_stands(self):
         self.budget(offered_total=100)

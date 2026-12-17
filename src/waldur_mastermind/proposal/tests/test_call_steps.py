@@ -3,12 +3,12 @@
 from datetime import timedelta
 from unittest import mock
 
-from django.db import connection, transaction
-from django.test.utils import CaptureQueriesContext
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers, status, test
 
 from waldur_core.checklist.tests import factories as checklist_factories
+from waldur_core.core.tests.concurrency import capture_row_locks
 from waldur_core.permissions.fixtures import ProposalRole
 from waldur_mastermind.proposal import call_transfer, models, utils, workflow_service
 from waldur_mastermind.proposal.enums import (
@@ -1237,16 +1237,11 @@ class CallStepOrderLimitsTest(CallStepsTestMixin, test.APITestCase):
         )
 
     def test_writes_lock_the_call(self):
-        with CaptureQueriesContext(connection) as queries:
+        with capture_row_locks() as locks:
             self.client.post(
                 self.list_url, {"kind": StepKinds.ASSIGNMENT, "name": "Locked"}
             )
-        self.assertTrue(
-            any(
-                "FOR UPDATE" in query["sql"] and '"proposal_call"' in query["sql"]
-                for query in queries.captured_queries
-            )
-        )
+        self.assertIn(models.Call._meta.db_table, locks.select_tables)
 
 
 class CopyParkingTest(CallStepsTestMixin, test.APITestCase):

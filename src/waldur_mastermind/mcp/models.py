@@ -110,6 +110,7 @@ class ConnectedApp(UuidMixin, TimeStampedModel):
                 found = set(
                     RefreshToken.objects.select_for_update()
                     .filter(**tokens)
+                    .order_by("pk")
                     .values_list("pk", flat=True)
                 )
                 if found <= locked:

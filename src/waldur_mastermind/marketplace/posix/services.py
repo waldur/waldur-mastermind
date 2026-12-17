@@ -259,9 +259,9 @@ def update_pool(
 
 
 def _lock_provider_pool(provider: catalog_models.ServiceProvider) -> None:
-    pool = posix_ids.provider_pool(provider)
-    if pool is not None:
-        posix_models.PosixIdPool.objects.select_for_update().get(pk=pool.pk)
+    posix_models.PosixIdPool.objects.select_for_update().filter(
+        service_provider=provider
+    ).first()
 
 
 def _log_gid_change(

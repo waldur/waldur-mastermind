@@ -127,3 +127,78 @@ rules:
           - pattern: requests.$METHOD(...)
           - pattern: httpx.$METHOD(...)
       - pattern-not-inside: transaction.on_commit(...)
+
+  - id: select-for-update-result-discarded
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Discarding the row returned by `select_for_update().get(pk=$OBJ.pk)` and
+      then calling `$OBJ.save()` writes the stale pre-lock in-memory instance
+      (lost-update / TOCTOU risk). Bind the locked instance (`locked = ...`)
+      and save it instead, or call `$OBJ.refresh_from_db()`.
+    paths:
+      exclude:
+        - "**/tests/**"
+        - "**/migrations/**"
+    patterns:
+      - pattern-either:
+          - pattern: |
+              $MODEL.objects.select_for_update(...).get(pk=$OBJ.pk)
+              ...
+              $OBJ.save(...)
+          - pattern: |
+              $MODEL.objects.select_for_update(...).get(id=$OBJ.id)
+              ...
+              $OBJ.save(...)
+          - pattern: |
+              $MODEL.objects.select_for_update(...).get(pk=$OBJ.id)
+              ...
+              $OBJ.save(...)
+          - pattern: |
+              $MODEL.objects.select_for_update(...).select_related(...).get(pk=$OBJ.pk)
+              ...
+              $OBJ.save(...)
+      - pattern-not: |
+          $OBJ = $MODEL.objects.select_for_update(...).get(...)
+          ...
+          $OBJ.save(...)
+      - pattern-not: |
+          $OBJ = $MODEL.objects.select_for_update(...).select_related(...).get(...)
+          ...
+          $OBJ.save(...)
+      - pattern-not: |
+          $LOCKED = $MODEL.objects.select_for_update(...).get(...)
+          ...
+          $OBJ = $LOCKED
+          ...
+          $OBJ.save(...)
+      - pattern-not: |
+          $LOCKED = $MODEL.objects.select_for_update(...).select_related(...).get(...)
+          ...
+          $OBJ = $LOCKED
+          ...
+          $OBJ.save(...)
+      - pattern-not: |
+          $MODEL.objects.select_for_update(...).get(pk=$OBJ.pk)
+          ...
+          $OBJ.refresh_from_db(...)
+          ...
+          $OBJ.save(...)
+      - pattern-not: |
+          $MODEL.objects.select_for_update(...).get(id=$OBJ.id)
+          ...
+          $OBJ.refresh_from_db(...)
+          ...
+          $OBJ.save(...)
+      - pattern-not: |
+          $MODEL.objects.select_for_update(...).get(pk=$OBJ.id)
+          ...
+          $OBJ.refresh_from_db(...)
+          ...
+          $OBJ.save(...)
+      - pattern-not: |
+          $MODEL.objects.select_for_update(...).select_related(...).get(pk=$OBJ.pk)
+          ...
+          $OBJ.refresh_from_db(...)
+          ...
+          $OBJ.save(...)

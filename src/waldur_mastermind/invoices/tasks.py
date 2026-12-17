@@ -555,11 +555,15 @@ def expire_overdue_credits(effective_date, customer=None):
     ``customer`` only when given. Unlike set_to_zero_overdue_credits it takes
     a future date: the billing simulation closes a month that has not ended,
     inside a transaction it rolls back."""
-    customer_credits = models.CustomerCredit.objects.select_for_update().filter(
-        end_date__lt=effective_date
+    customer_credits = (
+        models.CustomerCredit.objects.select_for_update()
+        .filter(end_date__lt=effective_date)
+        .order_by("pk")
     )
-    project_credits = models.ProjectCredit.objects.select_for_update().filter(
-        end_date__lt=effective_date
+    project_credits = (
+        models.ProjectCredit.objects.select_for_update()
+        .filter(end_date__lt=effective_date)
+        .order_by("pk")
     )
     if customer is not None:
         customer_credits = customer_credits.filter(customer=customer)

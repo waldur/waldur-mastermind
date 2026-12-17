@@ -15,6 +15,7 @@ from rest_framework.exceptions import ValidationError
 
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist.tests import factories as checklist_factories
+from waldur_core.core.tests.concurrency import capture_row_locks
 from waldur_mastermind.proposal import (
     models,
     reports,
@@ -503,18 +504,13 @@ class ScaleLockTest(test.APITestCase):
 
     def locks(self, request):
         """``request``'s response, and the rows it locks by table, in order."""
-        with CaptureQueriesContext(connection) as captured:
+        with capture_row_locks() as captured:
             response = request()
-        locked = []
-        for query in captured.captured_queries:
-            sql = query["sql"]
-            if not sql.endswith(("FOR UPDATE", "FOR NO KEY UPDATE")):
-                continue
-            locked += [
-                table
-                for table in ("proposal_call", "proposal_review")
-                if f'FROM "{table}"' in sql
-            ]
+        locked = [
+            event.table
+            for event in captured.select_events
+            if event.table in ("proposal_call", "proposal_review")
+        ]
         return response, locked
 
     def test_a_score_is_checked_against_the_scale_as_saved(self):

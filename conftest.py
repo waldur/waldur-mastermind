@@ -3,12 +3,39 @@ import logging
 import pytest
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.lock_guardrails import (
+    SignalLockInversion,
+    detect_signal_lock_inversions,
+    guard_unordered_multi_row_for_update,
+)
 from waldur_core.permissions import global_scope
 from waldur_core.permissions.enums import (
     ROLE_DEFINING_PERMISSIONS,
     TEAM_VIEW_PERMISSIONS,
 )
 from waldur_core.permissions.models import RoleManager
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--no-lock-guardrails",
+        action="store_true",
+        default=False,
+        help="Disable runtime unordered multi-row SELECT FOR UPDATE guardrail.",
+    )
+    parser.addoption(
+        "--check-signal-locks",
+        action="store",
+        nargs="?",
+        const="report",
+        default=None,
+        choices=("report", "strict"),
+        help=(
+            "Detect synchronous pre_save/post_save/post_delete receivers acquiring "
+            "row locks on unlocked foreign tables ('report' prints summary, "
+            "'strict' fails immediately)."
+        ),
+    )
 
 
 def pytest_configure(config):
@@ -171,3 +198,60 @@ def _eager_offering_api_key_models(monkeypatch):
         "delay",
         lambda *args, **kwargs: tasks.send_offering_api_key_models(*args, **kwargs),
     )
+
+
+_SIGNAL_LOCK_INVERSIONS: list[SignalLockInversion] = []
+
+
+def pytest_sessionstart(session):
+    _SIGNAL_LOCK_INVERSIONS.clear()
+
+
+@pytest.fixture(autouse=True)
+def _unordered_multi_row_for_update_guard(request):
+    # Guards the main test thread's default connection; worker threads spawned
+    # inside TransactionTestCase use separate thread-local connections.
+    if request.config.getoption("--no-lock-guardrails", default=False):
+        yield
+        return
+    with guard_unordered_multi_row_for_update():
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _signal_lock_inversion_detector(request):
+    mode = request.config.getoption("--check-signal-locks", default=None)
+    if mode is None:
+        yield
+        return
+    with detect_signal_lock_inversions(
+        strict=(mode == "strict"),
+        test_node=request.node.nodeid,
+    ) as report:
+        yield
+    _SIGNAL_LOCK_INVERSIONS.extend(report.inversions)
+
+
+def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    if config.getoption("--check-signal-locks", default=None) is None:
+        return
+    seen: set[tuple[str, str, str, str]] = set()
+    unique: list[SignalLockInversion] = []
+    for item in _SIGNAL_LOCK_INVERSIONS:
+        if item.edge_key not in seen:
+            seen.add(item.edge_key)
+            unique.append(item)
+    terminalreporter.write_sep("=", "Signal lock inversion summary")
+    if not unique:
+        terminalreporter.write_line(
+            "No signal-origin foreign-table lock inversions detected."
+        )
+        return
+    terminalreporter.write_line(
+        f"Detected {len(unique)} unique signal-origin foreign-table lock edge(s):"
+    )
+    for item in unique:
+        terminalreporter.write_line(
+            f"  - {item.signal_name}({item.sender_table}) -> {item.mode} {item.target_table} "
+            f"[{item.test_node}]"
+        )

@@ -390,8 +390,10 @@ def rename_component_type(offering, old_type: str, new_type: str) -> None:
     """Move the limits, usage and daily rows of ``offering``'s keys to a renamed component type."""
     # Locked, as a usage report locks the key: one running meanwhile would
     # otherwise write the old type back, or lose its amount.
-    keys = models.ResourceApiKey.objects.select_for_update().filter(
-        resource__offering=offering
+    keys = (
+        models.ResourceApiKey.objects.select_for_update()
+        .filter(resource__offering=offering)
+        .order_by("pk")
     )
     for api_key in keys:
         changed = []
