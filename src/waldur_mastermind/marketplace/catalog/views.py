@@ -89,6 +89,7 @@ from waldur_mastermind.marketplace.catalog import (
     offering_checks,
     offering_lint,
     offering_resources,
+    pat_catalog,
 )
 from waldur_mastermind.marketplace.catalog import exporting as catalog_exporting
 from waldur_mastermind.marketplace.catalog import filters as catalog_filters
@@ -2645,6 +2646,9 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
     filterset_class = catalog_filters.PublicOfferingFilter
     facet_fields = catalog_filters.OFFERING_FACETS
     permission_classes = []
+    # A bound personal access token sees the shared offerings here, not only
+    # those its binding reaches: see the Offering rule in core_hooks.
+    pat_public_catalog = True
 
     # Read actions that look the offering up as retrieve does; they show only
     # the plans the caller may order.
@@ -2712,6 +2716,7 @@ class PublicOfferingViewSet(FacetsMixin, rf_viewsets.ReadOnlyModelViewSet):
             plan = catalog_utils.get_plans_available_for_user(
                 offering=offering,
                 user=request.user,
+                organization_groups=pat_catalog.plan_organization_groups(request, self),
             ).get(uuid=plan_uuid)
             serializer = catalog_serializers.BasePublicPlanSerializer(
                 plan, context=self.get_serializer_context()

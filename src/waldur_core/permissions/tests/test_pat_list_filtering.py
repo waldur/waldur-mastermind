@@ -15,7 +15,7 @@ from rest_framework.authtoken.models import Token
 from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import PersonalAccessToken
 from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.fixtures import CustomerRole
+from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.proposal.tests import factories as proposal_factories
@@ -302,17 +302,332 @@ class PATListFilterMarketplaceTest(test.APITestCase):
         )
 
     def test_offering_list_filtered_by_customer_binding(self):
+        # The provider list: the public catalog shows every shared offering
+        # to a bound token (#1705).
         pat = _create_pat(
             self.staff,
-            scopes=[PermissionEnum.LIST_PROJECTS.value],
+            scopes=STAFF_LIST_PROJECTS,
             bindings=[self.bound_customer],
         )
         self.client.credentials(HTTP_AUTHORIZATION=_auth_header(pat))
-        response = self.client.get("/api/marketplace-public-offerings/")
+        response = self.client.get("/api/marketplace-provider-offerings/")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         uuids = {row["uuid"] for row in response.data}
         self.assertIn(self.bound_offering.uuid.hex, uuids)
         self.assertNotIn(self.other_offering.uuid.hex, uuids)
+
+
+@override_config(PAT_ENABLED=True, ANONYMOUS_USER_CAN_VIEW_OFFERINGS=True)
+class PATListFilterPublicCatalogTest(test.APITestCase):
+    """A token bound to the consumer side reads the public catalog (#1705).
+
+    A binding narrows what a token acts on. The catalog is readable without
+    credentials, so a consumer-side binding must not hide another provider's
+    shared offering from it.
+    """
+
+    def setUp(self):
+        self.owner = structure_factories.UserFactory(
+            can_use_personal_access_tokens=True
+        )
+        Token.objects.get_or_create(user=self.owner)
+        self.bound_customer = structure_factories.CustomerFactory()
+        self.bound_customer.add_user(self.owner, CustomerRole.OWNER)
+        self.bound_project = structure_factories.ProjectFactory(
+            customer=self.bound_customer
+        )
+        self.provider_offering = marketplace_factories.OfferingFactory(shared=True)
+        self.plan = marketplace_factories.PlanFactory(offering=self.provider_offering)
+        # Another organization the owner belongs to, with a private offering:
+        # visible to the owner's session, but outside the token's binding.
+        self.other_customer = structure_factories.CustomerFactory()
+        self.other_customer.add_user(self.owner, CustomerRole.OWNER)
+        self.private_offering = marketplace_factories.OfferingFactory(
+            customer=self.other_customer, shared=False
+        )
+        marketplace_factories.PlanFactory(offering=self.private_offering)
+
+    def use_token(self, binding):
+        pat = _create_pat(
+            self.owner,
+            scopes=[PermissionEnum.LIST_PROJECTS.value],
+            bindings=[binding],
+        )
+        self.client.force_authenticate(None)
+        self.client.credentials(HTTP_AUTHORIZATION=_auth_header(pat))
+
+    def get(self, path):
+        response = self.client.get(f"/api/marketplace-public-offerings/{path}")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return response.data
+
+    def assert_reads_provider_offering(self):
+        uuids = {row["uuid"] for row in self.get("")}
+        self.assertIn(self.provider_offering.uuid.hex, uuids)
+        offering = self.provider_offering.uuid.hex
+        detail = self.get(f"{offering}/")
+        plans = self.get(f"{offering}/plans/")
+        plan = self.get(f"{offering}/plans/{self.plan.uuid.hex}/")
+
+        self.client.credentials()
+        anonymous = self.get(f"{offering}/")
+        self.assertEqual(
+            [p["url"] for p in detail["plans"]],
+            [p["url"] for p in anonymous["plans"]],
+        )
+        self.assertEqual(
+            [p["url"] for p in plans], [p["url"] for p in anonymous["plans"]]
+        )
+        self.assertEqual(plan["url"], anonymous["plans"][0]["url"])
+
+    def test_customer_bound_token_reads_another_providers_offering(self):
+        self.use_token(self.bound_customer)
+        self.assert_reads_provider_offering()
+
+    def test_project_bound_token_reads_another_providers_offering(self):
+        self.use_token(self.bound_project)
+        self.assert_reads_provider_offering()
+
+    def test_bound_token_sees_every_offering_an_anonymous_request_sees(self):
+        anonymous = {row["uuid"] for row in self.get("")}
+        self.use_token(self.bound_customer)
+        self.assertLessEqual(anonymous, {row["uuid"] for row in self.get("")})
+
+    def test_private_offering_outside_binding_stays_hidden(self):
+        self.use_token(self.bound_customer)
+        uuids = {row["uuid"] for row in self.get("")}
+        self.assertNotIn(self.private_offering.uuid.hex, uuids)
+        response = self.client.get(
+            f"/api/marketplace-public-offerings/{self.private_offering.uuid.hex}/"
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_private_offering_reachable_through_binding_is_shown(self):
+        self.use_token(self.other_customer)
+        uuids = {row["uuid"] for row in self.get("")}
+        self.assertIn(self.private_offering.uuid.hex, uuids)
+
+    def use_session(self):
+        self.client.credentials()
+        self.client.force_authenticate(self.owner)
+
+    def list_uuids(self):
+        return {row["uuid"] for row in self.get("")}
+
+    def grouped_offering(self, group, **kwargs):
+        offering = marketplace_factories.OfferingFactory(shared=True, **kwargs)
+        offering.organization_groups.add(group)
+        marketplace_factories.PlanFactory(offering=offering)
+        return offering
+
+    def grouped_plan(self, group):
+        plan = marketplace_factories.PlanFactory(offering=self.provider_offering)
+        plan.organization_groups.add(group)
+        return plan
+
+    def add_groups(self):
+        # The owner's other organization is in other_group, the bound one in
+        # bound_group.
+        self.other_group = structure_factories.OrganizationGroupFactory()
+        self.other_customer.organization_groups.add(self.other_group)
+        self.bound_group = structure_factories.OrganizationGroupFactory()
+        self.bound_customer.organization_groups.add(self.bound_group)
+
+    def test_plans_of_other_organizations_groups_stay_hidden(self):
+        self.add_groups()
+        other_plan = self.grouped_plan(self.other_group)
+        bound_plan = self.grouped_plan(self.bound_group)
+        offering = self.provider_offering.uuid.hex
+
+        self.use_session()
+        session_urls = " ".join(p["url"] for p in self.get(f"{offering}/")["plans"])
+        self.assertIn(other_plan.uuid.hex, session_urls)
+
+        self.use_token(self.bound_customer)
+        for plans in (
+            self.get(f"{offering}/")["plans"],
+            self.get(f"{offering}/plans/"),
+        ):
+            urls = " ".join(p["url"] for p in plans)
+            self.assertIn(self.plan.uuid.hex, urls)
+            self.assertIn(bound_plan.uuid.hex, urls)
+            self.assertNotIn(other_plan.uuid.hex, urls)
+        response = self.client.get(
+            f"/api/marketplace-public-offerings/{offering}/plans/{other_plan.uuid.hex}/"
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_project_bound_token_sees_plans_of_its_organizations_group(self):
+        self.add_groups()
+        bound_plan = self.grouped_plan(self.bound_group)
+        self.use_token(self.bound_project)
+        offering = self.provider_offering.uuid.hex
+        urls = " ".join(p["url"] for p in self.get(f"{offering}/")["plans"])
+        self.assertIn(bound_plan.uuid.hex, urls)
+
+    @override_config(RESTRICTED_OFFERING_VISIBILITY_MODE="hide_inaccessible")
+    def test_hiding_mode_hides_offerings_of_other_organizations_groups(self):
+        self.add_groups()
+        other_grouped = self.grouped_offering(self.other_group)
+        bound_grouped = self.grouped_offering(self.bound_group)
+
+        self.use_session()
+        self.assertIn(other_grouped.uuid.hex, self.list_uuids())
+
+        self.use_token(self.bound_customer)
+        uuids = self.list_uuids()
+        self.assertIn(bound_grouped.uuid.hex, uuids)
+        self.assertIn(self.provider_offering.uuid.hex, uuids)
+        self.assertNotIn(other_grouped.uuid.hex, uuids)
+
+        self.use_token(self.other_customer)
+        self.assertIn(other_grouped.uuid.hex, self.list_uuids())
+
+    def test_show_all_mode_keeps_grouped_offering_that_anonymous_sees(self):
+        self.add_groups()
+        other_grouped = self.grouped_offering(self.other_group)
+        self.assertIn(other_grouped.uuid.hex, self.list_uuids())
+        self.use_token(self.bound_customer)
+        self.assertIn(other_grouped.uuid.hex, self.list_uuids())
+
+    def test_role_restricted_offering_needs_the_role_within_the_binding(self):
+        admin_project = structure_factories.ProjectFactory(customer=self.other_customer)
+        admin_project.add_user(self.owner, ProjectRole.ADMIN)
+        restricted = marketplace_factories.OfferingFactory(
+            shared=True,
+            plugin_options={"restricted_to_roles": [ProjectRole.ADMIN.name]},
+        )
+        marketplace_factories.PlanFactory(offering=restricted)
+
+        self.use_session()
+        self.assertIn(restricted.uuid.hex, self.list_uuids())
+
+        self.use_token(self.bound_customer)
+        self.assertNotIn(restricted.uuid.hex, self.list_uuids())
+
+        self.use_token(admin_project)
+        self.assertIn(restricted.uuid.hex, self.list_uuids())
+
+    def test_role_restricted_offering_held_on_bound_organization_is_shown(self):
+        restricted = marketplace_factories.OfferingFactory(
+            shared=True,
+            plugin_options={"restricted_to_roles": [CustomerRole.OWNER.name]},
+        )
+        marketplace_factories.PlanFactory(offering=restricted)
+        self.use_token(self.bound_customer)
+        self.assertIn(restricted.uuid.hex, self.list_uuids())
+
+    def test_resource_offering_details_are_not_narrowed(self):
+        # Outside the public catalog the plans are the user's, as before.
+        CustomerRole.OWNER.add_permission(PermissionEnum.LIST_RESOURCES)
+        self.add_groups()
+        other_plan = self.grouped_plan(self.other_group)
+        resource = marketplace_factories.ResourceFactory(
+            project=self.bound_project,
+            offering=self.provider_offering,
+            plan=other_plan,
+        )
+        self.use_session()
+        response = self.client.get(
+            f"/api/marketplace-resources/{resource.uuid.hex}/offering/"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.use_token(self.bound_project)
+        response = self.client.get(
+            f"/api/marketplace-resources/{resource.uuid.hex}/offering/"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        urls = " ".join(p["url"] for p in response.data["plans"])
+        self.assertIn(other_plan.uuid.hex, urls)
+
+    def test_staff_token_plans_are_not_narrowed(self):
+        self.add_groups()
+        unrelated_plan = self.grouped_plan(
+            structure_factories.OrganizationGroupFactory()
+        )
+        staff = structure_factories.UserFactory(
+            is_staff=True, can_use_personal_access_tokens=True
+        )
+        Token.objects.get_or_create(user=staff)
+        pat = _create_pat(
+            staff, scopes=STAFF_LIST_PROJECTS, bindings=[self.bound_customer]
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=_auth_header(pat))
+        detail = self.get(f"{self.provider_offering.uuid.hex}/")
+        urls = " ".join(p["url"] for p in detail["plans"])
+        self.assertIn(unrelated_plan.uuid.hex, urls)
+
+    @override_config(RESTRICTED_OFFERING_VISIBILITY_MODE="hide_inaccessible")
+    def test_hiding_mode_hides_offering_without_a_plan_of_the_binding(self):
+        self.add_groups()
+        offering = marketplace_factories.OfferingFactory(shared=True)
+        plan = marketplace_factories.PlanFactory(offering=offering)
+        plan.organization_groups.add(self.other_group)
+
+        self.use_session()
+        self.assertIn(offering.uuid.hex, self.list_uuids())
+
+        self.use_token(self.bound_customer)
+        self.assertNotIn(offering.uuid.hex, self.list_uuids())
+
+        self.use_token(self.other_customer)
+        self.assertIn(offering.uuid.hex, self.list_uuids())
+
+    def test_role_restricted_offering_consumed_in_bound_project_is_shown(self):
+        restricted = marketplace_factories.OfferingFactory(
+            shared=True,
+            plugin_options={"restricted_to_roles": [ProjectRole.ADMIN.name]},
+        )
+        marketplace_factories.PlanFactory(offering=restricted)
+        marketplace_factories.ResourceFactory(
+            project=self.bound_project, offering=restricted
+        )
+        # The session keeps a consumed offering in a project where the user
+        # holds a role; this one is not among those the offering lists.
+        self.bound_project.add_user(self.owner, ProjectRole.MANAGER)
+
+        self.use_session()
+        self.assertIn(restricted.uuid.hex, self.list_uuids())
+
+        self.use_token(self.bound_project)
+        self.assertIn(restricted.uuid.hex, self.list_uuids())
+
+    def test_role_on_organization_without_projects_counts(self):
+        # An owner setting up a new organization finds what to order into its
+        # first project.
+        fresh = structure_factories.CustomerFactory()
+        fresh.add_user(self.owner, CustomerRole.OWNER)
+        restricted = marketplace_factories.OfferingFactory(
+            shared=True,
+            plugin_options={"restricted_to_roles": [CustomerRole.OWNER.name]},
+        )
+        marketplace_factories.PlanFactory(offering=restricted)
+        self.use_token(fresh)
+        self.assertIn(restricted.uuid.hex, self.list_uuids())
+
+    def test_role_on_sibling_project_does_not_count_for_project_binding(self):
+        sibling = structure_factories.ProjectFactory(customer=self.bound_customer)
+        sibling.add_user(self.owner, ProjectRole.ADMIN)
+        restricted = marketplace_factories.OfferingFactory(
+            shared=True,
+            plugin_options={"restricted_to_roles": [ProjectRole.ADMIN.name]},
+        )
+        marketplace_factories.PlanFactory(offering=restricted)
+
+        self.use_token(self.bound_project)
+        self.assertNotIn(restricted.uuid.hex, self.list_uuids())
+
+        # Bound to the organization, the token can order in the sibling.
+        self.use_token(self.bound_customer)
+        self.assertIn(restricted.uuid.hex, self.list_uuids())
+
+    def test_provider_offerings_keep_the_binding_filter(self):
+        self.use_token(self.bound_customer)
+        response = self.client.get("/api/marketplace-provider-offerings/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        uuids = {row["uuid"] for row in response.data}
+        self.assertNotIn(self.private_offering.uuid.hex, uuids)
+        self.assertNotIn(self.provider_offering.uuid.hex, uuids)
 
 
 @override_config(PAT_ENABLED=True)

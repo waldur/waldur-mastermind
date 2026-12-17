@@ -99,6 +99,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import (
     offering_checks,
     offering_resources,
+    pat_catalog,
     spending_periods,
 )
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
@@ -3954,10 +3955,15 @@ class PublicOfferingDetailsSerializer(ProviderOfferingDetailsSerializer):
 
     @extend_schema_field(BasePublicPlanSerializer(many=True))
     def get_filtered_plans(self, offering: catalog_models.Offering):
-        customer_uuid = self.context["request"].GET.get("allowed_customer_uuid")
-        user = self.context["request"].user
+        request = self.context["request"]
+        customer_uuid = request.GET.get("allowed_customer_uuid")
         qs = catalog_utils.get_plans_available_for_user(
-            user=user, offering=offering, allowed_customer_uuid=customer_uuid
+            user=request.user,
+            offering=offering,
+            allowed_customer_uuid=customer_uuid,
+            organization_groups=pat_catalog.plan_organization_groups(
+                request, self.context.get("view")
+            ),
         )
         return BasePublicPlanSerializer(qs, many=True, context=self.context).data
 
@@ -4024,7 +4030,13 @@ class PublicOfferingDetailsSerializer(ProviderOfferingDetailsSerializer):
             ):
                 return False
         # Check if user has accessible plans for this offering
-        plans = catalog_utils.get_plans_available_for_user(request.user, offering)
+        plans = catalog_utils.get_plans_available_for_user(
+            request.user,
+            offering,
+            organization_groups=pat_catalog.plan_organization_groups(
+                request, self.context.get("view")
+            ),
+        )
         return plans.filter(archived=False).exists()
 
     @extend_schema_field(serializers.BooleanField())

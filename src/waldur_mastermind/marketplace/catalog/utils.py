@@ -154,27 +154,34 @@ def offering_owns_pricing(offering: catalog_models.Offering) -> bool:
 
 
 def get_plans_available_for_user(
-    user, offering, allowed_customer_uuid=None, without_parents_plan=False
+    user,
+    offering,
+    allowed_customer_uuid=None,
+    without_parents_plan=False,
+    organization_groups=None,
 ):
+    """Plans of ``offering`` the user may see. ``organization_groups``, when
+    given, replaces the user's own groups: a token bound to organizations sees
+    only the plans of theirs (``pat_catalog.plan_organization_groups``)."""
     if without_parents_plan:
         qs = offering.plans.all()
     else:
         qs = (offering.parent or offering).plans.all()
 
     if user.is_anonymous:
-        qs = qs.filter(organization_groups__isnull=True)
-    elif user.is_staff or user.is_support:
-        pass
-    elif allowed_customer_uuid:
-        qs = qs.filter(
-            Q(organization_groups__isnull=True)
-            | Q(organization_groups__in=get_organization_groups(user))
-        ).filter_for_customer(allowed_customer_uuid)
-    else:
-        qs = qs.filter(
-            Q(organization_groups__isnull=True)
-            | Q(organization_groups__in=get_organization_groups(user))
+        return _with_plan_serialization_hints(
+            qs.filter(organization_groups__isnull=True)
         )
+    if organization_groups is None:
+        if user.is_staff or user.is_support:
+            return _with_plan_serialization_hints(qs)
+        organization_groups = get_organization_groups(user)
+    qs = qs.filter(
+        Q(organization_groups__isnull=True)
+        | Q(organization_groups__in=organization_groups)
+    )
+    if allowed_customer_uuid:
+        qs = qs.filter_for_customer(allowed_customer_uuid)
 
     return _with_plan_serialization_hints(qs)
 

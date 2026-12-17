@@ -84,6 +84,16 @@ def _bindings_by_type(auth) -> dict[str, set[int]]:
     return by_type
 
 
+def pat_bindings(request) -> dict[str, set[int]] | None:
+    """The bindings of the personal access token behind ``request``, as
+    ``{type_key: {object_ids}}``, or None when the request is not
+    authenticated by a token bound to entities."""
+    auth = getattr(request, "auth", None)
+    if not is_pat_auth(auth) or not _pat_allowed_pairs(auth):
+        return None
+    return _bindings_by_type(auth)
+
+
 class PATScopeListFilter(BaseFilterBackend):
     """DRF filter backend: restrict list & detail querysets by PAT bindings.
 

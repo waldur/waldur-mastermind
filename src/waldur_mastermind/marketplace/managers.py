@@ -245,6 +245,8 @@ class OfferingQuerySet(django_models.QuerySet):
         connected_customers = get_connected_customers(user)
         connected_offerings = get_connected_offerings(user)
 
+        # catalog.pat_catalog.shared_offerings_q narrows this for a token
+        # bound to organizations by the same modes: change the two together.
         visibility_mode = getattr(
             config, "RESTRICTED_OFFERING_VISIBILITY_MODE", "show_all"
         )

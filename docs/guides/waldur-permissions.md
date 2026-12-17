@@ -758,6 +758,36 @@ backends. Detail endpoints inherit the same narrowing because DRF's
 | `proposal.Call` | `call` (no ancestor inheritance) |
 | `proposal.Proposal` | `proposal` (no ancestor inheritance) |
 
+**Public catalog**: on a view that sets `pat_public_catalog = True` — the
+`marketplace-public-offerings` endpoints, including `k8s_sites` — the
+`Offering` rule also keeps the shared offerings that the organizations the
+token is bound to could see, so a token bound to a consumer organization or
+project can still find what to order. The view has already limited its
+queryset to what the user may see, so this only narrows it:
+
+- The bound organizations are those the token names, plus the organizations
+  of bound projects and service providers. Organization groups count only
+  through them, not through the user's other organizations.
+- In the `hide_inaccessible` and `require_membership` visibility modes, a
+  shared offering needs no organization groups or one of the bound ones, and
+  an unarchived plan with no groups or one of the bound ones.
+- An offering restricted to roles is kept if the user holds a listed role
+  where the token can order, or has a resource of it there. The token can
+  order in a bound project, or in any project of an organization bound
+  directly or through a service provider; a role counts on such a project or
+  on its organization, as order creation checks it, and on an organization
+  bound directly or through a service provider even before it has a project.
+  A project binding does not lend its organization's other projects.
+- The catalog's plan lists (offering details, `plans/`, `plans/<uuid>/` and
+  `is_accessible`) show a bound token only the plans with no organization
+  groups or one of the bound organizations' groups that is also the user's.
+  The same serializer elsewhere, such as a resource's `offering/` details,
+  shows the user's plans as before.
+
+Staff and support are not narrowed. Non-shared offerings still need a binding
+that reaches them, and `marketplace-provider-offerings` applies the rule
+unchanged. The rules live in `marketplace.catalog.pat_catalog`.
+
 Apps register rules for their own models from `ready()`:
 `structure.AccessSubnet` is reachable from `customer` only, and
 `matrix_chat.MatrixHistoryExport` from the room's `customer` or `project`.
