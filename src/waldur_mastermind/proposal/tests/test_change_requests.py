@@ -8,8 +8,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core import mail
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import connection, transaction
-from django.test.utils import CaptureQueriesContext
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import status, test
 from rest_framework.exceptions import ValidationError
@@ -18,6 +17,7 @@ from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.core.models import Notification
+from waldur_core.core.tests.concurrency import capture_row_locks
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import Event, NotificationDelivery
 from waldur_core.permissions.enums import PermissionEnum
@@ -482,18 +482,12 @@ class ChangeRequestEditGatesTest(ChangeRequestBase):
         request that allowed it has closed."""
         self.request_changes(parts=["documents"])
         self.proposal.refresh_from_db()
-        with CaptureQueriesContext(connection) as queries:
+        with capture_row_locks() as locks:
             with transaction.atomic():
                 change_requests.require_applicant_may_edit(
                     self.proposal, ChangeRequestParts.DOCUMENTS
                 )
-        self.assertTrue(
-            any(
-                'FROM "proposal_proposal"' in query["sql"]
-                and "FOR UPDATE" in query["sql"]
-                for query in queries.captured_queries
-            )
-        )
+        self.assertIn(models.Proposal._meta.db_table, locks.select_tables)
 
     def test_the_applicant_does_not_add_an_evaluator_to_the_team(self):
         reviewer = self.fixture.reviewer_1

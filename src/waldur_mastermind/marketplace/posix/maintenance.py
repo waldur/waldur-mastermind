@@ -25,15 +25,14 @@ from collections import defaultdict
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
+from waldur_mastermind.marketplace.accounts import locks as accounts_locks
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
-from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.posix import models as posix_models
 
 from . import ids as posix_ids
@@ -148,42 +147,15 @@ def _metadata_changes(offering_user, uid, gid):
 
 def _apply_metadata_changes(offering_user, changes):
     with transaction.atomic():
-        # Lock any candidate ServiceProviderAccount before OfferingUser so the
-        # parent-first lock order holds even if offering_user was concurrently
-        # adopted after being loaded.
-        offering_customer_ids = catalog_models.Offering.objects.filter(
-            pk=offering_user.offering_id
-        ).values("customer_id")
-        parent_filter = Q(
-            service_provider__customer_id__in=offering_customer_ids,
-            user_id=offering_user.user_id,
+        locked, parent = accounts_locks.lock_offering_user_with_parents(
+            offering_user, select_related=(), parent_select_related=()
         )
-        if offering_user.service_provider_account_id is not None:
-            parent_filter |= Q(pk=offering_user.service_provider_account_id)
-        locked_parents = {
-            account.pk: account
-            for account in accounts_models.ServiceProviderAccount.objects.select_for_update(
-                of=("self",)
-            )
-            .filter(parent_filter)
-            .order_by("pk")
-        }
-        locked = accounts_models.OfferingUser.objects.select_for_update(
-            of=("self",)
-        ).get(pk=offering_user.pk)
 
-        if locked.is_provider_backed and locked.service_provider_account_id is not None:
+        if locked.is_provider_backed and parent is not None:
             # A backed offering user's backend_metadata is a cache owned by its
             # ServiceProviderAccount; writing the child directly is refused by
             # OfferingUser._refuse_delegated_write(). Write the parent first
             # and propagate down.
-            parent = locked_parents.get(locked.service_provider_account_id)
-            if parent is None:
-                parent = (
-                    accounts_models.ServiceProviderAccount.objects.select_for_update(
-                        of=("self",)
-                    ).get(pk=locked.service_provider_account_id)
-                )
             parent_metadata = dict(parent.backend_metadata or {})
             for change in changes:
                 parent_metadata[change["metadata_key"]] = change["new_value"]

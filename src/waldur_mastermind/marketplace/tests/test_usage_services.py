@@ -7,12 +7,11 @@ import types
 from decimal import Decimal
 from unittest import mock
 
-from django.db import connection
 from django.test import SimpleTestCase, TestCase
-from django.test.utils import CaptureQueriesContext
 from freezegun import freeze_time
 from rest_framework import exceptions as rf_exceptions
 
+from waldur_core.core.tests.concurrency import capture_row_locks
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace.enums import (
     BillingTypes,
@@ -270,18 +269,6 @@ class UsageServicesTest(TestCase):
         )
         self.assertEqual(backfilled.usage, Decimal("5"))
 
-    def _locked_tables(self, queries):
-        """The tables of the ``FOR UPDATE`` statements, in the order they ran."""
-        tables = []
-        for query in queries:
-            sql = query["sql"]
-            if "FOR UPDATE" not in sql:
-                continue
-            table = sql.split(" FROM ", 1)[1].split()[0].strip('"')
-            if table not in tables:
-                tables.append(table)
-        return tables
-
     def test_usage_commands_lock_usage_rows_before_the_resource(self):
         # Every other ComponentUsage writer holds the row when its post_save
         # handler locks the resource; locking the resource first would
@@ -294,24 +281,24 @@ class UsageServicesTest(TestCase):
             date=datetime.datetime(2026, 10, 1, tzinfo=datetime.UTC),
             usage=Decimal("1"),
         )
-        expected = ["marketplace_componentusage", "marketplace_resource"]
+        expected = [usage_models.ComponentUsage, resources_models.Resource]
 
-        with CaptureQueriesContext(connection) as ctx:
+        with capture_row_locks() as locks:
             usage_services.record_usage(
                 plan_period=self.plan_period,
                 date=datetime.datetime(2026, 10, 15, 12, 0, tzinfo=datetime.UTC),
                 user=self.fixture.staff,
                 usages=[{"type": self.component.type, "amount": Decimal("2")}],
             )
-        self.assertEqual(self._locked_tables(ctx.captured_queries)[:2], expected)
+        locks.assert_order(expected, prefix=True, unique=True)
 
-        with CaptureQueriesContext(connection) as ctx:
+        with capture_row_locks() as locks:
             usage_services.record_user_usages(
                 component_usage=cu,
                 usages=[{"username": "alice", "usage": Decimal("1")}],
                 actor=self.fixture.staff,
             )
-        self.assertEqual(self._locked_tables(ctx.captured_queries)[:2], expected)
+        locks.assert_order(expected, prefix=True, unique=True)
 
 
 class SpendingLimitsServiceTest(TestCase):

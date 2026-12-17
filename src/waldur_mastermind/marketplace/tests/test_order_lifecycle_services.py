@@ -3,17 +3,14 @@ order lifecycle commands and unified completion coordinator in orders.services."
 
 import ast
 import datetime
-import re
 import threading
-import time
 from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
 from dateutil.relativedelta import relativedelta
-from django.db import connection, transaction
+from django.db import transaction
 from django.test import SimpleTestCase, TransactionTestCase
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import serializers
@@ -21,6 +18,11 @@ from rest_framework import test as rf_test
 
 from waldur_core.core import events as domain_events
 from waldur_core.core.exceptions import IncorrectStateException
+from waldur_core.core.tests.concurrency import (
+    capture_row_locks,
+    run_concurrently,
+    wait_until_blocked_on_us,
+)
 from waldur_core.logging import models as logging_models
 from waldur_core.logging.enums import EventType
 from waldur_core.structure.tests import fixtures as structure_fixtures
@@ -523,16 +525,6 @@ class UnifiedOrderSettlementParityTest(rf_test.APITestCase):
             )
 
 
-def _row_lock_tables(queries) -> list[str]:
-    """The table of each ``SELECT ... FOR UPDATE`` in ``queries``, in order."""
-    tables = []
-    for query in queries:
-        sql = query["sql"]
-        if "FOR UPDATE" in sql:
-            tables.append(re.search(r'FROM "(\w+)"', sql).group(1))
-    return tables
-
-
 class OrderCommandLockOrderTest(rf_test.APITestCase):
     """Every order command locks the order's Resource before the Order.
 
@@ -623,8 +615,6 @@ class OrderCommandLockOrderTest(rf_test.APITestCase):
                 lambda o: orders_services.retry_order(order=o, actor=owner),
             ),
         }
-        resource_table = models.Resource._meta.db_table
-        order_table = models.Order._meta.db_table
         for name, (state, command) in commands.items():
             with self.subTest(command=name):
                 order = self.make_order(
@@ -635,12 +625,9 @@ class OrderCommandLockOrderTest(rf_test.APITestCase):
                         else ResourceStates.CREATING
                     ),
                 )
-                with CaptureQueriesContext(connection) as ctx:
+                with capture_row_locks() as locks:
                     command(order)
-                self.assertEqual(
-                    _row_lock_tables(ctx.captured_queries)[:2],
-                    [resource_table, order_table],
-                )
+                locks.assert_order([models.Resource, models.Order], prefix=True)
 
 
 class OrderCommandDeadlockTest(TransactionTestCase):
@@ -678,56 +665,24 @@ class OrderCommandDeadlockTest(TransactionTestCase):
         )
         self.reviewer = fixture.owner
 
-    @staticmethod
-    def _wait_until_another_backend_waits_on_us(timeout=10.0):
-        deadline = time.monotonic() + timeout
-        with connection.cursor() as cursor:
-            while time.monotonic() < deadline:
-                # pg_stat_activity is snapshotted once per transaction, and
-                # this runs inside the settlement's: drop the snapshot each time.
-                cursor.execute("SELECT pg_stat_clear_snapshot()")
-                cursor.execute(
-                    "SELECT count(*) FROM pg_stat_activity "
-                    "WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))"
-                )
-                if cursor.fetchone()[0]:
-                    return
-                time.sleep(0.05)
-        raise AssertionError("The command never waited on the settlement's lock.")
-
     def _race(self, command):
         settlement_holds_resource = threading.Event()
-        errors: list[BaseException] = []
 
         def settlement():
             try:
                 with transaction.atomic():
                     models.Resource.objects.select_for_update().get(pk=self.resource.pk)
                     settlement_holds_resource.set()
-                    self._wait_until_another_backend_waits_on_us()
+                    wait_until_blocked_on_us()
                     models.Order.objects.select_for_update().get(pk=self.order.pk)
-            except BaseException as exc:
-                errors.append(exc)
             finally:
                 settlement_holds_resource.set()
-                connection.close()
 
         def review():
-            try:
-                settlement_holds_resource.wait(10)
-                command(models.Order.objects.get(pk=self.order.pk))
-            except BaseException as exc:
-                errors.append(exc)
-            finally:
-                connection.close()
+            settlement_holds_resource.wait(10)
+            command(models.Order.objects.get(pk=self.order.pk))
 
-        threads = [threading.Thread(target=settlement), threading.Thread(target=review)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join(30)
-        self.assertFalse(any(thread.is_alive() for thread in threads))
-        self.assertEqual(errors, [])
+        run_concurrently(settlement, review)
 
     def test_reject_by_provider_does_not_deadlock_with_settlement(self):
         self._race(

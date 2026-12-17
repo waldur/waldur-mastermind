@@ -9,6 +9,7 @@ from django.test import TestCase
 from django.utils import timezone
 from reversion.models import Version
 
+from waldur_core.core.tests.concurrency import inject_before_lock
 from waldur_core.core.utils import get_system_robot
 from waldur_core.logging import middleware as logging_middleware
 from waldur_core.logging import models as logging_models
@@ -565,24 +566,18 @@ class TestSlurmCeleryPolicyEvaluation(TestCase):
             self.resource_high_usage, self.component, 1500
         )
 
-        real_select_for_update = marketplace_models.Resource.objects.select_for_update
-
-        def drop_usage_then_lock(*args, **kwargs):
+        def drop_usage():
             # Simulate concurrent evaluation B committing usage=0 just before
             # this evaluation acquires the row lock.
             marketplace_models.ComponentUsage.objects.filter(pk=usage.pk).update(
                 usage=Decimal("0")
             )
-            return real_select_for_update(*args, **kwargs)
 
-        with patch.object(
-            marketplace_models.Resource.objects,
-            "select_for_update",
-            side_effect=drop_usage_then_lock,
-        ):
+        with inject_before_lock(marketplace_models.Resource, drop_usage) as hook:
             tasks.evaluate_resource_against_policy(
                 str(self.resource_high_usage.uuid), str(self.policy.uuid)
             )
+        self.assertEqual(hook.triggered, 1)
 
         self.resource_high_usage.refresh_from_db()
 

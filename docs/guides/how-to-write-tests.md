@@ -55,6 +55,31 @@ Right:
     tasks.cancel_expired_invitations()
 ```
 
+## Concurrency, row locks, and TOCTOU tests
+
+Use `waldur_core.core.tests.concurrency` instead of hand-rolling SQL regexes or
+thread boilerplate when testing locking and race conditions:
+
+- `capture_row_locks()` / `assert_lock_order()` — capture `SELECT ... FOR [NO KEY] UPDATE`
+  / `FOR [KEY] SHARE` (and optionally `UPDATE`/`DELETE` with `include_dml=True`) and
+  assert table lock order and `ORDER BY` presence.
+- `inject_before_lock(Model, callback)` — simulate a concurrent DB commit right before
+  `select_for_update()` inside a fast `TestCase` (no threads or `TransactionTestCase`
+  required) to catch Domain TOCTOU and lost updates.
+- `stale_instance(obj, **updates)` — update the DB row behind an in-memory instance's
+  back and return the stale copy.
+- `run_concurrently(fn_a, fn_b)` + `wait_until_blocked_on_us()` — run real
+  multi-connection PostgreSQL race/deadlock tests in `TransactionTestCase` without
+  fragile `time.sleep()` delays.
+
+Note: pytest also runs an autouse runtime guardrail
+(`waldur_core.core.tests.lock_guardrails.guard_unordered_multi_row_for_update`)
+that fails on blocking `SELECT ... FOR [NO KEY] UPDATE` queries locking more than
+one row without an outer `ORDER BY`. Keep in mind it only triggers when test data
+matches ≥2 rows and accepts any outer `ORDER BY` (including `Meta.ordering` on a
+non-unique column such as `-created`), so treat it as a guardrail rather than a
+formal proof of deadlock freedom.
+
 ## Running tests
 
 In order to run unit tests for specific module please execute the following command.

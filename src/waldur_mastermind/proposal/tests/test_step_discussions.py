@@ -16,6 +16,7 @@ from django.utils import timezone
 from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.concurrency import capture_row_locks
 from waldur_core.core.tests.test_access_coverage import unexplained_routes
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import (
@@ -709,16 +710,10 @@ class CloseTest(DiscussionTestBase):
     def test_opening_locks_the_proposal_before_its_step(self):
         # The order a withdrawal locks them in, so that neither waits on the
         # other holding what it needs.
-        with CaptureQueriesContext(connection) as context:
+        with capture_row_locks() as locks:
             self.open_discussion()
-        locked = [
-            q["sql"].split(" FROM ")[1].split()[0].strip('"')
-            for q in context.captured_queries
-            if "FOR UPDATE" in q["sql"]
-        ]
-        self.assertEqual(
-            locked[:2],
-            ["proposal_proposal", "proposal_proposalworkflowstepinstance"],
+        locks.assert_order(
+            [models.Proposal, models.ProposalWorkflowStepInstance], prefix=True
         )
 
     def test_a_step_without_one_asks_nothing(self):
@@ -1057,27 +1052,19 @@ class RoundDiscussionTest(RoundDiscussionBase):
         )
 
     def test_opening_locks_the_steps_that_keep_it_running(self):
-        with CaptureQueriesContext(connection) as context:
+        with capture_row_locks() as locks:
             response = self.open_discussion(self.chair_a, self.panel_a)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        locked = [
-            q["sql"].split(" FROM ")[1].split()[0].strip('"')
-            for q in context.captured_queries
-            if "FOR UPDATE" in q["sql"]
-        ]
-        self.assertEqual(
-            locked[:2], ["proposal_roundstep", "proposal_proposalworkflowstepinstance"]
+        locks.assert_order(
+            [models.RoundStep, models.ProposalWorkflowStepInstance], prefix=True
         )
 
     def test_closing_locks_the_discussions_before_counting(self):
         response = self.open_discussion(self.chair_a, self.panel_a)
         discussion = models.StepDiscussion.objects.get(uuid=response.data["uuid"])
-        with CaptureQueriesContext(connection) as context:
+        with capture_row_locks() as locks:
             step_discussions.close_finished_round(self.round.pk, self.meeting.pk)
-        first = next(
-            q["sql"] for q in context.captured_queries if "FOR UPDATE" in q["sql"]
-        )
-        self.assertIn("proposal_stepdiscussion", first.split(" FROM ")[1].split()[0])
+        locks.assert_order([models.StepDiscussion], prefix=True)
         discussion.refresh_from_db()
         self.assertIsNone(discussion.closed_at)
 

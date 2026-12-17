@@ -167,8 +167,14 @@ with colocated `# ruleid:` / `# ok:` unit tests (`semgrep/*.py`). They enforce:
 
 - ORM locking & transaction safety (`select_for_update(of=("self",))` with
   `select_related()`, no `Exists()` inside `FOR UPDATE`, `.order_by("pk")` on
-  multi-row `pk__in` locks, no Celery `.delay()`/`.apply_async()` or
-  synchronous `requests`/`httpx` inside `transaction.atomic()`).
+  multi-row `pk__in` locks, no discarding `select_for_update().get(pk=obj.pk)`
+  before `obj.save()`, no Celery `.delay()`/`.apply_async()` or synchronous
+  `requests`/`httpx` inside `transaction.atomic()`). For indivisible
+  multi-table lock sequences shared across modules, put the composite helper in
+  a package `locks.py` (e.g. `waldur_core.checklist.locks.lock_checklists`,
+  `marketplace.accounts.locks.lock_offering_user_with_parents`,
+  `marketplace.usage.locks.lock_usage_and_resource`); keep ordinary single-table
+  `select_for_update()` calls inline next to their business logic.
 - Service/HTTP layering (`no-atomic-in-migrated-http-layer` for migrated
   marketplace contexts) and `event_logger.emit(..., scopes=[...])` in
   marketplace.
@@ -271,6 +277,24 @@ fixture = fixtures.ProjectFixture()
 # Use real roles
 role = CustomerRole.SUPPORT  # Not MANAGER (doesn't exist)
 ```
+
+For row-lock order, TOCTOU, and concurrency tests, use `waldur_core.core.tests.concurrency`
+(`capture_row_locks`, `assert_lock_order`, `inject_before_lock`, `stale_instance`,
+`run_concurrently`, `wait_until_blocked_on_us`) instead of ad-hoc SQL regexes or manual
+thread teardown.
+
+Runtime lock guardrails (`waldur_core.core.tests.lock_guardrails`, wired in `conftest.py`):
+
+- Unordered multi-row `SELECT ... FOR [NO KEY] UPDATE` (`rowcount > 1` without outer
+  `ORDER BY`, excluding `SKIP LOCKED`/`NOWAIT`) fails automatically during pytest runs,
+  even if production `except Exception:` swallows the error at the query site (opt out
+  locally with `allow_unordered_for_update()` or `--no-lock-guardrails`). Caveats: only
+  triggers when test data has ≥2 matching rows, and accepts any outer `ORDER BY`
+  (including `Meta.ordering` on a non-unique column like `-created`), so a passing run
+  is a regression check rather than a formal proof.
+- Run `pytest --check-signal-locks` (or `--check-signal-locks=strict`) to surface
+  synchronous `pre_save`/`post_save`/`pre_delete`/`post_delete` receivers acquiring row
+  locks on unlocked foreign tables.
 
 ### Demo Presets
 

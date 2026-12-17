@@ -12,12 +12,12 @@ from importlib import import_module
 import pytest
 from dateutil.relativedelta import relativedelta
 from django.core.files.base import ContentFile
-from django.db import connection, transaction
+from django.db import transaction
 from django.test import override_settings
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status, test
 
+from waldur_core.core.tests.concurrency import capture_row_locks
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole, CustomerRole, OfferingRole
 from waldur_core.structure.tests import factories as structure_factories
@@ -420,16 +420,13 @@ class EditAwardTest(AwardedResourcesBase):
     def test_an_edit_locks_the_decision_step_it_checks(self):
         # The expiry task locks only the step instance: an edit that checked
         # the step without locking it could commit after the step expired.
-        with CaptureQueriesContext(connection) as queries:
+        with capture_row_locks() as locks:
             response = self._patch_json({"limits": {"cpu": 40}})
 
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
-        table = models.ProposalWorkflowStepInstance._meta.db_table
-        self.assertTrue(
-            any(
-                "FOR UPDATE" in query["sql"] and f'FROM "{table}"' in query["sql"]
-                for query in queries.captured_queries
-            ),
+        self.assertIn(
+            models.ProposalWorkflowStepInstance._meta.db_table,
+            locks.select_tables,
             "the allocation decision step is not locked by the edit",
         )
 

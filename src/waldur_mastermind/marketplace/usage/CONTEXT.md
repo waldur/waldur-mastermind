@@ -21,6 +21,7 @@ Metering records how much of each component a resource or offering user has cons
 - **Read models**: `usage.models.ComponentUsage`, `usage.models.ComponentDailyUsage`, `usage.models.ComponentQuota`, `usage.models.ComponentUserUsage`, `usage.models.ComponentUserUsageLimit`, `usage.models.ComponentUsageMonthly`, `usage.models.CategoryComponentUsage`.
 - **Metering & spending-limit services/helpers**:
   - `usage.services`: transactional metering commands (`get_reportable_components_map`, `check_usage_report_invariants`, `record_usage`, `record_user_usage`, `record_user_usages`, `sync_component_usage_total`, `set_resource_spending_limits`)
+  - `usage.locks`: multi-table row-lock protocol enforcing `ComponentUsage` (PK order) -> `Resource` (`lock_usage_and_resource`)
   - `usage.daily_usage`: `has_daily_usage`, `record`, `derive_month`
   - `usage.spending_limits`: `capped_components`, `validate_resource_limits`, `period_usage`, `get_status`, `reached_limits`, `resumes_at`, `describe`
   - `usage.utils`: `import_current_usages`, `load_current_period_usages`, `get_current_period_usage`, `get_effective_component_limit`, `is_usage_over_limit_component_limit`

@@ -98,3 +98,62 @@ def ok_http_outside_atomic(requests):
         pass
     # ok: http-io-inside-atomic
     requests.post("https://example.com")
+
+
+def bad_discarded_lock_saves_stale(Model, obj):
+    with transaction.atomic():
+        # ruleid: select-for-update-result-discarded
+        Model.objects.select_for_update().get(pk=obj.pk)
+        obj.name = "updated"
+        obj.save(update_fields=["name"])
+
+
+def bad_bound_different_var_saves_stale(Model, obj):
+    with transaction.atomic():
+        # ruleid: select-for-update-result-discarded
+        locked = Model.objects.select_for_update().get(pk=obj.pk)
+        obj.name = locked.name + "!"
+        obj.save(update_fields=["name"])
+
+
+def ok_bound_lock_saves_locked(Model, obj):
+    with transaction.atomic():
+        # ok: select-for-update-result-discarded
+        locked = Model.objects.select_for_update().get(pk=obj.pk)
+        locked.name = "updated"
+        locked.save(update_fields=["name"])
+
+
+def ok_rebound_same_name_saves_locked(Model, obj):
+    with transaction.atomic():
+        # ok: select-for-update-result-discarded
+        obj = Model.objects.select_for_update().get(pk=obj.pk)
+        obj.name = "updated"
+        obj.save(update_fields=["name"])
+
+
+def ok_realiased_lock_saves_locked(Model, obj):
+    with transaction.atomic():
+        # ok: select-for-update-result-discarded
+        locked = Model.objects.select_for_update().get(pk=obj.pk)
+        obj = locked
+        obj.name = "updated"
+        obj.save(update_fields=["name"])
+
+
+def ok_parent_lock_saves_child(Parent, Child, child):
+    with transaction.atomic():
+        # ok: select-for-update-result-discarded
+        Parent.objects.select_for_update().get(pk=child.parent.pk)
+        locked_child = Child.objects.select_for_update().get(pk=child.pk)
+        locked_child.name = "updated"
+        locked_child.save(update_fields=["name"])
+
+
+def ok_discarded_lock_with_refresh(Model, obj):
+    with transaction.atomic():
+        # ok: select-for-update-result-discarded
+        Model.objects.select_for_update().get(pk=obj.pk)
+        obj.refresh_from_db()
+        obj.name = "updated"
+        obj.save(update_fields=["name"])

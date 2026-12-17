@@ -46,6 +46,7 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure.enums import ProjectKind
 from waldur_core.structure.managers import get_connected_projects
 from waldur_mastermind.marketplace import utils as marketplace_utils
+from waldur_mastermind.marketplace.accounts import locks as accounts_locks
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
@@ -566,60 +567,14 @@ def set_posix_attributes(
     )
 
     with transaction.atomic():
-        offering_id: int = getattr(offering_user, "offering_id")
-        user_id: int = getattr(offering_user, "user_id")
-        parent_pk: int | None = getattr(
-            offering_user, "service_provider_account_id", None
+        locked, parent = accounts_locks.lock_offering_user_with_parents(
+            offering_user,
+            include_posix_pools=(uidnumber is not None or primarygroup is not None),
         )
-
-        offering_customer_ids = catalog_models.Offering.objects.filter(
-            pk=offering_id
-        ).values("customer_id")
-
-        # Follow global lock order: PosixIdPool -> ServiceProviderAccount -> OfferingUser.
-        # Pre-locking candidate pools before OfferingUser serializes concurrent
-        # POSIX pins on sibling offerings of the same user so project_shared_values
-        # cannot deadlock with another pin or set_provider_username.
-        if uidnumber is not None or primarygroup is not None:
-            list(
-                posix_models.PosixIdPool.objects.select_for_update(of=("self",))
-                .filter(
-                    Q(offering_id=offering_id)
-                    | Q(service_provider__customer_id__in=offering_customer_ids)
-                )
-                .order_by("pk")
-            )
-
-        # Lock any candidate ServiceProviderAccount before OfferingUser so the
-        # parent-first lock order holds even if offering_user was stale and
-        # concurrently adopted (and so any backed sibling updated by
-        # project_shared_values already has its parent locked).
-        parent_filter = Q(
-            service_provider__customer_id__in=offering_customer_ids,
-            user_id=user_id,
-        )
-        if parent_pk is not None:
-            parent_filter |= Q(pk=parent_pk)
-        locked_parents = {
-            account.pk: account
-            for account in accounts_models.ServiceProviderAccount.objects.select_for_update(
-                of=("self",)
-            )
-            .select_related("service_provider", "user")
-            .filter(parent_filter)
-            .order_by("pk")
-        }
-        locked = _lock_offering_user(offering_user)
         if locked.state == OfferingUserStates.DELETED:
             raise IncorrectStateException(
                 _("Cannot update POSIX attributes for a deleted offering user.")
             )
-        locked_parent = locked.service_provider_account
-        parent = (
-            locked_parents.get(locked_parent.pk) if locked_parent is not None else None
-        )
-        if locked.is_provider_backed and locked_parent is not None and parent is None:
-            parent = _lock_provider_account(locked_parent.pk)
 
         base_metadata = (
             parent.backend_metadata

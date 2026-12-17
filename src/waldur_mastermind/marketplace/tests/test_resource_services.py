@@ -1,14 +1,11 @@
 """Direct tests of ``marketplace.resources.services``."""
 
 import datetime
-import re
 from datetime import timedelta
 from decimal import Decimal
 from unittest import mock
 
 from django.contrib.contenttypes.models import ContentType
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import exceptions, test
 from rest_framework.request import Request
@@ -17,6 +14,7 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from waldur_core.core import events as domain_events
 from waldur_core.core.enums import CoreStates, ReviewStates
 from waldur_core.core.exceptions import IncorrectStateException
+from waldur_core.core.tests.concurrency import capture_row_locks, stale_instance
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.user_actions.models import UserAction
 from waldur_mastermind.marketplace import models
@@ -44,19 +42,9 @@ def actor_for(user) -> OrderActor:
     return OrderActor.from_request(Request(django_request))
 
 
-def row_lock_tables(queries) -> list[str]:
-    """The table of each ``SELECT ... FOR UPDATE`` in ``queries``, in order."""
-    return [
-        re.search(r'FROM "(\w+)"', query["sql"]).group(1)
-        for query in queries
-        if "FOR UPDATE" in query["sql"]
-    ]
-
-
 def stale_copy(change_request, state):
     """``change_request`` as a view loaded it, after the database moved on."""
-    type(change_request).objects.filter(pk=change_request.pk).update(state=state)
-    return change_request
+    return stale_instance(change_request, state=state)
 
 
 class LimitChangeRequestServicesTest(test.APITestCase):
@@ -177,13 +165,11 @@ class LimitChangeRequestServicesTest(test.APITestCase):
     def test_approve_locks_the_resource_before_the_request(self):
         change_request = self.pending()
 
-        with CaptureQueriesContext(connection) as queries:
+        with capture_row_locks() as locks:
             self.approve(change_request)
 
-        locks = row_lock_tables(queries)
-        self.assertEqual(
-            locks[:2],
-            ["marketplace_resource", "marketplace_resourcelimitchangerequest"],
+        locks.assert_order(
+            [models.Resource, models.ResourceLimitChangeRequest], prefix=True
         )
 
     def test_reject_records_the_review(self):
@@ -284,14 +270,13 @@ class EndDateChangeRequestServicesTest(test.APITestCase):
     def test_approve_locks_the_resource_before_the_request(self):
         change_request = self.pending()
 
-        with CaptureQueriesContext(connection) as queries:
+        with capture_row_locks() as locks:
             services.approve_end_date_change_request(
                 change_request=change_request, user=self.approver
             )
 
-        self.assertEqual(
-            row_lock_tables(queries)[:2],
-            ["marketplace_resource", "marketplace_resourceenddatechangerequest"],
+        locks.assert_order(
+            [models.Resource, models.ResourceEndDateChangeRequest], prefix=True
         )
 
     def test_reject_records_the_review(self):
@@ -383,10 +368,10 @@ class OrderBackedCommandsTest(test.APITestCase):
         self.assertEqual(self.orders(OrderTypes.UPDATE).count(), 1)
 
     def test_limit_update_locks_the_resource_first(self):
-        with CaptureQueriesContext(connection) as queries:
+        with capture_row_locks() as locks:
             self.update_limits(self.stale())
 
-        self.assertEqual(row_lock_tables(queries)[0], "marketplace_resource")
+        locks.assert_order([models.Resource], prefix=True)
 
     def test_plan_switch_on_a_resource_that_moved_on_is_refused(self):
         stale = self.stale()
@@ -481,13 +466,10 @@ class OrderBackedCommandsTest(test.APITestCase):
         self.offering.save()
         self.move_on(ResourceStates.TERMINATED)
 
-        with CaptureQueriesContext(connection) as queries:
+        with capture_row_locks() as locks:
             services.request_restore(resource=self.stale(), actor=self.actor)
 
-        self.assertEqual(
-            row_lock_tables(queries)[:2],
-            ["marketplace_offering", "marketplace_resource"],
-        )
+        locks.assert_order([models.Offering, models.Resource], prefix=True)
 
     def test_restore_brings_a_terminated_resource_back_to_creating(self):
         self.move_on(ResourceStates.TERMINATED)
@@ -723,13 +705,10 @@ class OptionsAndReallocationCommandsTest(test.APITestCase):
         self.assertNotEqual((self.resource.options or {}).get("key"), "shared")
 
     def test_options_take_the_unique_options_lock_before_the_resource(self):
-        with CaptureQueriesContext(connection) as queries:
+        with capture_row_locks() as locks:
             self.update_options({"key": "mine"})
 
-        self.assertEqual(
-            row_lock_tables(queries)[:2],
-            ["marketplace_offering", "marketplace_resource"],
-        )
+        locks.assert_order([models.Offering, models.Resource], prefix=True)
 
     def write_options(self, options, resource=None):
         services.write_resource_options(
@@ -771,13 +750,10 @@ class OptionsAndReallocationCommandsTest(test.APITestCase):
             self.write_options({"ram": 8}, resource=stale)
 
     def test_provider_write_takes_the_unique_options_lock_first(self):
-        with CaptureQueriesContext(connection) as queries:
+        with capture_row_locks() as locks:
             self.write_options({"key": "provider"})
 
-        self.assertEqual(
-            row_lock_tables(queries)[:2],
-            ["marketplace_offering", "marketplace_resource"],
-        )
+        locks.assert_order([models.Offering, models.Resource], prefix=True)
 
     def write_state(self, state):
         models.Resource.objects.filter(pk=self.resource.pk).update(state=state)
@@ -820,12 +796,14 @@ class OptionsAndReallocationCommandsTest(test.APITestCase):
     def test_reallocation_locks_every_resource_at_once_by_primary_key(self):
         target = self.other_resource(limits={"storage": 10})
 
-        with CaptureQueriesContext(connection) as queries:
+        with capture_row_locks() as locks:
             self.reallocate(self.stale(target))
 
-        first_lock = next(q["sql"] for q in queries if "FOR UPDATE" in q["sql"])
-        self.assertIn('FROM "marketplace_resource"', first_lock)
-        self.assertIn('ORDER BY "marketplace_resource"."id"', first_lock)
+        locks.assert_order([models.Resource], prefix=True)
+        self.assertTrue(locks.select_events[0].ordered)
+        self.assertIn(
+            'ORDER BY "marketplace_resource"."id"', locks.select_events[0].sql
+        )
 
 
 class DirectCommandsTest(test.APITestCase):
@@ -1185,14 +1163,14 @@ class ProviderCommandsTest(test.APITestCase):
             resource=self.resource, name="Old", url="https://old.example.com"
         )
 
-        with CaptureQueriesContext(connection) as queries:
+        with capture_row_locks() as locks:
             services.set_endpoints(
                 resource=self.stale(),
                 endpoints=[{"name": "API", "url": "https://api.example.com"}],
                 actor=self.actor,
             )
 
-        self.assertEqual(row_lock_tables(queries)[0], "marketplace_resource")
+        locks.assert_order([models.Resource], prefix=True)
         self.assertEqual(
             list(self.resource.endpoints.values_list("name", "url")),
             [("API", "https://api.example.com")],
