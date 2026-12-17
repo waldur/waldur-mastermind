@@ -37,6 +37,7 @@ from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.models import DESCRIPTION_LENGTH
 from waldur_core.core.validators import get_project_name_regex_error
 from waldur_core.core.yaml_utils import load_document
+from waldur_core.logging import models as logging_models
 from waldur_core.media import models as media_models
 from waldur_core.media.validators import (
     DOCUMENT_FORMAT_CHOICES,
@@ -160,6 +161,7 @@ from . import (
     reviewer_suggestions,
     round_reports,
     science_fields,
+    sent_mails,
     step_discussions,
     step_inputs,
     utils,
@@ -17292,6 +17294,58 @@ class WorkflowMailSerializer(serializers.Serializer):
     subject = serializers.CharField()
     body = serializers.CharField()
     emails = serializers.ListField(child=serializers.EmailField())
+
+
+class RoundSentMailSerializer(serializers.Serializer):
+    """One recipient's copy of a workflow mail sent for a round's proposal."""
+
+    uuid = serializers.UUIDField(
+        source="delivery.uuid", format="hex", help_text="The copy's own record."
+    )
+    sent_at = serializers.DateTimeField(
+        source="delivery.created",
+        help_text="When it was handed to the mail server, or the send was given up.",
+    )
+    proposal_uuid = serializers.UUIDField(source="proposal.uuid", format="hex")
+    proposal_name = serializers.CharField(source="proposal.name")
+    proposal_slug = serializers.CharField(source="proposal.slug")
+    template = serializers.CharField()
+    notification_key = serializers.CharField(source="delivery.notification_key")
+    trigger = serializers.CharField(allow_blank=True)
+    audience = serializers.CharField(
+        allow_blank=True, help_text="The role addressed; never a person."
+    )
+    step_key = serializers.CharField(
+        source="step_instance.call_step.key", allow_null=True, default=None
+    )
+    step_name = serializers.SerializerMethodField()
+    email = serializers.CharField(source="delivery.email")
+    user_uuid = serializers.UUIDField(
+        source="delivery.user.uuid", format="hex", allow_null=True, default=None
+    )
+    user_full_name = serializers.CharField(
+        source="delivery.user.full_name", allow_null=True, default=None
+    )
+    subject = serializers.CharField(source="delivery.subject")
+    status = serializers.ChoiceField(
+        source="delivery.status",
+        choices=logging_models.NotificationDelivery.Status.choices,
+        help_text="sent: handed to the mail server; failed: the mail server "
+        "could not be reached or refused it; disabled: the notification is "
+        "switched off on this site, so nothing was sent; opted_out: the "
+        "recipient switched it off.",
+    )
+    email_log_uuid = serializers.UUIDField(
+        source="delivery.email_log.uuid",
+        format="hex",
+        allow_null=True,
+        default=None,
+        help_text="The mail as sent, readable through the proposal's "
+        "workflow-mails; null when it was not sent.",
+    )
+
+    def get_step_name(self, row) -> str | None:
+        return sent_mails.step_name(row)
 
 
 class WorkflowTimelineSerializer(serializers.Serializer):

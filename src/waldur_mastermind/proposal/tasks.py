@@ -37,6 +37,7 @@ from waldur_mastermind.proposal import (
     round_reports,
     round_schedule,
     runs,
+    sent_mails,
     step_discussions,
     step_inputs,
     utils,
@@ -146,8 +147,17 @@ def deliver_all(mails):
     for mail in mails:
         # The email log rows it writes, kept on its event: the call team
         # opens the mail as sent from the proposal's timeline.
-        with mail_capture.capture_email_logs() as written:
-            sent = deliver(mail)
+        # Its per-recipient records, whatever their status, are kept with
+        # what it was sent for: the round's sent mail lists them.
+        with (
+            mail_capture.capture_email_logs() as written,
+            core_utils.capture_notification_deliveries() as recorded,
+        ):
+            try:
+                sent = deliver(mail)
+            finally:
+                if mail.log is not None:
+                    sent_mails.keep(mail.log, recorded)
         if mail.log is not None:
             log, total, logged = reached.get(id(mail.log), (mail.log, 0, []))
             reached[id(mail.log)] = (log, total + (sent or 0), logged + written)

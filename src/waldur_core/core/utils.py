@@ -1,4 +1,6 @@
 import calendar
+import contextlib
+import contextvars
 import datetime
 import functools
 import importlib
@@ -647,6 +649,26 @@ def split_cc(to, cc):
     return to, cc
 
 
+_captured_deliveries: contextvars.ContextVar[list | None] = contextvars.ContextVar(
+    "captured_notification_deliveries", default=None
+)
+
+
+@contextlib.contextmanager
+def capture_notification_deliveries():
+    """Collect the per-recipient records (``NotificationDelivery``) that
+    ``broadcast_mail`` writes inside the block, whatever their status, so a
+    caller can tie each to what the mail was about. They are written in bulk,
+    without signals, so this is the only way to learn which rows a send
+    wrote."""
+    bucket: list = []
+    token = _captured_deliveries.set(bucket)
+    try:
+        yield bucket
+    finally:
+        _captured_deliveries.reset(token)
+
+
 def _record_deliveries(
     notification_key,
     recipients,
@@ -691,7 +713,7 @@ def _record_deliveries(
         "body_html": html_message,
     }
     stored["subject"] = stored["subject"][:255]
-    delivery_model.objects.bulk_create(
+    written = delivery_model.objects.bulk_create(
         [
             delivery_model(
                 user=recipient if _is_user(recipient) else None,
@@ -708,6 +730,9 @@ def _record_deliveries(
             for recipient in recipients
         ]
     )
+    bucket = _captured_deliveries.get()
+    if bucket is not None:
+        bucket.extend(written)
 
 
 def render_mail(app, event_type, context, template_variant=None):

@@ -71,6 +71,7 @@ from waldur_core.core.views import (
 )
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
+from waldur_core.logging.models import NotificationDelivery
 from waldur_core.permissions import models as permissions_models
 from waldur_core.permissions import utils as permissions_utils
 from waldur_core.permissions.enums import PermissionEnum
@@ -140,6 +141,7 @@ from waldur_mastermind.proposal import (
     round_steps,
     runs,
     science_fields,
+    sent_mails,
     serializers,
     step_discussions,
     step_inputs,
@@ -12860,6 +12862,62 @@ class OfferingDemandViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         return offering_demand.demand(self.request.user, groups=groups, **uuids)
 
 
+_SENT_MAIL_PARAMETERS = [
+    OpenApiParameter(
+        "trigger",
+        OpenApiTypes.STR,
+        OpenApiParameter.QUERY,
+        many=True,
+        description=(
+            "Only mail sent on these: a step trigger (step_started, "
+            "deadline_approaching, ...) or the proposal state it announced "
+            "(submitted, accepted, rejected, ...). The results mail is sent on "
+            "accepted or rejected."
+        ),
+    ),
+    OpenApiParameter(
+        "template",
+        OpenApiTypes.STR,
+        OpenApiParameter.QUERY,
+        many=True,
+        description=(
+            "Only mail of these templates, such as proposal_state_changed (the "
+            "results mail) or workflow_step_event."
+        ),
+    ),
+    OpenApiParameter(
+        "status",
+        OpenApiTypes.STR,
+        OpenApiParameter.QUERY,
+        many=True,
+        enum=[value for value, _label in NotificationDelivery.Status.choices],
+        description="Only copies in these states.",
+    ),
+    OpenApiParameter(
+        "proposal_uuid",
+        OpenApiTypes.UUID,
+        OpenApiParameter.QUERY,
+        description="Only the mail of this proposal of the round.",
+        extensions={"x-waldur-operation-id": "proposal_proposals_list"},
+    ),
+]
+
+# Those who read a proposal's workflow timeline, about the round's proposals.
+_SENT_MAIL_PERMISSIONS = [
+    proposal_permissions.support_can_read(
+        permission_factory(
+            PermissionEnum.UPDATE_CALL,
+            ["call", "call.manager", "call.manager.customer"],
+        )
+    )
+]
+
+_SENT_MAIL_ACCESS = access.custom(
+    "Never the mail of a proposal whose applicant team the caller is on, "
+    "unless they have the staff or support flag."
+)
+
+
 class RoundViewSet(UserRoleMixin, ReadOnlyActionsViewSet):
     lookup_field = "uuid"
     serializer_class = serializers.CallRoundSerializer
@@ -12973,7 +13031,75 @@ class RoundViewSet(UserRoleMixin, ReadOnlyActionsViewSet):
             ["call", "call.manager", "call.manager.customer"],
         )
     ]
+
+    def _sent_mails(self, request):
+        """The round and its sent workflow mail, filtered as asked."""
+        call_round = self.get_object()
+        filterset = filters.WorkflowMailDeliveryFilter(
+            request.query_params,
+            queryset=sent_mails.round_mails(call_round, request.user),
+            request=request,
+        )
+        if not filterset.is_valid():
+            raise exceptions.ValidationError(filterset.errors)
+        return call_round, filterset.qs
+
+    @extend_schema(
+        summary="Workflow mail sent for the round's proposals",
+        description=(
+            "One row per recipient of every workflow mail sent for the round's "
+            "proposals, newest first: the proposal, the template and what it "
+            "was sent on, the recipient, when, and whether it was handed to "
+            "the mail server, failed or not sent because the notification is "
+            "switched off. Bounces after the handover are not seen. Mail sent "
+            "before these were kept is not listed; a proposal's "
+            "workflow-timeline still shows it. For the call's managers and "
+            "those who configure it, staff and support; never the mail of a "
+            "proposal whose applicant team the caller is on."
+        ),
+        parameters=_SENT_MAIL_PARAMETERS,
+        request=None,
+        responses={200: serializers.RoundSentMailSerializer(many=True)},
+        filters=False,
+    )
+    @decorators.action(detail=True, methods=["get"], url_path="sent-emails")
+    def sent_emails(self, request, uuid=None):
+        _, queryset = self._sent_mails(request)
+        page = self.paginate_queryset(queryset)
+        return self.get_paginated_response(
+            serializers.RoundSentMailSerializer(page, many=True).data
+        )
+
+    sent_emails_permissions = _SENT_MAIL_PERMISSIONS
+
+    @extend_schema(
+        operation_id="call_rounds_export_sent_emails",
+        summary="Export the workflow mail sent for the round's proposals",
+        description=(
+            "The rows of sent-emails, with the same filters, as CSV or as an "
+            "Excel workbook."
+        ),
+        parameters=[*_SENT_MAIL_PARAMETERS, _EXPORT_FILE_FORMAT_PARAMETER],
+        request=None,
+        responses=_EXPORT_RESPONSES,
+        filters=False,
+    )
+    @decorators.action(detail=True, methods=["get"], url_path="export-sent-emails")
+    def export_sent_emails(self, request, uuid=None):
+        file_format = _export_file_format(request)
+        call_round, queryset = self._sent_mails(request)
+        return _export_response(
+            file_format,
+            sent_mails.export_rows(queryset),
+            f"{call_round.call.slug}-{call_round.slug}-sent-emails",
+            "Sent emails",
+        )
+
+    export_sent_emails_permissions = _SENT_MAIL_PERMISSIONS
+
     access_declarations = {
+        "sent_emails": [_SENT_MAIL_ACCESS],
+        "export_sent_emails": [_SENT_MAIL_ACCESS],
         "dashboard_deadlines": [
             access.owned(
                 "Open rounds of the calls on which the caller holds the call "

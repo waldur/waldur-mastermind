@@ -10,6 +10,7 @@ from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import ReviewStates as CoreReviewStates
 from waldur_core.core.facets import Facet
 from waldur_core.core.models import User
+from waldur_core.logging import models as logging_models
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.fixtures import CallRole
 from waldur_mastermind.proposal.enums import (
@@ -1420,6 +1421,34 @@ class RoundMeetingNoteFilter(django_filters.FilterSet):
 
     class Meta:
         model = models.RoundMeetingNote
+        fields = []
+
+
+class WorkflowMailDeliveryFilter(django_filters.FilterSet):
+    """The filters of a round's sent workflow mail (``sent_mails``)."""
+
+    trigger = core_filters.LooseMultipleChoiceFilter(
+        distinct=False,
+        help_text="What the mail was sent on: a step trigger (step_started, "
+        "deadline_approaching, ...) or the proposal state it announced "
+        "(submitted, accepted, rejected, ...). Several values match any of them.",
+    )
+    template = core_filters.LooseMultipleChoiceFilter(
+        distinct=False,
+        help_text="The mail's template, such as proposal_state_changed for the "
+        "results mail. Several values match any of them.",
+    )
+    status = django_filters.MultipleChoiceFilter(
+        field_name="delivery__status",
+        choices=logging_models.NotificationDelivery.Status.choices,
+        distinct=False,
+    )
+    proposal_uuid = core_filters.RelatedUUIDFilter(
+        view_name="proposal-proposal-detail", field_name="proposal__uuid"
+    )
+
+    class Meta:
+        model = models.WorkflowMailDelivery
         fields = []
 
 
