@@ -3018,9 +3018,14 @@ class LLMStreamerReasoningTest(_LLMStreamerTestBase, unittest.TestCase):
         self.assertEqual((streamer.input_tokens, streamer.output_tokens), (11, 7))
 
     def test_request_limit_ends_an_endless_title_call(self):
+        sent = []
+
         def endless_title():
-            while True:
+            # Bounded, so a broken limit (or a clock frozen by another test)
+            # fails this test instead of hanging the whole run.
+            for _ in range(50):
                 time.sleep(0.1)
+                sent.append(None)
                 yield _make_chunk(reasoning="again ")
 
         streamer = LLMStreamer(_messages(), "https://example.com/v1", "dummy-token")
@@ -3032,6 +3037,7 @@ class LLMStreamerReasoningTest(_LLMStreamerTestBase, unittest.TestCase):
             streamer._generate_thread_name()
 
         self.assertGreater(time.monotonic(), streamer._deadline)
+        self.assertLess(len(sent), 50)
 
     def test_long_thinking_does_not_time_out_while_the_llm_streams(self):
         def slow_reasoning():

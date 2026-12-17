@@ -50,13 +50,22 @@ def _mark_everything_applied():
 
     With --no-migrations nothing is recorded, and the executor would otherwise
     try to apply all of history.
+
+    A migration that ``replaces`` others counts as applied only when all of
+    those are recorded too, as Django records them when it applies one. A
+    replaced migration need not be on disk: django-health-check's
+    ``db.0001_initial`` replaces ``health_check_db.0001_initial``, and without
+    that record ``db.0002`` would be applied on top of an unapplied
+    ``db.0001``, which breaks the state the executor renders.
     """
     recorder = MigrationRecorder(connection)
     recorder.ensure_schema()
     applied = set(recorder.applied_migrations())
-    for key in MigrationExecutor(connection).loader.disk_migrations:
-        if key not in applied:
-            recorder.record_applied(*key)
+    for key, migration in MigrationExecutor(connection).loader.disk_migrations.items():
+        for record in (key, *migration.replaces):
+            if record not in applied:
+                recorder.record_applied(*record)
+                applied.add(record)
 
 
 def migrate_back(targets):
