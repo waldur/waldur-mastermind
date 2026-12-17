@@ -40,6 +40,7 @@ PDF_PAGE_COUNT_CPU_SECONDS = 3
 PDF_PAGE_COUNT_TIMEOUT_SECONDS = 10
 PDF_PAGE_COUNT_MEMORY_BYTES = 512 * 1024 * 1024
 PDF_PAGE_COUNT_MAX_STREAM_BYTES = 16 * 1024 * 1024
+PDF_MIME_TYPE = "application/pdf"
 PDF_PAGE_COUNT_SCRIPT = str(pathlib.Path(__file__).with_name("pdf_pages.py"))
 
 
@@ -77,6 +78,29 @@ def count_pdf_pages(content: bytes, name: str) -> int:
     if not output.isdigit():
         raise ValueError(_("“%(name)s” could not be read as a PDF.") % {"name": name})
     return int(output)
+
+
+def stored_file_content(**lookup) -> bytes | None:
+    """The content of the one stored file matching ``lookup``, loaded on its
+    own so that files are held in memory one at a time; None when it is
+    gone."""
+    content = (
+        media_models.File.objects.filter(**lookup)
+        .values_list("content", flat=True)
+        .first()
+    )
+    if content is None or isinstance(content, bytes):
+        return content
+    return bytes(content)
+
+
+def pdf_page_limit_message(name, pages, limit) -> str:
+    """Why a PDF is refused for having more pages than ``limit``."""
+    return _("“%(name)s” has %(pages)s pages, limit %(limit)s.") % {
+        "name": name,
+        "pages": pages,
+        "limit": limit,
+    }
 
 
 def _read_pdf_pages(content: bytes) -> str:
@@ -1470,8 +1494,7 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             pages = count_pdf_pages(file_content, name)
             if pages > self.max_pdf_pages:
                 raise ValueError(
-                    _("“%(name)s” has %(pages)s pages, limit %(limit)s.")
-                    % {"name": name, "pages": pages, "limit": self.max_pdf_pages}
+                    pdf_page_limit_message(name, pages, self.max_pdf_pages)
                 )
 
         return detected_mime_type
@@ -1912,6 +1935,77 @@ class ChecklistCompletion(
         return self.checklist.questions.filter(
             id__in=self.get_unanswered_required_question_ids()
         )
+
+    def pdf_page_limit_errors(self, answers=None) -> list[str]:
+        """Why the PDFs stored in the answers cannot be submitted: one
+        message per file over its question's current ``max_pdf_pages``,
+        naming the question, the file and its pages.
+
+        The limit is checked when a file is uploaded; one uploaded before it
+        was set or lowered is caught here. Only the questions shown for the
+        answers count, and only files stored as PDF: others are not paged.
+        Each file is loaded from storage on its own, one at a time, and
+        counted once. A PDF that cannot be read is refused as its upload
+        would be.
+        ``answers`` defaults to the latest answer per question.
+        """
+        if answers is None:
+            answers = self.get_latest_answers()
+        limited = [
+            answer
+            for answer in answers.values()
+            if answer.question.max_pdf_pages
+            and answer.question.question_type
+            in (enums.QuestionTypes.FILE, enums.QuestionTypes.MULTIPLE_FILES)
+        ]
+        if not limited:
+            return []
+        shown = self.get_progress(answers).visible_question_ids
+        files = {}
+        for answer in sorted(
+            limited, key=lambda answer: (answer.question.order, answer.question_id)
+        ):
+            if answer.question_id not in shown:
+                continue
+            data = answer.answer_data
+            for entry in data if isinstance(data, list) else [data]:
+                if not isinstance(entry, dict):
+                    continue
+                file_id = utils.uuid_hex_or_none(entry.get("stored_file_id"))
+                if file_id is not None:
+                    files.setdefault(
+                        (answer.question_id, file_id),
+                        (answer.question, str(entry.get("name") or "")),
+                    )
+        if not files:
+            return []
+        pdf_ids = {
+            file_uuid.hex
+            for file_uuid in media_models.File.objects.filter(
+                uuid__in={file_id for _question_id, file_id in files},
+                mime_type=PDF_MIME_TYPE,
+            ).values_list("uuid", flat=True)
+        }
+        errors = []
+        for (_question_id, file_id), (question, name) in files.items():
+            if file_id not in pdf_ids:
+                continue
+            content = stored_file_content(uuid=file_id)
+            if content is None:
+                continue
+            try:
+                pages = count_pdf_pages(content, name)
+            except ValueError as error:
+                reason = str(error)
+            else:
+                if pages <= question.max_pdf_pages:
+                    continue
+                reason = pdf_page_limit_message(name, pages, question.max_pdf_pages)
+            errors.append(
+                _("“%(question)s”: %(reason)s")
+                % {"question": question.description, "reason": reason}
+            )
+        return errors
 
     def get_questions_requiring_review(self):
         """Get ids of questions whose latest answer triggered review requirements."""
