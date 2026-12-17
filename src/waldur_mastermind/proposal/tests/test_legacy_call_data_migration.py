@@ -22,6 +22,7 @@ from django.utils import timezone
 
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.permissions.fixtures import CallRole
+from waldur_core.permissions.models import UserRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import contributions, models, workflow_service
 from waldur_mastermind.proposal.enums import (
@@ -272,16 +273,23 @@ class ReviewerSyncMigrationTest(migration_helpers.OneMigrationRun, TestCase):
     @classmethod
     def _fill(cls, apps):
         Pool = apps.get_model("proposal", "CallReviewerPool")
-        UserRole = apps.get_model("permissions", "UserRole")
         call_type = ContentType.objects.get_for_model(models.Call)
 
         def grant(user):
-            UserRole.objects.create(
-                content_type_id=call_type.pk,
-                object_id=cls.call.pk,
-                user_id=user.pk,
-                role_id=cls.role.pk,
-                is_active=True,
+            # Only proposal is migrated back: the permissions table keeps
+            # today's columns, which the historical UserRole lacks (it would
+            # write NULL into grant_reason). bulk_create keeps the role
+            # signals, which read today's proposal tables, out of it.
+            UserRole.objects.bulk_create(
+                [
+                    UserRole(
+                        content_type_id=call_type.pk,
+                        object_id=cls.call.pk,
+                        user_id=user.pk,
+                        role_id=cls.role.pk,
+                        is_active=True,
+                    )
+                ]
             )
 
         def entry(status, **fields):
