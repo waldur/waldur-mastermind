@@ -27,6 +27,7 @@ class K8sSitesViewSet(rf_viewsets.GenericViewSet):
     permission_classes = []
     # Looks the offering up as the public offerings' retrieve does.
     access_filtered_actions = ("k8s_sites",)
+    pat_public_catalog = True
 
     @access.shows(OfferingQuerySet.ORDERING_AVAILABILITY)
     def get_queryset(self):

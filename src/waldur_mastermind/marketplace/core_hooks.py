@@ -23,6 +23,7 @@ from waldur_core.users.scim.hooks import (
     ScimOfferingProvider,
     register_scim_offering_provider,
 )
+from waldur_mastermind.marketplace.catalog import pat_catalog
 
 from . import enums, models
 
@@ -187,19 +188,40 @@ MARKETPLACE_SCIM_OFFERING_PROVIDER = ScimOfferingProvider(
 )
 
 
+def _consumed_offering_ids(project_ids):
+    """Ids of the offerings with a resource in these projects, as a subquery."""
+    return models.Resource.objects.filter(project_id__in=project_ids).values(
+        "offering_id"
+    )
+
+
 def register_core_hooks() -> None:
     """Register marketplace validators, guards, SCIM provider, and PAT filters into waldur_core."""
     register_offering_access_validator(validate_offering_access_for_event_subscription)
     register_active_account_guard(COURSE_ACCOUNT_GUARD)
     register_scim_offering_provider(MARKETPLACE_SCIM_OFFERING_PROVIDER)
 
-    @register_pat_filter(models.Offering)
-    def _offering(ids):
-        return combine_or(
+    @register_pat_filter(models.Offering, view_aware=True)
+    def _offering(ids, view=None):
+        bound = combine_or(
             ids_q("id", ids.get("offering")),
             ids_q("customer_id", ids.get("customer")),
             ids_q("customer__serviceprovider__id", ids.get("service_provider")),
         )
+        if getattr(view, "pat_public_catalog", False):
+            # A binding narrows what a token acts on. A token bound to a
+            # consumer organization or project must still find other
+            # providers' shared offerings in the public catalog, or it cannot
+            # discover what to order (#1705). It sees those the organizations
+            # it is bound to could see, not those the user reaches through
+            # other organizations: see pat_catalog.
+            return combine_or(
+                bound,
+                pat_catalog.shared_offerings_q(
+                    ids, view.request.user, _consumed_offering_ids
+                ),
+            )
+        return bound
 
     @register_pat_filter(models.Resource)
     def _resource(ids):

@@ -159,7 +159,9 @@ class PATServiceProviderBindingListFilterTest(ProviderSetup, test.APITestCase):
         return {row["uuid"] for row in response.data}
 
     def test_offerings(self):
-        uuids = self.list_uuids("/api/marketplace-public-offerings/")
+        # The provider list: the public catalog shows every shared offering
+        # to a bound token (#1705).
+        uuids = self.list_uuids("/api/marketplace-provider-offerings/")
         self.assertIn(self.offering.uuid.hex, uuids)
         self.assertNotIn(self.other_offering.uuid.hex, uuids)
 

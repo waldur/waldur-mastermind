@@ -1604,6 +1604,7 @@ expose = [
     "plugin_options(\\..*)?",
     "secret_options(\\..*)?",
     "permissions(\\..*)?",
+    "pat_catalog(\\..*)?",
     "fields(\\..*)?",
     "role_scopes(\\..*)?",
     "offering_resources(\\..*)?",
