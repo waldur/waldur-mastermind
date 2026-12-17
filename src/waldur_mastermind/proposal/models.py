@@ -34,6 +34,7 @@ from waldur_core.core import models as core_models
 from waldur_core.core.enums import ReviewStates
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.logging.mixins import LoggableMixin
+from waldur_core.media import models as media_models
 from waldur_core.media import validators as media_validators
 from waldur_core.permissions.enums import (
     SYSTEM_ROLE_SCOPES,
@@ -222,6 +223,14 @@ def mismatched_supporting_document_message(file_format, content_format):
         "format": media_validators.document_format_labels([file_format]),
         "content": media_validators.document_format_labels([content_format]),
     }
+
+
+def supporting_document_pages_message(name, pages, limit):
+    """Why a supporting document in PDF is refused for its pages."""
+    return _(
+        "The supporting document “%(name)s” has %(pages)s pages; this call "
+        "accepts at most %(limit)s."
+    ) % {"name": name, "pages": pages, "limit": limit}
 
 
 ROUND_STEPS_NEED_CUTOFF_MESSAGE = (
@@ -1224,6 +1233,16 @@ class CallProposalFieldConfig(TimeStampedModel, core_models.UuidMixin):
             "jpeg, doc, docx, odt. Empty accepts all of them."
         ),
     )
+    supporting_documents_max_pdf_pages = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1)],
+        help_text=(
+            "How many pages a supporting document in PDF may have, checked "
+            "when it is attached and when the proposal is submitted. Empty "
+            "sets no limit; documents in other formats are not counted."
+        ),
+    )
 
     def __str__(self):
         return f"Proposal field config for {self.call}"
@@ -1318,6 +1337,15 @@ class CallProposalFieldConfig(TimeStampedModel, core_models.UuidMixin):
         if config is not None:
             return list(config.supporting_documentation_types or [])
         return []
+
+    @classmethod
+    def supporting_documents_max_pdf_pages_for_call(cls, call) -> int | None:
+        """How many pages a supporting document in PDF may have in ``call``;
+        None when the call sets no limit."""
+        config = getattr(call, "proposal_field_config", None)
+        if config is not None:
+            return config.supporting_documents_max_pdf_pages
+        return None
 
     @classmethod
     def minimum_supporting_documents_for_call(cls, call) -> int:
@@ -5238,6 +5266,57 @@ class Proposal(
             for name in names
             if media_validators.document_format(name) not in formats
         )
+
+    def supporting_document_page_errors(self) -> list[str]:
+        """Why the attached supporting documents in PDF cannot be submitted:
+        one message per document over the call's page limit, or that cannot
+        be read as a PDF. Empty when the call sets no limit.
+
+        Each file is loaded from storage on its own, one at a time, and
+        counted once. Not part of ``can_submit``, which every row of a proposal list runs:
+        counting parses each PDF in a child process.
+        """
+        limit = CallProposalFieldConfig.supporting_documents_max_pdf_pages_for_call(
+            self.round.call
+        )
+        if not limit:
+            return []
+        names = list(
+            self.proposaldocumentation_set.exclude(file="")
+            .exclude(file__isnull=True)
+            .values_list("file", flat=True)
+        )
+        if not names:
+            return []
+        stored_names = media_models.File.objects.filter(
+            name__in=names, mime_type=checklist_models.PDF_MIME_TYPE
+        ).values_list("name", flat=True)
+        errors = []
+        for stored_name in sorted(stored_names):
+            content = checklist_models.stored_file_content(name=stored_name)
+            if content is None:
+                continue
+            name = os.path.basename(stored_name)
+            try:
+                pages = checklist_models.count_pdf_pages(content, name)
+            except ValueError as error:
+                errors.append(str(error))
+                continue
+            if pages > limit:
+                errors.append(supporting_document_pages_message(name, pages, limit))
+        return errors
+
+    def compliance_page_limit_errors(self) -> list[str]:
+        """Why the PDFs stored in the compliance checklist's answers cannot
+        be submitted: one message per file over its question's current page
+        limit (``ChecklistCompletion.pdf_page_limit_errors``)."""
+        checklist = self.round.call.compliance_checklist
+        if not checklist:
+            return []
+        completion = self.get_checklist_completion_for(checklist)
+        if completion is None:
+            return []
+        return completion.pdf_page_limit_errors()
 
     def supporting_documents_error(self):
         disallowed = self.disallowed_supporting_documents()

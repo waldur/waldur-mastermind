@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import os
 import re
 import types
 import uuid
@@ -2243,7 +2244,8 @@ class ProposalBudgetSerializer(serializers.Serializer):
 class CallProposalFieldConfigSerializer(serializers.ModelSerializer):
     """The per-call Project details field states, as a flat map of field -> state,
     how many supporting documents the call requires while that field is
-    required, and the formats it accepts them in."""
+    required, the formats it accepts them in, and how many pages one in PDF
+    may have."""
 
     supporting_documentation_types = serializers.ListField(
         child=serializers.ChoiceField(choices=DOCUMENT_FORMAT_CHOICES),
@@ -2259,7 +2261,11 @@ class CallProposalFieldConfigSerializer(serializers.ModelSerializer):
         fields = [
             models.CallProposalFieldConfig.column_for(field_name)
             for field_name in models.CallProposalFieldConfig.field_names()
-        ] + ["minimum_supporting_documents", "supporting_documentation_types"]
+        ] + [
+            "minimum_supporting_documents",
+            "supporting_documentation_types",
+            "supporting_documents_max_pdf_pages",
+        ]
         extra_kwargs = {field: {"required": False} for field in fields}
 
     def validate_supporting_documentation_types(self, value):
@@ -4868,6 +4874,12 @@ class ProtectedCallSerializer(PublicCallSerializer):
                     "removed; to accept fewer formats, duplicate the call."
                 )
             )
+
+        # The supporting-document page limit is deliberately not locked: a
+        # call manager may set or lower it on a call that already has
+        # proposals. A draft already holding a longer document is caught at
+        # submission (validate_supporting_document_pages), which names the
+        # document, so the applicant can replace it.
         return value
 
     def validate_compliance_checklist(self, value):
@@ -5687,6 +5699,7 @@ class ProposalDocumentationSerializer(serializers.ModelSerializer):
                     named_format, content_format
                 )
             )
+        self._check_pdf_pages(upload, proposal, content_format)
         # Hashed in chunks from the start, whatever an earlier validator left
         # the position at, and rewound for the storage that saves it.
         upload.seek(0)
@@ -5703,6 +5716,30 @@ class ProposalDocumentationSerializer(serializers.ModelSerializer):
                 _("This file is already attached to the proposal.")
             )
         return upload
+
+    @staticmethod
+    def _check_pdf_pages(upload, proposal, content_format):
+        """Refuse a PDF with more pages than the call accepts. Other formats
+        are not paged."""
+        limit = (
+            models.CallProposalFieldConfig.supporting_documents_max_pdf_pages_for_call(
+                proposal.round.call
+            )
+        )
+        if not limit or content_format != "pdf":
+            return
+        name = os.path.basename(upload.name)
+        upload.seek(0)
+        content = upload.read()
+        upload.seek(0)
+        try:
+            pages = checklist_models.count_pdf_pages(content, name)
+        except ValueError as error:
+            raise serializers.ValidationError(str(error))
+        if pages > limit:
+            raise serializers.ValidationError(
+                models.supporting_document_pages_message(name, pages, limit)
+            )
 
 
 class ProposalDetachDocumentsSerializer(serializers.Serializer):

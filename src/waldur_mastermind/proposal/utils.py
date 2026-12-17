@@ -1850,7 +1850,7 @@ def duplicate_call(
             source
         )
         config_model = proposal_models.CallProposalFieldConfig
-        defaults: dict[str, str | int | list[str]] = {
+        defaults: dict[str, str | int | list[str] | None] = {
             config_model.column_for(field_name): state
             for field_name, state in source_states.items()
         }
@@ -1859,6 +1859,9 @@ def duplicate_call(
         )
         defaults["supporting_documentation_types"] = (
             config_model.supporting_documentation_types_for_call(source)
+        )
+        defaults["supporting_documents_max_pdf_pages"] = (
+            config_model.supporting_documents_max_pdf_pages_for_call(source)
         )
         config_model.objects.update_or_create(call=new_call, defaults=defaults)
 

@@ -591,26 +591,65 @@ def validate_panel_unused(panel):
         )
 
 
-def validate_compliance_answered(proposal):
+def validate_compliance_answered(proposal, page_errors=None):
     """A call's compliance checklist is part of the application: its
-    required questions are answered before the proposal is submitted."""
+    required questions are answered before the proposal is submitted, and
+    no PDF stored in its answers has more pages than its question allows
+    now. The limit is checked on upload too, but a file uploaded before it
+    was set or lowered stays. ``page_errors``, when given, are those
+    ``Proposal.compliance_page_limit_errors`` returned already."""
     unanswered = proposal.unanswered_compliance_question_list()
+    if page_errors is None:
+        page_errors = proposal.compliance_page_limit_errors()
+    if not unanswered and not page_errors:
+        return
+    messages = []
+    error = {"compliance_checklist": messages}
     if unanswered:
+        messages.append(models.unanswered_compliance_message(len(unanswered)))
         # Structured, for a client to show each question at its place: only
         # who manages the proposal submits it, and reads its checklist.
-        raise exceptions.ValidationError(
-            {
-                "compliance_checklist": [
-                    models.unanswered_compliance_message(len(unanswered))
-                ],
-                "unanswered_questions": serializers.unanswered_compliance_question_data(
-                    unanswered
-                ),
-            }
+        error["unanswered_questions"] = serializers.unanswered_compliance_question_data(
+            unanswered
         )
+    messages.extend(page_errors)
+    raise exceptions.ValidationError(error)
 
 
-def validate_submitted_changes(proposal, parts):
+def validate_supporting_document_pages(proposal, errors=None):
+    """No supporting document in PDF has more pages than the call accepts.
+    The limit is checked on upload too; this holds it for a document
+    attached before the limit was set or lowered. ``errors``, when given,
+    are those ``Proposal.supporting_document_page_errors`` returned
+    already."""
+    if errors is None:
+        errors = proposal.supporting_document_page_errors()
+    if errors:
+        raise exceptions.ValidationError(errors)
+
+
+def submitted_changes_page_errors(proposal, parts):
+    """The page-limit errors of the PDFs in the ``parts`` the open requests
+    unlocked, by part, for ``validate_submitted_changes`` to raise in its
+    order. Counted ahead of it: each PDF is parsed in a child process, too
+    long to hold the proposal's row lock for."""
+    errors = {}
+    if ChangeRequestParts.DOCUMENTS in parts:
+        errors[ChangeRequestParts.DOCUMENTS] = (
+            proposal.supporting_document_page_errors()
+        )
+    if ChangeRequestParts.COMPLIANCE in parts:
+        errors[ChangeRequestParts.COMPLIANCE] = proposal.compliance_page_limit_errors()
+    return errors
+
+
+def unlocked_parts(pending):
+    """The parts of the proposal the ``pending`` change requests unlocked
+    together."""
+    return {part for request in pending for part in request.unlocked_parts or []}
+
+
+def validate_submitted_changes(proposal, parts, page_errors=None):
     """What submitting the changes asked of the applicant checks: what a
     submission must carry, but the round's cut-off (the proposal was
     submitted in time), and only in the ``parts`` the open requests unlocked.
@@ -620,7 +659,11 @@ def validate_submitted_changes(proposal, parts):
     added after submission, a required field left empty before it was
     required -- would refuse the changes and leave the request open for good.
     ``Proposal.can_submit_changes`` reports the same verdict to the form.
+
+    ``page_errors`` are ``submitted_changes_page_errors``, counted before the
+    proposal was locked; a part missing from them is counted here.
     """
+    page_errors = page_errors or {}
     fields = {
         part[len(ChangeRequestParts.FIELD_PREFIX) :]
         for part in parts
@@ -630,6 +673,10 @@ def validate_submitted_changes(proposal, parts):
         fields.add("supporting_documentation")
     if fields:
         validate_project_details_complete(proposal, fields)
+    if ChangeRequestParts.DOCUMENTS in parts:
+        validate_supporting_document_pages(
+            proposal, page_errors.get(ChangeRequestParts.DOCUMENTS)
+        )
     if ChangeRequestParts.RESOURCES in parts:
         validate_resource_templates_used(proposal)
         validate_requested_amounts_present(proposal)
@@ -644,7 +691,9 @@ def validate_submitted_changes(proposal, parts):
     if ChangeRequestParts.DURATION_FIELD in fields:
         validate_requested_duration(proposal)
     if ChangeRequestParts.COMPLIANCE in parts:
-        validate_compliance_answered(proposal)
+        validate_compliance_answered(
+            proposal, page_errors.get(ChangeRequestParts.COMPLIANCE)
+        )
     # Those another app registered, as far as they depend on these parts.
     submission_checks.validate(proposal, parts=parts)
 
@@ -8025,6 +8074,7 @@ class ProposalViewSet(
         validate_call_is_active,
         validate_round_is_open,
         validate_project_details_complete,
+        validate_supporting_document_pages,
         validate_resource_templates_used,
         validate_requested_amounts_present,
         validate_required_options_present,
@@ -10766,6 +10816,18 @@ class ProposalViewSet(
     @decorators.action(detail=True, methods=["post"])
     def submit_changes(self, request, uuid=None):
         proposal = self.get_object()
+        # The PDFs' pages are counted before the proposal is locked, as
+        # parsing them takes a child process per file. The lock would not keep
+        # a longer file out: attaching a document, answering the checklist and
+        # setting a page limit do not take it. Detaching a document does, so
+        # one removed meanwhile may still refuse the changes; submitting again
+        # then passes.
+        pending = list(change_requests.open_applicant_requests(proposal))
+        page_errors = (
+            submitted_changes_page_errors(proposal, unlocked_parts(pending))
+            if pending and pending[0].step_instance.run_id is None
+            else {}
+        )
         with transaction.atomic():
             proposal = models.Proposal.objects.select_for_update(of=("self",)).get(
                 pk=proposal.pk
@@ -10783,12 +10845,7 @@ class ProposalViewSet(
             # proposal as it was.
             if pending[0].step_instance.run_id is None:
                 validate_submitted_changes(
-                    proposal,
-                    {
-                        part
-                        for request in pending
-                        for part in request.unlocked_parts or []
-                    },
+                    proposal, unlocked_parts(pending), page_errors
                 )
             try:
                 closed = workflow_service.submit_changes(proposal, request.user)
