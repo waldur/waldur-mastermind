@@ -67,6 +67,7 @@ FIELD_LABELS = {
     "delegable_to": "Can be handed to",
     "input_steps": "Reads the outputs of",
     "applicant_visible": "Visible to the applicant",
+    "applicant_visibility_timing": "Shown to the applicant",
     "release_to_applicant": "Report released to the applicant",
     "blind_review": "Blind review",
     "has_discussion": "Discussion",

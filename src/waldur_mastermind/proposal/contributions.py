@@ -522,6 +522,27 @@ def input_instances(instance):
     )
 
 
+def awaits_results(instance, results_released=None) -> bool:
+    """Whether how the proposal's step ``instance`` ended is still kept from
+    the applicant side: its call step shows it at results publication
+    (``CallWorkflowStep.applicant_visibility_timing``) and the proposal's
+    decision has not been released to the applicant yet. Until then the
+    applicant team reads the step as under evaluation: no outcome, no
+    conditions, no contributions, no released report. ``results_released``
+    answers ``Proposal.results_released`` for a proposal, cached by the
+    caller."""
+    call_step = instance.call_step
+    if call_step is None or not call_step.shown_at_results_publication:
+        return False
+    proposal = instance.proposal
+    released = (
+        results_released(proposal)
+        if results_released is not None
+        else proposal.results_released()
+    )
+    return not released
+
+
 def holds_step_work(user, instance) -> bool:
     """Whether ``user`` holds the work of the proposal's step ``instance``.
 
@@ -581,7 +602,8 @@ def is_input_output(contribution, side, access=None) -> bool:
     its own. A reviewer's form, and the form of whoever completes a step
     without contributors, stay with the call team; the reviews themselves
     are shown in their applicant-safe form. Per-offering conclusions wait
-    for a held decision like everything else about it.
+    for a held decision like everything else about it, and everything a step
+    shown at results publication produced waits for the decision's release.
     """
     instance = contribution.proposal_step
     call_step = instance.call_step
@@ -591,7 +613,13 @@ def is_input_output(contribution, side, access=None) -> bool:
     if side == APPLICANT_SIDE:
         if source in (ContributorSources.NONE, ContributorSources.ASSIGNED_REVIEWERS):
             return False
-        return not (contribution.is_per_offering and instance.proposal.decision_held)
+        if contribution.is_per_offering and instance.proposal.decision_held:
+            return False
+        # A step shown at results publication tells the applicant nothing
+        # before then, its contributions included.
+        if access is not None:
+            return not access.awaits_results(instance)
+        return not awaits_results(instance)
     if contribution.is_per_offering:
         if access is None:
             return False
@@ -727,6 +755,18 @@ class Access:
             ("work", instance.pk), lambda: holds_step_work(self.user, instance)
         )
 
+    def results_released(self, proposal) -> bool:
+        """``Proposal.results_released``, asked once per proposal."""
+        return self._cached(
+            ("results_released", proposal.pk), proposal.results_released
+        )
+
+    def awaits_results(self, instance) -> bool:
+        """Whether how ``instance`` ended is still kept from the applicant
+        side: a step shown at results publication on a proposal whose
+        decision is not released yet (``awaits_results``)."""
+        return awaits_results(instance, self.results_released)
+
     def input_side(self, input_instance):
         """How the user reads ``input_instance``'s outputs as the input of a
         later step whose work they hold: ``EVALUATOR_SIDE``,
@@ -758,7 +798,8 @@ class Access:
     def reads_as_released(self, contribution) -> bool:
         """Whether the user reads ``contribution`` as part of a report
         released to the applicant: the applicant team, once released as it
-        was written, and not while the decision is held."""
+        was written, and not while the decision is held -- nor, on a step
+        shown at results publication, before the decision is released."""
         instance = contribution.proposal_step
         proposal = instance.proposal
         return (
@@ -767,6 +808,7 @@ class Access:
             and not instance.released_text
             and contribution.status == Statuses.SUBMITTED
             and not proposal.decision_held
+            and not self.awaits_results(instance)
             and self.on_applicant_team(proposal)
         )
 
@@ -860,7 +902,9 @@ class Access:
         shown to applicants when the call shows its reviews to submitters,
         as the step list shows their verdicts -- never the outcome of a
         per-offering slot while the decision is held for the round's
-        publication -- and a released report (``reads_as_released``). Never
+        publication, nor anything of a step shown at results publication
+        before the decision is released -- and a released report
+        (``reads_as_released``). Never
         a contribution still being written: its outcome, comment and answers
         are not the evaluators' word yet.
         """
@@ -885,6 +929,7 @@ class Access:
                 and contribution.status == Statuses.SUBMITTED
                 and proposal.round.call.reviews_visible_to_submitters
                 and not (contribution.is_per_offering and proposal.decision_held)
+                and not self.awaits_results(instance)
             )
         if contribution.is_per_offering:
             return False

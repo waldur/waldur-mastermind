@@ -56,6 +56,7 @@ from waldur_mastermind.marketplace_metrics import enums as metrics_enums
 from waldur_mastermind.marketplace_site_agent.enums import AgentServiceState, LogLevel
 from waldur_mastermind.policy.structures import PolicyGates
 from waldur_mastermind.proposal.enums import (
+    ApplicantVisibilityTimings,
     AssignmentBatchStatuses,
     AssignmentItemStatuses,
     AssignmentSources,
@@ -224,6 +225,9 @@ SPECTACULAR_SETTINGS = {
         "WarningsEnum": (
             "waldur_mastermind.marketplace.accounts.warnings.AccountWarnings.VALUES"
         ),
+        # When the applicant learns how a step ended, on the call step, the
+        # proposal's step and the workflow description alike.
+        "ApplicantVisibilityTimingEnum": ApplicantVisibilityTimings.CHOICES,
         # A step's discussion, on a proposal's step and on a round step.
         "StepDiscussionStateEnum": StepDiscussionStates.CHOICES,
         # Why a caller may not apply to a call; would otherwise be a generic

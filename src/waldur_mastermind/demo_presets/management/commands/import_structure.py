@@ -260,6 +260,7 @@ CALL_WORKFLOW_STEP_FIELDS = (
     "max_contributions",
     "min_score_threshold",
     "applicant_visible",
+    "applicant_visibility_timing",
     "completer",
     "transition_mode",
     "display_order",

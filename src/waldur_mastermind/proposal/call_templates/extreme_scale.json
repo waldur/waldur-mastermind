@@ -937,6 +937,7 @@
       "max_contributions": 1,
       "release_to_applicant": true,
       "applicant_visible": true,
+      "applicant_visibility_timing": "at_results_publication",
       "notification_rules": [
         {
           "trigger": "deadline_approaching",

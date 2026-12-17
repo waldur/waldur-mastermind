@@ -694,6 +694,42 @@ class OutcomesTest(SimpleTestCase):
         data["workflow_steps"][0]["min_score_threshold"] = "3.0"
         self.assertTrue(found(data, "negative_continues_on_gate", "technical"))
 
+    def test_applicant_input_at_results(self):
+        data = document(
+            [
+                step(
+                    "technical",
+                    kind="assessment",
+                    outcome_set="feasibility",
+                    applicant_visibility_timing="at_results_publication",
+                ),
+                step(
+                    "response",
+                    kind="applicant_action",
+                    outcome_set="submitted",
+                    completer="applicant",
+                    checklist={"name": "Response form"},
+                    input_steps=["technical"],
+                ),
+                decision(input_steps=["technical"]),
+            ]
+        )
+        [finding] = found(data, "applicant_input_at_results")
+        self.assertEqual(finding["severity"], wc.WARNING)
+        self.assertEqual(
+            (finding["step"], finding["field"]), ("response", "input_steps")
+        )
+        self.assertIn("'Response'", finding["message"])
+        self.assertIn("'Technical'", finding["message"])
+        self.assertIn("until the results are published", finding["message"])
+        self.assertNotIn(finding, wc.errors(wc.check(data)))
+        # An evaluator step reading it is no concern of the applicant's.
+        data["workflow_steps"][1]["input_steps"] = []
+        self.assertFalse(found(data, "applicant_input_at_results"))
+        data["workflow_steps"][1]["input_steps"] = ["technical"]
+        data["workflow_steps"][0]["applicant_visibility_timing"] = "on_completion"
+        self.assertFalse(found(data, "applicant_input_at_results"))
+
     def test_blind_review_identity_exposed(self):
         data = document(
             [
@@ -1148,6 +1184,15 @@ class ShippedTemplatesTest(TestCase):
                     self.assertEqual(phases["extension"]["project_end_offset_days"], 30)
                 else:
                     self.assertNotIn("extension", phases)
+
+    def test_no_shipped_applicant_step_reads_a_step_shown_at_results(self):
+        for name in call_templates.names():
+            with self.subTest(template=name):
+                findings = wc.check(call_templates.load(name))
+                self.assertEqual(
+                    [f for f in findings if f["code"] == "applicant_input_at_results"],
+                    [],
+                )
 
     def test_no_shipped_template_has_structural_errors(self):
         for name in call_templates.names():

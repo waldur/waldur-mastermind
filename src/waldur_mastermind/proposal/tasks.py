@@ -9,6 +9,7 @@ from django.db import transaction
 from django.db.models import Avg, Count, Exists, OuterRef, Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from django.utils.translation import gettext as _
 
 from waldur_core.configuration import config
 from waldur_core.core import utils as core_utils
@@ -64,6 +65,7 @@ from waldur_mastermind.proposal.enums import (
 )
 from waldur_mastermind.proposal.serializers import (
     ProposalWorkflowStepInstanceSerializer,
+    StepContributionWithAnswersSerializer,
     get_concealed_applicant_attributes,
 )
 
@@ -336,6 +338,51 @@ def notify_user_about_proposal_state_update(proposal_uuid, previous_state, new_s
     deliver_all(proposal_state_update_mails(proposal, previous_state, new_state))
 
 
+def _report_as_written(instance) -> str:
+    """The report of ``instance`` released as it was written, as text: what
+    the applicant reads of it through ``released_reports`` -- the
+    contributions ``step_inputs.report_contributions`` names, serialized as
+    the endpoint serializes them -- one paragraph per contribution, its
+    conditions, comment and answers. Who wrote it is left out: the endpoint
+    names them only where the call reveals its evaluators."""
+    paragraphs = []
+    for item in StepContributionWithAnswersSerializer(
+        step_inputs.report_contributions(instance), many=True
+    ).data:
+        lines = []
+        if item["conditions"]:
+            lines.append(_("Conditions: %s") % item["conditions"])
+        if item["comment"]:
+            lines.append(item["comment"])
+        for answer in item["answers"]:
+            if answer["answer_display"]:
+                lines.append(
+                    f"{answer['question_description']}: {answer['answer_display']}"
+                )
+        if lines:
+            paragraphs.append("\n".join(lines))
+    return "\n\n".join(paragraphs)
+
+
+def applicant_report_texts(proposal):
+    """What the applicant team reads of the proposal's released reports now,
+    as ``{"step_name", "text"}`` rows in path order
+    (``step_inputs.applicant_released_instances``): the edited text released,
+    else the report as it was written (``_report_as_written``), else the
+    feedback given on completing the step, which the applicant reads on the
+    step once its report is released. The results mail says the same."""
+    rows = []
+    for instance in step_inputs.applicant_released_instances(proposal):
+        text = (
+            instance.released_text
+            or _report_as_written(instance)
+            or instance.outcome_reason
+        )
+        if text:
+            rows.append({"step_name": instance.call_step.name, "text": text})
+    return rows
+
+
 def proposal_state_update_mails(proposal, previous_state, new_state):
     """The mail telling the proposal's creator its state changed."""
     if not proposal.created_by or not proposal.created_by.email:
@@ -396,6 +443,9 @@ def proposal_state_update_mails(proposal, previous_state, new_state):
         # one, but never actually passed — the line shipped blank until now.
         "allocation_date": allocation_date,
         "rejection_feedback": proposal.allocation_comment,
+        # The released reports the applicant reads on the proposal now, in
+        # the words they read there.
+        "released_reports": applicant_report_texts(proposal),
         "allocated_resources": allocated_resources
         if new_state == ProposalStates.ACCEPTED
         else None,
@@ -2195,7 +2245,8 @@ def _step_outcome_for(user, instance):
     a held decision is told only to those who may see held decisions; a
     step the call keeps from the applicant is not told to anyone reading
     it from the applicant's side, a member of the applicant team who also
-    sits on the call included; a
+    sits on the call included, nor, until the proposal's decision is
+    released, how a step shown at results publication ended; a
     review verdict is the call team's unless the call shows reviews to
     submitters; feedback withheld for its report's release is the call
     team's until the release, then also the applicant team's and the step's
@@ -2220,6 +2271,10 @@ def _step_outcome_for(user, instance):
     if proposal_permissions.reads_as_reviewer_only(
         user, proposal
     ) and not contributions.takes_part_in_step(user, instance):
+        return None, ""
+    if ProposalWorkflowStepInstanceSerializer.withholds_until_results_from(
+        user, instance
+    ):
         return None, ""
     if ProposalWorkflowStepInstanceSerializer.hides_internal_step_from(
         user, instance
@@ -2388,11 +2443,30 @@ def _rule_audience(rule):
     return rule.recipient, ""
 
 
+# The step events that tell how a step ended, or what its work concluded.
+_STEP_OUTCOME_TRIGGERS = frozenset(
+    {
+        NotificationRuleTriggers.STEP_COMPLETED,
+        NotificationRuleTriggers.STEP_REJECTED,
+        NotificationRuleTriggers.STEP_EXPIRED,
+        NotificationRuleTriggers.CONTRIBUTION_SUBMITTED,
+    }
+)
+
+
 def step_event_mails(instance, trigger, rules, days_before=None):
     """The mails ``_send_step_event`` sends for ``rules``."""
     mails = []
     already_addressed = set()
     for rule in rules:
+        if (
+            trigger in _STEP_OUTCOME_TRIGGERS
+            and notification_rules.is_applicant_audience(rule, instance.proposal)
+            and contributions.awaits_results(instance)
+        ):
+            # How a step shown at results publication ended reaches the
+            # applicant with the results, not before.
+            continue
         users = notification_rules.resolve_recipients(rule, instance.proposal)
         emails = sorted(set(users.values_list("email", flat=True)) - already_addressed)
         if not emails:
