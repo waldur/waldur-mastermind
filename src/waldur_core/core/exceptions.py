@@ -32,6 +32,7 @@ class SerializableBackendError(ServiceBackendError):
                 args[i] = str(arg).strip() or repr(arg) or type(arg).__name__
                 continue
             try:
+                # nosemgrep: semgrep.python-pickle-deserialization -- self-roundtrip check on local exception arg [#1696]
                 pickle.loads(pickle.dumps(arg))  # noqa: S301
             except (pickle.PickleError, TypeError):
                 args[i] = str(arg)

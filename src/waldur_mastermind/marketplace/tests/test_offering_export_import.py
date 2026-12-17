@@ -20,6 +20,7 @@ from waldur_mastermind.marketplace.catalog.serializers import (
     ExportImportOfferingSerializer,
 )
 from waldur_mastermind.marketplace.enums import (
+    BASIC_OFFERING,
     LEGACY_SITE_AGENT_OFFERING,
     SITE_AGENT_OFFERING,
     BillingTypes,
@@ -405,13 +406,14 @@ class OfferingExportImportTestCase(test.APITestCase):
             name="Existing Offering",
             description="Old description",
             state=models.Offering.States.DRAFT,
+            type=BASIC_OFFERING,
         )
 
         import_data = {
             "offering": {
                 "name": "Existing Offering",
                 "description": "Updated description",
-                "type": "UPDATED_TYPE",
+                "type": SITE_AGENT_OFFERING,
             }
         }
 
@@ -433,7 +435,34 @@ class OfferingExportImportTestCase(test.APITestCase):
         # Verify offering was updated
         existing_offering.refresh_from_db()
         self.assertEqual(existing_offering.description, "Updated description")
-        self.assertEqual(existing_offering.type, "UPDATED_TYPE")
+        self.assertEqual(existing_offering.type, SITE_AGENT_OFFERING)
+
+    def test_import_refuses_a_type_change_the_offering_api_refuses(self):
+        # As change_offering_type: basic and site-agent offerings swap types,
+        # no other change is made by an import either.
+        self.client.force_authenticate(self.user)
+        existing_offering = factories.OfferingFactory(
+            customer=self.customer,
+            name="Existing Offering",
+            state=models.Offering.States.DRAFT,
+            type=BASIC_OFFERING,
+        )
+
+        response = self.client.post(
+            reverse("marketplace-provider-offering-import-offering"),
+            {
+                "customer": self.customer.uuid.hex,
+                "category": self.category.title,
+                "overwrite_existing": True,
+                "offering_data": yaml.safe_dump(
+                    {"offering": {"name": "Existing Offering", "type": "OTHER"}}
+                ),
+            },
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        existing_offering.refresh_from_db()
+        self.assertEqual(existing_offering.type, BASIC_OFFERING)
 
     def test_import_offering_fails_when_existing_offering_and_no_overwrite(self):
         """Test import fails when offering exists and overwrite is disabled."""

@@ -1,48 +1,30 @@
-import datetime
-import logging
-
-from django.contrib.contenttypes.models import ContentType
-from django.db import IntegrityError, transaction
 from django.db.models import Q
-from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
-from django_fsm import TransitionNotAllowed
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
-from rest_framework import exceptions as rf_exceptions
 from rest_framework import status
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from waldur_core.core import access
 from waldur_core.core import views as core_views
-from waldur_core.core.models import User
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.core.serializers import StatusSerializer
 from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.models import Role, UserRole
 from waldur_core.permissions.utils import (
-    add_user,
     has_permission,
     permission_factory,
 )
 from waldur_core.permissions.views import UserRoleMixin
-from waldur_core.users import log as user_log
-from waldur_core.users.enums import InvitationState
-from waldur_core.users.models import Invitation
-from waldur_core.users.utils import get_invitation_duplicates
 from waldur_mastermind.marketplace.accounts import serializers as accounts_serializers
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
-from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.managers import (
     ResourceQuerySet,
     get_user_resource_project_ids,
 )
 from waldur_mastermind.marketplace.resources import models as resources_models
 
-from . import filters, log, models, serializers
-
-logger = logging.getLogger(__name__)
+from . import filters, log, models, serializers, services
 
 
 class ConsumerResourceProjectViewSet(UserRoleMixin, core_views.ActionsViewSet):
@@ -159,16 +141,15 @@ class ConsumerResourceProjectViewSet(UserRoleMixin, core_views.ActionsViewSet):
             "1",
             "yes",
         )
-        if force:
-            if not has_staff_access(self.request):
-                raise PermissionDenied(
-                    "Force-delete (?force=true) requires staff permissions."
-                )
-            log.log_resource_project_removed(instance)
-            instance.delete(soft=False)
-        else:
-            instance.delete(soft=True, terminated_by=self.request.user)
-            log.log_resource_project_removed(instance)
+        if force and not has_staff_access(self.request):
+            raise PermissionDenied(
+                "Force-delete (?force=true) requires staff permissions."
+            )
+        services.delete_resource_project(
+            resource_project=instance,
+            actor=self.request.user,
+            force=force,
+        )
 
     @extend_schema(
         request=serializers.ResourceProjectRecoverySerializer,
@@ -187,149 +168,23 @@ class ConsumerResourceProjectViewSet(UserRoleMixin, core_views.ActionsViewSet):
         # get_queryset() returns the all-rows manager for `recover`, so the
         # standard DRF lookup correctly resolves the soft-deleted row.
         rp: models.ResourceProject = self.get_object()
-        rp_ct = ContentType.objects.get_for_model(rp)
-        if not rp.is_removed:
-            raise rf_exceptions.ValidationError(
-                "Resource project is not soft-deleted; nothing to recover."
-            )
-        if rp.resource.state in (
-            ResourceStates.TERMINATING,
-            ResourceStates.TERMINATED,
-        ):
-            raise rf_exceptions.ValidationError(
-                "Cannot recover: the parent resource is being or has been terminated."
-            )
-
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        restore_team_members = serializer.validated_data["restore_team_members"]
-        send_invitations = serializer.validated_data[
-            "send_invitations_to_previous_members"
-        ]
-        if (restore_team_members or send_invitations) and not rp.termination_metadata:
-            raise rf_exceptions.ValidationError(
-                "This resource project was soft-deleted before metadata was "
-                "captured. Only bare recovery is available; team-member "
-                "restoration and invitations require a soft-delete performed "
-                "after the recovery feature shipped."
-            )
-
-        with transaction.atomic():
-            try:
-                rp.is_removed = False
-                rp.removed_date = None
-                rp.removed_by = None
-                rp.save(update_fields=["is_removed", "removed_date", "removed_by"])
-            except IntegrityError:
-                raise rf_exceptions.ValidationError(
-                    "Cannot recover: another resource project with the same "
-                    "name already exists on this resource."
-                )
-
-            restored_user_roles: list[UserRole] = []
-            sent_invitations: list[Invitation] = []
-            user_roles_data = (rp.termination_metadata or {}).get("user_roles", [])
-
-            if restore_team_members:
-                for role_data in user_roles_data:
-                    if role_data.get("is_restored"):
-                        continue
-                    user = User.objects.filter(
-                        username=role_data["user_username"]
-                    ).first()
-                    if not user or not user.is_active:
-                        continue
-                    role = Role.objects.filter(
-                        name=role_data["role_name"], content_type=rp_ct
-                    ).first()
-                    if role is None:
-                        continue
-                    expiration_time = (
-                        datetime.datetime.fromisoformat(
-                            role_data["original_expiration_time"]
-                        )
-                        if role_data.get("original_expiration_time")
-                        else None
-                    )
-                    if expiration_time and expiration_time < timezone.now():
-                        continue
-                    if UserRole.objects.filter(
-                        user=user,
-                        role=role,
-                        content_type=rp_ct,
-                        object_id=rp.id,
-                        is_active=True,
-                    ).exists():
-                        continue
-                    user_role = add_user(
-                        scope=rp,
-                        user=user,
-                        role=role,
-                        created_by=request.user,
-                        expiration_time=expiration_time,
-                    )
-                    restored_user_roles.append(user_role)
-                    role_data["is_restored"] = True
-                    role_data["restored_at"] = timezone.now().isoformat()
-                    role_data["restored_by"] = request.user.username
-            elif send_invitations:
-                for role_data in user_roles_data:
-                    if role_data.get("invitation_sent"):
-                        continue
-                    role = Role.objects.filter(
-                        name=role_data["role_name"], content_type=rp_ct
-                    ).first()
-                    if role is None:
-                        continue
-                    email = role_data.get("user_email")
-                    if not email:
-                        continue
-                    duplicates = get_invitation_duplicates(
-                        rp, [{"email": email, "role": role}]
-                    )
-                    if duplicates:
-                        existing_uuid = duplicates[0]["existing_invitation_uuid"]
-                        role_data["invitation_sent"] = True
-                        role_data["invitation_sent_at"] = timezone.now().isoformat()
-                        role_data["invitation_sent_by"] = request.user.username
-                        role_data["existing_invitation_uuid"] = str(existing_uuid)
-                        existing = Invitation.objects.filter(uuid=existing_uuid).first()
-                        if existing is not None:
-                            sent_invitations.append(existing)
-                        continue
-                    invitation = Invitation.objects.create(
-                        email=email,
-                        role=role,
-                        scope=rp,
-                        customer=rp.customer,
-                        created_by=request.user,
-                        state=InvitationState.PENDING,
-                    )
-                    user_log.log_invitation_created(invitation, request.user)
-                    sent_invitations.append(invitation)
-                    role_data["invitation_sent"] = True
-                    role_data["invitation_sent_at"] = timezone.now().isoformat()
-                    role_data["invitation_sent_by"] = request.user.username
-                    role_data["invitation_uuid"] = str(invitation.uuid)
-
-            if restore_team_members or send_invitations:
-                rp.save(update_fields=["termination_metadata"])
-
-        logger.info(
-            "%s recovered resource project %s (restored=%d, invited=%d)",
-            request.user.full_name,
-            rp.uuid,
-            len(restored_user_roles),
-            len(sent_invitations),
+        result = services.recover_resource_project(
+            resource_project=rp,
+            actor=request.user,
+            restore_team_members=serializer.validated_data["restore_team_members"],
+            send_invitations_to_previous_members=serializer.validated_data[
+                "send_invitations_to_previous_members"
+            ],
         )
-        log.log_resource_project_recovered(rp)
 
         body = serializers.ResourceProjectSerializer(
-            rp, context={"request": request}
+            result.resource_project, context={"request": request}
         ).data
         body["recovery_info"] = {
-            "restored_users_count": len(restored_user_roles),
-            "sent_invitations_count": len(sent_invitations),
+            "restored_users_count": result.restored_users_count,
+            "sent_invitations_count": result.sent_invitations_count,
         }
         return Response(body, status=status.HTTP_200_OK)
 
@@ -404,24 +259,17 @@ class ProviderResourceProjectViewSet(UserRoleMixin, core_views.ActionsViewSet):
         project = self.get_object()
         serializer = serializers.ResourceProjectBackendIdSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        project.backend_id = serializer.validated_data["backend_id"]
-        project.save(update_fields=["backend_id"])
+        services.set_resource_project_backend_id(
+            resource_project=project,
+            backend_id=serializer.validated_data["backend_id"],
+        )
         return Response({"status": "backend_id updated"}, status=status.HTTP_200_OK)
 
     @extend_schema(request=None, responses={200: StatusSerializer})
     @action(detail=True, methods=["post"])
     def set_state_ok(self, request, uuid=None):
         project = self.get_object()
-        try:
-            project.set_state_ok()
-        except TransitionNotAllowed as exc:
-            raise ValidationError(
-                f"Cannot transition resource project from {project.get_state_display()} to OK."
-            ) from exc
-        # Clear any prior error_message so a stale failure doesn't
-        # linger after recovery.
-        project.error_message = ""
-        project.save(update_fields=["state", "error_message"])
+        services.mark_resource_project_ok(resource_project=project)
         return Response({"status": "state set to OK"}, status=status.HTTP_200_OK)
 
     @extend_schema(responses={status.HTTP_200_OK: StatusSerializer})
@@ -439,14 +287,10 @@ class ProviderResourceProjectViewSet(UserRoleMixin, core_views.ActionsViewSet):
             data=request.data
         )
         serializer.is_valid(raise_exception=True)
-        project.error_message = serializer.validated_data["error_message"]
-        try:
-            project.set_state_erred()
-        except TransitionNotAllowed as exc:
-            raise ValidationError(
-                f"Cannot transition resource project from {project.get_state_display()} to Erred."
-            ) from exc
-        project.save(update_fields=["state", "error_message"])
+        services.mark_resource_project_erred(
+            resource_project=project,
+            error_message=serializer.validated_data["error_message"],
+        )
         return Response({"status": "state set to Erred"}, status=status.HTTP_200_OK)
 
     set_backend_id_serializer_class = serializers.ResourceProjectBackendIdSerializer

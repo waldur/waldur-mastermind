@@ -252,22 +252,6 @@ def replace_question_set(
     create_question_set(checklist, questions)
 
 
-# Fields of a question that only its type uses. Every question row holds them
-# with a default, which the type rules refuse on any other type.
-_TYPE_ONLY_FIELDS = {
-    QuestionTypes.NUMBER: ("min_value", "max_value"),
-    QuestionTypes.YEAR: ("min_value", "max_value"),
-    QuestionTypes.RATING: ("min_value", "max_value"),
-    QuestionTypes.LIKERT: (
-        "likert_scale_length",
-        "likert_low_label",
-        "likert_high_label",
-        "likert_allow_na",
-    ),
-    QuestionTypes.RICH_TEXT: ("rich_text_char_limit", "rich_text_toolbar_level"),
-}
-
-
 def _dump_condition(dependency, questions_by_id):
     # The checklist admin lets a condition point into another checklist; such
     # a parent is dumped as an unknown key, which sending the set back names.
@@ -319,7 +303,7 @@ def dump_question_set(checklist: checklist_models.Checklist) -> list[dict]:
                 for dependency in question.dependencies.all()
             ],
         }
-        for name in _TYPE_ONLY_FIELDS.get(question.question_type, ()):
+        for name in checklist_utils.TYPE_ONLY_FIELDS.get(question.question_type, ()):
             values[name] = getattr(question, name)
         dumped.append(values)
     return dumped

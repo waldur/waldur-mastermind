@@ -2811,7 +2811,9 @@ def lapse_change_requests():
                 # The order the step actions take: proposal, step, request.
                 proposal_models.Proposal.objects.select_for_update().get(pk=proposal_id)
                 instance = (
-                    proposal_models.ProposalWorkflowStepInstance.objects.select_for_update()
+                    proposal_models.ProposalWorkflowStepInstance.objects.select_for_update(
+                        of=("self",)
+                    )
                     .select_related("call_step")
                     .get(pk=instance_id)
                 )

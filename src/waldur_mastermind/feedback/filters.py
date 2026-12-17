@@ -100,6 +100,9 @@ class FeedbackReportFilterSet(django_filters.FilterSet):
         field_name="created", lookup_expr="date__lte"
     )
     has_screenshot = django_filters.BooleanFilter(method="filter_has_screenshot")
+    duplicate_of_uuid = core_filters.RelatedUUIDInFilter(
+        view_name="feedbackreport-detail", field_name="duplicate_of__uuid"
+    )
 
     o = core_filters.ExtendedOrderingFilter(
         fields=(("created", "created"), ("state", "state"))
@@ -110,7 +113,7 @@ class FeedbackReportFilterSet(django_filters.FilterSet):
         fields = ()
 
     # Authors don't see these fields, so they may not filter by them either.
-    STAFF_ONLY_FILTERS = ("assignee_uuid", "tag")
+    STAFF_ONLY_FILTERS = ("assignee_uuid", "tag", "duplicate_of_uuid")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

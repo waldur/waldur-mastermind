@@ -155,10 +155,13 @@ class OptionType:
         if not self.takes_input:
             return None
         params: dict[str, Any] = {}
+        # A default fills in a missing value, so the field is then never
+        # required (DRF also refuses a field built with both).
         default = option.get("default")
         if default:
             params["default"] = default
-        params["required"] = bool(option.get("required")) and not optional
+        else:
+            params["required"] = bool(option.get("required")) and not optional
         params.update(
             self.field_kwargs(
                 name, option, stored=stored, trust_provider_end=trust_provider_end

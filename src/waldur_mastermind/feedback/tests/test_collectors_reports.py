@@ -620,6 +620,137 @@ class RetentionTest(TestCase):
         self.assertTrue(old.screenshot)
 
 
+class ReportDeleteTest(test.APITestCase):
+    def setUp(self):
+        self.fixture = structure_fixtures.ProjectFixture()
+        self.author = self.fixture.admin
+        self.report = self.make_report()
+
+    def make_report(self, **kwargs):
+        report = factories.FeedbackReportFactory(user=self.author, **kwargs)
+        report.screenshot.save("a.webp", image_file("WEBP", name="a.webp"))
+        return report
+
+    def delete(self, user, report=None):
+        self.client.force_authenticate(user)
+        return self.client.delete(
+            factories.FeedbackReportFactory.get_url(report or self.report)
+        )
+
+    def bulk_delete(self, user, uuids):
+        self.client.force_authenticate(user)
+        return self.client.post(
+            factories.FeedbackReportFactory.get_list_url("bulk_delete"),
+            {"uuids": uuids},
+            format="json",
+        )
+
+    def deleted_events(self):
+        return logging_models.Event.objects.filter(
+            event_type=EventType.FEEDBACK_REPORT_DELETED
+        )
+
+    def test_staff_deletes_report_and_its_screenshot(self):
+        name = self.report.screenshot.name
+        self.assertTrue(media_models.File.objects.filter(name=name).exists())
+        response = self.delete(self.fixture.staff)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Report.objects.filter(pk=self.report.pk).exists())
+        self.assertFalse(media_models.File.objects.filter(name=name).exists())
+
+    def test_support_and_author_may_not_delete(self):
+        for user in (self.fixture.global_support, self.author):
+            self.assertEqual(self.delete(user).status_code, status.HTTP_403_FORBIDDEN)
+        self.assertTrue(Report.objects.filter(pk=self.report.pk).exists())
+
+    def test_delete_logs_who_and_which_without_the_comment(self):
+        self.delete(self.fixture.staff)
+        event = self.deleted_events().get()
+        self.assertEqual(event.context["user_uuid"], self.fixture.staff.uuid.hex)
+        self.assertEqual(event.context["report_uuids"], [self.report.uuid.hex])
+        self.assertEqual(event.context["count"], 1)
+        self.assertNotIn(self.report.comment, str(event.context))
+        self.assertNotIn(self.report.comment, event.message)
+
+    def test_a_report_already_gone_is_not_logged_again(self):
+        # As a concurrent delete sees it once the first one has committed.
+        stale = Report.objects.get(pk=self.report.pk)
+        self.assertEqual(utils.delete_reports([self.report], self.fixture.staff), 1)
+        self.assertEqual(utils.delete_reports([stale], self.fixture.staff), 0)
+        self.assertEqual(self.deleted_events().count(), 1)
+
+    def test_staff_bulk_deletes_every_listed_report(self):
+        other = self.make_report()
+        kept = self.make_report()
+        response = self.bulk_delete(
+            self.fixture.staff, [self.report.uuid.hex, other.uuid.hex]
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data, {"count": 2})
+        self.assertEqual(list(Report.objects.all()), [kept])
+        event = self.deleted_events().get()
+        self.assertEqual(
+            sorted(event.context["report_uuids"]),
+            sorted([self.report.uuid.hex, other.uuid.hex]),
+        )
+        self.assertEqual(event.context["count"], 2)
+
+    def test_bulk_delete_with_unknown_uuid_deletes_nothing(self):
+        unknown = "0" * 32
+        response = self.bulk_delete(self.fixture.staff, [self.report.uuid.hex, unknown])
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(unknown, str(response.data["uuids"]))
+        self.assertTrue(Report.objects.filter(pk=self.report.pk).exists())
+        self.assertFalse(self.deleted_events().exists())
+
+    def test_support_and_author_may_not_bulk_delete(self):
+        for user in (self.fixture.global_support, self.author):
+            self.assertEqual(
+                self.bulk_delete(user, [self.report.uuid.hex]).status_code,
+                status.HTTP_403_FORBIDDEN,
+            )
+        self.assertTrue(Report.objects.filter(pk=self.report.pk).exists())
+
+    def test_duplicate_of_deleted_report_stays_without_the_link(self):
+        duplicate = self.make_report(
+            duplicate_of=self.report, state=Report.States.DUPLICATE
+        )
+        self.delete(self.fixture.staff)
+        duplicate.refresh_from_db()
+        self.assertIsNone(duplicate.duplicate_of)
+
+    @BASIC
+    def test_escalated_support_request_keeps_its_copy(self):
+        self.client.force_authenticate(self.fixture.staff)
+        self.client.post(
+            factories.FeedbackReportFactory.get_url(self.report, "escalate")
+        )
+        self.report.refresh_from_db()
+        issue = self.report.issue
+        attachment = support_models.Attachment.objects.get(issue=issue)
+        self.delete(self.fixture.staff)
+        self.assertTrue(support_models.Issue.objects.filter(pk=issue.pk).exists())
+        attachment.refresh_from_db()
+        with attachment.file.open("rb") as stored:
+            self.assertTrue(stored.read())
+
+    def test_deleting_the_author_removes_the_screenshot_too(self):
+        name = self.report.screenshot.name
+        self.author.delete()
+        self.assertFalse(media_models.File.objects.filter(name=name).exists())
+
+    def test_filter_by_duplicate_of(self):
+        duplicate = self.make_report(duplicate_of=self.report)
+        self.make_report()
+        self.client.force_authenticate(self.fixture.staff)
+        response = self.client.get(
+            factories.FeedbackReportFactory.get_list_url(),
+            {"duplicate_of_uuid": self.report.uuid.hex},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual([item["uuid"] for item in response.data], [duplicate.uuid.hex])
+
+
 class AudienceMigrationTest(test.APITestCase):
     """The data migration asks exactly the users the old audiences asked."""
 

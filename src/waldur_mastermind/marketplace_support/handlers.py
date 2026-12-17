@@ -32,6 +32,7 @@ from waldur_mastermind.support import models as support_models
 from waldur_mastermind.support.models import Issue
 
 from . import tasks
+from .options import SupportPluginOptions
 
 logger = logging.getLogger(__name__)
 
@@ -566,7 +567,7 @@ def _create_issue_for_resource_membership_changed(
         logger.debug("Skipping - resource offering is not a support offering")
         return
 
-    if not offering.plugin_options.get("enable_issues_for_membership_changes"):
+    if not SupportPluginOptions.of(offering).enable_issues_for_membership_changes:
         logger.debug("Skipping - enable_issues_for_membership_changes is not set")
         return
 

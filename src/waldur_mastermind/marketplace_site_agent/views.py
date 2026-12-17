@@ -38,6 +38,7 @@ from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure.models import Project
 from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.managers import OfferingQuerySet
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import serializers as resources_serializers
@@ -183,9 +184,9 @@ class ResourceSyncUserRolesView(generics.GenericAPIView):
     def post(self, request, *args, **kwargs):
         """Trigger a user role sync message for this resource."""
         resource = self.get_object()
-        if not (resource.offering.plugin_options or {}).get(
-            "enable_membership_sync_status"
-        ):
+        if not LifecyclePluginOptions.of(
+            resource.offering
+        ).enable_membership_sync_status:
             return Response(
                 {"detail": "Membership sync status is not enabled for this offering."},
                 status=status.HTTP_409_CONFLICT,

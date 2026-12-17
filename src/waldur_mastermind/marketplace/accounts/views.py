@@ -4,8 +4,6 @@ import traceback
 import httpx
 from cryptography.fernet import InvalidToken
 from django.contrib.contenttypes.models import ContentType
-from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
 from django.db.models import (
     Count,
     Exists,
@@ -51,8 +49,6 @@ from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.facets import FacetsMixin
 from waldur_core.core.permissions import has_support_access
 from waldur_core.core.serializers import StatusSerializer
-from waldur_core.logging import event_logger
-from waldur_core.logging.enums import EventType
 from waldur_core.permissions import models as permission_models
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import (
@@ -70,7 +66,6 @@ from waldur_core.structure.managers import (
     get_connected_projects_by_permission,
     get_visible_users,
 )
-from waldur_mastermind.marketplace import utils
 from waldur_mastermind.marketplace.accounts import filters as accounts_filters
 from waldur_mastermind.marketplace.accounts import log as accounts_log
 from waldur_mastermind.marketplace.accounts import models as accounts_models
@@ -79,7 +74,7 @@ from waldur_mastermind.marketplace.accounts import serializers as accounts_seria
 from waldur_mastermind.marketplace.accounts import (
     service_accounts as accounts_service_accounts,
 )
-from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
+from waldur_mastermind.marketplace.accounts import services as accounts_services
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.accounts import warnings as account_warnings
 from waldur_mastermind.marketplace.catalog import models as catalog_models
@@ -105,12 +100,6 @@ from waldur_mastermind.marketplace.managers import (
     get_connected_serviceproviders,
 )
 from waldur_mastermind.marketplace.posix import glauth as posix_glauth
-from waldur_mastermind.marketplace.posix import (
-    ids as posix_ids,
-)
-from waldur_mastermind.marketplace.posix import (
-    maintenance as posix_maintenance,
-)
 from waldur_mastermind.marketplace.posix import project_groups
 from waldur_mastermind.marketplace.posix import serializers as posix_serializers
 from waldur_mastermind.marketplace.resources import models as resources_models
@@ -120,16 +109,7 @@ from waldur_mastermind.marketplace.resources import (
 
 
 def validate_offering_username_generation_policy(offering):
-    service_provider_policy = utils.UsernameGenerationPolicy.SERVICE_PROVIDER.value
-    if (
-        offering.resolve_account_setting("username_generation_policy")
-        == service_provider_policy
-    ):
-        raise rf_exceptions.ValidationError(
-            _(
-                f"Invalid generation policy service_provider_policy {service_provider_policy}"
-            )
-        )
+    accounts_services.check_offering_username_generation_policy(offering)
 
 
 logger = logging.getLogger(__name__)
@@ -288,29 +268,16 @@ def refuse_deletion_ack_on_live_account(offering_user):
     against a creation-phase state (including a provider-named account that a
     restore asked for again) is refused as an ordinary invalid transition (400).
     """
-    if offering_user.state == OfferingUserStates.OK:
-        raise IncorrectStateException(
-            _(
-                "The account was restored after its deletion was requested and is "
-                "live again; the deletion no longer stands. Re-read the account "
-                "and keep it enabled."
-            )
-        )
+    accounts_services.refuse_deletion_ack_on_live_account(offering_user)
 
 
 def validate_offering_user_state_transition(valid_states, target_state_name):
     """Create a validator for offering user state transitions that returns HTTP 400."""
 
     def validator(offering_user):
-        if offering_user.state not in valid_states:
-            states_names = dict(OfferingUserStates.CHOICES)
-            valid_states_names = [str(states_names[state]) for state in valid_states]
-            raise ValidationError(
-                {
-                    "detail": f"Cannot transition to {target_state_name} from current state: {offering_user.state}. "
-                    f"Valid states for operation: {', '.join(valid_states_names)}."
-                }
-            )
+        accounts_services.check_offering_user_state_transition(
+            offering_user, valid_states, target_state_name
+        )
 
     return validator
 
@@ -367,21 +334,6 @@ class OfferingUsersViewSet(
         serializer.save()
 
         if "username" in serializer.validated_data and old_username != new_username:
-            # The home directory is derived from the username (homedir_prefix +
-            # username). Under the service_provider username policy the account
-            # is materialised before a username exists and therefore carries no
-            # homeDir at all, so derive it now that the provider has assigned
-            # one. An explicit per-user override (a homeDir that no longer
-            # matches the derived pattern) is left untouched.
-            backend_metadata = instance.backend_metadata or {}
-            prefix = instance.offering.resolve_account_setting(
-                "homedir_prefix", "/home/"
-            )
-            current_home = backend_metadata.get("homeDir")
-            if new_username and current_home in (None, f"{prefix}{old_username}"):
-                backend_metadata["homeDir"] = f"{prefix}{new_username}"
-                instance.backend_metadata = backend_metadata
-                instance.save(update_fields=["backend_metadata"])
             logger.info(
                 "OfferingUser username update via API: offering_user_uuid=%s offering_uuid=%s old_username=%r new_username=%r source_user_uuid=%s",
                 instance.uuid.hex,
@@ -430,71 +382,19 @@ class OfferingUsersViewSet(
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        warnings = []
-        shared_changes = []
-        pinned_namespaces = []
-        posix_id_overrides = (
-            ("uidnumber", posix_ids.UID, "UID"),
-            ("primarygroup", posix_ids.GID, "primary GID"),
+        kwargs = {}
+        if "login_shell" in data:
+            kwargs["login_shell"] = data["login_shell"]
+        if "home_directory" in data:
+            kwargs["home_directory"] = data["home_directory"]
+        if data.get("uidnumber") is not None:
+            kwargs["uidnumber"] = data["uidnumber"]
+        if data.get("primarygroup") is not None:
+            kwargs["primarygroup"] = data["primarygroup"]
+
+        result = accounts_services.set_posix_attributes(
+            offering_user=offering_user, **kwargs
         )
-        # One transaction so a conflict on the second identifier rolls back the
-        # identity change made for the first — the action is all-or-nothing.
-        with transaction.atomic():
-            backend_metadata = offering_user.backend_metadata or {}
-            if "login_shell" in data:
-                backend_metadata["loginShell"] = data["login_shell"]
-            if "home_directory" in data:
-                backend_metadata["homeDir"] = data["home_directory"]
-
-            for field, namespace, label in posix_id_overrides:
-                if data.get(field) is None:
-                    continue
-                value = data[field]
-                try:
-                    posix_ids.set_value(
-                        offering_user, namespace, value, offering_user.offering
-                    )
-                except posix_ids.PosixIdValueConflict:
-                    raise rf_exceptions.ValidationError(
-                        {
-                            field: _(
-                                "%(value)s is already allocated to another account."
-                            )
-                            % {"value": value}
-                        }
-                    )
-                except DjangoValidationError as exc:
-                    raise rf_exceptions.ValidationError({field: exc.messages[0]})
-                backend_metadata[field] = value
-                warnings.extend(posix_ids.posix_value_advisories(label, value))
-                pinned_namespaces.append(namespace)
-
-            # On a backed account these columns are a cache of the provider
-            # account, which owns them: the parent is written first and pushed
-            # back down. Writing the child first would diverge it from its
-            # parent, which the model refuses -- so the write-through below
-            # would never have run.
-            if offering_user.is_provider_backed:
-                parent = offering_user.service_provider_account
-                parent.backend_metadata = dict(backend_metadata)
-                parent.save(update_fields=["backend_metadata"])
-                accounts_utils.propagate_provider_account(parent)
-                offering_user.refresh_from_db()
-            else:
-                offering_user.backend_metadata = backend_metadata
-                offering_user.save(update_fields=["backend_metadata"])
-
-            if pinned_namespaces:
-                # The pin lands on the user's identity in the pool, which every
-                # account of theirs on an offering resolving there shares. Push
-                # the new value into those accounts' projections too, or the
-                # ledger and their directory entries drift apart.
-                pool = posix_ids.resolve(offering_user.offering)
-                shared_changes = posix_maintenance.project_shared_values(
-                    offering_user, pool
-                )
-
-        posix_maintenance.emit_change_events(shared_changes)
 
         # Echo the just-persisted values from backend_metadata (the source the
         # allocator/GLAuth read). Building the response from the action's input
@@ -502,9 +402,9 @@ class OfferingUsersViewSet(
         return Response(
             posix_serializers.OfferingUserPosixUpdateResponseSerializer(
                 {
-                    "uidnumber": backend_metadata.get("uidnumber"),
-                    "primarygroup": backend_metadata.get("primarygroup"),
-                    "warnings": warnings,
+                    "uidnumber": result.uidnumber,
+                    "primarygroup": result.primarygroup,
+                    "warnings": result.warnings,
                 }
             ).data
         )
@@ -789,13 +689,9 @@ class OfferingUsersViewSet(
             data=request.data, context={"request": request}, instance=offering_user
         )
         serializer.is_valid(raise_exception=True)
-        offering_user.is_restricted = serializer.validated_data["is_restricted"]
-        offering_user.save(update_fields=["is_restricted"])
-        event_logger.emit(
-            f"Restriction status for user {event_logger.literal(offering_user.user)} in offering "
-            f"{event_logger.literal(offering_user.offering.name)} has been set to {event_logger.literal(offering_user.is_restricted)}.",
-            event_type=EventType.MARKETPLACE_OFFERING_USER_RESTRICTION_UPDATED,
-            event_context={"offering_user": offering_user},
+        accounts_services.set_offering_user_restricted(
+            offering_user=offering_user,
+            is_restricted=serializer.validated_data["is_restricted"],
         )
         return Response(status=status.HTTP_200_OK)
 
@@ -820,20 +716,12 @@ class OfferingUsersViewSet(
     @action(detail=True, methods=["post"])
     def begin_creating(self, request, uuid=None):
         offering_user: accounts_models.OfferingUser = self.get_object()
-        offering_user.begin_creating()
-        offering_user.save(update_fields=["state"])
-
-        event_logger.emit(
-            f"User {event_logger.literal(offering_user.user)} in offering "
-            f"{event_logger.literal(offering_user.offering.name)} creation has begun.",
-            event_type=EventType.MARKETPLACE_OFFERING_USER_UPDATED,
-            event_context={"offering_user": offering_user},
-        )
+        accounts_services.begin_creating_offering_user(offering_user=offering_user)
         return Response(status=status.HTTP_200_OK)
 
     begin_creating_validators = [
         validate_offering_user_state_transition(
-            [OfferingUserStates.CREATION_REQUESTED, OfferingUserStates.ERROR_CREATING],
+            accounts_services.BEGIN_CREATING_VALID_STATES,
             "CREATING",
         )
     ]
@@ -860,33 +748,16 @@ class OfferingUsersViewSet(
             data=request.data, context={"request": request}, instance=offering_user
         )
         serializer.is_valid(raise_exception=True)
-        comment = serializer.validated_data.get("comment")
-        comment_url = serializer.validated_data.get("comment_url")
-        offering_user.set_pending_additional_validation(
-            comment=comment, comment_url=comment_url
-        )
-        offering_user.save(
-            update_fields=[
-                "state",
-                "service_provider_comment",
-                "service_provider_comment_url",
-            ]
-        )
-        event_logger.emit(
-            f"User {event_logger.literal(offering_user.user)} in offering "
-            f"{event_logger.literal(offering_user.offering.name)} set to pending additional validation.",
-            event_type=EventType.MARKETPLACE_OFFERING_USER_UPDATED,
-            event_context={"offering_user": offering_user},
+        accounts_services.set_offering_user_pending_additional_validation(
+            offering_user=offering_user,
+            comment=serializer.validated_data.get("comment"),
+            comment_url=serializer.validated_data.get("comment_url"),
         )
         return Response(status=status.HTTP_200_OK)
 
     set_pending_additional_validation_validators = [
         validate_offering_user_state_transition(
-            [
-                OfferingUserStates.CREATING,
-                OfferingUserStates.ERROR_CREATING,
-                OfferingUserStates.PENDING_ACCOUNT_LINKING,
-            ],
+            accounts_services.PENDING_ADDITIONAL_VALIDATION_VALID_STATES,
             "PENDING_ADDITIONAL_VALIDATION",
         )
     ]
@@ -904,33 +775,16 @@ class OfferingUsersViewSet(
             data=request.data, context={"request": request}, instance=offering_user
         )
         serializer.is_valid(raise_exception=True)
-        comment = serializer.validated_data.get("comment")
-        comment_url = serializer.validated_data.get("comment_url")
-        offering_user.set_pending_account_linking(
-            comment=comment, comment_url=comment_url
-        )
-        offering_user.save(
-            update_fields=[
-                "state",
-                "service_provider_comment",
-                "service_provider_comment_url",
-            ]
-        )
-        event_logger.emit(
-            f"User {event_logger.literal(offering_user.user)} in offering "
-            f"{event_logger.literal(offering_user.offering.name)} set to pending account linking.",
-            event_type=EventType.MARKETPLACE_OFFERING_USER_RESTRICTION_UPDATED,
-            event_context={"offering_user": offering_user},
+        accounts_services.set_offering_user_pending_account_linking(
+            offering_user=offering_user,
+            comment=serializer.validated_data.get("comment"),
+            comment_url=serializer.validated_data.get("comment_url"),
         )
         return Response(status=status.HTTP_200_OK)
 
     set_pending_account_linking_validators = [
         validate_offering_user_state_transition(
-            [
-                OfferingUserStates.CREATING,
-                OfferingUserStates.ERROR_CREATING,
-                OfferingUserStates.PENDING_ADDITIONAL_VALIDATION,
-            ],
+            accounts_services.PENDING_ACCOUNT_LINKING_VALID_STATES,
             "PENDING_ACCOUNT_LINKING",
         )
     ]
@@ -944,31 +798,14 @@ class OfferingUsersViewSet(
     @action(detail=True, methods=["post"])
     def set_validation_complete(self, request, uuid=None):
         offering_user: accounts_models.OfferingUser = self.get_object()
-        offering_user.set_validation_complete()
-        offering_user.save(
-            update_fields=[
-                "state",
-                "service_provider_comment",
-                "service_provider_comment_url",
-            ]
-        )
-        event_logger.emit(
-            f"User {event_logger.literal(offering_user.user)} in offering "
-            f"{event_logger.literal(offering_user.offering.name)} validation completed.",
-            event_type=EventType.MARKETPLACE_OFFERING_USER_UPDATED,
-            event_context={"offering_user": offering_user},
-        )
-        logger.info(
-            f"User {offering_user.user.username} in offering {offering_user.offering.name} validation completed by {request.user.username}."
+        accounts_services.complete_offering_user_validation(
+            offering_user=offering_user, actor=request.user
         )
         return Response(status=status.HTTP_200_OK)
 
     set_validation_complete_validators = [
         validate_offering_user_state_transition(
-            [
-                OfferingUserStates.PENDING_ACCOUNT_LINKING,
-                OfferingUserStates.PENDING_ADDITIONAL_VALIDATION,
-            ],
+            accounts_services.VALIDATION_COMPLETE_VALID_STATES,
             "VALIDATION_COMPLETE",
         )
     ]
@@ -982,30 +819,14 @@ class OfferingUsersViewSet(
     @action(detail=True, methods=["post"])
     def set_ok(self, request, uuid=None):
         offering_user: accounts_models.OfferingUser = self.get_object()
-        offering_user.set_ok()
-        offering_user.save(update_fields=["state"])
-
-        event_logger.emit(
-            f"User {event_logger.literal(offering_user.user)} in offering "
-            f"{event_logger.literal(offering_user.offering.name)} set to OK.",
-            event_type=EventType.MARKETPLACE_OFFERING_USER_UPDATED,
-            event_context={"offering_user": offering_user},
-        )
-        logger.info(
-            f"User {offering_user.user.username} in offering {offering_user.offering.name} set to OK by {request.user.username}."
+        accounts_services.mark_offering_user_ok(
+            offering_user=offering_user, actor=request.user
         )
         return Response(status=status.HTTP_200_OK)
 
     set_ok_validators = [
         validate_offering_user_state_transition(
-            [
-                OfferingUserStates.CREATION_REQUESTED,
-                OfferingUserStates.CREATING,
-                OfferingUserStates.PENDING_ADDITIONAL_VALIDATION,
-                OfferingUserStates.PENDING_ACCOUNT_LINKING,
-                OfferingUserStates.ERROR_CREATING,
-                OfferingUserStates.ERROR_DELETING,
-            ],
+            accounts_services.MARK_OK_VALID_STATES,
             "OK",
         )
     ]
@@ -1019,28 +840,14 @@ class OfferingUsersViewSet(
     @action(detail=True, methods=["post"])
     def set_error_creating(self, request, uuid=None):
         offering_user: accounts_models.OfferingUser = self.get_object()
-        offering_user.set_error_creating()
-        offering_user.save(update_fields=["state"])
-
-        event_logger.emit(
-            f"User {event_logger.literal(offering_user.user)} in offering "
-            f"{event_logger.literal(offering_user.offering.name)} set to error creating state.",
-            event_type=EventType.MARKETPLACE_OFFERING_USER_UPDATED,
-            event_context={"offering_user": offering_user},
-        )
-        logger.warning(
-            f"User {offering_user.user.username} in offering {offering_user.offering.name} set to ERROR_CREATING by {request.user.username}."
+        accounts_services.mark_offering_user_error_creating(
+            offering_user=offering_user, actor=request.user
         )
         return Response(status=status.HTTP_200_OK)
 
     set_error_creating_validators = [
         validate_offering_user_state_transition(
-            [
-                OfferingUserStates.CREATION_REQUESTED,
-                OfferingUserStates.CREATING,
-                OfferingUserStates.PENDING_ACCOUNT_LINKING,
-                OfferingUserStates.PENDING_ADDITIONAL_VALIDATION,
-            ],
+            accounts_services.ERROR_CREATING_VALID_STATES,
             "ERROR_CREATING",
         )
     ]
@@ -1054,24 +861,15 @@ class OfferingUsersViewSet(
     @action(detail=True, methods=["post"])
     def set_error_deleting(self, request, uuid=None):
         offering_user: accounts_models.OfferingUser = self.get_object()
-        offering_user.set_error_deleting()
-        offering_user.save(update_fields=["state"])
-
-        event_logger.emit(
-            f"User {event_logger.literal(offering_user.user)} in offering "
-            f"{event_logger.literal(offering_user.offering.name)} set to error deleting state.",
-            event_type=EventType.MARKETPLACE_OFFERING_USER_UPDATED,
-            event_context={"offering_user": offering_user},
-        )
-        logger.warning(
-            f"User {offering_user.user.username} in offering {offering_user.offering.name} set to ERROR_DELETING by {request.user.username}."
+        accounts_services.mark_offering_user_error_deleting(
+            offering_user=offering_user, actor=request.user
         )
         return Response(status=status.HTTP_200_OK)
 
     set_error_deleting_validators = [
         refuse_deletion_ack_on_live_account,
         validate_offering_user_state_transition(
-            [OfferingUserStates.DELETION_REQUESTED, OfferingUserStates.DELETING],
+            accounts_services.ERROR_DELETING_VALID_STATES,
             "ERROR_DELETING",
         ),
     ]
@@ -1086,33 +884,15 @@ class OfferingUsersViewSet(
     def set_deleted(self, request, uuid=None):
         """Action to mark an offering user as successfully deleted."""
         offering_user: accounts_models.OfferingUser = self.get_object()
-        offering_user.set_deleted()
-        offering_user.save(update_fields=["state"])
-
-        # The provider account outlives its offering associations, so releasing
-        # it is a second stage that only runs once nothing live still reads
-        # through it. Wiring it only to the role-lost task left the agent's own
-        # teardown path leaving accounts in OK with no readers.
-        if offering_user.is_provider_backed:
-            accounts_tasks.request_provider_account_deletion_for_user(
-                offering_user.user
-            )
-
-        event_logger.emit(
-            f"User {event_logger.literal(offering_user.user)} in offering "
-            f"{event_logger.literal(offering_user.offering.name)} marked as deleted.",
-            event_type=EventType.MARKETPLACE_OFFERING_USER_UPDATED,
-            event_context={"offering_user": offering_user},
-        )
-        logger.info(
-            f"User {offering_user.user.username} in offering {offering_user.offering.name} set to DELETED by {request.user.username}."
+        accounts_services.acknowledge_offering_user_deletion(
+            offering_user=offering_user, actor=request.user
         )
         return Response(status=status.HTTP_200_OK)
 
     set_deleted_validators = [
         refuse_deletion_ack_on_live_account,
         validate_offering_user_state_transition(
-            [OfferingUserStates.DELETING], "DELETED"
+            accounts_services.ACKNOWLEDGE_DELETION_VALID_STATES, "DELETED"
         ),
     ]
 
@@ -1133,32 +913,14 @@ class OfferingUsersViewSet(
     def request_deletion(self, request, uuid=None):
         """Action to request deletion of an offering user account."""
         offering_user: accounts_models.OfferingUser = self.get_object()
-        offering_user.request_deletion()
-        offering_user.save(update_fields=["state"])
-
-        # The provider account outlives its offering associations, so releasing
-        # it is a second stage that only runs once nothing live still reads
-        # through it. Wiring it only to the role-lost task left the agent's own
-        # teardown path leaving accounts in OK with no readers.
-        if offering_user.is_provider_backed:
-            accounts_tasks.request_provider_account_deletion_for_user(
-                offering_user.user
-            )
-
-        event_logger.emit(
-            f"Deletion requested for user {event_logger.literal(offering_user.user)} in offering "
-            f"{event_logger.literal(offering_user.offering.name)}.",
-            event_type=EventType.MARKETPLACE_OFFERING_USER_UPDATED,
-            event_context={"offering_user": offering_user},
-        )
-        logger.info(
-            f"Deletion requested for user {offering_user.user.username} in offering {offering_user.offering.name} by {request.user.username}."
+        accounts_services.request_offering_user_deletion(
+            offering_user=offering_user, actor=request.user
         )
         return Response(status=status.HTTP_200_OK)
 
     request_deletion_validators = [
         validate_offering_user_state_transition(
-            [OfferingUserStates.OK], "DELETION_REQUESTED"
+            accounts_services.REQUEST_DELETION_VALID_STATES, "DELETION_REQUESTED"
         )
     ]
 
@@ -1179,27 +941,15 @@ class OfferingUsersViewSet(
     def set_deleting(self, request, uuid=None):
         """Action to begin the deletion process for an offering user."""
         offering_user: accounts_models.OfferingUser = self.get_object()
-        offering_user.set_deleting()
-        offering_user.save(update_fields=["state"])
-
-        event_logger.emit(
-            f"User {event_logger.literal(offering_user.user)} in offering "
-            f"{event_logger.literal(offering_user.offering.name)} deletion process started.",
-            event_type=EventType.MARKETPLACE_OFFERING_USER_UPDATED,
-            event_context={"offering_user": offering_user},
-        )
-        logger.info(
-            f"User {offering_user.user.username} in offering {offering_user.offering.name} set to DELETING by {request.user.username}."
+        accounts_services.begin_deleting_offering_user(
+            offering_user=offering_user, actor=request.user
         )
         return Response(status=status.HTTP_200_OK)
 
     set_deleting_validators = [
         refuse_deletion_ack_on_live_account,
         validate_offering_user_state_transition(
-            [
-                OfferingUserStates.DELETION_REQUESTED,
-                OfferingUserStates.ERROR_DELETING,
-            ],
+            accounts_services.BEGIN_DELETING_VALID_STATES,
             "DELETING",
         ),
     ]
@@ -1226,12 +976,24 @@ class OfferingUsersViewSet(
             offering_user, data=request.data, context={"request": request}, partial=True
         )
         serializer.is_valid(raise_exception=True)
-        serializer.save()
-
-        logger.info(
-            f"Service provider comments updated for user {offering_user.user.username} in offering {offering_user.offering.name} by {request.user.username}."
+        kwargs = {}
+        if "service_provider_comment" in serializer.validated_data:
+            kwargs["service_provider_comment"] = serializer.validated_data[
+                "service_provider_comment"
+            ]
+        if "service_provider_comment_url" in serializer.validated_data:
+            kwargs["service_provider_comment_url"] = serializer.validated_data[
+                "service_provider_comment_url"
+            ]
+        offering_user = accounts_services.update_offering_user_comments(
+            offering_user=offering_user, actor=request.user, **kwargs
         )
-        return Response(serializer.data, status=status.HTTP_200_OK)
+        response_serializer = (
+            accounts_serializers.OfferingUserServiceProviderCommentSerializer(
+                offering_user, context={"request": request}
+            )
+        )
+        return Response(response_serializer.data, status=status.HTTP_200_OK)
 
     def _check_update_comments_state(request, view, obj=None):
         """Check if offering user is in valid state for updating comments."""
@@ -1276,36 +1038,10 @@ class OfferingUsersViewSet(
             data=request.data
         )
         serializer.is_valid(raise_exception=True)
-        derived_for = serializer.validated_data.get("username")
-        ciphertext = encryption.encrypt_value(serializer.validated_data["password"])
-        # Locked, so a store and a wipe (deletion, username change) on the same
-        # row run one after the other rather than interleaved.
-        with transaction.atomic():
-            offering_user = (
-                accounts_models.OfferingUser.objects.select_for_update().get(
-                    pk=offering_user.pk
-                )
-            )
-            if offering_user.state == OfferingUserStates.DELETED:
-                raise IncorrectStateException(
-                    "An initial password cannot be stored for a deleted offering user."
-                )
-            # The agent read the username before sending; if it has changed since,
-            # the password is for an account the offering user no longer has.
-            if derived_for is not None and derived_for != offering_user.username:
-                raise IncorrectStateException(
-                    "The offering user's username has changed since the password "
-                    "was created; it is for another account."
-                )
-            offering_user.initial_password_ciphertext = ciphertext
-            offering_user.save(update_fields=["initial_password_ciphertext"])
-
-        event_logger.emit(
-            f"Initial password of user {event_logger.literal(offering_user.user)} "
-            f"in offering {event_logger.literal(offering_user.offering.name)} "
-            "has been set.",
-            event_type=EventType.MARKETPLACE_OFFERING_USER_INITIAL_PASSWORD_SET,
-            event_context={"offering_user": offering_user},
+        accounts_services.set_initial_password(
+            offering_user=offering_user,
+            password=serializer.validated_data["password"],
+            derived_for=serializer.validated_data.get("username"),
         )
         return Response(status=status.HTTP_200_OK)
 
@@ -1333,19 +1069,7 @@ class OfferingUsersViewSet(
     @action(detail=True, methods=["post"])
     def clear_initial_password(self, request, uuid=None):
         offering_user: accounts_models.OfferingUser = self.get_object()
-        cleared = (
-            accounts_models.OfferingUser.objects.filter(pk=offering_user.pk)
-            .exclude(initial_password_ciphertext="")
-            .update(initial_password_ciphertext="")
-        )
-        if cleared:
-            event_logger.emit(
-                f"Initial password of user {event_logger.literal(offering_user.user)} "
-                f"in offering {event_logger.literal(offering_user.offering.name)} "
-                "has been cleared.",
-                event_type=EventType.MARKETPLACE_OFFERING_USER_INITIAL_PASSWORD_CLEARED,
-                event_context={"offering_user": offering_user},
-            )
+        accounts_services.clear_initial_password(offering_user=offering_user)
         return Response(status=status.HTTP_200_OK)
 
     clear_initial_password_permissions = set_initial_password_permissions
@@ -1459,24 +1183,20 @@ class OfferingUsersViewSet(
             data=request.data, context={"request": request}, instance=offering_user
         )
         serializer.is_valid(raise_exception=True)
-        offering_user.runtime_state = serializer.validated_data["runtime_state"]
-        update_fields = ["runtime_state"]
+        kwargs = {}
         if "service_provider_comment" in serializer.validated_data:
-            offering_user.service_provider_comment = serializer.validated_data[
+            kwargs["service_provider_comment"] = serializer.validated_data[
                 "service_provider_comment"
             ]
-            update_fields.append("service_provider_comment")
         if "service_provider_comment_url" in serializer.validated_data:
-            offering_user.service_provider_comment_url = serializer.validated_data[
+            kwargs["service_provider_comment_url"] = serializer.validated_data[
                 "service_provider_comment_url"
             ]
-            update_fields.append("service_provider_comment_url")
-        offering_user.save(update_fields=update_fields)
-
-        logger.info(
-            f"Runtime state for user {offering_user.user.username} in offering "
-            f"{offering_user.offering.name} set to {offering_user.runtime_state} "
-            f"by {request.user.username}."
+        accounts_services.update_offering_user_runtime_state(
+            offering_user=offering_user,
+            runtime_state=serializer.validated_data["runtime_state"],
+            actor=request.user,
+            **kwargs,
         )
         return Response(status=status.HTTP_200_OK)
 
@@ -1654,36 +1374,11 @@ class ServiceProviderAccountViewSet(core_views.ActionsViewSet):
         )
 
     def perform_update(self, serializer):
-        instance: accounts_models.ServiceProviderAccount = serializer.instance
-        old_username = instance.username
-        new_username = serializer.validated_data.get("username", old_username)
-        serializer.save()
-
-        if "username" in serializer.validated_data and old_username != new_username:
-            # Home directory is derived from the username, so re-derive it unless
-            # an operator pinned an explicit one. Same rule as OfferingUsersViewSet.
-            backend_metadata = instance.backend_metadata or {}
-            prefix = (instance.service_provider.account_options or {}).get(
-                "homedir_prefix"
-            ) or catalog_models.Offering.ACCOUNT_SETTING_DEFAULTS["homedir_prefix"]
-            current_home = backend_metadata.get("homeDir")
-            if new_username and current_home in (None, f"{prefix}{old_username}"):
-                backend_metadata["homeDir"] = f"{prefix}{new_username}"
-                instance.backend_metadata = backend_metadata
-                instance.save(update_fields=["backend_metadata"])
-            logger.info(
-                "ServiceProviderAccount username update: uuid=%s provider_uuid=%s "
-                "old_username=%r new_username=%r source_user_uuid=%s",
-                instance.uuid.hex,
-                instance.service_provider.uuid.hex,
-                old_username,
-                new_username,
-                getattr(self.request.user, "uuid", None) and self.request.user.uuid.hex,
-            )
-
-        # The backed offering users cache these values for filtering and ordering,
-        # so they have to follow the parent rather than drift from it.
-        accounts_utils.propagate_provider_account(instance)
+        serializer.instance = accounts_services.update_provider_account(
+            account=serializer.instance,
+            updates=serializer.validated_data,
+            actor=self.request.user,
+        )
 
 
 @extend_schema_view(
@@ -1736,11 +1431,20 @@ class OfferingUserChecklistCompletionsViewSet(core_views.ReadOnlyActionsViewSet)
             .select_related("checklist")
             .prefetch_related(
                 "answers",
+                # Only top-level questions: a repeating group's questions are
+                # answered by its rows, read through the group's children.
                 Prefetch(
                     "checklist__questions",
-                    queryset=checklist_models.Question.objects.order_by(
-                        "order"
-                    ).prefetch_related("dependencies", "children__dependencies"),
+                    queryset=checklist_models.Question.objects.filter(
+                        parent__isnull=True
+                    )
+                    .order_by("order", "id")
+                    .prefetch_related(
+                        "dependencies",
+                        "question_options",
+                        "children__question_options",
+                        "children__dependencies",
+                    ),
                 ),
             )
         )
@@ -2566,21 +2270,16 @@ class CourseAccountViewSet(core_views.ActionsViewSet):
         responses={202: accounts_serializers.CourseAccountSerializer},
     )
     def destroy(self, request, *args, **kwargs):
-        instance = self.get_object()
-        instance.error_message = ""
-        instance.error_traceback = ""
-        instance.set_state_pending()
-        instance.save(update_fields=["state", "error_message", "error_traceback"])
-
-        transaction.on_commit(
-            lambda: accounts_tasks.close_course_account_task.delay(instance.uuid.hex)
+        instance = accounts_services.request_course_account_closure(
+            course_account=self.get_object()
         )
-
         serializer = self.get_serializer(instance)
         return Response(serializer.data, status=status.HTTP_202_ACCEPTED)
 
     destroy_validators = [
-        core_validators.StateValidator(CourseAccountState.OK, CourseAccountState.ERRED)
+        core_validators.StateValidator(
+            *accounts_services.CLOSABLE_COURSE_ACCOUNT_STATES
+        )
     ]
 
     @extend_schema(
@@ -2590,30 +2289,10 @@ class CourseAccountViewSet(core_views.ActionsViewSet):
     )
     @action(detail=True, methods=["post"])
     def retry(self, request, uuid=None):
-        instance = self.get_object()
-        instance.error_message = ""
-        instance.error_traceback = ""
-        instance.set_state_pending()
-        instance.save(update_fields=["state", "error_message", "error_traceback"])
-
-        # instance.user is only ever set once creation has already succeeded
-        # (create_course_account_task sets it on success and never clears
-        # it). So an ERRED account with a user got there from a *failed
-        # close*, not a failed create - retrying it must re-attempt the
-        # close, not create a second backend account for the same person.
-        if instance.user:
-            transaction.on_commit(
-                lambda: accounts_tasks.close_course_account_task.delay(
-                    instance.uuid.hex
-                )
-            )
-        else:
-            transaction.on_commit(
-                lambda: accounts_tasks.create_course_account_task.delay(
-                    instance.uuid.hex, request.user.username
-                )
-            )
-
+        instance = accounts_services.retry_course_account(
+            course_account=self.get_object(),
+            owner_username=request.user.username,
+        )
         serializer = self.get_serializer(instance)
         return Response(serializer.data, status=status.HTTP_202_ACCEPTED)
 
@@ -2649,48 +2328,11 @@ class CourseAccountViewSet(core_views.ActionsViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        project = serializer.validated_data["project"]
-        owner_username = request.user.username
-
-        # Deduplicate: unique emails in this request
-        seen_emails: set[str] = set()
-        unique_accounts_data = []
-        for account_data in serializer.validated_data["course_accounts"]:
-            email = account_data["email"]
-            if email not in seen_emails:
-                seen_emails.add(email)
-                unique_accounts_data.append(account_data)
-
-        # Skip emails already recorded in Waldur for this project
-        existing_emails = set(
-            accounts_models.CourseAccount.objects.filter(
-                project=project, email__in=seen_emails
-            ).values_list("email", flat=True)
+        created_accounts = accounts_services.create_course_accounts_bulk(
+            project=serializer.validated_data["project"],
+            course_accounts=serializer.validated_data["course_accounts"],
+            owner_username=request.user.username,
         )
-        new_accounts_data = [
-            a for a in unique_accounts_data if a["email"] not in existing_emails
-        ]
-
-        # Create placeholder CourseAccount records in PENDING state, then enqueue
-        # one Celery task per record so each is processed independently.
-        created_accounts = []
-        with transaction.atomic():
-            for account_data in new_accounts_data:
-                course_account = accounts_models.CourseAccount.objects.create(
-                    project=project,
-                    email=account_data["email"],
-                    description=account_data.get("description", ""),
-                    state=CourseAccountState.PENDING,
-                )
-                created_accounts.append(course_account)
-
-        for course_account in created_accounts:
-            uuid_hex = course_account.uuid.hex
-            transaction.on_commit(
-                lambda hex=uuid_hex: accounts_tasks.create_course_account_task.delay(
-                    hex, owner_username
-                )
-            )
 
         response_serializer = accounts_serializers.CourseAccountSerializer(
             created_accounts, many=True, context={"request": request}
@@ -2727,25 +2369,7 @@ class ProviderOfferingAccountsMixin:
     @action(detail=True, methods=["post"])
     def refresh_offering_usernames(self, request, uuid=None):
         offering: catalog_models.Offering = self.get_object()
-        offering_users = accounts_models.OfferingUser.objects.filter(
-            is_restricted=False,
-            offering=offering,
-            # A backed account's username is owned by its provider account and
-            # refreshed by propagation; writing it here is refused.
-            service_provider_account__isnull=True,
-        )
-
-        for offering_user in offering_users:
-            new_username = accounts_utils.generate_username(
-                offering_user.user, offering_user.offering, offering_user
-            )
-            if new_username != offering_user.username:
-                logger.info("Updating %s username to %s", offering_user, new_username)
-                offering_user.username = new_username
-                # Call save() without update_fields to trigger state transition logic
-                # This ensures state is updated from CREATION_REQUESTED to OK when username becomes available
-                offering_user.save()
-
+        accounts_services.refresh_offering_usernames(offering=offering)
         return Response(
             status=status.HTTP_200_OK,
             data={"status": _("Offering user usernames have been changed.")},
@@ -2915,83 +2539,12 @@ class ServiceProviderAccountsMixin:
     def set_offerings_username(self, request, uuid=None):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        user_uuid = serializer.validated_data["user_uuid"]
-        username = serializer.validated_data["username"]
-
-        try:
-            user = core_models.User.objects.get(uuid=user_uuid)
-        except core_models.User.DoesNotExist:
-            validation_message = f"A user with the uuid [{user_uuid}] is not found."
-            raise rf_exceptions.ValidationError(_(validation_message))
-
-        user_projects_ids = get_connected_projects(user)
-        offering_ids = (
-            resources_models.Resource.objects.exclude(state=ResourceStates.TERMINATED)
-            .filter(
-                project_id__in=user_projects_ids,
-                offering__customer=self.get_object().customer,
-            )
-            .values_list("offering_id", flat=True)
+        accounts_services.set_provider_username(
+            service_provider=self.get_object(),
+            user_uuid=serializer.validated_data["user_uuid"],
+            username=serializer.validated_data["username"],
+            actor=request.user,
         )
-
-        # One transaction: the allocator can raise 409 when a pool is exhausted,
-        # and this action is the entry point of the Terraform provisioning flow —
-        # failing on the third of five offerings must not leave the first two
-        # half-applied.
-        with transaction.atomic():
-            for offering in catalog_models.Offering.objects.filter(
-                id__in=set(offering_ids)
-            ):
-                offering_user, created = accounts_utils.create_offering_user(
-                    user, offering, username=username
-                )
-                if offering_user.is_provider_backed:
-                    # The model refuses this write, but a bare 500 from the
-                    # collector is no use to the caller: say which account owns
-                    # the name, as OfferingUserSerializer.validate does.
-                    parent = offering_user.service_provider_account
-                    raise rf_exceptions.ValidationError(
-                        _(
-                            "The account for %(offering)s is owned by service "
-                            "provider account %(uuid)s. Change the username "
-                            "there; every offering account of this user at the "
-                            "provider follows it."
-                        )
-                        % {"offering": offering.name, "uuid": parent.uuid.hex}
-                    )
-                old_username = offering_user.username
-                previous_home_dir = (offering_user.backend_metadata or {}).get(
-                    "homeDir"
-                )
-                # Update username - only set if non-empty to avoid unwanted state transitions
-                if username:
-                    offering_user.username = username
-                else:
-                    logger.info(
-                        "ServiceProvider set_offerings_username called with empty username: service_provider_uuid=%s user_uuid=%s offering_id=%s actor_uuid=%s",
-                        uuid,
-                        user_uuid.hex,
-                        offering.id,
-                        getattr(request.user, "uuid", None) and request.user.uuid.hex,
-                    )
-                # Populate the POSIX projection (UID, primary GID, home directory,
-                # login shell). Without this an account first materialised here
-                # carries a username and empty backend_metadata, so the site agent
-                # has nothing to write into the provider's directory. The allocator
-                # is idempotent and shares the user's identity across the provider's
-                # offerings, so repeated calls keep handing out the same values.
-                accounts_utils.setup_linux_related_data(offering_user, offering)
-                # Same rule as OfferingUsersViewSet.perform_update: the derived
-                # home directory is re-applied only when the stored one was
-                # absent or still matched the previous username. An operator's
-                # explicit override survives both paths.
-                prefix = offering.resolve_account_setting("homedir_prefix", "/home/")
-                if previous_home_dir not in (None, f"{prefix}{old_username}"):
-                    offering_user.backend_metadata["homeDir"] = previous_home_dir
-                # save() without update_fields so OfferingUser.save() runs the FSM
-                # transition once the username becomes available.
-                offering_user.save()
-
         return Response(
             {
                 "detail": _("Offering users have been set."),
@@ -3505,11 +3058,8 @@ class ServiceProviderComplianceViewSet(rf_viewsets.GenericViewSet):
                 offerings__customer=service_provider.customer,
                 offerings__compliance_checklist__isnull=False,
             )
-            .prefetch_related("questions")
-            .annotate(
-                offerings_count=Count("offerings", distinct=True),
-                questions_count=Count("questions", distinct=True),
-            )
+            .with_questions_count()
+            .annotate(offerings_count=Count("offerings", distinct=True))
             .distinct()
             .order_by("-offerings_count", "name")
         )

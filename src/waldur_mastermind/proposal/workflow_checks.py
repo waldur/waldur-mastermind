@@ -148,6 +148,8 @@ class FormQuestion:
     # Shown only when an earlier answer asks for it, or in a section or
     # group that is.
     conditional: bool
+    # Its answers are kept from the applicant, by itself or by its section.
+    hidden_from_applicant: bool = False
 
     @property
     def answered(self):
@@ -187,6 +189,7 @@ def _document_forms(document, steps) -> list[Form]:
                 parent=question.get("parent"),
                 section=question.get("section"),
                 conditional=bool(question.get("dependencies")),
+                hidden_from_applicant=bool(question.get("hidden_from_applicant")),
             )
             for position, question in enumerate(entry.get("questions") or [])
             if isinstance(question, dict)
@@ -202,13 +205,18 @@ def _document_forms(document, steps) -> list[Form]:
 
 def _inherit_conditions(questions):
     """A question in a conditional section, or a column of a conditional
-    group, is shown only on that condition too."""
+    group, is shown only on that condition too; a question in a section kept
+    from the applicant is kept from them too."""
     conditional = {q.key for q in questions if q.conditional}
     for attribute in ("section", "parent"):
         for question in questions:
             if getattr(question, attribute) in conditional:
                 question.conditional = True
                 conditional.add(question.key)
+    hidden = {q.key for q in questions if q.hidden_from_applicant}
+    for question in questions:
+        if question.section in hidden:
+            question.hidden_from_applicant = True
 
 
 def _form_questions(checklist) -> list[FormQuestion]:
@@ -225,6 +233,7 @@ def _form_questions(checklist) -> list[FormQuestion]:
             parent=question.parent_id,
             section=question.section_id,
             conditional=bool(question.dependencies.all()),
+            hidden_from_applicant=question.hidden_from_applicant,
         )
         for question in checklist.questions.order_by("order", "id").prefetch_related(
             "question_options", "dependencies"
@@ -3086,6 +3095,52 @@ def form_questions_outside_sections(context):
                     question=outside[0],
                 )
             )
+    return findings
+
+
+@rule(
+    "form_hidden_question_on_applicant_step",
+    WARNING,
+    gettext_lazy("Hidden question in an applicant's form"),
+    form=True,
+)
+def form_hidden_question_on_applicant_step(context):
+    # The applicant team reads its own answers on an applicant step, so a
+    # question kept from the applicant hides nothing there.
+    findings = []
+    for form in context.forms:
+        hidden = [
+            q
+            for q in form.questions
+            # A title or instructions in a hidden section take no answer.
+            if q.hidden_from_applicant and q.answered
+        ]
+        if not hidden:
+            continue
+        steps = [context.by_key[key] for key in form.steps if key in context.by_key]
+        applicant_steps = [
+            s for s in steps if s["enabled"] and s["kind"] == StepKinds.APPLICANT_ACTION
+        ]
+        if not applicant_steps:
+            continue
+        findings.append(
+            context.finding(
+                applicant_steps[0]["key"],
+                "checklist",
+                _(
+                    "The applicant fills in the form '%(form)s' on these steps "
+                    "and reads its answers, so its questions hidden from the "
+                    "applicant are not hidden there: %(steps)s. Use another "
+                    "form, or clear the setting."
+                )
+                % {
+                    "form": form.name,
+                    "steps": ", ".join(s["name"] for s in applicant_steps),
+                },
+                form=form,
+                question=hidden[0],
+            )
+        )
     return findings
 
 

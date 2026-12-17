@@ -15,6 +15,7 @@ import base64
 import dataclasses
 import datetime
 from typing import Any
+from uuid import UUID
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.base import ContentFile
@@ -26,12 +27,18 @@ from rest_framework import exceptions as rf_exceptions
 from waldur_core.core import validators as core_validators
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.structure import models as structure_models
+from waldur_mastermind.common.utils import prices_are_equal
+from waldur_mastermind.marketplace import dependents
 from waldur_mastermind.marketplace import option_registry as option_types
 from waldur_mastermind.marketplace.catalog import (
     agent_configuration as agent_configuration_policy,
 )
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.catalog import offering_checks, spending_periods
+from waldur_mastermind.marketplace.catalog import (
+    offering_checks,
+    offering_resources,
+    spending_periods,
+)
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog.options import (
@@ -39,7 +46,14 @@ from waldur_mastermind.marketplace.catalog.options import (
     option_order,
 )
 from waldur_mastermind.marketplace.catalog.services._common import OfferingActor
-from waldur_mastermind.marketplace.enums import BillingTypes, normalize_offering_type
+from waldur_mastermind.marketplace.catalog.services.components import (
+    update_offering_component,
+)
+from waldur_mastermind.marketplace.enums import (
+    SWAPPABLE_OFFERING_TYPES,
+    BillingTypes,
+    normalize_offering_type,
+)
 from waldur_mastermind.marketplace.import_fields import (
     COMPONENT_IMPORT_FIELDS,
     ENDPOINT_IMPORT_FIELDS,
@@ -167,17 +181,19 @@ def _import_plugin_options(offering, import_data, params, actor, warnings):
             warnings,
         )
         existing = offering if offering.pk else None
-        # As in update_integration: a staff user's token without the staff
-        # scope acts without staff (#980).
-        if existing and not has_staff_access(actor.request):
-            # An import replaces plugin_options as a whole, so leaving a
-            # staff-only option out would clear it; keep the current value.
-            for key in offering_checks.STAFF_ONLY_PLUGIN_OPTIONS:
-                if key in existing.plugin_options and key not in plugin_options:
-                    plugin_options[key] = existing.plugin_options[key]
-        offering_checks.check_staff_only_plugin_options(
-            actor.request, existing, plugin_options, replace=True
-        )
+        # A deployment loading its own catalog sets what staff may set.
+        if not actor.is_system:
+            # As in update_integration: a staff user's token without the staff
+            # scope acts without staff (#980).
+            if existing and not has_staff_access(actor.request):
+                # An import replaces plugin_options as a whole, so leaving a
+                # staff-only option out would clear it; keep the current value.
+                for key in offering_checks.STAFF_ONLY_PLUGIN_OPTIONS:
+                    if key in existing.plugin_options and key not in plugin_options:
+                        plugin_options[key] = existing.plugin_options[key]
+            offering_checks.check_staff_only_plugin_options(
+                actor.request, existing, plugin_options, replace=True
+            )
         offering_checks.check_uses_robot_accounts(existing, plugin_options)
         offering_checks.check_api_key_options(existing, plugin_options)
         offering.plugin_options = plugin_options
@@ -209,7 +225,9 @@ def _check_integration_import(offering, plugin_options, actor):
     Creating an offering only needs CREATE_OFFERING, but replacing the
     options of an existing one is an integration change.
     """
-    if not catalog_permissions.can_see_secret_options(actor.request, offering):
+    if not actor.is_system and not catalog_permissions.can_see_secret_options(
+        actor.request, offering
+    ):
         raise rf_exceptions.PermissionDenied(
             _(
                 "You do not have permission to change the integration "
@@ -259,8 +277,10 @@ def _validated_import_options(serializer_class, options, section, warnings):
     return validated
 
 
-def _import_offering_components(offering, components_data):
-    """Import offering components."""
+def _import_offering_components(offering, components_data, actor: OfferingActor):
+    """Import offering components. A component the offering has already is
+    changed through ``update_offering_component``, so what is built on it
+    refuses the change as it refuses it through the API."""
     warnings = []
     shown = display_limits.display_limit_options(offering.resource_options)
 
@@ -332,15 +352,85 @@ def _import_offering_components(offering, components_data):
             )
 
         if not created:
-            # Update existing component
-            for name, value in values.items():
-                setattr(component, name, value)
-            component.save()
+            changes = {
+                name: value
+                for name, value in values.items()
+                if getattr(component, name) != value
+            }
+            if changes:
+                update_offering_component(
+                    component=component, changes=changes, user=actor.user
+                )
 
     return warnings
 
 
-def _import_offering_plans(offering, plans_data):
+def _plan_changes(plan, values, user, warnings):
+    """The changes ``values`` make to an existing plan, checked as the plan
+    API checks them: a new unit while resources use the plan passes
+    ``PLAN_UNIT_CHANGED``, and archiving it passes ``PLAN_ARCHIVED``. An
+    archived plan stays archived, as no plan command brings one back."""
+    changes = {
+        name: value for name, value in values.items() if getattr(plan, name) != value
+    }
+    offering_checks.check_plan_unit_in_use(plan, changes, user)
+    if changes.get("archived"):
+        dependents.guard(dependents.Changes.PLAN_ARCHIVED, plan, user)
+    elif "archived" in changes:
+        del changes["archived"]
+        warnings.append(_("Plan '%s' is archived, and stays so.") % plan.name)
+    return changes
+
+
+def _next_price(plan_component):
+    """What the row costs from the next billing period on."""
+    if plan_component.future_price is None:
+        return plan_component.price
+    return plan_component.future_price
+
+
+def _plan_component_changes(plan_component, values, plan_in_use, warnings):
+    """The changes ``values`` make to a plan's price row.
+
+    While resources use the plan its ``price``, which they are billed now, is
+    left alone, as ``update_plan_prices`` leaves it. The document's future
+    price, or else its price, applies from the next billing period. A future
+    price outlives the period it took effect in, so the document is compared
+    with what the row costs next, not with each column.
+    """
+    changes = {
+        name: value
+        for name, value in values.items()
+        if getattr(plan_component, name) != value
+    }
+    if not plan_in_use:
+        if "price" in changes and values.get("future_price") is None:
+            # One left from an earlier change would replace the new price.
+            changes["future_price"] = None
+        return changes
+    changes.pop("price", None)
+    changes.pop("future_price", None)
+    new_price = values.get("future_price")
+    if new_price is None:
+        new_price = values.get("price")
+    if new_price is None or prices_are_equal(_next_price(plan_component), new_price):
+        return changes
+    changes["future_price"] = new_price
+    if not prices_are_equal(plan_component.price, new_price):
+        warnings.append(
+            _(
+                "Plan '%(plan)s' is in use, so the new price of %(component)s "
+                "applies from the next billing period."
+            )
+            % {
+                "plan": plan_component.plan.name,
+                "component": plan_component.component.type,
+            }
+        )
+    return changes
+
+
+def _import_offering_plans(offering, plans_data, actor: OfferingActor):
     """Import offering plans."""
     warnings = []
 
@@ -355,12 +445,14 @@ def _import_offering_plans(offering, plans_data):
             name=plan_name,
             defaults=values,
         )
+        plan_in_use = not created and offering_resources.get().plan_has_resources(plan)
 
         if not created:
-            # Update existing plan
-            for name, value in values.items():
-                setattr(plan, name, value)
-            plan.save()
+            changes = _plan_changes(plan, values, actor.user, warnings)
+            if changes:
+                for name, value in changes.items():
+                    setattr(plan, name, value)
+                plan.save(update_fields=list(changes))
 
         # Import plan components
         components_path = f"{path}.components"
@@ -393,14 +485,20 @@ def _import_offering_plans(offering, plans_data):
                 catalog_models.PlanComponent.objects.get_or_create(
                     plan=plan,
                     component=component,
-                    defaults=component_values,
+                    # A plan in use gets a new price row at zero, as
+                    # update_plan_prices adds one: its price comes next period.
+                    defaults={} if plan_in_use else component_values,
                 )
             )
 
-            if not created:
-                for name, value in component_values.items():
-                    setattr(plan_component, name, value)
-                plan_component.save()
+            if plan_in_use or not created:
+                changes = _plan_component_changes(
+                    plan_component, component_values, plan_in_use, warnings
+                )
+                if changes:
+                    for name, value in changes.items():
+                        setattr(plan_component, name, value)
+                    plan_component.save(update_fields=list(changes))
 
     return warnings
 
@@ -567,9 +665,39 @@ def _import_organization_groups(offering, groups_data):
     return warnings
 
 
+def _existing_terms(offering, values, written):
+    """The terms of ``offering`` that ``values`` describe again, if any.
+
+    Terms are known by their version, and those without one by their text:
+    users accepted that text, so a new one is new terms beside the old.
+    ``written`` are the rows this import wrote already; two entries never
+    share a row, or the second would replace what the first says.
+    """
+
+    def same_text(terms):
+        return all(
+            getattr(terms, name) == values.get(name, "")
+            for name in ("terms_of_service", "terms_of_service_link")
+        )
+
+    version = values.get("version", "")
+    candidates = list(
+        offering.terms_of_service_configs.filter(version=version).exclude(
+            pk__in=written
+        )
+    )
+    matching = [terms for terms in candidates if same_text(terms)]
+    if matching or not version:
+        candidates = matching
+    active = values.get("is_active", False)
+    candidates.sort(key=lambda terms: terms.is_active != active)
+    return candidates[0] if candidates else None
+
+
 def _import_terms_of_service(offering, terms_data):
     """Import terms of service configurations."""
     warnings = []
+    written: list[int] = []
 
     for index, terms_config_data in enumerate(terms_data):
         values = _import_fields(
@@ -578,15 +706,39 @@ def _import_terms_of_service(offering, terms_data):
             TERMS_OF_SERVICE_IMPORT_FIELDS,
             f"terms_of_service[{index}]",
         )
+        existing = _existing_terms(offering, values, written)
         # Deactivate existing active terms if we're importing a new active one
         if values.get("is_active", False):
-            offering.terms_of_service_configs.filter(is_active=True).update(
-                is_active=False
-            )
+            offering.terms_of_service_configs.filter(is_active=True).exclude(
+                pk=existing.pk if existing else None
+            ).update(is_active=False)
 
-        catalog_models.OfferingTermsOfService.objects.create(
-            offering=offering, **values
-        )
+        if existing is None:
+            created = catalog_models.OfferingTermsOfService.objects.create(
+                offering=offering, **values
+            )
+            written.append(created.pk)
+            continue
+        written.append(existing.pk)
+        changes = {
+            name: value
+            for name, value in values.items()
+            if getattr(existing, name) != value
+        }
+        # Fixed once the terms exist, as in the terms API: asking again for
+        # terms accepted long ago would revoke the consents at once.
+        if "requires_reconsent" in changes:
+            del changes["requires_reconsent"]
+            warnings.append(
+                _(
+                    "Whether terms of service ask for consent again is not "
+                    "changed on existing terms: give them a new version."
+                )
+            )
+        if changes:
+            for name, value in changes.items():
+                setattr(existing, name, value)
+            existing.save()
 
     return warnings
 
@@ -613,17 +765,34 @@ def _import_offering_data(import_data, params, actor: OfferingActor):
         offering_values, customer, category, params, actor, warnings
     )
 
+    if not created and offering_values.get("type", offering.type) != offering.type:
+        _check_type_change(offering, offering_values["type"])
+
     # Update offering fields
     for name, value in offering_values.items():
         setattr(offering, name, value)
 
-    # Always set imported offerings to DRAFT state for security
-    # Users must use proper state transition actions (activate, pause, etc.) after import
-    offering.state = catalog_models.Offering.States.DRAFT
+    # Imported offerings are set to DRAFT state for security: users must use
+    # proper state transition actions (activate, pause, etc.) after import.
+    # A deployment reloading its catalog keeps the state of an offering it
+    # has (``keep_state``); it moves the state through the state commands.
+    if created or not params.get("keep_state", False):
+        if not created and offering.state != catalog_models.Offering.States.DRAFT:
+            # As the draft action: it withdraws the offering.
+            dependents.guard(
+                dependents.Changes.OFFERING_WITHDRAWN, offering, actor.user
+            )
+        offering.state = catalog_models.Offering.States.DRAFT
 
     # Set optional project
     project = params.get("project")
     if project:
+        # The offering can be ordered in its project, so another
+        # organization's project would open it to that organization.
+        if project.customer_id != customer.id:
+            raise rf_exceptions.ValidationError(
+                {"project": [_("The project belongs to another organization.")]}
+            )
         offering.project = project
 
     # Update JSON fields based on import parameters
@@ -642,6 +811,16 @@ def _import_offering_data(import_data, params, actor: OfferingActor):
     _import_option_forms(offering, offering_data, import_data)
     _save_imported_offering(offering, actor)
     return offering, created, warnings
+
+
+def _check_type_change(offering, offering_type):
+    """As ``change_offering_type``: only basic and site-agent offerings
+    change type, and only into each other."""
+    if offering_type not in SWAPPABLE_OFFERING_TYPES:
+        raise rf_exceptions.ValidationError(
+            {"type": [_("Offering type %s cannot be swapped to.") % offering_type]}
+        )
+    offering_checks.check_offering_type_swap(offering)
 
 
 def _target_customer(params, user):
@@ -697,12 +876,21 @@ def _target_offering(offering_values, customer, category, params, actor, warning
     new. An existing offering keeps its backend ID."""
     # Check if offering exists
     offering_name = offering_values["name"]
+    # ``offering_uuid`` pins the offering: the one with that UUID is updated,
+    # whatever its name now, or it is created with that UUID. Otherwise the
+    # organization's offering of that name is updated.
+    offering_uuid = params.get("offering_uuid")
+    lookup = (
+        {"uuid": offering_uuid}
+        if offering_uuid
+        else {"name": offering_name, "customer": customer}
+    )
     # Locked for the rest of the import, which runs in one transaction and
     # saves the whole row: what it keeps of the offering must be what is
     # stored now, or it would undo a change made meanwhile.
     existing_offering = (
         catalog_models.Offering.objects.select_for_update(of=("self",))
-        .filter(name=offering_name, customer=customer)
+        .filter(**lookup)
         .first()
     )
 
@@ -711,9 +899,28 @@ def _target_offering(offering_values, customer, category, params, actor, warning
             raise rf_exceptions.ValidationError(
                 f"Offering '{offering_name}' already exists. Set overwrite_existing=True to update it."
             )
+        # As the offering API: an archived offering is not edited.
+        offering_checks.check_offering_editable(existing_offering)
+        if existing_offering.customer_id != customer.id:
+            # Moving an offering carries its resources' billing along; that
+            # is move_offering's, not an import's.
+            raise rf_exceptions.ValidationError(
+                {
+                    "customer": [
+                        _(
+                            "Offering %(uuid)s belongs to another organization; "
+                            "move it with move_offering."
+                        )
+                        % {"uuid": existing_offering.uuid.hex}
+                    ]
+                }
+            )
         # Overwriting changes the offering, so it takes what update_overview
         # takes, not only CREATE_OFFERING.
-        catalog_permissions.can_update_offering(actor.request, None, existing_offering)
+        if not actor.is_system:
+            catalog_permissions.can_update_offering(
+                actor.request, None, existing_offering
+            )
         # The backend ID ties the offering to its backend, which may be
         # using it already: change it with update_overview. Only a new
         # offering takes it from an import, as one created from an
@@ -732,7 +939,10 @@ def _target_offering(offering_values, customer, category, params, actor, warning
         raise rf_exceptions.ValidationError(
             {"customer": [_("Customer should be a service provider.")]}
         )
-    return catalog_models.Offering(customer=customer, category=category), True
+    offering = catalog_models.Offering(customer=customer, category=category)
+    if offering_uuid:
+        offering.uuid = UUID(str(offering_uuid))
+    return offering, True
 
 
 def _import_secret_options(offering, import_data, actor, warnings):
@@ -803,13 +1013,16 @@ def _save_imported_offering(offering, actor: OfferingActor):
         else None
     )
     policy = agent_configuration_policy.get()
-    policy.authorize(
-        actor.request,
-        offering if offering.pk else None,
-        offering.customer,
-        stored or {},
-        offering.agent_configuration,
-    )
+    # Who may change where an agent connects is a check on the caller; a
+    # deployment's own catalog is trusted as the deployment is.
+    if not actor.is_system:
+        policy.authorize(
+            actor.request,
+            offering if offering.pk else None,
+            offering.customer,
+            stored or {},
+            offering.agent_configuration,
+        )
     offering.save()
     if (offering.agent_configuration or {}) != (stored or {}):
         policy.record_change(offering, actor.user)
@@ -826,10 +1039,9 @@ class OfferingImport:
     warnings: list[str]
 
 
-# The sections an import writes after the offering and its components, in
-# order: the parameter that turns each off, and its importer.
+# The sections an import writes after the offering, its components and its
+# plans, in order: the parameter that turns each off, and its importer.
 _SECTIONS = (
-    ("plans", "import_plans", _import_offering_plans),
     ("screenshots", "import_screenshots", _import_offering_screenshots),
     ("files", "import_files", _import_offering_files),
     ("endpoints", "import_endpoints", _import_offering_endpoints),
@@ -849,8 +1061,12 @@ def import_offering_document(
 
     ``params`` are ``OfferingImportParametersSerializer``'s: the target
     ``customer``, ``category`` and ``project``, ``overwrite_existing``, and an
-    ``import_<section>`` switch per section. The offering is always left in
-    draft. Overwriting an existing offering, and changing its integration
+    ``import_<section>`` switch per section. The offering is left in draft,
+    unless ``keep_state`` keeps the state of an existing one;
+    ``offering_uuid`` pins the offering by UUID instead of by name. Both are
+    for a deployment loading its catalog (``load_offering_catalogue``),
+    which runs as a system actor: the checks on the caller's rights are left
+    out, the checks on the data are not. Overwriting an existing offering, and changing its integration
     settings or agent configuration, are checked against ``actor``'s request,
     as the API checks them. All of it is imported in one transaction: a
     validation error anywhere rolls back everything imported so far.
@@ -860,8 +1076,14 @@ def import_offering_document(
         sections: list[str] = []
         if params.get("import_components", True) and "components" in import_data:
             components_data = _import_list(import_data, "components")
-            warnings.extend(_import_offering_components(offering, components_data))
+            warnings.extend(
+                _import_offering_components(offering, components_data, actor)
+            )
             sections.extend(str(c["type"]) for c in components_data)
+        if params.get("import_plans", True) and "plans" in import_data:
+            plans_data = _import_list(import_data, "plans")
+            warnings.extend(_import_offering_plans(offering, plans_data, actor))
+            sections.append("plans")
         for section, switch, importer in _SECTIONS:
             if params.get(switch, True) and section in import_data:
                 warnings.extend(importer(offering, _import_list(import_data, section)))

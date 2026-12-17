@@ -15,7 +15,6 @@ from __future__ import annotations
 import datetime
 import re
 from collections import defaultdict
-from typing import cast
 
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -36,6 +35,7 @@ from waldur_mastermind.marketplace.catalog.limits import (
     validate_limit_increase_only,
 )
 from waldur_mastermind.marketplace.catalog.options import derived_limits
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.enums import OfferingStates, ResourceStates
 from waldur_mastermind.marketplace.option_registry import OptionSchema
 from waldur_mastermind.marketplace.orders import models as orders_models
@@ -118,13 +118,13 @@ def clean_end_date(
     Raises ValidationError if constraints are violated or configuration is invalid.
     """
 
-    options = cast(dict[str, int | str | None], offering.plugin_options)
+    options = LifecyclePluginOptions.of(offering)
 
-    is_required = options.get("is_resource_termination_date_required")
-    max_offset = options.get("max_resource_termination_offset_in_days")
-    default_offset = options.get("default_resource_termination_offset_in_days")
+    is_required = options.is_resource_termination_date_required
+    max_offset = options.max_resource_termination_offset_in_days
+    default_offset = options.default_resource_termination_offset_in_days
 
-    latest_date = parse_date(options.get("latest_date_for_resource_termination"))
+    latest_date = parse_date(options.latest_date_for_resource_termination)
     today = timezone.localdate()
     offset_base = (
         start_date if start_date and start_date > created_date else created_date

@@ -154,6 +154,14 @@ def held_by(user):
     return _held(models.ProposalRoleAssignment.objects.filter(user=user))
 
 
+def held_on_call(call):
+    """The assignments held on the proposals of ``call``, as ``held_by``
+    counts them for their holder."""
+    return _held(
+        models.ProposalRoleAssignment.objects.filter(proposal__round__call=call)
+    )
+
+
 def active_assignments(proposal, role_ref=None):
     """The proposal's assignments not revoked, of one role or of all.
 

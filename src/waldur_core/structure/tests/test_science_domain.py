@@ -75,6 +75,25 @@ class ScienceDomainCRUDTest(test.APITestCase):
         domain.refresh_from_db()
         self.assertEqual(domain.name, "Updated Name")
 
+    def test_staff_can_describe_a_domain(self):
+        self.client.force_authenticate(user=self.fixture.staff)
+        domain = factories.ScienceDomainFactory()
+        url = factories.ScienceDomainFactory.get_url(domain)
+        response = self.client.patch(url, {"description": "Stars and galaxies"})
+        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        self.assertEqual(response.data["description"], "Stars and galaxies")
+        domain.refresh_from_db()
+        self.assertEqual(domain.description, "Stars and galaxies")
+
+    def test_non_staff_cannot_describe_a_domain(self):
+        self.client.force_authenticate(user=self.fixture.owner)
+        domain = factories.ScienceDomainFactory()
+        url = factories.ScienceDomainFactory.get_url(domain)
+        response = self.client.patch(url, {"description": "Stars and galaxies"})
+        self.assertEqual(status.HTTP_403_FORBIDDEN, response.status_code)
+        domain.refresh_from_db()
+        self.assertEqual(domain.description, "")
+
     def test_staff_can_delete(self):
         self.client.force_authenticate(user=self.fixture.staff)
         domain = factories.ScienceDomainFactory()
@@ -89,6 +108,55 @@ class ScienceDomainCRUDTest(test.APITestCase):
         url = factories.ScienceDomainFactory.get_url(domain)
         response = self.client.delete(url)
         self.assertEqual(status.HTTP_403_FORBIDDEN, response.status_code)
+
+
+class ScienceSubDomainQueryTest(test.APITestCase):
+    def setUp(self):
+        self.fixture = fixtures.UserFixture()
+        self.client.force_authenticate(user=self.fixture.user)
+        self.url = factories.ScienceSubDomainFactory.get_list_url()
+        self.physics = factories.ScienceDomainFactory(
+            code="PX",
+            name="Matter",
+            description="Particle, nuclear and plasma physics",
+        )
+        self.biology = factories.ScienceDomainFactory(
+            code="BX", name="Life", description="Molecules and cells"
+        )
+        self.lattice = factories.ScienceSubDomainFactory(
+            code="PX_1", name="Lattice dynamics", domain=self.physics
+        )
+        self.optics = factories.ScienceSubDomainFactory(
+            code="PX_2", name="Quantum optics", domain=self.physics
+        )
+        self.cells = factories.ScienceSubDomainFactory(
+            code="BX_1", name="Cell biology", domain=self.biology
+        )
+
+    def found(self, query):
+        response = self.client.get(self.url, {"query": query})
+        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        return {row["code"] for row in response.data}
+
+    def test_query_matches_the_sub_domain_name(self):
+        self.assertEqual(self.found("LATTICE"), {"PX_1"})
+
+    def test_query_matches_the_sub_domain_code(self):
+        self.assertEqual(self.found("px_2"), {"PX_2"})
+
+    def test_query_matches_the_domain_description(self):
+        self.assertEqual(self.found("plasma"), {"PX_1", "PX_2"})
+
+    def test_query_matches_the_domain_code_and_name(self):
+        self.assertEqual(self.found("BX"), {"BX_1"})
+        self.assertEqual(self.found("life"), {"BX_1"})
+
+    def test_every_word_of_the_query_must_match(self):
+        self.assertEqual(self.found("plasma optics"), {"PX_2"})
+        self.assertEqual(self.found("plasma cell"), set())
+
+    def test_blank_query_filters_nothing(self):
+        self.assertEqual(self.found(" "), {"PX_1", "PX_2", "BX_1"})
 
 
 @ddt
@@ -397,7 +465,58 @@ class ScienceDomainPresetTest(test.APITestCase):
         self.assertEqual(response.data["skipped_domains"], 1)
         own.refresh_from_db()
         self.assertEqual(own.name, "Our mathematics")
+        self.assertEqual(own.description, "")
         self.assertEqual(own.subdomains.count(), 18)
+
+    def test_erc_preset_describes_each_panel_by_its_scope(self):
+        preset = SCIENCE_DOMAIN_PRESETS["erc"]
+        self.assertEqual(set(preset["domain_descriptions"]), set(preset["domains"]))
+        self.client.force_authenticate(user=self.fixture.staff)
+        self.client.post(LOAD_PRESET_URL, {"preset": "erc"})
+        self.assertEqual(
+            models.ScienceDomain.objects.get(code="PE2").description,
+            "Particle, nuclear, plasma, atomic, molecular, gas, and optical physics",
+        )
+        self.assertFalse(models.ScienceDomain.objects.filter(description="").exists())
+
+    def test_erc_preset_reload_describes_domains_loaded_without_a_description(self):
+        self.client.force_authenticate(user=self.fixture.staff)
+        self.client.post(LOAD_PRESET_URL, {"preset": "erc"})
+        models.ScienceDomain.objects.update(description="")
+        response = self.client.post(LOAD_PRESET_URL, {"preset": "erc"})
+        self.assertEqual(response.data["created_domains"], 0)
+        self.assertEqual(models.ScienceDomain.objects.count(), 28)
+        self.assertFalse(models.ScienceDomain.objects.filter(description="").exists())
+
+    def test_erc_preset_reload_keeps_a_description_an_admin_wrote(self):
+        self.client.force_authenticate(user=self.fixture.staff)
+        self.client.post(LOAD_PRESET_URL, {"preset": "erc"})
+        models.ScienceDomain.objects.filter(code="PE2").update(description="Ours")
+        self.client.post(LOAD_PRESET_URL, {"preset": "erc"})
+        self.assertEqual(
+            models.ScienceDomain.objects.get(code="PE2").description, "Ours"
+        )
+
+    def test_presets_without_descriptions_leave_domains_undescribed(self):
+        self.client.force_authenticate(user=self.fixture.staff)
+        self.client.post(LOAD_PRESET_URL, {"preset": "cscs"})
+        self.assertFalse(models.ScienceDomain.objects.exclude(description="").exists())
+
+    def test_erc_sub_domains_are_found_by_their_panel_scope(self):
+        self.client.force_authenticate(user=self.fixture.staff)
+        self.client.post(LOAD_PRESET_URL, {"preset": "erc"})
+        url = factories.ScienceSubDomainFactory.get_list_url()
+
+        def found(query):
+            response = self.client.get(url, {"query": query, "page_size": 500})
+            self.assertEqual(status.HTTP_200_OK, response.status_code)
+            return {row["code"] for row in response.data}
+
+        pe2 = {f"PE2_{i}" for i in range(1, 19)}
+        self.assertLessEqual(pe2, found("plasma"))
+        self.assertEqual(found("nuclear plasma"), pe2)
+        self.assertEqual(found("lattice"), {"PE3_2"})
+        self.assertEqual(found("PE2_6"), {"PE2_6"})
 
     def test_non_staff_cannot_load_preset(self):
         self.client.force_authenticate(user=self.fixture.owner)

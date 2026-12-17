@@ -10,6 +10,10 @@ from waldur_core.core import utils as core_utils
 from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.middleware import get_skip_side_effects
 from waldur_core.structure import models as structure_models
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
+from waldur_mastermind.marketplace.catalog.secret_options import (
+    OrderNotificationSecretOptions,
+)
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
 )
@@ -131,10 +135,10 @@ def order_is_announced_as_new(order: orders_models.Order) -> bool:
     if order.placed_automatically:
         return False
 
-    secret_options = order.offering.secret_options or {}
+    notification_options = OrderNotificationSecretOptions.of(order.offering)
     return bool(
-        secret_options.get("order_notification_emails")
-        or secret_options.get("order_notification_roles")
+        notification_options.order_notification_emails
+        or notification_options.order_notification_roles
     )
 
 
@@ -189,7 +193,9 @@ def notify_about_new_order(order_uuid):
 def notify_consumer_about_provider_info(order_uuid):
     order = orders_models.Order.objects.get(uuid=order_uuid)
 
-    if not order.offering.plugin_options.get("notify_about_provider_consumer_messages"):
+    if not LifecyclePluginOptions.of(
+        order.offering
+    ).notify_about_provider_consumer_messages:
         return
 
     recipients = []
@@ -237,7 +243,9 @@ def notify_consumer_about_provider_info(order_uuid):
 def notify_provider_about_consumer_info(order_uuid):
     order = orders_models.Order.objects.get(uuid=order_uuid)
 
-    if not order.offering.plugin_options.get("notify_about_provider_consumer_messages"):
+    if not LifecyclePluginOptions.of(
+        order.offering
+    ).notify_about_provider_consumer_messages:
         return
 
     approvers = list(orders_utils.get_provider_approvers(order))

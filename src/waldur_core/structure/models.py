@@ -332,13 +332,16 @@ class AffiliatedOrganization(
 class ScienceDomain(
     core_models.UuidMixin,
     core_models.NameMixin,
+    core_models.DescribableMixin,
     TimeStampedModel,
 ):
     """
     Top-level science domain for classifying projects (e.g. Physics, Life Science).
 
     Part of a two-level taxonomy: ScienceDomain → ScienceSubDomain.
-    Staff-managed; any authenticated user can read.
+    Staff-managed; any authenticated user can read. The description says what
+    the domain covers (for an ERC panel, its scope line), and searching
+    sub-domains matches it too.
     """
 
     code = models.CharField(

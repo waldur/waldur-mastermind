@@ -383,6 +383,9 @@ class PermissionEnum(StrEnum):
     VIEW_CALL_RESULTS = "CALL.VIEW_RESULTS"
     CREATE_CALL = "CALL.CREATE"
     UPDATE_CALL = "CALL.UPDATE"
+    # Read who holds which position on a call: role grants, panel chairs and
+    # members, evaluator roles on its proposals and expert contracts.
+    VIEW_CALL_PEOPLE = "CALL.VIEW_PEOPLE"
 
     LIST_ROUNDS = "ROUND.LIST"
     LIST_PROPOSALS = "PROPOSAL.LIST"

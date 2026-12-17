@@ -21,6 +21,10 @@ from waldur_core.logging.enums import EventType
 from waldur_mastermind.marketplace import billing_mode, plugins
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog.plugin_options import (
+    LifecyclePluginOptions,
+    OfferingResourceDisplayOptions,
+)
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     BillingTypes,
@@ -370,7 +374,7 @@ def get_current_period_usage(
 
 def shows_prepaid_limits_as_total(offering) -> bool:
     """Whether ``offering`` shows its prepaid limits as one total."""
-    return bool((offering.plugin_options or {}).get("display_prepaid_limits_as_total"))
+    return OfferingResourceDisplayOptions.of(offering).display_prepaid_limits_as_total
 
 
 def get_prepaid_total_types(resource, resolved=None) -> set[str]:
@@ -414,7 +418,7 @@ def get_prepaid_total_usage(resource, usages=None):
 
 def shows_order_period_totals(offering) -> bool:
     """Whether ``offering`` offers its resources' order-period totals."""
-    return bool((offering.plugin_options or {}).get("show_order_period_totals"))
+    return OfferingResourceDisplayOptions.of(offering).show_order_period_totals
 
 
 # Limit periods the order-period view applies to: a monthly limit, or none set,
@@ -705,9 +709,8 @@ def evaluate_usage_limit_restriction(resource):
 
 def usage_limit_flag(plugin_options) -> str | None:
     """The resource flag an offering's action on usage limit sets, or None."""
-    return UsageLimitAction.FLAG.get(
-        (plugin_options or {}).get("action_on_usage_limit")
-    )
+    action = LifecyclePluginOptions.from_dict(plugin_options).action_on_usage_limit
+    return UsageLimitAction.FLAG.get(action) if action is not None else None
 
 
 def _flag_held_elsewhere(resource, flag) -> bool:

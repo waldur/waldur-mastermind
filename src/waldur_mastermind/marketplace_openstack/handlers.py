@@ -46,6 +46,7 @@ from . import (
     tasks,
     utils,
 )
+from .options import OpenStackPluginOptions, OpenStackSecretOptions
 
 logger = logging.getLogger(__name__)
 
@@ -442,7 +443,7 @@ def create_offering_component_for_volume_type(
         )
         return
 
-    storage_mode = offering.plugin_options.get("storage_mode") or STORAGE_MODE_FIXED
+    storage_mode = OpenStackPluginOptions.of(offering).storage_mode
     if storage_mode == STORAGE_MODE_FIXED:
         logger.debug(
             "Skipping synchronization of volume type with "
@@ -677,7 +678,7 @@ def set_mtu_when_network_has_been_created(
     if not resource:
         return
 
-    mtu = resource.offering.plugin_options.get("default_internal_network_mtu")
+    mtu = OpenStackPluginOptions.of(resource.offering).default_internal_network_mtu
 
     if mtu:
         network.mtu = mtu
@@ -812,17 +813,12 @@ def update_instances_ip_external_addresses(
     if not created and not offering.tracker.has_changed("secret_options"):
         return
 
-    previous_secret_options = offering.tracker.previous("secret_options") or {}
+    previous_mapping = OpenStackSecretOptions.from_dict(
+        offering.tracker.previous("secret_options")
+    ).ipv4_external_ip_mapping
+    current_mapping = OpenStackSecretOptions.of(offering).ipv4_external_ip_mapping
 
-    if "ipv4_external_ip_mapping" not in offering.secret_options.keys() and (
-        not previous_secret_options
-        or "ipv4_external_ip_mapping" not in previous_secret_options.keys()
-    ):
-        return
-
-    if previous_secret_options.get(
-        "ipv4_external_ip_mapping", []
-    ) == offering.secret_options.get("ipv4_external_ip_mapping", []):
+    if previous_mapping == current_mapping:
         return
 
     utils.update_external_addresses_of_offering_floating_ips(offering)

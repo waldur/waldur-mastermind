@@ -29,10 +29,11 @@ from waldur_core.user_actions.providers import (
 )
 from waldur_mastermind.marketplace.catalog.utils import (
     get_offering_expiration_reminders,
+    offerings_used_by_user_q,
 )
 
 from . import models
-from .enums import OrderStates, ResourceStates
+from .enums import REMOTE_OFFERING, OrderStates, ResourceStates
 from .orders.permissions import user_can_approve_order_as_consumer
 
 User = get_user_model()
@@ -596,25 +597,33 @@ class DashboardTOSAcceptanceProvider(BaseDashboardProvider):
         if user.is_staff or user.is_support:
             return []
 
-        # OfferingUser, not "offerings I can see a resource of". The latter
-        # included TERMINATED resources and colleagues' resources in a shared
-        # project, so an owner was prompted to accept terms for an offering
-        # they never used and could not stop being asked about.
+        # The offerings the user has an account of, or a live resource of in a
+        # project they hold a role on: the same audience as the ToS page
+        # (user_uses_offering). An account alone is not enough, as the account
+        # of a remote offering, or of one whose provider creates accounts only
+        # for users who consented, appears only after the user consented.
+        # "Offerings I can see a resource of" is too wide: it includes
+        # TERMINATED resources, and organization owners who are not in the
+        # project, and neither ever needs the consent.
         #
-        # The plugin option is filtered explicitly rather than inferred from the
-        # existence of an OfferingUser row: rows are also created without it by
-        # marketplace_rancher.handlers.create_offering_user_for_rancher_user,
-        # marketplace_remote.tasks (remote sync) and the set_offerings_username
-        # action, and check_tos_consent_permission returns early for those
-        # offerings — so the prompt would name terms nothing ever enforces.
-        # tasks._get_eligible_offerings_for_project narrows the same way.
-        offering_ids_with_account = models.OfferingUser.objects.filter(
-            user=user,
-            offering__plugin_options__service_provider_can_create_offering_user=True,
-        ).values_list("offering_id", flat=True)
+        # Of those, only offerings where consent is enforced:
+        # check_tos_consent_permission enforces it on offerings with
+        # service_provider_can_create_offering_user, and the remote sync
+        # (marketplace_remote.utils.get_consent_gated_offerings) on remote
+        # offerings. An OfferingUser row is no proof of the plugin option: the
+        # rancher handler, the remote sync and set_offerings_username create
+        # rows without it.
+        offerings = (
+            models.Offering.objects.filter(offerings_used_by_user_q(user))
+            .filter(
+                Q(plugin_options__service_provider_can_create_offering_user=True)
+                | Q(type=REMOTE_OFFERING)
+            )
+            .values_list("id", flat=True)
+        )
 
         active_terms = models.OfferingTermsOfService.objects.filter(
-            offering_id__in=offering_ids_with_account, is_active=True
+            offering_id__in=offerings, is_active=True
         ).select_related("offering")
         # Consent is version-scoped: an offering that bumps its terms with
         # requires_reconsent leaves the old consent active until the grace

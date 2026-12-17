@@ -51,6 +51,9 @@ Individual questions with configurable types, ordering, conditional user guidanc
 - **Country**: Country selection (supports `in`/`not_in` operators for regional triggers)
 - **Rating**: Rating scale input (e.g., 1-5, 1-10) with min/max validation
 - **Datetime**: Combined date and time input (ISO 8601 format)
+- **Likert**: Agreement scale of 3, 5 or 7 points with labelled ends and an optional N/A
+- **Rich Text**: Formatted long text with an optional character limit
+- **Repeating Group**: A block of questions (`Question.parent`) answered once per row; the group's answer holds the rows
 - **Title**, **Instructions**, **Section**: Layout elements that take no answer (see below)
 
 **Features:**
@@ -69,9 +72,19 @@ These types structure a form and are never answered. Their text is the question'
 - **Section** is a heading that questions join through `Question.section`. A question in a section is still answered and counted on its own; hiding the section (through its own dependencies) hides its questions.
 - They are never required, never counted in completion progress, and take no review triggers or conditional guidance. An answer sent to one is refused.
 - They may have dependencies, but no dependency may point at one. A section cannot depend on a question inside it.
-- Only the forms of a call can have them: checklists of type `proposal_compliance` or `workflow_step`. A checklist that holds them keeps to these types.
+- Only the forms of a call can have them: checklists of type `proposal_compliance`, `workflow_step` or `resource_request` (`ChecklistTypes.CALL_FORM_TYPES`). A checklist that holds them keeps to these types.
 - Sections don't nest. A question inside a repeating group cannot set a section; the repeating group itself may sit in one.
 - A question that already has answers or dependents cannot become a layout element, and a section that holds questions keeps its type.
+
+#### Export Alias, Autofill Source and Hiding Answers from the Applicant
+
+Three settings of a question in the forms of a call:
+
+- **`export_alias`**: a slug of up to 100 characters that heads the question's column in the evaluations export and the proposals export's resource requests sheet, in place of its text. It is unique within a checklist when set, and is refused on a layout element and on a question inside a repeating group, whose answers are exported in the group's column. Answers expose it as `question_export_alias`.
+- **`autofill_source`**: a profile field (`AutofillSources`) suggested as the answer while the question has none, for `text_input`, `text_area`, `email` and `phone_number` questions at the top level of a form. The checklist response carries it as `autofill_value`, only for the user the view's `checklist_autofill_user` hook names: the one filling in the form for themselves. Anyone else reading it gets none. User fields are read from the user; other sources register a resolver in `utils.AUTOFILL_RESOLVERS`, as proposal does for ORCID.
+- **`hidden_from_applicant`**: keeps the question's answers from the applicant team, such as a confidential note in an evaluation form. It is offered on `workflow_step` checklists only, and not on a title, instructions or a question inside a repeating group; on a section it covers every question in it, and a group's questions follow the group. `hidden_answers.check_conditions` refuses a condition that would give a hidden answer away, `answered_changes` keeps the setting once such answers exist, and a scope's `hides_answers_kept_from_applicant(user)` decides who is kept from them, files included (`media_access`).
+
+Changing a question's type resets the settings only the old type used (`utils.unused_type_fields`), clears `autofill_source` when the new type does not take it, and clears a review or guidance trigger no answer of the new type can match. It is refused while another question's condition on it could not match the new type.
 
 #### NUMBER, YEAR, and RATING Question Type Validation
 
@@ -222,6 +235,60 @@ Processed single file response:
   "stored_file_id": "550e8400-e29b-41d4-a716-446655440000"
 }
 ```
+
+**Uploading a file apart from the answers:**
+
+Base64 grows each file by a third, and every new file then travels in one
+`submit_answers` request. A client can instead upload each file on its own,
+as `multipart/form-data`, to `upload_answer_file`:
+
+```http
+POST /api/{app}/{uuid}/upload_answer_file/
+Content-Type: multipart/form-data
+
+question_uuid=<FILE or MULTIPLE_FILES question>
+file=<the file>
+```
+
+The file is held to the question's allowed types, MIME types, size and PDF
+page limits (400 naming the limit otherwise), under the same permissions as
+`submit_answers`. The response (201) holds the entry to send in the answer
+(`name`, `size`, `mime_type`, `stored_file_id`), the question's `limit` and
+the earlier uploads this one `discarded`:
+
+```json
+{
+  "name": "compliance_report.pdf",
+  "size": 1234,
+  "mime_type": "application/pdf",
+  "stored_file_id": "550e8400e29b41d4a716446655440000",
+  "limit": 1,
+  "discarded": [
+    {"stored_file_id": "6fa459eae29b41d4a716446655440001", "name": "draft.pdf"}
+  ]
+}
+```
+
+`submit_answers` accepts that `stored_file_id` only from the user who uploaded
+it, for the same question of the same checklist completion. Of an
+already-stored file entry it saves only `name`, `size`, `mime_type` and
+`stored_file_id`: extra keys, such as `limit` and `discarded` when the whole
+upload response is sent back, are ignored.
+
+Of the files a user uploaded to a question that no saved answer names yet,
+only as many as one answer may hold are kept, the newest: `limit` is 1 for
+FILE, `max_files_count` for MULTIPLE_FILES, and null (nothing discarded) when
+MULTIPLE_FILES sets no count. An upload that pushes earlier ones beyond the
+limit deletes their files and lists them in `discarded`, so a client can tell
+the user which files were replaced. Sending a discarded `stored_file_id` to
+`submit_answers` afterwards is refused with 400: "“draft.pdf”: replaced by a
+newer upload to the question '…', which keeps at most 1 unsaved file(s). Send
+the newer upload, or upload this file again."
+
+A file no answer names is deleted by the daily `cleanup-unclaimed-answer-files`
+task once it is seven days old.
+
+Base64 `{name, content}` entries keep working, alone or beside uploaded ones.
 
 **Validation Scenarios:**
 
@@ -389,6 +456,24 @@ Conditional visibility logic - questions can depend on other questions' answers 
 - `not_in`: Value does not exist in list
 - `not_empty`: Has any answer; takes no `required_answer_value`
 
+**Questions of a repeating group:** a question inside a group may depend on a
+top-level question of its checklist, which shows or hides it in every row, or
+on another question of the same group, which is decided row by row from that
+row's answer. `Question.hidden_cells(answers)` gives, for the checklist's
+top-level answers, the group's questions hidden in every row, or a function of
+the row when the group's own answers decide; `Question.row_hidden_ids(row)`
+decides one row, and without `outside` counts a condition on a top-level
+question as met. A top-level question cannot depend on a question inside a
+group, and neither can a question of another group; a question cannot depend
+on its own group. A hidden cell is kept in `answer_data`, but is held only to
+its question's type, is not required, and is left out of column totals and
+unique columns. It is also left out wherever a group's answer is read as text:
+exports, `answer_display` of step contribution answers and the proposal PDF,
+`request_answers`, and `utils.serialize_completion_answers`. Pass the hidden
+cells to these (`utils.group_hidden_cells` caches the form's questions across
+many answers). The raw `answer_data` the API returns still holds hidden cells.
+Moving a question between groups re-checks its dependencies and those on it.
+
 **Dependency Logic Operators:**
 
 Questions with multiple dependencies can use different logic operators to determine visibility:
@@ -517,6 +602,7 @@ The core checklist module provides ViewSet mixins for integration into other app
 - `GET /{app}/{uuid}/checklist/` - Get checklist questions with user's answers
 - `GET /{app}/{uuid}/completion_status/` - Get completion status
 - `POST /{app}/{uuid}/submit_answers/` - Submit answers (including answer removal)
+- `POST /{app}/{uuid}/upload_answer_file/` - Upload one file for a file question (multipart), for `submit_answers` to name
 - `GET /{app}/checklist-template/?parent_uuid={parent_uuid}` - Get checklist template for creating new objects
 
 **ReviewerChecklistMixin** - For reviewers (with sensitive review logic):

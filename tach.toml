@@ -292,6 +292,7 @@ depends_on = [
     "waldur_mastermind.marketplace.plugin_options",
     "waldur_mastermind.marketplace.plugins",
     "waldur_mastermind.marketplace.resources",
+    "waldur_mastermind.marketplace.secret_options",
 ]
 
 [[modules]]
@@ -359,6 +360,7 @@ depends_on = [
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.usage",
     "waldur_mastermind.marketplace_metrics",
+    "waldur_mastermind.marketplace.secret_options",
     "waldur_openstack",
 ]
 
@@ -381,6 +383,7 @@ depends_on = [
     "waldur_mastermind.marketplace.usage",
     "waldur_mastermind.marketplace_openstack",
     "waldur_openstack",
+    "waldur_mastermind.marketplace.secret_options",
     "waldur_rancher",
 ]
 
@@ -404,6 +407,8 @@ depends_on = [
     "waldur_mastermind.marketplace.plugins",
     "waldur_mastermind.marketplace.processors",
     "waldur_mastermind.marketplace.resources",
+    "waldur_mastermind.marketplace.plugin_options",
+    "waldur_mastermind.marketplace.secret_options",
     "waldur_mastermind.marketplace.usage",
 ]
 
@@ -436,6 +441,7 @@ depends_on = [
     "waldur_mastermind.marketplace.plugins",
     "waldur_mastermind.marketplace.processors",
     "waldur_mastermind.marketplace.resources",
+    "waldur_mastermind.marketplace.secret_options",
     "waldur_mastermind.marketplace.usage",
 ]
 
@@ -483,6 +489,7 @@ depends_on = [
     "waldur_mastermind.marketplace.resource_projects",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.proposal",
+    "waldur_mastermind.marketplace.secret_options",
     "waldur_mastermind.support",
 ]
 
@@ -924,6 +931,7 @@ depends_on = [
 path = "waldur_mastermind.marketplace.utils"
 layer = "marketplace"
 depends_on = [
+    "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.shared",
 ]
 
@@ -1056,6 +1064,7 @@ depends_on = [
 path = "waldur_mastermind.marketplace.secret_options"
 layer = "marketplace"
 depends_on = [
+    "waldur_mastermind.marketplace.plugin_options",
 ]
 
 [[modules]]
@@ -1081,6 +1090,7 @@ depends_on = [
     "waldur_mastermind.marketplace.hooks",
     "waldur_mastermind.marketplace.managers",
     "waldur_mastermind.marketplace.orders",
+    "waldur_mastermind.marketplace.plugin_options",
     "waldur_mastermind.marketplace.posix",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.shared",
@@ -1103,6 +1113,7 @@ depends_on = [
     "waldur_mastermind.marketplace.managers",
     "waldur_mastermind.marketplace.model_lists",
     "waldur_mastermind.marketplace.pricing",
+    "waldur_mastermind.marketplace.plugin_options",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.shared",
     "waldur_mastermind.marketplace.task_names",
@@ -1137,7 +1148,6 @@ depends_on = [
     "waldur_mastermind.marketplace.secret_options",
     "waldur_mastermind.marketplace.shared",
     "waldur_mastermind.marketplace.task_names",
-    "waldur_mastermind.marketplace.utils",
 ]
 
 [[modules]]
@@ -1235,6 +1245,7 @@ depends_on = [
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.shared",
     "waldur_mastermind.marketplace.signals",
+    "waldur_mastermind.marketplace.secret_options",
     "waldur_mastermind.marketplace.task_names",
 ]
 
@@ -1250,6 +1261,7 @@ depends_on = [
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.managers",
+    "waldur_mastermind.marketplace.plugin_options",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.shared",
 ]
@@ -1296,6 +1308,7 @@ depends_on = [
     "waldur_mastermind.marketplace.catalog",
     "waldur_mastermind.marketplace.enums",
     "waldur_mastermind.marketplace.managers",
+    "waldur_mastermind.marketplace.plugin_options",
     "waldur_mastermind.marketplace.resources",
     "waldur_mastermind.marketplace.shared",
 ]
@@ -1588,6 +1601,8 @@ expose = [
     "spending_periods(\\..*)?",
     "releases(\\..*)?",
     "options(\\..*)?",
+    "plugin_options(\\..*)?",
+    "secret_options(\\..*)?",
     "permissions(\\..*)?",
     "fields(\\..*)?",
     "role_scopes(\\..*)?",

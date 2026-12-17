@@ -181,6 +181,29 @@ class PosixIdPoolApiTest(test.APITestCase):
             response.status_code, status.HTTP_400_BAD_REQUEST, response.data
         )
 
+    def test_update_response_reports_utilization(self):
+        pool = factories.PosixIdPoolFactory(
+            service_provider=self.service_provider,
+            min_uid=1000,
+            max_uid=1999,
+            next_uid=1010,
+            min_gid=2000,
+            max_gid=2999,
+            next_gid=2000,
+        )
+        consumer = factories.OfferingUserFactory(offering=self.offering)
+        models.PosixIdentity.objects.create(
+            pool=pool, uid=1500, consumer=consumer, offering=self.offering
+        )
+        self.client.force_authenticate(self.staff)
+        response = self.client.patch(
+            factories.PosixIdPoolFactory.get_url(pool), {"max_uid": 1599}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["max_uid"], 1599)
+        self.assertEqual(response.data["uid_used"], 1)
+        self.assertEqual(response.data["uid_utilization"], 0.17)
+
     def test_stats_reports_per_namespace_utilization(self):
         pool = factories.PosixIdPoolFactory(
             service_provider=self.service_provider,

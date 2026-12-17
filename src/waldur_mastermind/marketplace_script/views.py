@@ -33,6 +33,7 @@ from waldur_mastermind.marketplace_script import models as marketplace_script_mo
 from waldur_mastermind.marketplace_script import (
     serializers as marketplace_script_serializers,
 )
+from waldur_mastermind.marketplace_script.options import ScriptSecretOptions
 
 from . import tasks
 from .serializers import DryRunSerializer, DryRunTypes
@@ -78,7 +79,7 @@ class DryRunView(ActionsViewSet):
         offering: catalog_models.Offering = self.get_object()
         validated = serializer.validated_data
         order_type = DryRunTypes.get_type_display(validated["type"])
-        script_language = offering.secret_options.get("language")
+        script_language = ScriptSecretOptions.of(offering).language
         if not script_language:
             return Response(
                 {

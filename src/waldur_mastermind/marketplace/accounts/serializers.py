@@ -37,8 +37,10 @@ from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import (
     service_accounts as accounts_service_accounts,
 )
+from waldur_mastermind.marketplace.accounts import services as accounts_services
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.accounts import warnings as account_warnings
+from waldur_mastermind.marketplace.accounts.options import OfferingUserPluginOptions
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
@@ -50,6 +52,7 @@ from waldur_mastermind.marketplace.enums import (
     ServiceAccountState,
     ServiceAccountStatesType,
 )
+from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 
 
 class AccountOptionsChangeSerializer(serializers.Serializer):
@@ -548,7 +551,7 @@ class OfferingUserSerializer(
         return (offering_user.backend_metadata or {}).get("homeDir")
 
     def validate(self, attrs):
-        """Refuse writes to fields a provider account owns.
+        """Refuse writes to immutable identity fields and provider-owned fields.
 
         On a backed account the columns here are a cache of the provider account,
         kept so filtering and ordering keep working. Writing to them directly
@@ -556,20 +559,38 @@ class OfferingUserSerializer(
         rather than accepting an edit that will not stick.
         """
         instance = self.instance
-        if instance is not None and instance.is_provider_backed:
-            delegated = {"username"} & set(attrs)
-            if delegated:
-                raise serializers.ValidationError(
-                    {
-                        field: _(
-                            "This account is owned by the service provider account "
-                            "%(uuid)s. Change it there instead; every offering "
-                            "account of this user at the provider follows it."
+        if instance is not None:
+            for field, current in (
+                ("user", instance.user),
+                ("offering", instance.offering),
+                ("user_uuid", instance.user),
+                ("offering_uuid", instance.offering),
+            ):
+                if field in attrs:
+                    if attrs[field] != current:
+                        raise serializers.ValidationError(
+                            {
+                                field: _(
+                                    "Cannot change %(field)s of an existing offering user."
+                                )
+                                % {"field": field}
+                            }
                         )
-                        % {"uuid": instance.service_provider_account.uuid.hex}
-                        for field in delegated
-                    }
-                )
+                    attrs.pop(field)
+            if instance.is_provider_backed:
+                delegated = {"username"} & set(attrs)
+                if delegated:
+                    raise serializers.ValidationError(
+                        {
+                            field: _(
+                                "This account is owned by the service provider account "
+                                "%(uuid)s. Change it there instead; every offering "
+                                "account of this user at the provider follows it."
+                            )
+                            % {"uuid": instance.service_provider_account.uuid.hex}
+                            for field in delegated
+                        }
+                    )
         return super().validate(attrs)
 
     def to_internal_value(self, data):
@@ -879,34 +900,11 @@ class OfferingUserSerializer(
         ):
             raise rf_exceptions.PermissionDenied()
 
-        if not offering.plugin_options.get("service_provider_can_create_offering_user"):
-            raise rf_exceptions.ValidationError(
-                _("It is not allowed to create users for current offering.")
-            )
-
-        # Through the shared creator, so an offering in provider scope gets a
-        # backed account here too. Creating the row directly would insert an
-        # unbacked one, which is the divergence provider scope exists to
-        # remove -- and this is the one public route into it.
-        instance, created = accounts_utils.create_offering_user(
-            validated_data["user"],
-            offering,
+        return accounts_services.create_offering_user(
+            user=validated_data["user"],
+            offering=offering,
             username=validated_data.get("username"),
         )
-        if not created:
-            raise rf_exceptions.ValidationError(
-                _("An account for this user on this offering already exists.")
-            )
-
-        # Set state to OK for backward compatibility when username is provided during creation
-        if (
-            instance.username
-            and instance.state == OfferingUserStates.CREATION_REQUESTED
-        ):
-            instance.set_ok()
-            instance.save(update_fields=["state"])
-
-        return instance
 
     def update(self, instance: accounts_models.OfferingUser, validated_data):
         request = self.context["request"]
@@ -921,9 +919,10 @@ class OfferingUserSerializer(
         ):
             raise rf_exceptions.PermissionDenied()
 
-        instance = super().update(instance, validated_data)
-
-        return instance
+        return accounts_services.update_offering_user(
+            offering_user=instance,
+            updates=validated_data,
+        )
 
 
 class ProviderUsernameCandidateSerializer(serializers.Serializer):
@@ -2383,3 +2382,10 @@ class OfferingUserWarningsSerializer(serializers.Serializer):
     )
     offering_warnings = OfferingLevelWarningSerializer(many=True)
     resources = ResourceWarningSerializer(many=True)
+
+
+OfferingUserPluginOptionsSerializer = serializer_from_options(
+    OfferingUserPluginOptions,
+    "OfferingUserPluginOptionsSerializer",
+    module=__name__,
+)

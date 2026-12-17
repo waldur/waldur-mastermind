@@ -4,7 +4,7 @@ from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_rancher import models as rancher_models
 from waldur_rancher.serializers import RancherCreateNodeSerializer
 
-from .options import RancherPluginOptions
+from .options import RancherPluginOptions, RancherSecretOptions
 
 
 class ManagedClusterCreateSerializer(serializers.Serializer):
@@ -61,5 +61,12 @@ class ManagedRancherCreateNodeSerializer(RancherCreateNodeSerializer):
 RancherPluginOptionsSerializer = serializer_from_options(
     RancherPluginOptions,
     "RancherPluginOptionsSerializer",
+    module=__name__,
+)
+
+
+RancherSecretOptionsSerializer = serializer_from_options(
+    RancherSecretOptions,
+    "RancherSecretOptionsSerializer",
     module=__name__,
 )

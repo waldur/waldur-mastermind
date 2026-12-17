@@ -80,6 +80,7 @@ from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.permissions import OFFERING_SEEN_ACCESS
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.catalog.views import (
     OFFERING_PROVIDER_SOURCES,
     readable_by_support,
@@ -118,10 +119,7 @@ from waldur_mastermind.marketplace.resources import serializers as resources_ser
 from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.shared.permissions import any_permission
-from waldur_mastermind.marketplace.usage import log as usage_log
-from waldur_mastermind.marketplace.usage import (
-    spending_limits,
-)
+from waldur_mastermind.marketplace.usage import services as usage_services
 from waldur_mastermind.marketplace.usage import utils as usage_utils
 from waldur_mastermind.marketplace.utils import get_model_serializer
 
@@ -503,7 +501,7 @@ class BaseResourceViewSet(
     def restore(self, request, uuid=None):
         resource: resources_models.Resource = self.get_object()
 
-        if not resource.offering.plugin_options.get("can_restore_resource"):
+        if not LifecyclePluginOptions.of(resource.offering).can_restore_resource:
             raise ValidationError(
                 _("Restoring resource is not supported for this offering type.")
             )
@@ -1320,9 +1318,7 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         # looks it up; when the flag is off the context key stays absent
         # and the serializer omits the sync fields entirely, keeping the
         # opted-out response shape (and query cost) unchanged.
-        if (resource.offering.plugin_options or {}).get(
-            "enable_membership_sync_status"
-        ):
+        if LifecyclePluginOptions.of(resource.offering).enable_membership_sync_status:
             context["member_sync_index"] = {
                 row.report_key: row
                 for row in resource_projects_models.ResourceMemberSyncStatus.objects.filter(
@@ -1568,28 +1564,10 @@ class ConsumerResourceViewSet(UserRoleMixin, BaseResourceViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        with transaction.atomic():
-            resource = resources_models.Resource.objects.select_for_update().get(
-                pk=resource.pk
-            )
-            if resource.state not in spending_limits.EDITABLE_STATES:
-                raise ValidationError(
-                    _("Spending limits cannot be changed in the current state.")
-                )
-            limits = spending_limits.validate_resource_limits(
-                serializer.validated_data["spending_limits"],
-                resource.offering,
-                resource.plan,
-            )
-            old_limits = resource.spending_limits
-            if limits != old_limits:
-                resource.spending_limits = limits
-                resource.save(update_fields=["spending_limits"])
-                usage_log.log_resource_spending_limits_updated(
-                    resource, old_limits, limits
-                )
-
-        usage_utils.evaluate_usage_limit_restriction(resource)
+        limits = usage_services.set_resource_spending_limits(
+            resource=resource,
+            spending_limits_input=serializer.validated_data["spending_limits"],
+        )
         return Response({"spending_limits": limits})
 
     set_spending_limits_serializer_class = (
@@ -2330,9 +2308,9 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     @action(detail=True, methods=["post"])
     def set_membership_sync_statuses(self, request, uuid=None):
         resource = cast(resources_models.Resource, self.get_object())
-        if not (resource.offering.plugin_options or {}).get(
-            "enable_membership_sync_status"
-        ):
+        if not LifecyclePluginOptions.of(
+            resource.offering
+        ).enable_membership_sync_status:
             return Response(
                 {"detail": "Membership sync status is not enabled for this offering."},
                 status=status.HTTP_409_CONFLICT,

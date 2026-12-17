@@ -301,6 +301,11 @@ urlpatterns += [
         views.ProposalViewSet.as_view({"post": "resource_submit_answers"}),
         name="proposal-proposal-resource-submit-answers",
     ),
+    re_path(
+        r"^api/proposal-proposals/(?P<uuid>[a-f0-9]+)/resources/(?P<obj_uuid>[a-f0-9]+)/upload_answer_file/$",
+        views.ProposalViewSet.as_view({"post": "resource_upload_answer_file"}),
+        name="proposal-proposal-resource-upload-answer-file",
+    ),
 ]
 urlpatterns += [
     re_path(

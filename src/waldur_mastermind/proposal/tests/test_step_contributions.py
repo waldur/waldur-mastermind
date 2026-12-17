@@ -277,6 +277,93 @@ class PerOfferingSlotsTest(PerOfferingAssessmentBase):
         )
 
 
+class AliasAndAutofillTest(PerOfferingAssessmentBase):
+    """A step form suggests the contributor's profile value, and its
+    answers carry the question's export alias."""
+
+    def setUp(self):
+        super().setUp()
+        self.question.export_alias = "fit"
+        self.question.autofill_source = checklist_enums.AutofillSources.JOB_TITLE
+        self.question.save()
+        self.manager_a.job_title = "HPC engineer"
+        self.manager_a.save()
+        self.slot = self._slot(self.requested_a)
+
+    def _question(self, user=None):
+        self.client.force_authenticate(user or self.manager_a)
+        response = self.client.get(
+            self._url("step-checklist"),
+            {
+                "step_uuid": self.call_step.uuid.hex,
+                "contribution_uuid": self.slot.uuid.hex,
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return response.data["questions"][0]
+
+    def test_unanswered_question_suggests_the_contributors_value(self):
+        question = self._question()
+        self.assertEqual(question["export_alias"], "fit")
+        self.assertEqual(question["autofill_value"], "HPC engineer")
+
+    def test_a_call_manager_reading_the_slot_gets_no_suggestion(self):
+        self.call_manager.job_title = "Programme officer"
+        self.call_manager.save()
+        self.assertIsNone(self._question(self.call_manager)["autofill_value"])
+
+    def test_staff_reading_the_slot_gets_no_suggestion(self):
+        staff = self.fixture.staff
+        staff.job_title = "Administrator"
+        staff.save()
+        self.assertIsNone(self._question(staff)["autofill_value"])
+
+    def test_a_submitted_slot_suggests_nothing(self):
+        optional = checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            question_type=checklist_enums.QuestionTypes.TEXT_INPUT,
+            autofill_source=checklist_enums.AutofillSources.JOB_TITLE,
+            order=self.question.order + 1,
+        )
+        self.assertEqual(
+            self._answer(self.manager_a, self.slot).status_code, status.HTTP_200_OK
+        )
+        response = self._submit(
+            self.manager_a, self.slot, ContributionOutcomes.ACCEPTED
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+        self.client.force_authenticate(self.manager_a)
+        response = self.client.get(
+            self._url("step-checklist"),
+            {
+                "step_uuid": self.call_step.uuid.hex,
+                "contribution_uuid": self.slot.uuid.hex,
+            },
+        )
+        [question] = [
+            q for q in response.data["questions"] if q["uuid"] == optional.uuid.hex
+        ]
+        self.assertIsNone(question["autofill_value"])
+
+    def test_answered_question_suggests_nothing(self):
+        self._answer(self.manager_a, self.slot, "Partition A fits")
+        question = self._question()
+        self.assertIsNone(question["autofill_value"])
+        self.assertEqual(question["existing_answer"]["answer_data"], "Partition A fits")
+
+    def test_answers_carry_the_alias(self):
+        self._answer(self.manager_a, self.slot, "Partition A fits")
+        self.client.force_authenticate(self.call_manager)
+        response = self.client.get(
+            self._url("step-checklist-responses"),
+            {"step_uuid": self.call_step.uuid.hex},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        [answer] = [answer for row in response.data for answer in row["answers"]]
+        self.assertEqual(answer["question_export_alias"], "fit")
+
+
 class ContributorIdentityTest(PerOfferingAssessmentBase):
     """The applicant does not learn who assessed their proposal."""
 

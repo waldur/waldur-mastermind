@@ -49,7 +49,7 @@ class HpcWorkspaceSerializer(serializers.ModelSerializer):
         )
 
     def get_system_name(self, resource) -> str:
-        return (resource.offering.plugin_options or {}).get("firecrest_system_name", "")
+        return FirecrestPluginOptions.of(resource.offering).firecrest_system_name or ""
 
     def get_firecrest_enabled(self, resource) -> bool:
         return workspace.is_firecrest_enabled(resource.offering)

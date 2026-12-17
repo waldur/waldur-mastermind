@@ -20,7 +20,11 @@ from django.test.utils import CaptureQueriesContext
 from rest_framework import status, test
 
 from waldur_core.checklist import models as checklist_models
-from waldur_core.checklist.enums import ChecklistTypes, QuestionTypes
+from waldur_core.checklist.enums import (
+    AutofillSources,
+    ChecklistTypes,
+    QuestionTypes,
+)
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import ProposalRole
@@ -284,6 +288,38 @@ class AnswersTest(RequestChecklistBase):
         response = self.read(self.applicant, plain)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertFalse(completions_of(plain).exists())
+
+
+class AutofillTest(RequestChecklistBase):
+    """Only the applicant team gets its own profile value suggested."""
+
+    def setUp(self):
+        super().setUp()
+        self.node_hours.autofill_source = AutofillSources.ORGANIZATION
+        self.node_hours.save(update_fields=["autofill_source"])
+        self.applicant.organization = "Applicant University"
+        self.applicant.save()
+
+    def suggestion(self, user):
+        user.organization = user.organization or "Reader's own organization"
+        user.save()
+        response = self.read(user, self.old_request)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        [question] = [
+            question
+            for question in response.data["questions"]
+            if question["uuid"] == self.node_hours.uuid.hex
+        ]
+        return question["autofill_value"]
+
+    def test_the_applicant_gets_their_own_value(self):
+        self.assertEqual(self.suggestion(self.applicant), "Applicant University")
+
+    def test_staff_changing_the_applicants_answers_gets_none(self):
+        self.assertIsNone(self.suggestion(self.fixture.staff))
+
+    def test_the_call_manager_gets_none(self):
+        self.assertIsNone(self.suggestion(self.fixture.call_manager))
 
 
 class SubmitTest(RequestChecklistBase):
@@ -645,6 +681,14 @@ class ExportTest(RequestChecklistBase):
         self.assertEqual(row[6], "1000")
         self.assertEqual(row[7], "Many small jobs")
 
+    def test_an_export_alias_heads_its_question_column(self):
+        self.node_hours.export_alias = "node_hours"
+        self.node_hours.save(update_fields=["export_alias"])
+
+        header = next(self._workbook()["Resource requests"].iter_rows(values_only=True))
+
+        self.assertEqual(list(header[-2:]), ["node_hours", "Job profile"])
+
     def test_a_call_without_request_forms_exports_as_before(self):
         models.RequestedOffering.objects.filter(pk=self.requested_offering.pk).update(
             request_checklist=None
@@ -684,6 +728,77 @@ class ExportTest(RequestChecklistBase):
         cells = [line for row in resources["rows"] for cell in row for line in cell]
         self.assertIn("Expected node hours: 1000", cells)
         self.assertIn("Job profile: Many small jobs", cells)
+
+
+class GroupCellsHiddenByTheFormTest(RequestChecklistBase):
+    """A request's "Cores" column is asked only of parallel runs. Cores typed
+    in while the run was parallel are kept once it no longer is, but the
+    request's answers, which the proposal PDF and the call export show, leave
+    them out."""
+
+    def setUp(self):
+        super().setUp()
+        self.parallel = checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            description="Runs in parallel",
+            question_type=QuestionTypes.BOOLEAN,
+            operator="",
+            order=3,
+        )
+        self.group = checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            description="Codes",
+            question_type=QuestionTypes.REPEATING_GROUP,
+            operator="",
+            order=4,
+        )
+        self.code = self.column("Code", QuestionTypes.TEXT_INPUT, 1)
+        self.cores = self.column("Cores", QuestionTypes.NUMBER, 2)
+        checklist_factories.QuestionDependencyFactory(
+            question=self.cores,
+            depends_on_question=self.parallel,
+            operator="equals",
+            required_answer_value=True,
+        )
+        self.request = self.new_request()
+        response = self.answer(
+            self.applicant,
+            self.request,
+            [
+                (self.parallel, True),
+                (
+                    self.group,
+                    [{self.code.uuid.hex: "LAMMPS", self.cores.uuid.hex: 64}],
+                ),
+            ],
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def column(self, description, question_type, order):
+        return checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            parent=self.group,
+            description=description,
+            question_type=question_type,
+            operator="",
+            order=order,
+        )
+
+    def group_text(self):
+        requests = list(
+            models.RequestedResource.objects.filter(pk=self.request.pk).select_related(
+                "requested_offering"
+            )
+        )
+        answers = request_checklists.answers_by_request(requests)[self.request.pk]
+        return next(text for question, text in answers if question == self.group)
+
+    def test_a_cell_hidden_by_the_form_is_left_out(self):
+        self.answer(self.applicant, self.request, [(self.parallel, False)])
+        self.assertEqual(self.group_text(), "Code: LAMMPS")
+
+    def test_a_cell_shown_by_the_form_is_kept(self):
+        self.assertEqual(self.group_text(), "Code: LAMMPS; Cores: 64")
 
 
 class ResourceRowTest(SimpleTestCase):

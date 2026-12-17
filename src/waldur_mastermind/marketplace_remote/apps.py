@@ -19,6 +19,7 @@ class MarketplaceRemoteConfig(AppConfig):
             constants,
             handlers,
             processors,
+            serializers,
         )
 
         ProjectUpdateRequest = self.get_model("ProjectUpdateRequest")
@@ -33,6 +34,7 @@ class MarketplaceRemoteConfig(AppConfig):
                 can_manage_offering_components=False,
                 plan_fields_that_cannot_be_edited=constants.PLAN_FIELDS,
                 can_manage_plans=False,
+                secret_options_serializer=serializers.RemoteServiceSecretOptionsSerializer,
             )
         )
 

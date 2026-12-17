@@ -12,6 +12,7 @@ from django.contrib.contenttypes.models import ContentType
 
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
+from waldur_core.checklist import utils as checklist_utils
 from waldur_mastermind.proposal import models
 from waldur_mastermind.proposal.serializers import answer_display
 
@@ -44,7 +45,7 @@ def _option_labels(question_ids):
     }
 
 
-def _answer_text(question, value, option_labels):
+def _answer_text(question, value, option_labels, hidden=None):
     if question.question_type in _SELECT_TYPES:
         values = value if isinstance(value, list) else [value]
         labels = [
@@ -53,7 +54,7 @@ def _answer_text(question, value, option_labels):
             if item not in (None, "")
         ]
         return ", ".join(label for label in labels if label) or None
-    text = answer_display(question, value)
+    text = answer_display(question, value, hidden)
     return str(text) if text not in (None, "") else None
 
 
@@ -84,6 +85,7 @@ def answers_by_request(requested_resources) -> dict[int, list[tuple]]:
             question__question_type__in=checklist_enums.QuestionTypes.DISPLAY_ONLY_TYPES
         )
         .select_related("question", "completion")
+        .prefetch_related("question__children__dependencies")
         .order_by("modified", "id")
     )
     # Answers are kept per user: the latest one stands for the question.
@@ -100,6 +102,10 @@ def answers_by_request(requested_resources) -> dict[int, list[tuple]]:
             if answer.question.question_type in _SELECT_TYPES
         }
     )
+    by_request: dict[int, dict] = {}
+    for (request_id, question_id), answer in latest.items():
+        by_request.setdefault(request_id, {})[question_id] = answer
+    visibility = {}
     result: dict[int, list[tuple]] = {}
     for (request_id, _question_id), answer in sorted(
         latest.items(),
@@ -109,7 +115,14 @@ def answers_by_request(requested_resources) -> dict[int, list[tuple]]:
             item[1].question.id,
         ),
     ):
-        text = _answer_text(answer.question, answer.answer_data, option_labels)
+        hidden = (
+            checklist_utils.group_hidden_cells(
+                answer.question, by_request[request_id], visibility
+            )
+            if answer.question.is_repeating_group
+            else None
+        )
+        text = _answer_text(answer.question, answer.answer_data, option_labels, hidden)
         if text:
             result.setdefault(request_id, []).append((answer.question, text))
     return result

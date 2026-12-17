@@ -19,6 +19,7 @@ from waldur_mastermind.marketplace.catalog import (
     agent_configuration as agent_configuration_policy,
 )
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.enums import SITE_AGENT_OFFERING
 
 
 def _decimal(value):
@@ -35,7 +36,7 @@ def export_offering_document(
     """Build export data based on configuration parameters.
 
     ``request`` is read only for the plugin options: whether the caller may
-    see the agent configuration.
+    see the agent configuration. Without one, the deployment itself reads.
     """
     # Start with core offering data
     export_data: dict[str, Any] = {
@@ -76,7 +77,18 @@ def export_offering_document(
 
     if params.get("include_plugin_options", True):
         export_data["plugin_options"] = offering.plugin_options
-        exported = agent_configuration_policy.get().export(request, offering)
+        # Without a request the deployment exports its own catalog
+        # (``export_offerings``), which carries the configuration as stored,
+        # of the one type that has one.
+        exported = (
+            agent_configuration_policy.get().export(request, offering)
+            if request is not None
+            else (
+                offering.agent_configuration or None
+                if offering.type == SITE_AGENT_OFFERING
+                else None
+            )
+        )
         if exported is not None:
             export_data["agent_configuration"] = exported
 

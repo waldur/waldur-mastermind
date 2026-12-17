@@ -15,6 +15,8 @@ if TYPE_CHECKING:
     from django.db.models import QuerySet
     from rest_framework.request import Request
 
+    from waldur_core.core.models import User
+
     # models imports this module.
     from .models import Checklist, Question
 
@@ -25,6 +27,51 @@ SELECT_QUESTION_TYPES = frozenset(
         enums.QuestionTypes.MULTI_SELECT,
     }
 )
+
+_FILE_FIELDS = (
+    "allowed_file_types",
+    "allowed_mime_types",
+    "max_file_size_mb",
+    "max_pdf_pages",
+)
+
+# Fields of a question that only its type uses. Every question row holds them
+# with a default, which the type rules refuse on any other type.
+TYPE_ONLY_FIELDS = {
+    enums.QuestionTypes.NUMBER: ("min_value", "max_value"),
+    enums.QuestionTypes.YEAR: ("min_value", "max_value"),
+    enums.QuestionTypes.RATING: ("min_value", "max_value"),
+    enums.QuestionTypes.LIKERT: (
+        "likert_scale_length",
+        "likert_low_label",
+        "likert_high_label",
+        "likert_allow_na",
+    ),
+    enums.QuestionTypes.RICH_TEXT: ("rich_text_char_limit", "rich_text_toolbar_level"),
+    enums.QuestionTypes.FILE: _FILE_FIELDS,
+    enums.QuestionTypes.MULTIPLE_FILES: (
+        *_FILE_FIELDS,
+        "max_files_count",
+        "min_files_count",
+    ),
+    enums.QuestionTypes.MULTI_SELECT: ("min_selections", "max_selections"),
+    enums.QuestionTypes.REPEATING_GROUP: (
+        "min_items",
+        "max_items",
+        "column_totals",
+        "unique_columns",
+    ),
+}
+
+ALL_TYPE_ONLY_FIELDS = frozenset(
+    name for names in TYPE_ONLY_FIELDS.values() for name in names
+)
+
+
+def unused_type_fields(question_type) -> frozenset[str]:
+    """The type-only fields a question of ``question_type`` does not use."""
+    return ALL_TYPE_ONLY_FIELDS - set(TYPE_ONLY_FIELDS.get(question_type, ()))
+
 
 # Apps that own a checklist register a callable here that raises a
 # ValidationError when its questions must not change; the checklist app cannot
@@ -44,6 +91,21 @@ CHECKLIST_EDIT_GRANTS: list[Callable[["Request"], "QuerySet[Checklist]"]] = []
 # Likewise, the checklists a request may read without editing them: the
 # checklist administration shows non-staff these and the ones they may edit.
 CHECKLIST_READ_GRANTS: list[Callable[["Request"], "QuerySet[Checklist]"]] = []
+
+# Apps that keep a profile field an autofill source names register a callable
+# here under the source: given the user, it returns the value, or "" when the
+# user has none. The fields of the user itself need none.
+AUTOFILL_RESOLVERS: dict[str, Callable[["User"], str]] = {}
+
+
+def autofill_value(source: str, user) -> str:
+    """The value ``source`` names for ``user``, "" when there is none."""
+    if source in enums.AutofillSources.USER_FIELDS:
+        value = getattr(user, source, "")
+    else:
+        resolver = AUTOFILL_RESOLVERS.get(source)
+        value = resolver(user) if resolver else ""
+    return (value or "").strip()
 
 
 # E.164: a plus sign, then a country code that does not start with zero and
@@ -508,7 +570,22 @@ def latest_answers_by_question(answers) -> dict:
     return latest
 
 
-def serialize_completion_answers(completion) -> list[dict]:
+def group_hidden_cells(group, answers, visibility: dict, checklist=None):
+    """``group.hidden_cells`` for ``answers`` (question id to answer).
+
+    ``visibility`` maps a checklist id to its ``get_visibility_questions()``
+    and is shared by the calls for many answers, so that each checklist's
+    top-level questions are read once, and only if a question of a group
+    depends on one. ``checklist`` is the group's, when the caller has it.
+    """
+    if group.checklist_id not in visibility:
+        visibility[group.checklist_id] = (
+            checklist or group.checklist
+        ).get_visibility_questions()
+    return group.hidden_cells(answers, visibility[group.checklist_id])
+
+
+def serialize_completion_answers(completion, visibility=None) -> list[dict]:
     """Render a checklist completion's answers as a list of read-only dicts.
 
     Each entry is ``{question_uuid, question, question_type, answer, modified}``,
@@ -517,19 +594,35 @@ def serialize_completion_answers(completion) -> list[dict]:
     value: for select-type questions the stored option UUIDs are resolved to labels
     via ``Question.get_answer_display``. ``modified`` is the answer's last save time.
 
-    Pass a completion whose ``answers__question__question_options`` are prefetched to
-    avoid N+1 queries.
+    A repeating group's rows leave out the cells the completion's answers
+    hide. ``visibility`` is as for ``group_hidden_cells``: share it between
+    the calls for many completions.
+
+    Pass a completion whose ``answers__question__question_options`` and
+    ``answers__question__children__dependencies`` are prefetched to avoid N+1
+    queries.
     """
+    if visibility is None:
+        visibility = {}
+    latest = latest_answers_by_question(completion.answers.all())
     answers = sorted(
-        latest_answers_by_question(completion.answers.all()).values(),
+        latest.values(),
         key=lambda answer: (answer.question.order, answer.question_id),
     )
+
+    def display(answer):
+        question = answer.question
+        if not question.is_repeating_group:
+            return question.get_answer_display(answer.answer_data)
+        hidden = group_hidden_cells(question, latest, visibility)
+        return question.get_answer_display(answer.answer_data, hidden)
+
     return [
         {
             "question_uuid": answer.question.uuid.hex,
             "question": answer.question.description,
             "question_type": answer.question.question_type,
-            "answer": answer.question.get_answer_display(answer.answer_data),
+            "answer": display(answer),
             "min_value": answer.question.min_value,
             "max_value": answer.question.max_value,
             "likert_scale_length": answer.question.likert_scale_length,

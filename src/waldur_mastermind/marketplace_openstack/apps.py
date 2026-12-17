@@ -22,8 +22,9 @@ def components_filter(offering, qs):
     from waldur_openstack.utils import is_valid_volume_type_name
 
     from . import AVAILABLE_LIMITS, STORAGE_MODE_FIXED, STORAGE_TYPE
+    from .options import OpenStackPluginOptions
 
-    storage_mode = offering.plugin_options.get("storage_mode") or STORAGE_MODE_FIXED
+    storage_mode = OpenStackPluginOptions.of(offering).storage_mode
     if storage_mode == STORAGE_MODE_FIXED:
         # Include builtin infrastructure limits (cores, ram, storage)
         # Exclude volume type components (gigabytes_*) — they're for dynamic mode
@@ -121,6 +122,7 @@ class MarketplaceOpenStackConfig(AppConfig):
                 pull_resource_executor=openstack_executors.TenantPullExecutor,
                 is_interruptible=True,
                 plugin_options_serializer=serializers.OpenStackPluginOptionsSerializer,
+                secret_options_serializer=serializers.OpenstackSecretOptionsSerializer,
             )
         )
 

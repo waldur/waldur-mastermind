@@ -9,6 +9,7 @@ import logging
 
 from django.db.models import Count, Exists, IntegerField, OuterRef, Q, Subquery
 
+from waldur_core.structure.managers import get_connected_projects
 from waldur_mastermind.marketplace.catalog.offering_resources import ProjectVpc
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
@@ -37,6 +38,13 @@ class ResourcesOfferingResources:
 
     def offering_ids_visible_to(self, user):
         return Resource.objects.all().filter_for_user(user).values("offering_id")
+
+    def offering_ids_used_in_projects_of(self, user):
+        return (
+            _live()
+            .filter(project_id__in=get_connected_projects(user))
+            .values("offering_id")
+        )
 
     def consumer_customer_ids(self, provider_customer_uuid):
         return Resource.objects.filter(
@@ -84,6 +92,9 @@ class ResourcesOfferingResources:
 
     def live_resource_count(self, offering) -> int:
         return _live().filter(offering=offering).count()
+
+    def offering_has_resources(self, offering) -> bool:
+        return Resource.objects.filter(offering=offering).exists()
 
     def plan_has_resources(self, plan) -> bool:
         return Resource.objects.filter(plan=plan).exists()

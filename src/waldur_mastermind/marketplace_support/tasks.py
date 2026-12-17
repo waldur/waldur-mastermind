@@ -6,6 +6,7 @@ from celery import shared_task
 from waldur_core.core import utils as core_utils
 from waldur_core.core.utils import send_mail
 from waldur_mastermind.marketplace_support import utils
+from waldur_mastermind.marketplace_support.options import SupportSecretOptions
 
 logger = logging.getLogger(__name__)
 
@@ -26,9 +27,9 @@ def create_issue_for_pending_order(serialized_order):
         order,
         summary=f"Request for {order.offering.name}",
         description=utils.format_create_description(order),
-        confirmation_comment=order.offering.secret_options.get(
-            "template_confirmation_comment"
-        ),
+        confirmation_comment=SupportSecretOptions.of(
+            order.offering
+        ).template_confirmation_comment,
     )
 
     if issue:

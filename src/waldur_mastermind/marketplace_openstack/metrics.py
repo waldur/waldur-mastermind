@@ -42,10 +42,10 @@ from waldur_openstack.exceptions import OpenStackBackendError
 
 from . import (
     INSTANCE_METRIC_KEYS,
-    INSTANCE_METRICS_ENABLED_OPTION,
     INSTANCE_METRICS_OPTION,
     VOLUME_METRIC_KEYS,
 )
+from .options import OpenStackPluginOptions
 
 logger = logging.getLogger(__name__)
 
@@ -189,8 +189,11 @@ def poll_interval(offering):
     instance offering, so one setting covers all of the provider's tenants.
     """
     source = offering.parent or offering
-    minutes = source.plugin_options.get(POLL_INTERVAL_OPTION) or DEFAULT_POLL_INTERVAL
-    return max(MIN_POLL_INTERVAL, min(MAX_POLL_INTERVAL, int(minutes)))
+    minutes = (
+        OpenStackPluginOptions.of(source).instance_metrics_poll_interval_minutes
+        or DEFAULT_POLL_INTERVAL
+    )
+    return max(MIN_POLL_INTERVAL, min(MAX_POLL_INTERVAL, minutes))
 
 
 def current_interval(offering_interval, schedule, now):
@@ -327,16 +330,21 @@ def is_enabled(offering):
         parent is not None
         and offering.state in READ_OFFERING_STATES
         and parent.state in READ_OFFERING_STATES
-        and bool(parent.plugin_options.get(INSTANCE_METRICS_ENABLED_OPTION))
+        and OpenStackPluginOptions.of(parent).instance_metrics_enabled
     )
 
 
 def selected_keys(tenant_offering):
     """The metrics the provider shows; all of them unless it picked some."""
-    if not tenant_offering.plugin_options.get(INSTANCE_METRICS_ENABLED_OPTION):
+    options = OpenStackPluginOptions.of(tenant_offering)
+    if not options.instance_metrics_enabled:
         return set()
-    chosen = tenant_offering.plugin_options.get(INSTANCE_METRICS_OPTION)
-    return set(chosen or KEYS) & set(KEYS)
+    # Distinguish unset / empty ("show every metric") from a non-empty list
+    # whose entries were all unknown (dropped by VO coercion -> show none).
+    raw_chosen = (tenant_offering.plugin_options or {}).get(INSTANCE_METRICS_OPTION)
+    if not raw_chosen:
+        return set(KEYS)
+    return set(options.instance_metrics)
 
 
 def catalogue_definition(key):

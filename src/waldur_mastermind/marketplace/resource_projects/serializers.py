@@ -7,9 +7,11 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework import serializers
 
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
+from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace.shared.fields import LazyModelSlugRelatedField
 
 from . import models
+from .options import ResourceProjectsPluginOptions
 
 logger = logging.getLogger(__name__)
 
@@ -91,8 +93,8 @@ class ResourceProjectSerializer(serializers.ModelSerializer):
         if resource is None:
             return attrs
         offering = resource.offering
-        plugin_options = offering.plugin_options or {}
-        if not plugin_options.get("enable_resource_projects"):
+        rp_options = ResourceProjectsPluginOptions.of(offering)
+        if not rp_options.enable_resource_projects:
             raise ValidationError(
                 "Resource projects are not enabled for this offering."
             )
@@ -124,7 +126,7 @@ class ResourceProjectSerializer(serializers.ModelSerializer):
         # Use case: backends that reject projects without quotas, e.g. the
         # rancher-keycloak-operator's project-level resourceQuota.limit.
         is_create = self.instance is None
-        if plugin_options.get("resource_projects_limits_required") and (
+        if rp_options.resource_projects_limits_required and (
             is_create or "limits" in attrs
         ):
             # Mirror utils.get_components_map: any component that's
@@ -157,7 +159,9 @@ class ResourceProjectSerializer(serializers.ModelSerializer):
         ):
             catalog_limits.validate_min_max_limit(value, component)
 
-        policy = plugin_options.get("resource_projects_limit_policy", "none")
+        policy = (offering.plugin_options or {}).get(
+            "resource_projects_limit_policy", "none"
+        )
         if policy not in ("none", "per_project", "aggregate"):
             raise ValidationError(
                 {
@@ -211,8 +215,9 @@ class ResourceProjectSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         instance = super().create(validated_data)
-        plugin_options = instance.resource.offering.plugin_options or {}
-        if plugin_options.get("auto_ok_resource_projects"):
+        if ResourceProjectsPluginOptions.of(
+            instance.resource.offering
+        ).auto_ok_resource_projects:
             try:
                 instance.set_state_ok()
                 instance.save(update_fields=["state"])
@@ -274,3 +279,10 @@ class ResourceProjectErrorMessageSerializer(serializers.Serializer):
         default="",
         help_text="Free-form description of why the project transitioned to Erred.",
     )
+
+
+ResourceProjectsPluginOptionsSerializer = serializer_from_options(
+    ResourceProjectsPluginOptions,
+    "ResourceProjectsPluginOptionsSerializer",
+    module=__name__,
+)

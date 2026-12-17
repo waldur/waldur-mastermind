@@ -3569,6 +3569,81 @@ class PublicOfferingDetailsUserHasOfferingUserTest(APITestCase):
         self.assertFalse(response.data["user_has_offering_user"])
 
 
+class OfferingUserUsesOfferingTest(APITestCase):
+    """The user_uses_offering filter and field: the offerings whose Terms of
+    Service concern the user, also before the user has an account of them."""
+
+    def setUp(self):
+        self.user = UserFactory()
+        self.project = ProjectFactory()
+        self.offering = OfferingFactory(shared=True, state=OfferingStates.ACTIVE)
+        self.other_offering = OfferingFactory(shared=True, state=OfferingStates.ACTIVE)
+        self.resource = ResourceFactory(
+            project=self.project, offering=self.offering, state=ResourceStates.OK
+        )
+        self.list_url = reverse("marketplace-public-offering-list")
+        self.detail_url = reverse(
+            "marketplace-public-offering-detail",
+            kwargs={"uuid": self.offering.uuid.hex},
+        )
+        self.client.force_authenticate(user=self.user)
+
+    def list_uuids(self, value):
+        response = self.client.get(self.list_url, {"user_uses_offering": value})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return {offering["uuid"] for offering in response.data}
+
+    def test_project_member_without_account_uses_offering(self):
+        self.project.add_user(self.user, ProjectRole.MEMBER)
+        self.assertFalse(
+            models.OfferingUser.objects.filter(
+                user=self.user, offering=self.offering
+            ).exists()
+        )
+
+        self.assertEqual(self.list_uuids("true"), {self.offering.uuid.hex})
+        self.assertNotIn(self.offering.uuid.hex, self.list_uuids("false"))
+
+        response = self.client.get(self.detail_url)
+        self.assertTrue(response.data["user_uses_offering"])
+        self.assertFalse(response.data["user_has_offering_user"])
+
+    def test_account_holder_uses_offering(self):
+        models.OfferingUser.objects.create(
+            offering=self.other_offering, user=self.user, username="holder"
+        )
+
+        self.assertEqual(self.list_uuids("true"), {self.other_offering.uuid.hex})
+
+    def test_user_without_role_does_not_use_offering(self):
+        self.assertEqual(self.list_uuids("true"), set())
+        self.assertIn(self.offering.uuid.hex, self.list_uuids("false"))
+
+        response = self.client.get(self.detail_url)
+        self.assertFalse(response.data["user_uses_offering"])
+
+    def test_terminated_resource_does_not_count(self):
+        self.project.add_user(self.user, ProjectRole.MEMBER)
+        self.resource.state = ResourceStates.TERMINATED
+        self.resource.save()
+
+        self.assertEqual(self.list_uuids("true"), set())
+
+    def test_creating_resource_counts(self):
+        # Right after the order: the remote sync already asks for consent.
+        self.project.add_user(self.user, ProjectRole.MEMBER)
+        self.resource.state = ResourceStates.CREATING
+        self.resource.save()
+
+        self.assertEqual(self.list_uuids("true"), {self.offering.uuid.hex})
+
+    def test_removed_role_does_not_count(self):
+        self.project.add_user(self.user, ProjectRole.MEMBER)
+        self.project.remove_user(self.user)
+
+        self.assertEqual(self.list_uuids("true"), set())
+
+
 @override_constance_config(ENFORCE_USER_CONSENT_FOR_OFFERINGS=True)
 class TermsOfServiceConsentEventLoggingTest(APITestCase):
     """Test event logging for Terms of Service consent operations."""

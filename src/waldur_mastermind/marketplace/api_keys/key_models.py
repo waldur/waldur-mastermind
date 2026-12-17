@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING
 from waldur_mastermind.marketplace import model_lists
 from waldur_mastermind.marketplace.model_lists import EVERY_MODEL
 
+from .options import ApiKeysPluginOptions
+
 if TYPE_CHECKING:
     from waldur_mastermind.marketplace.catalog import models as catalog_models
     from waldur_mastermind.marketplace.resources import models as resources_models
@@ -25,8 +27,8 @@ if TYPE_CHECKING:
 
 def narrows(plugin_options: dict | None, resource_options: dict | None) -> bool:
     """Whether resource selections narrow keys under these offering settings."""
-    return bool(
-        (plugin_options or {}).get("enable_api_key_provisioning")
+    return (
+        ApiKeysPluginOptions.from_dict(plugin_options).enable_api_key_provisioning
         and model_lists.models_option_in(resource_options) is not None
     )
 

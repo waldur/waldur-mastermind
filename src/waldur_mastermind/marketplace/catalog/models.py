@@ -44,6 +44,7 @@ from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.marketplace import billing_mode, managers, plugins
 from waldur_mastermind.marketplace.attribute_types import ATTRIBUTE_TYPES
 from waldur_mastermind.marketplace.catalog import offering_resources
+from waldur_mastermind.marketplace.catalog.plugin_options import ProviderAccountOptions
 from waldur_mastermind.marketplace.enums import (
     MAX_LIMIT_DECIMAL_PLACES,
     AccountScopes,
@@ -147,14 +148,17 @@ class ServiceProvider(
     @property
     def account_scope(self) -> str:
         """The provider's own account scope; per offering when it sets none."""
-        return (self.account_options or {}).get(
-            "account_scope"
-        ) or AccountScopes.OFFERING
+        return (
+            ProviderAccountOptions.from_dict(self.account_options).account_scope
+            or AccountScopes.OFFERING
+        )
 
     @property
     def project_groups_enabled(self) -> bool:
         """Whether the provider gets one POSIX group per project using it."""
-        return bool((self.account_options or {}).get("project_groups_enabled"))
+        return ProviderAccountOptions.from_dict(
+            self.account_options
+        ).project_groups_enabled
 
     class Permissions:
         customer_path = "customer"
@@ -2201,3 +2205,28 @@ class OfferingAccessEndpoint(core_models.UuidMixin, core_models.NameMixin):
 
     class Meta:
         app_label = "marketplace"
+
+
+class LoadedOffering(models.Model):
+    """An offering a deployment loaded from its catalog file.
+
+    ``load_offerings`` records each offering it writes here, under the name of
+    the file (``source``), with a digest of the file's entry. An entry whose
+    digest is unchanged is not written again, and an offering recorded for the
+    file that the file no longer lists is one the file removed. Offerings
+    created any other way are never recorded, so a file never removes them.
+    """
+
+    offering = models.OneToOneField(
+        Offering, on_delete=models.CASCADE, related_name="loaded_from"
+    )
+    source = models.CharField(max_length=255, db_index=True)
+    digest = models.CharField(max_length=64)
+    loaded_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        app_label = "marketplace"
+        ordering = ["source", "offering_id"]
+
+    def __str__(self):
+        return f"{self.offering} from {self.source}"

@@ -1,10 +1,6 @@
 from django.core.exceptions import (
     ValidationError,
 )
-from django.db import transaction
-from django.db.models import (
-    Q,
-)
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -16,15 +12,15 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import (
     has_permission,
 )
-from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace.posix import models as posix_models
+from waldur_mastermind.marketplace.posix import services as posix_services
 from waldur_mastermind.marketplace.shared.validators import validate_posix_path
 
 from . import ids as posix_ids
 from . import project_groups
-from .options import GLAuthPluginOptions
+from .options import GLAuthPluginOptions, GLAuthSecretOptions
 
 # Who PosixIdPoolSerializer.validate lets create a pool: the permission held on
 # the organization of the service provider or offering the request names.
@@ -274,164 +270,25 @@ class PosixIdPoolSerializer(
             ):
                 raise PermissionDenied()
 
-        def field(name, default=None):
-            if name in attrs:
-                return attrs[name]
-            return getattr(self.instance, name) if self.instance else default
-
-        candidate = posix_models.PosixIdPool(
-            service_provider=field("service_provider"),
-            offering=field("offering"),
-            min_uid=field("min_uid"),
-            max_uid=field("max_uid"),
-            min_gid=field("min_gid"),
-            max_gid=field("max_gid"),
-            min_group_gid=field("min_group_gid"),
-            max_group_gid=field("max_group_gid"),
+        candidate = posix_services.build_pool_candidate(
+            attrs=attrs, instance=self.instance
         )
-        # Mirror update()'s high-water-mark handling so validate_pool sees the
-        # same next the save will persist. A namespace with no min is unmanaged
-        # (next null); a newly-added namespace starts its pointer at min; an
-        # existing one rides its pointer down into any shrunk bounds (allowed as
-        # long as no *active* value is excluded — the per-namespace guard below).
-        for ns in posix_ids.RANGES:
-            new_min = getattr(candidate, f"min_{ns}")
-            new_max = getattr(candidate, f"max_{ns}")
-            # Unmanaged, or a partial (min/max mismatch) namespace validate_pool
-            # will reject below — either way leave next null and don't compute
-            # on a None bound.
-            if new_min is None or new_max is None:
-                setattr(candidate, f"next_{ns}", None)
-                continue
-            current = getattr(self.instance, f"next_{ns}") if self.instance else None
-            base = current if current is not None else new_min
-            setattr(candidate, f"next_{ns}", min(max(base, new_min), new_max + 1))
-        if self.instance:
-            candidate.pk = self.instance.pk
-        # Reused under a provider lock in create()/update() to close the
-        # check-then-save race on the overlap validation.
-        self._candidate = candidate
         try:
             posix_ids.validate_pool(candidate)
         except ValidationError as exc:
             raise serializers.ValidationError(exc.messages)
 
         if self.instance:
-            self._check_allocated_values()
+            posix_services.check_pool_allocated_values(
+                existing_pool=self.instance, candidate=candidate
+            )
         return attrs
 
-    def _check_allocated_values(self):
-        """Refuse bounds that would leave allocated values outside every range."""
-        new = self._candidate
-        # Every active value must stay inside a range recorded in its
-        # column: a UID in the UID range, a GID in the GID range or in the
-        # group GID range.
-        for ns in posix_ids.NAMESPACES:
-            ranges = [r for r in posix_ids.RANGES if posix_ids.column(r) == ns]
-            active = posix_models.PosixIdentity.objects.filter(
-                pool=self.instance,
-                released_at__isnull=True,
-                **{f"{ns}__isnull": False},
-            )
-            inside = Q()
-            was_inside = Q()
-            for r in ranges:
-                if getattr(new, f"min_{r}") is not None:
-                    inside |= Q(
-                        **{
-                            f"{ns}__gte": getattr(new, f"min_{r}"),
-                            f"{ns}__lte": getattr(new, f"max_{r}"),
-                        }
-                    )
-                if getattr(self.instance, f"min_{r}") is not None:
-                    was_inside |= Q(
-                        **{
-                            f"{ns}__gte": getattr(self.instance, f"min_{r}"),
-                            f"{ns}__lte": getattr(self.instance, f"max_{r}"),
-                        }
-                    )
-            # Only values the change pushes out matter: one pinned outside
-            # every range on purpose must not block unrelated updates.
-            if not was_inside:
-                continue
-            active = active.filter(was_inside)
-            out_of_bounds = active.exclude(inside) if inside else active
-            if not out_of_bounds.exists():
-                continue
-            for r in ranges:
-                old_min = getattr(self.instance, f"min_{r}")
-                if old_min is None:
-                    continue
-                pushed_out = out_of_bounds.filter(
-                    **{
-                        f"{ns}__gte": old_min,
-                        f"{ns}__lte": getattr(self.instance, f"max_{r}"),
-                    }
-                ).order_by(ns)
-                if not pushed_out.exists():
-                    continue
-                values = posix_ids.describe_values(pushed_out, ns)
-                if getattr(new, f"min_{r}") is None:
-                    message = _(
-                        "Cannot remove the %(range)s range: it holds "
-                        "allocated values %(values)s."
-                    )
-                else:
-                    message = _(
-                        "The new %(range)s range would leave out allocated "
-                        "values %(values)s."
-                    )
-                raise serializers.ValidationError(
-                    message % {"range": posix_ids.range_label(r), "values": values}
-                )
-
-    def _save_under_provider_lock(self, save):
-        # Overlap validation in validate() and the INSERT/UPDATE happen in
-        # separate steps, so two concurrent pool creates for one provider can
-        # both pass and produce overlapping pools. Serialize them by locking
-        # the provider customer, then re-run the overlap check while we hold it.
-        with transaction.atomic():
-            structure_models.Customer.objects.select_for_update().get(
-                pk=self._candidate.customer.pk
-            )
-            try:
-                posix_ids.validate_pool(self._candidate)
-            except ValidationError as exc:
-                raise serializers.ValidationError(exc.messages)
-            if self.instance:
-                # The allocator takes the pool lock; holding it here keeps a
-                # value from being handed out between the check and the save.
-                posix_models.PosixIdPool.objects.select_for_update().get(
-                    pk=self.instance.pk
-                )
-                self._check_allocated_values()
-            return save()
-
     def create(self, validated_data):
-        # High-water marks start at the bottom of each managed namespace; an
-        # unmanaged namespace (no min) keeps its pointer null.
-        for ns in posix_ids.RANGES:
-            validated_data[f"next_{ns}"] = validated_data.get(f"min_{ns}")
-        return self._save_under_provider_lock(
-            lambda: super(PosixIdPoolSerializer, self).create(validated_data)
-        )
+        return posix_services.create_pool(**validated_data)
 
     def update(self, instance, validated_data):
-        # Keep each high-water pointer inside the (possibly changed) bounds so
-        # the model's next-in-[min, max+1] check constraint still holds; a
-        # newly-added namespace starts at min, a removed one goes null.
-        for ns in posix_ids.RANGES:
-            new_min = validated_data.get(f"min_{ns}", getattr(instance, f"min_{ns}"))
-            new_max = validated_data.get(f"max_{ns}", getattr(instance, f"max_{ns}"))
-            if new_min is None:
-                setattr(instance, f"next_{ns}", None)
-                continue
-            current = getattr(instance, f"next_{ns}")
-            base = current if current is not None else new_min
-            setattr(instance, f"next_{ns}", min(max(base, new_min), new_max + 1))
-        return self._save_under_provider_lock(
-            lambda: super(PosixIdPoolSerializer, self).update(instance, validated_data)
-        )
+        return posix_services.update_pool(pool=instance, updates=validated_data)
 
 
 class PosixIdPoolNamespaceStatsSerializer(serializers.Serializer):
@@ -982,5 +839,12 @@ class AdoptableProjectSerializer(serializers.Serializer):
 GLAuthPluginOptionsSerializer = serializer_from_options(
     GLAuthPluginOptions,
     "GLAuthPluginOptionsSerializer",
+    module=__name__,
+)
+
+
+GLAuthSecretOptionsSerializer = serializer_from_options(
+    GLAuthSecretOptions,
+    "GLAuthSecretOptionsSerializer",
     module=__name__,
 )

@@ -21,6 +21,7 @@ from . import (
     answered_changes,
     copying,
     filters,
+    hidden_answers,
     models,
     reordering,
     serializers,
@@ -581,7 +582,18 @@ class QuestionsAdminView(ChecklistEditGuardMixin, core_views.ActionsViewSet):
                 "A question of another form depends on this one: only staff can "
                 "delete it."
             )
+        checklist = instance.checklist
         super().perform_destroy(instance)
+        # A deleted section's questions are no longer hidden with it.
+        hidden_answers.check_conditions(checklist)
+
+    def perform_update(self, serializer):
+        checklist = serializer.instance.checklist
+        super().perform_update(serializer)
+        # Checked as saved, in the old form and the new: hiding a question,
+        # or moving it, may leave a question shown on its answers.
+        for touched in {checklist, serializer.instance.checklist}:
+            hidden_answers.check_conditions(touched)
 
 
 class QuestionOptionAdminViewSet(ChecklistEditGuardMixin, core_views.ActionsViewSet):

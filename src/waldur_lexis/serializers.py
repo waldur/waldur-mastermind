@@ -5,7 +5,7 @@ from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 from . import models
-from .options import HeappePluginOptions
+from .options import HeappePluginOptions, HeappeSecretOptions
 
 
 class LexisLinkSerializer(serializers.HyperlinkedModelSerializer):
@@ -116,5 +116,12 @@ class LexisLinkCreateSerializer(serializers.HyperlinkedModelSerializer):
 HeappePluginOptionsSerializer = serializer_from_options(
     HeappePluginOptions,
     "HeappePluginOptionsSerializer",
+    module=__name__,
+)
+
+
+HeappeSecretOptionsSerializer = serializer_from_options(
+    HeappeSecretOptions,
+    "HeappeSecretOptionsSerializer",
     module=__name__,
 )

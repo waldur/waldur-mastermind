@@ -50,6 +50,7 @@ from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace import option_registry as option_types
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.models import UserAttributeConfigBase
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.enums import BillingTypes
 from waldur_mastermind.marketplace.managers import (
     get_connected_offerings_by_permission,
@@ -3885,9 +3886,9 @@ class RequestedOffering(
         # earlier (or not at all), so the call manager owns it from here on and
         # later offering changes must not silently rewrite the call's setting.
         if self._state.adding and not self.require_purchase_order:
-            self.require_purchase_order = bool(
-                self.offering.plugin_options.get("require_purchase_order_upload")
-            )
+            self.require_purchase_order = LifecyclePluginOptions.of(
+                self.offering
+            ).require_purchase_order_upload
         return super().save(*args, **kwargs)
 
     def requestable_components(self, priced=None):
@@ -8695,6 +8696,17 @@ class StepContribution(
         from waldur_mastermind.proposal import contributions
 
         return contributions.user_can_read(user, self)
+
+    def hides_answers_kept_from_applicant(self, user) -> bool:
+        """Whether ``user`` may not open this contribution's answers, and
+        files, to the questions kept from the applicant
+        (``Question.hidden_from_applicant``): whether they are on the
+        applicant team."""
+        from waldur_mastermind.proposal import contributions
+
+        return contributions.hides_confidential_answers(
+            contributions.Access(user), self
+        )
 
     def get_checklist_completion(self, checklist):
         """This contribution's completion of ``checklist``, or None."""

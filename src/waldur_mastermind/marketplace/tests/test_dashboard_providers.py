@@ -6,7 +6,11 @@ from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace import models as marketplace_models
-from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
+from waldur_mastermind.marketplace.enums import (
+    REMOTE_OFFERING,
+    OrderStates,
+    ResourceStates,
+)
 from waldur_mastermind.marketplace.tests.factories import (
     OfferingFactory,
     OfferingUserFactory,
@@ -89,7 +93,7 @@ class DashboardTOSAcceptanceProviderTest(test.APITestCase):
         self.owner = self.fixture.owner
         CustomerRole.OWNER.add_permission(PermissionEnum.LIST_RESOURCES)
 
-    def create_terms(self, plugin_options=None, **kwargs):
+    def create_terms(self, plugin_options=None, offering_type=None, **kwargs):
         # service_provider_can_create_offering_user is one of the four gates in
         # check_tos_consent_permission, so an offering without it is never
         # actually blocked on consent and must not be prompted for either.
@@ -98,7 +102,8 @@ class DashboardTOSAcceptanceProviderTest(test.APITestCase):
                 {"service_provider_can_create_offering_user": True}
                 if plugin_options is None
                 else plugin_options
-            )
+            ),
+            **({"type": offering_type} if offering_type else {}),
         )
         marketplace_models.OfferingTermsOfService.objects.create(
             offering=offering,
@@ -183,6 +188,50 @@ class DashboardTOSAcceptanceProviderTest(test.APITestCase):
         OfferingUserFactory(offering=offering, user=staff)
 
         self.assertEqual(self.get_items(staff), [])
+
+    def test_emits_tos_item_for_project_member_without_account(self):
+        # The account appears only after the user consented, so a project
+        # member with a live resource of the offering is asked before it.
+        offering = self.create_terms()
+        ResourceFactory(
+            project=self.fixture.project, offering=offering, state=ResourceStates.OK
+        )
+
+        items = self.get_items(self.fixture.member)
+        self.assertEqual(len(items), 1)
+        self.assertIn(offering.name, items[0]["title"])
+
+    def test_emits_tos_item_for_remote_offering_without_plugin_option(self):
+        # The remote sync pushes only users who consented, whatever the
+        # plugin option says.
+        offering = self.create_terms(plugin_options={}, offering_type=REMOTE_OFFERING)
+        ResourceFactory(
+            project=self.fixture.project, offering=offering, state=ResourceStates.OK
+        )
+
+        items = self.get_items(self.fixture.member)
+        self.assertEqual(len(items), 1)
+        self.assertIn(offering.name, items[0]["title"])
+
+    def test_emits_tos_item_while_resource_is_creating(self):
+        offering = self.create_terms(plugin_options={}, offering_type=REMOTE_OFFERING)
+        ResourceFactory(
+            project=self.fixture.project,
+            offering=offering,
+            state=ResourceStates.CREATING,
+        )
+
+        self.assertEqual(len(self.get_items(self.fixture.member)), 1)
+
+    def test_skips_owner_without_project_role(self):
+        # Organization owners are not pushed to the remote team, nor do they
+        # get accounts for the project's resources.
+        offering = self.create_terms()
+        ResourceFactory(
+            project=self.fixture.project, offering=offering, state=ResourceStates.OK
+        )
+
+        self.assertEqual(self.get_items(), [])
 
     def test_skips_offering_that_cannot_create_offering_users(self):
         # An OfferingUser row is not proof the plugin option is on: the rancher

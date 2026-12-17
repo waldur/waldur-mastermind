@@ -25,12 +25,15 @@ from collections import defaultdict
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_mastermind.marketplace.accounts import models as accounts_models
+from waldur_mastermind.marketplace.accounts import utils as accounts_utils
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.posix import models as posix_models
 
 from . import ids as posix_ids
@@ -67,9 +70,11 @@ def _looks_pinned(pool, identity) -> bool:
 def _offering_users_in_pool(user_id, pool):
     """The user's offering accounts that resolve to ``pool``."""
     result = []
-    for offering_user in accounts_models.OfferingUser.objects.filter(
-        user_id=user_id
-    ).select_related("offering", "user"):
+    for offering_user in (
+        accounts_models.OfferingUser.objects.filter(user_id=user_id)
+        .select_related("offering", "user", "service_provider_account")
+        .order_by("pk")
+    ):
         if not posix_ids.pool_sourced_namespaces(offering_user.offering):
             continue
         resolved = posix_models.PosixIdPool.resolve(offering_user.offering)
@@ -142,11 +147,58 @@ def _metadata_changes(offering_user, uid, gid):
 
 
 def _apply_metadata_changes(offering_user, changes):
-    metadata = offering_user.backend_metadata or {}
-    for change in changes:
-        metadata[change["metadata_key"]] = change["new_value"]
-    offering_user.backend_metadata = metadata
-    offering_user.save(update_fields=["backend_metadata"])
+    with transaction.atomic():
+        # Lock any candidate ServiceProviderAccount before OfferingUser so the
+        # parent-first lock order holds even if offering_user was concurrently
+        # adopted after being loaded.
+        offering_customer_ids = catalog_models.Offering.objects.filter(
+            pk=offering_user.offering_id
+        ).values("customer_id")
+        parent_filter = Q(
+            service_provider__customer_id__in=offering_customer_ids,
+            user_id=offering_user.user_id,
+        )
+        if offering_user.service_provider_account_id is not None:
+            parent_filter |= Q(pk=offering_user.service_provider_account_id)
+        locked_parents = {
+            account.pk: account
+            for account in accounts_models.ServiceProviderAccount.objects.select_for_update(
+                of=("self",)
+            )
+            .filter(parent_filter)
+            .order_by("pk")
+        }
+        locked = accounts_models.OfferingUser.objects.select_for_update(
+            of=("self",)
+        ).get(pk=offering_user.pk)
+
+        if locked.is_provider_backed and locked.service_provider_account_id is not None:
+            # A backed offering user's backend_metadata is a cache owned by its
+            # ServiceProviderAccount; writing the child directly is refused by
+            # OfferingUser._refuse_delegated_write(). Write the parent first
+            # and propagate down.
+            parent = locked_parents.get(locked.service_provider_account_id)
+            if parent is None:
+                parent = (
+                    accounts_models.ServiceProviderAccount.objects.select_for_update(
+                        of=("self",)
+                    ).get(pk=locked.service_provider_account_id)
+                )
+            parent_metadata = dict(parent.backend_metadata or {})
+            for change in changes:
+                parent_metadata[change["metadata_key"]] = change["new_value"]
+            if parent.backend_metadata != parent_metadata:
+                parent.backend_metadata = parent_metadata
+                parent.save(update_fields=["backend_metadata"])
+            accounts_utils.propagate_provider_account(parent)
+            offering_user.refresh_from_db()
+            return
+
+        metadata = dict(locked.backend_metadata or {})
+        for change in changes:
+            metadata[change["metadata_key"]] = change["new_value"]
+        locked.backend_metadata = metadata
+        locked.save(update_fields=["backend_metadata"])
 
 
 def emit_change_events(changes):

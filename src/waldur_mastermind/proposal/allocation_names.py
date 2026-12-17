@@ -18,6 +18,7 @@ import string
 
 from waldur_core.core.models import DESCRIPTION_LENGTH, NAME_LENGTH
 from waldur_core.structure.models import PROJECT_NAME_LENGTH
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.proposal.enums import (
     DEFAULT_PROJECT_NAME_TEMPLATE,
@@ -164,7 +165,7 @@ def allocated_resource_name(
     pattern's own style. Otherwise the resource is named after its project and
     offering, numbered by ``index`` when the award repeats the offering.
     """
-    pattern = (offering.plugin_options or {}).get("resource_name_pattern")
+    pattern = LifecyclePluginOptions.of(offering).resource_name_pattern
     if pattern:
         try:
             name = resources_utils.render_resource_name_pattern(

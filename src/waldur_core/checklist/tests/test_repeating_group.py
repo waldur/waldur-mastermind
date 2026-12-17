@@ -958,3 +958,120 @@ class TopLevelRuleServingTest(TopLevelRuleMixin, test.APITestCase):
         for _ in range(3):
             self.add_group()
         self.assertEqual(self.get_checklist()[1], baseline)
+
+
+@ddt
+class RepeatingGroupProgressTest(RepeatingGroupMixin, TestCase):
+    """A repeating group is one question in a checklist's progress, answered
+    by its rows, whether or not the questions given to ``get_progress`` hold
+    the group's own questions too."""
+
+    def setUp(self):
+        self.make_group(min_items=2)
+        self.other = factories.QuestionFactory(
+            checklist=self.checklist,
+            question_type=enums.QuestionTypes.TEXT_INPUT,
+            operator="",
+            order=2,
+        )
+        self.completion = models.ChecklistCompletion.objects.create(
+            checklist=self.checklist,
+            scope=structure_fixtures.ProjectFixture().project,
+        )
+
+    def progress(self, rows, required, questions):
+        self.group.required = required
+        self.group.save()
+        if rows:
+            factories.AnswerFactory(
+                completion=self.completion, question=self.group, answer_data=rows
+            )
+        answers = self.completion.get_latest_answers()
+        if questions == "all":
+            questions = list(
+                self.checklist.questions.prefetch_related(
+                    "dependencies", "children__dependencies"
+                )
+            )
+        return self.checklist.get_progress(answers, questions)
+
+    @data(
+        # rows, group required, group answered
+        ([], True, False),
+        ([{}], True, False),
+        (["lammps"], True, False),  # below min_items
+        (["lammps", "gromacs"], True, True),
+        (["lammps", None], True, False),  # a row without its required cell
+        (["lammps", "gromacs", "namd"], True, True),
+        ([], False, False),
+        (["lammps"], False, False),
+        (["lammps", "gromacs", "namd"], False, True),
+        (["lammps", None, "namd"], False, False),
+    )
+    def test_group_is_one_question_answered_by_its_rows(self, case):
+        codes, required, answered = case
+        rows = [
+            self.row(code=code) if code else {self.cores.uuid.hex: 4} for code in codes
+        ]
+        for questions in (None, "all"):
+            with self.subTest(questions=questions):
+                models.Answer.objects.filter(completion=self.completion).delete()
+                progress = self.progress(rows, required, questions)
+                self.assertEqual(
+                    progress.visible_question_ids, {self.group.id, self.other.id}
+                )
+                self.assertEqual(
+                    progress.unanswered_required_question_ids,
+                    {self.group.id} if required and not answered else set(),
+                )
+                self.assertEqual(progress.percentage, 50.0 if answered else 0.0)
+
+    def test_hidden_question_of_a_group_is_not_required_in_any_row(self):
+        self.cores.required = True
+        self.cores.save()
+        parallel = factories.QuestionFactory(
+            checklist=self.checklist,
+            question_type=enums.QuestionTypes.BOOLEAN,
+            operator="",
+            order=0,
+        )
+        factories.QuestionDependencyFactory(
+            question=self.cores,
+            depends_on_question=parallel,
+            required_answer_value=True,
+            operator="equals",
+        )
+        factories.AnswerFactory(
+            completion=self.completion, question=parallel, answer_data=False
+        )
+        rows = [self.row(), self.row(code="gromacs")]
+        for questions in (None, "all"):
+            with self.subTest(questions=questions):
+                models.Answer.objects.filter(question=self.group).delete()
+                progress = self.progress(rows, True, questions)
+                self.assertEqual(progress.unanswered_required_question_ids, set())
+
+
+class QuestionCountTest(test.APITestCase):
+    """A checklist counts a repeating group as one question."""
+
+    def setUp(self):
+        self.checklist = factories.ChecklistFactory()
+        factories.make_form_with_group(self.checklist)
+
+    def test_answerable_questions(self):
+        self.assertEqual(self.checklist.answerable_questions().count(), 3)
+
+    def test_annotated_count(self):
+        checklist = models.Checklist.objects.with_questions_count().get(
+            pk=self.checklist.pk
+        )
+        self.assertEqual(checklist.questions_count, 3)
+
+    def test_admin_count(self):
+        self.client.force_authenticate(structure_factories.UserFactory(is_staff=True))
+        response = self.client.get(
+            factories.ChecklistFactory.get_admin_url(self.checklist)
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["questions_count"], 3)

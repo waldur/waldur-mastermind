@@ -41,6 +41,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.limits import (
     add_limit_values,
 )
+from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.enums import (
     OrderStates,
     OrderTypes,
@@ -834,7 +835,7 @@ def is_held_by_project_grace(resource, today=None) -> bool:
     from ever being removed. Every mechanism that lifts a pause automatically
     must leave such a resource paused, whoever set the flag first.
     """
-    if not (resource.offering.plugin_options or {}).get("supports_pausing"):
+    if not LifecyclePluginOptions.of(resource.offering).supports_pausing:
         return False
     today = today or timezone.localdate()
     if resource.is_in_grace_period_on(today):
@@ -1265,15 +1266,15 @@ def offering_allows_end_date_change_requests(offering: catalog_models.Offering) 
     """
     if offering.components.filter(is_prepaid=True).exists():
         return False
-    return bool(
-        _displayed_plugin_options(offering).get(
-            "enable_resource_end_date_change_requests"
-        )
-    )
+    return _displayed_lifecycle_options(
+        offering
+    ).enable_resource_end_date_change_requests
 
 
-def _displayed_plugin_options(offering: catalog_models.Offering) -> dict:
-    """The plugin options the API shows for this offering.
+def _displayed_lifecycle_options(
+    offering: catalog_models.Offering,
+) -> LifecyclePluginOptions:
+    """The lifecycle plugin options the API shows for this offering.
 
     A child offering is rendered with its parent's plugin options (see
     ``ProviderOfferingDetailsSerializer.get_fields``), so a consumer-facing
@@ -1281,7 +1282,7 @@ def _displayed_plugin_options(offering: catalog_models.Offering) -> dict:
     shows and would not be editable where the UI edits it.
     """
     source = offering.parent if offering.parent_id else offering
-    return source.plugin_options or {}
+    return LifecyclePluginOptions.of(source)
 
 
 def offering_allows_limit_change_requests(offering: catalog_models.Offering) -> bool:
@@ -1291,9 +1292,7 @@ def offering_allows_limit_change_requests(offering: catalog_models.Offering) -> 
     limits themselves can ask for new ones, and holders of the limits
     permission decide; approval submits an update order.
     """
-    return bool(
-        _displayed_plugin_options(offering).get("enable_resource_limit_change_requests")
-    )
+    return _displayed_lifecycle_options(offering).enable_resource_limit_change_requests
 
 
 class SafeFormatDict(dict):
@@ -1332,7 +1331,7 @@ def generate_resource_name(
     plan=None,
     attributes=None,
 ):
-    pattern = (offering.plugin_options or {}).get("resource_name_pattern")
+    pattern = LifecyclePluginOptions.of(offering).resource_name_pattern
     if pattern:
         try:
             return render_resource_name_pattern(

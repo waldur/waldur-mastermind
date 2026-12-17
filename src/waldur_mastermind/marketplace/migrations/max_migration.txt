@@ -1,1 +1,1 @@
-0348_resource_last_sync_requested
+0349_loaded_offering

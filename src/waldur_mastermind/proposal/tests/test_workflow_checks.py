@@ -1181,6 +1181,7 @@ FORM_CODES = (
     "form_empty",
     "form_required_without_required_question",
     "form_questions_outside_sections",
+    "form_hidden_question_on_applicant_step",
 )
 
 
@@ -1410,6 +1411,40 @@ class FormRulesTest(SimpleTestCase):
         [finding] = found(data, "form_questions_outside_sections")
         self.assertEqual(finding["severity"], wc.INFO)
         self.assertEqual(finding["question"], "Title")
+
+    def test_hidden_question_in_an_applicant_steps_form(self):
+        questions = [
+            question("Response", required=True),
+            question("Note", hidden_from_applicant=True),
+        ]
+        applicant_step = {
+            "kind": "applicant_action",
+            "outcome_set": "submitted",
+            "completer": "applicant",
+        }
+        [finding] = found(
+            with_form(questions, **applicant_step),
+            "form_hidden_question_on_applicant_step",
+        )
+        self.assertEqual(finding["severity"], wc.WARNING)
+        self.assertEqual(finding["step"], "administrative_check")
+        self.assertEqual(finding["question"], "Note")
+        # In a hidden section, too.
+        in_section = [
+            question("Response", required=True),
+            question("For the call team", "section", hidden_from_applicant=True),
+            question("Note", section=1),
+        ]
+        [finding] = found(
+            with_form(in_section, **applicant_step),
+            "form_hidden_question_on_applicant_step",
+        )
+        self.assertEqual(finding["question"], "Note")
+        # An evaluator's form hides it as meant.
+        self.assertEqual(
+            found(with_form(questions), "form_hidden_question_on_applicant_step"),
+            [],
+        )
 
     def test_a_form_used_by_two_steps_is_reported_once(self):
         data = with_form([question("CV", "file")])

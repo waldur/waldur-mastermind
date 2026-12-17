@@ -11,7 +11,13 @@ Kept free of any ``models`` import so ``models.py`` can import the field without
 circular import.
 """
 
+from __future__ import annotations
+
+import dataclasses
 import json
+import weakref
+from collections.abc import Mapping
+from typing import Any, Self
 
 from cryptography.fernet import InvalidToken
 from django.db import models
@@ -19,6 +25,10 @@ from django.db import models
 from waldur_core.core import encryption
 from waldur_core.core.encryption import is_credential_key
 from waldur_core.core.fields import EncryptedJSONField
+from waldur_mastermind.marketplace.plugin_options import (
+    PluginOptions,
+    is_field_redacted_in_repr,
+)
 
 # Credential keys that the shared ``is_credential_key`` rule does not match.
 # ``argocd_k8s_kubeconfig`` is a Rancher option, but it is classified by name (not
@@ -107,3 +117,53 @@ class SecretOptionsField(EncryptedJSONField):
 
     def encrypt_for_update(self, value):
         return encrypt_secret_options(value)
+
+
+_VALIDATED_SECRET_CLASSES: weakref.WeakSet[type[SecretOptions]] = weakref.WeakSet()
+
+
+@dataclasses.dataclass(frozen=True, repr=False)
+class SecretOptions(PluginOptions):
+    """Base class for typed, immutable offering ``secret_options`` Value Objects.
+
+    Subclasses must use ``@dataclass(frozen=True, repr=False)`` so they inherit
+    this class's redacted :meth:`__repr__` rather than generating one that would
+    expose credentials in logs, tracebacks, or error trackers.
+    """
+
+    @classmethod
+    def _validate_options_class(cls) -> None:
+        if cls in _VALIDATED_SECRET_CLASSES:
+            return
+        if cls.__repr__ is not SecretOptions.__repr__:
+            raise TypeError(
+                f"{cls.__name__} must use @dataclass(frozen=True, repr=False) so "
+                "sensitive fields stay redacted in repr()."
+            )
+        _VALIDATED_SECRET_CLASSES.add(cls)
+
+    @classmethod
+    def _should_redact_field(cls, field: dataclasses.Field[Any]) -> bool:
+        return is_sensitive_key(field.name) or is_field_redacted_in_repr(field)
+
+    def __post_init__(self) -> None:
+        type(self)._validate_options_class()
+
+    @classmethod
+    def of(cls, offering: Any) -> Self:
+        """Read this plugin's secret options from ``offering.secret_options``."""
+        raw = getattr(offering, "secret_options", None)
+        return cls.from_dict(raw if isinstance(raw, Mapping) else None)
+
+    def __repr__(self) -> str:
+        parts = []
+        cls = type(self)
+        for f in dataclasses.fields(self):
+            val = getattr(self, f.name)
+            sensitive = cls._should_redact_field(f)
+            if sensitive and val not in (None, "", (), {}):
+                rendered = "'***'"
+            else:
+                rendered = repr(val)
+            parts.append(f"{f.name}={rendered}")
+        return f"{cls.__name__}({', '.join(parts)})"

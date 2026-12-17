@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal, Self
 
+from django.utils.translation import gettext_lazy as _
+
+from waldur_core.core import validators as core_validators
 from waldur_mastermind.marketplace.enums import MetricKey
 from waldur_mastermind.marketplace.plugin_options import PluginOptions, option
+from waldur_mastermind.marketplace.secret_options import SecretOptions
 
 
 @dataclass(frozen=True)
@@ -77,4 +82,43 @@ class OpenStackPluginOptions(PluginOptions):
         help_text="Bill the cores, RAM and other compute of instances that are "
         "not running (SHUTOFF, SUSPENDED, SHELVED, SHELVED_OFFLOADED) under "
         "usage-based billing (default: true). Storage is billed either way.",
+    )
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any] | None) -> Self:
+        # Legacy rows may store default_internal_network_mtu as a numeric string.
+        if isinstance(raw, Mapping) and isinstance(
+            raw.get("default_internal_network_mtu"), str
+        ):
+            try:
+                parsed_mtu = int(raw["default_internal_network_mtu"])
+            except ValueError:
+                pass
+            else:
+                raw = {**raw, "default_internal_network_mtu": parsed_mtu}
+        return super().from_dict(raw)
+
+
+@dataclass(frozen=True)
+class IPMapping:
+    floating_ip: str = option(required=True, help_text="Floating IP")
+    external_ip: str = option(required=True, help_text="External IP")
+
+
+@dataclass(frozen=True, repr=False)
+class OpenStackSecretOptions(SecretOptions):
+    ipv4_external_ip_mapping: tuple[IPMapping, ...] = option(
+        default=(),
+        help_text="OpenStack IPv4 external IP mapping",
+    )
+    openstack_api_tls_certificate: str | None = option(
+        allow_blank=True,
+        validators=(core_validators.validate_x509_certificate,),
+        help_text="TLS certificate for OpenStack API connection verification",
+    )
+    dns_nameservers: tuple[str, ...] = option(
+        default=(),
+        help_text=_(
+            "Default value for new subnets DNS name servers. Should be defined as list."
+        ),
     )
