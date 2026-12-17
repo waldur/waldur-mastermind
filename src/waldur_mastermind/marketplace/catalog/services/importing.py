@@ -26,9 +26,14 @@ from rest_framework import exceptions as rf_exceptions
 
 from waldur_core.core import validators as core_validators
 from waldur_core.core.permissions import has_staff_access
+from waldur_core.core.serializers import HTMLCleanField
+from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.permissions.utils import has_permission_on_any_source
 from waldur_core.structure import models as structure_models
+from waldur_core.structure import permissions as structure_permissions
+from waldur_core.structure import utils as structure_utils
 from waldur_mastermind.common.utils import prices_are_equal
-from waldur_mastermind.marketplace import dependents
+from waldur_mastermind.marketplace import dependents, plugins
 from waldur_mastermind.marketplace import option_registry as option_types
 from waldur_mastermind.marketplace.catalog import (
     agent_configuration as agent_configuration_policy,
@@ -62,6 +67,64 @@ from waldur_mastermind.marketplace.import_fields import (
     PLAN_IMPORT_FIELDS,
     TERMS_OF_SERVICE_IMPORT_FIELDS,
 )
+
+#: The fields the API cleans as HTML when it stores them.
+_OFFERING_HTML_FIELDS = ("description", "full_description", "vendor_details")
+_PLAN_HTML_FIELDS = ("description",)
+
+
+@dataclasses.dataclass(frozen=True)
+class _PartGate:
+    """The permissions an import needs for the parts of an offering it writes.
+
+    Creating an offering takes CREATE_OFFERING, whatever comes with it. On an
+    existing offering each part has its own permission in the API, held on the
+    same objects here, and asked for only when the import changes that part: an
+    unchanged export imports back without them. A system actor has no caller to
+    check.
+    """
+
+    offering: catalog_models.Offering
+    created: bool
+    actor: OfferingActor
+
+    @property
+    def is_open(self) -> bool:
+        return self.created or self.actor.is_system
+
+    def require(
+        self,
+        permission: PermissionEnum,
+        sources: list[str] = catalog_permissions.OFFERING_ADMIN_SOURCES,
+        binding_on_path: bool = False,
+    ) -> None:
+        if self.is_open or has_permission_on_any_source(
+            self.actor.request,
+            permission,
+            self.offering,
+            sources,
+            binding_on_path=binding_on_path,
+        ):
+            return
+        raise rf_exceptions.PermissionDenied(
+            _("This import changes what takes the %s permission on the offering.")
+            % permission.value
+        )
+
+    def require_owner(self) -> None:
+        """Files and organization groups: an owner of the organization."""
+        if not self.is_open:
+            structure_permissions.is_owner(self.actor.request, None, self.offering)
+
+    def components(self) -> None:
+        """Before a component changes."""
+        offering_checks.check_offering_owns_components(self.offering)
+        self.require(PermissionEnum.UPDATE_OFFERING_COMPONENTS, binding_on_path=True)
+
+    def plans(self, permission: PermissionEnum) -> None:
+        """Before a plan or a price of it changes."""
+        offering_checks.check_offering_owns_plans(self.offering)
+        self.require(permission, ["customer"])
 
 
 def _import_error(path, message):
@@ -144,6 +207,20 @@ def _import_fields(model, data, field_names, path):
             continue
         values[name] = _import_value(field, value, f"{path}.{name}")
     return values
+
+
+def _clean_html_values(model, values, field_names, path):
+    """Clean the HTML among ``values``, as the API's serializers clean it."""
+    for name in field_names:
+        if not values.get(name):
+            continue
+        field = HTMLCleanField(
+            allow_blank=True, max_length=model._meta.get_field(name).max_length
+        )
+        try:
+            values[name] = field.run_validation(values[name])
+        except rf_exceptions.ValidationError as error:
+            raise rf_exceptions.ValidationError({f"{path}.{name}": error.detail})
 
 
 def _import_lookup(model, data, key, path):
@@ -277,7 +354,7 @@ def _validated_import_options(serializer_class, options, section, warnings):
     return validated
 
 
-def _import_offering_components(offering, components_data, actor: OfferingActor):
+def _import_offering_components(offering, components_data, gate: _PartGate):
     """Import offering components. A component the offering has already is
     changed through ``update_offering_component``, so what is built on it
     refuses the change as it refuses it through the API."""
@@ -300,6 +377,8 @@ def _import_offering_components(offering, components_data, actor: OfferingActor)
             type=component_type,
             defaults=values,
         )
+        if created:
+            gate.components()
 
         option = shown.get(component_type)
         billing_type = values.get("billing_type", component.billing_type)
@@ -358,8 +437,9 @@ def _import_offering_components(offering, components_data, actor: OfferingActor)
                 if getattr(component, name) != value
             }
             if changes:
+                gate.components()
                 update_offering_component(
-                    component=component, changes=changes, user=actor.user
+                    component=component, changes=changes, user=gate.actor.user
                 )
 
     return warnings
@@ -430,7 +510,7 @@ def _plan_component_changes(plan_component, values, plan_in_use, warnings):
     return changes
 
 
-def _import_offering_plans(offering, plans_data, actor: OfferingActor):
+def _import_offering_plans(offering, plans_data, gate: _PartGate):
     """Import offering plans."""
     warnings = []
 
@@ -440,6 +520,7 @@ def _import_offering_plans(offering, plans_data, actor: OfferingActor):
         values = _import_fields(
             catalog_models.Plan, plan_data, PLAN_IMPORT_FIELDS, path
         )
+        _clean_html_values(catalog_models.Plan, values, _PLAN_HTML_FIELDS, path)
         plan, created = catalog_models.Plan.objects.get_or_create(
             offering=offering,
             name=plan_name,
@@ -447,8 +528,14 @@ def _import_offering_plans(offering, plans_data, actor: OfferingActor):
         )
         plan_in_use = not created and offering_resources.get().plan_has_resources(plan)
 
-        if not created:
-            changes = _plan_changes(plan, values, actor.user, warnings)
+        if created:
+            gate.plans(PermissionEnum.CREATE_OFFERING_PLAN)
+        else:
+            changes = _plan_changes(plan, values, gate.actor.user, warnings)
+            if "archived" in changes:
+                gate.plans(PermissionEnum.ARCHIVE_OFFERING_PLAN)
+            if changes.keys() - {"archived"}:
+                gate.plans(PermissionEnum.UPDATE_OFFERING_PLAN)
             if changes:
                 for name, value in changes.items():
                     setattr(plan, name, value)
@@ -490,12 +577,15 @@ def _import_offering_plans(offering, plans_data, actor: OfferingActor):
                     defaults={} if plan_in_use else component_values,
                 )
             )
+            if created:
+                gate.plans(PermissionEnum.UPDATE_OFFERING_PLAN)
 
             if plan_in_use or not created:
                 changes = _plan_component_changes(
                     plan_component, component_values, plan_in_use, warnings
                 )
                 if changes:
+                    gate.plans(PermissionEnum.UPDATE_OFFERING_PLAN)
                     for name, value in changes.items():
                         setattr(plan_component, name, value)
                     plan_component.save(update_fields=list(changes))
@@ -503,7 +593,7 @@ def _import_offering_plans(offering, plans_data, actor: OfferingActor):
     return warnings
 
 
-def _import_offering_screenshots(offering, screenshots_data):
+def _import_offering_screenshots(offering, screenshots_data, gate: _PartGate):
     """Import offering screenshots."""
     warnings = []
 
@@ -517,6 +607,14 @@ def _import_offering_screenshots(offering, screenshots_data):
             catalog_models.Screenshot, screenshot_data, ("description",), path
         )
         description = values.get("description", "")
+        existing = offering.screenshots.filter(name=screenshot_name).first()
+        if existing is None:
+            gate.require(PermissionEnum.CREATE_OFFERING_SCREENSHOT, ["customer"])
+        elif (
+            screenshot_data.get("image_content")
+            or values.get("description", existing.description) != existing.description
+        ):
+            gate.require(PermissionEnum.UPDATE_OFFERING_SCREENSHOT, ["customer"])
 
         # Check if we have base64 content to import
         if screenshot_data.get("image_content"):
@@ -564,7 +662,7 @@ def _import_offering_screenshots(offering, screenshots_data):
     return warnings
 
 
-def _import_offering_files(offering, files_data):
+def _import_offering_files(offering, files_data, gate: _PartGate):
     """Import offering files."""
     warnings = []
 
@@ -573,6 +671,11 @@ def _import_offering_files(offering, files_data):
         file_name = _import_lookup(
             catalog_models.OfferingFile, file_data, "name", f"files[{index}]"
         )
+        if (
+            file_data.get("file_content")
+            or not offering.files.filter(name=file_name).exists()
+        ):
+            gate.require_owner()
 
         # Check if we have base64 content to import
         if file_data.get("file_content"):
@@ -607,7 +710,7 @@ def _import_offering_files(offering, files_data):
     return warnings
 
 
-def _import_offering_endpoints(offering, endpoints_data):
+def _import_offering_endpoints(offering, endpoints_data, gate: _PartGate):
     """Import offering access endpoints."""
     warnings = []
 
@@ -637,14 +740,17 @@ def _import_offering_endpoints(offering, endpoints_data):
             defaults=values,
         )
 
-        if not created and "url" in values:
+        if created:
+            gate.require(PermissionEnum.ADD_OFFERING_ENDPOINT)
+        elif values.get("url", endpoint.url) != endpoint.url:
+            gate.require(PermissionEnum.UPDATE_OFFERING_ENDPOINT)
             endpoint.url = values["url"]
             endpoint.save()
 
     return warnings
 
 
-def _import_organization_groups(offering, groups_data):
+def _import_organization_groups(offering, groups_data, gate: _PartGate):
     """Import organization groups associations."""
     warnings = []
 
@@ -658,9 +764,12 @@ def _import_organization_groups(offering, groups_data):
         )
         try:
             group = structure_models.OrganizationGroup.objects.get(name=group_name)
-            offering.organization_groups.add(group)
         except structure_models.OrganizationGroup.DoesNotExist:
             warnings.append(f"Organization group with name '{group_name}' not found")
+            continue
+        if not offering.organization_groups.filter(pk=group.pk).exists():
+            gate.require_owner()
+            offering.organization_groups.add(group)
 
     return warnings
 
@@ -694,8 +803,9 @@ def _existing_terms(offering, values, written):
     return candidates[0] if candidates else None
 
 
-def _import_terms_of_service(offering, terms_data):
-    """Import terms of service configurations."""
+def _import_terms_of_service(offering, terms_data, gate: _PartGate):
+    """Import terms of service configurations. They take UPDATE_OFFERING, which
+    overwriting the offering took already."""
     warnings = []
     written: list[int] = []
 
@@ -744,8 +854,8 @@ def _import_terms_of_service(offering, terms_data):
 
 
 def _import_offering_data(import_data, params, actor: OfferingActor):
-    """Import the offering itself; returns it as saved, whether it was
-    created, and the warnings."""
+    """Import the offering itself; returns the gate for its parts, which holds
+    the offering as saved and whether it was created, and the warnings."""
     offering_data = _import_mapping(import_data.get("offering"), "offering")
     offering_values = _import_fields(
         catalog_models.Offering, offering_data, OFFERING_IMPORT_FIELDS, "offering"
@@ -759,14 +869,26 @@ def _import_offering_data(import_data, params, actor: OfferingActor):
         catalog_models.Offering, offering_data, "name", "offering"
     )
     warnings: list[str] = []
+    _clean_html_values(
+        catalog_models.Offering, offering_values, _OFFERING_HTML_FIELDS, "offering"
+    )
     customer = _target_customer(params, actor.user)
+    structure_utils.check_customer_blocked_or_archived(customer)
     category = _target_category(params, offering_data, warnings)
     offering, created = _target_offering(
         offering_values, customer, category, params, actor, warnings
     )
 
+    gate = _PartGate(offering, created, actor)
+    synced = _synced_fields(offering, created)
+
     if not created and offering_values.get("type", offering.type) != offering.type:
         _check_type_change(offering, offering_values["type"])
+    if any(
+        offering_values.get(name, getattr(offering, name)) != getattr(offering, name)
+        for name in ("latitude", "longitude")
+    ):
+        gate.require(PermissionEnum.UPDATE_OFFERING_LOCATION)
 
     # Update offering fields
     for name, value in offering_values.items():
@@ -801,16 +923,27 @@ def _import_offering_data(import_data, params, actor: OfferingActor):
     # A null JSON section keeps the current value: the columns are not nullable.
     # Imported options go through the same serializers as create and
     # update_integration, so an import cannot store what the API refuses.
+    plugin_options = import_data.get("plugin_options")
     if params.get("import_plugin_options", True):
-        _import_plugin_options(offering, import_data, params, actor, warnings)
+        if "plugin_options" not in synced:
+            _import_plugin_options(offering, import_data, params, actor, warnings)
+        elif plugin_options not in (None, offering.plugin_options):
+            _warn_synced(["plugin_options"], warnings)
     if (
         params.get("import_secret_options", False)
         and import_data.get("secret_options") is not None
     ):
         _import_secret_options(offering, import_data, actor, warnings)
-    _import_option_forms(offering, offering_data, import_data)
+    _import_option_forms(offering, offering_data, import_data, gate, synced, warnings)
     _save_imported_offering(offering, actor)
-    return offering, created, warnings
+    return gate, warnings
+
+
+def _synced_fields(offering, created) -> frozenset[str]:
+    """The fields of an existing offering that its source elsewhere writes."""
+    if created:
+        return frozenset()
+    return plugins.manager.get_synced_offering_fields(offering.type)
 
 
 def _check_type_change(offering, offering_type):
@@ -921,18 +1054,7 @@ def _target_offering(offering_values, customer, category, params, actor, warning
             catalog_permissions.can_update_offering(
                 actor.request, None, existing_offering
             )
-        # The backend ID ties the offering to its backend, which may be
-        # using it already: change it with update_overview. Only a new
-        # offering takes it from an import, as one created from an
-        # offering template does.
-        backend_id = offering_values.pop("backend_id", None)
-        if backend_id is not None and backend_id != existing_offering.backend_id:
-            warnings.append(
-                _(
-                    "The backend ID was not imported: an import does not "
-                    "change the backend ID of an existing offering."
-                )
-            )
+        _keep_stored_values(existing_offering, offering_values, actor, warnings)
         return existing_offering, False
     # As the offering create API: only a service provider offers.
     if not catalog_models.ServiceProvider.objects.filter(customer=customer).exists():
@@ -943,6 +1065,58 @@ def _target_offering(offering_values, customer, category, params, actor, warning
     if offering_uuid:
         offering.uuid = UUID(str(offering_uuid))
     return offering, True
+
+
+def _keep_stored_values(offering, offering_values, actor, warnings):
+    """Take out of ``offering_values`` what an import leaves alone on an
+    existing offering, with a warning for each value that differs."""
+    # The backend ID ties the offering to its backend, which may be using it
+    # already: change it with update_overview. Only a new offering takes it
+    # from an import, as one created from an offering template does.
+    backend_id = offering_values.pop("backend_id", None)
+    if backend_id is not None and backend_id != offering.backend_id:
+        warnings.append(
+            _(
+                "The backend ID was not imported: an import does not "
+                "change the backend ID of an existing offering."
+            )
+        )
+    # The API sets these when it creates an offering and never again: whether
+    # it is invoiced, and whether every organization may order it. The catalog
+    # file of a deployment does change them.
+    if not actor.is_system:
+        kept = [
+            name
+            for name in ("billable", "shared")
+            if offering_values.pop(name, getattr(offering, name))
+            != getattr(offering, name)
+        ]
+        if kept:
+            warnings.append(
+                _(
+                    "Not imported: %s. An import does not change whether an "
+                    "existing offering is billable or shared."
+                )
+                % ", ".join(kept)
+            )
+    synced = _synced_fields(offering, created=False)
+    kept = [
+        name
+        for name in sorted(synced & offering_values.keys())
+        if offering_values.pop(name) != getattr(offering, name)
+    ]
+    _warn_synced(kept, warnings)
+
+
+def _warn_synced(kept, warnings):
+    if kept:
+        warnings.append(
+            _(
+                "Not imported: %s. The offering is synchronized from another "
+                "Waldur, which sets them."
+            )
+            % ", ".join(kept)
+        )
 
 
 def _import_secret_options(offering, import_data, actor, warnings):
@@ -965,17 +1139,29 @@ def _import_secret_options(offering, import_data, actor, warnings):
     offering.secret_options = secret_options
 
 
-def _import_option_forms(offering, offering_data, import_data):
+def _import_option_forms(offering, offering_data, import_data, gate, synced, warnings):
     """Set the attributes and the order and resource option forms, in order
     and with the provider's own sites and references."""
-    if offering_data.get("attributes") is not None:
-        offering.attributes = offering_data["attributes"]
+    attributes = offering_data.get("attributes")
+    if attributes is not None and attributes != offering.attributes:
+        gate.require(PermissionEnum.UPDATE_OFFERING_ATTRIBUTES)
+        offering.attributes = attributes
 
-    if offering_data.get("options") is not None:
-        offering.options = offering_data["options"]
-
-    if import_data.get("resource_options") is not None:
-        offering.resource_options = import_data["resource_options"]
+    for key, section in (
+        ("options", offering_data),
+        ("resource_options", import_data),
+    ):
+        form = section.get(key)
+        if form is None:
+            continue
+        stored = option_order.normalize_options_order(getattr(offering, key))
+        if option_order.normalize_options_order(form) == stored:
+            continue
+        if key in synced:
+            _warn_synced([key], warnings)
+            continue
+        gate.require(PermissionEnum.UPDATE_OFFERING_OPTIONS)
+        setattr(offering, key, form)
 
     # Imported options skip OfferingOptionsSerializer; their order still
     # has to name every option once, or forms leave some out.
@@ -1054,6 +1240,12 @@ _SECTIONS = (
 )
 
 
+_SYNCED_SECTION = _(
+    "The %(section)s were not imported: the offering's type does not let them "
+    "be changed here."
+)
+
+
 def import_offering_document(
     *, import_data: dict[str, Any], params: dict[str, Any], actor: OfferingActor
 ) -> OfferingImport:
@@ -1066,26 +1258,38 @@ def import_offering_document(
     ``offering_uuid`` pins the offering by UUID instead of by name. Both are
     for a deployment loading its catalog (``load_offering_catalogue``),
     which runs as a system actor: the checks on the caller's rights are left
-    out, the checks on the data are not. Overwriting an existing offering, and changing its integration
-    settings or agent configuration, are checked against ``actor``'s request,
-    as the API checks them. All of it is imported in one transaction: a
+    out, the checks on the data are not. Overwriting an existing offering, and
+    changing its integration settings, its agent configuration or another part
+    of it (``_PartGate``), are checked against ``actor``'s request, as the API
+    checks them. All of it is imported in one transaction: a
     validation error anywhere rolls back everything imported so far.
     """
     with transaction.atomic():
-        offering, created, warnings = _import_offering_data(import_data, params, actor)
+        gate, warnings = _import_offering_data(import_data, params, actor)
+        offering = gate.offering
         sections: list[str] = []
         if params.get("import_components", True) and "components" in import_data:
             components_data = _import_list(import_data, "components")
-            warnings.extend(
-                _import_offering_components(offering, components_data, actor)
-            )
-            sections.extend(str(c["type"]) for c in components_data)
+            if gate.created or plugins.manager.can_manage_offering_components(
+                offering.type
+            ):
+                warnings.extend(
+                    _import_offering_components(offering, components_data, gate)
+                )
+                sections.extend(str(c["type"]) for c in components_data)
+            elif components_data:
+                warnings.append(_SYNCED_SECTION % {"section": _("components")})
         if params.get("import_plans", True) and "plans" in import_data:
             plans_data = _import_list(import_data, "plans")
-            warnings.extend(_import_offering_plans(offering, plans_data, actor))
-            sections.append("plans")
+            if gate.created or plugins.manager.can_manage_plans(offering.type):
+                warnings.extend(_import_offering_plans(offering, plans_data, gate))
+                sections.append("plans")
+            elif plans_data:
+                warnings.append(_SYNCED_SECTION % {"section": _("plans")})
         for section, switch, importer in _SECTIONS:
             if params.get(switch, True) and section in import_data:
-                warnings.extend(importer(offering, _import_list(import_data, section)))
+                warnings.extend(
+                    importer(offering, _import_list(import_data, section), gate)
+                )
                 sections.append(section)
-    return OfferingImport(offering, created, sections, warnings)
+    return OfferingImport(offering, gate.created, sections, warnings)

@@ -45,6 +45,9 @@ class PluginSpecRegistrationTest(SimpleTestCase):
         self.assertFalse(self.manager.supports_order_retry(offering_type))
         self.assertTrue(self.manager.can_manage_plans(offering_type))
         self.assertTrue(self.manager.can_manage_offering_components(offering_type))
+        self.assertEqual(
+            self.manager.get_synced_offering_fields(offering_type), frozenset()
+        )
 
     def test_later_registration_replaces_the_earlier_one(self):
         self.manager.register(

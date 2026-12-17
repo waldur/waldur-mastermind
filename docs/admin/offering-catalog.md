@@ -78,7 +78,21 @@ An existing offering is changed only as the catalog API would change it:
 - terms of service of a version the offering has are updated rather than added
   again. Terms without a version are known by their text, so a new text is
   added and the text users accepted is kept. Give terms a new version to ask
-  for consent again: `requires_reconsent` is not changed on existing terms.
+  for consent again: `requires_reconsent` is not changed on existing terms;
+- components and plans of a child offering are refused: they belong to its
+  parent;
+- an offering synchronized from another Waldur keeps what that Waldur sets:
+  its name, descriptions, options, plugin options, components and plans. The
+  load reports what it left alone, and writes the rest of the entry.
+
+An entry of a blocked or archived organization is refused, for a new offering
+too. The HTML of an offering's `description`, `full_description` and
+`vendor_details`, and of a plan's `description`, is cleaned as the API cleans
+it: scripts, images and other markup outside the allowed tags are dropped.
+
+Unlike an import through the API, a load changes `billable` and `shared` of an
+existing offering: the file says whether the offering is invoiced and whether
+every organization may order it.
 
 Changes are checked as for a provider, not as for staff: a change that what is
 built on the offering refuses to anyone but staff (a pause while proposals

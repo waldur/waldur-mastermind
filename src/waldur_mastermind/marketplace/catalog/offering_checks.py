@@ -68,7 +68,11 @@ def check_offering_owns_components(offering):
 
 
 def check_plan_pricing_is_owned(plan):
-    if not catalog_utils.offering_owns_pricing(plan.offering):
+    check_offering_owns_plans(plan.offering)
+
+
+def check_offering_owns_plans(offering):
+    if not catalog_utils.offering_owns_pricing(offering):
         raise rf_exceptions.ValidationError(
             _(
                 "This offering is a child offering, so its pricing belongs to the parent."

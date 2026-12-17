@@ -8,6 +8,8 @@ from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
 from rest_framework import status, test
 
+from waldur_core.configuration.testing import override_config
+from waldur_core.core.tests.test_personal_access_tokens import _create_pat
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, OfferingRole
 from waldur_core.permissions.tests import factories as permission_factories
@@ -1872,3 +1874,337 @@ class OfferingExportingTest(test.APITestCase):
         self.assertIn("cores", parts)
         self.assertIn("plans", parts)
         self.assertNotIn("screenshots", parts)
+
+
+# What the import asks for besides CREATE_OFFERING and UPDATE_OFFERING, by the
+# part it changes on an existing offering.
+CHANGED_PARTS = {
+    "a component": (
+        PermissionEnum.UPDATE_OFFERING_COMPONENTS,
+        {"components": [{"type": "cpu", "name": "Renamed"}]},
+    ),
+    "a new component": (
+        PermissionEnum.UPDATE_OFFERING_COMPONENTS,
+        {"components": [{"type": "ram", "name": "RAM", "billing_type": "usage"}]},
+    ),
+    "a plan": (
+        PermissionEnum.UPDATE_OFFERING_PLAN,
+        {"plans": [{"name": "Default", "max_amount": 7}]},
+    ),
+    "a price": (
+        PermissionEnum.UPDATE_OFFERING_PLAN,
+        {
+            "plans": [
+                {
+                    "name": "Default",
+                    "components": [{"component_type": "cpu", "price": 9}],
+                }
+            ]
+        },
+    ),
+    "a new plan": (
+        PermissionEnum.CREATE_OFFERING_PLAN,
+        {"plans": [{"name": "Second", "unit": "month"}]},
+    ),
+    "an archived plan": (
+        PermissionEnum.ARCHIVE_OFFERING_PLAN,
+        {"plans": [{"name": "Default", "archived": True}]},
+    ),
+    "the order form": (
+        PermissionEnum.UPDATE_OFFERING_OPTIONS,
+        {
+            "offering": {
+                "options": {
+                    "order": ["note"],
+                    "options": {"note": {"type": "string", "label": "Note"}},
+                }
+            }
+        },
+    ),
+    "the resource options": (
+        PermissionEnum.UPDATE_OFFERING_OPTIONS,
+        {
+            "resource_options": {
+                "order": ["note"],
+                "options": {"note": {"type": "string", "label": "Note"}},
+            }
+        },
+    ),
+    "the attributes": (
+        PermissionEnum.UPDATE_OFFERING_ATTRIBUTES,
+        {"offering": {"attributes": {"cores": [1]}}},
+    ),
+    "the location": (
+        PermissionEnum.UPDATE_OFFERING_LOCATION,
+        {"offering": {"latitude": 59.4, "longitude": 24.7}},
+    ),
+    "a new screenshot": (
+        PermissionEnum.CREATE_OFFERING_SCREENSHOT,
+        {"screenshots": [{"name": "New"}]},
+    ),
+    "a screenshot": (
+        PermissionEnum.UPDATE_OFFERING_SCREENSHOT,
+        {"screenshots": [{"name": "Front", "description": "Changed"}]},
+    ),
+    "a new endpoint": (
+        PermissionEnum.ADD_OFFERING_ENDPOINT,
+        {"endpoints": [{"name": "New", "url": "https://new.example.com"}]},
+    ),
+    "an endpoint": (
+        PermissionEnum.UPDATE_OFFERING_ENDPOINT,
+        {"endpoints": [{"name": "API", "url": "https://changed.example.com"}]},
+    ),
+}
+
+
+class ExistingOfferingPartsTest(test.APITestCase):
+    """An overwriting import changes a part of an offering only for who may
+    change that part through the API."""
+
+    def setUp(self):
+        self.fixture = fixtures.MarketplaceFixture()
+        self.customer = self.fixture.customer
+        make_service_provider(self.customer)
+        self.category = factories.CategoryFactory(title="Parts")
+        self.offering = factories.OfferingFactory(
+            customer=self.customer,
+            category=self.category,
+            name="Existing",
+            type=BASIC_OFFERING,
+            state=models.Offering.States.DRAFT,
+        )
+        component = factories.OfferingComponentFactory(
+            offering=self.offering,
+            type="cpu",
+            name="CPU",
+            billing_type=BillingTypes.USAGE,
+        )
+        plan = factories.PlanFactory(offering=self.offering, name="Default")
+        factories.PlanComponentFactory(plan=plan, component=component, price=5)
+        models.Screenshot.objects.create(offering=self.offering, name="Front")
+        models.OfferingAccessEndpoint.objects.create(
+            offering=self.offering, name="API", url="https://api.example.com"
+        )
+        self.role = permission_factories.RoleFactory(
+            content_type=ContentType.objects.get_for_model(self.customer)
+        )
+        self.role.add_permission(PermissionEnum.CREATE_OFFERING)
+        self.role.add_permission(PermissionEnum.UPDATE_OFFERING)
+        self.user = structure_factories.UserFactory()
+        self.customer.add_user(self.user, self.role)
+
+    def import_document(self, document, user=None, **params):
+        offering = {"name": "Existing", **document.get("offering", {})}
+        self.client.force_authenticate(user or self.user)
+        return self.client.post(
+            reverse("marketplace-provider-offering-import-offering"),
+            {
+                "customer": self.customer.uuid.hex,
+                "category": self.category.title,
+                "offering_data": yaml.safe_dump({**document, "offering": offering}),
+                "overwrite_existing": True,
+                **params,
+            },
+        )
+
+    def exported(self):
+        return catalog_exporting.export_offering_document(
+            self.offering,
+            {
+                "include_components": True,
+                "include_plans": True,
+                "include_screenshots": True,
+                "include_endpoints": True,
+                "include_attributes": True,
+                "include_options": True,
+                "include_resource_options": True,
+                "include_plugin_options": False,
+            },
+            request=None,
+        )
+
+    def test_each_changed_part_needs_its_permission(self):
+        for part, (permission, document) in CHANGED_PARTS.items():
+            with self.subTest(part=part):
+                before = self.exported()
+
+                response = self.import_document(document)
+
+                self.assertEqual(
+                    response.status_code, status.HTTP_403_FORBIDDEN, response.data
+                )
+                self.assertIn(permission.value, str(response.data))
+                self.offering.refresh_from_db()
+                self.assertEqual(self.exported(), before)
+
+    def test_each_changed_part_is_imported_with_its_permission(self):
+        for part, (permission, document) in CHANGED_PARTS.items():
+            with self.subTest(part=part):
+                self.role.add_permission(permission)
+
+                response = self.import_document(document)
+
+                self.assertEqual(
+                    response.status_code, status.HTTP_200_OK, response.data
+                )
+
+    def test_an_unchanged_export_needs_no_further_permission(self):
+        document = yaml.safe_load(yaml.safe_dump(self.exported()))
+
+        response = self.import_document(document)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_a_new_offering_needs_only_the_permission_to_create_it(self):
+        document = {"offering": {"name": "New"}}
+        for _permission, part in CHANGED_PARTS.values():
+            for key, value in part.items():
+                if key == "offering":
+                    document["offering"].update(value)
+                elif key == "resource_options":
+                    document[key] = value
+                else:
+                    document.setdefault(key, []).extend(
+                        item for item in value if item["name"] in ("RAM", "New")
+                    )
+
+        response = self.import_document(document)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+    def test_files_and_organization_groups_take_an_owner(self):
+        structure_factories.OrganizationGroupFactory(name="Partners")
+        for document in (
+            {"files": [{"name": "Guide"}]},
+            {"organization_groups": [{"name": "Partners"}]},
+        ):
+            with self.subTest(document=document):
+                response = self.import_document(
+                    document, import_organization_groups=True
+                )
+                self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+                response = self.import_document(
+                    document,
+                    user=self.fixture.staff,
+                    import_organization_groups=True,
+                )
+                self.assertEqual(
+                    response.status_code, status.HTTP_200_OK, response.data
+                )
+
+        # Once set, the same document changes nothing.
+        response = self.import_document(
+            {
+                "files": [{"name": "Guide"}],
+                "organization_groups": [{"name": "Partners"}],
+            },
+            import_organization_groups=True,
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_billable_and_shared_are_kept_with_a_warning(self):
+        for user in (self.user, self.fixture.staff):
+            with self.subTest(staff=user.is_staff):
+                response = self.import_document(
+                    {"offering": {"billable": False, "shared": False}}, user=user
+                )
+
+                self.assertEqual(
+                    response.status_code, status.HTTP_200_OK, response.data
+                )
+                self.assertIn("billable, shared", str(response.data["warnings"]))
+                self.offering.refresh_from_db()
+                self.assertTrue(self.offering.billable)
+                self.assertTrue(self.offering.shared)
+
+    def test_the_same_billable_and_shared_give_no_warning(self):
+        response = self.import_document(
+            {"offering": {"billable": True, "shared": True}}
+        )
+
+        self.assertEqual(response.data["warnings"], [])
+
+    def test_a_new_offering_takes_billable_and_shared(self):
+        response = self.import_document(
+            {"offering": {"name": "New", "billable": False, "shared": False}}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        offering = models.Offering.objects.get(name="New")
+        self.assertFalse(offering.billable)
+        self.assertFalse(offering.shared)
+
+    @override_config(PAT_ENABLED=True)
+    def test_an_access_token_needs_the_permission_of_the_part(self):
+        for permission in (
+            PermissionEnum.UPDATE_OFFERING_COMPONENTS,
+            PermissionEnum.UPDATE_OFFERING_PLAN,
+        ):
+            self.role.add_permission(permission)
+        self.user.can_use_personal_access_tokens = True
+        self.user.save(update_fields=["can_use_personal_access_tokens"])
+        pat = _create_pat(
+            self.user,
+            scopes=[
+                PermissionEnum.CREATE_OFFERING.value,
+                PermissionEnum.UPDATE_OFFERING.value,
+                PermissionEnum.UPDATE_OFFERING_PLAN.value,
+            ],
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {pat._plaintext_token}")
+
+        def post(document):
+            return self.client.post(
+                reverse("marketplace-provider-offering-import-offering"),
+                {
+                    "customer": self.customer.uuid.hex,
+                    "category": self.category.title,
+                    "offering_data": yaml.safe_dump(
+                        {"offering": {"name": "Existing"}, **document}
+                    ),
+                    "overwrite_existing": True,
+                },
+            )
+
+        response = post(CHANGED_PARTS["a component"][1])
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        response = post(CHANGED_PARTS["a plan"][1])
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_a_blocked_or_archived_organization_is_refused(self):
+        for field in ("blocked", "archived"):
+            setattr(self.customer, field, True)
+            self.customer.save()
+            for name in ("Existing", "New"):
+                with self.subTest(field=field, name=name):
+                    response = self.import_document(
+                        {"offering": {"name": name, "description": "Changed"}}
+                    )
+                    self.assertEqual(
+                        response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+                    )
+            setattr(self.customer, field, False)
+            self.customer.save()
+        self.assertFalse(models.Offering.objects.filter(name="New").exists())
+
+    def test_html_is_cleaned_as_the_api_cleans_it(self):
+        self.role.add_permission(PermissionEnum.UPDATE_OFFERING_PLAN)
+        dirty = '<p>Fine</p><script>alert(1)</script><img src="x" onerror="a()">'
+
+        response = self.import_document(
+            {
+                "offering": {
+                    "description": dirty,
+                    "full_description": dirty,
+                    "vendor_details": dirty,
+                },
+                "plans": [{"name": "Default", "description": dirty}],
+            }
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.offering.refresh_from_db()
+        self.assertEqual(self.offering.description, "<p>Fine</p>")
+        self.assertEqual(self.offering.full_description, "<p>Fine</p>")
+        self.assertEqual(self.offering.vendor_details, "<p>Fine</p>")
+        self.assertEqual(self.offering.plans.get().description, "<p>Fine</p>")

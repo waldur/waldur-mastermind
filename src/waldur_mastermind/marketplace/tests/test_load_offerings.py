@@ -16,6 +16,7 @@ from waldur_mastermind.marketplace import dependents, models
 from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
+    REMOTE_OFFERING,
     SITE_AGENT_OFFERING,
     BillingTypes,
 )
@@ -709,6 +710,115 @@ class ExistingOfferingChecksTest(CatalogueTestCase):
             self.offering().terms_of_service_configs.get().requires_reconsent
         )
         self.assertIn("give them a new version", output)
+
+
+class CatalogueLoadChecksTest(CatalogueTestCase):
+    """The checks on the offering and its organization run for a load too;
+    those on the caller do not."""
+
+    def setUp(self):
+        super().setUp()
+        self.load([make_entry()])
+
+    def changed_entry(self, **offering):
+        entry = make_entry()
+        entry["document"]["offering"].update(offering)
+        return entry
+
+    def test_the_file_changes_billable_and_shared(self):
+        self.load([self.changed_entry(billable=False, shared=False)])
+
+        offering = self.offering()
+        self.assertFalse(offering.billable)
+        self.assertFalse(offering.shared)
+
+    def test_a_blocked_or_archived_organization_is_refused(self):
+        customer = self.offering().customer
+        for field in ("blocked", "archived"):
+            with self.subTest(field=field):
+                setattr(customer, field, True)
+                customer.save()
+
+                output = self.load([self.changed_entry(description="Changed")])
+
+                self.assertIn(f"{field.capitalize()} organization", output)
+                self.assertEqual(self.offering().description, "Batch compute")
+                setattr(customer, field, False)
+                customer.save()
+
+    def test_components_and_plans_of_a_child_offering_are_refused(self):
+        offering = self.offering()
+        offering.parent = factories.OfferingFactory(customer=offering.customer)
+        offering.save()
+        for section, change in (
+            ("components", {"name": "Renamed"}),
+            ("plans", {"unit": "day"}),
+        ):
+            with self.subTest(section=section):
+                entry = make_entry()
+                entry["document"][section][0].update(change)
+
+                output = self.load([entry])
+
+                self.assertIn("is a child offering", output)
+        self.assertEqual(self.offering().components.get().name, "CPU")
+        self.assertEqual(self.offering().plans.get().unit, "month")
+
+        # What the child has already is not written again.
+        output = self.load([self.changed_entry(description="Changed")])
+
+        self.assertIn("0 errors", output)
+        self.assertEqual(self.offering().description, "Changed")
+
+    def test_a_remote_offering_keeps_what_its_source_sets(self):
+        models.Offering.objects.filter(uuid=UUID_1).update(
+            type=REMOTE_OFFERING, plugin_options={"kept": True}
+        )
+        entry = self.changed_entry(
+            type=REMOTE_OFFERING,
+            name="Renamed",
+            description="Changed",
+            options={"order": [], "options": {"a": {"type": "string", "label": "A"}}},
+            vendor_details="Ours",
+        )
+        document = entry["document"]
+        document["plugin_options"] = {"auto_approve_remote_orders": True}
+        document["components"][0]["name"] = "Renamed"
+        document["plans"][0]["components"][0]["price"] = 9
+
+        output = self.load([entry])
+
+        self.assertIn("0 errors", output)
+        self.assertIn("Not imported: description, name", output)
+        self.assertIn("Not imported: options", output)
+        self.assertIn("Not imported: plugin_options", output)
+        self.assertIn("components were not imported", output)
+        self.assertIn("plans were not imported", output)
+        offering = self.offering()
+        self.assertEqual(offering.name, "Compute")
+        self.assertEqual(offering.description, "Batch compute")
+        self.assertEqual(offering.plugin_options, {"kept": True})
+        self.assertFalse(offering.options.get("options"))
+        self.assertEqual(offering.components.get().name, "CPU")
+        self.assertEqual(offering.plans.get().components.get().price, 0.5)
+        # Its source does not set this one.
+        self.assertEqual(offering.vendor_details, "Ours")
+
+    def test_cleaned_html_does_not_count_as_a_change(self):
+        entry = self.changed_entry(description="<p>A & B</p><script>x()</script>")
+        entry["document"]["plans"][0]["description"] = "<b>C & D</b><script></script>"
+        self.load([entry])
+        plan = self.offering().plans.get()
+        self.assertEqual(self.offering().description, "<p>A &amp; B</p>")
+        self.assertEqual(plan.description, "<b>C &amp; D</b>")
+
+        output = self.load([entry])
+        self.assertIn("1 unchanged", output)
+
+        # Nor does its export, loaded back over it.
+        exported = catalog_services.export_offering_catalogue([self.offering()])
+        self.load(exported, "--force")
+        self.assertEqual(self.offering().description, "<p>A &amp; B</p>")
 
 
 class ArchivedOfferingTest(CatalogueTestCase):
