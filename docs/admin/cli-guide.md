@@ -1176,6 +1176,19 @@ options:
 
 ```
 
+## load_infosystem_templates
+
+Create the infosystem templates shipped with the code that are missing; those already loaded are left as staff edited them.
+
+```bash
+
+usage: waldur load_infosystem_templates [--draft]
+
+options:
+  --draft  Create them as drafts, for staff to review before publishing.
+
+```
+
 ## load_notifications
 
 Sync notifications and their templates from a JSON/YAML config file to the DB.
@@ -1271,6 +1284,25 @@ options:
                         Leave empty for the default version.
   -f, --force           Force loading agreements even if they are already
                         defined in DB.
+
+```
+
+## map_offering_sites
+
+Record the site and jurisdiction of offerings whose name matches a pattern, e.g. --pattern 'EE02*' --site EE02 --jurisdiction EE.
+
+```bash
+
+usage: waldur map_offering_sites --pattern PATTERN --site SITE
+                                 [--jurisdiction JURISDICTION]
+                                 [--provider CUSTOMER_UUID] [--dry-run]
+
+options:
+  --pattern PATTERN     Offering name glob.
+  --site SITE
+  --jurisdiction JURISDICTION
+  --provider CUSTOMER_UUID
+  --dry-run
 
 ```
 

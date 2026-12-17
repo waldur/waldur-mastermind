@@ -1575,6 +1575,85 @@ We replied to your feedback
 
 ```
 
+## waldur_mastermind.infosystem
+
+### dr_validation_report.html (waldur_mastermind.infosystem)
+
+```html
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DR validation report: {{ environment.infosystem.name }} ({{ environment.name }})</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: #1f2933; margin: 2rem; font-size: 14px; }
+  h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
+  .muted { color: #616e7c; }
+  dl { display: grid; grid-template-columns: max-content auto; gap: .25rem 1rem; margin: 1rem 0; }
+  dt { font-weight: 600; }
+  dd { margin: 0; }
+  table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
+  th, td { border: 1px solid #cbd2d9; padding: .35rem .5rem; text-align: left; vertical-align: top; }
+  th { background: #f5f7fa; }
+  .passed { color: #116d3a; font-weight: 600; }
+  .failed { color: #ab091e; font-weight: 600; }
+  .inconclusive { color: #8d5d00; font-weight: 600; }
+  .skipped { color: #616e7c; }
+  .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; word-break: break-all; }
+  @media print { body { margin: 0; } }
+</style>
+</head>
+<body>
+<h1>DR validation report: {{ environment.infosystem.name }} ({{ environment.name }})</h1>
+<div class="muted">{{ organization.name }} &middot; {{ period_from|date:"Y-m-d" }} to {{ period_to|date:"Y-m-d" }} &middot; generated {{ generated_at|date:"Y-m-d H:i" }} UTC</div>
+
+<dl>
+  <dt>Recovery point objective</dt><dd>{{ rpo|default:"not set" }}</dd>
+  <dt>Recovery time objective</dt><dd>{{ rto|default:"not set" }}</dd>
+  <dt>Validated every</dt><dd>{{ validate_every|default:"on request" }}</dd>
+  <dt>Protection status</dt><dd>{{ protection.status }}</dd>
+  <dt>Last backup</dt><dd>{{ protection.last_backup_at|date:"Y-m-d H:i"|default:"none" }}</dd>
+  <dt>Runs in the period</dt><dd>{{ runs|length }}: {{ counts.passed }} passed, {{ counts.failed }} failed, {{ counts.inconclusive }} inconclusive</dd>
+</dl>
+
+{% if runs %}
+<table>
+  <thead>
+    <tr>
+      <th>#</th><th>Finished</th><th>Revision</th><th>Verdict</th>
+      <th>Levels</th><th>Clone lifetime</th><th>Torn down</th><th>Signed report (verify offline)</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for run in runs %}
+    <tr>
+      <td>{{ run.number }}</td>
+      <td>{{ run.finished_at|date:"Y-m-d H:i" }}</td>
+      <td class="mono">{{ run.revision }}</td>
+      <td class="{{ run.verdict }}">{{ run.verdict }}</td>
+      <td>
+        {% for level in run.levels.all %}
+          <div>{{ level.level }}: <span class="{{ level.verdict }}">{{ level.verdict }}</span>{% if level.seconds is not None %} ({{ level.seconds }}s){% endif %}</div>
+        {% empty %}<span class="muted">none reported</span>{% endfor %}
+      </td>
+      <td>{% if run.clone_seconds is not None %}{{ run.clone_seconds }}s{% endif %}</td>
+      <td>{% if run.torn_down is None %}<span class="muted">unknown</span>{% elif run.torn_down %}yes{% else %}<span class="failed">no</span>{% endif %}</td>
+      <td class="mono">
+        {% if run.report_path %}{{ run.report_path }}<br>SHA-256 {{ run.report_sha256 }}<br>{{ run.signature_algorithm }} {{ run.public_key_fingerprint }}{% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No validation finished in this period.</p>
+{% endif %}
+</body>
+</html>
+
+```
+
 ## waldur_mastermind.invoices
 
 ### upcoming_ends_notification_message.txt (waldur_mastermind.invoices)

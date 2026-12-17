@@ -131,6 +131,11 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`MediaTestMixin`](#mediatestmixin) | `waldur_mastermind.demo_presets.tests.test_media` | No description available |
 | [`AudienceRulesMixin`](#audiencerulesmixin) | `waldur_mastermind.feedback.serializers` | Writes nested audience rules: each save replaces the owner's rules |
 | [`FeedbackTestMixin`](#feedbacktestmixin) | `waldur_mastermind.feedback.tests.test_feedback` | No description available |
+| [`DRGatedMixin`](#drgatedmixin) | `waldur_mastermind.infosystem.drim.views` | Every route 404s unless the infosystems and their DR module are on for the ca... |
+| [`DRSettingLogMixin`](#drsettinglogmixin) | `waldur_mastermind.infosystem.drim.views` | The audit events of an organization's DR stores and profiles: on its feed, an... |
+| [`InfosystemEnvironmentDRMixin`](#infosystemenvironmentdrmixin) | `waldur_mastermind.infosystem.drim.views` | The DR actions of InfosystemViewSet |
+| [`DraftRequestMixin`](#draftrequestmixin) | `waldur_mastermind.infosystem.serializers` | The functions of a template put together in the calculator, priced or started... |
+| [`FeatureGatedMixin`](#featuregatedmixin) | `waldur_mastermind.infosystem.views` | Every route 404s until the infosystems are on for the caller, and an action o... |
 | [`PeriodMixin`](#periodmixin) | `waldur_mastermind.invoices.models` | Make subclasses preserve the alters_data attribute on overridden methods |
 | [`PaidCreditAffiliateMixin`](#paidcreditaffiliatemixin) | `waldur_mastermind.invoices.tests.test_credit_lots` | The referred customer's invoice is 300; the affiliate earns 10% |
 | [`SettlementTestMixin`](#settlementtestmixin) | `waldur_mastermind.invoices.tests.test_earlier_invoices_settlement` | No description available |
@@ -161,7 +166,10 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ProviderOfferingSiteAgentMixin`](#providerofferingsiteagentmixin) | `waldur_mastermind.marketplace.site_agent.views` | Site agent configuration and synchronisation of a provider offering |
 | [`ServiceProviderSiteAgentMixin`](#serviceprovidersiteagentmixin) | `waldur_mastermind.marketplace.site_agent.views` | Site agent configuration of a service provider's offerings |
 | [`ProviderOfferingSlurmQosMixin`](#providerofferingslurmqosmixin) | `waldur_mastermind.marketplace.slurm_qos.views` | SLURM partitions and QoS of a provider offering |
+| [`OfferingSoftwareFilterMixin`](#offeringsoftwarefiltermixin) | `waldur_mastermind.marketplace.software_catalog.filters` | The ``offering_uuid`` and ``installed`` filters of packages, versions and tar... |
+| [`VisibleCatalogFieldMixin`](#visiblecatalogfieldmixin) | `waldur_mastermind.marketplace.software_catalog.serializers` | Narrows the ``catalog`` field to the catalogs the request's user may read |
 | [`ProviderOfferingSoftwareCatalogMixin`](#providerofferingsoftwarecatalogmixin) | `waldur_mastermind.marketplace.software_catalog.views` | Software catalogs attached to a provider offering |
+| [`SoftwareCatalogVisibilityMixin`](#softwarecatalogvisibilitymixin) | `waldur_mastermind.marketplace.software_catalog.views` | Narrows a software catalog viewset to the catalogs the caller may read |
 | [`ProviderOfferingStatsMixin`](#providerofferingstatsmixin) | `waldur_mastermind.marketplace.stats.provider_offering_stats` | Counts of an offering's resources and accounts by state |
 | [`ServiceProviderStatsMixin`](#serviceproviderstatsmixin) | `waldur_mastermind.marketplace.stats.service_provider_stats` | The statistics of a service provider: campaigns, customers, resources, offeri... |
 | [`AgentConfigurationTestMixin`](#agentconfigurationtestmixin) | `waldur_mastermind.marketplace.tests.test_agent_configuration` | No description available |
@@ -173,6 +181,8 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`LimitActionPermissionMixin`](#limitactionpermissionmixin) | `waldur_mastermind.marketplace.tests.test_order_creation_permission` | No description available |
 | [`OrderResourceVisibilityMixin`](#orderresourcevisibilitymixin) | `waldur_mastermind.marketplace.tests.test_order_resource_visibility` | No description available |
 | [`ServiceTestMixin`](#servicetestmixin) | `waldur_mastermind.marketplace.tests.test_order_services` | No description available |
+| [`SoftwareAvailabilityTestMixin`](#softwareavailabilitytestmixin) | `waldur_mastermind.marketplace.tests.test_provider_software_catalogs` | No description available |
+| [`SoftwareCatalogPushTestMixin`](#softwarecatalogpushtestmixin) | `waldur_mastermind.marketplace.tests.test_provider_software_catalogs` | No description available |
 | [`GuardedRevealMixin`](#guardedrevealmixin) | `waldur_mastermind.marketplace.tests.test_reveal_reauthentication` | What holds for every reveal |
 | [`ScopeHelperAgreementMixin`](#scopehelperagreementmixin) | `waldur_mastermind.marketplace.tests.test_scope_helpers_by_permission` | Each helper must list exactly the scopes has_permission allows |
 | [`GrantMixin`](#grantmixin) | `waldur_mastermind.marketplace.tests.test_slug_permissions` | No description available |
@@ -226,6 +236,8 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ApplicantRolesMixin`](#applicantrolesmixin) | `waldur_mastermind.proposal.tests.test_notification_roles` | No description available |
 | [`PanelChairMixin`](#panelchairmixin) | `waldur_mastermind.proposal.tests.test_panel_chair_completer` | The rapporteur assignment is the panel chair's step |
 | [`PanelExportTestMixin`](#panelexporttestmixin) | `waldur_mastermind.proposal.tests.test_panel_exports` | A call with two panels, physics and chemistry, each with a chair and a member |
+| [`PageCountCacheMixin`](#pagecountcachemixin) | `waldur_mastermind.proposal.tests.test_pdf_page_limits` | Each test counts afresh: the page counts of a process are kept |
+| [`SubmitMixin`](#submitmixin) | `waldur_mastermind.proposal.tests.test_pdf_page_limits` | Each test counts afresh: the page counts of a process are kept |
 | [`ManagerSetupMixin`](#managersetupmixin) | `waldur_mastermind.proposal.tests.test_pool_invitation_expiry` | No description available |
 | [`ActivityReaderMixin`](#activityreadermixin) | `waldur_mastermind.proposal.tests.test_proposal_activity` | No description available |
 | [`ProposalAdminMixin`](#proposaladminmixin) | `waldur_mastermind.proposal.tests.test_proposal_admin` | No description available |
@@ -1826,6 +1838,57 @@ Writes nested audience rules: each save replaces the owner's rules.
 
 **Description:** No description available.
 
+### DRGatedMixin
+
+**Module:** `waldur_mastermind.infosystem.drim.views`
+
+**Description:**
+
+Every route 404s unless the infosystems and their DR module are on
+for the caller. A viewset that serves DR services also opens to the
+caller who is one somewhere while the module is on for anyone: a DR
+service's account is not among the users a feature rule selects.
+
+### DRSettingLogMixin
+
+**Module:** `waldur_mastermind.infosystem.drim.views`
+
+**Description:**
+
+The audit events of an organization's DR stores and profiles: on its
+feed, and on the feeds of the infosystems whose policies use the store
+or profile.
+
+### InfosystemEnvironmentDRMixin
+
+**Module:** `waldur_mastermind.infosystem.drim.views`
+
+**Description:**
+
+The DR actions of InfosystemViewSet. Reading them needs only to see the
+infosystem; changing the policy needs the permission to change it, and
+starting an operation the permission to request one.
+
+### DraftRequestMixin
+
+**Module:** `waldur_mastermind.infosystem.serializers`
+
+**Description:**
+
+The functions of a template put together in the calculator, priced
+or started as a saved template's would be.
+
+**Base classes:** `Serializer`
+
+### FeatureGatedMixin
+
+**Module:** `waldur_mastermind.infosystem.views`
+
+**Description:**
+
+Every route 404s until the infosystems are on for the caller, and an
+action of a module until that module is on for them too.
+
 ### PeriodMixin
 
 **Module:** `waldur_mastermind.invoices.models`
@@ -2166,6 +2229,36 @@ composition root, waldur_mastermind.marketplace.provider_offerings, mixes
 it into ProviderOfferingViewSet, so the offering is looked up, and its
 visibility applied, as for every other action there.
 
+### OfferingSoftwareFilterMixin
+
+**Module:** `waldur_mastermind.marketplace.software_catalog.filters`
+
+**Description:**
+
+The ``offering_uuid`` and ``installed`` filters of packages, versions and targets.
+
+An offering the caller can neither order nor manage matches nothing, the
+same as an unknown uuid, so its links and installation state stay as
+private as the offering.
+
+``catalog_lookup`` is the path from the filtered model to its catalog.
+``installed_expression`` builds, from an offering uuid, the same
+expression the serializer's ``installed`` field is computed from, so the
+filter and the field always agree: rows whose link does not track
+installation match neither true nor false.
+
+### VisibleCatalogFieldMixin
+
+**Module:** `waldur_mastermind.marketplace.software_catalog.serializers`
+
+**Description:**
+
+Narrows the ``catalog`` field to the catalogs the request's user may read.
+
+A hidden pushed catalog is then refused as an unknown uuid would be, in
+the same error and next to any other field's, so a link request does not
+reveal that it exists.
+
 ### ProviderOfferingSoftwareCatalogMixin
 
 **Module:** `waldur_mastermind.marketplace.software_catalog.views`
@@ -2178,6 +2271,19 @@ Its actions are served under /api/marketplace-provider-offerings/: the
 composition root, waldur_mastermind.marketplace.provider_offerings, mixes
 it into ProviderOfferingViewSet, so the offering is looked up, and its
 visibility applied, as for every other action there.
+
+### SoftwareCatalogVisibilityMixin
+
+**Module:** `waldur_mastermind.marketplace.software_catalog.views`
+
+**Description:**
+
+Narrows a software catalog viewset to the catalogs the caller may read.
+
+``catalog_lookup`` is the path from the viewset's model to its catalog.
+The visible catalogs are collected once, as ids, so a list of thousands
+of packages filters on a short list instead of repeating the offering
+visibility query for each row.
 
 ### ProviderOfferingStatsMixin
 
@@ -2262,6 +2368,20 @@ An offering whose plan costs 50 a month, and helpers for both rules.
 ### ServiceTestMixin
 
 **Module:** `waldur_mastermind.marketplace.tests.test_order_services`
+
+**Description:** No description available.
+
+### SoftwareAvailabilityTestMixin
+
+**Module:** `waldur_mastermind.marketplace.tests.test_provider_software_catalogs`
+
+**Description:** No description available.
+
+**Base classes:** `SoftwareCatalogPushTestMixin`
+
+### SoftwareCatalogPushTestMixin
+
+**Module:** `waldur_mastermind.marketplace.tests.test_provider_software_catalogs`
 
 **Description:** No description available.
 
@@ -2820,6 +2940,24 @@ A call with two panels, physics and chemistry, each with a chair and a
 member. One proposal per panel. A blind step of individual reports by
 the panel members, a panel review chaired by the call's panel chair that
 reads those reports, and a technical assessment per requested offering.
+
+### PageCountCacheMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_pdf_page_limits`
+
+**Description:**
+
+Each test counts afresh: the page counts of a process are kept.
+
+### SubmitMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_pdf_page_limits`
+
+**Description:**
+
+Each test counts afresh: the page counts of a process are kept.
+
+**Base classes:** `PageCountCacheMixin`
 
 ### ManagerSetupMixin
 

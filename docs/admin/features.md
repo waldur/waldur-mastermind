@@ -108,6 +108,30 @@ Send telemetry metrics.
 
 Scope: deployment (one value for the whole portal)
 
+## infosystem.cost_estimation
+
+Estimate what a change to an infosystem costs, and suggest priced changes. Off while the portal conceals prices.
+
+Scope: user (can also be turned on for selected users by feature rules)
+
+## infosystem.disaster_recovery
+
+Plan copies of the resources of an infosystem at other sites.
+
+Scope: user (can also be turned on for selected users by feature rules)
+
+## infosystem.enabled
+
+Show infosystems, their components and the resources bound to them, and enable their API. Each module below also needs this. Experimental.
+
+Scope: user (can also be turned on for selected users by feature rules)
+
+## infosystem.resilience
+
+Analyze the resilience of an infosystem: single points of failure, the sites it spans and the components with fewer or more resources than expected.
+
+Scope: user (can also be turned on for selected users by feature rules)
+
 ## invitations.civil_number_required
 
 Make civil number field mandatory in invitation creation form.

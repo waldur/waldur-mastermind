@@ -3447,6 +3447,22 @@ Enable automatic cleanup of old catalog data
 
 Number of days to retain old catalog versions
 
+#### SOFTWARE_CATALOG_PUSH_MAX_ENTRIES
+
+**Type:** int
+
+**Default value:** 100000
+
+Maximum number of entries in one software catalog push: packages, versions and targets of a pushed catalog, or items of an availability update
+
+#### SOFTWARE_CATALOG_PUSH_MAX_CATALOGS
+
+**Type:** int
+
+**Default value:** 20
+
+Maximum number of pushed software catalogs an organization may own. A push that would create one more is refused; pushes into existing catalogs and staff pushes are not limited. 0 means no limit.
+
 ### Software catalog EESSI
 
 #### SOFTWARE_CATALOG_EESSI_UPDATE_ENABLED
