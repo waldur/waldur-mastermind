@@ -104,7 +104,7 @@ from waldur_mastermind.marketplace.posix import project_groups
 from waldur_mastermind.marketplace.posix import serializers as posix_serializers
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import (
-    provider_consumer_queries as resources_provider_consumer_queries,
+    queries as resources_queries,
 )
 
 
@@ -3145,9 +3145,7 @@ class ServiceProviderProjectServiceAccountsViewSet(
     def get_queryset(self):
         service_provider = self.get_service_provider()
 
-        resources = resources_provider_consumer_queries.get_service_provider_resources(
-            service_provider
-        )
+        resources = resources_queries.get_service_provider_resources(service_provider)
         project_ids = resources.values_list("project_id", flat=True)
 
         return self.queryset.filter(
@@ -3210,9 +3208,7 @@ class ServiceProviderCourseAccountsViewSet(
     def get_queryset(self):
         service_provider = self.get_service_provider()
 
-        resources = resources_provider_consumer_queries.get_service_provider_resources(
-            service_provider
-        )
+        resources = resources_queries.get_service_provider_resources(service_provider)
         project_ids = resources.values_list("project_id", flat=True)
 
         return self.queryset.filter(

@@ -1,7 +1,6 @@
 import logging
 
 import reversion
-from dateutil.relativedelta import relativedelta
 from django import forms
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
@@ -47,15 +46,13 @@ from rest_framework.serializers import Serializer
 
 from waldur_core.core import access, features, yaml_utils
 from waldur_core.core import permissions as core_permissions
+from waldur_core.core import serializers as core_serializers
 from waldur_core.core import utils as core_utils
 from waldur_core.core import views as core_views
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.facets import FacetsMixin
 from waldur_core.core.mixins import EagerLoadMixin
 from waldur_core.core.permissions import has_staff_access
-from waldur_core.core.utils import (
-    month_start,
-)
 from waldur_core.media import utils as media_utils
 from waldur_core.permissions import models as permission_models
 from waldur_core.permissions.enums import PermissionEnum
@@ -63,9 +60,9 @@ from waldur_core.permissions.fixtures import (
     CustomerRole,
 )
 from waldur_core.permissions.utils import (
-    check_pat_support_scope,
     has_permission,
     permission_factory,
+    readable_by_support,
 )
 from waldur_core.permissions.views import UserRoleMixin
 from waldur_core.structure import filters as structure_filters
@@ -119,36 +116,7 @@ from waldur_mastermind.marketplace.shared.public_access import (  # noqa: F401
 logger = logging.getLogger(__name__)
 
 
-# The same two holders, reached from an offering: the provider's organization
-# and the ServiceProvider record behind it.
-OFFERING_PROVIDER_SOURCES = ["customer", "customer.serviceprovider"]
-
-
-def readable_by_support(permission_function):
-    """Let global support through a read gate otherwise held by scoped roles.
-
-    Support can read every other reporting endpoint; an oversight body given
-    that role should not lose the provider-level reports.
-    """
-
-    def check(request, view, scope=None):
-        user = request.user
-        if user.is_active and user.is_support and check_pat_support_scope(request):
-            return
-        permission_function(request, view, scope)
-
-    # ActionsPermission hands the object to checks that carry `sources`.
-    for attribute in ("permission", "sources"):
-        if hasattr(permission_function, attribute):
-            setattr(check, attribute, getattr(permission_function, attribute))
-    check.access_entries = [
-        access.any_of(
-            access.staff_or_support(), *access.describe_check(permission_function)
-        )
-    ]
-    check.needs_object = access.needs_object(permission_function)
-
-    return check
+OFFERING_PROVIDER_SOURCES = catalog_permissions.OFFERING_PROVIDER_SOURCES
 
 
 class BaseMarketplaceView(core_views.ActionsViewSet):
@@ -289,34 +257,6 @@ class BaseServiceProviderViewSet(
 
     destroy_permissions = [structure_permissions.is_owner]
     destroy_validators = [service_provider_has_no_active_offerings]
-
-    revenue_permissions = [
-        readable_by_support(
-            permission_factory(
-                PermissionEnum.GET_SERVICE_PROVIDER_REVENUE,
-                catalog_permissions.SERVICE_PROVIDER_SOURCES,
-            )
-        )
-    ]
-
-    @extend_schema(
-        summary="Get service provider revenue",
-        description="Returns monthly revenue data for the last year for the service provider.",
-        responses=catalog_serializers.ServiceProviderRevenues(many=True),
-        filters=False,
-    )
-    @action(detail=True, methods=["GET"])
-    def revenue(self, request, uuid=None):
-        start = month_start(timezone.datetime.today()) - relativedelta(years=1)
-        service_provider: catalog_models.ServiceProvider = self.get_object()
-        customer = service_provider.customer
-
-        data = hooks.get_service_provider_revenue(customer, start)
-
-        return Response(
-            catalog_serializers.ServiceProviderRevenues(data, many=True).data,
-            status=status.HTTP_200_OK,
-        )
 
 
 SERVICE_PROVIDER_UUID = OpenApiParameter(
@@ -1621,7 +1561,7 @@ class BaseProviderOfferingViewSet(
     def get_stats(self, get_queryset, serializer, serializer_context=None):
         offering: catalog_models.Offering = self.get_object()
         active_customers = catalog_utils.get_active_customers(self.request, self)
-        start, end = catalog_utils.get_start_and_end_dates_from_request(self.request)
+        start, end = core_serializers.get_start_and_end_dates_from_request(self.request)
         invoice_items = hooks.get_offering_invoice_items(
             offering, active_customers, start, end
         )
@@ -1734,26 +1674,7 @@ class BaseProviderOfferingViewSet(
             serializer_context,
         )
 
-    # Provider statistics, as for `stats`, or the right to list this
-    # offering's orders: held on the offering (OFFERING.MANAGER and custom
-    # offering roles), its customer, or that customer's service provider.
-    # Either one is enough, so offering managers get in and no role or token
-    # that could read these before loses them. Staff pass through the
-    # permission checks themselves.
-    component_stats_permissions = [
-        readable_by_support(
-            any_permission(
-                permission_factory(
-                    PermissionEnum.GET_SERVICE_PROVIDER_STATISTICS,
-                    OFFERING_PROVIDER_SOURCES,
-                ),
-                permission_factory(
-                    PermissionEnum.LIST_ORDERS,
-                    catalog_permissions.OFFERING_ADMIN_SOURCES,
-                ),
-            )
-        )
-    ]
+    component_stats_permissions = catalog_permissions.OFFERING_STATISTICS_PERMISSIONS
 
     @extend_schema(
         summary="Update organization groups for offering",

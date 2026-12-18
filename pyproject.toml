@@ -161,6 +161,7 @@ waldur_marketplace_support = "waldur_mastermind.marketplace_support.extension:Ma
 waldur_marketplace_vmware = "waldur_mastermind.marketplace_vmware.extension:MarketplaceVMwareExtension"
 waldur_marketplace_remote = "waldur_mastermind.marketplace_remote.extension:MarketplaceRemoteExtension"
 waldur_marketplace_promotions = "waldur_mastermind.promotions.extension:MarketplacePromotionsExtension"
+waldur_reporting = "waldur_mastermind.reporting.extension:ReportingExtension"
 waldur_marketplace_chat = "waldur_mastermind.chat.extension:MarketplaceChatExtension"
 waldur_matrix_chat = "waldur_mastermind.matrix_chat.extension:MatrixChatExtension"
 waldur_mcp = "waldur_mastermind.mcp.extension:MCPExtension"

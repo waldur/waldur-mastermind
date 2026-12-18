@@ -13,6 +13,8 @@ from waldur_core.permissions.utils import (
     check_pat_permission,
     has_permission,
     has_permission_on_any_source,
+    permission_factory,
+    readable_by_support,
 )
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import permissions as structure_permissions
@@ -25,6 +27,7 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.managers import OfferingQuerySet
 from waldur_mastermind.marketplace.permissions import user_holds_role_in_project_scope
+from waldur_mastermind.marketplace.shared.permissions import any_permission
 
 # A service provider manager holds their role on the ServiceProvider itself,
 # while organization owners hold theirs on its customer; accept either.
@@ -58,6 +61,31 @@ OFFERING_SEEN_ACCESS = access.custom(
 # read gates below so those — and the flags the detail serializer renders from
 # them — cannot drift from the permission required to write.
 OFFERING_ADMIN_SOURCES = catalog_utils.OFFERING_ADMIN_SOURCES
+
+# The same two holders, reached from an offering: the provider's organization
+# and the ServiceProvider record behind it.
+OFFERING_PROVIDER_SOURCES = ["customer", "customer.serviceprovider"]
+
+# Who reads an offering's statistics (its component and state counts): the
+# provider's statistics, or the right to list this offering's orders, held on
+# the offering (OFFERING.MANAGER and custom offering roles), its customer, or
+# that customer's service provider. Either one is enough, so offering managers
+# get in and no role or token that could read these before loses them. Staff
+# pass through the permission checks themselves.
+OFFERING_STATISTICS_PERMISSIONS = [
+    readable_by_support(
+        any_permission(
+            permission_factory(
+                PermissionEnum.GET_SERVICE_PROVIDER_STATISTICS,
+                OFFERING_PROVIDER_SOURCES,
+            ),
+            permission_factory(
+                PermissionEnum.LIST_ORDERS,
+                OFFERING_ADMIN_SOURCES,
+            ),
+        )
+    )
+]
 
 
 # Who can_register_service_provider lets register the organization named in

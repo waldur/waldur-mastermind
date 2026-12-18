@@ -16,9 +16,9 @@ from waldur_mastermind.marketplace.catalog import (
     provider_accounts as provider_accounts_policy,
 )
 from waldur_mastermind.marketplace.resources import (
-    provider_consumer_queries as resources_provider_consumer_queries,
+    queries as resources_queries,
 )
-from waldur_mastermind.marketplace.resources.provider_consumer_queries import (
+from waldur_mastermind.marketplace.resources.queries import (
     get_service_provider_resources,
     get_service_provider_user_ids,
 )
@@ -66,7 +66,7 @@ class MarketplaceProviderCustomerProjectSerializer(
 
     def get_resources(self, instance):
         service_provider = self.context["service_provider"]
-        return resources_provider_consumer_queries.get_service_provider_resources(
+        return resources_queries.get_service_provider_resources(
             service_provider
         ).filter(project=instance)
 
@@ -189,9 +189,7 @@ class MarketplaceServiceProviderUserSerializer(
 
     def get_projects_count(self, user) -> int:
         service_provider = self.context["service_provider"]
-        projects = resources_provider_consumer_queries.get_service_provider_project_ids(
-            service_provider
-        )
+        projects = resources_queries.get_service_provider_project_ids(service_provider)
         content_type = ContentType.objects.get_for_model(structure_models.Project)
         return UserRole.objects.filter(
             user=user, object_id__in=projects, content_type=content_type, is_active=True

@@ -12,6 +12,7 @@ from rest_framework import exceptions
 from rest_framework.exceptions import ValidationError
 
 from waldur_core.configuration import config
+from waldur_core.core import access
 from waldur_core.core.auth_utils import is_pat_auth
 from waldur_core.core.models import User, UserDetailsMatchMixin
 
@@ -1600,3 +1601,30 @@ def get_parent_by_permission_path(obj, permission_path: str):
 def get_scope_customer(obj):
     """Resolve the owning organization (Customer) along ``obj.Permissions.customer_path``."""
     return get_parent_by_permission_path(obj, "customer_path")
+
+
+def readable_by_support(permission_function):
+    """Let global support through a read gate otherwise held by scoped roles.
+
+    Support can read every other reporting endpoint; an oversight body given
+    that role should not lose the provider-level reports.
+    """
+
+    def check(request, view, scope=None):
+        user = request.user
+        if user.is_active and user.is_support and check_pat_support_scope(request):
+            return
+        permission_function(request, view, scope)
+
+    # ActionsPermission hands the object to checks that carry `sources`.
+    for attribute in ("permission", "sources"):
+        if hasattr(permission_function, attribute):
+            setattr(check, attribute, getattr(permission_function, attribute))
+    check.access_entries = [
+        access.any_of(
+            access.staff_or_support(), *access.describe_check(permission_function)
+        )
+    ]
+    check.needs_object = access.needs_object(permission_function)
+
+    return check

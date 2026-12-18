@@ -1,9 +1,16 @@
 from django.urls import re_path
 
-from waldur_mastermind.invoices import views
+from waldur_mastermind.invoices import service_provider_revenue, views
 
 
 def register_in(router):
+    # Beside the marketplace's ServiceProviderViewSet, on its prefix: see
+    # service_provider_revenue.
+    router.register(
+        r"marketplace-service-providers",
+        service_provider_revenue.ServiceProviderRevenueViewSet,
+        basename="marketplace-service-provider-revenue",
+    )
     router.register(r"invoices", views.InvoiceViewSet, basename="invoice")
     router.register(r"invoice-items", views.InvoiceItemViewSet, basename="invoice-item")
     router.register(

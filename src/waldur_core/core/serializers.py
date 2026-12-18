@@ -1,4 +1,5 @@
 import base64
+import datetime
 import json
 import logging
 import re
@@ -886,6 +887,24 @@ class DateRangeFilterSerializer(serializers.Serializer):
         if ("start" in data) ^ ("end" in data):
             raise serializers.ValidationError(_("Both parameters must be specified."))
         return data
+
+
+def get_start_and_end_dates_from_request(request):
+    """The first days of the months the request's ``start`` and ``end`` name;
+    the twelve months up to this one when it names neither."""
+    serializer = DateRangeFilterSerializer(data=request.query_params)
+    serializer.is_valid(raise_exception=True)
+    today = datetime.date.today()
+    default_start = datetime.date(year=today.year - 1, month=today.month, day=1)
+    start_year, start_month = serializer.validated_data.get(
+        "start", (default_start.year, default_start.month)
+    )
+    end_year, end_month = serializer.validated_data.get(
+        "end", (today.year, today.month)
+    )
+    end = datetime.date(year=end_year, month=end_month, day=1)
+    start = datetime.date(year=start_year, month=start_month, day=1)
+    return start, end
 
 
 class ReviewCommentSerializer(serializers.Serializer):

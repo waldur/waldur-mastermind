@@ -1019,6 +1019,18 @@ Run type checkings:
         src/waldur_openstack/apps.py \
         src/waldur_pid/apps.py \
         src/waldur_freeipa/apps.py
+    # The reports above the marketplace and the invoice figures they read. The
+    # statistics views and serializers moved here from the marketplace are not
+    # pyright-clean yet and stay out until they are.
+    - |
+      uv run pyright \
+        src/waldur_mastermind/invoices/reports.py \
+        src/waldur_mastermind/reporting/apps.py \
+        src/waldur_mastermind/reporting/extension.py \
+        src/waldur_mastermind/reporting/permissions.py \
+        src/waldur_mastermind/reporting/provider_offering_stats.py \
+        src/waldur_mastermind/reporting/service_provider_stats.py \
+        src/waldur_mastermind/reporting/urls.py
     # orders.services is the one way to place, edit, review, execute and settle
     # orders; order_checks and order_approval back its validation and rules.
     # resources.services owns changes to a resource and the requests filed

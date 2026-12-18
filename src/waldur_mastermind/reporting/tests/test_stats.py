@@ -31,10 +31,10 @@ from waldur_mastermind.marketplace.enums import (
     OrderTypes,
     ResourceStates,
 )
-from waldur_mastermind.marketplace.stats import (
+from waldur_mastermind.marketplace.tests import factories, fixtures
+from waldur_mastermind.reporting import (
     service_provider_stats as stats_service_provider_stats,
 )
-from waldur_mastermind.marketplace.tests import factories, fixtures
 
 
 class StatsBaseTest(test.APITestCase):

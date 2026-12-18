@@ -39,6 +39,7 @@ from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import (
     has_permission,
     permission_factory,
+    readable_by_support,
 )
 from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import permissions as structure_permissions
@@ -52,10 +53,7 @@ from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
-from waldur_mastermind.marketplace.catalog.views import (
-    BaseMarketplaceView,
-    readable_by_support,
-)
+from waldur_mastermind.marketplace.catalog.views import BaseMarketplaceView
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     SITE_AGENT_OFFERING,

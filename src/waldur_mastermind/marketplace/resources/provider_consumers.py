@@ -1,7 +1,7 @@
 """The API listing a service provider's consumers under
 /api/marketplace-service-providers/<uuid>/: the organizations, projects and
 users using its shared offerings through live resources
-(``provider_consumer_queries``).
+(``queries``).
 """
 
 from django.contrib.contenttypes.models import ContentType
@@ -43,8 +43,8 @@ from waldur_mastermind.marketplace.catalog.permissions import (
 from waldur_mastermind.marketplace.catalog.views import SERVICE_PROVIDER_UUID
 from waldur_mastermind.marketplace.managers import get_connected_offerings_by_permission
 from waldur_mastermind.marketplace.resources import (
-    provider_consumer_queries,
     provider_consumer_serializers,
+    queries,
 )
 
 
@@ -111,7 +111,7 @@ class ServiceProviderCustomersViewSet(
     }
 
     def get_queryset(self):
-        customer_ids = provider_consumer_queries.get_service_provider_customer_ids(
+        customer_ids = queries.get_service_provider_customer_ids(
             self.get_service_provider()
         )
         return self.queryset.filter(id__in=customer_ids)
@@ -154,7 +154,7 @@ class ServiceProviderCustomerProjectsViewSet(
         if not customer_uuid or not is_uuid_like(customer_uuid):
             return self.queryset.none()
         project_ids = (
-            provider_consumer_queries.get_service_provider_resources(service_provider)
+            queries.get_service_provider_resources(service_provider)
             .filter(project__customer__uuid=customer_uuid)
             .values_list("project_id", flat=True)
         )
@@ -181,7 +181,7 @@ class ServiceProviderProjectsViewSet(
     }
 
     def get_queryset(self):
-        project_ids = provider_consumer_queries.get_service_provider_project_ids(
+        project_ids = queries.get_service_provider_project_ids(
             self.get_service_provider()
         )
         return self.queryset.filter(id__in=project_ids)
@@ -223,7 +223,7 @@ class ServiceProviderProjectPermissionsViewSet(
         return service_provider
 
     def get_queryset(self):
-        project_ids = provider_consumer_queries.get_service_provider_project_ids(
+        project_ids = queries.get_service_provider_project_ids(
             self.get_service_provider()
         )
         content_type = ContentType.objects.get_for_model(structure_models.Project)
@@ -307,7 +307,7 @@ class ServiceProviderKeysViewSet(mixins.ListModelMixin, rf_viewsets.GenericViewS
 
     def get_queryset(self):
         service_provider, offering_ids = self.get_service_provider()
-        user_ids = provider_consumer_queries.get_service_provider_user_ids(
+        user_ids = queries.get_service_provider_user_ids(
             self.request.user, service_provider, offering_ids=offering_ids
         )
         return self.queryset.filter(user_id__in=user_ids).select_related("user")
@@ -347,7 +347,7 @@ class ServiceProviderUsersViewSet(mixins.ListModelMixin, rf_viewsets.GenericView
 
     def get_queryset(self):
         service_provider = self.get_service_provider()
-        user_ids = provider_consumer_queries.get_service_provider_user_ids(
+        user_ids = queries.get_service_provider_user_ids(
             self.request.user, service_provider
         )
         queryset = self.queryset.filter(id__in=user_ids)
@@ -440,9 +440,7 @@ class ServiceProviderUserCustomersViewSet(
         except User.DoesNotExist:
             return self.queryset.none()
 
-        resources = provider_consumer_queries.get_service_provider_resources(
-            service_provider
-        )
+        resources = queries.get_service_provider_resources(service_provider)
         resource_projects = resources.values_list("project_id", flat=True)
         connected_projects = get_connected_projects(user)
 
