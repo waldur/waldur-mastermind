@@ -9,6 +9,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`UserChecklistMixin`](#userchecklistmixin) | `waldur_core.checklist.mixins` | Mixin for ViewSets that provide checklist functionality to end users |
 | [`DependenciesInfoMixin`](#dependenciesinfomixin) | `waldur_core.checklist.serializers` | Serves a question's ``dependencies_info``: the conditions on other questions'... |
 | [`AnswerFileUploadMixin`](#answerfileuploadmixin) | `waldur_core.checklist.tests.test_answer_file_upload` | No description available |
+| [`FormMixin`](#formmixin) | `waldur_core.checklist.tests.test_answer_rules` | No description available |
 | [`ColumnRuleMixin`](#columnrulemixin) | `waldur_core.checklist.tests.test_column_rules` | No description available |
 | [`CountLimitMixin`](#countlimitmixin) | `waldur_core.checklist.tests.test_count_limits` | No description available |
 | [`FormMixin`](#formmixin) | `waldur_core.checklist.tests.test_duplicate` | A form with a select question, a question shown for one of its options, a sec... |
@@ -170,8 +171,6 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`VisibleCatalogFieldMixin`](#visiblecatalogfieldmixin) | `waldur_mastermind.marketplace.software_catalog.serializers` | Narrows the ``catalog`` field to the catalogs the request's user may read |
 | [`ProviderOfferingSoftwareCatalogMixin`](#providerofferingsoftwarecatalogmixin) | `waldur_mastermind.marketplace.software_catalog.views` | Software catalogs attached to a provider offering |
 | [`SoftwareCatalogVisibilityMixin`](#softwarecatalogvisibilitymixin) | `waldur_mastermind.marketplace.software_catalog.views` | Narrows a software catalog viewset to the catalogs the caller may read |
-| [`ProviderOfferingStatsMixin`](#providerofferingstatsmixin) | `waldur_mastermind.marketplace.stats.provider_offering_stats` | Counts of an offering's resources and accounts by state |
-| [`ServiceProviderStatsMixin`](#serviceproviderstatsmixin) | `waldur_mastermind.marketplace.stats.service_provider_stats` | The statistics of a service provider: campaigns, customers, resources, offeri... |
 | [`AgentConfigurationTestMixin`](#agentconfigurationtestmixin) | `waldur_mastermind.marketplace.tests.test_agent_configuration` | No description available |
 | [`AgentConfigurationTrustTestMixin`](#agentconfigurationtrusttestmixin) | `waldur_mastermind.marketplace.tests.test_agent_configuration_trust` | An offering with a SLURM agent configuration, its owner, service provider man... |
 | [`CustomerRuleMixin`](#customerrulemixin) | `waldur_mastermind.marketplace.tests.test_customer_order_auto_approval` | An offering whose plan costs 50 a month, and helpers for both rules |
@@ -218,6 +217,7 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`PoolRoundSerializerMixin`](#poolroundserializermixin) | `waldur_mastermind.proposal.serializers` | The round of a pool invitation: on a call whose team is per round, every invi... |
 | [`ReadRestrictedSerializerMixin`](#readrestrictedserializermixin) | `waldur_mastermind.proposal.serializers` | ``field`` narrows what its own list or object returns when read, and nothing ... |
 | [`_RoundStepChoiceMixin`](#_roundstepchoicemixin) | `waldur_mastermind.proposal.serializers` | Names a call step of the round's call by step_uuid or its key |
+| [`TeamMixin`](#teammixin) | `waldur_mastermind.proposal.tests.test_administrative_checks` | No description available |
 | [`UploadClientMixin`](#uploadclientmixin) | `waldur_mastermind.proposal.tests.test_answer_file_upload` | No description available |
 | [`AnsweredFormMixin`](#answeredformmixin) | `waldur_mastermind.proposal.tests.test_answered_call_forms` | No description available |
 | [`ApplicantCapacityMixin`](#applicantcapacitymixin) | `waldur_mastermind.proposal.tests.test_applicant_capacity` | No description available |
@@ -367,6 +367,12 @@ questions' answers that show it. Declare the field as a
 ### AnswerFileUploadMixin
 
 **Module:** `waldur_core.checklist.tests.test_answer_file_upload`
+
+**Description:** No description available.
+
+### FormMixin
+
+**Module:** `waldur_core.checklist.tests.test_answer_rules`
 
 **Description:** No description available.
 
@@ -2285,33 +2291,6 @@ The visible catalogs are collected once, as ids, so a list of thousands
 of packages filters on a short list instead of repeating the offering
 visibility query for each row.
 
-### ProviderOfferingStatsMixin
-
-**Module:** `waldur_mastermind.marketplace.stats.provider_offering_stats`
-
-**Description:**
-
-Counts of an offering's resources and accounts by state.
-
-Served under /api/marketplace-provider-offerings/: the composition root,
-waldur_mastermind.marketplace.provider_offerings, mixes it into
-ProviderOfferingViewSet. It reads the offering's resources and its users'
-accounts, which the catalog that owns the offering does not depend on.
-
-### ServiceProviderStatsMixin
-
-**Module:** `waldur_mastermind.marketplace.stats.service_provider_stats`
-
-**Description:**
-
-The statistics of a service provider: campaigns, customers, resources,
-offerings, tickets and orders.
-
-Served under /api/marketplace-service-providers/: the composition root,
-waldur_mastermind.marketplace.service_providers, mixes it into
-ServiceProviderViewSet. It reads the provider's resources and orders, which
-the catalog that owns the service provider does not depend on.
-
 ### AgentConfigurationTestMixin
 
 **Module:** `waldur_mastermind.marketplace.tests.test_agent_configuration`
@@ -2800,6 +2779,12 @@ request's ``field`` names the fields of that answer for.
 **Description:**
 
 Names a call step of the round's call by step_uuid or its key.
+
+### TeamMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_administrative_checks`
+
+**Description:** No description available.
 
 ### UploadClientMixin
 

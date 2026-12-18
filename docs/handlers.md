@@ -147,6 +147,7 @@ td:nth-child(4) {
 | `delete_service_settings_on_scope_delete` | `Django Signal (pre_delete)` | `waldur_vmware.Port` | If VM that contains service settings were deleted - all settings |
 | `delete_service_settings_on_scope_delete` | `Django Signal (pre_delete)` | `waldur_vmware.Disk` | If VM that contains service settings were deleted - all settings |
 | `delete_stale_event_subscriptions` | `Django Signal (post_delete)` | `authtoken.Token` | Delete stale event subscriptions for a user when their token is deleted. |
+| `drop_conditions_on_question_delete` | `Django Signal (pre_delete)` | `checklist.Question` | The questions required by the answer to a deleted question become |
 | `emit_user_lifecycle` | `Django Signal (post_save)` | `core.User` | No description |
 | `emit_user_lifecycle_delete` | `Django Signal (pre_delete)` | `core.User` | No description |
 | `emit_user_profile` | `Django Signal (post_save)` | `core.User` | No description |
@@ -683,7 +684,7 @@ td:nth-child(4) {
 | `propagate_attachment_to_parent` | `Django Signal (post_save)` | `support.Attachment` | Propagate new attachments from child issues back to parent issues. |
 | `propagate_comment_to_parent` | `Django Signal (post_save)` | `support.Comment` | Propagate new public comments from child issues back to parent issues. |
 | `protect_pool_holding_project_group_gids` | `Django Signal (pre_delete)` | `marketplace.PosixIdPool` | Refuse to delete a pool on its own while project groups hold GIDs from it. |
-| `publish_after_save` | `Django Signal (post_save)` | `marketplace.Resource` | ``post_save`` receiver: publish what this save of ``instance`` was. |
+| `publish_after_save` | `Django Signal (post_save)` | `marketplace.Resource` | ``post_save`` receiver: publish what this save of ``instance`` was, |
 | `purge_offering_role_groups_on_scope_delete` | `Django Signal (post_delete)` | `marketplace.Resource` | Drop OfferingRoleGroup rows that pointed at a now-deleted scope. |
 | `purge_offering_role_groups_on_scope_delete` | `Django Signal (post_delete)` | `marketplace.ResourceProject` | Drop OfferingRoleGroup rows that pointed at a now-deleted scope. |
 | `reconcile_offering_profile_on_offering_changed` | `Django Signal (post_save)` | `marketplace.Offering` | When an Offering is saved, schedule a reconciliation task. Cheap |
@@ -948,12 +949,12 @@ td:nth-child(4) {
 
 ## Summary
 
-Total unique handlers found: 864
+Total unique handlers found: 865
 
 - **waldur_auth_saml2**: 1 handlers
 - **waldur_auth_social**: 2 handlers
 - **waldur_autoprovisioning**: 2 handlers
-- **waldur_core**: 360 handlers
+- **waldur_core**: 361 handlers
 - **waldur_freeipa**: 13 handlers
 - **waldur_lexis**: 1 handlers
 - **waldur_mastermind**: 432 handlers
