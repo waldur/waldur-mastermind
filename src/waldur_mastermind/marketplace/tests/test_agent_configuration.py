@@ -1574,3 +1574,191 @@ class SecretRequirementTest(test.APITestCase):
                 "cluster_name": "alpha",
             },
         )
+
+
+class CoreComponentFieldsTest(test.APITestCase):
+    """The component fields the site agent core reads for every backend."""
+
+    def component_errors(self, configuration):
+        serializer = agent_configuration.AgentConfigurationSerializer(
+            data=configuration
+        )
+        serializer.is_valid()
+        return serializer.errors.get("backend_components", {})
+
+    def rgw(self, components):
+        return {"reporting_backend": "rgw_usage", "backend_components": components}
+
+    def test_unknown_usage_rounding_is_refused_with_an_open_schema(self):
+        errors = self.component_errors(
+            self.rgw({"storage": {"usage_rounding": "ceil"}})
+        )
+
+        self.assertIn("usage_rounding", errors["storage"])
+
+    def test_unknown_usage_rounding_is_refused_whatever_the_backends(self):
+        errors = self.component_errors(
+            {"backend_components": {"node": {"usage_rounding": "ceil"}}}
+        )
+
+        self.assertIn("usage_rounding", errors["node"])
+
+    def test_valid_core_fields_are_accepted(self):
+        errors = self.component_errors(
+            self.rgw(
+                {
+                    "storage": {
+                        "backend_name": "storage",
+                        "usage_rounding": "up",
+                        "decimal_places": 2,
+                        "unit_factor_reporting": 1099511627776,
+                        "accrual_unit": "day",
+                    }
+                }
+            )
+        )
+
+        self.assertEqual(errors, {})
+
+    def test_core_fields_are_not_unknown_to_a_strict_plugin_schema(self):
+        # waldur's component schema forbids keys it does not declare.
+        errors = self.component_errors(
+            {
+                "order_processing_backend": "waldur",
+                "backend_components": {
+                    "cpu": {"usage_rounding": "up", "decimal_places": 0}
+                },
+            }
+        )
+
+        self.assertNotIn("cpu", errors)
+
+    def test_a_strict_plugin_schema_still_refuses_unknown_keys(self):
+        errors = self.component_errors(
+            {
+                "order_processing_backend": "waldur",
+                "backend_components": {"cpu": {"usage_rounding": "up", "typo": 1}},
+            }
+        )
+
+        self.assertEqual(set(errors["cpu"]), {"typo"})
+
+    def test_ceph_storage_reporting_factor_must_fit_the_backend(self):
+        for factor in (0.5, 1, 2**61):
+            with self.subTest(factor=factor):
+                errors = self.component_errors(
+                    self.rgw(
+                        {
+                            "storage": {
+                                "backend_name": "storage",
+                                "unit_factor_reporting": factor,
+                            }
+                        }
+                    )
+                )
+                self.assertIn("unit_factor_reporting", errors["storage"])
+
+    def test_ceph_factor_range_applies_to_storage_only(self):
+        errors = self.component_errors(
+            self.rgw({"egress": {"backend_name": "egress", "unit_factor_reporting": 1}})
+        )
+
+        self.assertEqual(errors, {})
+
+    def test_ceph_accrual_unit_must_be_one_rgw_usage_bills(self):
+        errors = self.component_errors(
+            self.rgw({"storage": {"backend_name": "storage", "accrual_unit": "week"}})
+        )
+
+        self.assertIn("accrual_unit", errors["storage"])
+
+    def test_the_error_names_the_allowed_values(self):
+        errors = self.component_errors(
+            self.rgw({"storage": {"usage_rounding": "ceil"}})
+        )
+
+        self.assertEqual(
+            [str(message) for message in errors["storage"]["usage_rounding"]],
+            ["Not an allowed value."],
+        )
+
+    def test_a_core_field_set_to_null_is_unset(self):
+        errors = self.component_errors(
+            self.rgw(
+                {
+                    "storage": {
+                        "backend_name": "storage",
+                        "usage_rounding": None,
+                        "unit_factor_reporting": None,
+                        "decimal_places": None,
+                    }
+                }
+            )
+        )
+
+        self.assertEqual(errors, {})
+
+    def test_core_fields_are_known_when_every_schema_is_strict(self):
+        strict = {
+            "type": "object",
+            "properties": {"target_components": {"type": "object"}},
+            "additionalProperties": False,
+        }
+        other = {**strict, "properties": {"other": {"type": "string"}}}
+
+        errors = agent_configuration._check_shared_data(
+            {"decimal_places": 2, "other": "x", "typo": 1},
+            {"waldur": strict, "another": other},
+            False,
+            frozenset({"decimal_places"}),
+        )
+
+        self.assertEqual(set(errors), {"typo"})
+
+    def test_without_a_core_schema_only_the_reporting_factor_is_core(self):
+        catalogue = {
+            **agent_configuration.load_catalogue(),
+            "catalogue_version": 1,
+        }
+        catalogue.pop("core_component_schema", None)
+        with mock.patch.object(
+            agent_configuration, "load_catalogue", return_value=catalogue
+        ):
+            self.assertIsNone(agent_configuration.core_component_schema())
+            self.assertEqual(
+                agent_configuration.core_component_fields(),
+                frozenset({"unit_factor_reporting"}),
+            )
+
+    def test_a_catalogue_without_the_core_schema_checks_as_before(self):
+        with (
+            mock.patch.object(
+                agent_configuration, "core_component_schema", return_value=None
+            ),
+            mock.patch.object(
+                agent_configuration,
+                "core_component_fields",
+                return_value=frozenset({"unit_factor_reporting"}),
+            ),
+        ):
+            errors = self.component_errors(
+                {"backend_components": {"node": {"usage_rounding": "ceil"}}}
+            )
+
+        self.assertEqual(errors, {})
+
+    def test_backends_sharing_a_schema_report_a_problem_once(self):
+        errors = self.component_errors(
+            {
+                "order_processing_backend": "ceph_s3",
+                "reporting_backend": "rgw_usage",
+                "backend_components": {
+                    "storage": {"backend_name": "storage", "accrual_unit": "week"}
+                },
+            }
+        )
+
+        self.assertEqual(
+            [str(message) for message in errors["storage"]["accrual_unit"]],
+            ["ceph_s3, rgw_usage: Not an allowed value."],
+        )

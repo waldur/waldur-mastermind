@@ -1,6 +1,35 @@
 {
   "agent_version": "1.0.8",
-  "catalogue_version": 1,
+  "catalogue_version": 2,
+  "core_component_schema": {
+    "additionalProperties": true,
+    "description": "The component fields the agent core reads for every backend.\n\nWaldur holds them in an offering's agent configuration (``backend_components``)\nnext to the plugin's own fields, and checks them against this schema, which\nthe plugin catalogue exports as ``core_component_schema``. The fields of the\noffering component itself (unit, ``unit_factor``, limits) are Waldur's and\nare not listed. ``BackendComponent`` reads the same fields; the agent stays\nmore lenient there, for configurations written before this schema.",
+    "properties": {
+      "decimal_places": {
+        "description": "Decimal places the backend can hold for a limit, after unit_factor.",
+        "minimum": 0,
+        "title": "Decimal Places",
+        "type": "integer"
+      },
+      "unit_factor_reporting": {
+        "description": "Factor that converts measured usage into billed units; unit_factor when unset.",
+        "exclusiveMinimum": 0,
+        "title": "Unit Factor Reporting",
+        "type": "number"
+      },
+      "usage_rounding": {
+        "description": "How reported usage is rounded to the two decimals Waldur stores: 'nearest', or 'up' so that any usage bills at least 0.01.",
+        "enum": [
+          "nearest",
+          "up"
+        ],
+        "title": "Usage Rounding",
+        "type": "string"
+      }
+    },
+    "title": "CoreComponentSchema",
+    "type": "object"
+  },
   "offering_secret_fields": [
     "oidc_client_secret",
     "waldur_api_token"
@@ -313,7 +342,51 @@
       "version": "1.0.8"
     },
     {
-      "component_schema": null,
+      "component_schema": {
+        "additionalProperties": true,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "backend_name": {
+                  "const": "storage"
+                }
+              },
+              "required": [
+                "backend_name"
+              ]
+            },
+            "then": {
+              "properties": {
+                "unit_factor_reporting": {
+                  "exclusiveMinimum": 1,
+                  "maximum": 1152921504606846976,
+                  "type": "number"
+                }
+              }
+            }
+          }
+        ],
+        "description": "The component fields the ceph-s3 backends read beyond the core ones.\n\nOpen: the core fields (``usage_rounding``, ``unit_factor_reporting``) sit\nin the same component. On the storage component Waldur also checks\n``unit_factor_reporting`` against the range ``access.validate_components``\nenforces, so an offering it would refuse cannot be saved.",
+        "properties": {
+          "accrual_unit": {
+            "description": "Storage only (rgw_usage): bill GB-days or GB-hours; day when unset.",
+            "enum": [
+              "day",
+              "hour"
+            ],
+            "title": "Accrual Unit",
+            "type": "string"
+          },
+          "backend_name": {
+            "description": "What the component meters: storage, or a traffic or request counter.",
+            "title": "Backend Name",
+            "type": "string"
+          }
+        },
+        "title": "CephS3ComponentSchema",
+        "type": "object"
+      },
       "name": "ceph_s3",
       "package": "waldur-site-agent-ceph-s3",
       "roles": [
@@ -775,7 +848,51 @@
       "version": "1.0.8"
     },
     {
-      "component_schema": null,
+      "component_schema": {
+        "additionalProperties": true,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "backend_name": {
+                  "const": "storage"
+                }
+              },
+              "required": [
+                "backend_name"
+              ]
+            },
+            "then": {
+              "properties": {
+                "unit_factor_reporting": {
+                  "exclusiveMinimum": 1,
+                  "maximum": 1152921504606846976,
+                  "type": "number"
+                }
+              }
+            }
+          }
+        ],
+        "description": "The component fields the ceph-s3 backends read beyond the core ones.\n\nOpen: the core fields (``usage_rounding``, ``unit_factor_reporting``) sit\nin the same component. On the storage component Waldur also checks\n``unit_factor_reporting`` against the range ``access.validate_components``\nenforces, so an offering it would refuse cannot be saved.",
+        "properties": {
+          "accrual_unit": {
+            "description": "Storage only (rgw_usage): bill GB-days or GB-hours; day when unset.",
+            "enum": [
+              "day",
+              "hour"
+            ],
+            "title": "Accrual Unit",
+            "type": "string"
+          },
+          "backend_name": {
+            "description": "What the component meters: storage, or a traffic or request counter.",
+            "title": "Backend Name",
+            "type": "string"
+          }
+        },
+        "title": "CephS3ComponentSchema",
+        "type": "object"
+      },
       "name": "croit_usage",
       "package": "waldur-site-agent-ceph-s3",
       "roles": [
@@ -6790,8 +6907,8 @@
             "title": "Project Prefix"
           },
           "resource_backend_id_source": {
-            "default": "slug",
-            "description": "What a new resource's backend id, and so its key aliases '<backend_id>-<n>', derive from. 'slug' (default): allocation_prefix plus the user-chosen resource slug, which can collide with hand-made keys on a shared proxy. 'uuid': the resource UUID hex, which cannot. Existing resources keep the backend id they were provisioned with",
+            "default": "uuid",
+            "description": "What a new resource's backend id, and so its key aliases '<backend_id>-<n>', derive from. 'uuid' (default): the resource UUID hex, which no hand-made key shares. 'slug': allocation_prefix plus the user-chosen resource slug; a create whose slot pattern already holds keys the plugin did not mint for it is refused. Existing resources keep the backend id they were provisioned with",
             "enum": [
               "slug",
               "uuid"
@@ -9406,7 +9523,51 @@
       "version": "1.0.8"
     },
     {
-      "component_schema": null,
+      "component_schema": {
+        "additionalProperties": true,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "backend_name": {
+                  "const": "storage"
+                }
+              },
+              "required": [
+                "backend_name"
+              ]
+            },
+            "then": {
+              "properties": {
+                "unit_factor_reporting": {
+                  "exclusiveMinimum": 1,
+                  "maximum": 1152921504606846976,
+                  "type": "number"
+                }
+              }
+            }
+          }
+        ],
+        "description": "The component fields the ceph-s3 backends read beyond the core ones.\n\nOpen: the core fields (``usage_rounding``, ``unit_factor_reporting``) sit\nin the same component. On the storage component Waldur also checks\n``unit_factor_reporting`` against the range ``access.validate_components``\nenforces, so an offering it would refuse cannot be saved.",
+        "properties": {
+          "accrual_unit": {
+            "description": "Storage only (rgw_usage): bill GB-days or GB-hours; day when unset.",
+            "enum": [
+              "day",
+              "hour"
+            ],
+            "title": "Accrual Unit",
+            "type": "string"
+          },
+          "backend_name": {
+            "description": "What the component meters: storage, or a traffic or request counter.",
+            "title": "Backend Name",
+            "type": "string"
+          }
+        },
+        "title": "CephS3ComponentSchema",
+        "type": "object"
+      },
       "name": "rgw_usage",
       "package": "waldur-site-agent-ceph-s3",
       "roles": [
@@ -11044,6 +11205,13 @@
             "additionalProperties": false,
             "description": "Configuration for a single target component mapping.\n\nUsed by plugins that need to convert Waldur-facing components\nto backend-facing components with a conversion factor.",
             "properties": {
+              "decimal_places": {
+                "default": 0,
+                "description": "Decimal places the backend can hold for this target component; a more precise limit is floored and logged. 0 means integers.",
+                "minimum": 0,
+                "title": "Decimal Places",
+                "type": "integer"
+              },
               "factor": {
                 "default": 1.0,
                 "description": "Conversion factor: target_value = source_value * factor",

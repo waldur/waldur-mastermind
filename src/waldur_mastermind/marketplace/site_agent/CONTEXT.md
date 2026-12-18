@@ -18,7 +18,7 @@ Site agent is the marketplace-side adapter for `waldur-site-agent` instances run
 
 - **Read models**: `site_agent.models.IntegrationStatus`, `site_agent.models.BackendResource`, `site_agent.models.BackendResourceRequest`.
 - **Configuration, consistency & messaging modules**:
-  - `site_agent.agent_configuration`: `load_catalogue`, `get_plugins`, `get_plugin`, `configuration_secret_paths`, `validate_component_types`, `AgentConfigurationSerializer`
+  - `site_agent.agent_configuration`: `load_catalogue`, `get_plugins`, `get_plugin`, `core_component_schema`, `configuration_secret_paths`, `validate_component_types`, `AgentConfigurationSerializer`
   - `site_agent.consistency`: `check_document`, `check_offering`, `has_errors`
   - `site_agent.utils`: `is_site_agent_request`, `refresh_integration_agent_status`, `prepare_messages`, `publish_offering_resources_sync_request`, `publish_api_key_event`, `publish_backend_resource_request`
   - `site_agent.permissions.can_update_agent_configuration`

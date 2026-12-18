@@ -41,7 +41,7 @@ else
     glab api "projects/${project}/jobs/${job}/artifacts/plugin-catalogue.json" >"$tmp"
 fi
 
-python3 -c 'import json, sys; c = json.load(open(sys.argv[1])); assert c["catalogue_version"] == 1, c["catalogue_version"]; print("site agent", c["agent_version"], "-", len(c["plugins"]), "plugins")' "$tmp"
+python3 -c 'import json, sys; c = json.load(open(sys.argv[1])); assert c["catalogue_version"] in (1, 2), c["catalogue_version"]; print("site agent", c["agent_version"], "-", len(c["plugins"]), "plugins")' "$tmp"
 
 if $check; then
     python3 - "$target" "$tmp" <<'PY'
