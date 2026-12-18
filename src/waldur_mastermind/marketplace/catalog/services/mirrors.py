@@ -1,7 +1,7 @@
 """Catalog writes for offerings that mirror another source.
 
-The sources are a remote Waldur's offerings, and an OpenStack tenant with its
-volume types.
+The sources are a remote Waldur's offerings, an OpenStack tenant with its
+volume types, and ArrowSphere, whose subscriptions an Arrow offering bills.
 
 A mirror copies what its source decided, so these commands do not run the
 guards a provider's change passes. Each one writes exactly what the app that
@@ -170,6 +170,13 @@ def upsert_mirrored_plan(
     return catalog_models.Plan.objects.update_or_create(
         offering=offering, backend_id=backend_id, defaults=dict(fields)
     )
+
+
+def create_mirrored_plan(
+    *, offering: catalog_models.Offering, fields: Mapping[str, Any]
+) -> catalog_models.Plan:
+    """Create a plan of ``offering`` with ``fields``."""
+    return catalog_models.Plan.objects.create(offering=offering, **fields)
 
 
 def get_or_create_mirrored_plan_component(

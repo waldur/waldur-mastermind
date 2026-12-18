@@ -16,6 +16,7 @@ from django.db import transaction
 
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.waldur_arrow import models
@@ -276,13 +277,15 @@ class Command(BaseCommand):
         if not customer:
             raise CommandError("No customer found for offering")
 
-        offering = catalog_models.Offering.objects.create(
-            name="Arrow Azure Subscriptions",
-            description="Azure subscriptions managed through Arrow",
-            category=category,
-            customer=customer,
-            type="Support.OfferingTemplate",
-            state=catalog_models.Offering.States.ACTIVE,
+        offering = catalog_services.create_mirrored_offering(
+            fields=dict(
+                name="Arrow Azure Subscriptions",
+                description="Azure subscriptions managed through Arrow",
+                category=category,
+                customer=customer,
+                type="Support.OfferingTemplate",
+                state=catalog_models.Offering.States.ACTIVE,
+            )
         )
 
         self.stdout.write(f"Created offering: {offering.name}")
