@@ -9,8 +9,11 @@ handlers are added to them one change at a time.
 
 from __future__ import annotations
 
-from collections.abc import Collection
+import uuid
+from collections.abc import Collection, Mapping
+from typing import IO, Any, cast
 
+from django.core.files.base import File
 from django.db.models import QuerySet
 
 from waldur_mastermind.marketplace.catalog import models as catalog_models
@@ -52,3 +55,146 @@ def archive_mirrored_offerings(
     runs.
     """
     offerings.update(state=OfferingStates.ARCHIVED)
+
+
+#: The catalog rows a mirror writes field by field.
+MirroredRow = (
+    catalog_models.Offering
+    | catalog_models.OfferingComponent
+    | catalog_models.Plan
+    | catalog_models.PlanComponent
+)
+
+
+def write_mirrored_fields(*, row: MirroredRow, values: Mapping[str, Any]) -> set[str]:
+    """Set ``values`` on ``row`` and save those fields; return their names.
+
+    Nothing is saved when ``values`` is empty. The caller compares with the
+    source and passes only what differs.
+    """
+    if not isinstance(
+        row,
+        (
+            catalog_models.Offering,
+            catalog_models.OfferingComponent,
+            catalog_models.Plan,
+            catalog_models.PlanComponent,
+        ),
+    ):
+        raise TypeError(f"Not a mirrored catalog row: {row!r}")
+    for field, value in values.items():
+        setattr(row, field, value)
+    if values:
+        row.save(update_fields=set(values))
+    return set(values)
+
+
+def upsert_mirrored_offering(
+    *,
+    type: str,
+    backend_id: str,
+    customer,
+    defaults: Mapping[str, Any],
+) -> tuple[catalog_models.Offering, bool]:
+    """Create or update the offering of ``customer`` that mirrors ``backend_id``."""
+    return catalog_models.Offering.objects.update_or_create(
+        type=type, backend_id=backend_id, customer=customer, defaults=dict(defaults)
+    )
+
+
+def update_mirrored_offering(
+    *, offering: catalog_models.Offering, values: Mapping[str, Any]
+) -> None:
+    """Write ``values`` to ``offering`` with a queryset update and re-read it.
+
+    No revision, and no signal handler of ``Offering`` runs.
+    """
+    catalog_models.Offering.objects.filter(pk=offering.pk).update(**values)
+    offering.refresh_from_db()
+
+
+def upsert_mirrored_component(
+    *, offering: catalog_models.Offering, type: str, fields: Mapping[str, Any]
+) -> tuple[catalog_models.OfferingComponent, bool]:
+    """Create or update the component of ``offering`` with ``type``."""
+    return catalog_models.OfferingComponent.objects.update_or_create(
+        offering=offering, type=type, defaults=dict(fields)
+    )
+
+
+def upsert_mirrored_plan(
+    *, offering: catalog_models.Offering, backend_id: str, fields: Mapping[str, Any]
+) -> tuple[catalog_models.Plan, bool]:
+    """Create or update the plan of ``offering`` that mirrors ``backend_id``."""
+    return catalog_models.Plan.objects.update_or_create(
+        offering=offering, backend_id=backend_id, defaults=dict(fields)
+    )
+
+
+def get_or_create_mirrored_plan_component(
+    *,
+    plan: catalog_models.Plan,
+    component: catalog_models.OfferingComponent,
+    price,
+    amount,
+) -> tuple[catalog_models.PlanComponent, bool]:
+    """The price row of ``component`` in ``plan``, created with ``price`` and
+    ``amount`` when it is missing; an existing row is left as it is."""
+    return catalog_models.PlanComponent.objects.get_or_create(
+        plan=plan, component=component, defaults={"price": price, "amount": amount}
+    )
+
+
+def create_mirrored_plan_component(
+    *,
+    plan: catalog_models.Plan,
+    component: catalog_models.OfferingComponent,
+    price,
+    amount,
+) -> catalog_models.PlanComponent:
+    """Create the price row of ``component`` in ``plan``."""
+    return catalog_models.PlanComponent.objects.create(
+        plan=plan, component=component, price=price, amount=amount
+    )
+
+
+def store_mirrored_thumbnail(
+    *, offering: catalog_models.Offering, file_name: str, content: File
+) -> None:
+    """Replace the thumbnail of ``offering`` with ``content``.
+
+    The file it had is deleted first. Storing the file saves the offering
+    whole, and the thumbnail column is saved again after it.
+    """
+    if offering.thumbnail:
+        offering.thumbnail.delete()
+    offering.thumbnail.save(file_name, content)
+    offering.save(update_fields=["thumbnail"])
+
+
+def store_mirrored_image(
+    *,
+    offering: catalog_models.Offering,
+    file_name: str,
+    content: File | IO[bytes],
+    remote_image_uuid: str | uuid.UUID,
+) -> None:
+    """Store ``content`` as the image of ``offering``, with the UUID of the
+    source's image it copies.
+
+    Storing the file saves the offering whole, the UUID with it; both
+    columns are saved again after it. The file it had stays in storage.
+    """
+    offering.remote_image_uuid = remote_image_uuid
+    # Storage.save wraps a stream that is not a File itself.
+    offering.image.save(file_name, cast(File, content))
+    offering.save(update_fields=["image", "remote_image_uuid"])
+
+
+def clear_mirrored_file(*, offering: catalog_models.Offering, field: str) -> None:
+    """Delete the file in ``field`` (``image`` or ``thumbnail``) of
+    ``offering`` and save the column."""
+    if field not in ("image", "thumbnail"):
+        raise ValueError(f"Not a file field of a mirrored offering: {field}")
+    getattr(offering, field).delete()
+    offering.save(update_fields=[field])

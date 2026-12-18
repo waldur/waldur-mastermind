@@ -28,6 +28,7 @@ from waldur_mastermind.marketplace.catalog.options import derived_limits
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     LEGACY_SITE_AGENT_OFFERING,
+    REMOTE_OFFERING,
     SCRIPT_OFFERING,
     SITE_AGENT_OFFERING,
     BillingTypes,
@@ -793,6 +794,102 @@ class MirroredOfferingWritesTest(test.APITestCase):
         other.refresh_from_db()
         self.assertEqual(self.offering.state, OfferingStates.ARCHIVED)
         self.assertNotEqual(other.state, OfferingStates.ARCHIVED)
+
+    def test_fields_are_written_and_named(self):
+        plan = factories.PlanFactory(offering=self.offering, name="old")
+
+        written = catalog_services.write_mirrored_fields(
+            row=plan, values={"name": "new"}
+        )
+
+        self.assertEqual(written, {"name"})
+        plan.refresh_from_db()
+        self.assertEqual(plan.name, "new")
+
+    def test_no_values_save_nothing(self):
+        with mock.patch.object(self.offering, "save") as save:
+            written = catalog_services.write_mirrored_fields(
+                row=self.offering, values={}
+            )
+
+        self.assertEqual(written, set())
+        save.assert_not_called()
+
+    def test_only_catalog_rows_are_written(self):
+        resource = factories.ResourceFactory(offering=self.offering)
+
+        with self.assertRaises(TypeError):
+            catalog_services.write_mirrored_fields(row=resource, values={"name": "new"})
+
+    def test_an_offering_is_updated_and_re_read(self):
+        catalog_services.update_mirrored_offering(
+            offering=self.offering, values={"name": "mirrored"}
+        )
+
+        self.assertEqual(self.offering.name, "mirrored")
+
+    def test_an_offering_is_created_then_updated(self):
+        customer = self.offering.customer
+        created, was_created = catalog_services.upsert_mirrored_offering(
+            type=REMOTE_OFFERING,
+            backend_id="remote",
+            customer=customer,
+            defaults={"name": "first", "category": self.offering.category},
+        )
+        updated, was_created_again = catalog_services.upsert_mirrored_offering(
+            type=REMOTE_OFFERING,
+            backend_id="remote",
+            customer=customer,
+            defaults={"name": "second"},
+        )
+
+        self.assertTrue(was_created)
+        self.assertFalse(was_created_again)
+        self.assertEqual(updated.pk, created.pk)
+        self.assertEqual(updated.name, "second")
+
+    def test_components_plans_and_prices_are_upserted(self):
+        component, created = catalog_services.upsert_mirrored_component(
+            offering=self.offering, type="cpu", fields={"name": "CPU"}
+        )
+        self.assertTrue(created)
+        component, created = catalog_services.upsert_mirrored_component(
+            offering=self.offering, type="cpu", fields={"name": "Cores"}
+        )
+        self.assertFalse(created)
+        self.assertEqual(component.name, "Cores")
+
+        plan, created = catalog_services.upsert_mirrored_plan(
+            offering=self.offering, backend_id="remote-plan", fields={"name": "Plan"}
+        )
+        self.assertTrue(created)
+
+        price, created = catalog_services.get_or_create_mirrored_plan_component(
+            plan=plan, component=component, price=10, amount=1
+        )
+        self.assertTrue(created)
+        same, created = catalog_services.get_or_create_mirrored_plan_component(
+            plan=plan, component=component, price=20, amount=2
+        )
+        self.assertFalse(created)
+        self.assertEqual(same.pk, price.pk)
+        self.assertEqual(same.price, 10)
+
+    def test_a_price_row_is_created(self):
+        component = factories.OfferingComponentFactory(offering=self.offering)
+        plan = factories.PlanFactory(offering=self.offering)
+
+        price = catalog_services.create_mirrored_plan_component(
+            plan=plan, component=component, price=5, amount=3
+        )
+
+        self.assertEqual((price.price, price.amount), (5, 3))
+
+    def test_only_offering_files_are_cleared(self):
+        with self.assertRaises(ValueError):
+            catalog_services.clear_mirrored_file(
+                offering=self.offering, field="description"
+            )
 
 
 class SwitchOfferingBillingModeTest(test.APITestCase):

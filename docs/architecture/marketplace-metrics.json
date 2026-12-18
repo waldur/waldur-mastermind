@@ -104,11 +104,11 @@
       "target": "0",
       "ratchet": {
         "manager_mutations": {
-          "value": 7,
+          "value": 5,
           "better": "lower"
         },
         "instance_writes": {
-          "value": 30,
+          "value": 26,
           "better": "lower"
         }
       },
