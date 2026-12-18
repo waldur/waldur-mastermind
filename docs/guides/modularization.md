@@ -69,13 +69,17 @@ DJANGO_SETTINGS_MODULE=waldur_core.server.base_settings \
 ## Architecture metrics
 
 `scripts/marketplace_metrics.py` counts the numbers epic #1486 sets targets
-for: orders built outside `orders.services`, transactions in views and
-serializers, model-signal handlers on `Resource`, `Order` and `Offering`,
-extension mechanisms, imports of marketplace internals from other apps, writes
-to the core models from other apps, cycles between contexts, upward ORM
-reaches, file size, complexity, pyright coverage, `CONTEXT.md` files, and
-views, serializers and filters their own context never uses. Each counter's
-docstring says exactly what it counts.
+for: orders built outside `orders.services`, transactions and model writes in
+views and serializers, model-signal handlers on `Resource`, `Order` and
+`Offering`, extension mechanisms, imports of marketplace internals from other
+apps, writes to the core models from other apps, cycles between contexts,
+upward ORM reaches, file size, complexity, pyright coverage, `CONTEXT.md`
+files, and views, serializers and filters their own context never uses. Each
+counter's docstring says exactly what it counts.
+
+A ratchet holds a breakdown as well as a total where the total alone could
+hide a regression: the signal handlers of each of the three models, and the
+functions at complexity 15 or more beside those at 25 (#1730).
 
 M13 walks every top-level symbol of a context's `views*`, `*serializers*` and
 `filters*` modules through the symbols that reference it, across `src/`. A

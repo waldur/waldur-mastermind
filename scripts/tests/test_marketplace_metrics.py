@@ -220,7 +220,75 @@ def test_composed_viewset_modules_count_as_views():
     assert len(found["views"]) == 1
 
 
+def test_model_writes_in_views_and_serializers():
+    views = source(
+        f"{MP}.catalog.views",
+        """
+        from waldur_core.permissions import models as permission_models
+        from waldur_mastermind.marketplace.catalog import models as catalog_models
+
+        class OfferingViewSet:
+            def add_endpoint(self, offering, serializer, storage, data):
+                catalog_models.OfferingAccessEndpoint.objects.create(offering=offering)
+                offering.endpoints.filter(uuid=1).delete()
+                offering.save(update_fields=["name"])
+                permission_models.RoleAvailability.objects.get_or_create(role=1)
+                serializer.save()
+                offering_serializer.save()
+                self.save()
+                super().save()
+                storage.save("name", data)
+                data.update({"a": 1})
+        """,
+    )
+    serializers = source(
+        f"{MP}.catalog.serializers",
+        """
+        class OfferingUpdateSerializer:
+            def update(self, instance, validated_data):
+                instance.save()
+                return instance
+        """,
+    )
+    utils = source(
+        f"{MP}.catalog.utils",
+        """
+        def write(offering):
+            offering.save()
+        """,
+    )
+    found = metrics.http_model_writes([views, serializers, utils], set())
+    assert [s.text for s in found["views"]] == [
+        "OfferingAccessEndpoint.objects…create",
+        "queryset….delete()",
+        "offering.save()",
+    ]
+    assert [s.text for s in found["serializers"]] == ["instance.save()"]
+
+
 # --- M3 ----------------------------------------------------------------------
+
+
+def test_handlers_moved_between_models_fail_the_ratchet():
+    def handlers(**counts):
+        m = metrics.Metric("M3", "", "")
+        metrics.record_signal_handlers(
+            m,
+            metrics.SignalRegistrations(
+                {
+                    model: [metrics.Site("apps.py", model)] * counts.get(model, 0)
+                    for model in metrics.MODEL_CLASSES
+                },
+                [],
+            ),
+        )
+        return metrics.to_json([m])
+
+    comparison = metrics.compare(
+        handlers(Resource=2, Offering=1), handlers(Resource=1, Offering=2)
+    )
+    assert comparison.worse == ["M3.signal_handlers_offering: 1 -> 2"]
+    assert comparison.better == ["M3.signal_handlers_resource: 2 -> 1"]
 
 
 def test_loop_signal_registrations_are_expanded():
@@ -433,6 +501,14 @@ def test_complexity_counts_like_ruff():
     assert 1 + metrics._complexity(function.body) == 8
     assert metrics.complexity_hotspots([module], limit=8)
     assert not metrics.complexity_hotspots([module], limit=9)
+
+
+def test_the_watched_complexity_is_below_the_limit():
+    branches = "\n".join(f"    if a == {i}:\n        pass" for i in range(15))
+    module = source(f"{MP}.resources.utils", f"def f(a):\n{branches}\n")
+    assert metrics.COMPLEXITY_WATCH < metrics.COMPLEXITY_LIMIT
+    assert metrics.complexity_hotspots([module], limit=metrics.COMPLEXITY_WATCH)
+    assert not metrics.complexity_hotspots([module])
 
 
 # --- M11 ---------------------------------------------------------------------
