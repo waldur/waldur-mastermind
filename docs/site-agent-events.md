@@ -106,7 +106,7 @@ Sent when resource downscale, access restriction, or pause state changes.
 
 Sent by:
 
-- `marketplace_site_agent/utils.py:push_resource_update_message`
+- `marketplace_site_agent/utils.py:_send_resource_update_message`
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |

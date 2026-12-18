@@ -1,9 +1,11 @@
 import logging
 
+from django.db import transaction
 from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 
 from waldur_core.core import access
+from waldur_core.core import events as domain_events
 from waldur_core.core.permissions import has_staff_access
 from waldur_core.logging import enums as logging_enums
 from waldur_core.logging import tasks as logging_tasks
@@ -129,6 +131,14 @@ def push_resource_update_message(
     the last send, preventing redundant messages from periodic sync tasks.
     User-triggered callers should pass force=True to always send.
 
+    The message is built and sent once the current transaction commits, from
+    the resource as committed. The agent answers it by reading the resource
+    back from the API: sent from inside the transaction that changed a flag,
+    it could read the old value, apply that, and never hear of the change
+    again. Outside a transaction it is sent at once. A failure to send is
+    logged, as for other on-commit effects: it must not fail a change that
+    has already committed, nor drop the callbacks queued after it.
+
     Args:
         resource: Resource instance containing the updated information
         force: If True, always send the message regardless of whether
@@ -147,6 +157,23 @@ def push_resource_update_message(
             "sequence_number": 42
         }
     """
+    resource_id = resource.pk
+    transaction.on_commit(
+        lambda: _send_resource_update_message(resource_id, force),
+        robust=domain_events.robust_on_commit,
+    )
+
+
+def _send_resource_update_message(resource_id: int, force: bool) -> None:
+    resource = (
+        resources_models.Resource.objects.select_related("offering", "project")
+        .filter(pk=resource_id)
+        .first()
+    )
+    if resource is None:
+        # Deleted in the transaction that asked for the message.
+        return
+
     payload = {
         "resource_uuid": resource.uuid.hex,
         "resource_backend_id": resource.backend_id,
