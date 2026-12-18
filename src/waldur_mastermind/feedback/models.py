@@ -256,6 +256,13 @@ class FeedbackReport(core_models.UuidMixin, TimeStampedModel):
     context = models.JSONField(default=dict, blank=True)
     backend_version = models.CharField(max_length=100, blank=True)
     screenshot = models.FileField(upload_to="feedback_screenshots", blank=True)
+    screenshot_shareable = models.BooleanField(
+        default=False,
+        help_text=_(
+            "Staff looked at the screenshot and found nothing in it that may not "
+            "leave the deployment."
+        ),
+    )
     state = models.CharField(max_length=20, choices=States.CHOICES, default=States.NEW)
     assignee = models.ForeignKey(
         core_models.User,

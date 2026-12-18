@@ -3,8 +3,10 @@ from dataclasses import asdict
 
 from django.db import transaction
 from django.db.models import Prefetch, ProtectedError
+from django.http import FileResponse
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import decorators, exceptions, status
 from rest_framework.response import Response
@@ -25,7 +27,7 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.structure import permissions as structure_permissions
 
-from . import audience, filters, models, serializers, tasks, utils
+from . import audience, exports, filters, models, serializers, tasks, utils
 
 
 @access.describes(access.owned("The caller's own feedback request."), needs_object=True)
@@ -493,6 +495,80 @@ class FeedbackReportViewSet(FacetsMixin, ActionsViewSet):
 
     bulk_delete_permissions = [structure_permissions.is_staff]
     facets_permissions = [structure_permissions.is_staff_or_support]
+
+    @extend_schema(
+        description="Download an anonymised zip of the reports the list filters "
+        "match, or of the listed ones, to share with vendors. Only screenshots "
+        "flagged as shareable go into it.",
+        request=serializers.FeedbackReportExportSerializer,
+        responses={(200, "application/zip"): OpenApiTypes.BINARY},
+        filters=True,
+    )
+    @decorators.action(detail=False, methods=["post"])
+    def export(self, request):
+        serializer = serializers.FeedbackReportExportSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        options = dict(serializer.validated_data)
+        uuids = options.pop("uuids", None)
+        options["triage_fields"] = sorted(options["triage_fields"])
+
+        reports = self.filter_queryset(self.get_queryset())
+        if uuids is not None:
+            uuids = set(uuids)
+            reports = reports.filter(uuid__in=uuids)
+            unknown = uuids - set(reports.values_list("uuid", flat=True))
+            if unknown:
+                raise exceptions.ValidationError(
+                    {
+                        "uuids": "Unknown reports, or ones the filters leave out: "
+                        + ", ".join(sorted(item.hex for item in unknown))
+                    }
+                )
+        count = reports.count()
+        if not count:
+            raise exceptions.ValidationError("No reports to export.")
+        if count > exports.MAX_REPORTS:
+            raise exceptions.ValidationError(
+                f"{count} reports match; at most {exports.MAX_REPORTS} can be "
+                "exported at once. Narrow the selection."
+            )
+
+        selection = {}
+        if uuids is not None:
+            selection["uuids"] = sorted(item.hex for item in uuids)
+        filters_used = {
+            key: values[0] if len(values) == 1 else values
+            for key, values in request.query_params.lists()
+        }
+        if filters_used:
+            selection["filters"] = filters_used
+        output = exports.build_zip(reports, options, selection)
+        try:
+            # The event keeps the filter values the manifest withholds.
+            event_logger.emit(
+                "User {user_username} has exported {count} feedback report(s).",
+                event_type=EventType.FEEDBACK_REPORTS_EXPORTED,
+                event_context={
+                    "user": request.user,
+                    "count": count,
+                    "options": options,
+                    "selection": selection,
+                },
+                scopes=[request.user],
+            )
+            stamp = timezone.now().strftime("%Y%m%d-%H%M%S")
+            # Closes the file once it has been sent.
+            return FileResponse(
+                output,
+                as_attachment=True,
+                filename=f"feedback-reports-{stamp}.zip",
+                content_type="application/zip",
+            )
+        except BaseException:
+            output.close()
+            raise
+
+    export_permissions = [structure_permissions.is_staff]
 
     @extend_schema(
         description="Create a support request from the report, with the author "
