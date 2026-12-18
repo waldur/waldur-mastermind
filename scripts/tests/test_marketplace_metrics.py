@@ -404,6 +404,40 @@ def test_hook_slots_typed_and_untyped():
     }
 
 
+# --- M6 ----------------------------------------------------------------------
+
+
+def test_instance_writes_skip_variables_named_after_other_models():
+    proposal_models = source(
+        "waldur_mastermind.proposal.models",
+        """
+        class RequestedOffering:
+            pass
+
+        class RequestedOfferingStates:
+            pass
+        """,
+    )
+    views = source(
+        "waldur_mastermind.proposal.views",
+        """
+        from waldur_mastermind.marketplace.catalog import models as catalog_models
+
+        def approve(requested_offering, offering, resource):
+            requested_offering.save()
+            offering.save()
+            resource.delete()
+        """,
+    )
+
+    assert metrics.other_model_names([proposal_models, views]) == {"requested_offering"}
+    found = metrics.external_mutations([proposal_models, views])
+    assert [s.text for s in found["instance"]] == [
+        "offering.save()",
+        "resource.delete()",
+    ]
+
+
 # --- M7 ----------------------------------------------------------------------
 
 CONTEXT_TABLE = """
