@@ -26,6 +26,7 @@ from waldur_mastermind.marketplace.orders import permissions as orders_permissio
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders.services import settlement
+from waldur_mastermind.marketplace.resources import lifecycle as resources_lifecycle
 
 logger = logging.getLogger(__name__)
 
@@ -415,7 +416,9 @@ def retry_order(*, order: orders_models.Order, actor: User) -> orders_models.Ord
 
         resource.error_message = ""
         resource.error_traceback = ""
-        resource.save(update_fields=["state", "error_message", "error_traceback"])
+        resources_lifecycle.save_and_publish(
+            resource, update_fields=["state", "error_message", "error_traceback"]
+        )
 
         locked.set_state_executing()
         locked.error_message = ""

@@ -30,6 +30,7 @@ from waldur_mastermind.marketplace.orders import order_checks
 from waldur_mastermind.marketplace.orders import tasks as orders_tasks
 from waldur_mastermind.marketplace.orders import utils as orders_utils
 from waldur_mastermind.marketplace.orders.services import settlement
+from waldur_mastermind.marketplace.resources import lifecycle as resources_lifecycle
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 
@@ -76,10 +77,14 @@ def start_order_execution(
         if update_resource_state and locked_resource is not None:
             if locked.type == OrderTypes.UPDATE:
                 locked_resource.set_state_updating()
-                locked_resource.save(update_fields=["state"])
+                resources_lifecycle.save_and_publish(
+                    locked_resource, update_fields=["state"]
+                )
             elif locked.type == OrderTypes.TERMINATE:
                 locked_resource.set_state_terminating()
-                locked_resource.save(update_fields=["state"])
+                resources_lifecycle.save_and_publish(
+                    locked_resource, update_fields=["state"]
+                )
             settlement.sync_resource_in_memory(order.resource, locked_resource)
 
         if dispatch:
@@ -153,7 +158,7 @@ def _complete_create_or_restore_order(
         resource.set_state_ok()
         update_fields.append("state")
     if update_fields:
-        resource.save(update_fields=update_fields)
+        resources_lifecycle.save_and_publish(resource, update_fields=update_fields)
 
     domain_events.publish(
         orders_events.ResourceProvisioned(
@@ -182,7 +187,7 @@ def _complete_terminate_order(
     _mark_order_done(order, output)
     if resource.state != ResourceStates.TERMINATED:
         resource.set_state_terminated()
-        resource.save(update_fields=["state"])
+        resources_lifecycle.save_and_publish(resource, update_fields=["state"])
 
     deleted, _ = getattr(resource, "api_keys").all().delete()
     if deleted:
@@ -215,7 +220,7 @@ def _complete_update_order(
             settlement.prepare_resource_for_update_completion(resource, order, actor)
         )
 
-    resource.save()
+    resources_lifecycle.save_and_publish(resource)
 
     if order is not None:
         if renewal_history is not None:
@@ -387,10 +392,10 @@ def cancel_executing_order(
         if resolved_type in (OrderTypes.CREATE, OrderTypes.RESTORE):
             if resource.state != ResourceStates.TERMINATED:
                 resource.set_state_terminated()
-                resource.save(update_fields=["state"])
+                resources_lifecycle.save_and_publish(resource, update_fields=["state"])
         elif resource.state != ResourceStates.OK:
             resource.set_state_ok()
-            resource.save(update_fields=["state"])
+            resources_lifecycle.save_and_publish(resource, update_fields=["state"])
 
         settlement.emit_canceled_event(resource, resolved_type)
         settlement.sync_resource_in_memory(caller_resource, resource)

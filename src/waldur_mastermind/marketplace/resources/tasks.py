@@ -33,6 +33,7 @@ from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_checks
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import lifecycle as resources_lifecycle
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
@@ -428,7 +429,7 @@ def reset_stuck_updating_resources():
                 reason,
             )
             resource.set_state_ok()
-            resource.save(update_fields=["state"])
+            resources_lifecycle.save_and_publish(resource, update_fields=["state"])
         except Exception as e:
             logger.exception(
                 "Failed to reset stuck resource %s (UUID: %s): %s",
@@ -596,7 +597,9 @@ def _record_unlink_failure(resource_uuid, exc):
             resource.set_state_erred()
         resource.error_message = str(exc)
         resource.error_traceback = traceback.format_exc()
-        resource.save(update_fields=["state", "error_message", "error_traceback"])
+        resources_lifecycle.save_and_publish(
+            resource, update_fields=["state", "error_message", "error_traceback"]
+        )
 
 
 @shared_task(name=task_name("terminate_expired_resources"))

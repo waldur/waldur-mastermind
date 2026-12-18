@@ -1,5 +1,8 @@
 """What a save of a resource announces (resources.lifecycle)."""
 
+from unittest import mock
+
+from django.db import transaction
 from rest_framework import test
 
 from waldur_core.core import events as domain_events
@@ -26,11 +29,15 @@ class ResourceLifecycleTest(test.APITestCase):
             offering=self.plan.offering, plan=self.plan, state=S.CREATING
         )
 
+    def save(self, resource=None, update_fields=None):
+        """Save as code that is not yet a command does: post_save publishes."""
+        (resource or self.resource).save(update_fields=update_fields)
+
     def move(self, *states, resource=None):
         resource = resource or self.resource
         for state in states:
             resource.state = state
-            resource.save()
+            self.save(resource)
 
     def kinds(self):
         return [type(event) for event in self.seen]
@@ -68,7 +75,7 @@ class ResourceLifecycleTest(test.APITestCase):
         self.move(S.OK)
         old_plan_id = self.plan.id
         self.resource.plan = factories.PlanFactory(offering=self.plan.offering)
-        self.resource.save()
+        self.save()
 
         changed = self.seen[-1]
         self.assertIsInstance(changed, events.ResourcePlanChanged)
@@ -77,7 +84,7 @@ class ResourceLifecycleTest(test.APITestCase):
     def test_a_limits_change_carries_the_limits_it_replaced(self):
         replaced = dict(self.resource.limits)
         self.resource.limits = {"cpu": 4}
-        self.resource.save()
+        self.save()
 
         (changed,) = self.seen
         self.assertIsInstance(changed, events.ResourceLimitsChanged)
@@ -102,7 +109,7 @@ class ResourceLifecycleTest(test.APITestCase):
     def test_activation_opens_one_plan_period(self):
         # A plan switch while the resource is created opens one already.
         self.resource.plan = factories.PlanFactory(offering=self.plan.offering)
-        self.resource.save()
+        self.save()
 
         self.move(S.OK)
 
@@ -116,7 +123,7 @@ class ResourceLifecycleTest(test.APITestCase):
     def test_a_field_the_save_does_not_write_has_not_changed(self):
         self.resource.limits = {"cpu": 4}
         self.resource.state = S.OK
-        self.resource.save(update_fields=["state"])
+        self.save(update_fields=["state"])
 
         self.assertEqual(self.kinds(), [events.ResourceActivated])
 
@@ -195,3 +202,98 @@ class ResourceRenamedTest(test.APITestCase):
         self.resource.name = "new"
         self.assertTrue(lifecycle.may_announce(self.resource, None))
         self.assertFalse(lifecycle.may_announce(self.resource, ["description"]))
+
+
+class SaveAndPublishLifecycleTest(ResourceLifecycleTest):
+    """The same moments, published by the command that saves the resource."""
+
+    def save(self, resource=None, update_fields=None):
+        lifecycle.save_and_publish(
+            resource or self.resource, update_fields=update_fields
+        )
+
+    def test_each_moment_is_published_once(self):
+        self.move(S.OK, S.TERMINATED)
+
+        self.assertEqual(
+            self.kinds(), [events.ResourceActivated, events.ResourceTerminated]
+        )
+
+    def test_it_returns_what_it_published(self):
+        self.resource.state = S.OK
+
+        found = lifecycle.save_and_publish(self.resource)
+
+        self.assertEqual(found, self.seen)
+
+    def test_ending_through_a_write_of_the_state_alone(self):
+        self.move(S.OK)
+        self.resource.state = S.TERMINATED
+
+        self.save(update_fields=["state"])
+
+        self.assertIsInstance(self.seen[-1], events.ResourceTerminated)
+        self.resource.refresh_from_db()
+        self.assertEqual(self.seen[-1].at, self.resource.terminated_at)
+
+    def test_a_plan_written_by_name_is_announced(self):
+        old_plan_id = self.plan.id
+        self.resource.plan = factories.PlanFactory(offering=self.plan.offering)
+
+        self.save(update_fields=["plan"])
+
+        (changed,) = self.seen
+        self.assertIsInstance(changed, events.ResourcePlanChanged)
+        self.assertEqual(changed.old_plan_id, old_plan_id)
+
+    def test_a_subscriber_that_raises_undoes_the_save(self):
+        def refuse(event):
+            raise RuntimeError("cannot bill")
+
+        domain_events.subscribe_in_transaction(
+            events.ResourceLifecycleEvent, refuse, dispatch_uid="test-refuse"
+        )
+        self.addCleanup(domain_events.unsubscribe, "test-refuse")
+        self.resource.state = S.OK
+
+        with self.assertRaises(RuntimeError), transaction.atomic():
+            self.save(update_fields=["state"])
+
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.state, S.CREATING)
+
+    def test_a_field_left_unwritten_stays_changed(self):
+        self.resource.limits = {"cpu": 4}
+        self.resource.state = S.OK
+
+        self.save(update_fields=["state"])
+
+        self.assertFalse(self.resource.tracker.has_changed("state"))
+        self.assertTrue(self.resource.tracker.has_changed("limits"))
+
+    def test_a_rename_is_published_once(self):
+        self.move(S.OK)
+        renamed = []
+        domain_events.subscribe_in_transaction(
+            events.ResourceRenamed, renamed.append, dispatch_uid="test-renamed-once"
+        )
+        self.addCleanup(domain_events.unsubscribe, "test-renamed-once")
+        self.resource.name = "renamed"
+
+        found = lifecycle.save_and_publish(self.resource, update_fields=["name"])
+
+        self.assertEqual(renamed, found)
+        self.assertEqual(len(renamed), 1)
+
+    def test_a_save_that_announces_nothing_opens_no_transaction(self):
+        self.resource.error_message = "boom"
+
+        with mock.patch.object(lifecycle, "transaction") as lifecycle_transaction:
+            found = lifecycle.save_and_publish(
+                self.resource, update_fields=["error_message"]
+            )
+
+        self.assertEqual(found, [])
+        lifecycle_transaction.atomic.assert_not_called()
+        self.resource.refresh_from_db()
+        self.assertEqual(self.resource.error_message, "boom")

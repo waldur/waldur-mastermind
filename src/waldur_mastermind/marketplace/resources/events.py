@@ -2,8 +2,10 @@
 
 The lifecycle events, and ``ResourceRenamed``, are decided once when the
 resource is saved: ``resources.lifecycle.classify`` tells, for one save of a
-``Resource``, which of these moments it was, and ``Resource.save`` publishes
-each (``waldur_core.core.events``) inside the transaction of the save. The
+``Resource``, which of these moments it was, and the command that saves it
+publishes each (``waldur_core.core.events``) inside the transaction of the
+save, through ``resources.lifecycle.save_and_publish``. A save no command makes
+yet is published from ``post_save`` instead (``resources.lifecycle``). The
 others are published by the resource command that did it: ``ResourceMoved`` by
 ``move_resource``, ``ResourceGracePeriodChanged`` when the grace period signal
 is logged (``resources.utils``).
