@@ -24,7 +24,7 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure.serializers import ProjectMetadataAnswerSerializer
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 
-from . import audience, models
+from . import audience, exports, models
 from .questions import (
     SurveyQuestionSetField,
     create_question_set,
@@ -614,6 +614,7 @@ class FeedbackReportStaffSerializer(FeedbackReportSerializer):
             "user_email",
             "organization_uuids",
             "backend_version",
+            "screenshot_shareable",
             "assignee",
             "assignee_full_name",
             "tags",
@@ -640,6 +641,7 @@ class FeedbackReportTriageSerializer(FeedbackReportStaffSerializer):
                 "internal_note",
                 "duplicate_of",
                 "resolution_message",
+                "screenshot_shareable",
             )
         )
 
@@ -676,3 +678,45 @@ class FeedbackReportBulkDeleteSerializer(serializers.Serializer):
 
 class FeedbackReportBulkDeleteResultSerializer(serializers.Serializer):
     count = serializers.IntegerField()
+
+
+class FeedbackReportExportSerializer(serializers.Serializer):
+    """What to export and how much of each report to keep.
+
+    The reports are the ones the list filters in the query match, narrowed to
+    `uuids` when given.
+    """
+
+    uuids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        allow_empty=False,
+        help_text="Export only these reports.",
+    )
+    author = serializers.ChoiceField(
+        choices=exports.AUTHOR_CHOICES,
+        default=exports.PSEUDONYM,
+        help_text="Name each author User 1, User 2 and so on, or leave authors out.",
+    )
+    organizations = serializers.ChoiceField(
+        choices=exports.ORGANIZATION_CHOICES, default=exports.PSEUDONYM
+    )
+    comment = serializers.ChoiceField(
+        choices=exports.COMMENT_CHOICES,
+        default=exports.SCRUB,
+        help_text="Replace personal data found in the text, on a best-effort basis.",
+    )
+    screenshots = serializers.ChoiceField(
+        choices=exports.SCREENSHOT_CHOICES,
+        default=exports.SHAREABLE,
+        help_text="Include the screenshots flagged as shareable, or none.",
+    )
+    timestamps = serializers.ChoiceField(
+        choices=exports.TIMESTAMP_CHOICES, default=exports.DATE
+    )
+    triage_fields = serializers.MultipleChoiceField(
+        choices=exports.OPTIONAL_TRIAGE_FIELDS,
+        default=list,
+        help_text="Triage fields to add to the state and tags.",
+    )
+    sentry_event_id = serializers.BooleanField(default=False)

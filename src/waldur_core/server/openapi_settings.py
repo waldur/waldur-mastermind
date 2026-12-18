@@ -323,6 +323,12 @@ SPECTACULAR_SETTINGS = {
         "QuestionTypeEnum": checklist_enums.QuestionTypes.CHOICES,
         "SurveyQuestionTypeEnum": "waldur_mastermind.feedback.questions.SURVEY_QUESTION_TYPES",
         "FeedbackReportStateEnum": "waldur_mastermind.feedback.models.REPORT_STATES",
+        "FeedbackExportAuthorEnum": "waldur_mastermind.feedback.exports.AUTHOR_CHOICES",
+        "FeedbackExportOrganizationsEnum": "waldur_mastermind.feedback.exports.ORGANIZATION_CHOICES",
+        "FeedbackExportCommentEnum": "waldur_mastermind.feedback.exports.COMMENT_CHOICES",
+        "FeedbackExportScreenshotsEnum": "waldur_mastermind.feedback.exports.SCREENSHOT_CHOICES",
+        "FeedbackExportTimestampsEnum": "waldur_mastermind.feedback.exports.TIMESTAMP_CHOICES",
+        "FeedbackExportTriageFieldEnum": "waldur_mastermind.feedback.exports.OPTIONAL_TRIAGE_FIELDS",
         "ServiceAccountState": ServiceAccountState.VALUES,
         "OfferingUserState": OfferingUserStates.VALUES,
         # Where a user's account lives: the ServiceProvider column and the

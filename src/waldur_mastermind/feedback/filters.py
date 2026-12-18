@@ -162,6 +162,7 @@ class FeedbackReportFilterSet(django_filters.FilterSet):
         field_name="created", lookup_expr="date__lte"
     )
     has_screenshot = django_filters.BooleanFilter(method="filter_has_screenshot")
+    screenshot_shareable = django_filters.BooleanFilter()
     duplicate_of_uuid = core_filters.RelatedUUIDInFilter(
         view_name="feedbackreport-detail", field_name="duplicate_of__uuid"
     )
@@ -190,6 +191,7 @@ class FeedbackReportFilterSet(django_filters.FilterSet):
         "tag",
         "duplicate_of_uuid",
         "backend_version",
+        "screenshot_shareable",
     )
     # Nor sort by them: the order would reveal them.
     STAFF_ONLY_ORDERING = ("assignee_full_name", "backend_version")
