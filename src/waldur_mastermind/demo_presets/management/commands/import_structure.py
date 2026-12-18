@@ -11338,6 +11338,34 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                     key__in=listed_keys[call_uuid]
                 ).filter(proposal_instances__isnull=True).delete()
 
+    def _instance_input_steps(self, inst, call, call_step):
+        """The call steps an imported instance reads. The runtime fixes them
+        with the proposal's path, when it is submitted
+        (``workflow_service``): as the row names them, by key, when it does,
+        as an export writes them; otherwise as its call step has them now,
+        the path a proposal submitted today would get.
+
+        Named inputs are checked as a call step's are, but for their order:
+        the call's steps may have moved since the proposal was submitted, so
+        an export of such a proposal names an input the call now orders after
+        the step. The row then imports, with the input kept, instead of
+        failing and the preset with it. The engine reads an input only when
+        it comes before the step in the proposal's path
+        (``contributions.input_instances``), and the importer orders an
+        instance by its call step's current order: such an input is kept,
+        not read."""
+        if "input_steps" not in inst:
+            return list(call_step.input_steps.all())
+        input_keys = inst["input_steps"] or []
+        inputs = list(CallWorkflowStep.objects.filter(call=call, key__in=input_keys))
+        missing = set(input_keys) - {step.key for step in inputs}
+        if missing:
+            raise ValueError(f"input steps not found: {', '.join(sorted(missing))}")
+        CallWorkflowStep.check_input_steps(
+            call_step.pk, call.pk, None, inputs, phase=call_step.phase
+        )
+        return inputs
+
     def import_proposal_workflow_step_instances(self, instances_data):
         """Seed per-proposal workflow step instances (engine state).
 
@@ -11349,8 +11377,12 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
         enabled-but-not-yet-reached steps, ``skipped`` for disabled steps, and
         ``completed`` (with an ``outcome``) for finished ones. ``step`` is the
         key of the call step; a default step the call lacks is added disabled,
-        as the migration to call steps did for skipped instances. When an
-        instance is ``active`` the parent proposal's current step is set to it.
+        as the migration to call steps did for skipped instances. Each
+        instance reads the steps its row names in ``input_steps``, or its call
+        step's inputs, as ``submit`` fixes them; an existing instance updated
+        by a row that names none keeps its own, unless the row moves it to
+        another call step. When an instance is ``active`` the parent
+        proposal's current step is set to it.
         """
         self.stdout.write("Importing proposal workflow step instances...")
         touched_proposals = set()
@@ -11456,6 +11488,18 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                         self._keep_created(
                             ProposalWorkflowStepInstance, inst, uuid=uuid
                         )
+                        # An instance already there keeps the inputs fixed
+                        # when its proposal was submitted, unless the row
+                        # names them or moves it to another call step, whose
+                        # inputs those are not.
+                        if (
+                            "input_steps" in inst
+                            or not existing
+                            or existing.call_step_id != call_step.pk
+                        ):
+                            instance.input_steps.set(
+                                self._instance_input_steps(inst, call, call_step)
+                            )
                         # Keep the proposal's pointer consistent with its
                         # active step (the submit/advance actions do this).
                         if (

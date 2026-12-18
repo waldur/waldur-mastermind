@@ -2409,9 +2409,13 @@ class Command(BaseCommand):
     def export_proposal_workflow_step_instances(self):
         """Export where each proposal stands in its call's workflow."""
         rows = []
-        for instance in ProposalWorkflowStepInstance.objects.select_related(
-            "proposal", "call_step", "completed_by", "run"
-        ).order_by("proposal_id", "order", "id"):
+        for instance in (
+            ProposalWorkflowStepInstance.objects.select_related(
+                "proposal", "call_step", "completed_by", "run"
+            )
+            .prefetch_related("input_steps")
+            .order_by("proposal_id", "order", "id")
+        ):
             rows.append(
                 {
                     "uuid": instance.uuid.hex,
@@ -2436,6 +2440,9 @@ class Command(BaseCommand):
                     else None,
                     "internal_notes": instance.internal_notes,
                     "run_uuid": instance.run.uuid.hex if instance.run_id else None,
+                    # The steps it reads, as fixed with the proposal's path:
+                    # they may differ from the call step's inputs today.
+                    "input_steps": sorted(s.key for s in instance.input_steps.all()),
                     "created": _iso(instance.created),
                 }
             )

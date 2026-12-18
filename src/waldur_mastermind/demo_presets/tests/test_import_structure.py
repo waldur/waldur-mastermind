@@ -75,7 +75,7 @@ from waldur_mastermind.policy.models import (
     SlurmPeriodicUsagePolicy,
 )
 from waldur_mastermind.policy.tests import factories as policy_factories
-from waldur_mastermind.proposal import call_templates, contributions
+from waldur_mastermind.proposal import call_templates, contributions, workflow_service
 from waldur_mastermind.proposal.enums import (
     COIDetectionMethods,
     COIStatuses,
@@ -4504,11 +4504,13 @@ class ImportWorkflowEngineStateTest(TestCase):
         if os.path.exists(self.temp_dir):
             shutil.rmtree(self.temp_dir)
 
-    def _run(self, data):
+    def _run(self, data, **options):
         with open(self.test_file_path, "w") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
         output = StringIO()
-        call_command("import_structure", input=self.test_file_path, stdout=output)
+        call_command(
+            "import_structure", input=self.test_file_path, stdout=output, **options
+        )
         return output.getvalue()
 
     def test_seeds_step_config_and_instances(self):
@@ -4564,6 +4566,161 @@ class ImportWorkflowEngineStateTest(TestCase):
         # The active instance keeps the proposal's workflow_step pointer in sync.
         proposal.refresh_from_db()
         self.assertEqual(proposal.workflow_step, "expert_review")
+
+    def _reading_call(self):
+        """A proposal on a call whose expert review reads the administrative
+        check, as a call manager would have set it."""
+        proposal = proposal_factories.ProposalFactory()
+        self._run(
+            {
+                "call_workflow_steps": [
+                    {
+                        "call_uuid": proposal.round.call.uuid.hex,
+                        "step": "expert_review",
+                        "is_enabled": True,
+                        "input_steps": ["administrative_check"],
+                    },
+                ],
+            }
+        )
+        return proposal
+
+    def _instances(self, proposal, review_row=None, **options):
+        return self._run(
+            {
+                "proposal_workflow_step_instances": [
+                    {
+                        "uuid": "cf000000000000000000000000000011",
+                        "proposal_uuid": proposal.uuid.hex,
+                        "step": "administrative_check",
+                        "status": "completed",
+                        "outcome": "eligible",
+                    },
+                    {
+                        "uuid": "cf000000000000000000000000000012",
+                        "proposal_uuid": proposal.uuid.hex,
+                        "step": "expert_review",
+                        "status": "active",
+                        **(review_row or {}),
+                    },
+                ],
+            },
+            **options,
+        )
+
+    def _input_keys(self, instance_uuid):
+        instance = ProposalWorkflowStepInstance.objects.get(uuid=instance_uuid)
+        return sorted(step.key for step in instance.input_steps.all())
+
+    def test_an_instance_reads_its_call_steps_inputs(self):
+        # As submission fixes them: a preset proposal's reviewers read the
+        # steps before theirs, as a proposal submitted now would.
+        proposal = self._reading_call()
+        self._instances(proposal)
+        self.assertEqual(
+            self._input_keys("cf000000000000000000000000000012"),
+            ["administrative_check"],
+        )
+        self.assertEqual(self._input_keys("cf000000000000000000000000000011"), [])
+        # The engine finds the input through them.
+        review = ProposalWorkflowStepInstance.objects.get(
+            uuid="cf000000000000000000000000000012"
+        )
+        self.assertEqual(
+            [i.step for i in contributions.input_instances(review)],
+            ["administrative_check"],
+        )
+
+    def test_an_instance_reads_the_inputs_its_row_names(self):
+        # A proposal's path was fixed when it was submitted: an export keeps
+        # it, though the call step has changed since.
+        proposal = self._reading_call()
+        self._instances(proposal, {"input_steps": ["technical_assessment"]})
+        self.assertEqual(
+            self._input_keys("cf000000000000000000000000000012"),
+            ["technical_assessment"],
+        )
+
+    def test_an_updated_instance_keeps_its_inputs_unless_its_row_names_them(self):
+        # Its inputs were fixed when its proposal was submitted; the call
+        # step reading something else since does not change them.
+        proposal = self._reading_call()
+        self._instances(proposal, {"input_steps": ["technical_assessment"]})
+        self._instances(proposal, update=True)
+        self.assertEqual(
+            self._input_keys("cf000000000000000000000000000012"),
+            ["technical_assessment"],
+        )
+        self._instances(proposal, {"input_steps": []}, update=True)
+        self.assertEqual(self._input_keys("cf000000000000000000000000000012"), [])
+
+    def test_an_instance_moved_to_another_step_reads_that_steps_inputs(self):
+        # Its old inputs belong to the step it was: moved by an update that
+        # names none, it takes those of the step it is now.
+        proposal = self._reading_call()
+        self._instances(proposal, {"input_steps": ["technical_assessment"]})
+        call = proposal.round.call
+        CallWorkflowStep.objects.get(call=call, key="panel_review").input_steps.set(
+            [CallWorkflowStep.objects.get(call=call, key="expert_review")]
+        )
+        self._instances(proposal, {"step": "panel_review"}, update=True)
+        self.assertEqual(
+            self._input_keys("cf000000000000000000000000000012"), ["expert_review"]
+        )
+
+    def test_an_export_of_a_reordered_call_imports_with_its_inputs(self):
+        # Submitted while its review read the administrative check; then the
+        # call's review stopped reading it and the check moved after it. The
+        # export names the check, which the call now orders after the review:
+        # the row imports, and the instance keeps the input. (The importer
+        # orders instances by the call's current order, so the engine does
+        # not read it.)
+        proposal = proposal_factories.ProposalFactory()
+        call = proposal.round.call
+        review = CallWorkflowStep.objects.get(call=call, key="expert_review")
+        check = CallWorkflowStep.objects.get(call=call, key="administrative_check")
+        review.input_steps.set([check])
+        workflow_service.create_step_instances(proposal)
+        instance = ProposalWorkflowStepInstance.objects.get(
+            proposal=proposal, call_step=review
+        )
+        review.input_steps.clear()
+        CallWorkflowStep.check_reader_order(check.pk, 99)
+        check.order = 99
+        check.save(update_fields=["order"])
+
+        exported = os.path.join(self.temp_dir, "exported.json")
+        call_command("export_structure", "-o", exported, stdout=StringIO())
+        with open(exported) as f:
+            rows = [
+                row
+                for row in json.load(f)["proposal_workflow_step_instances"]
+                if row["proposal_uuid"] == proposal.uuid.hex
+            ]
+        ProposalWorkflowStepInstance.objects.filter(proposal=proposal).delete()
+
+        output = self._run({"proposal_workflow_step_instances": rows})
+        self.assertNotIn("Failed to import", output)
+        self.assertEqual(
+            ProposalWorkflowStepInstance.objects.filter(proposal=proposal).count(),
+            len(rows),
+        )
+        self.assertEqual(self._input_keys(instance.uuid.hex), ["administrative_check"])
+
+    def test_an_instance_naming_an_input_it_cannot_read_is_not_imported(self):
+        proposal = self._reading_call()
+        for input_steps in (["no_such_step"], ["expert_review"]):
+            output = self._instances(proposal, {"input_steps": input_steps})
+            self.assertIn(
+                "Failed to import workflow step instance "
+                "cf000000000000000000000000000012",
+                output,
+            )
+            self.assertFalse(
+                ProposalWorkflowStepInstance.objects.filter(
+                    uuid="cf000000000000000000000000000012"
+                ).exists()
+            )
 
     def test_an_active_step_is_due_as_the_engine_makes_it(self):
         proposal = proposal_factories.ProposalFactory()
