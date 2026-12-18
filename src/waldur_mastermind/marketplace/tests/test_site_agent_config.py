@@ -1568,12 +1568,102 @@ class SiteAgentOfferingConfigTest(test.APITestCase):
                 "customer_prefix": "",
                 "project_prefix": "",
                 "allocation_prefix": "",
-                "qos_downscaled": "limited",
-                "qos_paused": "paused",
                 "qos_default": "normal",
                 "enable_user_homedir_account_creation": False,
             },
         )
+
+    def _use_slurm_roles(self, **settings):
+        self.slurm_offering.agent_configuration = {
+            "order_processing_backend": "slurm",
+            "membership_sync_backend": "slurm",
+            "reporting_backend": "slurm",
+            "backend_settings": {
+                "default_account": "root",
+                "customer_prefix": "c_",
+                "project_prefix": "p_",
+                "allocation_prefix": "a_",
+                **settings,
+            },
+        }
+        self.slurm_offering.plugin_options = {}
+        self.slurm_offering.save()
+
+    def _use_legacy(self, **settings):
+        self.slurm_offering.agent_configuration = (
+            {"backend_settings": settings} if settings else {}
+        )
+        self.slurm_offering.plugin_options = {}
+        self.slurm_offering.save()
+
+    def test_qos_swap_settings_the_offering_leaves_out_are_not_served(self):
+        # The SLURM plugin's default for both is none: no QoS swap (#1684).
+        for name, use in (
+            ("legacy", self._use_legacy),
+            ("roles", self._use_slurm_roles),
+        ):
+            with self.subTest(name):
+                use()
+                settings = self._config()["offering"]["backend_settings"]
+                self.assertNotIn("qos_downscaled", settings)
+                self.assertNotIn("qos_paused", settings)
+                self.assertEqual(settings["qos_default"], "normal")
+                self.assertEqual(
+                    self._config()["offering"], self._generated_without_placeholders()
+                )
+
+    def test_qos_swap_settings_the_offering_sets_are_served(self):
+        for name, use in (
+            ("legacy", self._use_legacy),
+            ("roles", self._use_slurm_roles),
+        ):
+            with self.subTest(name):
+                use(qos_downscaled="slow", qos_paused="stop")
+                settings = self._config()["offering"]["backend_settings"]
+                self.assertEqual(settings["qos_downscaled"], "slow")
+                self.assertEqual(settings["qos_paused"], "stop")
+
+    def test_legacy_plugin_options_qos_swap_settings_are_served(self):
+        self._use_legacy()
+        self.slurm_offering.plugin_options = {"qos_paused": "stop"}
+        self.slurm_offering.save()
+
+        settings = self._config()["offering"]["backend_settings"]
+
+        self.assertEqual(settings["qos_paused"], "stop")
+        self.assertNotIn("qos_downscaled", settings)
+
+    def test_skip_qos_swap_leaves_qos_default_out(self):
+        # The agent refuses qos_default alongside skip_qos_swap.
+        skip = {"qos_management": {"enabled": True, "skip_qos_swap": True}}
+        for name, use in (
+            ("legacy", self._use_legacy),
+            ("roles", self._use_slurm_roles),
+        ):
+            with self.subTest(name):
+                use(**skip)
+                offering = self._config()["offering"]
+                for key in ("qos_default", "qos_downscaled", "qos_paused"):
+                    self.assertNotIn(key, offering["backend_settings"])
+                self.assertEqual(offering, self._generated_without_placeholders())
+
+    def test_skip_qos_swap_keeps_a_qos_default_the_offering_sets(self):
+        # Waldur serves what the offering says; the consistency check reports it.
+        self._use_slurm_roles(
+            qos_management={"enabled": True, "skip_qos_swap": True},
+            qos_default="gold",
+        )
+
+        settings = self._config()["offering"]["backend_settings"]
+
+        self.assertEqual(settings["qos_default"], "gold")
+
+    def test_qos_default_stays_when_skip_qos_swap_is_off(self):
+        self._use_slurm_roles(qos_management={"enabled": True, "skip_qos_swap": False})
+
+        settings = self._config()["offering"]["backend_settings"]
+
+        self.assertEqual(settings["qos_default"], "normal")
 
     def test_legacy_offering_keeps_a_hostname_it_sets(self):
         offering = self._config()["offering"]

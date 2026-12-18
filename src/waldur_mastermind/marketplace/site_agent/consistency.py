@@ -70,6 +70,7 @@ RULE_SLURM_BILLING_TYPE = "slurm_component_billing_type"
 RULE_DWDI_NODE_COMPONENT = "dwdi_node_component"
 RULE_DWDI_UNIT_FACTOR_REPORTING = "dwdi_unit_factor_reporting"
 RULE_CLUSTER_NAME = "slurm_cluster_name"
+RULE_SLURM_QOS_SWAP = "slurm_qos_swap"
 RULE_REQUIRED_SETTING = "required_backend_setting"
 RULE_PLAN_PRICES = "plan_component_price"
 
@@ -79,6 +80,7 @@ RULES = (
     RULE_DWDI_NODE_COMPONENT,
     RULE_DWDI_UNIT_FACTOR_REPORTING,
     RULE_CLUSTER_NAME,
+    RULE_SLURM_QOS_SWAP,
     RULE_REQUIRED_SETTING,
     RULE_PLAN_PRICES,
 )
@@ -128,6 +130,17 @@ class _Document:
             path
             for parameter in _sequence(document.get("parameters"))
             if isinstance(parameter, dict)
+            for path in _sequence(parameter.get("paths"))
+            if isinstance(path, str)
+        }
+        self.always_filled = {
+            path
+            for parameter in _sequence(document.get("parameters"))
+            if isinstance(parameter, dict)
+            and (
+                parameter.get("required", True)
+                or parameter.get("default") not in (None, "")
+            )
             for path in _sequence(parameter.get("paths"))
             if isinstance(path, str)
         }
@@ -198,6 +211,12 @@ class _Document:
 
     def filled_by_parameter(self, path: str) -> bool:
         return path in self.targets
+
+    def always_filled_by_parameter(self, path: str) -> bool:
+        """Whether a parameter fills the path on every creation: it is
+        required or has a non-empty default. An optional one may be left
+        empty, which leaves the path out."""
+        return path in self.always_filled
 
     def setting(self, name: str) -> tuple[Any, str]:
         return self.settings.get(name, (None, f"{SETTINGS_PATH}.{name}"))
@@ -468,6 +487,42 @@ def _cluster_name(doc: _Document) -> Iterator[dict]:
         )
 
 
+def _slurm_qos_swap(doc: _Document) -> Iterator[dict]:
+    """SLURM's QoS-swap settings are left unset when skip_qos_swap is set.
+
+    Error: the agent refuses to load an offering whose qos_management sets
+    skip_qos_swap alongside qos_paused, qos_downscaled or qos_default, as it
+    would never apply them. A setting a required template parameter, or one
+    with a default, fills counts as set; an optional one may be left empty, and
+    the rules check the value given when the offering is created. A
+    skip_qos_swap a parameter fills cannot be checked.
+
+    A value of only spaces counts as set: the agent refuses it all the same.
+    """
+    if not doc.runs(SLURM_BACKEND):
+        return
+    qos_management = _mapping(doc.setting("qos_management")[0])
+    if not site_agent_configuration.skips_qos_swap({"qos_management": qos_management}):
+        return
+    for setting in site_agent_configuration.SLURM_QOS_SWAP_SETTINGS:
+        value, path = doc.setting(setting)
+        by_parameter = doc.always_filled_by_parameter(path)
+        if value in (None, "") and not by_parameter:
+            continue
+        fix = (
+            f"Make the parameter that fills {setting} optional, without a default."
+            if by_parameter
+            else f"Remove {setting}."
+        )
+        yield finding(
+            RULE_SLURM_QOS_SWAP,
+            ERROR,
+            path,
+            f"qos_management.skip_qos_swap is set, so the agent never applies "
+            f"{setting} and refuses to load the offering. {fix}",
+        )
+
+
 def _required_settings(doc: _Document) -> Iterator[dict]:
     """Every backend's required settings, other than secrets, are set.
 
@@ -551,6 +606,7 @@ _CHECKS: tuple[Callable[[_Document], Iterator[dict]], ...] = (
     _dwdi_node_component,
     _dwdi_unit_factor_reporting,
     _cluster_name,
+    _slurm_qos_swap,
     _required_settings,
     _plan_prices,
 )

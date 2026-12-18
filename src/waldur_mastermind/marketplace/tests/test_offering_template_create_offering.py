@@ -546,6 +546,34 @@ class ShippedPresetsCreateOfferingTest(BaseCreateOfferingTest):
             sorted(offering.components.values_list("type", flat=True)), ["cpu", "mem"]
         )
 
+    def test_slurm_preset_leaves_qos_swap_off_unless_given(self):
+        # SLURM has no QoS named limited or paused unless the site adds it (#1684).
+        template = self.load("slurm")
+        response = self.create_offering(template, parameters={"cluster_name": "alps"})
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        offering = models.Offering.objects.get(uuid=response.data["offering_uuid"])
+        settings = offering.agent_configuration["backend_settings"]
+        self.assertNotIn("qos_downscaled", settings)
+        self.assertNotIn("qos_paused", settings)
+        self.assertEqual(settings["qos_default"], "normal")
+
+    def test_slurm_preset_takes_the_qos_swap_names_given(self):
+        template = self.load("slurm")
+        response = self.create_offering(
+            template,
+            name="Eiger",
+            parameters={
+                "cluster_name": "eiger",
+                "qos_downscaled": "slow",
+                "qos_paused": "stop",
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        offering = models.Offering.objects.get(uuid=response.data["offering_uuid"])
+        settings = offering.agent_configuration["backend_settings"]
+        self.assertEqual(settings["qos_downscaled"], "slow")
+        self.assertEqual(settings["qos_paused"], "stop")
+
     def test_slurm_preset_refuses_unknown_username_policy(self):
         template = self.load("slurm")
         response = self.create_offering(

@@ -42,6 +42,8 @@ When actions are triggered:
 2. `request_slurm_resource_pausing` → Site agent applies `qos_paused` (e.g., "paused")
 3. Normal state → Site agent applies `qos_default` (e.g., "normal")
 
+`qos_downscaled` and `qos_paused` have no default: an offering that leaves one unset gets no QoS swap for that action, and Waldur does not fill one in. Set them to QoS names that exist on the cluster.
+
 The policy does not set fairshare. SLURM compares fairshare only between sibling accounts, and the allocation account the policy manages usually has none, so a value set there would not change scheduling. Shares stay as the site sets them; values written by policies before this change remain on the cluster until changed by hand.
 
 ### Evaluation Lifecycle and Concurrency

@@ -82,15 +82,33 @@ SLURM_BACKEND = "slurm"
 
 # SLURM settings the agent configuration generator always writes, with these
 # defaults where the offering sets none: an offering never lacks them.
+# qos_downscaled and qos_paused are not among them: the plugin's default for
+# both is none, which means the agent never swaps an account's QoS on
+# downscaling or pausing. Filling one in would make the agent switch accounts
+# to a QoS the cluster may not have.
 SLURM_SETTING_DEFAULTS = {
     "default_account": "root",
     "customer_prefix": "",
     "project_prefix": "",
     "allocation_prefix": "",
-    "qos_downscaled": "limited",
-    "qos_paused": "paused",
     "qos_default": "normal",
 }
+
+# The SLURM settings the generator writes, in this order: those in
+# SLURM_SETTING_DEFAULTS always, the rest only where the offering sets them.
+SLURM_GENERATED_SETTINGS = (
+    "default_account",
+    "customer_prefix",
+    "project_prefix",
+    "allocation_prefix",
+    "qos_downscaled",
+    "qos_paused",
+    "qos_default",
+)
+
+# SLURM's settings for the account-QoS swap, which qos_management.skip_qos_swap
+# turns off: the plugin refuses an offering that sets any of them alongside it.
+SLURM_QOS_SWAP_SETTINGS = ("qos_downscaled", "qos_paused", "qos_default")
 
 # Settings the agent configuration generator used to read from plugin_options,
 # where no serializer declares them. They belong in backend_settings.
@@ -105,6 +123,21 @@ LEGACY_PLUGIN_OPTIONS_SETTINGS = (
     "hostname",
     "enable_user_homedir_account_creation",
 )
+
+
+def skips_qos_swap(settings: Any) -> bool:
+    """Whether SLURM backend settings turn the account-QoS swap off.
+
+    With qos_management.skip_qos_swap the agent never applies qos_default,
+    qos_downscaled or qos_paused, and refuses to load an offering that sets
+    any of them.
+    """
+    if not isinstance(settings, dict):
+        return False
+    qos_management = settings.get("qos_management")
+    return isinstance(qos_management, dict) and bool(
+        qos_management.get("skip_qos_swap")
+    )
 
 
 @functools.cache
