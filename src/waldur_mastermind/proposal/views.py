@@ -96,6 +96,7 @@ from waldur_mastermind.marketplace.shared.public_access import (
 )
 from waldur_mastermind.proposal import (
     activity,
+    administrative_checks,
     affinity_scoring,
     applicant_capacity,
     archive,
@@ -2020,6 +2021,8 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         ],
         # The kinds are code, the same for every call.
         "workflow_step_kinds": [access.authenticated()],
+        # The checks are code, the same for every call.
+        "administrative_check_catalog": [access.authenticated()],
         "dashboard_stats": [
             access.owned(
                 "Counts over the calls where the caller holds the call "
@@ -5010,6 +5013,29 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
     # The kinds are code, the same for every call.
     workflow_step_kinds_permissions = []
 
+    @extend_schema(
+        description=(
+            "List the automatic administrative checks a call may run "
+            "(administrative_checks): their keys, what each checks and the "
+            "parameters it takes. They inform the administrative check and "
+            "never refuse a submission. For the call configuration UI."
+        ),
+        responses={
+            status.HTTP_200_OK: serializers.AdministrativeCheckCatalogSerializer(
+                many=True
+            )
+        },
+    )
+    @decorators.action(detail=False, methods=["get"])
+    def administrative_check_catalog(self, request):
+        serializer = serializers.AdministrativeCheckCatalogSerializer(
+            submission_checks.administrative_check_catalog(), many=True
+        )
+        return response.Response(serializer.data, status=status.HTTP_200_OK)
+
+    # The checks are code, the same for every call.
+    administrative_check_catalog_permissions = []
+
     # Call Manager Compliance Endpoints
     compliance_overview_permissions = [
         proposal_permissions.support_can_read(
@@ -7329,6 +7355,18 @@ STEP_CHECKLIST_ANSWER_PARAMETERS = [
 ]
 
 
+def _schedule_administrative_checks(proposal):
+    """Run the call's automatic administrative checks on ``proposal`` once
+    the submission is committed. They inform the administrative check: the
+    submission never waits for them, nor fails with them."""
+    if not administrative_checks.runs_checks(proposal.round.call):
+        return
+    proposal_uuid = proposal.uuid.hex
+    transaction.on_commit(
+        lambda: tasks.run_administrative_checks.delay(proposal_uuid), robust=True
+    )
+
+
 class ProposalViewSet(
     FacetsMixin,
     UserChecklistMixin,
@@ -7370,6 +7408,7 @@ class ProposalViewSet(
             )
         ],
         "workflow_timeline": [CALL_TEAM_VIEW],
+        "administrative_checks": [CALL_TEAM_VIEW],
         "workflow_mails": [CALL_TEAM_VIEW],
         "preview_roles": [CALL_TEAM_VIEW],
         "preview_as": [CALL_TEAM_VIEW],
@@ -8015,6 +8054,7 @@ class ProposalViewSet(
                 proposal.uuid, previous_state, proposal.state
             )
         tasks.notify_call_managers_about_new_proposal_submission.delay(proposal.uuid)
+        _schedule_administrative_checks(proposal)
         return response.Response(
             "Proposal has been submitted.",
             status=status.HTTP_200_OK,
@@ -8927,6 +8967,11 @@ class ProposalViewSet(
         reviewer_only = proposal_permissions.reads_as_reviewer_only(user, proposal)
         return {
             "request": request,
+            # The automatic administrative check results on the eligibility
+            # step: the call team's, never the applicant team's.
+            "can_view_administrative_checks": (
+                proposal_permissions.user_reads_administrative_checks(user, proposal)
+            ),
             "can_view_internal_notes": can_view_internal_notes,
             # The score a step's threshold reads is the call team's alone.
             "can_view_step_scores": proposal_permissions.user_can_view_step_scores(
@@ -9036,6 +9081,68 @@ class ProposalViewSet(
                 workflow_observability.proposal_timeline(proposal, user)
             ).data
         )
+
+    @extend_schema(
+        summary="Results of the proposal's automatic administrative checks",
+        description=(
+            "The latest result of each automatic administrative check the "
+            "call runs (Call.administrative_checks): pass, warning or fail, "
+            "with a detail and what it was worked out from. They inform the "
+            "administrative check and decide nothing. For those who "
+            "configure the proposal's call, staff and support; not for its "
+            "applicant team."
+        ),
+        request=None,
+        responses={
+            200: serializers.ProposalAdministrativeCheckResultSerializer(many=True)
+        },
+    )
+    @decorators.action(detail=True, methods=["get"])
+    def administrative_checks(self, request, uuid=None):
+        proposal = self._call_team_proposal(request)
+        return response.Response(
+            serializers.ProposalAdministrativeCheckResultSerializer(
+                proposal.administrative_check_results.all(), many=True
+            ).data
+        )
+
+    @extend_schema(
+        summary="Run the proposal's automatic administrative checks again",
+        description=(
+            "Run the automatic administrative checks the call configures on "
+            "a submitted proposal now, replacing their stored results, e.g. "
+            "after a team member updated their profile. Returns the results "
+            "to whoever reads them (as administrative-checks does), null to "
+            "anyone else. For the call's managers; they never change the "
+            "proposal."
+        ),
+        request=None,
+        responses={200: serializers.RunAdministrativeChecksResponseSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def run_administrative_checks(self, request, uuid=None):
+        proposal = self.get_object()
+        if proposal.state == ProposalStates.DRAFT:
+            raise exceptions.ValidationError(
+                {"detail": _("The checks run once the proposal is submitted.")}
+            )
+        results = administrative_checks.run_and_store(proposal)
+        if not proposal_permissions.user_reads_administrative_checks(
+            request.user, proposal
+        ):
+            # Who drives the workflow without configuring the call runs the
+            # checks; their results are the call team's to read.
+            results = None
+        return response.Response(
+            serializers.RunAdministrativeChecksResponseSerializer(
+                {"results": results}
+            ).data,
+            status=status.HTTP_200_OK,
+        )
+
+    run_administrative_checks_permissions = [
+        proposal_permissions.can_run_administrative_checks
+    ]
 
     def _call_team_proposal(self, request):
         """The proposal, for those who configure its call, staff and
@@ -10853,6 +10960,9 @@ class ProposalViewSet(
                 closed = workflow_service.submit_changes(proposal, request.user)
             except workflow_service.ChangeRequestError as e:
                 raise exceptions.ValidationError({"detail": str(e)})
+        if pending[0].step_instance.run_id is None:
+            # The team or the forms may have changed with the proposal.
+            _schedule_administrative_checks(proposal)
         return response.Response(
             serializers.ProposalChangeRequestSerializer(
                 closed, many=True, context=self._change_request_context(proposal)

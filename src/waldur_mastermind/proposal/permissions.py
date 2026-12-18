@@ -1755,6 +1755,46 @@ def can_advance_workflow_step(request, view, obj=None):
 can_advance_workflow_step.sources = ["*"]
 
 
+@access.describes(
+    access.any_of(
+        access.staff(),
+        access.custom(
+            "The call's managers and the organisers of its managing "
+            "organisation who drive its proposals through the workflow "
+            "(manages_call_workflow), never from the proposal's applicant team."
+        ),
+    ),
+    needs_object=True,
+)
+def can_run_administrative_checks(request, view, obj=None):
+    """Run a proposal's automatic administrative checks again: staff and the
+    call's managers and organisers driving its workflow, not from its
+    applicant team."""
+    if obj is None:
+        return
+    if has_staff_access(request):
+        return
+    if not manages_proposal_workflow(request.user, obj):
+        raise exceptions.PermissionDenied(
+            "Only the call's managers can run the administrative checks."
+        )
+
+
+def user_reads_administrative_checks(user, proposal) -> bool:
+    """Whether ``user`` reads ``proposal``'s administrative check results:
+    staff and support, and those who configure its call (UPDATE_CALL on the
+    call, its managing organisation or the customer running it) unless on
+    the applicant team -- never the applicant team, the reviewers or the
+    panel."""
+    if user is None or user.is_anonymous:
+        return False
+    if user.is_staff or user.is_support:
+        return True
+    if proposal_roles.is_on_applicant_team(user, proposal):
+        return False
+    return configurable_call_ids(user).filter(pk=proposal.round.call_id).exists()
+
+
 def user_can_request_changes(user, proposal, call_step) -> bool:
     """Whether ``user`` may send ``proposal`` back to its applicant from
     ``call_step``: staff, and whoever acts on the step -- the call's

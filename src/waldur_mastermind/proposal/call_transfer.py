@@ -51,6 +51,7 @@ from waldur_mastermind.proposal import (
     models,
     notification_overrides,
     proposal_roles,
+    submission_checks,
     utils,
 )
 from waldur_mastermind.proposal.enums import (
@@ -910,6 +911,38 @@ class _Importer:
             values.get(_CALL_REFERENCE_CODE), f"call.{_CALL_REFERENCE_CODE}"
         )
         self._assign(call, values, "call", _CALL_EXCLUDED)
+        if "administrative_checks" in values:
+            # Validated as the call API validates it, except that a check this
+            # portal does not run is dropped with a warning: a document from
+            # another portal, or a call saved before a check was removed, may
+            # still name it, and that must not stop the copy.
+            checks = values["administrative_checks"]
+            if isinstance(checks, list):
+                kept = []
+                for entry in checks:
+                    key = entry.get("key") if isinstance(entry, dict) else None
+                    if (
+                        isinstance(key, str)
+                        and submission_checks.get_administrative_check(key) is None
+                    ):
+                        self.warn(
+                            gettext(
+                                "The administrative check %s is not available "
+                                "here and was left out."
+                            )
+                            % key
+                        )
+                        continue
+                    kept.append(entry)
+                checks = kept
+            try:
+                call.administrative_checks = (
+                    submission_checks.validate_administrative_checks_config(checks)
+                )
+            except serializers.ValidationError as e:
+                raise serializers.ValidationError(
+                    {"call.administrative_checks": e.detail}
+                )
         if reference_code:
             max_length = models.Call._meta.get_field("backend_id").max_length
             if len(reference_code) > max_length:

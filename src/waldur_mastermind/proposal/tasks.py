@@ -23,6 +23,7 @@ from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.proposal import (
     activity,
+    administrative_checks,
     archive,
     bulk_decisions,
     call_team,
@@ -514,6 +515,20 @@ def notify_call_managers_about_new_proposal_submission(proposal_uuid):
     # Logged and kept as sent, as the applicant's mail of the same
     # submission is: the call team reads both on the proposal's timeline.
     deliver_all(new_submission_mails(proposal))
+
+
+@shared_task(name="waldur_mastermind.proposal.run_administrative_checks")
+def run_administrative_checks(proposal_uuid):
+    """Run the call's automatic administrative checks on a submitted proposal
+    and store their results (``administrative_checks.run_and_store``)."""
+    proposal = (
+        proposal_models.Proposal.objects.filter(uuid=proposal_uuid)
+        .select_related("round__call")
+        .first()
+    )
+    if proposal is None or proposal.state == ProposalStates.DRAFT:
+        return
+    administrative_checks.run_and_store(proposal)
 
 
 def new_submission_mails(proposal):

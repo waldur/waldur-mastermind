@@ -1113,6 +1113,35 @@ class EligibilityReasonCodes:
     )
 
 
+class AdministrativeCheckStatuses:
+    """The verdict of an automatic administrative check on a proposal.
+
+    A check informs whoever does the administrative check; none of these
+    decides anything. ``warning`` is a check that could not tell -- a value
+    missing, or the check itself failing to run.
+    """
+
+    PASS = "pass"
+    WARNING = "warning"
+    FAIL = "fail"
+
+    CHOICES = (
+        (PASS, "Pass"),
+        (WARNING, "Warning"),
+        (FAIL, "Fail"),
+    )
+
+    # Worst last: a check over several people reports the worst of theirs.
+    SEVERITY = {PASS: 0, WARNING: 1, FAIL: 2}
+
+    @classmethod
+    def worst(cls, statuses, default=PASS):
+        statuses = list(statuses)
+        if not statuses:
+            return default
+        return max(statuses, key=cls.SEVERITY.__getitem__)
+
+
 class BudgetEnforcement:
     """How a call holds its allocation decisions to its resource budgets.
 

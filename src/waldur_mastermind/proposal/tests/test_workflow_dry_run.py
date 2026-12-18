@@ -1455,6 +1455,18 @@ class CompleterTest(test.APITestCase):
         self.assertEqual(run.completer(mock.Mock(call_step=call_step)), first)
 
 
+class AdministrativeChecksTest(DryRunMixin, test.APITestCase):
+    def test_a_stale_administrative_check_does_not_stop_the_run(self):
+        # An import refuses this configuration; the run, which makes its copy
+        # by an import, does not consult the administrative checks.
+        call = self.import_template("regular_access")
+        models.Call.objects.filter(pk=call.pk).update(
+            administrative_checks=[{"key": "no_longer_registered"}]
+        )
+
+        self.ok(call)
+
+
 class LaterFeaturesTest(DryRunMixin, test.APITestCase):
     """Round steps, the steps after the award, budgets and domain panels."""
 
