@@ -534,6 +534,12 @@ List the deployment's micro-apps in the quick shortcuts menu, to the users each 
 
 Scope: deployment (one value for the whole portal)
 
+## user.show_notification_inbox
+
+Show users the notifications sent to them: a tab in the profile, a bell in the top bar and a count on the dashboard.
+
+Scope: user (can also be turned on for selected users by feature rules)
+
 ## user.show_slug
 
 Enable display of slug field in user summary.
