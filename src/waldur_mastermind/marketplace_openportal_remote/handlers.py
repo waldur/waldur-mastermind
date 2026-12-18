@@ -5,6 +5,7 @@ from django.db.models.signals import post_save
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.usage import utils as usage_utils
 from waldur_mastermind.marketplace_openportal_remote import PLUGIN_NAME
 
@@ -146,7 +147,9 @@ def sync_offering_resource_options(sender, instance, **kwargs):
 
         try:
             # 2. Save the instance
-            offering.save(update_fields=["resource_options"])
+            catalog_services.write_mirrored_fields(
+                row=offering, values={"resource_options": offering.resource_options}
+            )
         finally:
             # 3. Reconnect the receiver
             post_save.connect(
