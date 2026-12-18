@@ -72,6 +72,11 @@ the offering's settings
     transaction, records them (``LoadedOffering``) and reports, archives or
     deletes the ones the file removed (``PRUNE_MODES``);
     ``export_offering_catalogue`` writes such a file.
+``mirrors`` -- offerings that mirror another source (a remote Waldur)
+    ``remove_mirrored_components``, ``archive_mirrored_plans`` and
+    ``archive_mirrored_offerings`` write what the mirror's source dropped,
+    exactly as the app keeping the mirror wrote it itself: without the
+    guards, cascades or signal handlers of the provider's commands.
 ``_common``
     ``OfferingActor`` and the offering row lock the others share.
 ``check_endpoint_url``
@@ -137,6 +142,11 @@ from waldur_mastermind.marketplace.catalog.services.configuration import (  # no
 from waldur_mastermind.marketplace.catalog.services.importing import (  # noqa: F401
     OfferingImport,
     import_offering_document,
+)
+from waldur_mastermind.marketplace.catalog.services.mirrors import (  # noqa: F401
+    archive_mirrored_offerings,
+    archive_mirrored_plans,
+    remove_mirrored_components,
 )
 from waldur_mastermind.marketplace.catalog.services.offerings import (  # noqa: F401
     OFFERING_STATE_ACTIONS,

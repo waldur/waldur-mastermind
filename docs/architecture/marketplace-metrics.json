@@ -179,7 +179,7 @@
       "target": "all services, events, pricing",
       "ratchet": {
         "pyright_files": {
-          "value": 55,
+          "value": 56,
           "better": "higher"
         }
       },
