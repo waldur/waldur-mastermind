@@ -750,6 +750,51 @@ class RemoveOfferingComponentTest(test.APITestCase):
         self.assertTrue(self.offering.components.exists())
 
 
+class MirroredOfferingWritesTest(test.APITestCase):
+    """The writes of a mirror, as its app made them (#1563)."""
+
+    def setUp(self):
+        self.offering = factories.OfferingFactory()
+
+    def test_components_of_the_given_types_are_deleted(self):
+        factories.OfferingComponentFactory(offering=self.offering, type="cpu")
+        factories.OfferingComponentFactory(offering=self.offering, type="gpu")
+
+        catalog_services.remove_mirrored_components(
+            offering=self.offering, types={"gpu"}
+        )
+
+        self.assertEqual(
+            list(self.offering.components.values_list("type", flat=True)), ["cpu"]
+        )
+
+    def test_plans_with_the_given_backend_ids_are_archived_and_returned(self):
+        gone = factories.PlanFactory(offering=self.offering, backend_id="gone")
+        kept = factories.PlanFactory(offering=self.offering, backend_id="kept")
+
+        archived = catalog_services.archive_mirrored_plans(
+            offering=self.offering, backend_ids={"gone"}
+        )
+
+        self.assertEqual(archived, [gone])
+        gone.refresh_from_db()
+        kept.refresh_from_db()
+        self.assertTrue(gone.archived)
+        self.assertFalse(kept.archived)
+
+    def test_offerings_are_archived(self):
+        other = factories.OfferingFactory()
+
+        catalog_services.archive_mirrored_offerings(
+            catalog_models.Offering.objects.filter(pk=self.offering.pk)
+        )
+
+        self.offering.refresh_from_db()
+        other.refresh_from_db()
+        self.assertEqual(self.offering.state, OfferingStates.ARCHIVED)
+        self.assertNotEqual(other.state, OfferingStates.ARCHIVED)
+
+
 class SwitchOfferingBillingModeTest(test.APITestCase):
     def setUp(self):
         self.offering = factories.OfferingFactory(type=BASIC_OFFERING)

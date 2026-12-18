@@ -346,7 +346,9 @@ class OfferingPullTask(BackgroundPullTask):
             remote_component_types_map.keys()
         )
         if stale_component_types:
-            local_offering.components.filter(type__in=stale_component_types).delete()
+            catalog_services.remove_mirrored_components(
+                offering=local_offering, types=stale_component_types
+            )
             logger.info(
                 "Components %s of offering %s have been deleted",
                 stale_component_types,
@@ -393,9 +395,9 @@ class OfferingPullTask(BackgroundPullTask):
         stale_plans = set(local_plan_uuids) - set(remote_plans_map.keys())
         existing_plans = set(local_plan_uuids) & set(remote_plans_map.keys())
 
-        for stale_plan in local_offering.plans.filter(backend_id__in=stale_plans):
-            stale_plan.archived = True
-            stale_plan.save()
+        for stale_plan in catalog_services.archive_mirrored_plans(
+            offering=local_offering, backend_ids=stale_plans
+        ):
             logger.info(
                 "Plan %s of offering %s has been archived",
                 stale_plan,

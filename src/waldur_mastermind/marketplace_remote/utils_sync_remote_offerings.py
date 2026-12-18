@@ -20,7 +20,8 @@ from waldur_core.core.client import (
 if TYPE_CHECKING:
     from waldur_api_client.models.public_offering_details import PublicOfferingDetails
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.enums import REMOTE_OFFERING, OfferingStates
+from waldur_mastermind.marketplace.catalog import services as catalog_services
+from waldur_mastermind.marketplace.enums import REMOTE_OFFERING
 from waldur_mastermind.marketplace_remote import models as remote_models
 from waldur_mastermind.marketplace_remote import utils
 
@@ -201,7 +202,7 @@ class RemoteSynchronisationRunner:
         stale_offerings = existing_offerings.exclude(id__in=processed_ids)
 
         if stale_offerings.exists():
-            stale_offerings.update(state=OfferingStates.ARCHIVED)
+            catalog_services.archive_mirrored_offerings(stale_offerings)
             for offering in stale_offerings:
                 self.sync.last_output += f"The offering {offering} has been archived as it no longer exists in remote. \n"
                 logger.info(
