@@ -377,7 +377,7 @@ components:
       x-waldur-object-types:
       - resource
       x-waldur-producers:
-      - marketplace_site_agent/utils.py:push_resource_update_message
+      - marketplace_site_agent/utils.py:_send_resource_update_message
     ResourceStateMessage:
       name: ResourceStateMessage
       title: ResourceStateMessage

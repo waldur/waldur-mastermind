@@ -1,5 +1,6 @@
 from unittest import mock
 
+from django.db import transaction
 from django.test import TestCase, override_settings
 from rest_framework import status, test
 
@@ -91,13 +92,27 @@ class ResourcePullTest(test.APITestCase):
         mock_push_resource_update_message.assert_called_once_with(mock.ANY, force=True)
 
 
+def _django_on_commit(func, using=None, robust=False):
+    transaction.get_connection(using).on_commit(func, robust)
+
+
 class PushResourceUpdateMessageTest(TestCase):
     def setUp(self):
+        # conftest runs on_commit callbacks the moment they are registered;
+        # these tests need Django's own, which captureOnCommitCallbacks runs
+        # when its block ends, as a commit would.
+        self.enterContext(
+            mock.patch.object(transaction, "on_commit", _django_on_commit)
+        )
         self.fixture = site_agent_fixtures.MarketplaceSiteAgentFixture()
         self.resource = self.fixture.resource
         self.resource.state = ResourceStates.OK
         self.resource.backend_id = "test-backend-id"
         self.resource.save()
+
+    def _push(self, force):
+        with self.captureOnCommitCallbacks(execute=True):
+            utils.push_resource_update_message(self.resource, force=force)
 
     @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
     @mock.patch(
@@ -106,11 +121,11 @@ class PushResourceUpdateMessageTest(TestCase):
     )
     def test_force_sends_even_when_content_unchanged(self, mock_prepare, mock_publish):
         """With force=True, message is sent even if payload hash hasn't changed."""
-        utils.push_resource_update_message(self.resource, force=True)
+        self._push(force=True)
         self.assertEqual(mock_publish.call_count, 1)
 
         # Second call with identical content — still sent because force=True
-        utils.push_resource_update_message(self.resource, force=True)
+        self._push(force=True)
         self.assertEqual(mock_publish.call_count, 2)
 
     @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
@@ -120,11 +135,11 @@ class PushResourceUpdateMessageTest(TestCase):
     )
     def test_periodic_skips_when_content_unchanged(self, mock_prepare, mock_publish):
         """Without force, second call with same content is skipped (periodic dedup)."""
-        utils.push_resource_update_message(self.resource, force=False)
+        self._push(force=False)
         self.assertEqual(mock_publish.call_count, 1)
 
         # Second call with identical content — skipped
-        utils.push_resource_update_message(self.resource, force=False)
+        self._push(force=False)
         self.assertEqual(mock_publish.call_count, 1)
 
     @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
@@ -134,11 +149,11 @@ class PushResourceUpdateMessageTest(TestCase):
     )
     def test_force_updates_cache_for_periodic(self, mock_prepare, mock_publish):
         """force=True updates the cache, so a subsequent periodic call is skipped."""
-        utils.push_resource_update_message(self.resource, force=True)
+        self._push(force=True)
         self.assertEqual(mock_publish.call_count, 1)
 
         # Periodic call sees same content in cache — skipped
-        utils.push_resource_update_message(self.resource, force=False)
+        self._push(force=False)
         self.assertEqual(mock_publish.call_count, 1)
 
     @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
@@ -147,10 +162,80 @@ class PushResourceUpdateMessageTest(TestCase):
         return_value=[{"vhost": "v", "topic": "t", "payload": "p"}],
     )
     def test_payload_carries_the_grace_period(self, mock_prepare, mock_publish):
-        utils.push_resource_update_message(self.resource, force=True)
+        self._push(force=True)
         payload = mock_prepare.call_args.args[1]
         self.assertIs(payload["is_in_grace_period"], False)
         self.assertIsNone(payload["grace_period_end_date"])
+
+    @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
+    @mock.patch(
+        "waldur_mastermind.marketplace.site_agent.utils.prepare_messages",
+        return_value=[{"vhost": "v", "topic": "t", "payload": "p"}],
+    )
+    def test_a_flag_saved_in_a_transaction_is_sent_after_the_commit(
+        self, mock_prepare, mock_publish
+    ):
+        # The agent reads the resource back when the message arrives: sent
+        # before the commit, it would read the flag unset and never apply it.
+        with self.captureOnCommitCallbacks(execute=True):
+            with transaction.atomic():
+                resource = models.Resource.objects.select_for_update().get(
+                    pk=self.resource.pk
+                )
+                resource.paused = True
+                resource.save()
+                mock_publish.assert_not_called()
+            mock_publish.assert_not_called()
+        mock_publish.assert_called_once()
+        self.assertIs(mock_prepare.call_args.args[1]["paused"], True)
+
+    @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
+    @mock.patch(
+        "waldur_mastermind.marketplace.site_agent.utils.prepare_messages",
+        return_value=[{"vhost": "v", "topic": "t", "payload": "p"}],
+    )
+    def test_the_message_carries_the_committed_flags(self, mock_prepare, mock_publish):
+        with self.captureOnCommitCallbacks(execute=True):
+            utils.push_resource_update_message(self.resource, force=True)
+            models.Resource.objects.filter(pk=self.resource.pk).update(paused=True)
+        self.assertIs(mock_prepare.call_args.args[1]["paused"], True)
+
+    @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
+    def test_nothing_is_sent_for_a_resource_deleted_before_the_commit(
+        self, mock_publish
+    ):
+        with self.captureOnCommitCallbacks(execute=True):
+            utils.push_resource_update_message(self.resource, force=True)
+            models.Resource.objects.filter(pk=self.resource.pk).delete()
+        mock_publish.assert_not_called()
+
+    @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
+    @mock.patch(
+        "waldur_mastermind.marketplace.site_agent.utils.prepare_messages",
+        return_value=[{"vhost": "v", "topic": "t", "payload": "p"}],
+    )
+    def test_a_failed_send_neither_fails_the_commit_nor_stops_the_next(
+        self, mock_prepare, mock_publish
+    ):
+        # In production a send that fails after the commit is logged: the
+        # change is already saved, and the resend repairs a lost message.
+        self.enterContext(mock.patch.object(domain_events, "robust_on_commit", True))
+        other = factories.ResourceFactory(
+            offering=self.resource.offering,
+            project=self.resource.project,
+            state=ResourceStates.OK,
+            backend_id="other-backend-id",
+        )
+        mock_prepare.reset_mock()
+        mock_publish.reset_mock()
+        mock_publish.side_effect = [ConnectionError("broker down"), None]
+        with self.captureOnCommitCallbacks(execute=True):
+            with transaction.atomic():
+                utils.push_resource_update_message(self.resource, force=True)
+                utils.push_resource_update_message(other, force=True)
+        self.assertEqual(mock_publish.call_count, 2)
+        sent = [call.args[1]["resource_uuid"] for call in mock_prepare.call_args_list]
+        self.assertEqual(sent, [self.resource.uuid.hex, other.uuid.hex])
 
 
 class GracePeriodChangedTest(TestCase):
@@ -173,11 +258,13 @@ class GracePeriodChangedTest(TestCase):
     def test_the_agent_is_told_once_however_often_it_is_delivered(
         self, mock_prepare, mock_publish
     ):
-        domain_events.publish(self.event)
+        with self.captureOnCommitCallbacks(execute=True):
+            domain_events.publish(self.event)
         self.assertEqual(mock_publish.call_count, 1)
 
         # A second delivery carries the same content, which is not sent again.
-        domain_events.publish(self.event)
+        with self.captureOnCommitCallbacks(execute=True):
+            domain_events.publish(self.event)
         self.assertEqual(mock_publish.call_count, 1)
 
     def test_opening_the_window_publishes_the_event(self):

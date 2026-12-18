@@ -294,7 +294,7 @@ CONTRACTS = [
     MessageContract(
         name="ResourceUpdateMessage",
         description="Sent when resource downscale, access restriction, or pause state changes.",
-        producers=["marketplace_site_agent/utils.py:push_resource_update_message"],
+        producers=["marketplace_site_agent/utils.py:_send_resource_update_message"],
         object_types=["resource"],
         fields=[
             MessageField("resource_uuid", "string", description="UUID of the resource"),
