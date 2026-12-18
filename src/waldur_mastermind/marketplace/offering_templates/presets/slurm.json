@@ -21,8 +21,6 @@
       "username_management_backend": "base",
       "backend_settings": {
         "qos_default": "normal",
-        "qos_downscaled": "limited",
-        "qos_paused": "paused",
         "enable_user_homedir_account_creation": true,
         "default_homedir_umask": "0077"
       }
@@ -137,6 +135,28 @@
         "default": "hpc_",
         "paths": [
           "agent_configuration.backend_settings.allocation_prefix"
+        ]
+      },
+      {
+        "key": "qos_downscaled",
+        "label": "QoS for downscaled accounts",
+        "description": "The QoS the agent switches an account to when its usage reaches the limit. Leave it empty and the agent leaves the account's QoS alone; a name must be a QoS the cluster has (sacctmgr list qos).",
+        "type": "string",
+        "required": false,
+        "default": null,
+        "paths": [
+          "agent_configuration.backend_settings.qos_downscaled"
+        ]
+      },
+      {
+        "key": "qos_paused",
+        "label": "QoS for paused accounts",
+        "description": "The QoS the agent switches an account to when its usage passes the grace limit. Leave it empty and the agent leaves the account's QoS alone; a name must be a QoS the cluster has (sacctmgr list qos).",
+        "type": "string",
+        "required": false,
+        "default": null,
+        "paths": [
+          "agent_configuration.backend_settings.qos_paused"
         ]
       }
     ]

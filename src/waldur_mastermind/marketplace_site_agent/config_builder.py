@@ -300,6 +300,14 @@ def build_backend_settings(
             dict.fromkeys(backends.values())
         ).items():
             backend_settings.setdefault(key, value)
+    if (
+        uses_slurm
+        and site_agent_configuration.skips_qos_swap(backend_settings)
+        and "qos_default" not in settings
+    ):
+        # The agent refuses qos_default alongside skip_qos_swap, and never
+        # applies it then: only one the offering sets itself is written.
+        backend_settings.pop("qos_default", None)
     for backend, path, requirement in secrets:
         add_secret_placeholder(
             backend_settings, offering, backend, path, requirement, generated
@@ -345,14 +353,19 @@ def add_secret_placeholder(settings, offering, backend, path, requirement, gener
 def slurm_backend_settings(settings, legacy, with_placeholders=True) -> dict[str, Any]:
     """The SLURM settings every generated configuration has, with defaults.
 
+    Settings with no default, such as qos_paused, are written only where the
+    offering sets them, in plugin_options or backend_settings.
+
     hostname is not a SLURM setting and the agent never reads it. An
     offering with agent roles set has it only where it set one; one without
     keeps the placeholder generated configurations always had, unless there
     are no placeholders.
     """
+    defaults = site_agent_configuration.SLURM_SETTING_DEFAULTS
     backend_settings = {
-        key: settings.get(key, default)
-        for key, default in site_agent_configuration.SLURM_SETTING_DEFAULTS.items()
+        key: settings[key] if key in settings else defaults[key]
+        for key in site_agent_configuration.SLURM_GENERATED_SETTINGS
+        if key in settings or key in defaults
     }
     if legacy:
         if "hostname" in settings:

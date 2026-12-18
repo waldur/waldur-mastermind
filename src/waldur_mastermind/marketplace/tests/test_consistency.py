@@ -147,6 +147,18 @@ class ConsistencyBasicsTest(SimpleTestCase):
         self.assertEqual(consistency.check_document(preset["document"]), [])
 
 
+class RuleListTest(SimpleTestCase):
+    def test_every_rule_is_listed(self):
+        # RULES is the API's rule enum: a rule missing from it is missing
+        # from the OpenAPI schema and the SDKs generated from it.
+        rules = {
+            value
+            for name, value in vars(consistency).items()
+            if name.startswith("RULE_")
+        }
+        self.assertEqual(rules, set(consistency.RULES))
+
+
 class SlurmTresRuleTest(SimpleTestCase):
     rule = consistency.RULE_SLURM_TRES
 
@@ -475,6 +487,133 @@ class ClusterNameRuleTest(SimpleTestCase):
                 )
             ],
         )
+
+
+class SlurmQosSwapRuleTest(SimpleTestCase):
+    rule = consistency.RULE_SLURM_QOS_SWAP
+    settings_path = "agent_configuration.backend_settings"
+
+    def document(self, **settings):
+        document = slurm_document()
+        document["agent_configuration"]["backend_settings"].update(
+            {"qos_management": {"enabled": True, "skip_qos_swap": True}, **settings}
+        )
+        return document
+
+    def findings(self, document):
+        return [
+            (item["severity"], item["field"])
+            for item in found(consistency.check_document(document), self.rule)
+        ]
+
+    def test_skip_qos_swap_alone_passes(self):
+        self.assertEqual(self.findings(self.document()), [])
+
+    def test_each_swap_setting_alongside_skip_qos_swap_is_an_error(self):
+        for setting in ("qos_downscaled", "qos_paused", "qos_default"):
+            self.assertEqual(
+                self.findings(self.document(**{setting: "slow"})),
+                [(consistency.ERROR, f"{self.settings_path}.{setting}")],
+                setting,
+            )
+
+    def test_unset_or_empty_swap_settings_pass(self):
+        document = self.document(qos_paused=None, qos_downscaled="", qos_default=None)
+        self.assertEqual(self.findings(document), [])
+
+    def test_swap_settings_without_skip_qos_swap_pass(self):
+        for qos_management in (None, {"enabled": True}, {"skip_qos_swap": False}):
+            document = self.document(qos_paused="paused", qos_default="normal")
+            settings = document["agent_configuration"]["backend_settings"]
+            settings["qos_management"] = qos_management
+            self.assertEqual(self.findings(document), [], qos_management)
+
+    def test_swap_setting_a_parameter_fills_counts_as_set(self):
+        document = self.document(qos_paused="")
+        document["parameters"] = [
+            {"key": "qos_paused", "paths": [f"{self.settings_path}.qos_paused"]}
+        ]
+        self.assertEqual(
+            self.findings(document),
+            [(consistency.ERROR, f"{self.settings_path}.qos_paused")],
+        )
+
+    def test_parameter_finding_says_to_make_it_optional(self):
+        document = self.document(qos_paused="")
+        document["parameters"] = [
+            {"key": "qos_paused", "paths": [f"{self.settings_path}.qos_paused"]}
+        ]
+        (item,) = found(consistency.check_document(document), self.rule)
+        self.assertIn("optional, without a default", item["message"])
+        plain = found(
+            consistency.check_document(self.document(qos_paused="x")), self.rule
+        )
+        self.assertIn("Remove qos_paused.", plain[0]["message"])
+
+    def test_swap_setting_an_optional_parameter_fills_counts_as_unset(self):
+        # Left empty, it leaves the path out; a value given is checked on creation.
+        document = self.document()
+        document["parameters"] = [
+            {
+                "key": "qos_paused",
+                "required": False,
+                "paths": [f"{self.settings_path}.qos_paused"],
+            }
+        ]
+        self.assertEqual(self.findings(document), [])
+
+    def test_swap_setting_an_optional_parameter_with_a_default_fills_is_set(self):
+        document = self.document()
+        document["parameters"] = [
+            {
+                "key": "qos_paused",
+                "required": False,
+                "default": "paused",
+                "paths": [f"{self.settings_path}.qos_paused"],
+            }
+        ]
+        self.assertEqual(
+            self.findings(document),
+            [(consistency.ERROR, f"{self.settings_path}.qos_paused")],
+        )
+
+    def test_swap_setting_an_optional_parameter_with_an_empty_default_is_unset(self):
+        document = self.document()
+        document["parameters"] = [
+            {
+                "key": "qos_paused",
+                "required": False,
+                "default": "",
+                "paths": [f"{self.settings_path}.qos_paused"],
+            }
+        ]
+        self.assertEqual(self.findings(document), [])
+
+    def test_swap_setting_of_only_spaces_is_an_error(self):
+        # The agent treats any non-empty string as set.
+        self.assertEqual(
+            self.findings(self.document(qos_paused="  ")),
+            [(consistency.ERROR, f"{self.settings_path}.qos_paused")],
+        )
+
+    def test_legacy_plugin_options_swap_setting_is_an_error(self):
+        document = self.document()
+        configuration = document["agent_configuration"]
+        for field in consistency.ROLE_FIELDS:
+            configuration.pop(field, None)
+        document["plugin_options"] = {"qos_paused": "paused"}
+        self.assertEqual(
+            self.findings(document),
+            [(consistency.ERROR, "plugin_options.qos_paused")],
+        )
+
+    def test_offering_without_slurm_is_not_checked(self):
+        document = self.document(qos_paused="paused")
+        configuration = document["agent_configuration"]
+        for field in consistency.ROLE_FIELDS:
+            configuration[field] = "site-backend"
+        configuration["custom_backends"] = ["site-backend"]
+        self.assertEqual(self.findings(document), [])
 
 
 class RequiredSettingRuleTest(SimpleTestCase):
