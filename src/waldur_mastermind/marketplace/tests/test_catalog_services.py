@@ -875,6 +875,14 @@ class MirroredOfferingWritesTest(test.APITestCase):
         self.assertEqual(same.pk, price.pk)
         self.assertEqual(same.price, 10)
 
+    def test_a_plan_is_created(self):
+        plan = catalog_services.create_mirrored_plan(
+            offering=self.offering, fields={"name": "Mirrored plan", "unit_price": 0}
+        )
+
+        self.assertEqual(list(self.offering.plans.all()), [plan])
+        self.assertEqual(plan.name, "Mirrored plan")
+
     def test_a_price_row_is_created(self):
         component = factories.OfferingComponentFactory(offering=self.offering)
         plan = factories.PlanFactory(offering=self.offering)

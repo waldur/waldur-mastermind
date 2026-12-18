@@ -1916,6 +1916,7 @@ def _get_or_create_arrow_offering(offering_uuid: str = ""):
     """Get or create an offering for Arrow Azure subscriptions with usage-based component."""
     from waldur_core.structure import models as structure_models
     from waldur_mastermind.marketplace.catalog import models as catalog_models
+    from waldur_mastermind.marketplace.catalog import services as catalog_services
 
     # Try to use specified offering
     if offering_uuid:
@@ -1951,13 +1952,15 @@ def _get_or_create_arrow_offering(offering_uuid: str = ""):
             abbreviation="ARROW-SP",
         )
 
-    offering = catalog_models.Offering.objects.create(
-        name="Arrow Azure Subscriptions",
-        description="Azure subscriptions managed through Arrow (ArrowSphere)",
-        category=category,
-        customer=customer,
-        type="Support.OfferingTemplate",
-        state=catalog_models.Offering.States.ACTIVE,
+    offering = catalog_services.create_mirrored_offering(
+        fields=dict(
+            name="Arrow Azure Subscriptions",
+            description="Azure subscriptions managed through Arrow (ArrowSphere)",
+            category=category,
+            customer=customer,
+            type="Support.OfferingTemplate",
+            state=catalog_models.Offering.States.ACTIVE,
+        )
     )
     logger.info(f"Created offering: {offering.name} ({offering.uuid})")
 
@@ -1970,7 +1973,7 @@ def _get_or_create_arrow_offering(offering_uuid: str = ""):
 
 def _ensure_arrow_offering_component(offering):
     """Ensure the Arrow offering has a usage-based cloud cost component."""
-    from waldur_mastermind.marketplace.catalog import models as catalog_models
+    from waldur_mastermind.marketplace.catalog import services as catalog_services
     from waldur_mastermind.marketplace.enums import BillingTypes
 
     component_type = "cloud_cost"
@@ -1980,41 +1983,42 @@ def _ensure_arrow_offering_component(offering):
         return
 
     # Create usage-based component
-    catalog_models.OfferingComponent.objects.create(
+    catalog_services.create_mirrored_component(
         offering=offering,
-        type=component_type,
-        name="Cloud Cost",
-        description="Monthly cloud consumption cost from Arrow billing",
-        billing_type=BillingTypes.USAGE,
-        measured_unit="EUR",
+        fields=dict(
+            type=component_type,
+            name="Cloud Cost",
+            description="Monthly cloud consumption cost from Arrow billing",
+            billing_type=BillingTypes.USAGE,
+            measured_unit="EUR",
+        ),
     )
     logger.info(f"Created cloud_cost component for offering {offering.uuid}")
 
 
 def _ensure_arrow_plan(offering):
     """Ensure the Arrow offering has a usage-based plan with cloud_cost component."""
-    from waldur_mastermind.marketplace.catalog import models as catalog_models
+    from waldur_mastermind.marketplace.catalog import services as catalog_services
 
     plan = offering.plans.first()
     if plan:
         return plan
 
-    plan = catalog_models.Plan.objects.create(
+    plan = catalog_services.create_mirrored_plan(
         offering=offering,
-        name="Arrow Cloud Cost",
-        description="Usage-based billing plan for Arrow cloud subscriptions",
-        unit_price=0,
+        fields=dict(
+            name="Arrow Cloud Cost",
+            description="Usage-based billing plan for Arrow cloud subscriptions",
+            unit_price=0,
+        ),
     )
 
     component = offering.components.filter(type="cloud_cost").first()
     if component:
         # Priced 0: the usage only records consumption; the Arrow consumption
         # item is what bills it.
-        catalog_models.PlanComponent.objects.create(
-            plan=plan,
-            component=component,
-            price=0,
-            amount=0,
+        catalog_services.create_mirrored_plan_component(
+            plan=plan, component=component, price=0, amount=0
         )
 
     logger.info(f"Created plan '{plan.name}' for offering {offering.uuid}")

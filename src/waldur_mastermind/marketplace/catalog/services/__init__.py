@@ -73,14 +73,15 @@ the offering's settings
     deletes the ones the file removed (``PRUNE_MODES``);
     ``export_offering_catalogue`` writes such a file.
 ``mirrors`` -- offerings that mirror another source (a remote Waldur, an
-OpenStack tenant and its volume types)
+OpenStack tenant and its volume types, ArrowSphere)
     The writes of a mirror, exactly as the app keeping it made them itself:
     without the guards, cascades or signal handlers of the provider's
     commands. What the source has: ``create_mirrored_offering``,
     ``upsert_mirrored_offering`` and ``update_mirrored_offering``,
     ``set_mirrored_organization_groups``, ``create_mirrored_component``,
     ``upsert_mirrored_component`` and ``upsert_mirrored_scope_component``,
-    ``upsert_mirrored_plan``, ``get_or_create_mirrored_plan_component`` and
+    ``create_mirrored_plan`` and ``upsert_mirrored_plan``,
+    ``get_or_create_mirrored_plan_component`` and
     ``create_mirrored_plan_component``, ``write_mirrored_fields`` (the fields
     that differ from the source, on a ``MirroredRow``), and the offering's
     files (``store_mirrored_image``, ``store_mirrored_thumbnail``,
@@ -160,6 +161,7 @@ from waldur_mastermind.marketplace.catalog.services.mirrors import (  # noqa: F4
     clear_mirrored_file,
     create_mirrored_component,
     create_mirrored_offering,
+    create_mirrored_plan,
     create_mirrored_plan_component,
     get_or_create_mirrored_plan_component,
     remove_mirrored_components,
