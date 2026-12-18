@@ -916,14 +916,12 @@ def import_offering_components(
 ):
     local_components_map = {}
     for remote_component in remote_components:
-        local_component, component_created = (
-            catalog_models.OfferingComponent.objects.update_or_create(
-                offering=local_offering,
-                type=remote_component.type_,
-                defaults=extract_fields(
-                    OFFERING_COMPONENT_FIELDS, remote_component.to_dict()
-                ),
-            )
+        local_component, component_created = catalog_services.upsert_mirrored_component(
+            offering=local_offering,
+            type=remote_component.type_,
+            fields=extract_fields(
+                OFFERING_COMPONENT_FIELDS, remote_component.to_dict()
+            ),
         )
         local_components_map[local_component.type] = local_component
         logger.info(
@@ -943,10 +941,10 @@ def import_plans(
     local_components_map,
 ):
     for remote_plan in remote_plans:
-        local_plan, _ = catalog_models.Plan.objects.update_or_create(
+        local_plan, _ = catalog_services.upsert_mirrored_plan(
             offering=local_offering,
             backend_id=remote_plan.uuid.hex,
-            defaults=extract_fields(PLAN_FIELDS, remote_plan.to_dict()),
+            fields=extract_fields(PLAN_FIELDS, remote_plan.to_dict()),
         )
         remote_prices = remote_plan.prices.to_dict()
         remote_quotas = remote_plan.quotas.to_dict()
@@ -955,10 +953,11 @@ def import_plans(
             remote_price = remote_prices[component_type]
             remote_amount = remote_quotas[component_type]
             plan_component, component_created = (
-                catalog_models.PlanComponent.objects.get_or_create(
+                catalog_services.get_or_create_mirrored_plan_component(
                     plan=local_plan,
                     component=local_components_map[component_type],
-                    defaults={"price": remote_price, "amount": remote_amount},
+                    price=remote_price,
+                    amount=remote_amount,
                 )
             )
             if component_created:
@@ -973,23 +972,21 @@ def import_plans(
             # unconditionally rewrites the row on every sync -- and logs a
             # price update -- even when the price has not moved. Compare the
             # values as numbers and write only what actually differs.
-            update_fields = []
+            changes = {}
             if price_has_changed(plan_component.price, remote_price):
-                plan_component.price = remote_price
-                update_fields.append("price")
+                changes["price"] = remote_price
             if price_has_changed(plan_component.amount, remote_amount):
-                plan_component.amount = remote_amount
-                update_fields.append("amount")
+                changes["amount"] = remote_amount
 
-            if not update_fields:
+            if not changes:
                 continue
 
-            plan_component.save(update_fields=update_fields)
+            catalog_services.write_mirrored_fields(row=plan_component, values=changes)
             logger.info(
                 "Plan component %s in offering %s has been updated: %s",
                 plan_component,
                 local_offering,
-                ", ".join(update_fields),
+                ", ".join(changes),
             )
 
 
@@ -1014,13 +1011,20 @@ def import_offering_thumbnail(
             local_file_hash = file_object.hash
             remote_file_hash = media_utils.get_image_hash(thumbnail_resp.content)
             if local_file_hash != remote_file_hash:
-                local_offering.thumbnail.delete()
-                local_offering.thumbnail.save(file_name, content)
+                catalog_services.store_mirrored_thumbnail(
+                    offering=local_offering, file_name=file_name, content=content
+                )
+            else:
+                # The same image: the column is saved as it is.
+                catalog_services.write_mirrored_fields(
+                    row=local_offering, values={"thumbnail": local_offering.thumbnail}
+                )
         else:
-            local_offering.thumbnail.save(file_name, content)
+            catalog_services.store_mirrored_thumbnail(
+                offering=local_offering, file_name=file_name, content=content
+            )
     else:
-        local_offering.thumbnail.delete()
-    local_offering.save(update_fields=["thumbnail"])
+        catalog_services.clear_mirrored_file(offering=local_offering, field="thumbnail")
 
 
 def push_resource_options(local_resource: resources_models.Resource):
@@ -1259,16 +1263,18 @@ def upsert_offering(
     else:
         state = OfferingStates.DRAFT  # Default state if not provided
     if local_offering:
-        catalog_models.Offering.objects.filter(id=local_offering.id).update(
-            state=state,
-            category=local_category,
-            **catalog_services.normalize_offering_options(
-                extract_fields(OFFERING_FIELDS, remote_offering.to_dict())
-            ),
+        catalog_services.update_mirrored_offering(
+            offering=local_offering,
+            values={
+                "state": state,
+                "category": local_category,
+                **catalog_services.normalize_offering_options(
+                    extract_fields(OFFERING_FIELDS, remote_offering.to_dict())
+                ),
+            },
         )
-        local_offering.refresh_from_db()
     else:
-        local_offering, _ = catalog_models.Offering.objects.update_or_create(
+        local_offering, _ = catalog_services.upsert_mirrored_offering(
             type=REMOTE_OFFERING,
             backend_id=remote_offering.uuid.hex,
             customer=local_customer,
@@ -1297,8 +1303,7 @@ def import_offering_image(
     if not image_url:
         logger.info("No image URL provided for offering %s", local_offering)
         if local_offering.image:
-            local_offering.image.delete()
-            local_offering.save(update_fields=["image"])
+            catalog_services.clear_mirrored_file(offering=local_offering, field="image")
         return
 
     image_uuid = image_url.strip("/").split("/")[-1]
@@ -1336,9 +1341,12 @@ def import_offering_image(
     file_name = local_offering.uuid.hex
 
     try:
-        local_offering.remote_image_uuid = image_uuid
-        local_offering.image.save(file_name, content)
-        local_offering.save(update_fields=["image", "remote_image_uuid"])
+        catalog_services.store_mirrored_image(
+            offering=local_offering,
+            file_name=file_name,
+            content=content,
+            remote_image_uuid=image_uuid,
+        )
     except ValueError as e:
         logger.error(
             "Failed to save image for offering %s: %s",

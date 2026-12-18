@@ -91,6 +91,7 @@ from waldur_mastermind.marketplace_remote.utils import (
     keep_local_plugin_options,
     pull_fields,
     pull_offering_user_runtime_state_fields,
+    pull_values,
     sync_project_permission,
 )
 
@@ -142,12 +143,17 @@ class OfferingPullTask(BackgroundPullTask):
             remote_offering = marketplace_public_offerings_retrieve.sync(
                 client=client, uuid=local_offering.backend_id
             )
-            pull_fields(
-                OFFERING_FIELDS,
-                local_offering,
-                # The remote may run an older Waldur that kept no option order.
-                catalog_services.normalize_offering_options(
-                    keep_local_plugin_options(local_offering, remote_offering.to_dict())
+            catalog_services.write_mirrored_fields(
+                row=local_offering,
+                values=pull_values(
+                    OFFERING_FIELDS,
+                    local_offering,
+                    # The remote may run an older Waldur that kept no option order.
+                    catalog_services.normalize_offering_options(
+                        keep_local_plugin_options(
+                            local_offering, remote_offering.to_dict()
+                        )
+                    ),
                 ),
             )
             utils.import_offering_thumbnail(local_offering, remote_offering.thumbnail)
@@ -369,8 +375,13 @@ class OfferingPullTask(BackgroundPullTask):
             local_component: catalog_models.OfferingComponent = (
                 local_offering.components.get(type=existing_component_type)
             )
-            pull_fields(
-                OFFERING_COMPONENT_FIELDS, local_component, remote_component.to_dict()
+            catalog_services.write_mirrored_fields(
+                row=local_component,
+                values=pull_values(
+                    OFFERING_COMPONENT_FIELDS,
+                    local_component,
+                    remote_component.to_dict(),
+                ),
             )
             logger.info(
                 "Component %s for offering %s has been updated",
@@ -415,7 +426,10 @@ class OfferingPullTask(BackgroundPullTask):
             local_plan: catalog_models.Plan = local_offering.plans.get(
                 backend_id=existing_plan_backend_id
             )
-            updated_fields = pull_fields(PLAN_FIELDS, local_plan, remote_plan.to_dict())
+            updated_fields = catalog_services.write_mirrored_fields(
+                row=local_plan,
+                values=pull_values(PLAN_FIELDS, local_plan, remote_plan.to_dict()),
+            )
 
             self.sync_plan_components(local_plan, remote_plan)
 
@@ -447,7 +461,7 @@ class OfferingPullTask(BackgroundPullTask):
         existing_plan_components = local_plan_components & remote_plan_components
 
         for component_type in new_plan_components:
-            plan_component = catalog_models.PlanComponent.objects.create(
+            plan_component = catalog_services.create_mirrored_plan_component(
                 plan=local_plan,
                 component=local_offering_components.get(type=component_type),
                 price=remote_prices[component_type],
@@ -466,13 +480,16 @@ class OfferingPullTask(BackgroundPullTask):
             local_plan_component: catalog_models.PlanComponent = (
                 local_plan.components.get(component=local_component)
             )
-            changed_fields = pull_fields(
-                ["price", "amount"],
-                local_plan_component,
-                {
-                    "price": remote_prices[existing_plan_component],
-                    "amount": remote_quotas[existing_plan_component],
-                },
+            changed_fields = catalog_services.write_mirrored_fields(
+                row=local_plan_component,
+                values=pull_values(
+                    ["price", "amount"],
+                    local_plan_component,
+                    {
+                        "price": remote_prices[existing_plan_component],
+                        "amount": remote_quotas[existing_plan_component],
+                    },
+                ),
             )
 
             if changed_fields:

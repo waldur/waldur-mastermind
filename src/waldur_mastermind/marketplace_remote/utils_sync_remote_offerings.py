@@ -154,8 +154,10 @@ class RemoteSynchronisationRunner:
         }
         if not updates:
             return
-        offering.secret_options.update(updates)
-        offering.save(update_fields=["secret_options"])
+        catalog_services.write_mirrored_fields(
+            row=offering,
+            values={"secret_options": {**offering.secret_options, **updates}},
+        )
         message = (
             f"Updated {' and '.join(updates)} in secret options of offering {offering}."
         )
