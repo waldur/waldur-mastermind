@@ -571,6 +571,17 @@ class Call(
         ),
     )
 
+    administrative_checks = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=(
+            "The automatic administrative checks run on the call's proposals "
+            "once submitted, in order: a list of {key, params}. They inform "
+            "the administrative check; none refuses or decides anything. "
+            "Empty runs none."
+        ),
+    )
+
     # Compliance checklist integration
     compliance_checklist = models.ForeignKey(
         checklist_models.Checklist,
@@ -4829,6 +4840,12 @@ class Proposal(
 
     resources = models.ManyToManyField(RequestedOffering, through="RequestedResource")
     allocation_comment = models.CharField(blank=True, max_length=150, null=True)
+    administrative_checks_run = models.PositiveIntegerField(
+        default=0,
+        editable=False,
+        help_text="Number of the latest run of the administrative checks to start "
+        "on this proposal. Only that run stores its results.",
+    )
 
     panel = models.ForeignKey(
         CallPanel,
@@ -5623,6 +5640,51 @@ class Proposal(
             .count()
         )
         return existing_count + 1
+
+
+class ProposalAdministrativeCheckResult(TimeStampedModel, core_models.UuidMixin):
+    """The latest result of one automatic administrative check on a proposal.
+
+    Written when the proposal is submitted and whenever a call manager runs
+    the checks again; a run replaces the proposal's results, so a check the
+    call no longer runs leaves none behind. Read by the call team on the
+    administrative check step, never by the applicant team. It informs: no
+    submission or step waits on it.
+    """
+
+    proposal = models.ForeignKey(
+        Proposal,
+        on_delete=models.CASCADE,
+        related_name="administrative_check_results",
+    )
+    check_key = models.CharField(
+        max_length=64, help_text="Key of the check in the registry."
+    )
+    order = models.PositiveSmallIntegerField(
+        default=0, help_text="Position of the check in the call's list."
+    )
+    status = models.CharField(
+        max_length=16, choices=enums.AdministrativeCheckStatuses.CHOICES
+    )
+    detail = models.TextField(blank=True)
+    data = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="What the result was worked out from, e.g. per team member.",
+    )
+    checked_at = models.DateTimeField()
+
+    class Meta:
+        ordering = ["order", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["proposal", "check_key"],
+                name="proposal_admin_check_unique_key",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.check_key}: {self.status}"
 
 
 class ProposalScienceField(TimeStampedModel):

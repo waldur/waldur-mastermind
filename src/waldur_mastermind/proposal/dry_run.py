@@ -535,6 +535,9 @@ class _Run:
         document, _ = call_transfer.export_call(
             real, {"documents": False, "rounds": False, "offerings": False}
         )
+        # The run does not consult the administrative checks, so a check the
+        # call still names but no longer runs must not stop it.
+        document["call"].pop("administrative_checks", None)
         try:
             call, _, _ = call_transfer.import_call(
                 document, real.manager, self.manager, name=real.name, forms_of=real

@@ -164,6 +164,7 @@ from . import (
     sent_mails,
     step_discussions,
     step_inputs,
+    submission_checks,
     utils,
     workflow_service,
 )
@@ -4084,6 +4085,85 @@ class RequestChecklistFormSerializer(serializers.Serializer):
         return None
 
 
+class AdministrativeCheckConfigSerializer(serializers.Serializer):
+    """One automatic administrative check a call runs, with its parameters."""
+
+    key = serializers.CharField(
+        help_text="Key of the check, one of administrative_check_catalog."
+    )
+    params = serializers.DictField(
+        required=False,
+        default=dict,
+        help_text="The check's parameters, as its params_schema describes them.",
+    )
+
+
+class AdministrativeChecksConfigField(serializers.ListField):
+    """A call's ``administrative_checks``. Read as the checks run it: an
+    entry stored without a key, as one imported before the configuration
+    was validated may be, is left out, and params that are no mapping read
+    as none -- reading the call never fails on it."""
+
+    def __init__(self, **kwargs):
+        super().__init__(child=AdministrativeCheckConfigSerializer(), **kwargs)
+
+    def to_representation(self, data):
+        if not isinstance(data, list):
+            return []
+        entries = [
+            {
+                "key": entry["key"],
+                "params": (
+                    entry.get("params") if isinstance(entry.get("params"), dict) else {}
+                ),
+            }
+            for entry in data
+            if isinstance(entry, dict) and isinstance(entry.get("key"), str)
+        ]
+        return super().to_representation(entries)
+
+
+class AdministrativeCheckCatalogSerializer(serializers.Serializer):
+    """An automatic administrative check a call may run."""
+
+    key = serializers.CharField()
+    name = serializers.CharField()
+    description = serializers.CharField()
+    params = serializers.ListField(
+        child=serializers.DictField(),
+        help_text="The parameters the check takes: name, type, required, help_text.",
+    )
+
+
+class ProposalAdministrativeCheckResultSerializer(serializers.ModelSerializer):
+    """The latest result of one automatic administrative check on a proposal."""
+
+    name = serializers.SerializerMethodField(
+        help_text="Name of the check; its key when no longer registered."
+    )
+
+    class Meta:
+        model = models.ProposalAdministrativeCheckResult
+        fields = ("check_key", "name", "status", "detail", "data", "checked_at")
+        read_only_fields = fields
+
+    def get_name(self, obj) -> str:
+        check = submission_checks.get_administrative_check(obj.check_key)
+        return check.name if check else obj.check_key
+
+
+class RunAdministrativeChecksResponseSerializer(serializers.Serializer):
+    results = ProposalAdministrativeCheckResultSerializer(
+        many=True,
+        allow_null=True,
+        help_text=(
+            "The stored results; null for a caller who runs the checks but "
+            "does not read their results (as for the administrative-checks "
+            "endpoint)."
+        ),
+    )
+
+
 class CallReviewerEligibilitySerializer(serializers.ModelSerializer):
     """Who may review for the call, kept apart from who may apply to it. Empty
     lists admit everyone; the rules are read as the applicant restrictions
@@ -4356,6 +4436,15 @@ class ProtectedCallSerializer(PublicCallSerializer):
         ),
     )
 
+    administrative_checks = AdministrativeChecksConfigField(
+        required=False,
+        help_text=(
+            "The automatic administrative checks run on the call's proposals "
+            "once submitted, in order. They inform the administrative check "
+            "and never refuse a submission."
+        ),
+    )
+
     proposal_field_config = CallProposalFieldConfigSerializer(required=False)
     proposal_field_metadata = serializers.SerializerMethodField(
         help_text="Per-field state, permitted transitions and downstream "
@@ -4490,6 +4579,7 @@ class ProtectedCallSerializer(PublicCallSerializer):
             "user_assurance_levels",
             "applicant_visibility_config",
             "reviewer_eligibility",
+            "administrative_checks",
             "proposal_field_config",
             "proposal_field_metadata",
             "has_proposals",
@@ -4618,6 +4708,11 @@ class ProtectedCallSerializer(PublicCallSerializer):
                 {"team_rounds": _("Each round must be a round of this call.")}
             )
         attrs["team_rounds"] = rounds
+
+    def validate_administrative_checks(self, value):
+        return submission_checks.validate_administrative_checks_config(
+            [dict(entry) for entry in value]
+        )
 
     def validate_applicant_cc_roles(self, value):
         # The list the call holds may name a role since renamed or removed.
@@ -14129,6 +14224,35 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             "to fall back to the computed label."
         )
     )
+    administrative_checks = serializers.SerializerMethodField(
+        help_text=(
+            "On an eligibility (administrative check) step of the "
+            "evaluation: the latest results of the automatic administrative "
+            "checks the call runs, for whoever does the check to weigh. They "
+            "decide nothing. Null on other steps, and for readers outside "
+            "the call team -- never the applicant team."
+        )
+    )
+
+    @extend_schema_field(
+        serializers.ListField(
+            child=ProposalAdministrativeCheckResultSerializer(), allow_null=True
+        )
+    )
+    def get_administrative_checks(self, obj):
+        call_step = obj.call_step
+        if (
+            call_step is None
+            or obj.run_id is not None
+            or call_step.outcome_set != OutcomeSets.ELIGIBILITY
+        ):
+            return None
+        if not self._context_flag("can_view_administrative_checks", obj):
+            return None
+        return ProposalAdministrativeCheckResultSerializer(
+            obj.proposal.administrative_check_results.all(), many=True
+        ).data
+
     skipped_reason = serializers.SerializerMethodField(
         help_text=(
             "Why a skipped step did not run: 'condition_not_met' when its "
@@ -14247,6 +14371,7 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             "score_gate",
             "decided_automatically",
             "discussion",
+            "administrative_checks",
         ]
         read_only_fields = fields
 

@@ -33,6 +33,7 @@ class ProposalConfig(AppConfig):
 
         from . import (
             activity,
+            administrative_checks,
             call_positions,
             call_team,
             event_publishing,
@@ -47,6 +48,9 @@ class ProposalConfig(AppConfig):
             step_inputs,
             utils,
         )
+
+        # The automatic administrative checks a call may run.
+        administrative_checks.register_built_in_checks()
 
         # Whoever may update a call edits the forms it owns, and reads the
         # others it uses.
