@@ -441,6 +441,12 @@ without is in place, in its tier (`waldur_core.core.events.subscriptions()`).
   ensures the projects' groups at the new provider on commit; `resources`
   gives the offering's resources the option values they lack in the
   transaction, so the options and those values are written together.
+- `catalog.events.OfferingStateChanged`, published from `post_save` by
+  `catalog.lifecycle` whenever a save changes an offering's state, whoever
+  writes it. `resources` disables or enables the backing service settings in
+  the transaction, and marks the resources' scopes unmanageable while the
+  offering is unavailable on commit. Subscribe to it instead of reading
+  `Offering.tracker` for the state.
 - `orders.events.ResourceProvisioned`, `ResourceLimitsApplied` and
   `OrderInfoSet`, published by `orders.services` when a create or restore
   order succeeds, a limit update or renewal order applies its limits, and one

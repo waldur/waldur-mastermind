@@ -714,19 +714,16 @@ def follow_grace_windows_when_offering_grace_changes(
 
 
 def update_resource_scope_availability_on_offering_state_change(
-    sender, instance: Offering, created=False, **kwargs
+    event: catalog_events.OfferingStateChanged,
 ):
-    if created:
-        return
-
-    offering = instance
-
-    if not offering.tracker.has_changed("state"):
-        return
+    """Subscribed on commit to ``catalog.events.OfferingStateChanged``: the
+    resources' backend scopes cannot be managed while the offering is
+    unavailable, and can be again once it leaves that state."""
+    offering = event.offering
 
     if offering.state == OfferingStates.UNAVAILABLE:
         can_be_managed = False
-    elif offering.tracker.previous("state") == OfferingStates.UNAVAILABLE:
+    elif event.previous_state == OfferingStates.UNAVAILABLE:
         can_be_managed = True
     else:
         return
@@ -792,19 +789,15 @@ def disable_archived_service_settings_without_existing_resource(
 
 
 def disable_service_settings_without_existing_resource_when_archived(
-    sender, instance: Offering, created=False, **kwargs
+    event: catalog_events.OfferingStateChanged,
 ):
-    """Disable service settings without existing resources when an offering is archived."""
-    if created:
+    """Subscribed in the transaction to ``catalog.events.OfferingStateChanged``:
+    disable service settings without existing resources when an offering is
+    archived."""
+    if event.offering.state != OfferingStates.ARCHIVED:
         return
 
-    if not instance.tracker.has_changed("state"):
-        return
-
-    if instance.state != OfferingStates.ARCHIVED:
-        return
-
-    disable_empty_service_settings(instance)
+    disable_empty_service_settings(event.offering)
 
 
 def enable_service_settings_with_existing_resource(
@@ -827,19 +820,15 @@ def enable_service_settings_with_existing_resource(
 
 
 def enable_service_settings_when_not_archived(
-    sender, instance: Offering, created=False, **kwargs
+    event: catalog_events.OfferingStateChanged,
 ):
-    """Enable service settings when an offering is not archived."""
-    if created:
+    """Subscribed in the transaction to ``catalog.events.OfferingStateChanged``:
+    enable service settings with resources when an offering leaves the
+    archive or changes state outside it."""
+    if event.offering.state == OfferingStates.ARCHIVED:
         return
 
-    if not instance.tracker.has_changed("state"):
-        return
-
-    if instance.state == OfferingStates.ARCHIVED:
-        return
-
-    enable_nonempty_service_settings(instance)
+    enable_nonempty_service_settings(event.offering)
 
 
 def fill_missing_resource_options(
