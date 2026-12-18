@@ -1,7 +1,9 @@
 import json
+import time
 import unittest
 from collections import namedtuple
 
+import ddt
 from rest_framework import serializers
 from rest_framework.generics import ListAPIView
 from rest_framework.request import Request
@@ -472,9 +474,9 @@ class HTMLCleanFieldTest(unittest.TestCase):
 
     def test_value_expanded_by_html_clean_is_rejected_when_over_limit(self):
         field = HTMLCleanField(max_length=DESCRIPTION_LENGTH)
-        # Exactly at pre-clean limit, but & -> &amp; expands past DESCRIPTION_LENGTH.
+        # Within the limit as typed, but the rel added to each link expands it.
         with self.assertRaises(serializers.ValidationError) as ctx:
-            field.to_internal_value("&" * DESCRIPTION_LENGTH)
+            field.to_internal_value(EXPANDING_DESCRIPTION)
         self.assertIn("too long", str(ctx.exception).lower())
 
     def test_expanded_value_error_names_html_sanitisation_as_the_cause(self):
@@ -488,12 +490,12 @@ class HTMLCleanFieldTest(unittest.TestCase):
 
     def test_value_without_max_length_does_not_crash_after_html_clean(self):
         field = HTMLCleanField()
-        value = field.to_internal_value("&" * DESCRIPTION_LENGTH)
+        value = field.to_internal_value(EXPANDING_DESCRIPTION)
         self.assertGreater(len(value), DESCRIPTION_LENGTH)
 
     def test_serializer_returns_400_when_cleaned_description_exceeds_limit(self):
         serializer = HTMLCleanFieldTestSerializer(
-            data={"content": "Norouzi, M., & Hinton, G. " * 220}
+            data={"content": '<a href="x">y</a> ' * 250}
         )
         self.assertFalse(serializer.is_valid())
         self.assertIn("content", serializer.errors)
@@ -509,6 +511,126 @@ class HTMLCleanFieldTest(unittest.TestCase):
             "max_length",
         )
         self.assertNotIn("sanitisation", str(serializer.errors["content"]))
+
+
+@ddt.ddt
+class HTMLCleanFieldTextTest(unittest.TestCase):
+    """Text is stored as typed; only markup that is not allowed is removed."""
+
+    def clean(self, value):
+        return HTMLCleanField().to_internal_value(value)
+
+    @ddt.data(
+        "R&D",
+        "a < b",
+        "x > y",
+        "a<3",
+        "AT&T, R&D & co",
+        "Norouzi, M., & Hinton, G.",
+        "a\u00a0b",
+        "back\\slash",
+        "\\> quoted",
+        "<p>R&D <strong>&</strong></p>",
+    )
+    def test_text_is_kept_as_typed(self, value):
+        self.assertEqual(self.clean(value), value)
+
+    @ddt.data(
+        # (what the Markdown editor writes for the text typed, what is stored).
+        # Stored, it renders and reopens in the editor as the text typed.
+        ("R\\&D", "R&D"),
+        ("AT\\&T, R\\&D & co", "AT&T, R&D & co"),
+        ("a \\< b", "a < b"),
+        ("a\\<b", "a&lt;b"),
+        ("\\<b>", "&lt;b>"),
+        ("**R\\&D \\<i>**", "**R&D &lt;i>**"),
+        ("a\\&copy;", "a&amp;copy;"),
+        ("\\&lt;script\\&gt;", "&amp;lt;script&amp;gt;"),
+        ("\\<script>alert(1)\\</script>", "&lt;script>alert(1)&lt;/script>"),
+        ("[a\\&b](https://x.org/?a=1\\&b=2)", "[a&b](https://x.org/?a=1&b=2)"),
+        # An escaped backslash is a pair: the < after it is not escaped by it.
+        ("C:\\\\\\<dir>", "C:\\\\&lt;dir>"),
+    )
+    @ddt.unpack
+    def test_markdown_escapes_keep_the_text_typed(self, value, expected):
+        self.assertEqual(self.clean(value), expected)
+
+    @ddt.data(
+        # An escaped tag stays text: it must not become the tag.
+        ("&lt;script&gt;alert(1)", "&lt;script>alert(1)"),
+        ("&lt;/p&gt;", "&lt;/p>"),
+        ("&lt;!-- c --&gt;", "&lt;!-- c -->"),
+        ("a &lt; b", "a < b"),
+        # An escaped character reference stays text: it must not become the character.
+        ("&amp;lt;script&amp;gt;", "&amp;lt;script&amp;gt;"),
+        ("&amp;copy; &amp;#169;", "&amp;copy; &amp;#169;"),
+        ("R&amp;D", "R&D"),
+        (
+            '<a href="/?a=1&b=2">l</a>',
+            '<a href="/?a=1&b=2" rel="noopener noreferrer">l</a>',
+        ),
+        # nh3 writes &quot; only inside an attribute value, where it must stay.
+        (
+            '<a href="x" title="&quot;">l</a>',
+            '<a href="x" title="&quot;" rel="noopener noreferrer">l</a>',
+        ),
+    )
+    @ddt.unpack
+    def test_escaped_markup_stays_text(self, value, expected):
+        self.assertEqual(self.clean(value), expected)
+
+    @ddt.data(
+        "<script>alert(1)</script>x",
+        '<img src="x" onerror="alert(1)">',
+        '<p onclick="alert(1)">x</p>',
+        '<a href="javascript:alert(1)">x</a>',
+        # A backslash before a real tag escapes only the backslash.
+        "\\\\<script>alert(1)</script>",
+        "\\\\<img src=x onerror=alert(1)>",
+    )
+    def test_disallowed_markup_is_removed(self, value):
+        cleaned = self.clean(value)
+        for needle in ("<script", "<img", "onclick", "onerror", "javascript:"):
+            self.assertNotIn(needle, cleaned)
+
+    @ddt.data(
+        "\\<script>alert(1)\\</script>",
+        "\\<img src=x onerror=alert(1)>",
+        "\\<!-- c -->\\<svg onload=alert(1)>",
+        '\\<a href="javascript:alert(1)">x\\</a>',
+    )
+    def test_escaped_markup_is_stored_as_text(self, value):
+        # Escaped by Markdown, a tag is text: it is kept, but cannot become an element.
+        cleaned = self.clean(value)
+        self.assertNotIn("<", cleaned.replace("&lt;", ""))
+
+    @ddt.data(
+        "R&D",
+        "&lt;script&gt;",
+        "&amp;lt;b",
+        "a &lt;&lt;b &amp;&amp; c",
+        "R\\&amp;D",
+        "\\<b> a\\<b a\\&copy;",
+        "C:\\\\\\<dir>",
+        # A lone backslash that cleaning puts before a closing tag.
+        "<b>x\\",
+        '<p style="a\\&quot;">x</p>',
+        '<a href="/?a=1&amp;b=2">l</a>',
+    )
+    def test_cleaning_again_changes_nothing(self, value):
+        once = self.clean(value)
+        self.assertEqual(self.clean(once), once)
+
+    def test_lone_backslash_before_a_closing_tag_stays_text(self):
+        # Read as the editor's escape when cleaned again, it made the tag text.
+        self.assertEqual(self.clean("<b>x\\"), "<b>x\\\\</b>")
+
+    def test_long_value_is_cleaned_in_linear_time(self):
+        # Matching what follows each entity by slicing the rest of the value
+        # took minutes on a value the size of a request.
+        started = time.monotonic()
+        self.clean("<" * 1_000_000)
+        self.assertLess(time.monotonic() - started, 5)
 
 
 class HTMLCleanFieldModelSerializer(serializers.ModelSerializer):
@@ -569,7 +691,7 @@ class HTMLCleanFieldMaxLengthInferenceTest(APITestCase):
         field = UnboundedHTMLCleanFieldModelSerializer().fields["content"]
         self.assertIsNone(field.max_length)
         self.assertGreater(
-            len(field.to_internal_value("&" * DESCRIPTION_LENGTH)),
+            len(field.to_internal_value(EXPANDING_DESCRIPTION)),
             DESCRIPTION_LENGTH,
         )
 

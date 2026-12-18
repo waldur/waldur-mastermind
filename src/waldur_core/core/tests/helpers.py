@@ -21,11 +21,11 @@ from waldur_core.core.models import (
     ReauthenticationGrant,
 )
 
-# 4004 characters containing 154 ampersands: shorter than DESCRIPTION_LENGTH as
-# typed, but HTML sanitisation escapes & -> &amp; and pushes it over the limit.
-# Any HTMLCleanField over a bounded column must reject it with 400 rather than
-# let it reach the database and raise DataError.
-EXPANDING_DESCRIPTION = "Norouzi, M., & Hinton, G. " * 154
+# 3600 characters of links: shorter than DESCRIPTION_LENGTH as typed, but HTML
+# sanitisation adds rel="noopener noreferrer" to each link and pushes it over
+# the limit. Any HTMLCleanField over a bounded column must reject it with 400
+# rather than let it reach the database and raise DataError.
+EXPANDING_DESCRIPTION = '<a href="x">y</a> ' * 200
 
 assert len(EXPANDING_DESCRIPTION) < DESCRIPTION_LENGTH
 
