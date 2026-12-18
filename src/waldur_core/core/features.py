@@ -232,6 +232,12 @@ class UserSection(FeatureSection):
         "to the users each app is meant for."
     )
 
+    show_notification_inbox = Feature(
+        "Show users the notifications sent to them: a tab in the profile, a bell "
+        "in the top bar and a count on the dashboard.",
+        scope=SCOPE_USER,
+    )
+
 
 class SramSection(FeatureSection):
     class Meta:

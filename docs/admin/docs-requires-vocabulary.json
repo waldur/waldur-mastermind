@@ -92,6 +92,7 @@
     "user.show_data_access",
     "user.show_identity_bridge",
     "user.show_micro_apps",
+    "user.show_notification_inbox",
     "user.show_slug",
     "user.show_username",
     "user.ssh_keys"
