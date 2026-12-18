@@ -12,8 +12,10 @@ from freezegun import freeze_time
 from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
-from waldur_core.core.models import DESCRIPTION_LENGTH
-from waldur_core.core.tests.helpers import override_waldur_core_settings
+from waldur_core.core.tests.helpers import (
+    EXPANDING_DESCRIPTION,
+    override_waldur_core_settings,
+)
 from waldur_core.media.utils import dummy_image
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole, GlobalRole, ProjectRole
@@ -508,13 +510,25 @@ class ProjectCreateTest(test.APITestCase):
         self.client.force_authenticate(self.fixture.owner)
         payload = self._get_valid_project_payload(self.fixture.customer)
         payload["name"] = "project_with_long_description"
-        payload["description"] = "&" * DESCRIPTION_LENGTH
+        payload["description"] = EXPANDING_DESCRIPTION
 
         response = self.client.post(factories.ProjectFactory.get_list_url(), payload)
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("description", response.data)
         self.assertFalse(Project.objects.filter(name=payload["name"]).exists())
+
+    def test_description_keeps_the_characters_it_was_typed_with(self):
+        # The Markdown editor writes R&D as R\&D and <b> as \<b>; they used to
+        # come back as R\&amp;D and a lone backslash, shown as R&amp;D and \.
+        self.client.force_authenticate(self.fixture.owner)
+        payload = self._get_valid_project_payload(self.fixture.customer)
+        payload["description"] = "R\\&D, R&D, a < b, \\<b>"
+
+        response = self.client.post(factories.ProjectFactory.get_list_url(), payload)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(response.data["description"], "R&D, R&D, a < b, &lt;b>")
 
     @override_config(PROJECT_END_DATE_MANDATORY=True)
     def test_patch_does_not_require_end_date_when_field_is_not_being_changed(self):

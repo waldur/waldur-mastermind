@@ -952,8 +952,8 @@ class CatalogueLoadChecksTest(CatalogueTestCase):
         entry["document"]["plans"][0]["description"] = "<b>C & D</b><script></script>"
         self.load([entry])
         plan = self.offering().plans.get()
-        self.assertEqual(self.offering().description, "<p>A &amp; B</p>")
-        self.assertEqual(plan.description, "<b>C &amp; D</b>")
+        self.assertEqual(self.offering().description, "<p>A & B</p>")
+        self.assertEqual(plan.description, "<b>C & D</b>")
 
         output = self.load([entry])
         self.assertIn("1 unchanged", output)
@@ -961,7 +961,7 @@ class CatalogueLoadChecksTest(CatalogueTestCase):
         # Nor does its export, loaded back over it.
         exported = catalog_services.export_offering_catalogue([self.offering()])
         self.load(exported, "--force")
-        self.assertEqual(self.offering().description, "<p>A &amp; B</p>")
+        self.assertEqual(self.offering().description, "<p>A & B</p>")
 
 
 class ArchivedOfferingTest(CatalogueTestCase):

@@ -38,7 +38,7 @@ from waldur_core.configuration.models import (
     setting_value_differs,
 )
 from waldur_core.core import utils as core_utils
-from waldur_core.core.clean_html import clean_html
+from waldur_core.core.clean_html import clean_html_text
 from waldur_core.core.enums import ReauthenticationAction, ReauthenticationMethod
 from waldur_core.core.models import PersonalAccessToken, User, UserDetailsMatchMixin
 from waldur_core.core.signals import pre_serializer_fields
@@ -1665,7 +1665,10 @@ class CeleryStatsResponseSerializer(serializers.Serializer):
 
 class HTMLCleanField(serializers.CharField):
     """
-    A CharField that automatically cleans HTML content using the clean_html utility.
+    A CharField that automatically cleans HTML content using clean_html_text:
+    disallowed markup is removed, and text keeps the characters it was typed
+    with (``R&D`` is stored as ``R&D``, not ``R&amp;D``), since these fields
+    are mostly edited as Markdown or shown as plain text.
 
     This field ensures consistent HTML sanitization across the application by
     automatically cleaning any HTML content that is provided to it.
@@ -1726,20 +1729,21 @@ class HTMLCleanField(serializers.CharField):
             return value
         # Then clean the HTML content if it's not empty
         stripped = value.strip()
-        cleaned = clean_html(stripped)
+        cleaned = clean_html_text(stripped)
         if (
             self.max_length is not None
             and len(cleaned) > self.max_length
             and len(stripped) <= self.max_length
         ):
             # The input itself fits, so it only overflowed because sanitisation
-            # expanded it: & -> &amp; and so on. Say so explicitly, otherwise a
-            # user staring at a 4004-character box is told it exceeds 4096.
+            # expanded it: links get rel="noopener noreferrer", for one. Say so
+            # explicitly, otherwise a user staring at a 3600-character box is
+            # told it exceeds 4096.
             raise serializers.ValidationError(
                 _(
                     "Value is too long after HTML sanitisation: %(length)s characters, "
-                    "maximum is %(max_length)s. Characters such as &, < and > are "
-                    "escaped during sanitisation and count as several characters."
+                    "maximum is %(max_length)s. Sanitisation adds attributes to links, "
+                    "which count towards the limit."
                 )
                 % {"length": len(cleaned), "max_length": self.max_length}
             )
