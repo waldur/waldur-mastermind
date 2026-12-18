@@ -946,6 +946,36 @@ def _names_core_model(identifier: str) -> bool:
     )
 
 
+def _snake_case(name: str) -> str:
+    """``RequestedOffering`` as ``requested_offering``."""
+    return "".join(
+        f"_{char.lower()}" if char.isupper() and index else char.lower()
+        for index, char in enumerate(name)
+    )
+
+
+def other_model_names(files: Iterable[SourceFile]) -> set[str]:
+    """The snake-case names of the models whose class name ends in ``Order``,
+    ``Resource`` or ``Offering`` without being one of those three, such as
+    ``requested_offering`` for the proposal's ``RequestedOffering``.
+
+    A model is a class at the top level of a module with a ``models`` part
+    in its dotted name.
+    """
+    names = set()
+    for sf in files:
+        if "models" not in sf.module.split("."):
+            continue
+        for node in sf.tree.body:
+            if (
+                isinstance(node, ast.ClassDef)
+                and node.name.endswith(tuple(MODEL_CLASSES))
+                and node.name not in MODEL_CLASSES
+            ):
+                names.add(_snake_case(node.name))
+    return names
+
+
 def external_mutations(files: Iterable[SourceFile]) -> dict[str, list[Site]]:
     """M6: writes to ``Order``, ``Resource`` and ``Offering`` from outside the marketplace.
 
@@ -956,11 +986,16 @@ def external_mutations(files: Iterable[SourceFile]) -> dict[str, list[Site]]:
     ``instance``: ``x.save()`` or ``x.delete()`` where ``x`` is named
     ``order``, ``resource`` or ``offering`` or ends in ``_order``,
     ``_resource`` or ``_offering``, in a file that imports one of the three
-    models or their modules. A variable's type is not known statically, so
-    this half is a name heuristic; it is reported apart for that reason.
+    models or their modules. A variable named after another model whose name
+    ends that way (``requested_offering`` for ``RequestedOffering``,
+    ``other_model_names``) does not count. A variable's type is not known
+    statically, so this half is a name heuristic; it is reported apart for
+    that reason.
 
     Excludes ``demo_presets`` and ``invoices/billing_simulation.py``.
     """
+    files = list(files)
+    other_models = other_model_names(files)
     found: dict[str, list[Site]] = {"manager": [], "instance": []}
     for sf in files:
         if (
@@ -984,7 +1019,11 @@ def external_mutations(files: Iterable[SourceFile]) -> dict[str, list[Site]]:
                     continue
             if attr in INSTANCE_WRITES and imports_models:
                 identifier = _instance_name(node.func.value)
-                if identifier and _names_core_model(identifier):
+                if (
+                    identifier
+                    and _names_core_model(identifier)
+                    and identifier not in other_models
+                ):
                     found["instance"].append(site(sf, node, f"{identifier}.{attr}()"))
     return found
 
