@@ -13,17 +13,23 @@
       "info": {}
     },
     "M2": {
-      "title": "transaction.atomic in marketplace views and serializers",
-      "target": "<= 6",
+      "title": "transaction.atomic and model writes in marketplace views and serializers",
+      "target": "<= 6 and 0",
       "ratchet": {
         "http_transactions": {
           "value": 6,
+          "better": "lower"
+        },
+        "http_model_writes": {
+          "value": 60,
           "better": "lower"
         }
       },
       "info": {
         "views": 6,
-        "serializers": 0
+        "serializers": 0,
+        "writes_in_views": 50,
+        "writes_in_serializers": 10
       }
     },
     "M3": {
@@ -34,15 +40,24 @@
           "value": 72,
           "better": "lower"
         },
+        "signal_handlers_order": {
+          "value": 17,
+          "better": "lower"
+        },
+        "signal_handlers_resource": {
+          "value": 29,
+          "better": "lower"
+        },
+        "signal_handlers_offering": {
+          "value": 26,
+          "better": "lower"
+        },
         "tracker_calls": {
           "value": 118,
           "better": "lower"
         }
       },
       "info": {
-        "Order": 17,
-        "Resource": 29,
-        "Offering": 26,
         "unresolved_dynamic_registrations": 18
       }
     },
@@ -145,17 +160,19 @@
       "info": {}
     },
     "M10": {
-      "title": "Functions with complexity >= 25",
-      "target": "<= 5",
+      "title": "Functions with complexity >= 25 (>= 15)",
+      "target": "<= 5 (<= 10)",
       "ratchet": {
         "complex_functions": {
           "value": 0,
           "better": "lower"
+        },
+        "complex_functions_15": {
+          "value": 30,
+          "better": "lower"
         }
       },
-      "info": {
-        "complexity_15_or_more": 30
-      }
+      "info": {}
     },
     "M11": {
       "title": "Marketplace files pyright checks in CI",

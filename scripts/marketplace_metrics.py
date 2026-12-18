@@ -414,6 +414,107 @@ def http_transactions(
     return found
 
 
+#: Calls that narrow a queryset; a ``delete()`` or ``update()`` at the end of
+#: a chain holding one writes rows, whatever manager the chain started from.
+QUERYSET_STEPS = {"filter", "exclude", "all"}
+
+
+def manager_owner(expr: ast.AST) -> ast.AST | None:
+    """The expression whose ``objects`` manager a queryset chain starts from."""
+    while True:
+        if isinstance(expr, ast.Attribute):
+            if expr.attr == "objects":
+                return expr.value
+            expr = expr.value
+        elif isinstance(expr, ast.Call):
+            expr = expr.func
+        else:
+            return None
+
+
+def _is_marketplace_model(qualified: str | None) -> bool:
+    """Whether a dotted name is a class of a marketplace ``models`` module."""
+    if qualified is None or not in_package(qualified, MP):
+        return False
+    return "models" in qualified.split(".")[:-1]
+
+
+def _narrows_queryset(expr: ast.AST) -> bool:
+    while isinstance(expr, (ast.Attribute, ast.Call)):
+        if isinstance(expr, ast.Call):
+            if isinstance(expr.func, ast.Attribute) and (
+                expr.func.attr in QUERYSET_STEPS
+            ):
+                return True
+            expr = expr.func
+        else:
+            expr = expr.value
+    return False
+
+
+def _is_serializer_name(identifier: str) -> bool:
+    lowered = identifier.lower()
+    return lowered in {"self", "ser"} or "serializer" in lowered
+
+
+def http_model_writes(
+    files: Iterable[SourceFile], composed_modules: set[str]
+) -> dict[str, list[Site]]:
+    """M2 sub-metric: model writes in the marketplace's views and serializers.
+
+    The same modules as ``http_transactions``. Counts three shapes:
+
+    - ``manager``: a chain from ``<Model>.objects`` ending in ``create``,
+      ``update``, ``delete``, ``bulk_create``, ``bulk_update``,
+      ``get_or_create`` or ``update_or_create`` (the set M6 counts), where
+      ``<Model>`` is a class of a marketplace ``models`` module. Models of
+      other apps do not count.
+    - ``queryset``: ``delete()`` or ``update(...)`` at the end of a chain that
+      calls ``filter``, ``exclude`` or ``all`` without starting at a manager,
+      such as a related manager (``offering.endpoints.filter(...).delete()``).
+    - ``instance``: ``x.save()`` or ``x.delete()`` with no positional
+      argument, on a name or attribute. Excluded: ``self``, and any name that
+      is a serializer (``serializer``, ``ser``, ``*_serializer``): a DRF
+      ``serializer.save()`` hands the write to the serializer, whose own
+      writes count where it does them. A ``save`` with positional arguments
+      (``storage.save(name, content)``) is not a model's.
+
+    A variable's type is not known statically, so ``queryset`` and
+    ``instance`` are name and shape heuristics; ``manager`` is exact.
+    """
+    found: dict[str, list[Site]] = {"views": [], "serializers": []}
+    for sf in files:
+        kind = http_layer_kind(sf, composed_modules)
+        if kind is None:
+            continue
+        names = Names(sf)
+        for node in ast.walk(sf.tree):
+            if not isinstance(node, ast.Call) or not isinstance(
+                node.func, ast.Attribute
+            ):
+                continue
+            attr = node.func.attr
+            receiver = node.func.value
+            owner = manager_owner(receiver)
+            if owner is not None:
+                if attr in MANAGER_MUTATIONS and _is_marketplace_model(
+                    names.qualify(owner)
+                ):
+                    model = names.qualify(owner) or ""
+                    found[kind].append(
+                        site(sf, node, f"{model.rsplit('.', 1)[1]}.objects…{attr}")
+                    )
+                continue
+            if attr in {"delete", "update"} and _narrows_queryset(receiver):
+                found[kind].append(site(sf, node, f"queryset….{attr}()"))
+                continue
+            if attr in INSTANCE_WRITES and not node.args:
+                identifier = _instance_name(receiver)
+                if identifier and not _is_serializer_name(identifier):
+                    found[kind].append(site(sf, node, f"{identifier}.{attr}()"))
+    return found
+
+
 # --------------------------------------------------------------------------
 # M3
 
@@ -563,6 +664,17 @@ def model_signal_registrations(files: Iterable[SourceFile]) -> SignalRegistratio
 
         LoopScope(on_call).visit(sf.tree)
     return SignalRegistrations(by_model, unresolved)
+
+
+def record_signal_handlers(m: Metric, registrations: SignalRegistrations) -> None:
+    """Ratchet the M3 handlers in total and for each model on its own.
+
+    The total alone lets a handler move from one model to another, or one be
+    added while another goes, unnoticed.
+    """
+    m.lower("signal_handlers", sum(map(len, registrations.by_model.values())))
+    for model, sites in registrations.by_model.items():
+        m.lower(f"signal_handlers_{model.lower()}", len(sites))
 
 
 TRACKER_METHODS = {"has_changed", "previous", "changed"}
@@ -814,15 +926,8 @@ INSTANCE_WRITES = {"save", "delete"}
 
 def manager_root_model(expr: ast.AST, names: Names) -> str | None:
     """The model whose ``objects`` manager a queryset chain starts from."""
-    while True:
-        if isinstance(expr, ast.Attribute):
-            if expr.attr == "objects":
-                return names.model_of(expr.value)
-            expr = expr.value
-        elif isinstance(expr, ast.Call):
-            expr = expr.func
-        else:
-            return None
+    owner = manager_owner(expr)
+    return names.model_of(owner) if owner is not None else None
 
 
 def _instance_name(expr: ast.AST) -> str | None:
@@ -1139,6 +1244,8 @@ def oversized_files(files: Iterable[SourceFile]) -> dict[int, list[Site]]:
 
 
 COMPLEXITY_LIMIT = 25
+#: The lower bar the ratchet also holds; its target is set in #1497.
+COMPLEXITY_WATCH = 15
 
 
 def _complexity(statements: list[ast.stmt]) -> int:
@@ -1604,21 +1711,26 @@ def collect(*, with_django: bool = True) -> list[Metric]:
     m.details["order_constructions"] = sites
     metrics.append(m)
 
-    m = Metric("M2", "transaction.atomic in marketplace views and serializers", "<= 6")
+    m = Metric(
+        "M2",
+        "transaction.atomic and model writes in marketplace views and serializers",
+        "<= 6 and 0",
+    )
     found = http_transactions(files, composed_modules)
     m.lower("http_transactions", sum(map(len, found.values())))
     m.info.update({kind: len(sites) for kind, sites in found.items()})
     m.details.update(found)
+    writes = http_model_writes(files, composed_modules)
+    m.lower("http_model_writes", sum(map(len, writes.values())))
+    m.info.update({f"writes_in_{kind}": len(sites) for kind, sites in writes.items()})
+    m.details.update({f"writes_in_{kind}": sites for kind, sites in writes.items()})
     metrics.append(m)
 
     m = Metric("M3", "Model-signal handlers on Resource, Order and Offering", "<= 20")
     registrations = model_signal_registrations(files)
-    m.lower("signal_handlers", sum(map(len, registrations.by_model.values())))
+    record_signal_handlers(m, registrations)
     trackers = tracker_calls(files)
     m.lower("tracker_calls", len(trackers))
-    m.info.update(
-        {model: len(sites) for model, sites in registrations.by_model.items()}
-    )
     m.info["unresolved_dynamic_registrations"] = len(registrations.unresolved)
     m.details.update(registrations.by_model)
     m.details["unresolved"] = registrations.unresolved
@@ -1691,11 +1803,19 @@ def collect(*, with_django: bool = True) -> list[Metric]:
     m.details["over_1500"] = found[1500]
     metrics.append(m)
 
-    m = Metric("M10", f"Functions with complexity >= {COMPLEXITY_LIMIT}", "<= 5")
+    m = Metric(
+        "M10",
+        f"Functions with complexity >= {COMPLEXITY_LIMIT} (>= {COMPLEXITY_WATCH})",
+        "<= 5 (<= 10)",
+    )
     sites = complexity_hotspots(files)
     m.lower("complex_functions", len(sites))
-    m.info["complexity_15_or_more"] = len(complexity_hotspots(files, 15))
+    # Ratcheted too: with nothing left at 25, a function can grow to 24
+    # unnoticed, and the next split of a hotspot has nowhere to start from.
+    watched = complexity_hotspots(files, COMPLEXITY_WATCH)
+    m.lower("complex_functions_15", len(watched))
     m.details["complex_functions"] = sites
+    m.details["complex_functions_15"] = watched
     metrics.append(m)
 
     m = Metric(
