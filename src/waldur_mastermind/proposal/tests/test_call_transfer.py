@@ -1148,6 +1148,121 @@ class CallTransferFormsTest(test.APITestCase):
             ],
         )
 
+    def _position(self, exported, description):
+        questions = exported["checklists"][0]["questions"]
+        return [q["description"] for q in questions].index(description)
+
+    def _require_code_name_for_kind(self):
+        group = self._add_repeating_group()
+        code, kind = group.get_children()
+        code.required = False
+        code.required_when_question = kind
+        code.required_when_operator = "in"
+        code.required_when_value = [kind.question_options.first().uuid.hex]
+        code.save()
+        return code, kind
+
+    def test_condition_that_makes_a_question_required_travels_by_position(self):
+        code, kind = self._require_code_name_for_kind()
+        label = kind.question_options.first().label
+        exported = self.export()
+        questions = exported["checklists"][0]["questions"]
+        entry = questions[self._position(exported, "Code name")]
+        self.assertEqual(
+            entry["required_when_question"], self._position(exported, "Kind")
+        )
+        self.assertEqual(entry["required_when_operator"], "in")
+        self.assertEqual(entry["required_when_value"], [label])
+        # Only a question with one carries it.
+        self.assertFalse(
+            {"required_when_question", "required_when_operator", "required_when_value"}
+            & set(questions[self._position(exported, "Kind")])
+        )
+
+        new_call = self.imported_call(exported)
+        form = new_call.workflow_steps.get(key="administrative_check").checklist
+        imported = form.questions.get(description="Code name")
+        new_kind = form.questions.get(description="Kind")
+        self.assertEqual(imported.required_when_question, new_kind)
+        self.assertEqual(imported.required_when_operator, "in")
+        self.assertEqual(
+            imported.required_when_value,
+            [new_kind.question_options.get(label=label).uuid.hex],
+        )
+
+    def test_condition_the_administration_refuses_is_refused(self):
+        self._require_code_name_for_kind()
+        for values in (
+            {"required_when_question": 99},
+            {"required_when_question": True},
+            {"required_when_operator": "contains"},
+            {"required_when_operator": ""},
+            {"required_when_value": ["No such option"]},
+            {"required": True},
+        ):
+            with self.subTest(values=values):
+                document = self.export()
+                position = self._position(document, "Code name")
+                document["checklists"][0]["questions"][position].update(values)
+                response = self.import_(document)
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+                )
+
+    def test_a_minimum_count_travels_with_the_condition(self):
+        group = self._add_repeating_group()
+        kind = group.get_children()[1]
+        tags = checklist_factories.QuestionFactory(
+            checklist=self.form,
+            parent=group,
+            order=2,
+            description="Tags",
+            question_type=QuestionTypes.MULTI_SELECT,
+            operator="",
+            min_selections=2,
+            required_when_question=kind,
+            required_when_operator="not_empty",
+        )
+        for label in ("A", "B"):
+            checklist_factories.QuestionOptionFactory(question=tags, label=label)
+        new_call = self.imported_call(self.export())
+        form = new_call.workflow_steps.get(key="administrative_check").checklist
+        imported = form.questions.get(description="Tags")
+        self.assertEqual(imported.min_selections, 2)
+        self.assertEqual(
+            imported.required_when_question, form.questions.get(description="Kind")
+        )
+
+    def test_text_length_and_whole_numbers_travel(self):
+        for order, (description, values) in enumerate(
+            (
+                (
+                    "Abstract",
+                    {
+                        "question_type": QuestionTypes.TEXT_AREA,
+                        "min_length": 200,
+                        "max_length": 2500,
+                    },
+                ),
+                (
+                    "Nodes",
+                    {"question_type": QuestionTypes.NUMBER, "integer_only": True},
+                ),
+            )
+        ):
+            checklist_factories.QuestionFactory(
+                checklist=self.form,
+                description=description,
+                order=20 + order,
+                operator="",
+                **values,
+            )
+        new_call = self.imported_call(self.export())
+        form = new_call.workflow_steps.get(key="administrative_check").checklist
+        abstract = form.questions.get(description="Abstract")
+        self.assertEqual((abstract.min_length, abstract.max_length), (200, 2500))
+        self.assertTrue(form.questions.get(description="Nodes").integer_only)
+
     def test_a_rule_that_no_longer_holds_is_not_exported(self):
         group = self._add_column_rules()
         share = group.get_children()[2]
@@ -1344,7 +1459,10 @@ class CallTransferFormsTest(test.APITestCase):
 
         questions = exported["checklists"][0]["questions"]
         for question in questions:
-            self.assertFalse(set(question) & checklist_utils.ALL_TYPE_ONLY_FIELDS)
+            self.assertFalse(
+                set(question)
+                & checklist_utils.unused_type_fields(question["question_type"])
+            )
         new_call = self.imported_call(yaml.safe_dump(exported))
         form = new_call.workflow_steps.get(key="administrative_check").checklist
         score = form.questions.get(description="Score")

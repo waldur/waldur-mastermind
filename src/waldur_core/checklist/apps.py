@@ -31,6 +31,11 @@ class ChecklistConfig(AppConfig):
             sender=Question,
             dispatch_uid="waldur_core.checklist.handlers.recompute_completions_on_question_change",
         )
+        signals.pre_delete.connect(
+            handlers.drop_conditions_on_question_delete,
+            sender=Question,
+            dispatch_uid="waldur_core.checklist.handlers.drop_conditions_on_question_delete",
+        )
         signals.post_delete.connect(
             handlers.recompute_completions_on_question_delete,
             sender=Question,

@@ -340,6 +340,34 @@ class DiffTest(SimpleTestCase):
             (["Name"], ["Name (2)"]),
         )
 
+    def test_condition_that_makes_a_question_required_names_its_question(self):
+        def questions(position, *above, value=("A", "B")):
+            return [
+                *above,
+                {"description": "Verdict"},
+                {"description": "Budget"},
+                {
+                    "description": "Details",
+                    "required_when_question": position,
+                    "required_when_operator": "in",
+                    "required_when_value": list(value),
+                },
+            ]
+
+        # The same question, moved down by one added above it.
+        added = {"description": "Summary"}
+        self.assertEqual(
+            self.form_fields(questions(0), questions(1, added)),
+            [("questions", None, "Summary")],
+        )
+        self.assertEqual(
+            self.form_fields(questions(0), questions(1)),
+            [("questions[Details].required_when_question", "Verdict", "Budget")],
+        )
+        self.assertEqual(
+            self.form_fields(questions(0), questions(0, value=("B", "A"))), []
+        )
+
     def test_conditions_are_compared_regardless_of_order(self):
         def questions(*positions):
             return [

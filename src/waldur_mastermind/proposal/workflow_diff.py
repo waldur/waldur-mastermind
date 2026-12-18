@@ -267,6 +267,8 @@ def _normalise_form(form):
             for rule in question.get("column_totals") or []
         ]
         question["unique_columns"] = list(question.get("unique_columns") or [])
+        if isinstance(question.get("required_when_value"), list):
+            question["required_when_value"] = _as_set(question["required_when_value"])
         questions.append(question)
     form["questions"] = questions
     return form
@@ -475,6 +477,7 @@ def _entities(old, new, order=None, ignored=frozenset()):
 _REFERENCE_FIELDS = (
     "parent",
     "section",
+    "required_when_question",
     "dependencies",
     "column_totals",
     "unique_columns",
@@ -683,6 +686,7 @@ def _name_references(question, names):
         **question,
         "parent": named(question.get("parent")),
         "section": named(question.get("section")),
+        "required_when_question": named(question.get("required_when_question")),
         "dependencies": named_in(question.get("dependencies"), "depends_on"),
         "column_totals": named_in(question.get("column_totals"), "question"),
         "unique_columns": _as_set(

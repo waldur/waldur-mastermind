@@ -21,6 +21,9 @@ from . import models
 LIMIT_FIELDS = (
     "min_value",
     "max_value",
+    "integer_only",
+    "min_length",
+    "max_length",
     "min_items",
     "max_items",
     "column_totals",
@@ -36,6 +39,13 @@ LIMIT_FIELDS = (
     "likert_scale_length",
     "likert_allow_na",
     "rich_text_char_limit",
+)
+
+# The condition under which a question is required.
+REQUIRED_WHEN_FIELDS = (
+    "required_when_question",
+    "required_when_operator",
+    "required_when_value",
 )
 
 # What an answered question keeps, and how a refusal names it.
@@ -128,7 +138,7 @@ def _why_locked(question, answered):
     required question nobody answered would leave their forms incomplete."""
     if question.pk in answered:
         return "has answers"
-    if question.required:
+    if question.can_be_required:
         return "is required"
     return None
 
@@ -140,7 +150,11 @@ def _locked_under_conditions(question, answered):
         return question
     if question.is_section:
         return (
-            question.section_questions.filter(Q(pk__in=answered) | Q(required=True))
+            question.section_questions.filter(
+                Q(pk__in=answered)
+                | Q(required=True)
+                | Q(required_when_question__isnull=False)
+            )
             .order_by("order", "id")
             .first()
         )
@@ -204,7 +218,7 @@ def _answered_shown_with(question, answered):
 def check_question_create(checklist, attrs):
     if not is_answered(checklist):
         return
-    if attrs.get("required"):
+    if attrs.get("required") or attrs.get("required_when_question"):
         _refuse_new_required(attrs.get("description", ""))
 
 
@@ -212,13 +226,26 @@ def check_question_update(question, attrs):
     if not is_answered(question.checklist):
         return
     required = _effective(attrs, question, "required")
+    conditional = _effective(attrs, question, "required_when_question") is not None
     parent = _effective(attrs, question, "parent")
     answered = answered_question_ids(question.checklist)
-    if required and (
-        not question.required
-        # Joining a group people have filled in adds a required column.
-        or (parent is not None and parent != question.parent and parent.pk in answered)
-    ):
+    # Requiring it only under a condition asks less than always, so a question
+    # required already may take one; another condition can ask more.
+    newly_required = not question.required and (
+        required
+        or (
+            conditional
+            and any(
+                _effective(attrs, question, field) != getattr(question, field)
+                for field in REQUIRED_WHEN_FIELDS
+            )
+        )
+    )
+    # Joining a group people have filled in adds a required column.
+    joins_answered_group = (
+        parent is not None and parent != question.parent and parent.pk in answered
+    )
+    if newly_required or ((required or conditional) and joins_answered_group):
         _refuse_new_required(question.description)
 
     if (
@@ -267,7 +294,7 @@ def check_question_copy(question):
     if question.is_repeating_group:
         members.extend(question.get_children())
     for member in members:
-        if member.required:
+        if member.can_be_required:
             _refuse_new_required(member.description)
 
 

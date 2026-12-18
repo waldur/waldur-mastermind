@@ -64,6 +64,7 @@ import dataclasses
 import decimal
 import json
 import logging
+import math
 import time
 import uuid
 from datetime import timedelta
@@ -1301,7 +1302,11 @@ class _Run:
             )
         )
         questions = (
-            checklist.questions.filter(required=True, parent__isnull=True)
+            checklist.questions.filter(
+                # One required under a condition is answered either way.
+                Q(required=True) | Q(required_when_question__isnull=False),
+                parent__isnull=True,
+            )
             .exclude(id__in=answered)
             .exclude(question_type__in=QuestionTypes.DISPLAY_ONLY_TYPES)
         )
@@ -1558,9 +1563,13 @@ def _example_rows(group, hidden=None):
             # Shares in the ratio 1 : 2 : ... : n, so that they differ from
             # row to row too; the first row takes what rounding leaves over.
             weights = range(1, len(shown) + 1)
-            cent = decimal.Decimal("0.01")
+            unit = decimal.Decimal("1" if child.integer_only else "0.01")
+            if child.integer_only:
+                # Whole shares add up to a whole total; an exact total that is
+                # none is refused.
+                maximum = maximum.to_integral_value(decimal.ROUND_DOWN)
             shares = [
-                (maximum * weight / sum(weights)).quantize(cent, decimal.ROUND_DOWN)
+                (maximum * weight / sum(weights)).quantize(unit, decimal.ROUND_DOWN)
                 for weight in weights
             ]
             shares[0] += maximum - sum(shares)
@@ -1606,7 +1615,12 @@ def _varied(question, value, number):
     if kind == QuestionTypes.PHONE_NUMBER:
         return f"+155555501{number:02d}"
     if isinstance(value, str):
-        return f"{value} {number + 1}"
+        suffix = f" {number + 1}"
+        if question.max_length is not None:
+            # In place of its end, where the text has no room for more.
+            value = value[: max(question.max_length - len(suffix), 0)]
+            return f"{value}{suffix}"[-question.max_length :]
+        return f"{value}{suffix}"
     return value
 
 
@@ -1621,7 +1635,13 @@ def example_answer(question):
     if kind == QuestionTypes.BOOLEAN:
         return True
     if kind in (QuestionTypes.NUMBER, QuestionTypes.YEAR):
-        return _number(question.max_value, 1)
+        value = _number(question.max_value, 1)
+        if not question.integer_only:
+            return value
+        value = math.floor(value)
+        if question.min_value is not None and value < question.min_value:
+            value = math.ceil(question.min_value)
+        return value
     if kind in (QuestionTypes.RATING, QuestionTypes.LIKERT):
         return _number(question.max_value, 5)
     if kind == QuestionTypes.SINGLE_SELECT:
@@ -1659,7 +1679,21 @@ def example_answer(question):
     if kind == QuestionTypes.PHONE_NUMBER:
         # A number reserved for fiction, in the E.164 form answers are kept in.
         return "+15555550100"
-    return PLACEHOLDER_TEXT
+    return _example_text(question)
+
+
+def _example_text(question):
+    """``PLACEHOLDER_TEXT``, repeated or cut to the length a text question
+    asks for."""
+    text = PLACEHOLDER_TEXT
+    minimum = question.min_length or 0
+    if len(text) < minimum:
+        text = f"{text} " * (minimum // len(text) + 1)
+        # Cut to the length, ending in a letter rather than a space.
+        text = text[:minimum].rstrip().ljust(minimum, ".")
+    if question.max_length is not None:
+        text = text[: question.max_length]
+    return text
 
 
 # =============================================================================

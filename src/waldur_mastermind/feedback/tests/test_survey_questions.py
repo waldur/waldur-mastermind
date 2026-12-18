@@ -184,6 +184,27 @@ class SurveyQuestionSetTest(TestCase):
         self.assertEqual(question.likert_high_label, "Good")
         self.assertTrue(question.likert_allow_na)
 
+    def test_text_length_and_whole_numbers_survive_a_round_trip(self):
+        self.create(
+            [
+                _question("text", QuestionTypes.TEXT_AREA, min_length=5, max_length=9),
+                _question("number", QuestionTypes.NUMBER, integer_only=True),
+            ]
+        )
+        sent_back = self.validate(
+            questions._question_set_serializer(
+                instance=questions.dump_question_set(self.checklist)
+            ).data
+        )
+        self.assertEqual(sent_back.errors, {})
+        questions.replace_question_set(
+            self.checklist, sent_back.validated_data["questions"]
+        )
+        by_type = {q.question_type: q for q in self.checklist.questions.all()}
+        text = by_type[QuestionTypes.TEXT_AREA]
+        self.assertEqual((text.min_length, text.max_length), (5, 9))
+        self.assertTrue(by_type[QuestionTypes.NUMBER].integer_only)
+
     def test_condition_on_single_select_maps_option_key(self):
         created = self.create(
             [

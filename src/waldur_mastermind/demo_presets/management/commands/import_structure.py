@@ -28,7 +28,7 @@ from waldur_core.checklist.models import (
     QuestionDependency,
     QuestionOption,
 )
-from waldur_core.checklist.serializers import dependency_error
+from waldur_core.checklist.serializers import dependency_error, required_when_error
 from waldur_core.configuration.models import Source
 from waldur_core.core import encryption
 from waldur_core.core.features import all_feature_keys
@@ -330,6 +330,9 @@ QUESTION_SETTINGS = (
     "likert_low_label",
     "likert_high_label",
     "likert_allow_na",
+    "integer_only",
+    "min_length",
+    "max_length",
     "export_alias",
     "autofill_source",
     "hidden_from_applicant",
@@ -7226,6 +7229,7 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
         """Import question data."""
         self.stdout.write("Importing questions...")
         in_sections = []
+        required_when = []
 
         for question_data in questions_data:
             try:
@@ -7303,6 +7307,10 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                         self.update_existing or not existing_question
                     ):
                         in_sections.append(question_data)
+                    if "required_when_question_uuid" in question_data and (
+                        self.update_existing or not existing_question
+                    ):
+                        required_when.append(question_data)
 
                     if existing_question:
                         if self.update_existing:
@@ -7334,6 +7342,54 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
                 self.stats["questions"]["errors"] += 1
 
         self._place_in_sections(in_sections)
+        self._set_required_when(required_when)
+
+    def _set_required_when(self, questions_data):
+        """Set the condition under which each imported question is required,
+        which may name a question the file lists later. A file written before
+        such conditions were exported names none, and leaves those stored."""
+        for question_data in questions_data:
+            uuid = question_data["uuid"]
+            other_uuid = question_data["required_when_question_uuid"]
+            try:
+                question = Question.objects.filter(uuid=uuid).first()
+                if not question:
+                    continue  # Its import failed and is reported.
+                other, operator, value = None, "", []
+                if other_uuid:
+                    operator = question_data.get("required_when_operator") or ""
+                    if operator != "not_empty":
+                        value = question_data.get("required_when_value")
+                    other = Question.objects.filter(
+                        uuid=other_uuid, checklist_id=question.checklist_id
+                    ).first()
+                    if not other:
+                        raise ValueError(
+                            f"{other_uuid} is not a question of its checklist"
+                        )
+                    # The checks the API runs, as for a dependency.
+                    error = (
+                        "it is always required"
+                        if question.required
+                        else "it takes no answer"
+                        if question.is_display_only
+                        else required_when_error(question, other, operator, value)
+                    )
+                    if error:
+                        raise ValueError(error)
+                Question.objects.filter(pk=question.pk).update(
+                    required_when_question=other,
+                    required_when_operator=operator,
+                    required_when_value=value,
+                )
+            except Exception as e:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Question {uuid} is left without the condition that "
+                        f"makes it required: {e}"
+                    )
+                )
+                self.stats["questions"]["errors"] += 1
 
     def _place_in_sections(self, questions_data):
         """Set the section of each imported question, which the file may list
