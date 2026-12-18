@@ -16,6 +16,8 @@ from waldur_mastermind.invoices.tests import factories as invoices_factories
 from waldur_mastermind.marketplace.enums import SITE_AGENT_OFFERING
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.policy.tests import factories as policy_factories
+from waldur_mastermind.proposal.models import CallWorkflowStep
+from waldur_mastermind.proposal.tests import factories as proposal_factories
 
 
 class ExportStructureCommandTest(TestCase):
@@ -1807,4 +1809,26 @@ class ExportStructureCommandTest(TestCase):
         self.assertIn("set to zero", overdue_events[0]["message"])
         self.assertEqual(
             overdue_events[0]["context"]["customer_uuid"], customer.uuid.hex
+        )
+
+    def test_export_step_instance_inputs_as_fixed_on_the_proposal(self):
+        # The steps an instance reads were fixed when its proposal was
+        # submitted, and may differ from its call step's inputs since: the
+        # export writes the instance's own.
+        proposal = proposal_factories.ProposalFactory()
+        instance = proposal_factories.ProposalWorkflowStepInstanceFactory(
+            proposal=proposal, step="expert_review", status="pending"
+        )
+        check = CallWorkflowStep.objects.get(
+            call=proposal.round.call, key="administrative_check"
+        )
+        instance.input_steps.set([check])
+
+        self._call_export_command()
+        rows = {
+            row["uuid"]: row
+            for row in self._load_exported_json()["proposal_workflow_step_instances"]
+        }
+        self.assertEqual(
+            rows[instance.uuid.hex]["input_steps"], ["administrative_check"]
         )

@@ -847,6 +847,30 @@ class DemoPresetLoadTest(test.APITestCase):
                 self.assertEqual(getattr(config, field), entry[field], field)
 
     @pytest.mark.nightly
+    def test_call_management_preset_steps_read_their_inputs(self):
+        # A proposal's steps read what its call's steps read, as submission
+        # fixes them: the evaluators see the earlier steps' outputs.
+        result = DemoPresetManager.load_preset(
+            "call_management",
+            cleanup_first=True,
+            dry_run=False,
+            skip_users=False,
+            skip_roles=False,
+        )
+        self.assertTrue(result["success"], result["message"])
+
+        instances = proposal_models.ProposalWorkflowStepInstance.objects.filter(
+            call_step__input_steps__isnull=False
+        ).distinct()
+        self.assertTrue(instances.exists())
+        for instance in instances.select_related("call_step"):
+            self.assertEqual(
+                set(instance.input_steps.all()),
+                set(instance.call_step.input_steps.all()),
+                instance.uuid.hex,
+            )
+
+    @pytest.mark.nightly
     def test_call_management_preset_scores_reviews_per_criterion(self):
         preset = json.loads(
             pathlib.Path(
