@@ -1,9 +1,9 @@
 """Extension points ``waldur_mastermind.marketplace`` calls into higher layers.
 
 Higher-layer supporting and integration apps (``invoices``, ``policy``,
-``proposal``, ``promotions``, ``support``, ``analytics`` and the site-agent
-integration) fill these slots from ``AppConfig.ready()`` so
-``waldur_mastermind.marketplace`` does not import upward across layers::
+``proposal``, ``analytics`` and the site-agent integration) fill these slots
+from ``AppConfig.ready()`` so ``waldur_mastermind.marketplace`` does not import
+upward across layers::
 
     marketplace_hooks.invoices_billing.register(INVOICES_BILLING)
 
@@ -13,8 +13,8 @@ higher-layer apps belong to the app that makes them (see ``invoices.hooks``).
 How marketplace calls a slot:
 
 - through the wrapper function below when the code has a sensible answer
-  without the provider (``count_active_campaigns`` -> 0): the fallback is then
-  written once, here;
+  without the provider (``count_disconnected_site_agents`` -> 0): the fallback
+  is then written once, here;
 - through ``<slot>.get()`` when the caller itself decides what "absent" means
   (hide an admin action, answer 404).
 
@@ -53,7 +53,6 @@ if TYPE_CHECKING:
         Offering,
         OfferingComponent,
         PlanComponent,
-        ServiceProvider,
     )
 
     # tach-ignore(type-only: hook signatures name the order; nothing is imported at runtime)
@@ -215,42 +214,20 @@ class GetOfferingInvoiceItems(Protocol):
     ) -> QuerySet: ...
 
 
-class GetTotalCostOfActiveResourcesPerOffering(Protocol):
-    def __call__(self, start: date, end: date) -> Any: ...
-
-
-class GetProviderTopCustomersByRevenue(Protocol):
-    def __call__(
-        self, customer: Customer, start_date: date, limit: int = 10
-    ) -> list[dict[str, Any]]: ...
-
-
 @dataclass(frozen=True)
 class InvoicesReportingProvider:
-    """Read-only revenue and cost figures for marketplace's statistics
-    endpoints (``invoices``)."""
+    """Read-only invoice cost figures for the catalog's offering endpoints
+    (``invoices``)."""
 
-    get_service_provider_revenue: Callable[[Customer, date], Any]
     annotate_offerings_with_invoice_costs: AnnotateOfferingsWithInvoiceCosts
     get_offering_invoice_items: GetOfferingInvoiceItems
     exclude_credit_compensation: ExcludeCreditCompensation
-    get_total_cost_of_active_resources_per_offering: (
-        GetTotalCostOfActiveResourcesPerOffering
-    )
-    get_provider_top_customers_by_revenue: GetProviderTopCustomersByRevenue
-    get_offering_revenue_since: Callable[[Offering, date], Any]
 
 
 # --- Slots -------------------------------------------------------------------
 
-unresolved_tickets_counter = Slot[Callable[["QuerySet[Resource]"], int]](
-    "unresolved_tickets_counter", providing_app="waldur_mastermind.support"
-)
 quota_history = Slot[QuotaHistoryProvider](
     "quota_history", providing_app="waldur_mastermind.analytics"
-)
-active_campaigns_counter = Slot[Callable[["ServiceProvider", date], int]](
-    "active_campaigns_counter", providing_app="waldur_mastermind.promotions"
 )
 site_agent = Slot[SiteAgentProvider](
     "site_agent", providing_app="waldur_mastermind.marketplace_site_agent"
@@ -267,9 +244,7 @@ invoices_reporting = Slot[InvoicesReportingProvider](
 )
 
 SLOTS: tuple[Slot, ...] = (
-    unresolved_tickets_counter,
     quota_history,
-    active_campaigns_counter,
     site_agent,
     policy,
     proposal,
@@ -284,14 +259,6 @@ def missing_providers() -> list[tuple[str, str]]:
 
 
 # --- Calls with a fallback ---------------------------------------------------
-# support
-
-
-def count_unresolved_tickets(active_resources: QuerySet[Resource]) -> int:
-    counter = unresolved_tickets_counter.get()
-    return 0 if counter is None else counter(active_resources)
-
-
 # analytics
 
 
@@ -304,14 +271,6 @@ def get_daily_quota_history(scope: Model, name: str) -> list[dict[str, Any]]:
     if (provider := quota_history.get()) is None:
         return []
     return provider.get_daily_quota_history(scope, name)
-
-
-# promotions
-
-
-def count_active_campaigns(service_provider: ServiceProvider, today: date) -> int:
-    counter = active_campaigns_counter.get()
-    return 0 if counter is None else counter(service_provider, today)
 
 
 # site agent
@@ -495,12 +454,6 @@ def delete_invoice_items_and_update_cache(items: QuerySet) -> tuple[int, int]:
 # invoices: reporting
 
 
-def get_service_provider_revenue(customer: Customer, start: date) -> Any:
-    if (provider := invoices_reporting.get()) is None:
-        return []
-    return provider.get_service_provider_revenue(customer, start)
-
-
 def annotate_offerings_with_invoice_costs[QS: QuerySet](
     queryset: QS,
     include_total_cost: bool,
@@ -529,27 +482,3 @@ def exclude_credit_compensation[QS: QuerySet](invoice_items: QS) -> QS:
     if (provider := invoices_reporting.get()) is None:
         return invoice_items
     return provider.exclude_credit_compensation(invoice_items=invoice_items)
-
-
-def get_total_cost_of_active_resources_per_offering(start: date, end: date) -> Any:
-    if (provider := invoices_reporting.get()) is None:
-        return []
-    return provider.get_total_cost_of_active_resources_per_offering(
-        start=start, end=end
-    )
-
-
-def get_provider_top_customers_by_revenue(
-    customer: Customer, start_date: date, limit: int = 10
-) -> list[dict[str, Any]]:
-    if (provider := invoices_reporting.get()) is None:
-        return []
-    return provider.get_provider_top_customers_by_revenue(
-        customer=customer, start_date=start_date, limit=limit
-    )
-
-
-def get_offering_revenue_since(offering: Offering, start_date: date) -> Any:
-    if (provider := invoices_reporting.get()) is None:
-        return 0
-    return provider.get_offering_revenue_since(offering, start_date)

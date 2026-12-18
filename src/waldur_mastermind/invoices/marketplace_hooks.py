@@ -12,13 +12,12 @@ from dateutil.relativedelta import relativedelta
 from django.db.models import (
     ExpressionWrapper,
     F,
-    FloatField,
     IntegerField,
     OuterRef,
     Q,
     Sum,
 )
-from django.db.models.functions import Ceil, Coalesce
+from django.db.models.functions import Coalesce
 
 from waldur_core.core import signals as core_signals
 from waldur_core.core import utils as core_utils
@@ -235,18 +234,6 @@ def _get_billed_resource_ids_for_months(months: list[tuple[int, int]]) -> set[in
     }
 
 
-def _get_service_provider_revenue(customer, start):
-    return (
-        models.InvoiceItem.objects.filter(
-            invoice__created__gte=start,
-            resource__offering__customer=customer,
-        )
-        .values("invoice__year", "invoice__month")
-        .annotate(total=Sum(F("unit_price") * F("quantity")))
-        .order_by("invoice__year", "invoice__month")
-    )
-
-
 def _offering_cost_subquery(year: int, month: int):
     items = (
         models.InvoiceItem.objects.filter(
@@ -326,51 +313,6 @@ def rename_offering_component_in_invoice_items(
     logger.info("Migration summary: Updated %s invoice items", updated)
 
 
-def _get_total_cost_of_active_resources_per_offering(start, end):
-    return (
-        models.InvoiceItem.objects.filter(
-            invoice__created__gte=start,
-            invoice__created__lte=end,
-        )
-        .exclude(resource__offering__isnull=True)
-        .values("resource__offering__uuid", "resource__offering__name")
-        .annotate(
-            cost=Sum(
-                (Ceil(F("quantity") * F("unit_price") * 100) / 100),
-                output_field=FloatField(),
-            )
-        )
-        .order_by("-cost")
-    )
-
-
-def _get_provider_top_customers_by_revenue(customer, start_date, limit: int = 10):
-    return list(
-        models.InvoiceItem.objects.filter(
-            invoice__created__gte=start_date,
-            resource__offering__customer=customer,
-        )
-        .values(
-            customer_uuid=F("invoice__customer__uuid"),
-            customer_name=F("invoice__customer__name"),
-        )
-        .annotate(revenue=Sum(F("unit_price") * F("quantity")))
-        .order_by("-revenue")[:limit]
-    )
-
-
-def _get_offering_revenue_since(offering, start_date):
-    return (
-        models.InvoiceItem.objects.filter(
-            invoice__created__gte=start_date,
-            resource__offering=offering,
-        )
-        .aggregate(total=Sum(F("unit_price") * F("quantity")))
-        .get("total")
-        or 0
-    )
-
-
 def _get_oldest_invoice_item_year_month() -> tuple[int, int] | None:
     oldest_item = (
         models.InvoiceItem.objects.select_related("invoice")
@@ -416,13 +358,9 @@ INVOICES_BILLING = marketplace_hooks.InvoicesBillingProvider(
 )
 
 INVOICES_REPORTING = marketplace_hooks.InvoicesReportingProvider(
-    get_service_provider_revenue=_get_service_provider_revenue,
     annotate_offerings_with_invoice_costs=_annotate_offerings_with_invoice_costs,
     get_offering_invoice_items=_get_offering_invoice_items,
     exclude_credit_compensation=_exclude_credit_compensation,
-    get_total_cost_of_active_resources_per_offering=_get_total_cost_of_active_resources_per_offering,
-    get_provider_top_customers_by_revenue=_get_provider_top_customers_by_revenue,
-    get_offering_revenue_since=_get_offering_revenue_since,
 )
 
 

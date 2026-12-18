@@ -239,7 +239,7 @@ earlier one.
 | 5 | Metering | `usage` | component usage and quotas, usage and spending limits, usage reports | `src/waldur_mastermind/marketplace/usage/CONTEXT.md` |
 | 6 | API keys | `api_keys`, `s3_browser` | resource API keys, their spending, and the S3 browser that signs with them | `src/waldur_mastermind/marketplace/api_keys/CONTEXT.md` |
 | 7 | Site agent | `site_agent` | the agent's messages, status and configuration: an adapter over the contexts above | `src/waldur_mastermind/marketplace/site_agent/CONTEXT.md` |
-| 8 | Operations | `offering_templates`, `offering_merge`, `stats` | building offerings from templates, merging offerings, read-only aggregates: tools that act across the contexts above | `src/waldur_mastermind/marketplace/offering_templates/CONTEXT.md` |
+| 8 | Operations | `offering_templates`, `offering_merge` | building offerings from templates, merging offerings: tools that act across the contexts above | `src/waldur_mastermind/marketplace/offering_templates/CONTEXT.md` |
 
 `pricing` (`src/waldur_mastermind/marketplace/pricing/CONTEXT.md`), `shared`
 (fields, validators, log and permission helpers) and the kernel sit under every
@@ -320,12 +320,13 @@ follow three boundary rules when interacting with marketplace contexts:
 
 | App | Layer | Relationship to marketplace |
 |-----|-------|-----------------------------|
-| `invoices` | `supporting` | Monthly customer ledger (`Invoice`, `InvoiceItem`, `CustomerCredit`, `ProjectCredit`, `MonthlyCompensation`). Reads `catalog`, `resources`, `orders` and `usage` models, shares pure formulas from `pricing`, and fills `hooks.invoices_billing` and `hooks.invoices_reporting` (`hooks.InvoicesBillingProvider`, `hooks.InvoicesReportingProvider`) so marketplace can check invoice mutability and revenue aggregates without importing `invoices`. |
+| `invoices` | `supporting` | Monthly customer ledger (`Invoice`, `InvoiceItem`, `CustomerCredit`, `ProjectCredit`, `MonthlyCompensation`). Reads `catalog`, `resources`, `orders` and `usage` models, shares pure formulas from `pricing`, and fills `hooks.invoices_billing` and `hooks.invoices_reporting` (`hooks.InvoicesBillingProvider`, `hooks.InvoicesReportingProvider`) so marketplace can check invoice mutability and offering costs without importing `invoices`. Its revenue figures for the reports are `invoices.reports`. |
 | `billing` | `supporting` | Cached `PriceEstimate` rollups per `Project` and `Customer`. Subscribes to marketplace and invoice lifecycle signals and reads `catalog`, `resources` and `invoices`. |
 | `proposal` | `supporting` | Calls for proposals, reviews and resource allocations. Reads `catalog` offerings/plans, registers `dependents.register_provider` and fills `hooks.proposal` (`hooks.ProposalProvider`) to guard offerings/plans used in active calls, and places orders through provisioning entry points. |
 | `policy` | `supporting` | Cost, SLURM periodic and component usage policies (`ProjectEstimatedCostPolicy`, `CustomerEstimatedCostPolicy`, `SlurmPeriodicUsagePolicy`). Subscribes to `signals.resource_creation_validation`, `orders.events.ResourceLimitsApplied` (on commit) and `invoices.signals.component_usage_billed`, fills `hooks.policy` (`hooks.PolicyProvider`), and requests pause/downscale/notify actions on resources. |
-| `promotions` | `supporting` | Promotional `Campaign` discounts on offerings and resources. Fills `hooks.active_campaigns_counter` and `invoices.hooks.promotions`, and subscribes to resource activation signals to apply campaign discounts. |
-| `support` | `supporting` | Helpdesk/ticketing (`Issue`, `Comment`) and request-based order fulfilment (`marketplace_support`). Fills `hooks.unresolved_tickets_counter` and links issues to orders and resources. |
+| `promotions` | `supporting` | Promotional `Campaign` discounts on offerings and resources. Fills `invoices.hooks.promotions`, and subscribes to resource activation signals to apply campaign discounts. |
+| `support` | `supporting` | Helpdesk/ticketing (`Issue`, `Comment`) and request-based order fulfilment (`marketplace_support`). Links issues to orders and resources. |
+| `reporting` | `supporting` | The read-only statistics: `/api/marketplace-stats/` and the `state_counters`, `stats` and `stat` actions on offerings and service providers. Reads marketplace models and `resources.queries`, and imports `invoices.reports`, `support` and `promotions` directly, as one app of their layer; it mounts its viewsets on the marketplace's prefixes. A report that reads a `supporting` app lives here, not in a marketplace context. |
 | `chat` | `supporting` | AI assistant tools and streaming responses. Treats marketplace models and filters as read-only query surfaces and delegates actions to validated API/service entry points. |
 | `marketplace_*` (`marketplace_openstack`, `marketplace_rancher`, `marketplace_remote`, `marketplace_script`, `marketplace_site_agent`, `marketplace_support`, `marketplace_vmware`, `marketplace_openportal`) | `integrations` | Anti-corruption bridges between marketplace provisioning/metering and concrete cloud, HPC or remote backends. Each registers a `plugins.PluginSpec` with `orders.processors` subclasses, syncs backend state into `resources` / `usage` / `accounts`, and settles `Order` lifecycle via `orders.services`. |
 
@@ -472,8 +473,8 @@ composed class: it is the one routed, and the base lacks the domain actions.
 
 | Route | Composed in | Base | Mixins from |
 |-------|-------------|------|-------------|
-| `/api/marketplace-provider-offerings/` | `provider_offerings` | `catalog.views.BaseProviderOfferingViewSet` | `accounts`, `maintenance`, `offering_templates`, `orders`, `posix`, `resources`, `site_agent`, `slurm_qos`, `software_catalog`, `stats` |
-| `/api/marketplace-service-providers/` | `service_providers` | `catalog.views.BaseServiceProviderViewSet` | `accounts`, `posix`, `site_agent`, `stats` |
+| `/api/marketplace-provider-offerings/` | `provider_offerings` | `catalog.views.BaseProviderOfferingViewSet` | `accounts`, `maintenance`, `offering_templates`, `orders`, `posix`, `resources`, `site_agent`, `slurm_qos`, `software_catalog` |
+| `/api/marketplace-service-providers/` | `service_providers` | `catalog.views.BaseServiceProviderViewSet` | `accounts`, `posix`, `site_agent` |
 | `/api/marketplace-plans/` | `provider_plans` | `catalog.views.BaseProviderPlanViewSet` | `usage` |
 | `/api/marketplace-provider-resources/` | `provider_resources` | `resources.views.ProviderResourceViewSet` | `posix` |
 
@@ -499,8 +500,17 @@ views and admin actions itself, and the marketplace names none of them:
 - **Routes**: the app registers its own viewset on the marketplace prefix with
   a basename of its own. `waldur_openstack.instance_reports.OpenStackInstanceReportViewSet`
   serves `/api/marketplace-stats/openstack_instances/` and
-  `openstack_instances_aggregate/` next to `stats.views.StatsViewSet`.
-  Paths, operation ids and schema components don't change.
+  `openstack_instances_aggregate/` next to `reporting.views.StatsViewSet`;
+  `invoices.service_provider_revenue.ServiceProviderRevenueViewSet` serves
+  `/api/marketplace-service-providers/{uuid}/revenue/` next to
+  `service_providers.ServiceProviderViewSet`; `reporting` adds the offering
+  and service provider statistics actions the same way, and its
+  `ProviderOfferingStatsViewSet` looks the offering up among those
+  `Offering.objects.filter_for_user` shows, as the owner's list does. A viewset that only adds detail
+  actions to another app's route is a `GenericViewSet` with
+  `core.permissions.ActionsPermission`, so the router generates no list or
+  detail route that would shadow the owner's. Paths, operation ids and schema
+  components don't change.
 
 **Serializer fields from another domain.** An offering's detail serializers
 show data other domains own (`software_catalogs`, `partitions`,

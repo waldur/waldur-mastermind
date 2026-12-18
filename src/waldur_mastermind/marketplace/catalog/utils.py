@@ -1,4 +1,3 @@
-import datetime
 import os
 
 from django import forms
@@ -21,7 +20,6 @@ from django.db.models.functions import Coalesce
 from django.db.models.functions.math import Ceil
 
 from waldur_core.configuration import config
-from waldur_core.core import serializers as core_serializers
 from waldur_core.core import utils as core_utils
 from waldur_core.core.validators import parse_expiration_reminders
 from waldur_core.logging import event_logger
@@ -110,22 +108,6 @@ def get_offering_costs(invoice_items):
         computed_price=Sum(price, output_field=FloatField()),
         computed_tax=Sum(price * tax_rate, output_field=FloatField()),
     )
-
-
-def get_start_and_end_dates_from_request(request):
-    serializer = core_serializers.DateRangeFilterSerializer(data=request.query_params)
-    serializer.is_valid(raise_exception=True)
-    today = datetime.date.today()
-    default_start = datetime.date(year=today.year - 1, month=today.month, day=1)
-    start_year, start_month = serializer.validated_data.get(
-        "start", (default_start.year, default_start.month)
-    )
-    end_year, end_month = serializer.validated_data.get(
-        "end", (today.year, today.month)
-    )
-    end = datetime.date(year=end_year, month=end_month, day=1)
-    start = datetime.date(year=start_year, month=start_month, day=1)
-    return start, end
 
 
 def get_active_customers(request, view):

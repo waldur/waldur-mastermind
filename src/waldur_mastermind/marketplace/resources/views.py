@@ -57,6 +57,7 @@ from waldur_core.permissions.utils import (
     has_permission_on_any_source,
     holds_global_permission,
     permission_factory,
+    readable_by_support,
 )
 from waldur_core.permissions.views import TEAM_VIEW_ACCESS, UserRoleMixin
 from waldur_core.structure import filters as structure_filters
@@ -81,10 +82,6 @@ from waldur_mastermind.marketplace.catalog import serializers as catalog_seriali
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
 from waldur_mastermind.marketplace.catalog.permissions import OFFERING_SEEN_ACCESS
 from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
-from waldur_mastermind.marketplace.catalog.views import (
-    OFFERING_PROVIDER_SOURCES,
-    readable_by_support,
-)
 from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_OFFERING,
     OrderTypes,
@@ -3611,7 +3608,7 @@ class ProviderOfferingResourcesMixin:
         readable_by_support(
             permission_factory(
                 PermissionEnum.LIST_SERVICE_PROVIDER_CUSTOMERS,
-                OFFERING_PROVIDER_SOURCES,
+                catalog_permissions.OFFERING_PROVIDER_SOURCES,
             )
         )
     ]

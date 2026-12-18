@@ -5343,16 +5343,6 @@ class MoveOfferingSerializer(serializers.Serializer):
         return attrs
 
 
-class ServiceProviderRevenues(serializers.Serializer):
-    total = serializers.FloatField(read_only=True, help_text="Total revenue amount")
-    year = serializers.IntegerField(
-        read_only=True, source="invoice__year", help_text="Invoice year"
-    )
-    month = serializers.IntegerField(
-        read_only=True, source="invoice__month", help_text="Invoice month"
-    )
-
-
 class AttributeOptionItemSerializer(serializers.ModelSerializer):
     """An option written together with its attribute.
 

@@ -60,7 +60,6 @@ from waldur_mastermind.marketplace.resources import serializers as resources_ser
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.site_agent import agent_configuration
 from waldur_mastermind.marketplace.site_agent import handlers as site_agent_handlers
-from waldur_mastermind.marketplace.stats import views as stats_views
 from waldur_mastermind.marketplace.usage import models as usage_models
 from waldur_mastermind.marketplace.usage import serializers as usage_serializers
 from waldur_mastermind.marketplace.usage import utils as usage_utils
@@ -87,7 +86,7 @@ from waldur_mastermind.proposal import filters as proposal_filters
 from waldur_mastermind.proposal import managers as proposal_managers
 from waldur_mastermind.proposal import models as proposal_models
 from waldur_mastermind.proposal import serializers as proposal_serializers
-from waldur_mastermind.support import handlers as support_handlers
+from waldur_mastermind.reporting import views as stats_views
 from waldur_openstack import instance_reports as openstack_instance_reports
 from waldur_pid import admin as pid_admin
 from waldur_pid import mixins as pid_mixins
@@ -170,17 +169,6 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             rancher_const.DEPLOYMENT_MODE_SELF_MANAGED,
             marketplace_enums.DEPLOYMENT_MODE_SELF_MANAGED,
         )
-
-    def test_support_unresolved_tickets_counter_delegates_and_falls_back(self):
-        sentinel_qs = object()
-        with mock.patch.object(
-            support_handlers, "count_unresolved_tickets_for_resources", return_value=7
-        ) as patched:
-            self.assertEqual(marketplace_hooks.count_unresolved_tickets(sentinel_qs), 7)
-            patched.assert_called_once_with(sentinel_qs)
-
-        with marketplace_hooks.unresolved_tickets_counter.override(None):
-            self.assertEqual(marketplace_hooks.count_unresolved_tickets(None), 0)
 
     def test_analytics_quota_history_provider_delegates_and_falls_back(self):
         entries = [(object(), "active_users_count", 3, date(2026, 1, 1))]
@@ -307,8 +295,6 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
 
     def test_promotions_provider_delegates_and_falls_back(self):
         resource = object()
-        provider_obj = object()
-        today = date(2026, 1, 1)
         with (
             mock.patch.object(
                 promotions_handlers, "create_discounted_resource_on_activation"
@@ -318,9 +304,6 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                 "get_discount_for_resource",
                 return_value=("camp", Decimal("5.00")),
             ) as discount_mock,
-            mock.patch.object(
-                promotions_handlers, "count_active_campaigns", return_value=2
-            ) as count_mock,
         ):
             invoices_hooks.create_discounted_resource_on_activation(resource)
             activate_mock.assert_called_once_with(resource)
@@ -331,10 +314,6 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                 ("camp", Decimal("5.00")),
             )
             discount_mock.assert_called_once_with(resource, 2026, 1, Decimal("10.00"))
-            self.assertEqual(
-                marketplace_hooks.count_active_campaigns(provider_obj, today), 2
-            )
-            count_mock.assert_called_once_with(provider_obj, today)
 
         with invoices_hooks.promotions.override(None):
             invoices_hooks.create_discounted_resource_on_activation(None)
@@ -344,8 +323,6 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                 ),
                 (None, Decimal("10.00")),
             )
-        with marketplace_hooks.active_campaigns_counter.override(None):
-            self.assertEqual(marketplace_hooks.count_active_campaigns(None, today), 0)
 
     def test_freeipa_username_comes_from_the_external_profile_and_signal_connected(
         self,
@@ -871,10 +848,6 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                 marketplace_hooks.get_billed_resource_ids_for_months([(2026, 1)]),
                 set(),
             )
-            self.assertEqual(
-                marketplace_hooks.get_service_provider_revenue(object(), object()),
-                [],
-            )
             self.assertIs(
                 marketplace_hooks.annotate_offerings_with_invoice_costs(
                     sentinel_qs, True, True
@@ -889,22 +862,6 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             self.assertIs(
                 marketplace_hooks.exclude_credit_compensation(sentinel_qs),
                 sentinel_qs,
-            )
-            self.assertEqual(
-                marketplace_hooks.get_total_cost_of_active_resources_per_offering(
-                    object(), object()
-                ),
-                [],
-            )
-            self.assertEqual(
-                marketplace_hooks.get_provider_top_customers_by_revenue(
-                    object(), object(), 10
-                ),
-                [],
-            )
-            self.assertEqual(
-                marketplace_hooks.get_offering_revenue_since(object(), object()),
-                0,
             )
             self.assertIsNone(marketplace_hooks.get_oldest_invoice_item_year_month())
             self.assertIsNone(

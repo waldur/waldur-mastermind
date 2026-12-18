@@ -2,11 +2,11 @@
 
 /api/marketplace-provider-offerings/ serves one viewset, but its actions
 belong to different domains: an offering's orders to ``orders``, its GLAuth
-directory to ``posix``, its SLURM partitions to ``slurm_qos``, its resource and
-account counts by state to ``stats``, and so on.
+directory to ``posix``, its SLURM partitions to ``slurm_qos``, and so on.
 ``catalog`` owns the offering itself and its lifecycle; each other domain
 contributes a mixin with its own actions, permissions and access
-declarations, next to the code they call.
+declarations, next to the code they call. Apps above the marketplace register
+their own viewsets on the same prefix (``reporting`` the offering statistics).
 
 Composing them here, in the app shell, keeps the dependencies pointing one
 way: every domain depends on ``catalog``, and ``catalog`` depends on none of
@@ -31,7 +31,6 @@ from waldur_mastermind.marketplace.slurm_qos import views as slurm_qos_views
 from waldur_mastermind.marketplace.software_catalog import (
     views as software_catalog_views,
 )
-from waldur_mastermind.marketplace.stats import provider_offering_stats
 
 
 class ProviderOfferingViewSet(
@@ -44,7 +43,6 @@ class ProviderOfferingViewSet(
     site_agent_views.ProviderOfferingSiteAgentMixin,
     slurm_qos_views.ProviderOfferingSlurmQosMixin,
     software_catalog_views.ProviderOfferingSoftwareCatalogMixin,
-    provider_offering_stats.ProviderOfferingStatsMixin,
     catalog_views.BaseProviderOfferingViewSet,
 ):
     __doc__ = catalog_views.BaseProviderOfferingViewSet.__doc__

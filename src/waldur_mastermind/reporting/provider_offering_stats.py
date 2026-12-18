@@ -1,39 +1,49 @@
-"""An offering's resource and account counts by state: the state_counters
-action of /api/marketplace-provider-offerings/."""
+"""An offering's statistics: the state_counters and stats actions of
+/api/marketplace-provider-offerings/{uuid}/."""
 
 from django.db.models import Count
 from drf_spectacular.utils import extend_schema
-from rest_framework import status
+from rest_framework import permissions as rf_permissions
+from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.utils import permission_factory
+from waldur_core.core import permissions as core_permissions
+from waldur_core.core.serializers import EmptySerializer
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.catalog import views as catalog_views
-from waldur_mastermind.marketplace.catalog.views import (
-    OFFERING_PROVIDER_SOURCES,
-    readable_by_support,
-)
 from waldur_mastermind.marketplace.enums import OfferingUserStates, ResourceStates
 from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.marketplace.stats import serializers as stats_serializers
+from waldur_mastermind.reporting import permissions as reporting_permissions
+from waldur_mastermind.reporting import serializers as stats_serializers
 
 
-class ProviderOfferingStatsMixin:
-    """Counts of an offering's resources and accounts by state.
+class ProviderOfferingStatsViewSet(viewsets.GenericViewSet):
+    """Counts of an offering's resources, customers and accounts.
 
-    Served under /api/marketplace-provider-offerings/: the composition root,
-    waldur_mastermind.marketplace.provider_offerings, mixes it into
-    ProviderOfferingViewSet. It reads the offering's resources and its users'
-    accounts, which the catalog that owns the offering does not depend on.
+    Registered on the marketplace-provider-offerings prefix beside the
+    marketplace's ProviderOfferingViewSet, which keeps the list and detail
+    routes: this one adds only detail actions. An offering is found among the
+    ones the caller sees there.
     """
 
-    # The same check as the offering's component statistics.
-    state_counters_permissions = (
-        catalog_views.BaseProviderOfferingViewSet.component_stats_permissions
-    )
+    queryset = catalog_models.Offering.objects.all()
+    lookup_field = "uuid"
+    filter_backends = []
+    permission_classes = [
+        rf_permissions.IsAuthenticated,
+        core_permissions.ActionsPermission,
+    ]
+    serializer_class = EmptySerializer
+
+    def get_queryset(self):
+        # What ProviderOfferingViewSet's OfferingCustomersFilterBackend shows,
+        # so an offering the caller cannot see there is not found here either.
+        return catalog_models.Offering.objects.get_queryset().filter_for_user(
+            self.request.user
+        )
+
+    state_counters_permissions = reporting_permissions.OFFERING_STATE_COUNTERS
 
     @extend_schema(
         summary="Get offering resource and user state counters",
@@ -121,11 +131,4 @@ class ProviderOfferingStatsMixin:
             status=status.HTTP_200_OK,
         )
 
-    stats_permissions = [
-        readable_by_support(
-            permission_factory(
-                PermissionEnum.GET_SERVICE_PROVIDER_STATISTICS,
-                OFFERING_PROVIDER_SOURCES,
-            )
-        )
-    ]
+    stats_permissions = reporting_permissions.OFFERING_STATISTICS

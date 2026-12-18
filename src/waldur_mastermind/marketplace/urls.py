@@ -28,7 +28,6 @@ def register_in(router):
     from waldur_mastermind.marketplace.software_catalog import (
         urls as software_catalog_urls,
     )
-    from waldur_mastermind.marketplace.stats import urls as stats_urls
     from waldur_mastermind.marketplace.usage import urls as usage_urls
 
     service_providers.register_urls(router)
@@ -49,7 +48,6 @@ def register_in(router):
     software_catalog_urls.register_urls(router)
     resource_projects_urls.register_urls(router)
     offering_merge_urls.register_urls(router)
-    stats_urls.register_urls(router)
 
 
 urlpatterns = [
