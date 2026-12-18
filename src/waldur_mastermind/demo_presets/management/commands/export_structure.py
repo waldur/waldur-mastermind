@@ -1729,7 +1729,7 @@ class Command(BaseCommand):
         # A repeating group comes before its questions, which name it. The id
         # keeps questions of the same order in their places.
         for question in Question.objects.select_related(
-            "checklist", "parent", "section"
+            "checklist", "parent", "section", "required_when_question"
         ).order_by(
             "checklist",
             F("parent").asc(nulls_first=True),
@@ -1743,6 +1743,11 @@ class Command(BaseCommand):
                     "description": question.description,
                     "order": question.order,
                     "required": question.required,
+                    "required_when_question_uuid": _uuid(
+                        question.required_when_question
+                    ),
+                    "required_when_operator": question.required_when_operator,
+                    "required_when_value": question.required_when_value,
                     "question_type": question.question_type,
                     "user_guidance": question.user_guidance,
                     "review_answer_value": question.review_answer_value,
@@ -1761,6 +1766,9 @@ class Command(BaseCommand):
                     "likert_allow_na": question.likert_allow_na,
                     "min_value": question.min_value,
                     "max_value": question.max_value,
+                    "integer_only": question.integer_only,
+                    "min_length": question.min_length,
+                    "max_length": question.max_length,
                     "dependency_logic_operator": question.dependency_logic_operator,
                     "requires_review": question.always_requires_review,
                     "max_files": question.max_files_count,

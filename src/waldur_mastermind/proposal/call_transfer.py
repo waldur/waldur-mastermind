@@ -36,6 +36,7 @@ from rest_framework import serializers
 from rest_framework.settings import api_settings
 
 from waldur_core.checklist import enums as checklist_enums
+from waldur_core.checklist import hidden_answers
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist import serializers as checklist_serializers
 from waldur_core.checklist import utils as checklist_utils
@@ -246,6 +247,14 @@ def _option_labels(question, value):
 _COLUMN_RULE_FIELDS = ("column_totals", "unique_columns")
 
 
+# The condition under which a question is required, named by position likewise.
+_REQUIRED_WHEN_FIELDS = (
+    "required_when_question",
+    "required_when_operator",
+    "required_when_value",
+)
+
+
 def _column_rule_positions(question, position_by_uuid):
     """A repeating group's rules across rows with its questions named by
     position, as far as they still hold: a rule on a question that is gone,
@@ -281,11 +290,16 @@ def _dump_checklist(checklist, call=None):
     """The definition of an evaluation form: its questions, their options and
     the dependencies between them. A dependency names the question it depends
     on by its position in ``questions``; a question of a repeating group names
-    its group the same way, as ``parent``, and follows it, and a question in a
-    section names the section as ``section``."""
+    its group the same way, as ``parent``, and follows it, a question in a
+    section names the section as ``section``, and one required by another
+    answer names its question as ``required_when_question``."""
     questions = list(
-        checklist.questions.order_by("order", "id").prefetch_related(
-            "question_options", "dependencies__depends_on_question__question_options"
+        checklist.questions.order_by("order", "id")
+        .select_related("required_when_question")
+        .prefetch_related(
+            "question_options",
+            "dependencies__depends_on_question__question_options",
+            "required_when_question__question_options",
         )
     )
     children = {}
@@ -308,6 +322,7 @@ def _dump_checklist(checklist, call=None):
         entry = _dump(
             question,
             exclude=frozenset(_COLUMN_RULE_FIELDS)
+            | frozenset(_REQUIRED_WHEN_FIELDS)
             | checklist_utils.unused_type_fields(question.question_type),
         )
         if question.is_repeating_group:
@@ -321,6 +336,15 @@ def _dump_checklist(checklist, call=None):
             entry["parent"] = position[question.parent_id]
         if question.section_id in position:
             entry["section"] = position[question.section_id]
+        if question.required_when_question_id in position:
+            # Carried only when set, as a group's rules are.
+            entry["required_when_question"] = position[
+                question.required_when_question_id
+            ]
+            entry["required_when_operator"] = question.required_when_operator
+            entry["required_when_value"] = _option_labels(
+                question.required_when_question, question.required_when_value
+            )
         entry["dependencies"] = [
             {
                 **_dump(dependency),
@@ -1558,6 +1582,7 @@ class _Importer:
                 question_context,
             )
         self._set_column_rules(questions)
+        self._set_required_when(questions)
         # A dependency names an earlier or later question by its position.
         for question, question_values, question_context in questions:
             for index, dependency_values in enumerate(
@@ -1641,6 +1666,57 @@ class _Importer:
                 setattr(question, field, value)
             question.save(update_fields=list(attrs))
 
+    def _set_required_when(self, questions):
+        """Set the condition under which each question is required, naming the
+        other question by the position the document gives it, held to the rules
+        the checklist administration applies."""
+        created = [question for question, _, _ in questions]
+        for question, values, context in questions:
+            position = values.get("required_when_question")
+            if position is None:
+                continue
+            if (
+                not isinstance(position, int)
+                or isinstance(position, bool)
+                or not 0 <= position < len(created)
+            ):
+                raise serializers.ValidationError(
+                    {
+                        f"{context}.required_when_question": (
+                            "Expected the position of a question of this form."
+                        )
+                    }
+                )
+            depends_on = created[position]
+            operator = self._text(
+                values.get("required_when_operator"),
+                f"{context}.required_when_operator",
+            )
+            attrs = {
+                "required_when_question": depends_on,
+                "required_when_operator": operator or "",
+                # not_empty ignores its value, so a stale option name must not
+                # fail it.
+                "required_when_value": []
+                if operator == "not_empty"
+                else self._option_uuids(
+                    depends_on,
+                    values.get("required_when_value"),
+                    f"{context}.required_when_value",
+                ),
+            }
+            try:
+                checklist_serializers.validate_required_when(attrs, question)
+            except serializers.ValidationError as e:
+                raise serializers.ValidationError({context: e.detail})
+            error = hidden_answers.required_when_error(question, depends_on)
+            if error:
+                raise serializers.ValidationError({context: error})
+            for field, value in attrs.items():
+                setattr(question, field, value)
+            self._validate(question, context)
+            question.save(update_fields=list(attrs))
+
     def _option_uuids(self, question, value, context):
         """``value`` with the options of a select ``question`` named by UUID."""
         if question.question_type not in SELECT_QUESTION_TYPES or value is None:
@@ -1658,11 +1734,16 @@ class _Importer:
         created before it, among which a question of a repeating group finds
         its group by position."""
         self._mapping(values, context)
-        # The rules across rows name questions created after the group; they
-        # are set once the form's questions exist (_set_column_rules).
+        # The rules across rows and the condition that makes it required may
+        # name questions created later; they are set once the form's questions
+        # exist (_set_column_rules, _set_required_when).
         question = self._assign(
             checklist_models.Question(checklist=checklist),
-            {k: v for k, v in values.items() if k not in _COLUMN_RULE_FIELDS},
+            {
+                k: v
+                for k, v in values.items()
+                if k not in _COLUMN_RULE_FIELDS and k not in _REQUIRED_WHEN_FIELDS
+            },
             context,
         )
         if "order" not in values:
@@ -1738,6 +1819,11 @@ class _Importer:
         else:
             attrs["guidance_operator"] = question.guidance_operator
             attrs["guidance_answer_value"] = question.guidance_answer_value
+        if values.get("required_when_question") is not None:
+            # Required under a condition, which is set and checked once the
+            # form's questions exist (_set_required_when); until then it holds
+            # what a required question may, such as a minimum count.
+            attrs["required"] = True
         try:
             checklist_serializers.QuestionAdminSerializer().validate(attrs)
         except serializers.ValidationError as e:

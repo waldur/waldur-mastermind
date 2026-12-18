@@ -63,6 +63,9 @@ class SurveyQuestionSerializer(serializers.Serializer):
     max_value = serializers.DecimalField(
         max_digits=20, decimal_places=4, required=False, allow_null=True
     )
+    integer_only = serializers.BooleanField(required=False)
+    min_length = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    max_length = serializers.IntegerField(min_value=1, required=False, allow_null=True)
     likert_scale_length = serializers.ChoiceField(
         choices=checklist_enums.LikertScaleLengths.CHOICES,
         required=False,

@@ -255,6 +255,12 @@ def dependency_error(question, depends_on_question, operator, required_answer_va
     # refusing them here would stop their calls from being copied.
     if depends_on_question.is_shown_only_with(question, through_section=True):
         return "The question would depend on itself through a section."
+    return condition_value_error(depends_on_question, operator, required_answer_value)
+
+
+def condition_value_error(depends_on_question, operator, required_answer_value):
+    """Why no answer to ``depends_on_question`` can be compared with
+    ``required_answer_value`` by ``operator``, or None when it can."""
     question_type = depends_on_question.question_type
     if operator != "not_empty":
         if required_answer_value is None:
@@ -274,6 +280,37 @@ def dependency_error(question, depends_on_question, operator, required_answer_va
             f"'{depends_on_question}' (type: {question_type})."
         )
     return None
+
+
+def required_when_error(
+    question, depends_on_question, operator, required_answer_value, parent_id=_OWN_GROUP
+):
+    """Why ``question`` cannot be required only while the answer to
+    ``depends_on_question`` meets ``operator`` and ``required_answer_value``,
+    or None when it can. ``question`` is None for one not created yet, and
+    ``parent_id`` the group it is being placed in, by default its own.
+
+    Every writer of such a condition asks it. Unlike a dependency it decides
+    nothing about what is shown, so two questions may each be required by the
+    other's answer.
+    """
+    if question is not None and depends_on_question.pk == question.pk:
+        return "A question cannot be required by its own answer."
+    if depends_on_question.is_display_only:
+        return (
+            "A title, instructions or section takes no answer, so it cannot "
+            "make a question required."
+        )
+    if parent_id is _OWN_GROUP:
+        parent_id = question.parent_id if question is not None else None
+    error = group_dependency_error(
+        parent_id, depends_on_question.checklist_id, depends_on_question
+    )
+    if error:
+        return error
+    if not operator:
+        return "required_when_operator is needed with required_when_question."
+    return condition_value_error(depends_on_question, operator, required_answer_value)
 
 
 class QuestionDependencySerializer(
@@ -368,6 +405,13 @@ UNIQUE_COLUMNS_HELP = (
 )
 
 
+REQUIRED_WHEN_HELP = (
+    "Question whose answer makes this one required, while it meets "
+    "required_when_operator and required_when_value. Null when no answer does. "
+    "The question is shown either way."
+)
+
+
 class QuestionSerializer(
     core_serializers.AugmentedSerializerMixin, serializers.HyperlinkedModelSerializer
 ):
@@ -385,6 +429,20 @@ class QuestionSerializer(
         child=serializers.CharField(), required=False
     )
     question_options = QuestionOptionsSerializer(many=True, read_only=True)
+    required_when_question = EditableQuestionSlugField(
+        slug_field="uuid",
+        queryset=models.Question.objects.all(),
+        required=False,
+        allow_null=True,
+        help_text=REQUIRED_WHEN_HELP,
+    )
+    required_when_value = AnyJSONField(
+        required=False,
+        help_text=(
+            "Answer value(s) to required_when_question that make this question "
+            "required. Not used by the not_empty operator."
+        ),
+    )
     parent = EditableQuestionSlugField(
         slug_field="uuid",
         queryset=models.Question.objects.all(),
@@ -411,6 +469,9 @@ class QuestionSerializer(
         fields = [
             "uuid",
             "required",
+            "required_when_question",
+            "required_when_operator",
+            "required_when_value",
             "description",
             "user_guidance",
             "question_options",
@@ -424,6 +485,9 @@ class QuestionSerializer(
             "unique_columns",
             "min_value",
             "max_value",
+            "integer_only",
+            "min_length",
+            "max_length",
             "allowed_file_types",
             "allowed_mime_types",
             "max_file_size_mb",
@@ -556,6 +620,16 @@ class RepeatingGroupChildSerializer(DependenciesInfoMixin, serializers.ModelSeri
 
     question_options = QuestionOptionsSerializer(many=True, read_only=True)
     dependencies_info = serializers.SerializerMethodField()
+    required_when_question = serializers.SlugRelatedField(
+        slug_field="uuid",
+        read_only=True,
+        allow_null=True,
+        help_text=(
+            f"{REQUIRED_WHEN_HELP} One of the same group is read in each row, "
+            "a top-level one for every row."
+        ),
+    )
+    required_when_value = AnyJSONField(read_only=True)
 
     class Meta:
         model = models.Question
@@ -565,10 +639,16 @@ class RepeatingGroupChildSerializer(DependenciesInfoMixin, serializers.ModelSeri
             "user_guidance",
             "question_type",
             "required",
+            "required_when_question",
+            "required_when_operator",
+            "required_when_value",
             "order",
             "question_options",
             "min_value",
             "max_value",
+            "integer_only",
+            "min_length",
+            "max_length",
             "min_selections",
             "max_selections",
             "rich_text_char_limit",
@@ -614,6 +694,13 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
         allow_null=True,
         help_text="SECTION type question the question is shown under.",
     )
+    required_when_question = serializers.SlugRelatedField(
+        slug_field="uuid",
+        read_only=True,
+        allow_null=True,
+        help_text=REQUIRED_WHEN_HELP,
+    )
+    required_when_value = AnyJSONField(read_only=True)
 
     class Meta:
         model = models.Question
@@ -623,6 +710,9 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "user_guidance",
             "question_type",
             "required",
+            "required_when_question",
+            "required_when_operator",
+            "required_when_value",
             "order",
             "existing_answer",
             "question_options",
@@ -634,6 +724,9 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "section",
             "min_value",
             "max_value",
+            "integer_only",
+            "min_length",
+            "max_length",
             "allowed_file_types",
             "allowed_mime_types",
             "max_file_size_mb",
@@ -660,6 +753,9 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "user_guidance",
             "question_type",
             "required",
+            "required_when_question",
+            "required_when_operator",
+            "required_when_value",
             "order",
             "existing_answer",
             "question_options",
@@ -671,6 +767,9 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "section",
             "min_value",
             "max_value",
+            "integer_only",
+            "min_length",
+            "max_length",
             "allowed_file_types",
             "allowed_mime_types",
             "max_file_size_mb",
@@ -1064,6 +1163,9 @@ class QuestionAdminSerializer(QuestionSerializer):
 
         validate_repeating_group(attrs, self.instance)
         validate_display_only(attrs, self.instance)
+        validate_required_when(attrs, self.instance)
+        validate_text_length(attrs, self.instance)
+        validate_integer_only(attrs, self.instance)
         validate_section(attrs, self.instance)
         validate_pdf_page_limit(attrs, self.instance)
         validate_count_limits(attrs, self.instance)
@@ -1111,6 +1213,8 @@ class QuestionAdminSerializer(QuestionSerializer):
             "min_selections": {"min_value": 1},
             "max_selections": {"min_value": 1},
             "min_files_count": {"min_value": 1},
+            "min_length": {"min_value": 1},
+            "max_length": {"min_value": 1},
         }
 
 
@@ -1119,6 +1223,110 @@ def _effective(attrs, instance, field, default=None):
     if field in attrs:
         return attrs[field]
     return getattr(instance, field) if instance is not None else default
+
+
+def validate_required_when(attrs, instance=None):
+    """A question is required always, never, or while the answer to another
+    question of its checklist meets a condition (``required_when_error``).
+
+    Clearing the question clears the operator and value with it.
+    """
+    depends_on = _effective(attrs, instance, "required_when_question")
+    if depends_on is None:
+        if attrs.get("required_when_operator") or _holds_answer_value(
+            attrs.get("required_when_value")
+        ):
+            raise serializers.ValidationError(
+                "required_when_operator and required_when_value need a "
+                "required_when_question."
+            )
+        if instance is not None:
+            # Left behind when the question it named was deleted or cleared.
+            if instance.required_when_operator:
+                attrs["required_when_operator"] = ""
+            if instance.required_when_value:
+                attrs["required_when_value"] = []
+        return
+    if _effective(attrs, instance, "question_type") in (
+        enums.QuestionTypes.DISPLAY_ONLY_TYPES
+    ):
+        raise serializers.ValidationError(
+            "A title, instructions or section takes no answer, so it cannot "
+            "be required."
+        )
+    if _effective(attrs, instance, "required"):
+        raise serializers.ValidationError(
+            "A question is required either always or only under a condition: "
+            "clear required or required_when_question."
+        )
+    checklist = _effective(attrs, instance, "checklist")
+    if checklist is not None and depends_on.checklist_id != checklist.pk:
+        raise serializers.ValidationError(
+            "A question can only be required by an answer to a question of its "
+            "own checklist."
+        )
+    operator = _effective(attrs, instance, "required_when_operator", "")
+    error = required_when_error(
+        instance,
+        depends_on,
+        operator,
+        _effective(attrs, instance, "required_when_value"),
+        parent_id=getattr(_effective(attrs, instance, "parent"), "pk", None),
+    )
+    if error:
+        raise serializers.ValidationError(error)
+    if operator == "not_empty":
+        attrs["required_when_value"] = []
+
+
+def validate_text_length(attrs, instance=None):
+    """A minimum and maximum length are set only on a text question, and the
+    minimum is no greater than the maximum."""
+    min_length = _effective(attrs, instance, "min_length")
+    max_length = _effective(attrs, instance, "max_length")
+    if min_length is None and max_length is None:
+        return
+    if _effective(attrs, instance, "question_type") not in models.TEXT_LENGTH_TYPES:
+        raise serializers.ValidationError(
+            "min_length and max_length can only be set for TEXT_INPUT and "
+            "TEXT_AREA type questions."
+        )
+    for name, value in (("min_length", min_length), ("max_length", max_length)):
+        if value is not None and value < 1:
+            raise serializers.ValidationError(f"{name} must be at least 1.")
+    if min_length is not None and max_length is not None and min_length > max_length:
+        raise serializers.ValidationError(
+            "min_length cannot be greater than max_length."
+        )
+
+
+def validate_integer_only(attrs, instance=None):
+    """Whole numbers only are taken by a NUMBER question whose range holds
+    one, and whose column total, if exact, is one."""
+    if not _effective(attrs, instance, "integer_only", False):
+        return
+    if _effective(attrs, instance, "question_type") != enums.QuestionTypes.NUMBER:
+        raise serializers.ValidationError(
+            "integer_only can only be set for NUMBER type questions."
+        )
+    min_value = _effective(attrs, instance, "min_value")
+    max_value = _effective(attrs, instance, "max_value")
+    if (
+        min_value is not None
+        and max_value is not None
+        and math.ceil(min_value) > math.floor(max_value)
+    ):
+        raise serializers.ValidationError(
+            "No whole number lies between min_value and max_value."
+        )
+    group = getattr(instance, "parent", None)
+    if group is None:
+        return
+    for child, maximum, exact in group.column_rules()[0]:
+        if child.pk == instance.pk and exact and maximum != int(maximum):
+            raise serializers.ValidationError(
+                f"Whole numbers cannot add up to the exact column total {maximum}."
+            )
 
 
 PDF_MIME_TYPE = "application/pdf"
@@ -1204,6 +1412,7 @@ def validate_count_limits(attrs, instance=None):
         )
     if (min_selections is not None or min_files_count is not None) and not (
         _effective(attrs, instance, "required")
+        or _effective(attrs, instance, "required_when_question")
     ):
         # An optional question may be left unanswered, so a minimum would
         # hold nothing: it only decides when a required one is answered.
@@ -1295,6 +1504,11 @@ def validate_column_rules(attrs, instance=None, children=None):
                 raise serializers.ValidationError(
                     "A column total's 'exact' must be true or false."
                 )
+            if exact and child.integer_only and maximum != int(maximum):
+                raise serializers.ValidationError(
+                    f"“{child.description}” takes whole numbers only, which "
+                    f"cannot add up to the exact total {maximum}."
+                )
             if any(r["question"] == child.uuid.hex for r in normalized):
                 raise serializers.ValidationError(
                     f"“{child.description}” has more than one column total."
@@ -1371,6 +1585,17 @@ def validate_repeating_group(attrs, instance=None):
             "cannot be moved to another checklist."
         )
 
+    if (
+        instance is not None
+        and checklist is not None
+        and checklist.pk != instance.checklist_id
+        and instance.conditionally_required_questions.exists()
+    ):
+        raise serializers.ValidationError(
+            "Other questions are required by the answer to the question: it "
+            "cannot be moved to another checklist."
+        )
+
     if instance is not None and getattr(parent, "pk", None) != instance.parent_id:
         validate_group_move(
             instance, parent, checklist.pk if checklist else instance.checklist_id
@@ -1426,6 +1651,20 @@ def validate_group_move(question, parent, checklist_id):
             raise serializers.ValidationError(
                 f"The question cannot be moved there: '{dependency.question}' "
                 f"depends on it. {error}"
+            )
+    # Its own condition is checked with the rest of the write
+    # (validate_required_when).
+    for other in question.conditionally_required_questions.all():
+        error = group_dependency_error(
+            other.parent_id,
+            other.checklist_id,
+            question,
+            depends_on_parent_id=parent_id,
+        )
+        if error:
+            raise serializers.ValidationError(
+                f"The question cannot be moved there: its answer makes "
+                f"'{other}' required. {error}"
             )
 
 
@@ -1606,14 +1845,20 @@ def reset_for_new_type(attrs, question, question_type):
                 attrs[name] = default(name)
 
     conditions = [
-        dependency
+        dependency.question
         for dependency in question.dependent_questions.select_related("question")
         if not _fits(
             question_type, dependency.operator, dependency.required_answer_value
         )
+    ] + [
+        other
+        for other in question.conditionally_required_questions.all()
+        if not _fits(
+            question_type, other.required_when_operator, other.required_when_value
+        )
     ]
     if conditions:
-        names = ", ".join(f'"{d.question.description}"' for d in conditions)
+        names = ", ".join(f'"{other.description}"' for other in conditions)
         raise serializers.ValidationError(
             f"The conditions of {names} on this question can't match an answer "
             "of the new type: change or remove them before changing its type."
@@ -1659,7 +1904,10 @@ def validate_display_only(attrs, instance=None):
         )
     if instance is None or instance.is_display_only:
         return
-    if instance.dependent_questions.exists():
+    if (
+        instance.dependent_questions.exists()
+        or instance.conditionally_required_questions.exists()
+    ):
         raise serializers.ValidationError(
             "Other questions depend on this question's answer: remove those "
             "conditions before making it a title, instructions or section."

@@ -5335,6 +5335,18 @@ class Proposal(
             return []
         return completion.pdf_page_limit_errors()
 
+    def compliance_answer_limit_errors(self) -> list[str]:
+        """Why the texts and numbers in the compliance checklist's answers
+        cannot be submitted: one message per answer outside its question's
+        current limits (``ChecklistCompletion.answer_limit_errors``)."""
+        checklist = self.round.call.compliance_checklist
+        if not checklist:
+            return []
+        completion = self.get_checklist_completion_for(checklist)
+        if completion is None:
+            return []
+        return completion.answer_limit_errors()
+
     def supporting_documents_error(self):
         disallowed = self.disallowed_supporting_documents()
         if disallowed:
@@ -5455,6 +5467,10 @@ class Proposal(
         if unanswered:
             return False, unanswered_compliance_message(unanswered)
 
+        limit_errors = self.compliance_answer_limit_errors()
+        if limit_errors:
+            return False, " ".join(limit_errors)
+
         # Those other apps registered (submission_checks), after the
         # built-in rules, as the submit validators run them.
         if run_registered_checks:
@@ -5524,6 +5540,9 @@ class Proposal(
             unanswered = self.unanswered_compliance_questions()
             if unanswered:
                 return False, unanswered_compliance_message(unanswered)
+            limit_errors = self.compliance_answer_limit_errors()
+            if limit_errors:
+                return False, " ".join(limit_errors)
 
         # Those other apps registered with one of these parts.
         failure = submission_checks.first_failure(self, parts=parts)

@@ -431,7 +431,7 @@ class UserChecklistMixin(BaseChecklistMixin):
         questions = (
             checklist.questions.all()
             .order_by("order", "id")
-            .select_related("section", "parent")
+            .select_related("section", "parent", "required_when_question")
         )
 
         # Create response data

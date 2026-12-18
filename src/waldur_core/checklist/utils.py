@@ -38,7 +38,9 @@ _FILE_FIELDS = (
 # Fields of a question that only its type uses. Every question row holds them
 # with a default, which the type rules refuse on any other type.
 TYPE_ONLY_FIELDS = {
-    enums.QuestionTypes.NUMBER: ("min_value", "max_value"),
+    enums.QuestionTypes.NUMBER: ("min_value", "max_value", "integer_only"),
+    enums.QuestionTypes.TEXT_INPUT: ("min_length", "max_length"),
+    enums.QuestionTypes.TEXT_AREA: ("min_length", "max_length"),
     enums.QuestionTypes.YEAR: ("min_value", "max_value"),
     enums.QuestionTypes.RATING: ("min_value", "max_value"),
     enums.QuestionTypes.LIKERT: (
@@ -452,7 +454,7 @@ def _answer_items(user_answer):
     return user_answer if isinstance(user_answer, list) else [user_answer]
 
 
-def _is_empty_answer(user_answer) -> bool:
+def is_empty_answer(user_answer) -> bool:
     """A blank text, an empty selection or file list; ``False`` and ``0`` are answers."""
     if isinstance(user_answer, str):
         return not user_answer.strip()
@@ -467,7 +469,7 @@ def apply_operator(user_answer: any, required_value: any, operator: str) -> bool
         return False
 
     if operator == "not_empty":
-        return not _is_empty_answer(user_answer)
+        return not is_empty_answer(user_answer)
 
     # Handle date comparison - convert string dates to date objects for comparison
     if isinstance(required_value, str) and isinstance(user_answer, datetime.date):

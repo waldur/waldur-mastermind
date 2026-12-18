@@ -8361,6 +8361,8 @@ class QuestionSettingsImportTest(TestCase):
             "likert_high_label": "Strongly agree",
             "likert_allow_na": True,
         },
+        "number": {"integer_only": True},
+        "text_area": {"min_length": 200, "max_length": 2500},
     }
     DEFAULTS = {
         "user_guidance": "",
@@ -8375,6 +8377,12 @@ class QuestionSettingsImportTest(TestCase):
         "likert_low_label": "",
         "likert_high_label": "",
         "likert_allow_na": False,
+        "integer_only": False,
+        "min_length": None,
+        "max_length": None,
+        "required_when_question": None,
+        "required_when_operator": "",
+        "required_when_value": [],
     }
 
     def setUp(self):
@@ -8427,6 +8435,74 @@ class QuestionSettingsImportTest(TestCase):
                 Question.objects.get(uuid=question.uuid),
                 self.SETTINGS[question.question_type],
             )
+
+    def _required_when(self):
+        """A question required while another, listed after it, is "Other"."""
+        details, kind = (
+            checklist_factories.QuestionFactory(
+                checklist=self.checklist,
+                description=description,
+                question_type=question_type,
+                operator="",
+                order=order,
+            )
+            for order, (description, question_type) in enumerate(
+                (("Details", "text_input"), ("Kind", "single_select"))
+            )
+        )
+        option = checklist_factories.QuestionOptionFactory(question=kind, label="Other")
+        details.required_when_question = kind
+        details.required_when_operator = "in"
+        details.required_when_value = [option.uuid.hex]
+        details.save()
+        return details, kind
+
+    def test_condition_that_makes_a_question_required_round_trips(self):
+        details, kind = self._required_when()
+        expected = details.required_when_value
+        call_command("export_structure", "-o", self.path, stdout=StringIO())
+        self.checklist.questions.all().delete()
+        with open(self.path, encoding="utf-8") as f:
+            self._import(*json.load(f)["questions"])
+
+        imported = Question.objects.get(uuid=details.uuid)
+        self.assertEqual(imported.required_when_question.uuid, kind.uuid)
+        self.assertEqual(imported.required_when_operator, "in")
+        self.assertEqual(imported.required_when_value, expected)
+
+    def test_update_keeps_the_condition_a_file_leaves_out_and_clears_one_it_empties(
+        self,
+    ):
+        details, kind = self._required_when()
+        row = {**self._row("text_input"), "uuid": details.uuid.hex}
+        self._import(row, update=True)
+        details.refresh_from_db()
+        self.assertEqual(details.required_when_question, kind)
+
+        self._import({**row, "required_when_question_uuid": None}, update=True)
+        details.refresh_from_db()
+        self.assertIsNone(details.required_when_question)
+        self.assertEqual(details.required_when_operator, "")
+
+    def test_condition_the_api_would_refuse_is_left_out(self):
+        details, kind = self._required_when()
+        elsewhere = checklist_factories.QuestionFactory()
+        base = {
+            **self._row("text_input"),
+            "required_when_question_uuid": kind.uuid.hex,
+            "required_when_operator": "not_empty",
+        }
+        for values in (
+            {"required_when_question_uuid": elsewhere.uuid.hex},
+            {"required_when_operator": "contains"},
+            {"required_when_operator": ""},
+            {"required": True},
+        ):
+            with self.subTest(values=values):
+                row = {**base, "uuid": uuid.uuid4().hex, **values}
+                self._import(row)
+                imported = Question.objects.get(uuid=row["uuid"])
+                self.assertIsNone(imported.required_when_question)
 
     def _existing(self):
         return [

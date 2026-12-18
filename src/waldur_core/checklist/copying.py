@@ -1,7 +1,8 @@
 """Copying a checklist, or a question within its checklist.
 
 A question refers to other questions and to options in several ways: its
-repeating group (``parent``), its ``section``, its conditions, the options
+repeating group (``parent``), its ``section``, the question whose answer makes
+it required (``required_when_question``), its conditions, the options
 named in its answer values and conditions, and a group's rules across rows,
 which name the group's questions by UUID. A copy points each reference at the
 copied question or option when that was copied too, and leaves it as it is
@@ -89,6 +90,7 @@ def _copy_questions(questions, checklist, orders=None):
             # Set below, once every question they may point at exists.
             parent_id=None,
             section_id=None,
+            required_when_question_id=None,
             # An alias names one question of a checklist: a copy within the
             # same checklist goes without.
             export_alias=(
@@ -109,6 +111,13 @@ def _copy_questions(questions, checklist, orders=None):
     for question, copy in question_map.values():
         copy.parent_id = mapped_pk(question.parent_id)
         copy.section_id = mapped_pk(question.section_id)
+        copy.required_when_question_id = mapped_pk(question.required_when_question_id)
+        if question.required_when_question is not None:
+            copy.required_when_value = _remap_options(
+                question.required_when_question,
+                question.required_when_value,
+                option_map,
+            )
         for field in _ANSWER_VALUE_FIELDS:
             setattr(
                 copy,
@@ -122,6 +131,8 @@ def _copy_questions(questions, checklist, orders=None):
             update_fields=[
                 "parent",
                 "section",
+                "required_when_question",
+                "required_when_value",
                 "column_totals",
                 "unique_columns",
                 *_ANSWER_VALUE_FIELDS,
@@ -150,8 +161,10 @@ def copy_checklist(checklist, name):
     """A copy of ``checklist`` named ``name``, with its questions, their
     options and their conditions, of the same type and organisation."""
     copy = _clone(checklist, name=name)
-    questions = checklist.questions.order_by("order", "id").prefetch_related(
-        "question_options"
+    questions = (
+        checklist.questions.order_by("order", "id")
+        .select_related("required_when_question")
+        .prefetch_related("question_options")
     )
     copies = _copy_questions(list(questions), copy)
     # A single question copied within its checklist is meant to become another

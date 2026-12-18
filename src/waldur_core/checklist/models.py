@@ -146,6 +146,10 @@ UNIQUE_COLUMN_TYPES = frozenset(
 )
 
 
+# Question types whose answers are held to ``min_length`` and ``max_length``.
+TEXT_LENGTH_TYPES = (enums.QuestionTypes.TEXT_INPUT, enums.QuestionTypes.TEXT_AREA)
+
+
 class _Cell(NamedTuple):
     """A cell of a repeating group's row, read as an answer to its question
     when the row's own conditions are decided."""
@@ -298,12 +302,13 @@ class Checklist(
         return (
             self.questions.filter(parent__isnull=True)
             .order_by("order", "id")
-            .select_related("section")
+            .select_related("section", "required_when_question")
             .prefetch_related(
                 "question_options",
                 "dependencies__depends_on_question",
                 "children__question_options",
                 "children__dependencies__depends_on_question",
+                "children__required_when_question",
             )
         )
 
@@ -377,6 +382,8 @@ class Checklist(
                 question.is_group_answer_complete(
                     answers[question.id].answer_data,
                     question.hidden_cells(answers, questions),
+                    answers,
+                    visible_ids,
                 )
                 if question.is_repeating_group
                 # Below its minimum count, an answer is a draft.
@@ -386,7 +393,8 @@ class Checklist(
         unanswered = {
             question.id
             for question in visible
-            if question.required and question.id not in answered_ids
+            if question.id not in answered_ids
+            and question.is_required_for(answers, visible_ids)
         }
         if visible:
             answered = len(answered_ids)
@@ -414,6 +422,38 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
     )
     order = models.PositiveIntegerField(default=0)
     required = models.BooleanField(default=False)
+    # Required only while another answer meets a condition. The question is
+    # shown either way; ``dependencies`` decide that.
+    required_when_question = models.ForeignKey["Question"](
+        to="self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="conditionally_required_questions",
+        help_text=_(
+            "Question whose answer makes this one required: it must be "
+            "answered only while that answer meets required_when_operator and "
+            "required_when_value. It is shown either way."
+        ),
+    )
+    required_when_operator = models.CharField(
+        max_length=20,
+        choices=enums.OPERATORS,
+        blank=True,
+        default="",
+        help_text=_(
+            "Operator comparing the answer to required_when_question with "
+            "required_when_value."
+        ),
+    )
+    required_when_value = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=_(
+            "Answer value(s) to required_when_question that make this question "
+            "required. Not used by the not_empty operator."
+        ),
+    )
     parent = models.ForeignKey(
         to="self",
         on_delete=models.CASCADE,
@@ -537,6 +577,28 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         blank=True,
         help_text=_(
             "Maximum value allowed for NUMBER, YEAR, and RATING type questions"
+        ),
+    )
+
+    integer_only = models.BooleanField(
+        default=False,
+        help_text=_("Accept only whole numbers as answers to a NUMBER question."),
+    )
+
+    # Text validation fields
+    min_length = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text=_(
+            "Fewest characters an answer to a TEXT_INPUT or TEXT_AREA question "
+            "may have. A blank answer is no answer, so it is not held to it."
+        ),
+    )
+    max_length = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text=_(
+            "Most characters an answer to a TEXT_INPUT or TEXT_AREA question may have."
         ),
     )
 
@@ -752,6 +814,29 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             if question is not None
         )
 
+    def is_required_for(self, answers, visible_ids: Set[int]) -> bool:
+        """Whether the question must be answered, given ``answers`` (question
+        id to answer) and the ids of the questions shown for them.
+
+        Its condition is met as a dependency is: by an answer to a question
+        that is itself shown. For a question of a repeating group both also
+        hold the row's own cells and the questions the row shows.
+        """
+        if self.required:
+            return True
+        other_id = self.required_when_question_id
+        if other_id is None or other_id not in visible_ids:
+            return False
+        answer = answers.get(other_id)
+        return answer is not None and utils.apply_operator(
+            answer.answer_data, self.required_when_value, self.required_when_operator
+        )
+
+    @property
+    def can_be_required(self) -> bool:
+        """Whether the question is required, always or under a condition."""
+        return self.required or self.required_when_question_id is not None
+
     def is_shown_only_with(
         self, other: "Question", through_section: bool = False
     ) -> bool:
@@ -853,21 +938,31 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         """
         if children is None:
             children = self._children_with_dependencies()
-        cells = {}
-        if isinstance(row, dict):
-            by_hex = {child.uuid.hex: child for child in children}
-            for key, value in row.items():
-                child = by_hex.get(utils.uuid_hex_or_none(key))
-                if (
-                    child is not None
-                    and value not in (None, "", [])
-                    and utils.is_valid_answer(value, child.question_type)
-                ):
-                    cells[child.id] = _Cell(value)
         shown = utils.visible_question_ids(
-            children, cells, outside or (lambda dependency: True)
+            children,
+            self._row_cells(row, children),
+            outside or (lambda dependency: True),
         )
         return frozenset(child.id for child in children if child.id not in shown)
+
+    @staticmethod
+    def _row_cells(row, children) -> dict[int, _Cell]:
+        """The answers ``row`` gives to ``children``, the group's questions, by
+        question id, as its conditions read them: a cell that is not a valid
+        answer of its question's type is no answer."""
+        if not isinstance(row, dict):
+            return {}
+        by_hex = {child.uuid.hex: child for child in children}
+        cells = {}
+        for key, value in row.items():
+            child = by_hex.get(utils.uuid_hex_or_none(key))
+            if (
+                child is not None
+                and value not in (None, "", [])
+                and utils.is_valid_answer(value, child.question_type)
+            ):
+                cells[child.id] = _Cell(value)
+        return cells
 
     def normalize_answer(self, answer_data):
         """The answer as it is stored.
@@ -1150,13 +1245,22 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         return shortfalls
 
     def is_group_answer_complete(
-        self, answer_data, hidden: HiddenCells = frozenset()
+        self,
+        answer_data,
+        hidden: HiddenCells = frozenset(),
+        answers=None,
+        visible_ids: Set[int] = frozenset(),
     ) -> bool:
         """Whether a repeating group is fully answered: its rows can be saved,
         there are at least ``min_items`` of them, and at least one, and every
         row answers each required question of the group that it shows.
         ``hidden`` hides the group's questions for the answers, row by row
         (``hidden_cells``).
+
+        A question of the group may be required only under a condition on
+        another answer: one of its own row, or one of ``answers`` (question id
+        to answer) to the top-level questions in ``visible_ids``, those shown.
+        Without them, a condition on a top-level question counts as unmet.
 
         Phone numbers are not held to E.164 form here: the rows are already
         stored, and an answer saved before the format was checked is still an
@@ -1169,15 +1273,24 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             return False
         if self.column_total_shortfalls(answer_data, hidden):
             return False
-        required = [child for child in self.get_children() if child.required]
+        children = self.get_children()
+        required = [child for child in children if child.can_be_required]
+        conditional = any(not child.required for child in required)
         for row in answer_data:
             row_hidden = hidden_in(hidden, row)
+            row_answers, row_visible = answers or {}, visible_ids
+            if conditional:
+                row_answers = {**row_answers, **self._row_cells(row, children)}
+                row_visible = visible_ids | {
+                    child.id for child in children if child.id not in row_hidden
+                }
             cells = {utils.uuid_hex_or_none(key): value for key, value in row.items()}
             if any(
                 cells.get(child.uuid.hex) in (None, "", [])
                 or not child.is_answer_complete(cells[child.uuid.hex])
                 for child in required
                 if child.id not in row_hidden
+                and child.is_required_for(row_answers, row_visible)
             ):
                 return False
         return True
@@ -1218,8 +1331,15 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         return None
 
     def answer_limit_error(self, answer_data) -> str | None:
-        """Why an answer chooses too many options or holds too many files to be
-        saved, as a message; None if it does not."""
+        """Why an answer cannot be saved, as a message naming the limit it
+        breaks: too many options or files, a text too short or too long, or a
+        decimal where only whole numbers are taken. None if it breaks none.
+
+        A blank text is no answer, so it is never too short."""
+        if self.question_type in TEXT_LENGTH_TYPES:
+            return self._text_length_error(answer_data)
+        if self.question_type == enums.QuestionTypes.NUMBER:
+            return self._whole_number_error(answer_data)
         count = self.answer_count(answer_data)
         if count is None:
             return None
@@ -1238,11 +1358,51 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             ) % {"count": self.max_files_count}
         return None
 
+    def _text_length_error(self, answer_data) -> str | None:
+        if not isinstance(answer_data, str):
+            return None
+        length = len(answer_data)
+        if (
+            self.min_length is not None
+            and length < self.min_length
+            and not utils.is_empty_answer(answer_data)
+        ):
+            return ngettext(
+                "Write at least %(limit)s character; the answer has %(length)s.",
+                "Write at least %(limit)s characters; the answer has %(length)s.",
+                self.min_length,
+            ) % {"limit": self.min_length, "length": length}
+        if self.max_length is not None and length > self.max_length:
+            return ngettext(
+                "Write at most %(limit)s character; the answer has %(length)s.",
+                "Write at most %(limit)s characters; the answer has %(length)s.",
+                self.max_length,
+            ) % {"limit": self.max_length, "length": length}
+        return None
+
+    def _whole_number_error(self, answer_data) -> str | None:
+        if not self.integer_only or isinstance(answer_data, bool):
+            return None
+        try:
+            number = decimal.Decimal(str(answer_data))
+            if not number.is_finite() or number == number.to_integral_value():
+                return None  # what is no number is refused as such
+        except decimal.DecimalException:
+            return None
+        return _("Enter a whole number.")
+
     def is_answer_complete(self, answer_data) -> bool:
-        """Whether a stored answer counts as answering the question: a
-        MULTI_SELECT or MULTIPLE_FILES answer below its minimum count is kept
+        """Whether a stored answer counts as answering the question.
+
+        A MULTI_SELECT or MULTIPLE_FILES answer below its minimum count is kept
         as a draft, not counted. Only the question's own options and distinct
-        stored files count."""
+        stored files count. A text or number that breaks a limit set after it
+        was saved does not count either, nor does a blank text where a minimum
+        length is set."""
+        if self.question_type in (*TEXT_LENGTH_TYPES, enums.QuestionTypes.NUMBER):
+            if self.min_length is not None and utils.is_empty_answer(answer_data):
+                return False
+            return self.answer_limit_error(answer_data) is None
         if self.question_type == enums.QuestionTypes.MULTI_SELECT:
             minimum = self.min_selections
         elif self.question_type == enums.QuestionTypes.MULTIPLE_FILES:
@@ -2005,6 +2165,64 @@ class ChecklistCompletion(
                 _("“%(question)s”: %(reason)s")
                 % {"question": question.description, "reason": reason}
             )
+        return errors
+
+    def answer_limit_errors(self, answers=None) -> list[str]:
+        """Why the stored texts and numbers cannot be submitted: one message
+        per answer outside its question's current length, or not a whole
+        number where only those are taken, naming the question.
+
+        An answer is checked when it is saved; one saved before its limit was
+        set or changed is caught here, whether or not its question is
+        required. Only what the answers show counts, and so do the cells of
+        repeating groups. ``answers`` defaults to the latest answer per
+        question.
+        """
+        limited = models.Q(min_length__isnull=False) | models.Q(
+            max_length__isnull=False
+        )
+        if not self.checklist.questions.filter(
+            limited | models.Q(integer_only=True)
+        ).exists():
+            return []
+        if answers is None:
+            answers = self.get_latest_answers()
+        questions = list(self.checklist.get_visibility_questions())
+        shown = utils.visible_question_ids(questions, answers)
+        checked = (*TEXT_LENGTH_TYPES, enums.QuestionTypes.NUMBER)
+        errors = []
+        for question in questions:
+            if question.id not in shown or question.id not in answers:
+                continue
+            data = answers[question.id].answer_data
+            if question.is_repeating_group:
+                hidden = question.hidden_cells(answers, questions)
+                for number, row in enumerate(
+                    question.iter_group_rows(data, hidden), start=1
+                ):
+                    for child, value in row:
+                        if child.question_type not in checked:
+                            continue
+                        error = child.answer_limit_error(value)
+                        if error:
+                            errors.append(
+                                _(
+                                    "“%(group)s”, row %(row)s, “%(question)s”: %(reason)s"
+                                )
+                                % {
+                                    "group": question.description,
+                                    "row": number,
+                                    "question": child.description,
+                                    "reason": error,
+                                }
+                            )
+            elif question.question_type in checked:
+                error = question.answer_limit_error(data)
+                if error:
+                    errors.append(
+                        _("“%(question)s”: %(reason)s")
+                        % {"question": question.description, "reason": error}
+                    )
         return errors
 
     def get_questions_requiring_review(self):

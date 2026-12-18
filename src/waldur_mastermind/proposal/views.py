@@ -596,15 +596,17 @@ def validate_panel_unused(panel):
 
 def validate_compliance_answered(proposal, page_errors=None):
     """A call's compliance checklist is part of the application: its
-    required questions are answered before the proposal is submitted, and
-    no PDF stored in its answers has more pages than its question allows
-    now. The limit is checked on upload too, but a file uploaded before it
-    was set or lowered stays. ``page_errors``, when given, are those
+    required questions are answered before the proposal is submitted, no
+    text or number in its answers breaks its question's limits, and no PDF
+    stored in them has more pages than its question allows now. The limits
+    are checked when an answer is saved too, but one saved before its limit
+    was set or changed stays. ``page_errors``, when given, are those
     ``Proposal.compliance_page_limit_errors`` returned already."""
     unanswered = proposal.unanswered_compliance_question_list()
     if page_errors is None:
         page_errors = proposal.compliance_page_limit_errors()
-    if not unanswered and not page_errors:
+    limit_errors = proposal.compliance_answer_limit_errors()
+    if not unanswered and not page_errors and not limit_errors:
         return
     messages = []
     error = {"compliance_checklist": messages}
@@ -615,6 +617,7 @@ def validate_compliance_answered(proposal, page_errors=None):
         error["unanswered_questions"] = serializers.unanswered_compliance_question_data(
             unanswered
         )
+    messages.extend(limit_errors)
     messages.extend(page_errors)
     raise exceptions.ValidationError(error)
 

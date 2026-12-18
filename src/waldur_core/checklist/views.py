@@ -425,7 +425,7 @@ class ChecklistAdminView(ChecklistEditorMixin, core_views.ActionsViewSet):
         questions = answered_changes.with_has_answers(
             checklist.questions.all()
             .order_by("order", "id")
-            .select_related("section", "parent")
+            .select_related("section", "parent", "required_when_question")
         )
 
         page = self.paginate_queryset(questions)
@@ -463,7 +463,7 @@ class ChecklistAdminView(ChecklistEditorMixin, core_views.ActionsViewSet):
         questions = answered_changes.with_has_answers(
             checklist.questions.all()
             .order_by("order", "id")
-            .select_related("section", "parent")
+            .select_related("section", "parent", "required_when_question")
         )
         return Response(
             serializers.QuestionAdminSerializer(
@@ -495,7 +495,7 @@ class QuestionsAdminView(ChecklistEditGuardMixin, core_views.ActionsViewSet):
     queryset = (
         models.Question.objects.all()
         .order_by("-checklist__created", "order", "id")
-        .select_related("section", "parent")
+        .select_related("section", "parent", "required_when_question")
     )
     serializer_class = serializers.QuestionAdminSerializer
     filter_backends = [
@@ -586,6 +586,11 @@ class QuestionsAdminView(ChecklistEditGuardMixin, core_views.ActionsViewSet):
         super().perform_destroy(instance)
         # A deleted section's questions are no longer hidden with it.
         hidden_answers.check_conditions(checklist)
+
+    def perform_create(self, serializer):
+        super().perform_create(serializer)
+        # It may be required by an answer hidden from the applicant.
+        hidden_answers.check_conditions(serializer.instance.checklist)
 
     def perform_update(self, serializer):
         checklist = serializer.instance.checklist

@@ -16,10 +16,16 @@ def recompute_completions(checklist_id):
 
 
 # The fields of a question that decide whether a completion is complete:
-# whether it must be answered, when it is shown, and how many rows, options or
-# files count as an answer.
+# whether it must be answered, when it is shown, and what counts as an answer:
+# how many rows, options or files, and which texts and numbers.
 COMPLETION_FIELDS = (
     "required",
+    "required_when_question_id",
+    "required_when_operator",
+    "required_when_value",
+    "min_length",
+    "max_length",
+    "integer_only",
     "dependency_logic_operator",
     "section_id",
     "question_type",
@@ -56,8 +62,21 @@ def recompute_completions_on_question_change(
         return
     previous = getattr(instance, "_previous_completion_fields", None)
     current = tuple(getattr(instance, field) for field in COMPLETION_FIELDS)
-    if (created and instance.required) or (previous and previous != current):
+    if (created and instance.can_be_required) or (previous and previous != current):
         recompute_completions(instance.checklist_id)
+
+
+def drop_conditions_on_question_delete(sender, instance, **kwargs):
+    """The questions required by the answer to a deleted question become
+    optional, and with it lose what only a required question holds: the
+    condition's operator and value, and a minimum count."""
+    models.Question.objects.filter(required_when_question=instance).update(
+        required_when_question=None,
+        required_when_operator="",
+        required_when_value=[],
+        min_selections=None,
+        min_files_count=None,
+    )
 
 
 def recompute_completions_on_question_delete(sender, instance, **kwargs):
