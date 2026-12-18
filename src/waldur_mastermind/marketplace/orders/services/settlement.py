@@ -36,6 +36,7 @@ from waldur_mastermind.marketplace.option_registry import (
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.orders import order_checks
 from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import lifecycle as resources_lifecycle
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
@@ -397,18 +398,18 @@ def settle_failed_resource_state(
     if force_erred:
         if resource.state != ResourceStates.ERRED:
             resource.set_state_erred()
-            resource.save(update_fields=["state"])
+            resources_lifecycle.save_and_publish(resource, update_fields=["state"])
         return
     if resolved_type == OrderTypes.TERMINATE:
         if resource.state not in (ResourceStates.OK, ResourceStates.TERMINATED):
             resource.set_state_ok()
-            resource.save(update_fields=["state"])
+            resources_lifecycle.save_and_publish(resource, update_fields=["state"])
         return
     if terminate_never_provisioned and resource.state == ResourceStates.TERMINATED:
         return
     if resource.state != ResourceStates.ERRED:
         resource.set_state_erred()
-        resource.save(update_fields=["state"])
+        resources_lifecycle.save_and_publish(resource, update_fields=["state"])
 
 
 def emit_failure_event(
@@ -464,7 +465,7 @@ def resource_erred_on_backend(resource: resources_models.Resource) -> None:
     if resource.state == ResourceStates.ERRED:
         return
     resource.set_state_erred()
-    resource.save(update_fields=["state"])
+    resources_lifecycle.save_and_publish(resource, update_fields=["state"])
     event_logger.emit(
         "Resource {resource_name} got error on backend.",
         event_type=EventType.MARKETPLACE_RESOURCE_ERRED_ON_BACKEND,
@@ -477,4 +478,4 @@ def resource_recovered_on_backend(resource: resources_models.Resource) -> None:
     if resource.state != ResourceStates.ERRED:
         return
     resource.set_state_ok()
-    resource.save(update_fields=["state"])
+    resources_lifecycle.save_and_publish(resource, update_fields=["state"])

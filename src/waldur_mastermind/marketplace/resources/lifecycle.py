@@ -4,13 +4,20 @@ Before ``resources.events`` there was none: billing, plan periods and the
 terminated date each guessed from the field tracker, with rules of their own,
 and drifted apart -- a resource terminated without passing TERMINATING was
 billed to the month's end, one that recovered from an error before going into
-service was not billed for its first month. ``publish_after_save`` now
-publishes what ``classify`` makes of each save, from ``post_save``.
+service was not billed for its first month. ``classify`` decides what one save
+was.
+
+A command that changes a resource's state, plan or limits saves it with
+``save_and_publish``, which publishes what ``classify`` makes of the save. A
+save that does not go through it is still classified and published from
+``post_save`` by ``publish_after_save``, until every such save is a command
+(#1493).
 """
 
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
+from django.db import transaction
 from django.utils import timezone
 
 from waldur_core.core import events as domain_events
@@ -142,10 +149,61 @@ def _went_into_service(resource: "Resource", previous_state: int) -> bool:
     return False
 
 
+#: Set on a resource while ``save_and_publish`` saves it, so that
+#: ``publish_after_save`` leaves the save to it.
+_PUBLISHED_BY_CALLER = "_lifecycle_published_by_caller"
+
+
+def save_and_publish(
+    resource: "Resource", *, update_fields: Iterable[str] | None = None
+) -> list[events.ResourceSaveEvent]:
+    """Save ``resource`` and publish what the save was; return the events.
+
+    One transaction holds the save and the in-transaction subscribers: one
+    that cannot follow the change (billing, plan periods) undoes it. The
+    tracker keeps what the save changed until they have run, as it does for
+    ``post_save`` receivers, since they -- or code they call, such as renewal
+    billing -- may read it.
+
+    A save that may announce nothing (``may_announce``: a new resource, which
+    is not in service until it reaches OK, or one that writes no changed
+    state, plan, limits or name) is a plain save, without a transaction of
+    its own, as ``Resource.save`` makes it.
+    """
+    tracker = resource.tracker
+    written = None
+    tracked = tracker.fields
+    if update_fields is not None:
+        written = set(update_fields)
+        if "state" in written:
+            # Resource.save sets terminated_at, and only it does, when a
+            # write of the state ends or revives the resource.
+            written.add("terminated_at")
+        # The tracker knows a foreign key by its column: plan as plan_id.
+        tracked = {
+            f"{field}_id" if f"{field}_id" in tracker.fields else field
+            for field in written
+        } & set(tracker.fields)
+    if not may_announce(resource, written):
+        resource.save(update_fields=written)
+        return []
+    with transaction.atomic(), tracker(*tracked):
+        setattr(resource, _PUBLISHED_BY_CALLER, True)
+        try:
+            resource.save(update_fields=written)
+        finally:
+            delattr(resource, _PUBLISHED_BY_CALLER)
+        found = classify(resource, written)
+        for event in found:
+            domain_events.publish(event)
+    return found
+
+
 def publish_after_save(
     sender, instance: "Resource", created=False, raw=False, update_fields=None, **kwargs
 ):
-    """``post_save`` receiver: publish what this save of ``instance`` was.
+    """``post_save`` receiver: publish what this save of ``instance`` was,
+    unless ``save_and_publish`` made it.
 
     From post_save, inside the transaction ``Resource.save`` opens and while
     the tracker still holds what the save changed: it resets in ``save_base``,
@@ -153,6 +211,8 @@ def publish_after_save(
     it. A resource that is created is not in service until it reaches OK, and
     fixtures (``raw``) are loaded as they are: neither sends anything.
     """
+    if getattr(instance, _PUBLISHED_BY_CALLER, False):
+        return
     # publish() would drop the events too; returning first spares a bulk
     # import the classification, which may query plan periods.
     if created or raw or get_skip_side_effects():

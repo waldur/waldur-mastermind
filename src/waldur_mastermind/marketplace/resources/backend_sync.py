@@ -17,6 +17,7 @@ from waldur_core.core.models import User
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import ResourceStates
+from waldur_mastermind.marketplace.resources import lifecycle as resources_lifecycle
 from waldur_mastermind.marketplace.resources import models as resources_models
 
 #: What ``apply_policy_flags`` may write onto a resource.
@@ -174,7 +175,7 @@ def sync_resource_from_backend(
                 setattr(locked, field, value)
                 changed.add(field)
         if changed:
-            locked.save(update_fields=sorted(changed))
+            resources_lifecycle.save_and_publish(locked, update_fields=changed)
 
     for field in values:
         setattr(resource, field, values[field])

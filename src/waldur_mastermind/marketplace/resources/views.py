@@ -2222,8 +2222,7 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
     @action(detail=True, methods=["post"])
     def set_state_ok(self, request, uuid=None):
         resource = cast(resources_models.Resource, self.get_object())
-        resource.set_state_ok()
-        resource.save(update_fields=["state"])
+        resources_services.set_resource_state_ok(resource=resource, actor=request.user)
         return Response(
             {"status": _("Resource state has been set to OK.")},
             status=status.HTTP_200_OK,
@@ -2718,8 +2717,9 @@ class ProviderResourceViewSet(UserRoleMixin, BaseResourceViewSet):
                     new_limits.get(component.type),
                 )
 
-        resource.limits = new_limits
-        resource.save(update_fields=["limits"])
+        resources_services.sync_resource_from_backend(
+            resource=resource, limits=new_limits
+        )
 
         return Response(
             {"status": _("The resource limits are updated")}, status=status.HTTP_200_OK

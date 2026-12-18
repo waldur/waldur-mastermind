@@ -44,8 +44,8 @@ Backend state
     ``delete_resource``. Policy-driven flag changes and grace-period pause
     hand-overs go through ``apply_policy_flags`` and
     ``hand_over_pause_to_grace_period``. The resource is saved once, under
-    its lock, so the lifecycle events ``Resource.save`` sends reach billing
-    and plan periods.
+    its lock, and ``resources.lifecycle.save_and_publish`` publishes what the
+    save was to billing and plan periods.
 
 Change requests
     A project member who may not change a resource's limits or end date files
@@ -107,6 +107,7 @@ from waldur_mastermind.marketplace.orders import permissions as orders_permissio
 from waldur_mastermind.marketplace.orders import resource_changes
 from waldur_mastermind.marketplace.orders import services as orders_services
 from waldur_mastermind.marketplace.orders import utils as orders_utils
+from waldur_mastermind.marketplace.resources import lifecycle as resources_lifecycle
 from waldur_mastermind.marketplace.resources import limits as resources_limits
 from waldur_mastermind.marketplace.resources import log as resources_log
 from waldur_mastermind.marketplace.resources import models as resources_models
@@ -634,7 +635,7 @@ def request_restore(
         resources_utils.lock_and_validate_unique_options_of_resource(resource)
         resource = _lock_resource(resource, _TERMINATED)
         resource.set_state_creating()
-        resource.save(update_fields=["state"])
+        resources_lifecycle.save_and_publish(resource, update_fields=["state"])
         return place_resource_order(
             resource=resource,
             actor=actor,
@@ -1258,10 +1259,33 @@ def mark_resource_ok(*, resource: resources_models.Resource, actor: User) -> boo
             )
         resource.error_message = ""
         resource.error_traceback = ""
-        resource.save(update_fields=["state", "error_message", "error_traceback"])
+        resources_lifecycle.save_and_publish(
+            resource, update_fields=["state", "error_message", "error_traceback"]
+        )
         _set_scope_state(resource, "set_ok")
     logger.info("%s has set resource %s OK", actor.full_name, resource.uuid)
     return True
+
+
+_SETTABLE_OK = core_validators.StateValidator(
+    ResourceStates.ERRED,
+    ResourceStates.CREATING,
+    ResourceStates.UPDATING,
+    ResourceStates.TERMINATING,
+    state_enum=ResourceStates,
+)
+
+
+def set_resource_state_ok(*, resource: resources_models.Resource, actor: User) -> None:
+    """Set ``resource`` OK and nothing else: unlike ``mark_resource_ok`` it
+    keeps its error and leaves its backend scope as it is."""
+    with transaction.atomic():
+        resource = _lock_resource(resource, _SETTABLE_OK)
+        resource.set_state_ok()
+        resources_lifecycle.save_and_publish(resource, update_fields=["state"])
+    logger.info(
+        "%s has set the state of resource %s OK", actor.full_name, resource.uuid
+    )
 
 
 def mark_resource_erred(
@@ -1284,7 +1308,7 @@ def mark_resource_erred(
             resource.error_traceback = error_traceback
             update_fields.append("error_traceback")
         resource.set_state_erred()
-        resource.save(update_fields=update_fields)
+        resources_lifecycle.save_and_publish(resource, update_fields=update_fields)
         _set_scope_state(resource, "set_erred")
     logger.info("%s has set resource %s erred", actor.full_name, resource.uuid)
 

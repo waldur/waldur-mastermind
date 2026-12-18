@@ -419,8 +419,10 @@ without is in place, in its tier (`waldur_core.core.events.subscriptions()`).
 
 - `resources.events.ResourceLifecycleEvent` (`ResourceActivated`,
   `ResourceTerminated`, `ResourcePlanChanged`, `ResourceLimitsChanged`),
-  published by `Resource.save` inside the transaction of the save with what
-  `resources.lifecycle` decided the save was. `invoices` bills from it and
+  published inside the transaction of the save, with what
+  `resources.lifecycle` decided the save was, by the command that saves the
+  resource (`resources.lifecycle.save_and_publish`); a save no command makes
+  yet is published from `post_save`. `invoices` bills from it and
   `resources` keeps plan periods by it, both in the transaction. Subscribe to
   these instead of reading `Resource.tracker` for those moments.
 - `resources.events.ResourceMoved`, published by `resources.utils.move_resource`
