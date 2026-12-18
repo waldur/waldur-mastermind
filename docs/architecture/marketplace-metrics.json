@@ -96,7 +96,7 @@
       },
       "info": {
         "read_model_imports": 465,
-        "public_imports": 515
+        "public_imports": 516
       }
     },
     "M6": {
@@ -104,11 +104,11 @@
       "target": "0",
       "ratchet": {
         "manager_mutations": {
-          "value": 5,
+          "value": 2,
           "better": "lower"
         },
         "instance_writes": {
-          "value": 26,
+          "value": 20,
           "better": "lower"
         }
       },

@@ -885,6 +885,53 @@ class MirroredOfferingWritesTest(test.APITestCase):
 
         self.assertEqual((price.price, price.amount), (5, 3))
 
+    def test_an_offering_and_a_component_are_created(self):
+        offering = catalog_services.create_mirrored_offering(
+            fields={
+                "name": "Mirrored",
+                "customer": self.offering.customer,
+                "category": self.offering.category,
+            }
+        )
+        component = catalog_services.create_mirrored_component(
+            offering=offering, fields={"type": "ram", "name": "RAM"}
+        )
+
+        self.assertEqual(offering.name, "Mirrored")
+        self.assertEqual(list(offering.components.all()), [component])
+
+    def test_organization_groups_are_set(self):
+        group = structure_factories.OrganizationGroupFactory()
+
+        catalog_services.set_mirrored_organization_groups(
+            offering=self.offering, group_ids={group.id}
+        )
+
+        self.assertEqual(list(self.offering.organization_groups.all()), [group])
+
+    def test_a_scope_component_is_created_then_updated_then_removed(self):
+        scope = factories.PlanFactory(offering=self.offering)
+        fields = {"offering": self.offering, "type": "storage", "name": "first"}
+
+        component, created = catalog_services.upsert_mirrored_scope_component(
+            scope=scope, fields=fields, create_fields=dict(fields, measured_unit="GB")
+        )
+        self.assertTrue(created)
+        self.assertEqual(component.measured_unit, "GB")
+
+        component, created = catalog_services.upsert_mirrored_scope_component(
+            scope=scope,
+            fields=dict(fields, name="second"),
+            create_fields=dict(fields, measured_unit="TB"),
+        )
+        self.assertFalse(created)
+        self.assertEqual((component.name, component.measured_unit), ("second", "GB"))
+
+        catalog_services.remove_mirrored_scope_components(scope=scope)
+        self.assertFalse(
+            catalog_models.OfferingComponent.objects.filter(pk=component.pk).exists()
+        )
+
     def test_only_offering_files_are_cleared(self):
         with self.assertRaises(ValueError):
             catalog_services.clear_mirrored_file(
