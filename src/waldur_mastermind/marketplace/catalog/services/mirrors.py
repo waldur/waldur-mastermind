@@ -1,4 +1,7 @@
-"""Catalog writes for offerings that mirror another source, such as a remote Waldur.
+"""Catalog writes for offerings that mirror another source.
+
+The sources are a remote Waldur's offerings, and an OpenStack tenant with its
+volume types.
 
 A mirror copies what its source decided, so these commands do not run the
 guards a provider's change passes. Each one writes exactly what the app that
@@ -13,6 +16,7 @@ import uuid
 from collections.abc import Collection, Mapping
 from typing import IO, Any, cast
 
+from django.contrib.contenttypes.models import ContentType
 from django.core.files.base import File
 from django.db.models import QuerySet
 
@@ -111,6 +115,43 @@ def update_mirrored_offering(
     """
     catalog_models.Offering.objects.filter(pk=offering.pk).update(**values)
     offering.refresh_from_db()
+
+
+def create_mirrored_offering(*, fields: Mapping[str, Any]) -> catalog_models.Offering:
+    """Create an offering with ``fields``."""
+    return catalog_models.Offering.objects.create(**fields)
+
+
+def set_mirrored_organization_groups(
+    *, offering: catalog_models.Offering, group_ids: Collection[int]
+) -> None:
+    """Make ``offering`` available to the organization groups ``group_ids``."""
+    offering.organization_groups.set(group_ids)
+
+
+def create_mirrored_component(
+    *, offering: catalog_models.Offering, fields: Mapping[str, Any]
+) -> catalog_models.OfferingComponent:
+    """Create a component of ``offering`` with ``fields``."""
+    return catalog_models.OfferingComponent.objects.create(offering=offering, **fields)
+
+
+def upsert_mirrored_scope_component(
+    *, scope, fields: Mapping[str, Any], create_fields: Mapping[str, Any]
+) -> tuple[catalog_models.OfferingComponent, bool]:
+    """Create or update the component that mirrors ``scope`` (a volume type,
+    say): ``fields`` on every write, ``create_fields`` when it is created."""
+    return catalog_models.OfferingComponent.objects.update_or_create(
+        object_id=scope.id,
+        content_type=ContentType.objects.get_for_model(scope),
+        defaults=dict(fields),
+        create_defaults=dict(create_fields),
+    )
+
+
+def remove_mirrored_scope_components(*, scope) -> None:
+    """Delete the components that mirror ``scope``, with a queryset delete."""
+    catalog_models.OfferingComponent.objects.filter(scope=scope).delete()
 
 
 def upsert_mirrored_component(

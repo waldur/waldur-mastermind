@@ -19,6 +19,7 @@ from waldur_core.core.models import NAME_LENGTH
 from waldur_core.structure.backend import ServiceBackend
 from waldur_mastermind.marketplace import billing_mode, offering_merge, plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
     OPENSTACK_TENANT_OFFERING,
@@ -117,8 +118,9 @@ def create_offering_components(offering):
     fixed_components = plugins.manager.get_components(OPENSTACK_TENANT_OFFERING)
 
     for component_data in fixed_components:
-        catalog_models.OfferingComponent.objects.create(
-            offering=offering, billed_per_plan=True, **component_data._asdict()
+        catalog_services.create_mirrored_component(
+            offering=offering,
+            fields=dict(billed_per_plan=True, **component_data._asdict()),
         )
 
 
@@ -912,8 +914,9 @@ def self_heal_tenant_offerings(tenant: openstack_models.Tenant) -> dict:
         elif len(offerings) == 1:
             offering = offerings[0]
             if offering.state == OfferingStates.ARCHIVED:
-                offering.state = OfferingStates.ACTIVE
-                offering.save(update_fields=["state"])
+                catalog_services.write_mirrored_fields(
+                    row=offering, values={"state": OfferingStates.ACTIVE}
+                )
                 result[offering_type] = "unarchived"
                 logger.info(
                     "Self-heal unarchived per-tenant %s offering for tenant %s",
@@ -1327,11 +1330,12 @@ def create_offerings_for_volume_and_instance(tenant: openstack_models.Tenant):
             # duplicated.
             existing = list(tenant_offerings(offering_type, tenant))
             if not existing:
-                catalog_models.Offering.objects.create(**payload)
+                catalog_services.create_mirrored_offering(fields=payload)
             elif all(o.state == OfferingStates.ARCHIVED for o in existing):
                 offering = pick_keeper_offering(existing)
-                offering.state = OfferingStates.ACTIVE
-                offering.save(update_fields=["state"])
+                catalog_services.write_mirrored_fields(
+                    row=offering, values={"state": OfferingStates.ACTIVE}
+                )
 
 
 AGGREGATE_OFFERING_NAMES = {
@@ -1433,19 +1437,21 @@ def sync_aggregate_offerings(parent: catalog_models.Offering):
                     category = get_offering_category_for_instance()
                 else:
                     category = get_offering_category_for_volume()
-                offering = catalog_models.Offering.objects.create(
-                    type=offering_type,
-                    parent=parent,
-                    category=category,
-                    billable=False,
-                    description=str(
-                        AGGREGATE_OFFERING_DESCRIPTIONS[offering_type] % parent.name
-                    ),
-                    **wanted,
-                    **{
-                        field: getattr(parent, field)
-                        for field in AGGREGATE_COPIED_FIELDS
-                    },
+                offering = catalog_services.create_mirrored_offering(
+                    fields=dict(
+                        type=offering_type,
+                        parent=parent,
+                        category=category,
+                        billable=False,
+                        description=str(
+                            AGGREGATE_OFFERING_DESCRIPTIONS[offering_type] % parent.name
+                        ),
+                        **wanted,
+                        **{
+                            field: getattr(parent, field)
+                            for field in AGGREGATE_COPIED_FIELDS
+                        },
+                    )
                 )
             else:
                 changed = [
@@ -1453,14 +1459,15 @@ def sync_aggregate_offerings(parent: catalog_models.Offering):
                     for field, value in wanted.items()
                     if getattr(offering, field) != value
                 ]
-                if changed:
-                    for field in changed:
-                        setattr(offering, field, wanted[field])
-                    offering.save(update_fields=changed)
+                catalog_services.write_mirrored_fields(
+                    row=offering, values={field: wanted[field] for field in changed}
+                )
             if set(offering.organization_groups.values_list("id", flat=True)) != (
                 group_ids
             ):
-                offering.organization_groups.set(group_ids)
+                catalog_services.set_mirrored_organization_groups(
+                    offering=offering, group_ids=group_ids
+                )
 
 
 def create_marketplace_resource_for_imported_resources(

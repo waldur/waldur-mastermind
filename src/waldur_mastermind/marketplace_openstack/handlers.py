@@ -10,6 +10,7 @@ from waldur_core.core.enums import CoreStates
 from waldur_core.quotas.models import QuotaUsage
 from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace.catalog import models as catalog_models
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.catalog.models import Offering
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
@@ -17,7 +18,6 @@ from waldur_mastermind.marketplace.enums import (
     OPENSTACK_VOLUME_OFFERING,
     BillingTypes,
     LimitPeriods,
-    OfferingStates,
     OrderTypes,
     ResourceStates,
 )
@@ -71,8 +71,8 @@ def create_offering_from_tenant(
 
 def archive_offering(sender, instance: Tenant, **kwargs):
     """Archive marketplace offerings when OpenStack tenant is deleted."""
-    catalog_models.Offering.objects.filter(scope=instance).update(
-        state=OfferingStates.ARCHIVED
+    catalog_services.archive_mirrored_offerings(
+        catalog_models.Offering.objects.filter(scope=instance)
     )
 
 
@@ -453,8 +453,6 @@ def create_offering_component_for_volume_type(
         )
         return
 
-    content_type = ContentType.objects.get_for_model(volume_type)
-
     # Fields that mirror the volume type, refreshed on every sync.
     synced = dict(
         offering=offering,
@@ -471,11 +469,10 @@ def create_offering_component_for_volume_type(
     # Accounting is the provider's to change as well, so it is set only when the
     # component is created: every sync re-saves each volume type, and writing it
     # here on update would revert whatever the provider chose.
-    catalog_models.OfferingComponent.objects.update_or_create(
-        object_id=volume_type.id,
-        content_type=content_type,
-        defaults=synced,
-        create_defaults=dict(
+    catalog_services.upsert_mirrored_scope_component(
+        scope=volume_type,
+        fields=synced,
+        create_fields=dict(
             synced,
             measured_unit="GB",
             billing_type=BillingTypes.LIMIT,
@@ -485,7 +482,7 @@ def create_offering_component_for_volume_type(
 
 
 def delete_offering_component_for_volume_type(sender, instance: VolumeType, **kwargs):
-    catalog_models.OfferingComponent.objects.filter(scope=instance).delete()
+    catalog_services.remove_mirrored_scope_components(scope=instance)
 
 
 def synchronize_limits_when_storage_mode_is_switched(
@@ -577,12 +574,14 @@ def synchronize_tenant_name(
     )
 
     for offering in offerings.filter(type=OPENSTACK_INSTANCE_OFFERING):
-        offering.name = utils.get_offering_name_for_instance(tenant)
-        offering.save(update_fields=["name"])
+        catalog_services.write_mirrored_fields(
+            row=offering, values={"name": utils.get_offering_name_for_instance(tenant)}
+        )
 
     for offering in offerings.filter(type=OPENSTACK_VOLUME_OFFERING):
-        offering.name = utils.get_offering_name_for_volume(tenant)
-        offering.save(update_fields=["name"])
+        catalog_services.write_mirrored_fields(
+            row=offering, values={"name": utils.get_offering_name_for_volume(tenant)}
+        )
 
 
 def move_tenant_offerings_with_it(
@@ -603,9 +602,10 @@ def move_tenant_offerings_with_it(
         type__in=(OPENSTACK_INSTANCE_OFFERING, OPENSTACK_VOLUME_OFFERING),
     )
     for offering in offerings:
-        offering.project = tenant.project
-        offering.customer = tenant.project.customer
-        offering.save(update_fields=["project", "customer"])
+        catalog_services.write_mirrored_fields(
+            row=offering,
+            values={"project": tenant.project, "customer": tenant.project.customer},
+        )
 
 
 def synchronize_router_backend_metadata(

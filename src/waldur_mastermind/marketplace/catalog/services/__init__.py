@@ -72,18 +72,21 @@ the offering's settings
     transaction, records them (``LoadedOffering``) and reports, archives or
     deletes the ones the file removed (``PRUNE_MODES``);
     ``export_offering_catalogue`` writes such a file.
-``mirrors`` -- offerings that mirror another source (a remote Waldur)
+``mirrors`` -- offerings that mirror another source (a remote Waldur, an
+OpenStack tenant and its volume types)
     The writes of a mirror, exactly as the app keeping it made them itself:
     without the guards, cascades or signal handlers of the provider's
-    commands. What the source has: ``upsert_mirrored_offering`` and
-    ``update_mirrored_offering``, ``upsert_mirrored_component``,
+    commands. What the source has: ``create_mirrored_offering``,
+    ``upsert_mirrored_offering`` and ``update_mirrored_offering``,
+    ``set_mirrored_organization_groups``, ``create_mirrored_component``,
+    ``upsert_mirrored_component`` and ``upsert_mirrored_scope_component``,
     ``upsert_mirrored_plan``, ``get_or_create_mirrored_plan_component`` and
     ``create_mirrored_plan_component``, ``write_mirrored_fields`` (the fields
     that differ from the source, on a ``MirroredRow``), and the offering's
     files (``store_mirrored_image``, ``store_mirrored_thumbnail``,
     ``clear_mirrored_file``). What the source dropped:
-    ``remove_mirrored_components``, ``archive_mirrored_plans`` and
-    ``archive_mirrored_offerings``.
+    ``remove_mirrored_components``, ``remove_mirrored_scope_components``,
+    ``archive_mirrored_plans`` and ``archive_mirrored_offerings``.
 ``_common``
     ``OfferingActor`` and the offering row lock the others share.
 ``check_endpoint_url``
@@ -155,15 +158,20 @@ from waldur_mastermind.marketplace.catalog.services.mirrors import (  # noqa: F4
     archive_mirrored_offerings,
     archive_mirrored_plans,
     clear_mirrored_file,
+    create_mirrored_component,
+    create_mirrored_offering,
     create_mirrored_plan_component,
     get_or_create_mirrored_plan_component,
     remove_mirrored_components,
+    remove_mirrored_scope_components,
+    set_mirrored_organization_groups,
     store_mirrored_image,
     store_mirrored_thumbnail,
     update_mirrored_offering,
     upsert_mirrored_component,
     upsert_mirrored_offering,
     upsert_mirrored_plan,
+    upsert_mirrored_scope_component,
     write_mirrored_fields,
 )
 from waldur_mastermind.marketplace.catalog.services.offerings import (  # noqa: F401
