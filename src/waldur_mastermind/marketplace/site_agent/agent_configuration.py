@@ -33,7 +33,9 @@ from rest_framework import serializers
 CATALOGUE_PATH = (
     Path(__file__).resolve().parent.parent / "plugin_catalogue" / "catalogue.json"
 )
-SUPPORTED_CATALOGUE_VERSIONS = (1,)
+# 2 added core_component_schema: the component fields the agent core reads for
+# every backend.
+SUPPORTED_CATALOGUE_VERSIONS = (1, 2)
 
 ORDER_PROCESSING = "order_processing"
 MEMBERSHIP_SYNC = "membership_sync"
@@ -128,6 +130,20 @@ def get_plugins(role: str | None = None) -> list[dict[str, Any]]:
 
 def get_plugin(name: str) -> dict[str, Any] | None:
     return next((p for p in load_catalogue()["plugins"] if p["name"] == name), None)
+
+
+def core_component_schema() -> dict[str, Any] | None:
+    """The schema of the component fields the agent core reads for every backend.
+
+    None for a catalogue from before version 2, which does not describe them.
+    """
+    return load_catalogue().get("core_component_schema")
+
+
+def core_component_fields() -> frozenset[str]:
+    """The names of those fields, which belong to no plugin."""
+    schema = core_component_schema() or {}
+    return frozenset(schema.get("properties", {})) | {"unit_factor_reporting"}
 
 
 # Words that make a setting name look like a credential, matched against its
@@ -464,29 +480,44 @@ def _check_shared_data(
     data: dict[str, Any],
     schemas: dict[str, dict[str, Any]],
     any_unchecked_backend: bool,
+    common: frozenset[str] = frozenset(),
 ) -> dict[str, list]:
     """Validate data that several backends read, the way the agent does.
 
     A strict schema (``additionalProperties: false``) is shown only the keys it
     declares whenever another backend reads the same data. A key no schema
     declares is refused only when every backend in use has a strict schema: a
-    custom backend, or one with an open schema, may read any key.
+    custom backend, or one with an open schema, may read any key. ``common``
+    keys belong to no plugin but are read whatever the backends: an open
+    schema still sees them, to constrain them further, a strict one never
+    does, and none is ever unknown.
     """
     errors: dict[str, list] = {}
     sharing = len(schemas) > 1 or any_unchecked_backend
-    for name, schema in schemas.items():
+    # Backends of one plugin often share a schema (ceph_s3, rgw_usage): check it
+    # once, under all their names, rather than repeat each message per backend.
+    grouped: dict[str, tuple[list[str], dict[str, Any]]] = {}
+    for backend, schema in schemas.items():
+        key = json.dumps(schema, sort_keys=True)
+        grouped.setdefault(key, ([], schema))[0].append(backend)
+    for names, schema in grouped.values():
+        name = ", ".join(names)
         strict = schema.get("additionalProperties") is False
         subset = data
-        if sharing and strict:
+        if strict:
             declared = set(schema.get("properties", {}))
-            subset = {key: value for key, value in data.items() if key in declared}
+            subset = {
+                key: value
+                for key, value in data.items()
+                if key in declared or (not sharing and key not in common)
+            }
         for field, messages in _schema_errors(schema, subset).items():
             errors.setdefault(field, []).extend(f"{name}: {m}" for m in messages)
     if sharing and not any_unchecked_backend and schemas:
         if all(
             schema.get("additionalProperties") is False for schema in schemas.values()
         ):
-            known = set()
+            known = set(common)
             for schema in schemas.values():
                 known.update(schema.get("properties", {}))
             for key in data:
@@ -762,6 +793,8 @@ class AgentConfigurationSerializer(serializers.Serializer):
         unchecked: bool,
     ) -> dict[str, Any]:
         errors: dict[str, Any] = {}
+        core_schema = core_component_schema()
+        core_fields = core_component_fields()
         schemas = {
             name: plugin["component_schema"]
             for name, plugin in plugins.items()
@@ -784,25 +817,43 @@ class AgentConfigurationSerializer(serializers.Serializer):
                 or not math.isfinite(reporting_factor)
                 or reporting_factor <= 0
             ):
+                # JSON Schema has no word for finite: this check stays.
                 component_errors["unit_factor_reporting"] = [
                     _("Must be a positive number.")
                 ]
-            plugin_fields = {
+            agent_fields = {
                 key: value
                 for key, value in fields.items()
                 if key not in OFFERING_COMPONENT_FIELDS
-                and key != "unit_factor_reporting"
+                and key not in component_errors
+                # A core field set to null is unset, as the agent reads it.
+                and not (key in core_fields and value is None)
+            }
+            # The agent core reads these for any backend, so they are checked
+            # whatever the backends, a custom one included.
+            if core_schema and agent_fields:
+                for field, messages in _schema_errors(
+                    core_schema, agent_fields
+                ).items():
+                    component_errors.setdefault(field, []).extend(messages)
+            plugin_fields = {
+                key: value
+                for key, value in agent_fields.items()
+                if key not in component_errors
             }
             if plugin_fields:
+                # Open plugin schemas see the core fields too, and may constrain
+                # them further (ceph-s3 its storage component's reporting factor).
                 for field, messages in _check_shared_data(
-                    plugin_fields, schemas, open_backend
+                    plugin_fields, schemas, open_backend, core_fields
                 ).items():
                     component_errors.setdefault(field, []).extend(messages)
                 if not schemas and not open_backend:
                     for field in plugin_fields:
-                        component_errors.setdefault(field, []).append(
-                            _("Unknown component setting.")
-                        )
+                        if field not in core_fields:
+                            component_errors.setdefault(field, []).append(
+                                _("Unknown component setting.")
+                            )
             if component_errors:
                 errors[component_type] = component_errors
         return errors
