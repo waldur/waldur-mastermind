@@ -11,7 +11,7 @@ from waldur_mastermind.marketplace.slurm_qos.serializers import (
     PartitionSummarySerializer,
 )
 
-from . import availability, models, services, software_modules
+from . import availability, cpu_availability, models, services, software_modules
 
 
 class SoftwareCatalogUUIDSerializer(serializers.Serializer):
@@ -426,6 +426,8 @@ class SoftwarePackageSerializer(serializers.HyperlinkedModelSerializer):
             )
             versions = versions.annotate(
                 software_installed=availability.version_installed(offering_uuid)
+            ).filter(
+                cpu_availability.OfferingCpuRule.for_offering(offering_uuid).versions()
             )
         return queryset.prefetch_related(
             Prefetch("versions", queryset=versions), "parent_softwares", "extensions"

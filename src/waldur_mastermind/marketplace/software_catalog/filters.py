@@ -10,6 +10,7 @@ from waldur_core.core.facets import Facet
 from waldur_core.core.filters import LooseMultipleChoiceFilter
 
 from . import availability, models
+from .cpu_availability import OfferingCpuRule, cpu_available_versions
 
 
 class SoftwareCatalogFilter(django_filters.FilterSet):
@@ -78,31 +79,6 @@ class SoftwareCatalogFilter(django_filters.FilterSet):
         return queryset.filter(Q(pushed=False) | Q(owner__uuid=value))
 
 
-def cpu_available_versions(value: list[str], microarchitecture: bool = False) -> Q:
-    """Versions available for any of the given CPU families or microarchitectures.
-
-    A version of a pushed catalog without CPU targets is of unknown
-    architecture, as a site agent pushes it from its module tree, and counts
-    as available on every CPU. Upstream catalogs are not widened: Spack
-    versions carry no CPU targets and so match no CPU filter, as before
-    catalogs could be pushed. A CPU target without a microarchitecture
-    matches every requested microarchitecture: no microarchitecture is mapped
-    to its family, so a client bounds it to one family by also sending
-    ``cpu_family``.
-    """
-    cpu_targets = models.SoftwareTarget.objects.filter(
-        version=OuterRef("pk"), target_type="cpu_architecture"
-    )
-    if microarchitecture:
-        matching = cpu_targets.filter(
-            Q(target_subtype__in=value) | Q(target_subtype="")
-        )
-    else:
-        matching = cpu_targets.filter(target_name__in=value)
-    unknown_architecture = ~Q(Exists(cpu_targets)) & Q(package__catalog__pushed=True)
-    return Q(Exists(matching)) | unknown_architecture
-
-
 class OfferingSoftwareFilterMixin:
     """The ``offering_uuid`` and ``installed`` filters of packages, versions and targets.
 
@@ -111,6 +87,9 @@ class OfferingSoftwareFilterMixin:
     private as the offering.
 
     ``catalog_lookup`` is the path from the filtered model to its catalog.
+    ``offering_cpu_rows`` picks, from the offering's ``OfferingCpuRule``,
+    the rows its catalog links allow by CPU, or leaves the rows whole when
+    None.
     ``installed_expression`` builds, from an offering uuid, the same
     expression the serializer's ``installed`` field is computed from, so the
     filter and the field always agree: rows whose link does not track
@@ -119,13 +98,19 @@ class OfferingSoftwareFilterMixin:
 
     catalog_lookup = "catalog"
     installed_expression = None
+    offering_cpu_rows = None
 
     def filter_offering_uuid(self, queryset, name, value):
         if not availability.offering_visible(self.request, value):
             return queryset.none()
-        return queryset.filter(
+        queryset = queryset.filter(
             **{f"{self.catalog_lookup}__offerings__offering__uuid": value}
         ).distinct()
+        if self.offering_cpu_rows:
+            queryset = queryset.filter(
+                self.offering_cpu_rows(OfferingCpuRule.for_offering(value))
+            )
+        return queryset
 
     def filter_installed(self, queryset, name, value):
         offering_uuid = self.form.cleaned_data.get("offering_uuid")
@@ -146,6 +131,10 @@ class SoftwarePackageFilter(OfferingSoftwareFilterMixin, django_filters.FilterSe
 
     installed_expression = staticmethod(availability.package_installed)
 
+    @staticmethod
+    def offering_cpu_rows(rule: OfferingCpuRule):
+        return rule.packages()
+
     query = django_filters.CharFilter(
         method="filter_query",
         label="query",
@@ -155,8 +144,12 @@ class SoftwarePackageFilter(OfferingSoftwareFilterMixin, django_filters.FilterSe
         view_name="marketplace-provider-offering-detail",
         method="filter_offering_uuid",
         label="Offering UUID",
-        help_text="Filter packages available for a specific offering. An offering "
-        "the caller can neither order nor manage matches no packages.",
+        help_text="Filter packages available for a specific offering. A link to a "
+        "catalog without CPU target restrictions, or with none set, lists every "
+        "package of the catalog; a restricted link lists those with a version it "
+        "allows by CPU family and microarchitecture, and narrows the versions "
+        "listed. Each link's restriction applies to its own catalog only. An "
+        "offering the caller can neither order nor manage matches no packages.",
     )
     installed = django_filters.BooleanFilter(
         method="filter_installed",
@@ -401,6 +394,10 @@ class SoftwareVersionFilter(OfferingSoftwareFilterMixin, django_filters.FilterSe
     catalog_lookup = "package__catalog"
     installed_expression = staticmethod(availability.version_installed)
 
+    @staticmethod
+    def offering_cpu_rows(rule: OfferingCpuRule):
+        return rule.versions()
+
     package_uuid = core_filters.RelatedUUIDFilter(
         view_name="marketplace-software-package-detail", field_name="package__uuid"
     )
@@ -409,7 +406,13 @@ class SoftwareVersionFilter(OfferingSoftwareFilterMixin, django_filters.FilterSe
         field_name="package__catalog__uuid",
     )
     offering_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-provider-offering-detail", method="filter_offering_uuid"
+        view_name="marketplace-provider-offering-detail",
+        method="filter_offering_uuid",
+        help_text="Filter versions available for a specific offering: those the "
+        "offering's link to their catalog allows by CPU family and "
+        "microarchitecture. A link to a catalog without CPU target restrictions, "
+        "or with none set, allows every version. An offering the caller can "
+        "neither order nor manage matches no versions.",
     )
     installed = django_filters.BooleanFilter(
         method="filter_installed",

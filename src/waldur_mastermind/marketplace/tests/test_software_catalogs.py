@@ -1746,6 +1746,197 @@ class SoftwareCpuTargetFilterTest(test.APITestCase):
         )
 
 
+class OfferingLinkCpuRestrictionTest(test.APITestCase):
+    """offering_uuid applies each catalog link's CPU restriction to its own catalog."""
+
+    def setUp(self):
+        self.fixture = fixtures.ProjectFixture()
+        self.offering = factories.OfferingFactory()
+        self.eessi = factories.SoftwareCatalogFactory(
+            name="EESSI", catalog_type="binary_runtime"
+        )
+        self.spack = factories.SoftwareCatalogFactory(
+            name="Spack", catalog_type="source_package"
+        )
+        self.versions = {}
+        for name, family, subtype in (
+            ("Zen3Pkg", "x86_64", "amd/zen3"),
+            ("SapphirePkg", "x86_64", "intel/sapphirerapids"),
+            ("NeoversePkg", "aarch64", "neoverse_n1"),
+        ):
+            self.add_version(self.eessi, name, (family, subtype))
+        # Upstream EESSI versions without CPU targets run on no known CPU.
+        self.add_version(self.eessi, "TargetlessPkg")
+        # Spack versions carry no CPU targets.
+        self.add_version(self.spack, "zlib")
+        self.eessi_link = factories.OfferingSoftwareCatalogFactory(
+            offering=self.offering,
+            catalog=self.eessi,
+            enabled_cpu_family=["x86_64"],
+            enabled_cpu_microarchitectures=[],
+        )
+        self.spack_link = factories.OfferingSoftwareCatalogFactory(
+            offering=self.offering,
+            catalog=self.spack,
+            enabled_cpu_family=[],
+            enabled_cpu_microarchitectures=[],
+        )
+        self.client.force_authenticate(self.fixture.staff)
+
+    def add_version(self, catalog, package_name, target=None, version="1.0"):
+        package, _ = models.SoftwarePackage.objects.get_or_create(
+            catalog=catalog, name=package_name
+        )
+        software_version = factories.SoftwareVersionFactory(
+            package=package, version=version
+        )
+        if target:
+            family, subtype = target
+            factories.SoftwareTargetFactory(
+                version=software_version, target_name=family, target_subtype=subtype
+            )
+        self.versions[(package_name, version)] = software_version
+        return software_version
+
+    def list(self, url, **params):
+        response = self.client.get(
+            url, {"offering_uuid": self.offering.uuid.hex, "page_size": 100, **params}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return response.data
+
+    def package_names(self, **params):
+        rows = self.list(factories.SoftwarePackageFactory.get_list_url(), **params)
+        return sorted(row["name"] for row in rows)
+
+    def test_restriction_applies_to_its_own_catalog_only(self):
+        self.assertEqual(self.package_names(), ["SapphirePkg", "Zen3Pkg", "zlib"])
+
+    def test_link_without_restriction_allows_every_version(self):
+        self.eessi_link.enabled_cpu_family = []
+        self.eessi_link.save()
+        self.assertEqual(
+            self.package_names(),
+            ["NeoversePkg", "SapphirePkg", "TargetlessPkg", "Zen3Pkg", "zlib"],
+        )
+
+    def test_restriction_on_catalog_without_cpu_targets_is_ignored(self):
+        self.spack_link.enabled_cpu_family = ["aarch64"]
+        self.spack_link.enabled_cpu_microarchitectures = ["neoverse_n1"]
+        self.spack_link.save()
+        self.assertIn("zlib", self.package_names())
+
+    def test_family_and_microarchitecture_both_apply(self):
+        self.eessi_link.enabled_cpu_microarchitectures = ["amd/zen3", "neoverse_n1"]
+        self.eessi_link.save()
+        self.assertEqual(self.package_names(), ["Zen3Pkg", "zlib"])
+
+    def test_microarchitecture_alone_applies(self):
+        self.eessi_link.enabled_cpu_family = []
+        self.eessi_link.enabled_cpu_microarchitectures = ["neoverse_n1"]
+        self.eessi_link.save()
+        self.assertEqual(self.package_names(), ["NeoversePkg", "zlib"])
+
+    def test_targetless_version_of_pushed_catalog_is_allowed(self):
+        self.eessi.pushed = True
+        self.eessi.owner = self.fixture.customer
+        self.eessi.save()
+        self.assertEqual(
+            self.package_names(),
+            ["SapphirePkg", "TargetlessPkg", "Zen3Pkg", "zlib"],
+        )
+
+    def test_catalogs_the_offering_does_not_link_are_left_out(self):
+        other = factories.SoftwareCatalogFactory(catalog_type="source_package")
+        self.add_version(other, "Unlinked")
+        self.assertNotIn("Unlinked", self.package_names())
+
+    def test_package_without_versions_needs_an_unrestricted_link(self):
+        models.SoftwarePackage.objects.create(catalog=self.spack, name="empty-spack")
+        models.SoftwarePackage.objects.create(catalog=self.eessi, name="empty-eessi")
+        names = self.package_names()
+        self.assertIn("empty-spack", names)
+        self.assertNotIn("empty-eessi", names)
+
+    def test_offering_without_links_lists_nothing(self):
+        models.OfferingSoftwareCatalog.objects.filter(offering=self.offering).delete()
+        self.assertEqual(self.package_names(), [])
+
+    def test_explicit_cpu_family_still_narrows_every_catalog(self):
+        self.assertEqual(
+            self.package_names(cpu_family="x86_64"), ["SapphirePkg", "Zen3Pkg"]
+        )
+
+    def test_nested_versions_and_count_are_narrowed(self):
+        self.add_version(self.eessi, "Zen3Pkg", ("aarch64", "neoverse_n1"), "2.0")
+        row = next(
+            row
+            for row in self.list(factories.SoftwarePackageFactory.get_list_url())
+            if row["name"] == "Zen3Pkg"
+        )
+        self.assertEqual([v["version"] for v in row["versions"]], ["1.0"])
+        self.assertEqual(row["version_count"], 1)
+
+        package = self.versions[("Zen3Pkg", "1.0")].package
+        response = self.client.get(
+            factories.SoftwarePackageFactory.get_url(package),
+            {"offering_uuid": self.offering.uuid.hex},
+        )
+        self.assertEqual(response.data["version_count"], 1)
+
+    def test_nested_versions_are_whole_without_offering_uuid(self):
+        self.add_version(self.eessi, "Zen3Pkg", ("aarch64", "neoverse_n1"), "2.0")
+        package = self.versions[("Zen3Pkg", "1.0")].package
+        response = self.client.get(factories.SoftwarePackageFactory.get_url(package))
+        self.assertEqual(response.data["version_count"], 2)
+
+    def test_version_list_is_narrowed(self):
+        rows = self.list(factories.SoftwareVersionFactory.get_list_url())
+        self.assertEqual(
+            sorted(row["uuid"] for row in rows),
+            sorted(
+                self.versions[(name, "1.0")].uuid.hex
+                for name in ("SapphirePkg", "Zen3Pkg", "zlib")
+            ),
+        )
+
+    def test_version_list_follows_a_microarchitecture_restriction(self):
+        # A CPU target without a microarchitecture matches any microarchitecture.
+        familywide = self.add_version(self.eessi, "FamilywidePkg", ("x86_64", ""))
+        self.eessi_link.enabled_cpu_microarchitectures = ["amd/zen3"]
+        self.eessi_link.save()
+        rows = self.list(factories.SoftwareVersionFactory.get_list_url())
+        self.assertEqual(
+            sorted(row["uuid"] for row in rows),
+            sorted(
+                [
+                    familywide.uuid.hex,
+                    self.versions[("Zen3Pkg", "1.0")].uuid.hex,
+                    self.versions[("zlib", "1.0")].uuid.hex,
+                ]
+            ),
+        )
+
+    def test_target_list_is_not_narrowed(self):
+        rows = self.list(factories.SoftwareTargetFactory.get_list_url())
+        self.assertEqual(
+            sorted(row["target_subtype"] for row in rows),
+            ["amd/zen3", "intel/sapphirerapids", "neoverse_n1"],
+        )
+
+    def test_facets_count_what_the_list_shows(self):
+        response = self.client.get(
+            factories.SoftwarePackageFactory.get_list_url("facets"),
+            {"offering_uuid": self.offering.uuid.hex},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        facet = next(f for f in response.data if f["name"] == "catalog_name")
+        self.assertEqual(
+            {value["value"]: value["count"] for value in facet["values"]},
+            {"EESSI": 2, "Spack": 1},
+        )
+
+
 class SoftwareCatalogCpuTargetsTest(test.APITestCase):
     """CPU choices derived from architectures_map for the catalog version."""
 

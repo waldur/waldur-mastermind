@@ -1207,8 +1207,9 @@ class OfferingSoftwareCatalogFactory(
 
     offering = factory.SubFactory(OfferingFactory)
     catalog = factory.SubFactory(SoftwareCatalogFactory)
-    enabled_cpu_family = factory.LazyFunction(lambda: ["x86_64", "aarch64"])
-    enabled_cpu_microarchitectures = factory.LazyFunction(lambda: ["generic"])
+    # Unrestricted, as the model defaults: a test that restricts says so.
+    enabled_cpu_family = factory.LazyFunction(list)
+    enabled_cpu_microarchitectures = factory.LazyFunction(list)
     partition = None  # Optional - can be set when needed
 
     @classmethod
