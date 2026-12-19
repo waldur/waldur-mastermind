@@ -143,6 +143,21 @@ def _set_plugin_component_limits(offering, limits) -> None:
         )
 
 
+def restore_offering_state(*, offering_id: int, state: int) -> catalog_models.Offering:
+    """Write back a state of an offering that an undo recorded, as recorded;
+    returns the offering as saved.
+
+    For the undo of an offering merge, which restores the state it archived
+    a source from. The recorded state is written as it is, without the state
+    machine or the withdrawal guard, and saved so that the state handlers
+    see it, as they saw the archive (``change_offering_state``).
+    """
+    offering = catalog_models.Offering.objects.get(pk=offering_id)
+    offering.state = state
+    offering.save(update_fields=["state"])
+    return offering
+
+
 def change_offering_state(
     *,
     offering: catalog_models.Offering,

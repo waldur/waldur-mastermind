@@ -13,7 +13,8 @@ so callers write ``catalog_services.<command>``:
     ``change_offering_state`` moves an offering through its state machine
     (``OFFERING_STATE_ACTIONS``); the actions that stop it from taking
     orders (``WITHDRAWING_ACTIONS``) pass ``dependents.Changes.OFFERING_WITHDRAWN``
-    first. ``delete_offering`` passes ``OFFERING_DELETED`` and, for anyone but
+    first. ``restore_offering_state`` writes back a state an undo recorded
+    (an offering merge's), as recorded. ``delete_offering`` passes ``OFFERING_DELETED`` and, for anyone but
     staff, refuses an offering that has live resources or has left draft.
     ``move_offering`` hands the offering to another organization and
     publishes ``catalog.events.OfferingMoved``.
@@ -184,6 +185,7 @@ from waldur_mastermind.marketplace.catalog.services.offerings import (  # noqa: 
     create_offering,
     delete_offering,
     move_offering,
+    restore_offering_state,
 )
 from waldur_mastermind.marketplace.catalog.services.plans import (  # noqa: F401
     PLAN_FIELDS,

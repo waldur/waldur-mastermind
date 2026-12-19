@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from unittest import mock
 
 from django.core.files.base import ContentFile
+from django.db.models import signals
 from rest_framework import exceptions as rf_exceptions
 from rest_framework import test
 from rest_framework.request import ForcedAuthentication, Request
@@ -115,6 +116,42 @@ class ChangeOfferingStateTest(test.APITestCase):
             catalog_services.change_offering_state(
                 offering=stale, action="pause", actor=self.user
             )
+
+
+class RestoreOfferingStateTest(test.APITestCase):
+    def test_the_recorded_state_is_written_back_as_recorded(self):
+        offering = factories.OfferingFactory(state=OfferingStates.ARCHIVED)
+
+        restored = catalog_services.restore_offering_state(
+            offering_id=offering.pk, state=OfferingStates.PAUSED
+        )
+
+        self.assertEqual(restored.state, OfferingStates.PAUSED)
+        offering.refresh_from_db()
+        self.assertEqual(offering.state, OfferingStates.PAUSED)
+
+    def test_the_state_handlers_see_it(self):
+        offering = factories.OfferingFactory(state=OfferingStates.ARCHIVED)
+        saves = []
+
+        def receiver(sender, instance, created=False, **kwargs):
+            if instance.pk == offering.pk and instance.tracker.has_changed("state"):
+                saves.append(instance.state)
+
+        signals.post_save.connect(
+            receiver, sender=catalog_models.Offering, dispatch_uid="test-restore"
+        )
+        self.addCleanup(
+            signals.post_save.disconnect,
+            sender=catalog_models.Offering,
+            dispatch_uid="test-restore",
+        )
+
+        catalog_services.restore_offering_state(
+            offering_id=offering.pk, state=OfferingStates.ACTIVE
+        )
+
+        self.assertEqual(saves, [OfferingStates.ACTIVE])
 
 
 class DeleteOfferingTest(test.APITestCase):
