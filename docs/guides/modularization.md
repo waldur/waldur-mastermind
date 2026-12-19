@@ -456,6 +456,12 @@ without is in place, in its tier (`waldur_core.core.events.subscriptions()`).
   transaction; `usage` re-evaluates the resources' usage-limit restrictions
   when the action on a usage limit changes, in the transaction. Each compares
   the setting it follows.
+- `catalog.events.OfferingOrderFormChanged` and
+  `catalog.events.OfferingReportFormChanged`, published the same way when a
+  save changes an offering's order form or resource report form, with the
+  form before. `catalog` logs them, with the creation and the state changes,
+  in the transaction. They differ from `OfferingResourceOptionsChanged`, which
+  a catalog command publishes whenever it saves the forms.
 - `catalog.events.OfferingCreated` and `catalog.events.OfferingSecretOptionsChanged`,
   published the same way when an offering is first saved and when a save
   changes its secret options. `marketplace_openstack` brings a new tenant's

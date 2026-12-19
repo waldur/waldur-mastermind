@@ -9,8 +9,8 @@ events come from the save while not every writer is a command yet (#1493).
 
 It decides as the handlers did: a created offering announces that it was
 created and nothing else, and a later save announces a change of the state,
-the plugin options, the secret options or the compliance checklist whenever
-the tracker reports one.
+the order or report form, the plugin options, the secret options or the
+compliance checklist whenever the tracker reports one.
 """
 
 from typing import TYPE_CHECKING
@@ -25,8 +25,9 @@ if TYPE_CHECKING:
 def classify(offering: "Offering", created: bool) -> list[events.OfferingSaveEvent]:
     """What one save of ``offering`` was, read from its tracker during the
     save (``post_save``), before the tracker resets: its creation, or else a
-    state change, a change of the plugin options, of the secret options, then
-    one of the compliance checklist."""
+    state change, a change of the order form, of the report form, of the
+    plugin options, of the secret options, then one of the compliance
+    checklist."""
     if created:
         return [events.OfferingCreated(offering=offering)]
     tracker = offering.tracker
@@ -35,6 +36,20 @@ def classify(offering: "Offering", created: bool) -> list[events.OfferingSaveEve
         found.append(
             events.OfferingStateChanged(
                 offering=offering, previous_state=tracker.previous("state")
+            )
+        )
+    if tracker.has_changed("options"):
+        found.append(
+            events.OfferingOrderFormChanged(
+                offering=offering,
+                previous_options=tracker.previous("options") or {},
+            )
+        )
+    if tracker.has_changed("resource_options"):
+        found.append(
+            events.OfferingReportFormChanged(
+                offering=offering,
+                previous_resource_options=tracker.previous("resource_options") or {},
             )
         )
     if tracker.has_changed("plugin_options"):

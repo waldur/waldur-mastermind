@@ -69,6 +69,30 @@ class OfferingPluginOptionsChanged:
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
+class OfferingOrderFormChanged:
+    """A save of the offering changed its order form (``options``);
+    ``previous_options`` is the form it had before.
+
+    Published from ``post_save`` (``catalog.lifecycle``), for every writer.
+    ``OfferingResourceOptionsChanged`` is another fact: a catalog command saved
+    the forms, so resources may lack values, whether or not they changed.
+    """
+
+    offering: "Offering"
+    previous_options: dict[str, Any]
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class OfferingReportFormChanged:
+    """A save of the offering changed its resource report form
+    (``resource_options``); ``previous_resource_options`` is the form it had
+    before. Published from ``post_save`` (``catalog.lifecycle``)."""
+
+    offering: "Offering"
+    previous_resource_options: dict[str, Any]
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
 class OfferingCreated:
     """The offering was saved for the first time.
 
@@ -113,6 +137,8 @@ class OfferingComplianceChecklistChanged:
 OfferingSaveEvent = (
     OfferingCreated
     | OfferingStateChanged
+    | OfferingOrderFormChanged
+    | OfferingReportFormChanged
     | OfferingPluginOptionsChanged
     | OfferingSecretOptionsChanged
     | OfferingComplianceChecklistChanged
