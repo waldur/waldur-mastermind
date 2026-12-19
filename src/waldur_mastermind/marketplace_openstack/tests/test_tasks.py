@@ -3,6 +3,7 @@ from unittest import mock
 from django.db import DataError
 from novaclient import exceptions as nova_exceptions
 
+from waldur_core.core import events as domain_events
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
 from waldur_core.logging import models as logging_models
@@ -17,8 +18,8 @@ from waldur_mastermind.marketplace.enums import (
 )
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace_openstack import tasks
+from waldur_openstack import events as openstack_events
 from waldur_openstack import models as openstack_models
-from waldur_openstack import signals as openstack_signals
 from waldur_openstack.exceptions import (
     OpenStackAuthorizationFailed,
     OpenStackBackendError,
@@ -404,9 +405,9 @@ class TenantResourcesPulledHandlerTest(BaseOpenStackTest):
     def test_background_pull_schedules_import_without_termination(self, mock_tasks):
         tenant = openstack_factories.TenantFactory()
 
-        openstack_signals.tenant_resources_pulled.send(
-            openstack_models.Tenant, instance=tenant
-        )
+        # The subscriber only queues a task, so it runs once the pull commits.
+        with self.captureOnCommitCallbacks(execute=True):
+            domain_events.publish(openstack_events.TenantResourcesPulled(tenant=tenant))
 
         mock_tasks.import_new_instances_and_volumes_of_tenant.delay.assert_called_once_with(
             core_utils.serialize_instance(tenant)

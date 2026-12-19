@@ -26,6 +26,7 @@ from neutronclient.client import exceptions as neutron_exceptions
 from novaclient import exceptions as nova_exceptions
 from requests import ConnectionError
 
+from waldur_core.core import events as domain_events
 from waldur_core.core import models as core_models
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
@@ -38,7 +39,6 @@ from waldur_core.structure import models as structure_models
 from waldur_core.structure.backend import ServiceBackend, log_backend_action
 from waldur_core.structure.models import ServiceSettings
 from waldur_core.structure.registry import get_resource_type
-from waldur_core.structure.signals import resource_pulled
 from waldur_core.structure.utils import (
     handle_resource_not_found,
     handle_resource_update_success,
@@ -86,7 +86,7 @@ from waldur_openstack.utils import (
     is_valid_volume_type_name,
 )
 
-from . import audit, models, signals
+from . import audit, events, models
 
 logger = logging.getLogger(__name__)
 
@@ -504,9 +504,7 @@ class OpenStackBackend(ServiceBackend):
                     tenant.backend_id,
                 )
                 handle_resource_not_found(tenant)
-                signals.tenant_does_not_exist_in_backend.send(
-                    models.Tenant, instance=tenant
-                )
+                domain_events.publish(events.TenantMissingInBackend(tenant=tenant))
                 continue
 
             logger.debug(
@@ -1160,7 +1158,7 @@ class OpenStackBackend(ServiceBackend):
         # Notify downstream integrations that a fresh pull completed, even when
         # set_quota_usage produced no deltas. Without this, stable workloads
         # never refresh marketplace-side snapshots that key off QuotaUsage saves.
-        signals.tenant_quotas_pulled.send(models.Tenant, instance=tenant)
+        domain_events.publish(events.TenantQuotasPulled(tenant=tenant))
 
     @log_backend_action("pull floating IPs for tenant")
     def pull_tenant_floating_ips(self, tenant: models.Tenant):
@@ -5796,7 +5794,7 @@ class OpenStackBackend(ServiceBackend):
             update_fields = get_volume_pull_fields(volume, update_fields)
             update_pulled_fields(volume, imported_volume, update_fields)
 
-        resource_pulled.send(sender=volume.__class__, instance=volume)
+        domain_events.publish(events.VolumePulled(volume=volume))
 
     @log_backend_action()
     def pull_volume_runtime_state(self, volume: models.Volume):

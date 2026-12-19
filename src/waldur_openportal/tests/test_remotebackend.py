@@ -26,7 +26,7 @@ from waldur_core.core.enums import CoreStates
 from waldur_core.structure.exceptions import ServiceBackendError
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
-from waldur_openportal import exceptions, models
+from waldur_openportal import events, exceptions, models
 from waldur_openportal.remotebackend import RemoteOpenPortalBackend
 
 DESTINATION = "someportal.somebridge.someoffering"
@@ -463,26 +463,28 @@ class SyncUsersTest(RemoteBackendFixture):
         self.addCleanup(associations_patcher.stop)
         self.associations.filter.return_value = []
 
-        # The signals are intercepted rather than fired: their real receivers
-        # provision marketplace offering users against the database, which is
-        # a separate concern from whether this method emits them at all.
-        signals_patcher = mock.patch("waldur_openportal.remotebackend.signals")
-        self.signals = signals_patcher.start()
-        self.addCleanup(signals_patcher.stop)
+        # The events are intercepted rather than published: their real
+        # subscribers provision marketplace offering users against the
+        # database, which is a separate concern from whether this method
+        # announces them at all.
+        events_patcher = mock.patch("waldur_openportal.remotebackend.domain_events")
+        self.domain_events = events_patcher.start()
+        self.addCleanup(events_patcher.stop)
+
+    def published(self, event_type):
+        return [
+            call.args[0].user
+            for call in self.domain_events.publish.call_args_list
+            if isinstance(call.args[0], event_type)
+        ]
 
     @property
     def created(self):
-        return [
-            call.kwargs["user"]
-            for call in self.signals.openportal_remote_association_created.send.call_args_list
-        ]
+        return self.published(events.RemoteAssociationCreated)
 
     @property
     def deleted(self):
-        return [
-            call.kwargs["user"]
-            for call in self.signals.openportal_remote_association_deleted.send.call_args_list
-        ]
+        return self.published(events.RemoteAssociationDeleted)
 
     def user(self, pk, is_active=True):
         return mock.Mock(id=pk, is_active=is_active)

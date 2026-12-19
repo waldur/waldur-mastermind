@@ -4,6 +4,7 @@ from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import test
 
+from waldur_core.core import events as domain_events
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.catalog.utils import create_offering_components
 from waldur_mastermind.marketplace.enums import (
@@ -11,8 +12,8 @@ from waldur_mastermind.marketplace.enums import (
     BillingTypes,
 )
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
+from waldur_openstack import events as openstack_events
 from waldur_openstack import models as openstack_models
-from waldur_openstack import signals as openstack_signals
 from waldur_openstack.tests import fixtures as openstack_fixtures
 
 TenantQuotas = openstack_models.Tenant.Quotas
@@ -88,10 +89,10 @@ class UsagesSynchronizationTest(test.APITestCase):
         self.resource.refresh_from_db()
         self.assertGreater(self.resource.last_sync, initial)
 
-    def test_stable_usage_resyncs_via_tenant_quotas_pulled_signal(self):
+    def test_stable_usage_resyncs_when_tenant_quotas_are_pulled(self):
         """A tenant with steady-state usage produces no QuotaUsage delta on
         subsequent polls, so the post_save chain never fires. The pull-completion
-        signal must still trigger import_usage so the current-month ComponentUsage
+        event must still trigger import_usage so the current-month ComponentUsage
         row is materialised and limit_usage stops returning 0."""
         self.tenant.set_quota_usage("vcpu", 10)
         marketplace_models.ComponentUsage.objects.filter(
@@ -107,9 +108,7 @@ class UsagesSynchronizationTest(test.APITestCase):
             ).exists()
         )
 
-        openstack_signals.tenant_quotas_pulled.send(
-            openstack_models.Tenant, instance=self.tenant
-        )
+        domain_events.publish(openstack_events.TenantQuotasPulled(tenant=self.tenant))
 
         self.assert_usage_equal("cores", 10)
 

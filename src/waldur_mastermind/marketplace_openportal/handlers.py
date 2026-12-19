@@ -5,6 +5,7 @@ from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.usage import utils as usage_utils
 from waldur_mastermind.marketplace_openportal import PLUGIN_NAME
+from waldur_openportal import events as openportal_events
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +25,10 @@ def update_component_quota(sender, instance, created=False, **kwargs):
     usage_utils.update_component_quota(instance, PLUGIN_NAME)
 
 
-def create_offering_user_for_openportal_user(sender, allocation, user, **kwargs):
+def create_offering_user_for_openportal_user(
+    event: openportal_events.AssociationCreated,
+):
+    allocation, user = event.allocation, event.user
     logger.info(f"OpenPortal - creating offering user for user {user} in {allocation}")
     try:
         offering = catalog_models.Offering.objects.get(
@@ -43,7 +47,8 @@ def create_offering_user_for_openportal_user(sender, allocation, user, **kwargs)
     accounts_utils.create_offering_user(user, offering)
 
 
-def drop_offering_user_for_openportal_user(sender, allocation, user, **kwargs):
+def drop_offering_user_for_openportal_user(event: openportal_events.AssociationDeleted):
+    allocation, user = event.allocation, event.user
     logger.info(f"OpenPortal - dropping offering user for user {user} in {allocation}")
     try:
         offering = catalog_models.Offering.objects.get(

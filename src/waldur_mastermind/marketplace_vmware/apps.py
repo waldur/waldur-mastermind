@@ -8,13 +8,14 @@ class MarketplaceVMwareConfig(AppConfig):
     verbose_name = "Marketplace VMware"
 
     def ready(self):
+        from waldur_core.core import events as domain_events
         from waldur_mastermind.marketplace.plugins import Component, PluginSpec, manager
         from waldur_mastermind.marketplace.resources import (
             handlers as resources_handlers,
         )
+        from waldur_vmware import events as vmware_events
         from waldur_vmware import executors as vmware_executors
         from waldur_vmware import models as vmware_models
-        from waldur_vmware import signals as vmware_signals
         from waldur_vmware.apps import VMwareConfig
 
         from . import handlers, processors
@@ -62,7 +63,8 @@ class MarketplaceVMwareConfig(AppConfig):
             )
         )
 
-        vmware_signals.vm_updated.connect(
+        domain_events.subscribe_in_transaction(
+            vmware_events.VirtualMachineUpdated,
             handlers.update_marketplace_resource_limits_when_vm_is_updated,
             dispatch_uid="marketplace_vmware.handlers."
             "update_marketplace_resource_limits_when_vm_is_updated",
