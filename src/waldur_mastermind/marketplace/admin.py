@@ -450,6 +450,17 @@ class OfferingAdmin(VersionAdmin, admin.ModelAdmin):
                 '<a href="{}">{}</a>', get_admin_url_for_scope(obj.scope), obj.scope
             )
 
+    # The admin writes offerings through the catalog commands, as every other
+    # writer does; each makes the write ModelAdmin would make.
+    def save_model(self, request, obj, form, change):
+        catalog_services.save_offering_from_admin(offering=obj)
+
+    def delete_model(self, request, obj):
+        catalog_services.delete_offering_from_admin(offering=obj)
+
+    def delete_queryset(self, request, queryset):
+        catalog_services.delete_offerings_from_admin(offerings=queryset)
+
     # Apps above the marketplace add their own actions to the registered
     # admin's list (see "Composition" in docs/guides/modularization.md).
     actions = ["activate"]
