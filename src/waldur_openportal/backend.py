@@ -7,11 +7,12 @@ import openportal
 from django.conf import settings as django_settings
 from django.db import transaction
 
+from waldur_core.core import events as domain_events
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
 from waldur_core.structure.backend import ServiceBackend
 from waldur_core.structure.exceptions import ServiceBackendError
-from waldur_openportal import signals
+from waldur_openportal import events
 from waldur_openportal.client import OpenPortalClient
 
 from . import exceptions, models
@@ -159,10 +160,8 @@ class OpenPortalBackend(ServiceBackend):
                     association.set_mapping(mapping)
                     association.save()
 
-                    signals.openportal_association_created.send(
-                        models.Allocation,
-                        allocation=allocation,
-                        user=user,
+                    domain_events.publish(
+                        events.AssociationCreated(allocation=allocation, user=user)
                     )
 
                 allocated_mappings.append(mapping)
@@ -519,10 +518,8 @@ class OpenPortalBackend(ServiceBackend):
             association.set_mapping(new_mapping)
             association.save()
 
-            signals.openportal_association_created.send(
-                models.Allocation,
-                allocation=allocation,
-                user=user,
+            domain_events.publish(
+                events.AssociationCreated(allocation=allocation, user=user)
             )
         except Exception as e:
             logger.error(
@@ -594,8 +591,8 @@ class OpenPortalBackend(ServiceBackend):
             # delete this association
             association.delete()
 
-            signals.openportal_association_deleted.send(
-                models.Allocation, allocation=allocation, user=user
+            domain_events.publish(
+                events.AssociationDeleted(allocation=allocation, user=user)
             )
 
             return True

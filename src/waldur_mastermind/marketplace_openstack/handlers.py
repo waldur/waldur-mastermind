@@ -27,6 +27,7 @@ from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import services as resources_services
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.resources.models import Resource
+from waldur_openstack import events as openstack_events
 from waldur_openstack import handlers as openstack_handlers
 from waldur_openstack import models as openstack_models
 from waldur_openstack.models import (
@@ -102,8 +103,8 @@ def synchronize_volume_metadata_on_save(
     utils.import_volume_metadata(resource)
 
 
-def synchronize_volume_metadata_on_pull(sender, instance: Volume, **kwargs):
-    volume = instance
+def synchronize_volume_metadata_on_pull(event: openstack_events.VolumePulled):
+    volume = event.volume
 
     try:
         resource = resources_models.Resource.objects.get(scope=volume)
@@ -112,7 +113,7 @@ def synchronize_volume_metadata_on_pull(sender, instance: Volume, **kwargs):
             "Skipping resource synchronization for OpenStack volume "
             "because marketplace resource does not exist. "
             "Resource ID: %s",
-            instance.id,
+            volume.id,
         )
         return
 
@@ -410,10 +411,8 @@ def update_openstack_tenant_usages(
     transaction.on_commit(lambda: utils.import_usage(resource))
 
 
-def import_usage_on_tenant_quotas_pulled(
-    sender, instance: openstack_models.Tenant, **kwargs
-):
-    tenant = instance
+def import_usage_on_tenant_quotas_pulled(event: openstack_events.TenantQuotasPulled):
+    tenant = event.tenant
     try:
         resource = resources_models.Resource.objects.get(scope=tenant)
     except ObjectDoesNotExist:
@@ -536,8 +535,16 @@ def synchronize_limits_when_storage_mode_is_switched(
 def import_instances_and_volumes_if_tenant_has_been_imported(
     sender, instance: Tenant, *args, **kwargs
 ):
-    tenant = instance
+    import_instances_and_volumes_of_tenant(instance)
 
+
+def import_instances_and_volumes_when_tenant_is_pulled(
+    event: openstack_events.TenantPulled,
+):
+    import_instances_and_volumes_of_tenant(event.tenant)
+
+
+def import_instances_and_volumes_of_tenant(tenant: Tenant):
     # Ensure default categories exist before importing
     utils.get_offering_category_for_instance()
     utils.get_offering_category_for_volume()
@@ -549,13 +556,10 @@ def import_instances_and_volumes_if_tenant_has_been_imported(
 
 
 def import_new_instances_and_volumes_on_tenant_resources_pulled(
-    sender, instance: Tenant, **kwargs
+    event: openstack_events.TenantResourcesPulled,
 ):
-    serialized_tenant = core_utils.serialize_instance(instance)
-    transaction.on_commit(
-        lambda: tasks.import_new_instances_and_volumes_of_tenant.delay(
-            serialized_tenant
-        )
+    tasks.import_new_instances_and_volumes_of_tenant.delay(
+        core_utils.serialize_instance(event.tenant)
     )
 
 
@@ -646,8 +650,8 @@ def synchronize_router_backend_metadata(
     )
 
 
-def tenant_does_not_exist_in_backend(sender, instance: Tenant, created=False, **kwargs):
-    tenant = instance
+def tenant_does_not_exist_in_backend(event: openstack_events.TenantMissingInBackend):
+    tenant = event.tenant
 
     for resource in resources_models.Resource.objects.filter(scope=tenant):
         try:

@@ -102,7 +102,7 @@ class VirtualMachineUpdateProcessor(processors.UpdateScopedResourceProcessor):
 
         # The update is asynchronous: the order is completed when the virtual
         # machine leaves the updating state, and the limits of the marketplace
-        # resource are refreshed from the VM by the vm_updated handler.
+        # resource are refreshed from the VM by the VirtualMachineUpdated subscriber.
         return False
 
 

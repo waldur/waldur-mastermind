@@ -1,10 +1,11 @@
 from celery import chain
 
+from waldur_core.core import events as domain_events
 from waldur_core.core import executors as core_executors
 from waldur_core.core import tasks as core_tasks
 from waldur_core.core import utils as core_utils
 
-from . import models, signals
+from . import events, models
 
 
 def pull_datastores_for_resource(instance, task):
@@ -358,14 +359,14 @@ class DiskDeleteExecutor(core_executors.DeleteExecutor):
 
 class VirtualMachineUpdatedNotificationTask(core_tasks.Task):
     """
-    Send notification that virtual machine configuration has been changed on backend
-    so that it would be possible for a signal listener to invalidate their internal cache.
+    Announce that virtual machine configuration has been changed on backend
+    so that its subscribers can invalidate their internal cache.
     It is needed, for example, after virtual disk is deleted from both VMware and Waldur
     because resource configuration in the marketplace is obtained from local database cache.
     """
 
     def execute(self, instance):
-        signals.vm_updated.send(self.__class__, vm=instance)
+        domain_events.publish(events.VirtualMachineUpdated(vm=instance))
 
 
 class DiskExtendExecutor(core_executors.ActionExecutor):

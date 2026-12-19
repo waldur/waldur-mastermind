@@ -7,6 +7,7 @@ from django.db import DataError, transaction
 from django.utils import timezone
 from django.utils.functional import cached_property
 
+from waldur_core.core import events as domain_events
 from waldur_core.core.enums import CoreStates
 from waldur_core.structure.backend import ServiceBackend, log_backend_action
 from waldur_core.structure.exceptions import ServiceBackendError
@@ -17,7 +18,7 @@ from waldur_vmware.client import VMwareClient
 from waldur_vmware.exceptions import VMwareError
 from waldur_vmware.utils import is_basic_mode
 
-from . import models, signals
+from . import events, models
 
 logger = logging.getLogger(__name__)
 
@@ -1291,7 +1292,7 @@ class VMwareBackend(ServiceBackend):
         """
         self.update_cpu(vm)
         self.update_memory(vm)
-        signals.vm_updated.send(self.__class__, vm=vm)
+        domain_events.publish(events.VirtualMachineUpdated(vm=vm))
 
     def update_cpu(self, vm):
         """
@@ -1756,7 +1757,7 @@ class VMwareBackend(ServiceBackend):
 
         disk.backend_id = backend_id
         disk.save(update_fields=["backend_id"])
-        signals.vm_updated.send(self.__class__, vm=disk.vm)
+        domain_events.publish(events.VirtualMachineUpdated(vm=disk.vm))
         return disk
 
     def delete_disk(self, disk, delete_vmdk=True):
@@ -1785,7 +1786,7 @@ class VMwareBackend(ServiceBackend):
                 vdm = self.soap_client.content.virtualDiskManager
                 task = vdm.DeleteVirtualDisk(name=file_name, datacenter=datacenter)
             self._wait(task, action)
-            signals.vm_updated.send(self.__class__, vm=disk.vm)
+            domain_events.publish(events.VirtualMachineUpdated(vm=disk.vm))
 
     def extend_disk(self, disk):
         """
@@ -1816,7 +1817,7 @@ class VMwareBackend(ServiceBackend):
             vim.vm.ConfigSpec(deviceChange=[virtual_disk_spec]),
             "Extending virtual disk",
         )
-        signals.vm_updated.send(self.__class__, vm=disk.vm)
+        domain_events.publish(events.VirtualMachineUpdated(vm=disk.vm))
 
     def get_backend_vm(self, vm):
         """

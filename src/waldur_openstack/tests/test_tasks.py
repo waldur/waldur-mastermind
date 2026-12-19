@@ -5,10 +5,11 @@ from cinderclient import exceptions as cinder_exceptions
 from django.test import TestCase
 from django.utils import timezone
 
+from waldur_core.core import events as domain_events
 from waldur_core.core import tasks as core_tasks
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
-from waldur_openstack import executors, models, signals, tasks
+from waldur_openstack import events, executors, models, tasks
 from waldur_openstack.exceptions import OpenStackBackendError
 
 from . import factories, fixtures
@@ -185,26 +186,31 @@ class PollBackupSnapshotsDeletedTaskTest(TestCase):
 class TenantResourcesPullTaskTest(TestCase):
     def setUp(self):
         self.tenant = factories.TenantFactory(state=CoreStates.OK)
-        self.receiver = mock.Mock()
-        signals.tenant_resources_pulled.connect(self.receiver, weak=False)
-        self.addCleanup(signals.tenant_resources_pulled.disconnect, self.receiver)
+        captured = domain_events.captured()
+        self.seen = captured.__enter__()
+        self.addCleanup(captured.__exit__, None, None, None)
+
+    @property
+    def announced(self):
+        return [e for e in self.seen if isinstance(e, events.TenantResourcesPulled)]
 
     def pull(self):
         tasks.TenantResourcesPullTask().run(core_utils.serialize_instance(self.tenant))
 
-    def test_signal_is_sent_after_successful_pull(self, mocked_backend):
+    def test_event_is_published_after_successful_pull(self, mocked_backend):
         self.pull()
 
-        self.receiver.assert_called_once()
-        self.assertEqual(self.receiver.call_args.kwargs["instance"], self.tenant)
+        self.assertEqual(
+            self.announced, [events.TenantResourcesPulled(tenant=self.tenant)]
+        )
 
-    def test_signal_is_not_sent_when_pull_fails(self, mocked_backend):
+    def test_event_is_not_published_when_pull_fails(self, mocked_backend):
         mocked_backend().pull_tenant_instances.side_effect = OpenStackBackendError(
             "Nova is unavailable"
         )
 
         self.pull()
 
-        self.receiver.assert_not_called()
+        self.assertEqual(self.announced, [])
         self.tenant.refresh_from_db()
         self.assertEqual(self.tenant.state, CoreStates.ERRED)

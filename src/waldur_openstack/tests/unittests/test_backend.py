@@ -16,7 +16,7 @@ from rest_framework import status, test
 from waldur_core.core.enums import CoreStates
 from waldur_core.logging.enums import EventType
 from waldur_mastermind.marketplace_openstack.tests.mocks import MockTenant
-from waldur_openstack import models, tasks
+from waldur_openstack import events, models, tasks
 from waldur_openstack.backend import OpenStackBackend
 from waldur_openstack.exceptions import OpenStackBackendError
 from waldur_openstack.tests.fixtures import mock_session
@@ -75,8 +75,8 @@ class NeverProvisionedTenantTest(BaseBackendTestCase):
             error_message="Quota exceeded.",
         )
 
-    @mock.patch("waldur_openstack.signals.tenant_does_not_exist_in_backend.send")
-    def test_tenant_sync_does_not_treat_it_as_missing(self, send):
+    @mock.patch("waldur_openstack.backend.domain_events")
+    def test_tenant_sync_does_not_treat_it_as_missing(self, domain_events):
         self.mocked_keystone.projects.list.return_value = []
 
         self.backend.pull_tenants()
@@ -84,7 +84,11 @@ class NeverProvisionedTenantTest(BaseBackendTestCase):
         self.failed_tenant.refresh_from_db()
         self.assertEqual(self.failed_tenant.error_message, "Quota exceeded.")
         # Reporting it missing would terminate its marketplace resource.
-        reported = [call.kwargs["instance"] for call in send.call_args_list]
+        reported = [
+            call.args[0].tenant
+            for call in domain_events.publish.call_args_list
+            if isinstance(call.args[0], events.TenantMissingInBackend)
+        ]
         self.assertNotIn(self.failed_tenant, reported)
 
     def test_periodic_tenant_pulls_skip_it(self):

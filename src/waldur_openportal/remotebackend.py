@@ -8,6 +8,7 @@ import openportal
 from django.conf import settings as django_settings
 from django.core.exceptions import ObjectDoesNotExist
 
+from waldur_core.core import events as domain_events
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
 from waldur_core.structure.backend import ServiceBackend
@@ -17,7 +18,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.usage import models as usage_models
-from waldur_openportal import remote_project_service, signals
+from waldur_openportal import events, remote_project_service
 from waldur_openportal.remoteclient import RemoteOpenPortalClient
 
 from . import exceptions, models
@@ -109,20 +110,18 @@ class RemoteOpenPortalBackend(ServiceBackend):
                 association = models.RemoteAssociation.objects.create(
                     user=user, allocation=allocation
                 )
-                signals.openportal_remote_association_created.send(
-                    models.RemoteAllocation,
-                    allocation=allocation,
-                    user=user,
+                domain_events.publish(
+                    events.RemoteAssociationCreated(allocation=allocation, user=user)
                 )
                 logger.debug(f"Created RemoteAssociation for {user} on {allocation}.")
 
         # Remove associations for users no longer in the project.
         for user_id, association in existing_associations.items():
             if user_id not in active_user_ids:
-                signals.openportal_remote_association_deleted.send(
-                    models.RemoteAllocation,
-                    allocation=allocation,
-                    user=association.user,
+                domain_events.publish(
+                    events.RemoteAssociationDeleted(
+                        allocation=allocation, user=association.user
+                    )
                 )
                 association.delete()
                 logger.debug(

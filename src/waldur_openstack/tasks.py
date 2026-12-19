@@ -6,6 +6,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.utils import timezone
 
+from waldur_core.core import events as domain_events
 from waldur_core.core import tasks as core_tasks
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
@@ -25,7 +26,7 @@ from waldur_openstack.exceptions import (
     OpenStackTenantNotFound,
 )
 
-from . import models, signals
+from . import events, models
 
 logger = logging.getLogger(__name__)
 
@@ -137,7 +138,7 @@ class TenantCreateSuccessTask(core_tasks.StateTransitionTask):
         # sync task that sets the tenant to UPDATING state, causing race conditions
         # for clients (like Terraform) expecting the tenant to be immediately OK and ready.
         # Instead, trigger only the required post-creation side-effects directly.
-        signals.tenant_pull_succeeded.send(models.Tenant, instance=tenant)
+        domain_events.publish(events.TenantPulled(tenant=tenant))
         create_offerings_for_volume_and_instance(tenant)
         result = super().execute(tenant)
         # Outside the creation chain, so a Keystone error here cannot leave the
@@ -188,10 +189,10 @@ class TenantPullQuotas(core_tasks.BackgroundTask):
 class SendSignalTenantPullSucceeded(core_tasks.Task):
     @classmethod
     def get_description(cls, *args, **kwargs):
-        return "Send tenant_pull_succeeded signal."
+        return "Announce that the tenant was pulled."
 
     def execute(self, tenant):
-        signals.tenant_pull_succeeded.send(models.Tenant, instance=tenant)
+        domain_events.publish(events.TenantPulled(tenant=tenant))
 
 
 @shared_task(name="openstack.mark_as_erred_old_tenants_in_deleting_state")
@@ -221,7 +222,7 @@ def mark_tenant_as_deleted(serialized_tenant):
     tenant.set_erred()
     tenant.save()
 
-    signals.tenant_does_not_exist_in_backend.send(models.Tenant, instance=tenant)
+    domain_events.publish(events.TenantMissingInBackend(tenant=tenant))
 
 
 class SetInstanceOKTask(core_tasks.StateTransitionTask):
@@ -459,8 +460,8 @@ class TenantResourcesPullTask(structure_tasks.BackgroundPullTask):
     def on_pull_success(self, tenant: models.Tenant):
         super().on_pull_success(tenant)
         # The pulls above only refresh what Waldur already has; servers and
-        # volumes created outside Waldur are imported by the receivers.
-        signals.tenant_resources_pulled.send(models.Tenant, instance=tenant)
+        # volumes created outside Waldur are imported by the subscribers.
+        domain_events.publish(events.TenantResourcesPulled(tenant=tenant))
 
 
 class TenantResourcesListPullTask(ManagedTenantListPullTask):

@@ -60,9 +60,9 @@ class MarketplaceOpenStackConfig(AppConfig):
         from waldur_mastermind.marketplace.resources import models as resources_models
         from waldur_mastermind.marketplace_metrics import ingest as metrics_ingest
         from waldur_mastermind.marketplace_openstack.const import TENANT_COMPONENTS
+        from waldur_openstack import events as openstack_events
         from waldur_openstack import executors as openstack_executors
         from waldur_openstack import models as openstack_models
-        from waldur_openstack import signals as openstack_signals
         from waldur_openstack.apps import OpenStackConfig
 
         from . import (
@@ -160,9 +160,9 @@ class MarketplaceOpenStackConfig(AppConfig):
             dispatch_uid="waldur_mastermind.marketplace_openstack.synchronize_volume_metadata_on_save",
         )
 
-        structure_signals.resource_pulled.connect(
+        domain_events.subscribe_in_transaction(
+            openstack_events.VolumePulled,
             handlers.synchronize_volume_metadata_on_pull,
-            sender=openstack_models.Volume,
             dispatch_uid="waldur_mastermind.marketplace_openstack.synchronize_volume_metadata_on_pull",
         )
 
@@ -287,23 +287,25 @@ class MarketplaceOpenStackConfig(AppConfig):
             "import_instances_and_volumes_if_tenant_has_been_imported",
         )
 
-        openstack_signals.tenant_pull_succeeded.connect(
-            handlers.import_instances_and_volumes_if_tenant_has_been_imported,
-            sender=openstack_models.Tenant,
+        # In the transaction, so the offering categories exist before the
+        # creation task goes on to create_offerings_for_volume_and_instance.
+        domain_events.subscribe_in_transaction(
+            openstack_events.TenantPulled,
+            handlers.import_instances_and_volumes_when_tenant_is_pulled,
             dispatch_uid="waldur_mastermind.marketplace_openstack."
-            "import_instances_and_volumes_if_tenant_has_been_imported_if_tenant_has_been_pulled",
+            "import_instances_and_volumes_when_tenant_is_pulled",
         )
 
-        openstack_signals.tenant_resources_pulled.connect(
+        domain_events.subscribe_on_commit(
+            openstack_events.TenantResourcesPulled,
             handlers.import_new_instances_and_volumes_on_tenant_resources_pulled,
-            sender=openstack_models.Tenant,
             dispatch_uid="waldur_mastermind.marketplace_openstack."
             "import_new_instances_and_volumes_on_tenant_resources_pulled",
         )
 
-        openstack_signals.tenant_quotas_pulled.connect(
+        domain_events.subscribe_in_transaction(
+            openstack_events.TenantQuotasPulled,
             handlers.import_usage_on_tenant_quotas_pulled,
-            sender=openstack_models.Tenant,
             dispatch_uid="waldur_mastermind.marketplace_openstack."
             "import_usage_on_tenant_quotas_pulled",
         )
@@ -315,9 +317,9 @@ class MarketplaceOpenStackConfig(AppConfig):
             "synchronize_router_backend_metadata",
         )
 
-        openstack_signals.tenant_does_not_exist_in_backend.connect(
+        domain_events.subscribe_in_transaction(
+            openstack_events.TenantMissingInBackend,
             handlers.tenant_does_not_exist_in_backend,
-            sender=openstack_models.Tenant,
             dispatch_uid="waldur_mastermind.tenant_does_not_exist_in_backend."
             "tenant_does_not_exist_in_backend",
         )

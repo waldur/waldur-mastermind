@@ -10,6 +10,7 @@ class MarketplaceOpenPortalRemoteConfig(AppConfig):
 
     def ready(self):
         # These need to be imported here to avoid circular imports
+        from waldur_core.core import events as domain_events
         from waldur_mastermind.marketplace.catalog import models as catalog_models
         from waldur_mastermind.marketplace.enums import BillingTypes, LimitPeriods
         from waldur_mastermind.marketplace.plugins import Component, PluginSpec, manager
@@ -21,8 +22,8 @@ class MarketplaceOpenPortalRemoteConfig(AppConfig):
             handlers,
             processor,
         )
+        from waldur_openportal import events as openportal_events
         from waldur_openportal import models as openportal_models
-        from waldur_openportal import signals as openportal_signals
         from waldur_openportal.apps import OpenPortalConfig
 
         signals.post_save.connect(
@@ -61,15 +62,15 @@ class MarketplaceOpenPortalRemoteConfig(AppConfig):
             )
         )
 
-        openportal_signals.openportal_remote_association_created.connect(
+        domain_events.subscribe_in_transaction(
+            openportal_events.RemoteAssociationCreated,
             handlers.create_offering_user_for_openportal_remote_user,
-            sender=openportal_models.RemoteAllocation,
             dispatch_uid="waldur_mastermind.marketplace_openportal_remote.create_offering_user_for_openportal_remote_user",
         )
 
-        openportal_signals.openportal_remote_association_deleted.connect(
+        domain_events.subscribe_in_transaction(
+            openportal_events.RemoteAssociationDeleted,
             handlers.drop_offering_user_for_openportal_remote_user,
-            sender=openportal_models.RemoteAllocation,
             dispatch_uid="waldur_mastermind.marketplace_openportal_remote.drop_offering_user_for_openportal_remote_user",
         )
 

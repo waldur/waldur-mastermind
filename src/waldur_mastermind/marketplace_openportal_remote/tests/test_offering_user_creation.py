@@ -13,11 +13,13 @@ from types import SimpleNamespace
 
 from rest_framework import test
 
+from waldur_core.core import events as domain_events
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import AccountScopes
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace_openportal_remote import handlers
+from waldur_openportal import events as openportal_events
 
 
 class OpenPortalRemoteOfferingUserCreationTest(test.APITestCase):
@@ -37,7 +39,9 @@ class OpenPortalRemoteOfferingUserCreationTest(test.APITestCase):
 
     def create(self, settings=None):
         handlers.create_offering_user_for_openportal_remote_user(
-            sender=None, allocation=self.allocation(settings), user=self.user
+            openportal_events.RemoteAssociationCreated(
+                allocation=self.allocation(settings), user=self.user
+            )
         )
 
     def test_an_account_is_created_for_the_user(self):
@@ -77,3 +81,23 @@ class OpenPortalRemoteOfferingUserCreationTest(test.APITestCase):
         self.assertFalse(
             marketplace_models.OfferingUser.objects.filter(user=self.user).exists()
         )
+
+    def test_offering_users_follow_the_association_in_the_transaction(self):
+        for event_type, handler in (
+            (
+                openportal_events.RemoteAssociationCreated,
+                handlers.create_offering_user_for_openportal_remote_user,
+            ),
+            (
+                openportal_events.RemoteAssociationDeleted,
+                handlers.drop_offering_user_for_openportal_remote_user,
+            ),
+        ):
+            with self.subTest(event_type.__name__):
+                self.assertIn(
+                    (handler, domain_events.Tier.IN_TRANSACTION),
+                    [
+                        (s.handler, s.tier)
+                        for s in domain_events.subscriptions(event_type)
+                    ],
+                )
