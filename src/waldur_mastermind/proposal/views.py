@@ -389,6 +389,14 @@ def validate_resource_templates_used(proposal):
         raise exceptions.ValidationError(error)
 
 
+def validate_requested_offerings_open_to_round(proposal):
+    """Every requested offering is offered in the proposal's round: the call
+    manager may have limited it to other rounds since it was requested."""
+    error = proposal.offerings_closed_to_round_error()
+    if error:
+        raise exceptions.ValidationError(error)
+
+
 def validate_proposal_manager_present(proposal):
     """A proposal is submitted with at least one proposal manager."""
     if not proposal.has_proposal_manager():
@@ -1527,6 +1535,23 @@ class CallManagingOrganisationViewSet(
     reports_budgets_global_permissions = _GLOBAL_REPORT_PERMISSIONS
 
 
+_ROUND_UUID_PARAMETER = OpenApiParameter(
+    name="round_uuid",
+    type=OpenApiTypes.UUID,
+    location=OpenApiParameter.QUERY,
+    required=False,
+    description=(
+        "Only the offerings and resource templates a proposal of this round "
+        "may request: those the call limits to no round, and those it offers "
+        "in this one."
+    ),
+    extensions={"x-waldur-operation-id": "proposal_protected_calls_rounds_list"},
+)
+
+
+@extend_schema_view(
+    retrieve=extend_schema(parameters=[_ROUND_UUID_PARAMETER]),
+)
 class PublicCallViewSet(viewsets.ReadOnlyModelViewSet):
     lookup_field = "uuid"
     queryset = (
@@ -2109,6 +2134,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             "offerings",
             "offering_detail",
             "offering_request_checklist",
+            "offering_rounds",
             "resource_templates",
             "resource_template_detail",
             # Component rules and resource pools are rows of the call's
@@ -2201,7 +2227,9 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
     def offerings(self, request, uuid=None):
         if request.method == "GET":
             call = self.get_object()
-            queryset = call.requestedoffering_set.select_related("request_checklist")
+            queryset = call.requestedoffering_set.select_related(
+                "request_checklist"
+            ).prefetch_related("rounds")
 
             # Apply state filter if provided - only filter with valid states
             state_filter = request.query_params.getlist("state")
@@ -2292,6 +2320,41 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         )
 
     offering_request_checklist_serializer_class = serializers.RequestChecklistSerializer
+
+    @extend_schema(
+        operation_id="proposal_protected_calls_offering_rounds",
+        request=serializers.RequestedOfferingRoundsSerializer,
+        responses={status.HTTP_200_OK: serializers.RequestedOfferingSerializer},
+        description=(
+            "Choose the rounds whose proposals may request a call offering, in "
+            "any state of the offering; an empty list opens it to every round. "
+            "Drafts already requesting it in another round are refused on "
+            "submission."
+        ),
+    )
+    def offering_rounds(self, request, uuid=None, obj_uuid=None):
+        call = self.get_object()
+        if call.state == CallStates.ARCHIVED:
+            raise IncorrectStateException(models.CALL_ARCHIVED_MESSAGE)
+        try:
+            requested_offering = call.requestedoffering_set.get(uuid=obj_uuid)
+        except (models.RequestedOffering.DoesNotExist, ValueError):
+            return response.Response(status=status.HTTP_404_NOT_FOUND)
+        serializer = serializers.RequestedOfferingRoundsSerializer(
+            requested_offering,
+            data=request.data,
+            context=self.get_serializer_context(),
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return response.Response(
+            serializers.RequestedOfferingSerializer(
+                requested_offering, context=self.get_serializer_context()
+            ).data,
+            status=status.HTTP_200_OK,
+        )
+
+    offering_rounds_serializer_class = serializers.RequestedOfferingRoundsSerializer
 
     @extend_schema(
         description=(
@@ -7607,6 +7670,8 @@ class ProposalViewSet(
             # Python so the prefetch is actually used.
             .prefetch_related(
                 "requestedresource_set__requested_offering__offering__components",
+                # Read by offerings_closed_to_round.
+                "requestedresource_set__requested_offering__rounds",
                 # Read by open_change_requests.
                 Prefetch(
                     "change_requests",
@@ -8121,6 +8186,7 @@ class ProposalViewSet(
         validate_project_details_complete,
         validate_supporting_document_pages,
         validate_resource_templates_used,
+        validate_requested_offerings_open_to_round,
         validate_requested_amounts_present,
         validate_required_options_present,
         validate_request_questions_answered,

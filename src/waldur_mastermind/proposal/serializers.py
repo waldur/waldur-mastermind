@@ -2738,10 +2738,30 @@ class PublicCallSerializer(
             return None
         return max(cutoffs, default=None)
 
+    def _round_uuid(self):
+        """The round the caller asks the offerings and templates of
+        (``round_uuid``), or None for those of every round."""
+        request = self.context.get("request")
+        value = request.query_params.get("round_uuid") if request else None
+        if not value:
+            return None
+        try:
+            return uuid.UUID(value).hex
+        except ValueError:
+            raise serializers.ValidationError(
+                {"round_uuid": _("Not a valid round UUID.")}
+            )
+
+    def _open_to_round(self, requested_offerings):
+        round_uuid = self._round_uuid()
+        if round_uuid is None:
+            return requested_offerings
+        return requested_offerings.open_to_round_uuid(round_uuid)
+
     @extend_schema_field(NestedRequestedOfferingSerializer(many=True))
     def get_offerings(self, obj):
-        queryset = obj.requestedoffering_set.filter(
-            state=RequestedOfferingStates.ACCEPTED
+        queryset = self._open_to_round(
+            obj.requestedoffering_set.filter(state=RequestedOfferingStates.ACCEPTED)
         )
         serializer = NestedRequestedOfferingSerializer(
             queryset,
@@ -2775,6 +2795,12 @@ class PublicCallSerializer(
     @extend_schema_field(CallResourceTemplateSerializer(many=True))
     def get_resource_templates(self, obj):
         queryset = obj.resource_templates.all()
+        if self._round_uuid() is not None:
+            queryset = queryset.filter(
+                requested_offering__in=self._open_to_round(
+                    models.RequestedOffering.objects.filter(call=obj)
+                )
+            )
         serializer = CallResourceTemplateSerializer(
             queryset,
             many=True,
@@ -2803,6 +2829,26 @@ class PublicCallSerializer(
             or obj.user_affiliations
             or obj.user_identity_sources
             or obj.manager.max_active_proposals_per_applicant is not None
+        )
+
+
+REQUESTED_OFFERING_ROUNDS_HELP = (
+    "The rounds whose proposals may request the offering, by UUID. Empty: "
+    "every round of the call, as for an offering added before rounds could "
+    "be chosen."
+)
+
+
+def validate_requested_offering_rounds(rounds, call):
+    """Refuse rounds of another call as the rounds a call offering is open
+    to."""
+    foreign = sorted(r.uuid.hex for r in rounds if call is None or r.call_id != call.id)
+    if foreign:
+        raise serializers.ValidationError(
+            {
+                "rounds": _("These rounds are not part of this call: %s.")
+                % ", ".join(foreign)
+            }
         )
 
 
@@ -2842,10 +2888,18 @@ class RequestedOfferingSerializer(
             "only while no proposal has a request on the offering."
         ),
     )
+    rounds = serializers.SlugRelatedField(
+        slug_field="uuid",
+        many=True,
+        queryset=models.Round.objects.all(),
+        required=False,
+        help_text=REQUESTED_OFFERING_ROUNDS_HELP,
+    )
 
     class Meta(NestedRequestedOfferingSerializer.Meta):
         fields = NestedRequestedOfferingSerializer.Meta.fields + [
             "url",
+            "rounds",
             "approved_by",
             "created_by",
             "created_by_name",
@@ -2941,6 +2995,11 @@ class RequestedOfferingSerializer(
                 attrs["request_checklist"],
                 attrs.get("call") or getattr(self.instance, "call", None),
                 self.instance,
+            )
+        if "rounds" in attrs:
+            validate_requested_offering_rounds(
+                attrs["rounds"],
+                attrs.get("call") or getattr(self.instance, "call", None),
             )
         # A rule names a component the plan prices: a plan that does not
         # would leave the rule bounding nothing.
@@ -3270,6 +3329,9 @@ class RequestedResourceSerializer(
                 raise serializers.ValidationError(
                     _("Offering has not been confirmed by service provider.")
                 )
+            self._validate_open_to_round(
+                template.requested_offering, proposal, "call_resource_template_uuid"
+            )
             # A request made from a template carries the template's values;
             # values the client sends are compared as they would be stored.
             offering = template.requested_offering.offering
@@ -3321,6 +3383,9 @@ class RequestedResourceSerializer(
                 raise serializers.ValidationError(
                     _("Offering has not been confirmed by service provider.")
                 )
+            self._validate_open_to_round(
+                requested_offering, proposal, "requested_offering_uuid"
+            )
 
             attrs["requested_offering"] = requested_offering
         else:
@@ -3349,6 +3414,22 @@ class RequestedResourceSerializer(
             return {}
 
         return attributes
+
+    @staticmethod
+    def _validate_open_to_round(requested_offering, proposal, field):
+        """Refuse an offering the call offers in other rounds than the
+        proposal's. Submission checks it again: the call manager may change
+        the rounds after the request is made."""
+        if not requested_offering.is_open_to_round(proposal.round):
+            raise serializers.ValidationError(
+                {
+                    field: models.OFFERING_NOT_IN_ROUND_MESSAGE
+                    % {
+                        "offering": requested_offering.offering.name,
+                        "round": proposal.round.name,
+                    }
+                }
+            )
 
     def validate_proposal(self, proposal):
         if not change_requests.applicant_may_edit(
@@ -4054,6 +4135,28 @@ class RequestChecklistSerializer(serializers.Serializer):
     def update(self, instance, validated_data):
         instance.request_checklist = validated_data["request_checklist"]
         instance.save(update_fields=["request_checklist", "modified"])
+        return instance
+
+
+class RequestedOfferingRoundsSerializer(serializers.Serializer):
+    """The rounds a call offering is open to, set apart from the rest of the
+    offering so that they can be chosen once the provider has accepted, as
+    the call gains rounds."""
+
+    rounds = serializers.SlugRelatedField(
+        slug_field="uuid",
+        many=True,
+        queryset=models.Round.objects.all(),
+        allow_empty=True,
+        help_text=REQUESTED_OFFERING_ROUNDS_HELP,
+    )
+
+    def validate(self, attrs):
+        validate_requested_offering_rounds(attrs["rounds"], self.instance.call)
+        return attrs
+
+    def update(self, instance, validated_data):
+        instance.rounds.set(validated_data["rounds"])
         return instance
 
 
