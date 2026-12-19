@@ -17590,9 +17590,51 @@ class RoundSentMailSerializer(serializers.Serializer):
         help_text="The mail as sent, readable through the proposal's "
         "workflow-mails; null when it was not sent.",
     )
+    seen_at = serializers.DateTimeField(
+        allow_null=True,
+        read_only=True,
+        help_text="When the recipient read it in the portal: opened it, or "
+        "marked every notification as read. Null while unread, and for a copy "
+        "no portal user is shown.",
+    )
 
     def get_step_name(self, row) -> str | None:
         return sent_mails.step_name(row)
+
+
+class RoundMissingResultNoticeSerializer(serializers.Serializer):
+    """A proposal of the round due a result notice that no copy of was sent
+    to the applicant."""
+
+    proposal_uuid = serializers.UUIDField(format="hex")
+    proposal_name = serializers.CharField()
+    proposal_slug = serializers.CharField()
+    proposal_state = serializers.ChoiceField(choices=ProposalStates.CHOICES)
+    notice = serializers.ChoiceField(
+        choices=sent_mails.ResultNotices.choices,
+        help_text="The notice due: decision, the results mail telling the "
+        "proposal was accepted or rejected (a decision still held is due as "
+        "one); award_response, the mail asking the applicant to accept or "
+        "decline the award.",
+    )
+    reason = serializers.ChoiceField(
+        choices=sent_mails.MissingNoticeReasons.choices,
+        allow_null=True,
+        help_text="Why it was not sent, when known. failed: the mail server "
+        "could not be reached or refused it; disabled: the notification is "
+        "switched off on this site; opted_out: the recipient switched it "
+        "off; no_rule: no notification or rule sends it (the notification is "
+        "not registered, or the award response step has no enabled rule "
+        "telling the applicant it started); no_recipient: the applicant has "
+        "no email address; decision_held: the decision could not be released "
+        "when the results were published -- publish them again. Null when "
+        "unknown, as while the mail is still queued.",
+    )
+    last_attempt_at = serializers.DateTimeField(
+        allow_null=True,
+        help_text="When the last copy of the notice was recorded, failed or "
+        "not sent; null when none was.",
+    )
 
 
 class WorkflowTimelineSerializer(serializers.Serializer):

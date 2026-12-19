@@ -3,24 +3,30 @@ for the call team: listed, filtered and exported."""
 
 import csv
 import io
+from datetime import timedelta
 from unittest import mock
 
 from django.core import mail
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
-from rest_framework import status
+from django.utils import timezone
+from rest_framework import serializers, status
 
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import Notification
-from waldur_core.logging.models import NotificationDelivery
+from waldur_core.logging.models import MatchedNotificationSeen, NotificationDelivery
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole, CustomerRole, ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.proposal import exports, models, tasks
+from waldur_mastermind.proposal import activity, exports, models, tasks
 from waldur_mastermind.proposal.enums import (
+    AWARD_RESPONSE_KEY,
     NotificationRuleRecipients,
     NotificationRuleTriggers,
     ProposalStates,
+    ResultsPublication,
+    RoundLifecycleStates,
+    WorkflowStepInstanceStatuses,
 )
 from waldur_mastermind.proposal.tests import factories
 from waldur_mastermind.proposal.tests import test_round_lifecycle as lifecycle
@@ -402,3 +408,355 @@ class ExportTest(Base):
     def test_not_for_the_applicant(self):
         response = self.export(self.target.created_by)
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+def as_datetime(value):
+    """A datetime of the response, as the renderer would write it or not."""
+    return serializers.DateTimeField().to_internal_value(value)
+
+
+class ReadStateTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.read = self.proposal()
+        self.announce(self.read)
+        self.unread = self.proposal()
+        self.announce(self.unread)
+        self.read_at = timezone.now() - timedelta(hours=1)
+        NotificationDelivery.objects.filter(user=self.read.created_by).update(
+            seen_at=self.read_at
+        )
+
+    def seen(self, **params):
+        response = self.get(**params)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return {row["proposal_uuid"]: row["seen_at"] for row in response.data}
+
+    def test_each_row_says_when_it_was_read_in_the_portal(self):
+        seen = self.seen()
+
+        self.assertEqual(as_datetime(seen[self.read.uuid.hex]), self.read_at)
+        self.assertIsNone(seen[self.unread.uuid.hex])
+
+    def test_filtered_by_read_state(self):
+        self.assertEqual(list(self.seen(seen="true")), [self.read.uuid.hex])
+        self.assertEqual(list(self.seen(seen="false")), [self.unread.uuid.hex])
+
+    def test_a_copy_to_a_bare_address_read_by_its_owner(self):
+        delivery = NotificationDelivery.objects.get(user=self.unread.created_by)
+        delivery.user = None
+        delivery.save(update_fields=["user"])
+        MatchedNotificationSeen.objects.create(
+            user=self.unread.created_by, delivery=delivery, seen_at=self.read_at
+        )
+
+        seen = self.seen(seen="true")
+
+        self.assertEqual(
+            {uuid: as_datetime(at) for uuid, at in seen.items()},
+            {self.read.uuid.hex: self.read_at, self.unread.uuid.hex: self.read_at},
+        )
+
+    def test_exported(self):
+        self.client.force_authenticate(self.call_manager)
+        response = self.client.get(self.url(action="export-sent-emails"))
+
+        content = b"".join(response.streaming_content).decode()
+        header, *rows = list(csv.reader(io.StringIO(content)))
+        self.assertEqual(header[-1], "Read at")
+        read_at = {
+            row["Proposal slug"]: row["Read at"]
+            for row in (dict(zip(header, r)) for r in rows)
+        }
+        self.assertEqual(
+            read_at,
+            {self.read.slug: self.read_at.isoformat(), self.unread.slug: ""},
+        )
+
+
+class MissingResultNoticesBase(Base):
+    action = "missing-result-notices"
+
+    def decided(self, state=ProposalStates.REJECTED, **kwargs):
+        kwargs.setdefault("round", self.round)
+        proposal = factories.ProposalFactory(state=state, **kwargs)
+        proposal.add_user(proposal.created_by, ProposalRole.MANAGER)
+        return proposal
+
+    def awaiting_award_response(self):
+        """Approved, and asked to accept or decline the award: decided,
+        though still in review."""
+        proposal = self.make_decidable(award_response=True)
+        decision = self.allocation_instance(proposal)
+        decision.status = WorkflowStepInstanceStatuses.COMPLETED
+        decision.outcome = "approved"
+        decision.completed_at = timezone.now()
+        decision.save()
+        award = proposal.workflow_step_instances.get(step=AWARD_RESPONSE_KEY)
+        award.status = WorkflowStepInstanceStatuses.ACTIVE
+        award.started_at = timezone.now()
+        award.save()
+        self.award_rule, _ = (
+            models.CallWorkflowStepNotificationRule.objects.get_or_create(
+                workflow_step=award.call_step,
+                trigger=NotificationRuleTriggers.STEP_STARTED,
+                recipient=NotificationRuleRecipients.APPLICANT,
+            )
+        )
+        return proposal
+
+    def missing(self, user=None, **params):
+        response = self.get(user, action=self.action, **params)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return {row["proposal_uuid"]: row for row in response.data}
+
+    def reasons(self, user=None):
+        return {uuid: row["reason"] for uuid, row in self.missing(user).items()}
+
+
+class MissingResultNoticesTest(MissingResultNoticesBase):
+    def test_a_proposal_told_its_result_is_not_listed(self):
+        accepted = self.decided(ProposalStates.ACCEPTED)
+        self.announce(accepted, ProposalStates.ACCEPTED)
+        rejected = self.decided()
+        self.announce(rejected)
+
+        self.assertEqual(self.missing(), {})
+
+    def test_a_failed_send(self):
+        proposal = self.decided()
+        with mock.patch(
+            "waldur_core.core.utils.send_mail", side_effect=RuntimeError("down")
+        ):
+            self.announce(proposal)
+
+        row = self.missing()[proposal.uuid.hex]
+
+        self.assertEqual(row["reason"], "failed")
+        self.assertEqual(row["notice"], "decision")
+        self.assertEqual(row["proposal_state"], ProposalStates.REJECTED)
+        self.assertEqual(row["proposal_name"], proposal.name)
+        self.assertEqual(row["proposal_slug"], proposal.slug)
+        delivery = NotificationDelivery.objects.get(user=proposal.created_by)
+        self.assertEqual(as_datetime(row["last_attempt_at"]), delivery.created)
+
+    def test_a_send_that_succeeded_on_a_retry_is_not_listed(self):
+        proposal = self.decided()
+        with mock.patch(
+            "waldur_core.core.utils.send_mail", side_effect=RuntimeError("down")
+        ):
+            self.announce(proposal)
+        self.announce(proposal)
+
+        self.assertEqual(self.missing(), {})
+
+    def test_a_switched_off_notification(self):
+        proposal = self.decided()
+        Notification.objects.filter(key=STATE_MAIL).update(enabled=False)
+        self.announce(proposal)
+
+        self.assertEqual(self.reasons(), {proposal.uuid.hex: "disabled"})
+
+    def test_a_recipient_who_opted_out(self):
+        proposal = self.decided()
+        delivery = NotificationDelivery.objects.create(
+            user=proposal.created_by,
+            email=proposal.created_by.email,
+            notification_key=STATE_MAIL,
+            status=NotificationDelivery.Status.OPTED_OUT,
+        )
+        models.WorkflowMailDelivery.objects.create(
+            proposal=proposal,
+            delivery=delivery,
+            template="proposal_state_changed",
+            trigger=ProposalStates.REJECTED,
+            audience=NotificationRuleRecipients.APPLICANT,
+        )
+
+        self.assertEqual(self.reasons(), {proposal.uuid.hex: "opted_out"})
+
+    def test_an_unregistered_notification(self):
+        proposal = self.decided()
+        Notification.objects.filter(key=STATE_MAIL).delete()
+        self.announce(proposal)
+
+        self.assertEqual(self.reasons(), {proposal.uuid.hex: "no_rule"})
+
+    def test_an_applicant_without_an_address(self):
+        proposal = self.decided()
+        proposal.created_by.email = ""
+        proposal.created_by.save(update_fields=["email"])
+        self.announce(proposal)
+
+        self.assertEqual(self.reasons(), {proposal.uuid.hex: "no_recipient"})
+
+    def test_nothing_recorded_yet(self):
+        proposal = self.decided()
+
+        row = self.missing()[proposal.uuid.hex]
+
+        self.assertIsNone(row["reason"])
+        self.assertIsNone(row["last_attempt_at"])
+
+    def test_a_notice_sent_before_copies_were_kept(self):
+        proposal = self.decided()
+        activity.log_notification_sent(
+            proposal,
+            "proposal_state_changed",
+            ProposalStates.REJECTED,
+            NotificationRuleRecipients.APPLICANT,
+            1,
+        )
+
+        self.assertEqual(self.missing(), {})
+
+    def test_other_mail_is_no_result_notice(self):
+        proposal = self.decided()
+        self.step_started(proposal)
+        self.announce(proposal, ProposalStates.SUBMITTED)
+
+        self.assertEqual(self.reasons(), {proposal.uuid.hex: None})
+
+    def test_only_proposals_due_a_result_notice(self):
+        in_review = self.make_decidable()
+        self.decided(ProposalStates.DRAFT)
+        self.decided(ProposalStates.SUBMITTED)
+        canceled = self.decided(ProposalStates.CANCELED)
+        held = self.make_decidable()
+        models.Proposal.objects.filter(pk=held.pk).update(decision_held=True)
+        elsewhere = self.decided(round=factories.RoundFactory(call=self.call))
+        due = self.decided()
+
+        self.assertEqual(list(self.missing()), [due.uuid.hex])
+        self.assertNotIn(in_review.uuid.hex, self.missing())
+        self.assertNotIn(canceled.uuid.hex, self.missing())
+        self.assertNotIn(elsewhere.uuid.hex, self.missing())
+
+    def test_a_decision_still_held_after_the_results_were_published(self):
+        held = self.make_decidable()
+        models.Proposal.objects.filter(pk=held.pk).update(decision_held=True)
+        self.round.lifecycle_state = RoundLifecycleStates.RESULTS_PUBLISHED
+        self.round.save(update_fields=["lifecycle_state"])
+
+        row = self.missing()[held.uuid.hex]
+
+        self.assertEqual(row["reason"], "decision_held")
+        self.assertEqual(row["notice"], "decision")
+        self.assertEqual(row["proposal_state"], ProposalStates.IN_REVIEW)
+
+    def test_ordered_by_name_and_paginated(self):
+        for name in ("c", "a", "b"):
+            self.decided(name=name)
+
+        response = self.get(action=self.action, page_size=2)
+
+        self.assertEqual([row["proposal_name"] for row in response.data], ["a", "b"])
+        self.assertEqual(response["X-Result-Count"], "3")
+
+    def test_query_count_does_not_grow_with_proposals(self):
+        def count():
+            self.client.force_authenticate(self.call_manager)
+            with CaptureQueriesContext(connection) as queries:
+                response = self.client.get(self.url(action=self.action))
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            return len(queries)
+
+        def add():
+            self.decided()
+            self.awaiting_award_response()
+            failing = self.decided()
+            with mock.patch(
+                "waldur_core.core.utils.send_mail", side_effect=RuntimeError("down")
+            ):
+                self.announce(failing)
+
+        add()
+        few = count()
+        for _ in range(3):
+            add()
+        self.assertEqual(count(), few)
+
+
+class MissingAwardResponseNoticeTest(MissingResultNoticesBase):
+    publish_results = ResultsPublication.IMMEDIATELY
+
+    def test_the_award_response_mail_tells_the_result(self):
+        proposal = self.awaiting_award_response()
+        award = proposal.workflow_step_instances.get(step=AWARD_RESPONSE_KEY)
+        tasks.notify_workflow_step_event(
+            award.uuid.hex, NotificationRuleTriggers.STEP_STARTED
+        )
+
+        self.assertEqual(self.missing(), {})
+
+    def test_not_sent_yet(self):
+        proposal = self.awaiting_award_response()
+
+        row = self.missing()[proposal.uuid.hex]
+
+        self.assertEqual(row["notice"], "award_response")
+        self.assertIsNone(row["reason"])
+
+    def test_no_rule_tells_the_applicant(self):
+        proposal = self.awaiting_award_response()
+        self.award_rule.is_enabled = False
+        self.award_rule.save(update_fields=["is_enabled"])
+
+        self.assertEqual(self.reasons(), {proposal.uuid.hex: "no_rule"})
+
+    def test_a_failed_award_response_mail(self):
+        proposal = self.awaiting_award_response()
+        award = proposal.workflow_step_instances.get(step=AWARD_RESPONSE_KEY)
+        with mock.patch(
+            "waldur_core.core.utils.send_mail", side_effect=RuntimeError("down")
+        ):
+            tasks.notify_workflow_step_event(
+                award.uuid.hex, NotificationRuleTriggers.STEP_STARTED
+            )
+
+        self.assertEqual(self.reasons(), {proposal.uuid.hex: "failed"})
+
+
+class MissingResultNoticesAccessTest(MissingResultNoticesBase):
+    def setUp(self):
+        super().setUp()
+        self.target = self.decided()
+
+    def test_staff_and_support_read_it(self):
+        support = structure_factories.UserFactory(is_support=True)
+        for user in (self.staff, support):
+            self.assertEqual(list(self.missing(user)), [self.target.uuid.hex])
+
+    def test_others_do_not(self):
+        reviewer = structure_factories.UserFactory()
+        self.call.add_user(reviewer, CallRole.REVIEWER)
+        other_call = factories.CallFactory()
+        other_manager = structure_factories.UserFactory()
+        other_call.add_user(other_manager, CallRole.MANAGER)
+        for user in (
+            self.target.created_by,
+            reviewer,
+            other_manager,
+            structure_factories.UserFactory(),
+        ):
+            response = self.get(user, action=self.action)
+            self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND, user)
+
+    def test_an_owner_who_sees_the_round_but_does_not_run_the_call_does_not(self):
+        CustomerRole.OWNER.add_permission(PermissionEnum.LIST_ROUNDS)
+        owner = structure_factories.UserFactory()
+        self.call.manager.customer.add_user(owner, CustomerRole.OWNER)
+        self.assertEqual(self.get(owner, action="").status_code, status.HTTP_200_OK)
+        response = self.get(owner, action=self.action)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_anonymous_does_not(self):
+        self.client.force_authenticate(None)
+        response = self.client.get(self.url(action=self.action))
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_a_manager_on_a_proposals_team_does_not_see_it(self):
+        own = self.decided()
+        own.add_user(self.call_manager, ProposalRole.MANAGER)
+
+        self.assertEqual(list(self.missing()), [self.target.uuid.hex])

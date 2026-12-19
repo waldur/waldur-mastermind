@@ -307,6 +307,13 @@ SPECTACULAR_SETTINGS = {
         "WorkflowChangeType": ["added", "removed", "changed", "moved"],
         # A call template's saved scenario results.
         "WorkflowScenarioStatus": ["passed", "failed", "error"],
+        # The result notice a proposal is due, in a round's
+        # missing-result-notices: proposal.sent_mails.ResultNotices.choices,
+        # labels included.
+        "ResultNoticeEnum": (
+            ("decision", "Decision"),
+            ("award_response", "Award response"),
+        ),
         # proposal.models.WorkflowVersion.Reasons.CHOICES, labels included.
         "WorkflowVersionReason": (
             ("created", "Created"),
