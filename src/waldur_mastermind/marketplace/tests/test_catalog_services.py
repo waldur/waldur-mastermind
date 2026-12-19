@@ -984,6 +984,47 @@ class MirroredOfferingWritesTest(test.APITestCase):
             )
 
 
+class OfferingProfileAndGroupTest(test.APITestCase):
+    def setUp(self):
+        self.offering = factories.OfferingFactory()
+
+    def test_a_profile_is_bound_and_unbound(self):
+        profile = catalog_models.OfferingProfile.objects.create(name="Cluster")
+
+        saved = catalog_services.set_offering_profile(
+            offering=self.offering, profile=profile
+        )
+        self.assertEqual(saved.profile, profile)
+        self.offering.refresh_from_db()
+        self.assertEqual(self.offering.profile, profile)
+
+        catalog_services.set_offering_profile(offering=self.offering, profile=None)
+        self.offering.refresh_from_db()
+        self.assertIsNone(self.offering.profile)
+
+    def test_a_group_of_the_offerings_organization_is_set(self):
+        group = factories.OfferingGroupFactory(customer=self.offering.customer)
+
+        saved = catalog_services.set_offering_group(
+            offering=self.offering, offering_group=group
+        )
+
+        self.assertEqual(saved.offering_group, group)
+        self.offering.refresh_from_db()
+        self.assertEqual(self.offering.offering_group, group)
+
+    def test_a_group_of_another_organization_is_refused(self):
+        group = factories.OfferingGroupFactory()
+
+        with self.assertRaises(rf_exceptions.ValidationError):
+            catalog_services.set_offering_group(
+                offering=self.offering, offering_group=group
+            )
+
+        self.offering.refresh_from_db()
+        self.assertIsNone(self.offering.offering_group)
+
+
 class SwitchOfferingBillingModeTest(test.APITestCase):
     def setUp(self):
         self.offering = factories.OfferingFactory(type=BASIC_OFFERING)
