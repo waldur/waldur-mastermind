@@ -1,0 +1,38 @@
+"""What a save of an ``Offering`` means to the rest of the platform.
+
+The handlers that followed an offering's state each read the field tracker
+from ``post_save`` themselves. ``classify`` now decides it once for a save,
+and ``publish_after_save``, connected to ``post_save``, publishes what it
+decided (``catalog.events``), so that those handlers subscribe to an event
+instead. It is the step that ``resources.lifecycle`` took for resources: the
+events come from the save while not every writer is a command yet (#1493).
+
+It decides as the handlers did: a created offering announces nothing, and a
+save announces a state change whenever the tracker reports one.
+"""
+
+from typing import TYPE_CHECKING
+
+from waldur_core.core import events as domain_events
+from waldur_mastermind.marketplace.catalog import events
+
+if TYPE_CHECKING:
+    from waldur_mastermind.marketplace.catalog.models import Offering
+
+
+def classify(offering: "Offering", created: bool) -> list[events.OfferingStateChanged]:
+    """What one save of ``offering`` was, read from its tracker during the
+    save (``post_save``), before the tracker resets."""
+    if created or not offering.tracker.has_changed("state"):
+        return []
+    return [
+        events.OfferingStateChanged(
+            offering=offering, previous_state=offering.tracker.previous("state")
+        )
+    ]
+
+
+def publish_after_save(sender, instance: "Offering", created=False, **kwargs):
+    """``post_save`` receiver: publish what this save of ``instance`` was."""
+    for event in classify(instance, created):
+        domain_events.publish(event)

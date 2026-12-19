@@ -37,7 +37,7 @@
       "target": "<= 20",
       "ratchet": {
         "signal_handlers": {
-          "value": 72,
+          "value": 70,
           "better": "lower"
         },
         "signal_handlers_order": {
@@ -49,11 +49,11 @@
           "better": "lower"
         },
         "signal_handlers_offering": {
-          "value": 26,
+          "value": 24,
           "better": "lower"
         },
         "tracker_calls": {
-          "value": 118,
+          "value": 116,
           "better": "lower"
         }
       },

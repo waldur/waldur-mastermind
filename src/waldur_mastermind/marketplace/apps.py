@@ -51,6 +51,7 @@ class MarketplaceConfig(AppConfig):
         )
         from waldur_mastermind.marketplace.catalog import events as catalog_events
         from waldur_mastermind.marketplace.catalog import handlers as catalog_handlers
+        from waldur_mastermind.marketplace.catalog import lifecycle as catalog_lifecycle
         from waldur_mastermind.marketplace.catalog import (
             offering_resources as catalog_offering_resources,
         )
@@ -507,9 +508,16 @@ class MarketplaceConfig(AppConfig):
             dispatch_uid="waldur_mastermind.marketplace.disable_archived_service_settings_without_existing_resource",
         )
 
+        # What a save of an offering means (catalog.lifecycle): its state
+        # handlers subscribe to OfferingStateChanged instead of post_save.
         signals.post_save.connect(
-            resources_handlers.disable_service_settings_without_existing_resource_when_archived,
+            catalog_lifecycle.publish_after_save,
             sender=models.Offering,
+            dispatch_uid="waldur_mastermind.marketplace.publish_offering_lifecycle_events",
+        )
+        domain_events.subscribe_in_transaction(
+            catalog_events.OfferingStateChanged,
+            resources_handlers.disable_service_settings_without_existing_resource_when_archived,
             dispatch_uid="waldur_mastermind.marketplace.disable_service_settings_without_existing_resource_when_archived",
         )
 
@@ -519,9 +527,9 @@ class MarketplaceConfig(AppConfig):
             dispatch_uid="waldur_mastermind.marketplace.enable_service_settings_whith_existing_resource",
         )
 
-        signals.post_save.connect(
+        domain_events.subscribe_in_transaction(
+            catalog_events.OfferingStateChanged,
             resources_handlers.enable_service_settings_when_not_archived,
-            sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.enable_service_settings_when_not_archived",
         )
 
@@ -931,9 +939,11 @@ class MarketplaceConfig(AppConfig):
             sender=models.OfferingUser,
             dispatch_uid="waldur_mastermind.marketplace.notify_offering_user_about_tos_requirement",
         )
-        signals.post_save.connect(
+        # On commit: it queues a Celery task, which must not run before the
+        # state it reads is committed.
+        domain_events.subscribe_on_commit(
+            catalog_events.OfferingStateChanged,
             resources_handlers.update_resource_scope_availability_on_offering_state_change,
-            sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.update_resource_scope_availability_on_offering_state_change",
         )
         domain_events.subscribe_on_commit(

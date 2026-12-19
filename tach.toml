@@ -1652,13 +1652,15 @@ from = ["waldur_mastermind.marketplace.catalog"]
 expose = ["views(\\..*)?", "serializers(\\..*)?"]
 visibility = ["waldur_core.server"]
 
-# Catalog's wiring: routes, signal handlers and Celery tasks, which only the
+# Catalog's wiring: routes, signal handlers, the post_save receiver that
+# publishes an offering's lifecycle events, and Celery tasks, which only the
 # app shell (urls.py, apps.py, tasks.py) registers.
 [[interfaces]]
 from = ["waldur_mastermind.marketplace.catalog"]
 expose = [
     "urls(\\..*)?",
     "handlers(\\..*)?",
+    "lifecycle(\\..*)?",
     "tasks(\\..*)?",
 ]
 visibility = ["waldur_mastermind.marketplace"]

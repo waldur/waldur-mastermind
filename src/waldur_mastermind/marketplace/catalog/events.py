@@ -32,3 +32,21 @@ class OfferingResourceOptionsChanged:
     may lack values of resource options they were ordered with."""
 
     offering: "Offering"
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class OfferingStateChanged:
+    """A save of the offering changed its state; ``previous_state`` is the
+    state it had before.
+
+    Unlike the events above, it is published from ``post_save``
+    (``catalog.lifecycle.publish_after_save``), so that every writer of an
+    offering's state announces it: the catalog commands, but also the imports,
+    the undo of an offering merge, the OpenStack offerings that follow their
+    tenant, and the admin. A queryset update announces nothing, as it never
+    sent ``post_save``. Once every writer is a command, the commands publish
+    it instead (#1493).
+    """
+
+    offering: "Offering"
+    previous_state: int
