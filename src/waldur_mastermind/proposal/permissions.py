@@ -25,19 +25,24 @@ from waldur_core.permissions.utils import (
     check_pat_support_scope,
     get_scope_ids,
     get_users,
+    global_grant_sees_all,
     has_permission,
     has_permission_on_any_source,
     has_user,
     permission_factory,
 )
 from waldur_core.structure import models as structure_models
-from waldur_core.structure.managers import get_connected_customers_by_permission
+from waldur_core.structure.managers import (
+    build_filter,
+    get_connected_customers_by_permission,
+)
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.proposal import (
     archive,
     call_team,
     change_requests,
     contributions,
+    expert_contracts,
     managers,
     panels,
     proposal_roles,
@@ -405,6 +410,32 @@ def manages_proposal_workflow(user, proposal) -> bool:
     return oversees_as_call_team(user, proposal, drives_workflow=True)
 
 
+def sees_call_beyond_its_team(user, call) -> bool:
+    """Whether ``user`` is let in to ``call`` by more than a role on the call
+    or its rounds.
+
+    The grants ``filter_queryset_for_user`` admits a call by, as
+    ``ProtectedCallViewSet`` does, its own role scopes left out: the staff or
+    support flag, a site-wide grant of ``Call.Permissions.list_permission``,
+    that permission on the call's customer (``customer_path``) and the
+    call's managing organisation (``build_query``). None of them is an
+    expert role: what such a user is shown of the call is no expert
+    contract's business.
+    """
+    if user is None or not user.is_authenticated or not user.is_active:
+        return False
+    if user.is_staff or user.is_support:
+        return True
+    grants = proposal_models.Call.Permissions
+    if global_grant_sees_all(user, grants.list_permission):
+        return True
+    query = build_filter(
+        grants.customer_path,
+        get_connected_customers_by_permission(user, grants.list_permission),
+    ) | grants.build_query(user)
+    return proposal_models.Call.objects.filter(query, pk=call.pk).exists()
+
+
 def manages_call_workflow(user, call) -> bool:
     """Whether ``user`` drives the call's proposals through its workflow.
 
@@ -768,19 +799,6 @@ RESPONSIBLE_ROLE_TO_CALL_ROLE = {
 }
 
 
-def holds_call_role(user, call, round=None) -> bool:
-    """Whether ``user`` holds any role on ``call`` itself, or on ``round``
-    of it when given."""
-    if round is not None:
-        return call_team.grants_for(user, round).exists()
-    return permissions_models.UserRole.objects.filter(
-        is_active=True,
-        user=user,
-        content_type=ContentType.objects.get_for_model(proposal_models.Call),
-        object_id=call.pk,
-    ).exists()
-
-
 def holds_call_role_on_proposal(user, proposal, role_name) -> bool:
     """Whether ``user`` holds the call role ``role_name`` for ``proposal``.
 
@@ -818,9 +836,10 @@ def panel_chair_ids(call, proposal=None, round=None) -> set[int]:
     and notification recipient, so the people who may act and the people who
     are told are one set. Each still holds the panel member role, for the
     round of ``proposal`` or ``round`` when given: the pointers are cleared
-    when it is revoked, and checked here as well. For ``proposal``, neither
-    a chair with a conflict of interest recorded with it nor one on its
-    applicant team.
+    when it is revoked, and checked here as well. On a call requiring an
+    expert contract, only one whose signed contract covers the round -- the
+    whole call, without one. For ``proposal``, neither a chair with a
+    conflict of interest recorded with it nor one on its applicant team.
     """
     if proposal is not None:
         round = proposal.round
@@ -833,6 +852,8 @@ def panel_chair_ids(call, proposal=None, round=None) -> set[int]:
         .filter(pk__in=ids)
         .values_list("id", flat=True)
     )
+    if expert_contracts.required(call) and ids:
+        ids &= expert_contracts.signed_user_ids(call, round)
     if proposal is not None and ids:
         ids -= proposal_roles.users_with_recorded_conflicts(proposal)
         ids -= proposal_roles.applicant_team_user_ids(proposal)
@@ -1202,9 +1223,10 @@ def reads_as_reviewer_only(user, proposal) -> bool:
 
     A reviewer -- with or without the call's reviewer role, which is the
     reviewer pool -- holding work on the proposal and no other reason to read
-    it: not on its team, not overseeing the call, not on its panel, not one of
-    its offering managers, not an evaluator role holder. Such a reader sees
-    the outcome and reason only of the steps they take part in.
+    it: not on its team, not overseeing the call, not on its panel -- under
+    a signed expert contract, on a call requiring one -- not one of its
+    offering managers, not an evaluator role holder. Such a reader sees the
+    outcome and reason only of the steps they take part in.
     """
     if user.is_staff or user.is_support:
         return False
@@ -1214,11 +1236,16 @@ def reads_as_reviewer_only(user, proposal) -> bool:
         user, proposal
     ):
         return False
-    if (
-        call_team.grants_for(user, proposal.round)
-        .exclude(role__permissions__permission=PermissionEnum.REVIEW_PROPOSALS)
-        .exists()
-    ):
+    grants = call_team.grants_for(user, proposal.round).exclude(
+        role__permissions__permission=PermissionEnum.REVIEW_PROPOSALS
+    )
+    if not expert_contracts.is_in_force(user, proposal.round.call, proposal.round):
+        # A panel member's role gives nothing without the expert contract
+        # the call requires.
+        grants = grants.exclude(
+            role__permissions__permission=PermissionEnum.EVALUATE_PROPOSALS
+        )
+    if grants.exists():
         return False
     if _user_holds_offering_manager_for_proposal(user, proposal):
         return False
@@ -1643,13 +1670,24 @@ def completes_call_step(user, call, call_step, round=None) -> bool:
             role_id=call_step.completer_proposal_role_id,
             proposal__round__call=call,
             revoked_at__isnull=True,
-        )
+        ).filter(expert_contracts.in_force_q(user, "proposal__round"))
         if round is not None:
             assignments = assignments.filter(proposal__round=round)
         return assignments.exists()
     role_name = RESPONSIBLE_ROLE_TO_CALL_ROLE.get(role)
     if not role_name or role_name == RoleEnum.CALL_MANAGER:
         return False
+    if role_name == RoleEnum.CALL_PANEL_MEMBER:
+        if round is None:
+            # Some round of the call they hold the role for, and may use
+            # it on.
+            return (
+                call_team.effective_round_ids(user, role_name)
+                .filter(call=call)
+                .exists()
+            )
+        if not expert_contracts.is_in_force(user, call, round):
+            return False
     return call_team.holds_role(user, call, role_name, round)
 
 

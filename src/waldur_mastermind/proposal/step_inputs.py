@@ -35,7 +35,13 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import get_scope_ids
-from waldur_mastermind.proposal import contributions, models, proposal_roles
+from waldur_mastermind.proposal import (
+    call_team,
+    contributions,
+    expert_contracts,
+    models,
+    proposal_roles,
+)
 from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (
     ContributorSources,
@@ -334,12 +340,23 @@ def can_read_released_reports(user, proposal) -> bool:
         return True
     if not (
         proposal_roles.is_on_applicant_team(user, proposal)
-        or proposal_permissions.holds_call_role(
-            user, proposal.round.call, proposal.round
-        )
+        or _holds_call_role_in_force(user, proposal)
     ):
         return False
     return not proposal.decision_held
+
+
+def _holds_call_role_in_force(user, proposal) -> bool:
+    """Whether ``user`` holds a role on the proposal's call or round that is
+    in effect: a panel member's only under a signed expert contract covering
+    the round, on a call requiring one (``expert_contracts``)."""
+    call_round = proposal.round
+    grants = call_team.grants_for(user, call_round)
+    if not expert_contracts.is_in_force(user, call_round.call, call_round):
+        grants = grants.exclude(
+            role__permissions__permission=PermissionEnum.EVALUATE_PROPOSALS
+        )
+    return grants.exists()
 
 
 def report_contributions(instance):

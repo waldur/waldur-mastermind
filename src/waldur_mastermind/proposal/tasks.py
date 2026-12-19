@@ -1,3 +1,4 @@
+import contextlib
 import dataclasses
 import logging
 from datetime import UTC, timedelta
@@ -1172,6 +1173,96 @@ def notify_proposal_decision(proposal_uuid, previous_state, new_state):
         proposal_uuid, previous_state, new_state
     )
     notify_reviewer_on_proposal_decision.delay(proposal_uuid)
+
+
+@shared_task(
+    name="waldur_mastermind.proposal.settle_expert_slots_of_call",
+    bind=True,
+    autoretry_for=(Exception,),
+    retry_backoff=True,
+    retry_backoff_max=600,
+    max_retries=5,
+)
+def settle_expert_slots_of_call(self, call_uuid):
+    """Settle the experts' slots on the call's proposals once its
+    ``requires_expert_contract`` switched
+    (``workflow_service.settle_expert_slots``). No step is completed.
+    Retried, with backoff, while a proposal fails to settle. Giving up is
+    logged as an error: the slots it left unsettled stay so until the setting
+    is switched off and on again, which settles them anew."""
+    call = proposal_models.Call.objects.filter(uuid=call_uuid).first()
+    if call is None:
+        return
+    with _reported_when_given_up(self, f"call {call_uuid}"):
+        workflow_service.settle_expert_slots(call, last_attempt=_last_attempt(self))
+
+
+def _last_attempt(task) -> bool:
+    """Whether this run of ``task`` is its last: no retry follows a failure."""
+    return task.request.retries >= task.max_retries
+
+
+@contextlib.contextmanager
+def _reported_when_given_up(task, scope):
+    """Log one error when the last retry of a task settling experts' slots
+    fails: what it left unsettled stays so until someone acts. Proposals
+    that failed one by one were each logged as an error already
+    (``workflow_service.settle_expert_slots``): the task only sums them up,
+    as a warning."""
+    try:
+        yield
+    except workflow_service.ExpertSlotsNotSettled as exc:
+        if _last_attempt(task):
+            logger.warning(
+                "Gave up settling the experts' slots of %s after %s retries, "
+                "on proposals id=%s.",
+                scope,
+                task.request.retries,
+                exc.args[0] if exc.args else "",
+            )
+        raise
+    except Exception:
+        if _last_attempt(task):
+            logger.error(
+                "Gave up settling the experts' slots of %s after %s retries.",
+                scope,
+                task.request.retries,
+                exc_info=True,
+            )
+        raise
+
+
+@shared_task(
+    name="waldur_mastermind.proposal.settle_expert_slots_of_contract",
+    bind=True,
+    autoretry_for=(Exception,),
+    retry_backoff=True,
+    retry_backoff_max=600,
+    max_retries=5,
+)
+def settle_expert_slots_of_contract(self, call_uuid, user_uuid, round_uuid=None):
+    """Settle an expert's slots on the proposals of the call -- of the round
+    when given -- once their expert contract was created, signed, unsigned
+    or deleted (``workflow_service.settle_expert_slots``). No step is
+    completed. Retried, with backoff, while a proposal fails to settle.
+    Giving up is logged as an error: what it left unsettled is settled anew
+    by the contract's next change, or by switching the call's setting off
+    and on again."""
+    call = proposal_models.Call.objects.filter(uuid=call_uuid).first()
+    user = User.all_objects.filter(uuid=user_uuid).first()
+    if call is None or user is None:
+        return
+    call_round = None
+    if round_uuid:
+        call_round = proposal_models.Round.objects.filter(
+            uuid=round_uuid, call=call
+        ).first()
+        if call_round is None:
+            return
+    with _reported_when_given_up(self, f"user {user_uuid} on call {call_uuid}"):
+        workflow_service.settle_expert_slots(
+            call, user, call_round, last_attempt=_last_attempt(self)
+        )
 
 
 def notify_contribution_decision(proposal, completed, next_instance):

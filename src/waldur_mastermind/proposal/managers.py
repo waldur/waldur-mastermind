@@ -24,7 +24,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.managers import MixinManager
 from waldur_mastermind.marketplace.resources import models as resources_models
 
-from . import call_team, models, proposal_roles
+from . import call_team, expert_contracts, models, proposal_roles
 from .enums import (
     AssignmentBatchStatuses,
     AssignmentItemStatuses,
@@ -710,14 +710,20 @@ def _without_lapsed_call_roles(contributions, user):
     """``contributions`` but those a call role gave ``user`` that they no
     longer hold for the contribution's proposal: revoked, or lapsed and
     swept. A panel member's or a reviewer's is held for the proposal's round
-    (``call_team``)."""
+    (``call_team``). A panel member's, and a panel chair's, gives nothing
+    either while no signed expert contract covers the round, on a call
+    requiring one (``call_team.effective_round_ids``)."""
     call_type = ContentType.objects.get_for_model(models.Call)
     for responsible_role, role_name in proposal_roles.CONTRIBUTOR_CALL_ROLES.items():
         alias = f"holds_{responsible_role}"
         if call_team.is_team_role(role_name):
-            held = Q(
-                proposal_step__proposal__round__in=call_team.round_ids(user, role_name)
+            # A reviewer reads through their own work, never contract-gated.
+            rounds = (
+                call_team.effective_round_ids(user, role_name)
+                if role_name == RoleEnum.CALL_PANEL_MEMBER
+                else call_team.round_ids(user, role_name)
             )
+            held = Q(proposal_step__proposal__round__in=rounds)
             contributions = contributions.exclude(
                 _given_by_call_role(responsible_role) & ~held
             )
@@ -752,7 +758,10 @@ def _without_lapsed_call_roles(contributions, user):
             ).filter(Q(panel_chair=user) | Q(panel_vice_chair=user))
         )
     ).exclude(_given_by_call_role(ResponsibleRoles.PANEL_CHAIR) & Q(chairs_panel=False))
-    return contributions
+    return contributions.exclude(
+        _given_by_call_role(ResponsibleRoles.PANEL_CHAIR)
+        & ~expert_contracts.in_force_q(user, "proposal_step__proposal__round")
+    )
 
 
 def get_contributed_proposals(user, per_offering=None):
@@ -762,10 +771,13 @@ def get_contributed_proposals(user, per_offering=None):
 
     Not one to a step of an evaluator role's holders: those read the
     proposal while they hold the role (``proposal_roles.proposals_held_by``),
-    and stop once it is revoked. Nor one a call role gave them -- to a step
-    of the role's holders, or the form of a step the role completes -- once
-    they no longer hold it on the call. Nor one to a proposal a conflict of
-    interest of theirs with stands.
+    and stop once it is revoked, or while their expert contract is missing
+    on a call requiring one. Likewise the completer's form of a step an
+    evaluator role completes, but where they read the proposal through such
+    a role. Nor one a call role gave them -- to a step of the role's
+    holders, or the form of a step the role completes -- once they no longer
+    hold it on the call. Nor one to a proposal a conflict of interest of
+    theirs with stands.
     """
     contributed = (
         models.StepContribution.objects.filter(contributor=user)
@@ -774,6 +786,10 @@ def get_contributed_proposals(user, per_offering=None):
             proposal_step__call_step__contributor_source__startswith=(
                 f"{ContributorSources.PROPOSAL_ROLE}:"
             )
+        )
+        .exclude(
+            proposal_roles.evaluator_form_q()
+            & ~Q(proposal_step__proposal_id__in=proposal_roles.proposals_held_by(user))
         )
     )
     if per_offering is not None:

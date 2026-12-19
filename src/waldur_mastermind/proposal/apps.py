@@ -214,6 +214,21 @@ class ProposalConfig(AppConfig):
             sender=models.ConflictOfInterest,
             dispatch_uid="waldur_mastermind.proposal.settle_slots_on_conflict",
         )
+        for signal in (signals.post_save, signals.post_delete):
+            signal.connect(
+                handlers.settle_expert_contract_change,
+                sender=models.ExpertContract,
+                dispatch_uid=(
+                    "waldur_mastermind.proposal.settle_expert_contract_change"
+                ),
+            )
+        signals.post_save.connect(
+            handlers.settle_slots_on_contract_requirement,
+            sender=models.Call,
+            dispatch_uid=(
+                "waldur_mastermind.proposal.settle_slots_on_contract_requirement"
+            ),
+        )
         signals.pre_delete.connect(
             handlers.delete_contribution_completions,
             sender=models.StepContribution,

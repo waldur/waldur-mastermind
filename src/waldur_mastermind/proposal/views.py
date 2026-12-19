@@ -9728,7 +9728,9 @@ class ProposalViewSet(
             else:
                 assignments = proposal_roles.active_assignments(proposal)
             assignments = (
-                proposal_roles.with_standing_conflict(assignments)
+                proposal_roles.with_expert_contract_state(
+                    proposal_roles.with_standing_conflict(assignments)
+                )
                 .select_related(
                     "role",
                     "user",
@@ -13446,7 +13448,8 @@ class ExpertContractViewSet(ActionsViewSet):
     call's managers: for one round (a cut-off) or the whole call, dated when
     fully signed. On a call that ``requires_expert_contract`` a panel
     member's, a reviewer's or an evaluator role is granted only under a
-    signed one."""
+    signed one, and a panel member's or an evaluator role opens the round's
+    proposals only while one is signed."""
 
     lookup_field = "uuid"
     serializer_class = serializers.ExpertContractSerializer
@@ -13548,8 +13551,9 @@ class ProposalRoleAssignmentViewSet(ReadOnlyActionsViewSet):
     """Evaluator roles held on proposals, from the holder's side.
 
     A holder sees their own assignments -- including those still waiting for
-    them to confirm having no conflict of interest, which give no access to
-    the proposal yet -- and confirms them here. Those overseeing a call see
+    them to confirm having no conflict of interest, or for the expert
+    contract their call requires (``awaits_expert_contract``), which give no
+    access to the proposal yet -- and confirms them here. Those overseeing a call see
     its assignments too; staff and support see all.
     """
 
@@ -13582,7 +13586,9 @@ class ProposalRoleAssignmentViewSet(ReadOnlyActionsViewSet):
         if getattr(self, "swagger_fake_view", False):
             return proposal_roles.all_assignments().none()
         queryset = (
-            proposal_roles.with_standing_conflict(proposal_roles.all_assignments())
+            proposal_roles.with_expert_contract_state(
+                proposal_roles.with_standing_conflict(proposal_roles.all_assignments())
+            )
             .select_related(
                 "role",
                 "user",
@@ -13614,7 +13620,9 @@ class ProposalRoleAssignmentViewSet(ReadOnlyActionsViewSet):
         description=(
             "Confirm having no conflict of interest with the proposal, as the "
             "holder of the role. Required by some calls before the proposal "
-            "opens to its evaluators; refused while a conflict is on record."
+            "opens to its evaluators; refused while a conflict is on record, "
+            "and while the holder waits for the expert contract the call "
+            "requires."
         ),
     )
     @decorators.action(detail=True, methods=["post"])

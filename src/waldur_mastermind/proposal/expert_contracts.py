@@ -1,12 +1,21 @@
-"""Experts' contracts, and the rule that a call may grant evaluation only to
-an expert whose contract is signed.
+"""Experts' contracts, and the rule that a call lets an expert evaluate only
+under a signed contract.
 
 A call with ``requires_expert_contract`` grants a panel member or reviewer
 role on one of its rounds -- or on the call itself -- and an evaluator role
 on one of its proposals, only to someone with a signed ``ExpertContract``
-for that round or for the whole call. Without the setting nothing is
-checked. The grants a call already holds are not taken away when a contract
-is missing; ``call_team.uncontracted`` lists them for the call's managers.
+for that round or for the whole call (``check_signed``). Without the setting
+nothing is checked.
+
+The contract is also a condition of a panel member's role, and of an
+evaluator role, being in effect, checked whenever it is used
+(``in_force_q``): a grant made before the call required contracts, or whose
+contract was unsigned or removed since, is kept -- ``call_team.uncontracted``
+lists it for the call's managers -- but opens none of the round's proposals
+until a signed contract covers the round again. Recording the signature
+gives the access at once; unsigning or deleting the contract takes it away.
+A reviewer's access through their own reviews and assignments is not
+contract-gated.
 """
 
 from django.contrib.contenttypes.models import ContentType
@@ -16,6 +25,12 @@ from rest_framework import serializers
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.models import UserRole
 from waldur_mastermind.proposal import models
+
+
+def required(call) -> bool:
+    """Whether ``call``'s roles are in effect only under a signed contract."""
+    return call.requires_expert_contract
+
 
 # What a panel member's or a reviewer's role carries, on a call or a round.
 TEAM_PERMISSIONS = (PermissionEnum.EVALUATE_PROPOSALS, PermissionEnum.REVIEW_PROPOSALS)
@@ -31,6 +46,31 @@ def covering_q(call, round=None, prefix=""):
     return Q(**{f"{p}call": call, f"{p}signed_on__isnull": False}) & scope
 
 
+def covering_exists(user, call, round):
+    """``Exists`` over a signed contract of ``user`` covering ``round`` of
+    ``call``: one for that round, or for the whole call. Each argument is a
+    value or an expression naming the outer query's field (``OuterRef``)."""
+    return Exists(
+        models.ExpertContract.objects.filter(
+            user=user, call=call, signed_on__isnull=False
+        ).filter(Q(round__isnull=True) | Q(round=round))
+    )
+
+
+def in_force_q(user, round_path=""):
+    """A ``Q`` on rows that name a round through ``round_path`` (``"round"``
+    on proposals, ``"proposal__round"`` on their rows, empty on rounds
+    themselves): the round's call requires no expert contract, or ``user``
+    -- a user or an expression -- has a signed one covering the round."""
+    if round_path:
+        call_ref, round_ref = f"{round_path}__call", round_path
+    else:
+        call_ref, round_ref = "call", "pk"
+    return Q(**{f"{call_ref}__requires_expert_contract": False}) | Q(
+        covering_exists(user, OuterRef(call_ref), OuterRef(round_ref))
+    )
+
+
 def is_signed(user, call, round=None) -> bool:
     return models.ExpertContract.objects.filter(
         covering_q(call, round), user=user
@@ -42,6 +82,24 @@ def signed_user_ids(call, round=None) -> set[int]:
         models.ExpertContract.objects.filter(covering_q(call, round)).values_list(
             "user_id", flat=True
         )
+    )
+
+
+def is_in_force(user, call, round) -> bool:
+    """Whether a role of ``user``'s on ``call`` may be used for ``round``:
+    the call requires no expert contract, or a signed one covers the round."""
+    if not required(call):
+        return True
+    return is_signed(user, call, round)
+
+
+def awaiting_message(call, round=None) -> str:
+    """What a holder waiting for their contract is told when they try to use
+    the role."""
+    where = f"the round {round.name}" if round is not None else "the call"
+    return (
+        f"You have no signed expert contract for {where} of {call.name}: the "
+        "proposal opens to you once the call's managers record it as signed."
     )
 
 
