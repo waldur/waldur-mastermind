@@ -39,9 +39,9 @@ class InvoiceConfig(AppConfig):
         )
 
         signals.post_save.connect(
-            handlers.emit_invoice_created_event,
+            handlers.accrue_affiliate_fees_when_invoice_is_finalized,
             sender=models.Invoice,
-            dispatch_uid="waldur_mastermind.invoices.emit_invoice_created_event",
+            dispatch_uid="waldur_mastermind.invoices.accrue_affiliate_fees_when_invoice_is_finalized",
         )
 
         signals.post_save.connect(
@@ -102,14 +102,6 @@ class InvoiceConfig(AppConfig):
             handlers.log_affiliate,
             sender=models.CustomerAffiliate,
             dispatch_uid="waldur_mastermind.invoices.log_affiliate",
-        )
-
-        from . import signals as cost_signals
-
-        cost_signals.invoice_created.connect(
-            handlers.process_affiliate_fees,
-            sender=models.Invoice,
-            dispatch_uid="waldur_mastermind.invoices.process_affiliate_fees",
         )
 
         signals.pre_delete.connect(

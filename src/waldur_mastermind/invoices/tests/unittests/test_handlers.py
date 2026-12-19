@@ -1,6 +1,5 @@
 from unittest import mock
 
-from django.conf import settings
 from django.test import TransactionTestCase
 from django.utils import timezone
 
@@ -13,10 +12,10 @@ from waldur_mastermind.invoices.billing import MarketplaceBillingService
 from waldur_mastermind.invoices.tests import factories, fixtures
 
 
-class EmitInvoiceCreatedOnStateChange(TransactionTestCase):
-    @mock.patch("waldur_mastermind.invoices.signals.invoice_created")
-    def test_invoice_created_signal_is_emitted_on_monthly_invoice_creation(
-        self, invoice_created_mock
+class AccrueAffiliateFeesOnStateChange(TransactionTestCase):
+    @mock.patch("waldur_mastermind.invoices.handlers.process_affiliate_fees")
+    def test_affiliate_fees_are_processed_on_monthly_invoice_creation(
+        self, process_affiliate_fees_mock
     ):
         fixture = fixtures.InvoiceFixture()
         invoice = fixture.invoice
@@ -25,11 +24,21 @@ class EmitInvoiceCreatedOnStateChange(TransactionTestCase):
         new_invoice = models.Invoice.objects.get(
             customer=fixture.customer, state=models.Invoice.States.CREATED
         )
-        invoice_created_mock.send.assert_called_once_with(
-            invoice=new_invoice,
-            sender=models.Invoice,
-            issuer_details=settings.WALDUR_INVOICES["ISSUER_DETAILS"],
-        )
+        process_affiliate_fees_mock.assert_called_once_with(new_invoice)
+
+    @mock.patch("waldur_mastermind.invoices.handlers.process_affiliate_fees")
+    def test_affiliate_fees_are_not_processed_when_state_is_unchanged(
+        self, process_affiliate_fees_mock
+    ):
+        fixture = fixtures.InvoiceFixture()
+        invoice = fixture.invoice
+        invoice.set_created()
+        process_affiliate_fees_mock.reset_mock()
+
+        invoice.refresh_from_db()
+        invoice.save()
+
+        process_affiliate_fees_mock.assert_not_called()
 
 
 class UpdateInvoiceTotalCostTest(TransactionTestCase):

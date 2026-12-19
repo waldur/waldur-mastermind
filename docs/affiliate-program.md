@@ -123,9 +123,9 @@ quantity-driven *discounts* on what a customer pays, see
 
 ## How a fee is accrued
 
-Fee accrual rides on the existing invoice-finalization flow. The
-`invoice_created` signal fires on the `PENDING → CREATED` transition, **after**
-credit compensation has run, so the fee is computed on the final net price and
+Fee accrual rides on the existing invoice-finalization flow. The invoice's
+`post_save` handler calls `process_affiliate_fees` on the `PENDING → CREATED`
+transition, **after** credit compensation has run, so the fee is computed on the final net price and
 the final split of that compensation between paid and granted credit.
 
 ```mermaid
@@ -140,7 +140,7 @@ sequenceDiagram
 
     Task->>Inv: process_invoice_credits() (compensation)
     Task->>Inv: set_created()
-    Inv-->>H: invoice_created signal
+    Inv-->>H: post_save (PENDING → CREATED)
     alt AFFILIATES_ENABLED is off
         H-->>Task: return (no-op)
     else enabled
