@@ -174,6 +174,14 @@ RELEASED_REPORTS_SECTION = "step-released-reports"
 # Why a call manager is given work that is someone else's.
 STAND_IN_SLOT = "{offering}: nobody is on its team, assess it in its place"
 STAND_IN_COMPLETER = "Nobody holds the {role} role, complete it in its place"
+# The same where a gate may hold the call manager too -- a required form, or
+# on a step that cannot be declined its offerings, its work or its score:
+# where the step stands is not looked up for a list
+# (``contributions.completion_may_be_gated``).
+STAND_IN_GATED_COMPLETER = (
+    "Nobody holds the {role} role: add a holder, or complete it in its place "
+    "once its requirements are met"
+)
 
 
 def contributions_section(call_step):
@@ -928,7 +936,12 @@ class StepWork:
             unheld = self.unheld_completer_role()
             if not unheld or not self.manages_proposal_workflow():
                 return []
-            detail = STAND_IN_COMPLETER.format(
+            wording = (
+                STAND_IN_GATED_COMPLETER
+                if contributions.completion_may_be_gated(self.call_step)
+                else STAND_IN_COMPLETER
+            )
+            detail = wording.format(
                 role=dict(ResponsibleRoles.CHOICES).get(unheld, unheld).lower()
             )
         if not self._completion_is_due():

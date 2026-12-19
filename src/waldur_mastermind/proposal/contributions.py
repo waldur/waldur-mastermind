@@ -1844,6 +1844,197 @@ def unanswered_required_questions(instance):
     return checklist.questions.filter(id__in=shown_required - answered)
 
 
+def form_blocks_completion(call_step) -> bool:
+    """Whether the step's form, unanswered, stops completing it: a required
+    one. A round step's form is answered in its round reports, which are
+    submitted only once it is, so it blocks nothing here."""
+    return bool(
+        call_step.checklist_id
+        and call_step.checklist_required
+        and not call_step.round_scoped
+    )
+
+
+def blocking_required_questions(instance, call_step=None):
+    """The required questions of the step's form left unanswered that stop
+    anyone completing it other than by declining, a call manager included
+    (``workflow_service._enforce_step_gates``): none unless the form is
+    required (``form_blocks_completion``). ``call_step`` is the instance's,
+    when the caller holds it."""
+    if not form_blocks_completion(call_step or instance.call_step):
+        return checklist_models.Question.objects.none()
+    return unanswered_required_questions(instance)
+
+
+def open_offering_slots(instance, call_step=None) -> int:
+    """How many requested offerings of a per-offering step are still to be
+    assessed: it completes, other than by declining, once each slot is in or
+    taken out of the work."""
+    if not (call_step or instance.call_step).per_requested_offering:
+        return 0
+    return instance.contributions.filter(
+        requested_offering__isnull=False, status__in=Statuses.OPEN
+    ).count()
+
+
+def has_own_work(call_step) -> bool:
+    return (
+        call_step.contributor_source_kind == ContributorSources.ASSIGNED_REVIEWERS
+        or call_step.collects_contributions
+    )
+
+
+def work_noun(call_step) -> str:
+    """What the step's gates count as its work (``gate_work``): a review on
+    a step of reviews or without contributors, a contribution otherwise."""
+    if call_step.contributor_source_kind == ContributorSources.ASSIGNED_REVIEWERS:
+        return "review"
+    return "contribution" if call_step.collects_contributions else "review"
+
+
+def gate_work(instance, call_step=None):
+    """The submitted reviews a step's gates read, how much work came in, and
+    what to call it.
+
+    On a step with contributors, this step's own work; on a step without,
+    the proposal's submitted reviews, as before steps had contributions.
+    """
+    call_step = call_step or instance.call_step
+    if call_step.contributor_source_kind == ContributorSources.ASSIGNED_REVIEWERS:
+        # A reviewer's contribution is their review.
+        submitted = models.Review.objects.filter(
+            contribution__proposal_step=instance,
+            contribution__status=Statuses.SUBMITTED,
+            state=models.Review.States.SUBMITTED,
+        )
+        return submitted, submitted.count(), f"{work_noun(call_step)}s"
+    if call_step.collects_contributions:
+        submitted_contributions = counted_contributions(instance)
+        submitted = models.Review.objects.filter(
+            contribution__in=submitted_contributions,
+            state=models.Review.States.SUBMITTED,
+        )
+        return submitted, submitted_contributions.count(), f"{work_noun(call_step)}s"
+    submitted = instance.proposal.review_set.filter(
+        state=models.Review.States.SUBMITTED
+    )
+    return submitted, submitted.count(), f"{work_noun(call_step)}s"
+
+
+def work_shortfall(instance, call_step=None, work=None):
+    """``(count, required, noun)`` while the step has less work in than its
+    ``min_contributions`` (``gate_work``, or ``work`` where the caller has
+    it), which stops completing it other than by declining; None
+    otherwise."""
+    call_step = call_step or instance.call_step
+    required = call_step.min_contributions
+    if required is None:
+        return None
+    _, count, noun = work or gate_work(instance, call_step)
+    return (count, required, noun) if count < required else None
+
+
+def format_score(score) -> str:
+    return "none yet" if score is None else f"{float(score):.2f}"
+
+
+def gate_score(instance, call_step=None, work=None):
+    """The score ``instance``'s ``min_score_threshold`` is checked against,
+    and the input step instance it comes from (None: not an input step).
+
+    A step without contributors that reads input steps takes the score of
+    the latest completed input step that has one (``step_score``): a
+    consensus grading made after the experts' reviews outranks them, and
+    the reviews count when no grading was made. Otherwise -- no input step
+    scored the proposal, the step has none, or it has work of its own -- the
+    average of the reviews ``gate_work`` reads (``work`` where the caller
+    has it), as before.
+    """
+    call_step = call_step or instance.call_step
+    if not has_own_work(call_step):
+        for source in reversed(list(input_instances(instance))):
+            if source.status != WorkflowStepInstanceStatuses.COMPLETED:
+                continue
+            score = step_score(source)
+            if score is not None:
+                return score, source
+    submitted, _, _ = work or gate_work(instance, call_step)
+    return submitted.aggregate(avg=Avg("summary_score"))["avg"], None
+
+
+def score_shortfall(instance, call_step=None, work=None):
+    """``(score, source, threshold)`` while the step's score (``gate_score``,
+    given ``work`` where the caller has it) is below its
+    ``min_score_threshold``, which stops completing it other than by
+    declining; None otherwise."""
+    call_step = call_step or instance.call_step
+    threshold = call_step.min_score_threshold
+    if threshold is None:
+        return None
+    score, source = gate_score(instance, call_step, work)
+    if score is None or score < threshold:
+        return score, source, threshold
+    return None
+
+
+def can_be_declined(call_step) -> bool:
+    """Whether completing the step may decline the proposal: that outcome
+    passes every gate of ``workflow_service._enforce_step_gates``."""
+    return WorkflowStepOutcomes.DECLINED in call_step.allowed_outcomes
+
+
+def completion_conditions(call_step, reads_score=False) -> list[str]:
+    """What the step's settings require before anyone completes it other than
+    by declining, each to follow "once": the gates of
+    ``workflow_service._enforce_step_gates`` past its form -- its requested
+    offerings assessed, a minimum of work in and, for a reader of the step's
+    score (``reads_score``), a minimum score.
+
+    From the settings alone, never from where the step stands: the reason
+    a step waits is read by its evaluators too, who may not learn whether
+    its score passes, nor how their peers' work stands. Nor whether the step
+    has a score threshold at all, as its settings show the call team alone
+    (``permissions.user_can_view_step_scores``): without ``reads_score``
+    the score is left out entirely.
+    """
+    conditions = []
+    if call_step.per_requested_offering:
+        conditions.append("the requested offerings are assessed")
+    minimum = call_step.min_contributions
+    if minimum:
+        noun = work_noun(call_step)
+        conditions.append(
+            f"a {noun} is submitted"
+            if minimum == 1
+            else f"{minimum} {noun}s are submitted"
+        )
+    if reads_score and call_step.min_score_threshold is not None:
+        conditions.append(
+            f"its score reaches {format_score(call_step.min_score_threshold)}"
+        )
+    return conditions
+
+
+def completion_may_be_gated(call_step) -> bool:
+    """Whether the step's settings let a gate stop a call manager acting on
+    it at all, for a list that cannot afford the queries.
+
+    A required form does, whatever the outcome: homeport disables
+    completing the step until it is answered. Every other gate
+    (``completion_conditions``) leaves declining open, so it holds the
+    manager only on a step that cannot be declined.
+    """
+    if form_blocks_completion(call_step):
+        return True
+    if can_be_declined(call_step):
+        return False
+    return bool(
+        call_step.per_requested_offering
+        or call_step.min_contributions
+        or call_step.min_score_threshold is not None
+    )
+
+
 def adopt_proposal_answers(proposal):
     """Move answers to a step's form kept on the proposal into contributions.
 
@@ -2537,12 +2728,77 @@ def _teamless_open_offerings(instance):
     ]
 
 
-def _completer_missing(instance) -> str | None:
-    """Why nobody holding the step's completer role can complete it, or None."""
+def _listed(items) -> str:
+    """``items`` as an English list: "a", "a and b", "a, b and c"."""
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def _only_a_manager_can_complete(instance, reason, way=None, reads_score=False) -> str:
+    """Why only a call manager can complete the step -- ``reason`` its
+    completer cannot -- with the way forward: ``way``, or the manager
+    completing it once its settings allow (``completion_conditions``, the
+    score among them only for a reader of it: ``reads_score``).
+
+    While required questions of its form are unanswered
+    (``blocking_required_questions``), only ``way`` is offered: declining
+    passes that gate too, but homeport disables completing the step
+    whatever the outcome. That is the one thing read from where the step
+    stands, and every reader of the step sees it in its checklist status.
+    Otherwise, on a step that can be declined, the manager may decline it
+    at any time, as declining passes every other gate.
+    """
+    call_step = instance.call_step
+    if blocking_required_questions(instance, call_step).exists():
+        until = "its required questions are answered"
+        if way is None:
+            return (
+                f"{reason}, so only a call manager can complete this step, and "
+                f"only once {until}."
+            )
+        return (
+            f"{reason}: {way}. A call manager can complete this step only once {until}."
+        )
+    conditions = completion_conditions(call_step, reads_score)
+    if conditions and can_be_declined(call_step):
+        # Declining passes every gate past the form.
+        otherwise = f"complete it with another outcome once {_listed(conditions)}"
+        if way is None:
+            return (
+                f"{reason}, so only a call manager can act on this step: "
+                f"decline it at any time, or {otherwise}."
+            )
+        return (
+            f"{reason}: {way}. A call manager can also decline this step at "
+            f"any time, or {otherwise}."
+        )
+    if not conditions:
+        when = ""
+    elif way is None:
+        when = f", and only once {_listed(conditions)}"
+    else:
+        when = f" once {_listed(conditions)}"
+    if way is None:
+        return f"{reason}, so nobody but a call manager can complete this step{when}."
+    return (
+        f"{reason}, so nobody but a call manager can complete this step: {way}, "
+        f"or complete this step as a call manager{when}."
+    )
+
+
+def _completer_missing(instance, reads_score=False) -> str | None:
+    """Why nobody holding the step's completer role can complete it, or None,
+    for a reader of the step's score or not (``reads_score``)."""
+
+    def only_a_manager(reason, way=None):
+        return _only_a_manager_can_complete(
+            instance, reason, way, reads_score=reads_score
+        )
+
     call_step = instance.call_step
     proposal = instance.proposal
     completer = call_step.completer
     call = proposal.round.call
+    signature = "record their contract's signature"
     if completer in _CALL_ROLE_LABELS:
         role_name = proposal_permissions.RESPONSIBLE_ROLE_TO_CALL_ROLE[completer]
         holders = call_team.role_holders(call, role_name, proposal.round)
@@ -2555,17 +2811,14 @@ def _completer_missing(instance) -> str | None:
                     pk__in=expert_contracts.signed_user_ids(call, proposal.round)
                 ).exists()
             ):
-                return (
-                    f"No {label} has a signed expert contract for the proposal's "
-                    "round, so nobody but a call manager can complete this "
-                    "step: record their contract's signature, or complete the "
-                    "step as a call manager."
+                return only_a_manager(
+                    f"No {label} has a signed expert contract for the proposal's round",
+                    signature,
                 )
             return None
-        return (
-            f"Nobody holds the {label} role for the proposal's round, so nobody "
-            f"but a call manager can complete this step: add a {label} in the "
-            "Team tab, or complete the step as a call manager."
+        return only_a_manager(
+            f"Nobody holds the {label} role for the proposal's round",
+            f"add a {label} in the Team tab",
         )
     if completer == ResponsibleRoles.PANEL_CHAIR:
         if proposal_permissions.panel_chair_ids(call, proposal):
@@ -2576,27 +2829,21 @@ def _completer_missing(instance) -> str | None:
             .exclude(pk__in=expert_contracts.signed_user_ids(call, proposal.round))
             .exists()
         ):
-            return (
+            return only_a_manager(
                 "The panel chair or vice-chair has no signed expert contract "
-                "for the proposal's round, so nobody but a call manager can "
-                "complete this step: record their contract's signature, or "
-                "complete the step as a call manager."
+                "for the proposal's round",
+                signature,
             )
-        return (
-            "The call has no panel chair or vice-chair able to act on this "
-            "proposal, so nobody but a call manager can complete this step: "
-            "set the panel chair in the call's Team tab, or complete the step "
-            "as a call manager."
+        return only_a_manager(
+            "The call has no panel chair or vice-chair able to act on this proposal",
+            "set the panel chair in the call's Team tab",
         )
     if completer == ResponsibleRoles.OFFERING_MANAGER:
         if proposal_permissions.offering_manager_user_ids_for_proposal(
             proposal, call_step
         ).exists():
             return None
-        return (
-            "No offering the proposal requests has a team, so nobody but a call "
-            "manager can complete this step."
-        )
+        return only_a_manager("No offering the proposal requests has a team")
     if completer == ResponsibleRoles.PROPOSAL_ROLE:
         role = call_step.completer_proposal_role
         if (
@@ -2611,27 +2858,28 @@ def _completer_missing(instance) -> str | None:
             .filter(awaits_expert_contract_annotated=True)
             .exists()
         ):
-            return (
+            return only_a_manager(
                 f"The holders of the role '{role.name}' have no signed expert "
-                "contract for the proposal's round, so nobody but a call "
-                "manager can complete this step: record their contract's "
-                "signature, or complete the step as a call manager."
+                "contract for the proposal's round",
+                signature,
             )
-        return (
-            f"Nobody holds the role '{role.name}' on this proposal, so nobody "
-            "but a call manager can complete this step: assign a holder, or "
-            "complete the step as a call manager."
+        return only_a_manager(
+            f"Nobody holds the role '{role.name}' on this proposal",
+            "assign a holder",
         )
     return None
 
 
-def why_step_waits(instance) -> str | None:
+def why_step_waits(instance, reads_score=False) -> str | None:
     """Why the active step ``instance`` cannot move on without someone being
     added or acting in another's place, or None when its own people can.
 
     Each reason names the way forward, for the call manager who reads it on
     the proposal. A step simply waiting for its contributors' work is not
-    stalled and gives no reason.
+    stalled and gives no reason. The step's score threshold is named only
+    to a reader of its score (``reads_score``,
+    ``permissions.user_can_view_step_scores``); the evaluators taking part
+    in the step read the rest.
     """
     if instance.status != WorkflowStepInstanceStatuses.ACTIVE:
         return None
@@ -2713,7 +2961,7 @@ def why_step_waits(instance) -> str | None:
                 "are in and no reviewer is working on the proposal: assign more "
                 "reviewers to it with Create review."
             )
-    return _completer_missing(instance)
+    return _completer_missing(instance, reads_score)
 
 
 def reviewers_short_ahead(instance) -> str | None:

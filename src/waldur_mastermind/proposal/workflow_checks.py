@@ -1845,7 +1845,7 @@ def empty_reviewer_pool(context):
 
 def _reads_proposal_reviews(step):
     """Whether the step's gates count the proposal's reviews rather than
-    work of its own (``workflow_service._gate_work``)."""
+    work of its own (``contributions.gate_work``)."""
     return step["contributors"]["source"] == ContributorSources.NONE
 
 
@@ -1980,7 +1980,7 @@ def per_offering_minimum(context):
 )
 def score_gate_without_scores(context):
     """A score threshold on a step without contributors reads its input
-    steps' scores or the proposal's reviews (``workflow_service.gate_score``):
+    steps' scores or the proposal's reviews (``contributions.gate_score``):
     with neither, every proposal scores nothing and stops there."""
     findings = []
     for step in context.enabled:
@@ -2041,7 +2041,7 @@ def _may_score_by_ratings(context, step):
 def _gate_may_read_ratings(context, step):
     """Whether ``step``'s score threshold may be checked against rating
     answers: a step without work of its own reads its input steps' scores
-    first (``workflow_service.gate_score``)."""
+    first (``contributions.gate_score``)."""
     return _reads_proposal_reviews(step) and any(
         (source := context.by_key.get(key))
         and source["enabled"]

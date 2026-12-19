@@ -14971,7 +14971,9 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
             return None
         if not self._context_flag("can_view_internal_notes", obj):
             return None
-        return contributions.why_step_waits(obj)
+        return contributions.why_step_waits(
+            obj, reads_score=self._context_flag("can_view_step_scores", obj)
+        )
 
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_awaiting_lead(self, obj):
