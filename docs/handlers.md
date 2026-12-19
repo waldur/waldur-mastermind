@@ -432,6 +432,7 @@ td:nth-child(4) {
 | Handler Name | Signal Type | Sender | Description |
 |--------------|-------------|--------|-------------|
 | `_record` | `Django Signal (post_save)` | `logging.EmailLog` | No description |
+| `accrue_affiliate_fees_when_invoice_is_finalized` | `Django Signal (post_save)` | `invoices.Invoice` | Accrue affiliate fees when an invoice's state changes to CREATED. |
 | `add_award` | `Custom Signal (pre_serializer_fields)` | `OrderDetailsSerializer` | No description |
 | `add_awarded_proposal` | `Custom Signal (pre_serializer_fields)` | `ProjectSerializer` | No description |
 | `add_call_managing_organization_uuid` | `Custom Signal (pre_serializer_fields)` | `CustomerSerializer` | Add a call managing organization UUID field to the serializer. |
@@ -520,7 +521,6 @@ td:nth-child(4) {
 | `close_service_accounts_on_project_deletion` | `Django Signal (pre_delete)` | `structure.Project` | Close service accounts associated with a project when the project is deleted. |
 | `create_carried_over_usage_if_invoice_has_been_created` | `Django Signal (post_save)` | `invoices.Invoice` | Materialize usage for the new billing period from the previous one. |
 | `create_checklist_completion` | `Django Signal (post_save)` | `proposal.Proposal` | Create checklist completion tracking when proposal is created. |
-| `create_checklist_completions_for_existing_users` | `Django Signal (post_save)` | `marketplace.Offering` | Manage checklist completions for existing OfferingUsers when compliance changes. |
 | `create_default_retention_policy` | `Unknown Signal` | `—` | The policy definitions without one fall back to. |
 | `create_feedback_if_issue_has_been_resolved` | `Django Signal (post_save)` | `support.Issue` | Create feedback request when support issue transitions to resolved state. |
 | `create_issue_for_pending_support_order` | `Django Signal (post_save)` | `marketplace.Order` | Create a support ticket in the background when a support offering order |
@@ -534,11 +534,8 @@ td:nth-child(4) {
 | `create_offering_component_for_volume_type` | `Django Signal (post_save)` | `openstack.VolumeType` | Create marketplace offering component when OpenStack volume type is created. |
 | `create_offering_from_tenant` | `Django Signal (post_save)` | `openstack.Tenant` | No description |
 | `create_offering_user_checklist_completions` | `Django Signal (post_save)` | `marketplace.OfferingUser` | Create checklist completions for OfferingUser when created. |
-| `create_offering_user_for_openportal_remote_user` | `Custom Signal (openportal_remote_association_created)` | `waldur_openportal.RemoteAllocation` | No description |
-| `create_offering_user_for_openportal_user` | `Custom Signal (openportal_association_created)` | `waldur_openportal.Allocation` | No description |
 | `create_offering_user_for_rancher_user` | `Django Signal (post_save)` | `waldur_rancher.RancherUser` | No description |
 | `create_offering_users_if_order_is_valid` | `Django Signal (post_save)` | `marketplace.Order` | Create offering users for all project members when order reaches PENDING_PROVIDER or EXECUTING. |
-| `create_offering_users_when_allowed` | `Django Signal (post_save)` | `marketplace.Offering` | Create the accounts an offering could not create until now. |
 | `create_offering_users_when_project_role_granted` | `Custom Signal (role_granted)` | `—` | Schedule task to create or restore offering users when project role is granted. |
 | `create_offering_users_when_resource_recovers` | `Django Signal (post_save)` | `marketplace.Resource` | Create the accounts of members added while the resource was not OK. |
 | `create_price_estimate` | `Django Signal (post_save)` | `structure.Project` | Create price estimate when customer or project is created. |
@@ -565,22 +562,16 @@ td:nth-child(4) {
 | `delete_stale_price_estimate` | `Django Signal (pre_delete)` | `structure.Project` | Delete price estimates when customer or project is deleted. |
 | `delete_stale_price_estimate` | `Django Signal (pre_delete)` | `structure.Customer` | Delete price estimates when customer or project is deleted. |
 | `disable_archived_service_settings_without_existing_resource` | `Django Signal (post_save)` | `marketplace.Resource` | Disable archived service settings if there are no existing resources. |
-| `disable_service_settings_without_existing_resource_when_archived` | `Django Signal (post_save)` | `marketplace.Offering` | Disable service settings without existing resources when an offering is archived. |
 | `dispatch_routing_on_issue_create` | `Django Signal (post_save)` | `support.Issue` | Dispatch routing task when an issue is created or a resource is attached. |
-| `drop_offering_user_for_openportal_remote_user` | `Custom Signal (openportal_remote_association_deleted)` | `waldur_openportal.RemoteAllocation` | No description |
-| `drop_offering_user_for_openportal_user` | `Custom Signal (openportal_association_deleted)` | `waldur_openportal.Allocation` | No description |
 | `drop_offering_user_for_rancher_user` | `Django Signal (pre_delete)` | `waldur_rancher.RancherUser` | No description |
 | `emit_call_state_changed` | `Django Signal (post_save)` | `proposal.Call` | No description |
-| `emit_invoice_created_event` | `Django Signal (post_save)` | `invoices.Invoice` | Emit invoice created signal when invoice state changes to CREATED. |
 | `emit_proposal_state_changed` | `Django Signal (post_save)` | `proposal.Proposal` | No description |
-| `enable_service_settings_when_not_archived` | `Django Signal (post_save)` | `marketplace.Offering` | Enable service settings when an offering is not archived. |
 | `enable_service_settings_with_existing_resource` | `Django Signal (post_save)` | `marketplace.Resource` | Enable service settings if there are existing resources. |
 | `encrypt_secret_options_on_raw_save` | `Django Signal (pre_save)` | `marketplace.Offering` | Encrypt secret_options on a raw save (django-reversion revert, loaddata). |
 | `end_evaluation_on_joining_team` | `Custom Signal (role_granted)` | `—` | Whoever joins a proposal's applicant team stops evaluating it. |
 | `end_evaluator_roles_on_call_role_revoked` | `Custom Signal (role_revoked)` | `—` | Whoever loses a role on a call -- taken away, or lapsed and swept by |
 | `end_evaluator_roles_on_chair_change` | `Django Signal (post_save)` | `proposal.CallPanel` | A panel's chair replaced, or cleared, loses the roles held as its |
 | `end_evaluator_roles_on_leaving_panel` | `Django Signal (m2m_changed)` | `CallPanel_members` | Whoever is taken off a call's panel loses the evaluator roles they |
-| `evaluate_usage_limit_on_action_change` | `Django Signal (post_save)` | `marketplace.Offering` | Re-evaluate an offering's resources when its action on usage limit changes. |
 | `evaluate_usage_limit_on_component_change` | `Django Signal (post_save)` | `marketplace.OfferingComponent` | Re-evaluate an offering's resources when a component's limit_amount changes. |
 | `evaluate_usage_limit_on_daily_usage_report` | `Django Signal (post_save)` | `marketplace.ComponentDailyUsage` | Re-evaluate a resource with spending limits when a day's usage changes. |
 | `evaluate_usage_limit_on_resource_limit_change` | `Django Signal (post_save)` | `marketplace.Resource` | Re-evaluate a resource's usage-limit restriction when its limits change. |
@@ -588,7 +579,6 @@ td:nth-child(4) {
 | `evaluate_usage_policies_when_usage_billed` | `Custom Signal (component_usage_billed)` | `marketplace.ComponentUsage` | Listens to ``invoices.signals.component_usage_billed``: the handlers |
 | `follow_call_chairs_for_discussions` | `Django Signal (post_save)` | `proposal.Call` | The call's panel chair or vice-chair changed. |
 | `follow_discussion_settings` | `Django Signal (post_save)` | `proposal.CallWorkflowStep` | A step whose discussion is switched off closes its open discussions, |
-| `follow_grace_windows_when_offering_grace_changes` | `Django Signal (post_save)` | `marketplace.Offering` | Apply a changed offering grace length now, not on the next daily run. |
 | `follow_panel_for_discussions` | `Django Signal (post_save)` | `proposal.CallPanel` | A panel added to the call, or its chair changed (as |
 | `follow_proposal_for_discussions` | `Django Signal (post_save)` | `proposal.Proposal` | A proposal rejected or withdrawn closes its discussions; one moved to |
 | `follow_step_for_discussions` | `Django Signal (post_save)` | `proposal.ProposalWorkflowStepInstance` | A proposal's step that is no longer active closes its discussion, and |
@@ -602,10 +592,7 @@ td:nth-child(4) {
 | `handler` | `Django Signal (post_save)` | `marketplace.Resource` | No description |
 | `handler` | `Django Signal (post_save)` | `invoices.InvoiceItem` | No description |
 | `import_instances_and_volumes_if_tenant_has_been_imported` | `Custom Signal (resource_imported)` | `openstack.Tenant` | No description |
-| `import_instances_and_volumes_if_tenant_has_been_imported` | `Custom Signal (tenant_pull_succeeded)` | `openstack.Tenant` | No description |
-| `import_new_instances_and_volumes_on_tenant_resources_pulled` | `Custom Signal (tenant_resources_pulled)` | `openstack.Tenant` | No description |
 | `import_resource_metadata_when_resource_is_created` | `Django Signal (post_save)` | `marketplace.Resource` | Import OpenStack resource metadata when marketplace resource is created |
-| `import_usage_on_tenant_quotas_pulled` | `Custom Signal (tenant_quotas_pulled)` | `openstack.Tenant` | No description |
 | `init_resource_parent` | `Django Signal (post_save)` | `marketplace.Resource` | Initialize the parent resource for a newly created resource. |
 | `join_pool_on_role_grant` | `Custom Signal (role_granted)` | `—` | Whoever is given the reviewer role on the call, or on a round of it, |
 | `leave_pool_on_role_revoke` | `Custom Signal (role_revoked)` | `—` | Whoever loses the reviewer role on the call, or on a round of it, is |
@@ -661,7 +648,6 @@ td:nth-child(4) {
 | `notify_users_about_tos_update_signal` | `Django Signal (post_save)` | `marketplace.OfferingTermsOfService` | Notify users when ToS is updated and requires re-consent. |
 | `offering_component_has_been_created_or_updated` | `Django Signal (post_save)` | `marketplace.OfferingComponent` | Log offering component creation and updates. |
 | `offering_component_has_been_deleted` | `Django Signal (post_delete)` | `marketplace.OfferingComponent` | Log offering component deletion. |
-| `offering_has_been_created_or_updated` | `Django Signal (post_save)` | `marketplace.Offering` | Log offering creation and updates. |
 | `on_history_export_deleted` | `Django Signal (post_delete)` | `matrix_chat.MatrixHistoryExport` | No description |
 | `on_order_state_changed` | `Django Signal (post_save)` | `marketplace.Order` | Notify the project's Matrix room when an order is approved, completed, or rejected. |
 | `on_project_created` | `Django Signal (post_save)` | `structure.Project` | Provision a Matrix room for a newly created project, when opted in. |
@@ -676,7 +662,6 @@ td:nth-child(4) {
 | `plan_component_has_been_updated` | `Django Signal (post_save)` | `marketplace.PlanComponent` | Log plan component updates. |
 | `plan_has_been_created_or_updated` | `Django Signal (post_save)` | `marketplace.Plan` | Log plan creation, update, and archiving events. |
 | `populate_volume_metadata_on_resource_creation` | `Django Signal (post_save)` | `marketplace.Resource` | No description |
-| `process_affiliate_fees` | `Custom Signal (invoice_created)` | `invoices.Invoice` | Accrue affiliate fees when an invoice is finalized. |
 | `process_invitations_and_orders_when_project_start_date_is_unset` | `Django Signal (post_save)` | `structure.Project` | Process pending invitations and orders when a project's start date is unset. |
 | `process_invoice_item` | `Django Signal (post_save)` | `invoices.InvoiceItem` | Process invoice item changes and update related price estimates. |
 | `project_credit_changed_handler` | `Django Signal (post_save)` | `invoices.ProjectCredit` | No description |
@@ -685,6 +670,7 @@ td:nth-child(4) {
 | `propagate_comment_to_parent` | `Django Signal (post_save)` | `support.Comment` | Propagate new public comments from child issues back to parent issues. |
 | `protect_pool_holding_project_group_gids` | `Django Signal (pre_delete)` | `marketplace.PosixIdPool` | Refuse to delete a pool on its own while project groups hold GIDs from it. |
 | `publish_after_save` | `Django Signal (post_save)` | `marketplace.Resource` | ``post_save`` receiver: publish what this save of ``instance`` was, |
+| `publish_after_save` | `Django Signal (post_save)` | `marketplace.Offering` | ``post_save`` receiver: publish what this save of ``instance`` was. |
 | `purge_offering_role_groups_on_scope_delete` | `Django Signal (post_delete)` | `marketplace.Resource` | Drop OfferingRoleGroup rows that pointed at a now-deleted scope. |
 | `purge_offering_role_groups_on_scope_delete` | `Django Signal (post_delete)` | `marketplace.ResourceProject` | Drop OfferingRoleGroup rows that pointed at a now-deleted scope. |
 | `reconcile_offering_profile_on_offering_changed` | `Django Signal (post_save)` | `marketplace.Offering` | When an Offering is saved, schedule a reconciliation task. Cheap |
@@ -768,14 +754,16 @@ td:nth-child(4) {
 | `set_mtu_when_network_has_been_created` | `Django Signal (post_save)` | `openstack.Network` | No description |
 | `set_project_name_on_invoice_item_creation` | `Django Signal (post_save)` | `invoices.InvoiceItem` | No description |
 | `set_tax_percent_on_invoice_creation` | `Django Signal (pre_save)` | `invoices.Invoice` | No description |
+| `settle_expert_contract_change` | `Django Signal (post_save)` | `proposal.ExpertContract` | An expert's contract created, signed or unsigned, or deleted, on a |
+| `settle_expert_contract_change` | `Django Signal (post_delete)` | `proposal.ExpertContract` | An expert's contract created, signed or unsigned, or deleted, on a |
 | `settle_slots_on_call_role_revoked` | `Custom Signal (role_revoked)` | `—` | Whoever loses a role on a call -- taken away, or lapsed and swept by |
 | `settle_slots_on_conflict` | `Django Signal (post_save)` | `proposal.ConflictOfInterest` | Settle the conflicted person's slots on the proposal's steps of an |
+| `settle_slots_on_contract_requirement` | `Django Signal (post_save)` | `proposal.Call` | A call's ``requires_expert_contract`` switched: every role held on it |
 | `soft_delete_resource_projects_when_resource_is_terminated` | `Django Signal (post_save)` | `marketplace.Resource` | Cascade Resource → TERMINATED into a soft-delete of its child ResourceProjects. |
 | `sync_aggregate_offerings_of_organization_groups` | `Django Signal (m2m_changed)` | `Offering_organization_groups` | Organization groups are saved after the offering, so follow them too. |
 | `sync_aggregate_offerings_of_tenant_offering` | `Django Signal (post_save)` | `marketplace.Offering` | A tenant offering's VM and volume catalog entries follow it. |
 | `sync_component_user_usage_when_allocation_user_usage_is_submitted` | `Django Signal (post_save)` | `waldur_openportal.AllocationUserUsage` | No description |
 | `sync_current_usages_from_component_usage` | `Django Signal (post_save)` | `marketplace.ComponentUsage` | Update resource.current_usages for the saved component. |
-| `sync_instance_metrics` | `Django Signal (post_save)` | `marketplace.Offering` | Keep the tenants' instance and volume offerings in step with the provider. |
 | `sync_limits` | `Django Signal (post_save)` | `marketplace.Resource` | Synchronize resource limits. |
 | `sync_offering_resource_options` | `Django Signal (post_save)` | `marketplace.Offering` | No description |
 | `sync_permission_with_remote` | `Custom Signal (role_granted)` | `—` | No description |
@@ -789,7 +777,6 @@ td:nth-child(4) {
 | `synchronize_instance_after_pull` | `Django Signal (post_save)` | `openstack.Instance` | No description |
 | `synchronize_instance_hypervisor_hostname` | `Django Signal (post_save)` | `openstack.Instance` | No description |
 | `synchronize_instance_name` | `Django Signal (post_save)` | `openstack.Instance` | No description |
-| `synchronize_limits_when_storage_mode_is_switched` | `Django Signal (post_save)` | `marketplace.Offering` | No description |
 | `synchronize_ports` | `Django Signal (post_save)` | `openstack.Port` | No description |
 | `synchronize_ports_on_delete` | `Django Signal (post_delete)` | `openstack.Port` | No description |
 | `synchronize_resource_metadata_on_delete` | `Django Signal (post_delete)` | `waldur_openportal.Allocation` | Synchronize resource metadata on delete. |
@@ -808,10 +795,8 @@ td:nth-child(4) {
 | `synchronize_resource_metadata_on_save` | `Django Signal (post_save)` | `waldur_vmware.VirtualMachine` | Synchronize resource metadata on save. |
 | `synchronize_router_backend_metadata` | `Django Signal (post_save)` | `openstack.Router` | No description |
 | `synchronize_tenant_name` | `Django Signal (post_save)` | `openstack.Tenant` | No description |
-| `synchronize_volume_metadata_on_pull` | `Custom Signal (resource_pulled)` | `openstack.Volume` | No description |
 | `synchronize_volume_metadata_on_resource_post_save` | `Django Signal (post_save)` | `marketplace.Resource` | No description |
 | `synchronize_volume_metadata_on_save` | `Django Signal (post_save)` | `openstack.Volume` | No description |
-| `tenant_does_not_exist_in_backend` | `Custom Signal (tenant_does_not_exist_in_backend)` | `openstack.Tenant` | No description |
 | `terminate_resource` | `Django Signal (pre_delete)` | `waldur_openportal.Allocation` | Terminate a resource. |
 | `terminate_resource` | `Django Signal (pre_delete)` | `waldur_openportal.RemoteAllocation` | Terminate a resource. |
 | `terminate_resource` | `Django Signal (pre_delete)` | `openstack.Instance` | Terminate a resource. |
@@ -840,7 +825,6 @@ td:nth-child(4) {
 | `update_external_addresses_on_external_subnet_change` | `Django Signal (post_save)` | `openstack.ExternalSubnet` | No description |
 | `update_external_addresses_on_external_subnet_delete` | `Django Signal (post_delete)` | `openstack.ExternalSubnet` | No description |
 | `update_floating_ip_external_addresses` | `Django Signal (post_save)` | `openstack.FloatingIP` | No description |
-| `update_instances_ip_external_addresses` | `Django Signal (post_save)` | `marketplace.Offering` | No description |
 | `update_invoice_item_on_project_name_update` | `Django Signal (post_save)` | `structure.Project` | No description |
 | `update_ip_addresses_on_floating_ip_delete` | `Django Signal (post_delete)` | `openstack.FloatingIP` | No description |
 | `update_ip_addresses_on_load_balancer_change` | `Django Signal (post_save)` | `openstack.LoadBalancer` | No description |
@@ -851,15 +835,12 @@ td:nth-child(4) {
 | `update_ip_addresses_on_router_delete` | `Django Signal (post_delete)` | `openstack.Router` | No description |
 | `update_maintenance_announcement_on_offering_change` | `Django Signal (post_save)` | `marketplace.MaintenanceAnnouncementOffering` | Update AdminAnnouncement when affected offerings change. |
 | `update_maintenance_announcement_on_offering_change` | `Django Signal (post_delete)` | `marketplace.MaintenanceAnnouncementOffering` | Update AdminAnnouncement when affected offerings change. |
-| `update_marketplace_resource_limits_when_vm_is_updated` | `Custom Signal (vm_updated)` | `—` | No description |
-| `update_offering_user_username_after_offering_settings_change` | `Django Signal (post_save)` | `marketplace.Offering` | Update offering user usernames after offering settings change. |
 | `update_offering_user_username_after_provider_settings_change` | `Django Signal (post_save)` | `marketplace.ServiceProvider` | Regenerate usernames on the provider's offerings that inherit a changed setting. |
 | `update_offering_user_username_after_user_change` | `Django Signal (post_save)` | `core.User` | Set new username for offering users after site_username in user details has been changed. |
 | `update_openstack_tenant_usages` | `Django Signal (post_save)` | `quotas.QuotaUsage` | No description |
 | `update_order_if_issue_was_complete` | `Django Signal (post_save)` | `support.Issue` | No description |
 | `update_remote_resource_end_date` | `Django Signal (post_save)` | `marketplace.Resource` | No description |
 | `update_remote_resource_options` | `Django Signal (post_save)` | `marketplace.Resource` | No description |
-| `update_resource_scope_availability_on_offering_state_change` | `Django Signal (post_save)` | `marketplace.Offering` | No description |
 | `update_resource_state_on_order_creation` | `Django Signal (post_save)` | `marketplace.Order` | Update resource state when an order is created. |
 | `update_resource_state_on_order_rejection_error_or_cancellation` | `Django Signal (post_save)` | `marketplace.Order` | Update resource state when an order is rejected, erred or canceled. |
 | `validate_resource_creation_against_cost_policies` | `Custom Signal (resource_creation_validation)` | `—` | Proactively validate that creating a resource won't violate any cost policy |
@@ -949,7 +930,7 @@ td:nth-child(4) {
 
 ## Summary
 
-Total unique handlers found: 865
+Total unique handlers found: 846
 
 - **waldur_auth_saml2**: 1 handlers
 - **waldur_auth_social**: 2 handlers
@@ -957,7 +938,7 @@ Total unique handlers found: 865
 - **waldur_core**: 361 handlers
 - **waldur_freeipa**: 13 handlers
 - **waldur_lexis**: 1 handlers
-- **waldur_mastermind**: 432 handlers
+- **waldur_mastermind**: 413 handlers
 - **waldur_openportal**: 10 handlers
 - **waldur_openstack**: 22 handlers
 - **waldur_openstack_replication**: 1 handlers

@@ -2248,6 +2248,9 @@ same as an unknown uuid, so its links and installation state stay as
 private as the offering.
 
 ``catalog_lookup`` is the path from the filtered model to its catalog.
+``offering_cpu_rows`` picks, from the offering's ``OfferingCpuRule``,
+the rows its catalog links allow by CPU, or leaves the rows whole when
+None.
 ``installed_expression`` builds, from an offering uuid, the same
 expression the serializer's ``installed`` field is computed from, so the
 filter and the field always agree: rows whose link does not track
