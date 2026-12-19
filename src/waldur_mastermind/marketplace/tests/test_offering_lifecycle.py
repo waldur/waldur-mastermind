@@ -5,14 +5,21 @@ from unittest import mock
 from django.db import transaction
 from rest_framework import test
 
+from waldur_core.checklist.enums import ChecklistTypes
+from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.core import events as domain_events
 from waldur_mastermind.marketplace.accounts import handlers as accounts_handlers
+from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
 from waldur_mastermind.marketplace.catalog import events
-from waldur_mastermind.marketplace.enums import OfferingStates
+from waldur_mastermind.marketplace.enums import (
+    OPENSTACK_TENANT_OFFERING,
+    OfferingStates,
+)
 from waldur_mastermind.marketplace.resources import handlers as resources_handlers
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace.tests.utils import real_on_commit
+from waldur_mastermind.marketplace.usage import handlers as usage_handlers
 from waldur_mastermind.marketplace_openstack import handlers as openstack_handlers
 
 S = OfferingStates
@@ -88,9 +95,26 @@ class OfferingPluginOptionsChangedTest(test.APITestCase):
         self.offering = factories.OfferingFactory(
             state=S.ACTIVE, plugin_options={"grace_period_days": 3}
         )
+        self.seen.clear()
 
-    def test_a_new_offering_announces_nothing(self):
-        self.assertEqual(self.seen, [])
+    def test_a_new_offering_announces_only_its_creation(self):
+        offering = factories.OfferingFactory(plugin_options={"grace_period_days": 3})
+
+        (event,) = self.seen
+        self.assertIsInstance(event, events.OfferingCreated)
+        self.assertIs(event.offering, offering)
+
+    def test_a_secret_options_change_carries_the_options_it_replaced(self):
+        self.offering.secret_options = {"token": "old"}
+        self.offering.save()
+        self.seen.clear()
+
+        self.offering.secret_options = {"token": "new"}
+        self.offering.save()
+
+        (event,) = self.seen
+        self.assertIsInstance(event, events.OfferingSecretOptionsChanged)
+        self.assertEqual(event.previous_secret_options, {"token": "old"})
 
     def test_a_change_carries_the_options_it_replaced(self):
         self.offering.plugin_options = {"grace_period_days": 5}
@@ -147,6 +171,109 @@ class OfferingPluginOptionsChangedTest(test.APITestCase):
         for callback in callbacks:
             callback()
         delay.assert_called_once_with(self.offering.pk)
+
+
+class OpenStackFollowersTest(test.APITestCase):
+    def test_the_openstack_followers_subscribe_in_the_transaction(self):
+        T = domain_events.Tier
+        created = {
+            s.handler: s.tier
+            for s in domain_events.subscriptions()
+            if s.handler
+            in (
+                openstack_handlers.sync_instance_metrics,
+                openstack_handlers.update_instances_ip_external_addresses,
+            )
+        }
+        self.assertEqual(
+            created,
+            {
+                openstack_handlers.sync_instance_metrics: T.IN_TRANSACTION,
+                openstack_handlers.update_instances_ip_external_addresses: T.IN_TRANSACTION,
+            },
+        )
+
+    @mock.patch(
+        "waldur_mastermind.marketplace_openstack.utils"
+        ".update_external_addresses_of_offering_floating_ips"
+    )
+    def test_a_created_tenant_offering_with_a_mapping_updates_its_ips(self, update):
+        offering = factories.OfferingFactory(
+            type=OPENSTACK_TENANT_OFFERING,
+            secret_options={
+                "ipv4_external_ip_mapping": [
+                    {"floating_ip": "10.0.0.1", "external_ip": "192.0.2.1"}
+                ]
+            },
+        )
+
+        update.assert_called_once_with(offering)
+
+
+class OfferingComplianceChecklistChangedTest(test.APITestCase):
+    def setUp(self):
+        self.seen = []
+        domain_events.subscribe_in_transaction(
+            events.OfferingComplianceChecklistChanged,
+            self.seen.append,
+            dispatch_uid="test-offering-checklist",
+        )
+        self.addCleanup(domain_events.unsubscribe, "test-offering-checklist")
+        self.offering = factories.OfferingFactory()
+        self.checklist = checklist_factories.ChecklistFactory(
+            checklist_type=ChecklistTypes.OFFERING_COMPLIANCE
+        )
+
+    @mock.patch.object(
+        accounts_tasks.create_checklist_completions_for_offering_users, "delay"
+    )
+    def test_setting_a_checklist_carries_none_before(self, delay):
+        self.offering.compliance_checklist = self.checklist
+        self.offering.save()
+
+        (event,) = self.seen
+        self.assertIsNone(event.previous_checklist_id)
+
+    @mock.patch.object(
+        accounts_tasks.remove_checklist_completions_for_offering_users, "delay"
+    )
+    @mock.patch.object(
+        accounts_tasks.create_checklist_completions_for_offering_users, "delay"
+    )
+    def test_clearing_a_checklist_carries_its_id(self, create, remove):
+        self.offering.compliance_checklist = self.checklist
+        self.offering.save()
+
+        self.offering.compliance_checklist = None
+        self.offering.save()
+
+        self.assertEqual(self.seen[-1].previous_checklist_id, self.checklist.id)
+        remove.assert_called_once_with(
+            offering_id=self.offering.id, checklist_id=self.checklist.id
+        )
+
+    def test_the_followers_subscribe_in_the_transaction(self):
+        T = domain_events.Tier
+        checklist_tiers = {
+            s.handler: s.tier
+            for s in domain_events.subscriptions(
+                events.OfferingComplianceChecklistChanged
+            )
+        }
+        self.assertEqual(
+            checklist_tiers[
+                accounts_handlers.create_checklist_completions_for_existing_users
+            ],
+            T.IN_TRANSACTION,
+        )
+        options_tiers = {
+            s.handler: s.tier
+            for s in domain_events.subscriptions(events.OfferingPluginOptionsChanged)
+        }
+        self.assertEqual(
+            options_tiers[usage_handlers.evaluate_usage_limit_on_action_change],
+            T.IN_TRANSACTION,
+        )
 
 
 class ResourceScopeAvailabilityTest(test.APITestCase):

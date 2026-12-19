@@ -453,7 +453,19 @@ without is in place, in its tier (`waldur_core.core.events.subscriptions()`).
   creates the accounts a newly allowed offering could not create on commit;
   `resources` applies a changed grace length on commit; `marketplace_openstack`
   re-imports a tenant's limits when its storage mode switches, in the
-  transaction. Each compares the setting it follows.
+  transaction; `usage` re-evaluates the resources' usage-limit restrictions
+  when the action on a usage limit changes, in the transaction. Each compares
+  the setting it follows.
+- `catalog.events.OfferingCreated` and `catalog.events.OfferingSecretOptionsChanged`,
+  published the same way when an offering is first saved and when a save
+  changes its secret options. `marketplace_openstack` brings a new tenant's
+  instance and volume offerings and their metrics into step, and points the
+  floating IPs of a tenant offering at its external IP mapping, in the
+  transaction.
+- `catalog.events.OfferingComplianceChecklistChanged`, published the same way
+  when a save changes the compliance checklist an offering's users fill in.
+  `accounts` queues the creation, removal or replacement of their checklist
+  completions, in the transaction.
 - `orders.events.ResourceProvisioned`, `ResourceLimitsApplied` and
   `OrderInfoSet`, published by `orders.services` when a create or restore
   order succeeds, a limit update or renewal order applies its limits, and one

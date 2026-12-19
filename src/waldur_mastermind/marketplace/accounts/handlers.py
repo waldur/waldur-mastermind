@@ -198,76 +198,55 @@ def create_offering_user_checklist_completions(
 
 
 def create_checklist_completions_for_existing_users(
-    sender, instance: Offering, created=False, **kwargs
+    event: catalog_events.OfferingComplianceChecklistChanged,
 ):
-    """Manage checklist completions for existing OfferingUsers when compliance changes."""
-    if created:
-        return  # New offerings are handled by the OfferingUser creation handler
+    """Manage checklist completions for existing OfferingUsers when compliance changes.
 
-    # Check if compliance_checklist changed
-    if not instance.tracker.has_changed("compliance_checklist"):
-        return
-
-    old_checklist = instance.tracker.previous("compliance_checklist")
-    new_checklist = instance.compliance_checklist
+    Subscribed in the transaction to
+    ``catalog.events.OfferingComplianceChecklistChanged``. New offerings are
+    handled by the OfferingUser creation handler.
+    """
+    offering = event.offering
+    old_checklist_id = event.previous_checklist_id
+    new_checklist = offering.compliance_checklist
 
     # Handle different scenarios
-    if old_checklist is None and new_checklist is not None:
+    if old_checklist_id is None and new_checklist is not None:
         # Adding compliance checklist (None → checklist)
         accounts_tasks.create_checklist_completions_for_offering_users.delay(
-            offering_id=instance.id, checklist_id=new_checklist.id
+            offering_id=offering.id, checklist_id=new_checklist.id
         )
         logger.info(
             "Queued background task to create checklist completions for offering %s with checklist %s",
-            instance.name,
+            offering.name,
             new_checklist.name,
         )
 
-    elif old_checklist is not None and new_checklist is None:
+    elif old_checklist_id is not None and new_checklist is None:
         # Removing compliance checklist (checklist → None)
-        # old_checklist might be an ID, so get the object if needed
-        old_checklist_id = (
-            old_checklist if isinstance(old_checklist, int) else old_checklist.id
-        )
-        old_checklist_name = (
-            old_checklist.name
-            if hasattr(old_checklist, "name")
-            else f"Checklist ID {old_checklist_id}"
-        )
-
         accounts_tasks.remove_checklist_completions_for_offering_users.delay(
-            offering_id=instance.id, checklist_id=old_checklist_id
+            offering_id=offering.id, checklist_id=old_checklist_id
         )
         logger.info(
             "Queued background task to remove checklist completions for offering %s with old checklist %s",
-            instance.name,
-            old_checklist_name,
+            offering.name,
+            f"Checklist ID {old_checklist_id}",
         )
 
-    elif old_checklist is not None and new_checklist is not None:
-        # Handle both ID and object cases for comparison
-        old_checklist_id = (
-            old_checklist if isinstance(old_checklist, int) else old_checklist.id
-        )
+    elif old_checklist_id is not None and new_checklist is not None:
         new_checklist_id = new_checklist.id
 
         if old_checklist_id != new_checklist_id:
             # Changing checklist (checklist_A → checklist_B)
-            old_checklist_name = (
-                old_checklist.name
-                if hasattr(old_checklist, "name")
-                else f"Checklist ID {old_checklist_id}"
-            )
-
             accounts_tasks.replace_checklist_completions_for_offering_users.delay(
-                offering_id=instance.id,
+                offering_id=offering.id,
                 old_checklist_id=old_checklist_id,
                 new_checklist_id=new_checklist_id,
             )
             logger.info(
                 "Queued background task to replace checklist completions for offering %s: %s → %s",
-                instance.name,
-                old_checklist_name,
+                offering.name,
+                f"Checklist ID {old_checklist_id}",
                 new_checklist.name,
             )
 

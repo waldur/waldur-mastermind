@@ -389,15 +389,17 @@ class MarketplaceOpenStackConfig(AppConfig):
             "sync_aggregate_offerings_of_organization_groups",
         )
 
-        signals.post_save.connect(
+        domain_events.subscribe_in_transaction(
+            catalog_events.OfferingCreated
+            | catalog_events.OfferingPluginOptionsChanged,
             handlers.sync_instance_metrics,
-            sender=catalog_models.Offering,
             dispatch_uid="waldur_mastermind.marketplace_openstack.sync_instance_metrics",
         )
 
-        signals.post_save.connect(
+        domain_events.subscribe_in_transaction(
+            catalog_events.OfferingCreated
+            | catalog_events.OfferingSecretOptionsChanged,
             handlers.update_instances_ip_external_addresses,
-            sender=catalog_models.Offering,
             dispatch_uid="waldur_mastermind.marketplace_openstack."
             "update_instances_ip_external_addresses",
         )

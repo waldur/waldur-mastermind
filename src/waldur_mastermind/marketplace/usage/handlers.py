@@ -1,6 +1,7 @@
 from django.db import transaction
 from django.db.models import F
 
+from waldur_mastermind.marketplace.catalog import events as catalog_events
 from waldur_mastermind.marketplace.catalog.models import Offering, OfferingComponent
 from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
 from waldur_mastermind.marketplace.enums import (
@@ -205,17 +206,18 @@ def evaluate_usage_limit_on_resource_limit_change(
 
 
 def evaluate_usage_limit_on_action_change(
-    sender, instance: Offering, created=False, **kwargs
+    event: catalog_events.OfferingPluginOptionsChanged,
 ):
     """Re-evaluate an offering's resources when its action on usage limit changes.
 
-    Turning the action on restricts resources already over a limit, switching it
-    moves their restriction to the new flag, and turning it off lifts the
-    restrictions it applied, without waiting for the next usage report.
+    Subscribed in the transaction to
+    ``catalog.events.OfferingPluginOptionsChanged``. Turning the action on
+    restricts resources already over a limit, switching it moves their
+    restriction to the new flag, and turning it off lifts the restrictions it
+    applied, without waiting for the next usage report.
     """
-    if created or not instance.tracker.has_changed("plugin_options"):
-        return
-    previous = usage_utils.usage_limit_flag(instance.tracker.previous("plugin_options"))
+    instance = event.offering
+    previous = usage_utils.usage_limit_flag(event.previous_plugin_options)
     current = usage_utils.usage_limit_flag(instance.plugin_options)
     # Compared by the flag each sets: a missing, blank or unknown action is off.
     if previous == current:
