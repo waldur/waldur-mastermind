@@ -2661,9 +2661,9 @@ class _UndoPlan:
         for change in self.fk_changes:
             if change.model == offering_label and change.field == "state":
                 # Symmetric with _archive_sources: state handlers must see it.
-                offering = catalog_models.Offering.objects.get(pk=change.object_id)
-                offering.state = change.old_value
-                offering.save(update_fields=["state"])
+                catalog_services.restore_offering_state(
+                    offering_id=change.object_id, state=change.old_value
+                )
                 continue
             grouped[(change.model, change.field, change.old_value)].append(
                 change.object_id
