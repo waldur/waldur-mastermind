@@ -51,7 +51,7 @@ class Command(BaseCommand):
             self.stdout.write(self.style.ERROR("Organization UUID is not valid."))
             return
 
-        move_project(project, customer, preserve_permissions)
+        move_project(project, customer, preserve_permissions=preserve_permissions)
         self.stdout.write(
             self.style.SUCCESS("Project has been moved to another organization.")
         )
