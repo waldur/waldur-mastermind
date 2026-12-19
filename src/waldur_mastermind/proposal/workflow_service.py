@@ -818,8 +818,8 @@ def _enforce_step_gates(proposal, current_instance, outcome, call_step):
         return
 
     # Holders gate: an assignment step is done once its role has the holders
-    # it needs.
-    missing = proposal_roles.missing_holders(proposal, call_step)
+    # it needs. Refused with the full reason, as before.
+    missing = proposal_roles.missing_holders(proposal, call_step, reads_as_manager=True)
     if missing:
         raise ValueError(f"Cannot complete {_step_label(current_instance)}: {missing}")
 

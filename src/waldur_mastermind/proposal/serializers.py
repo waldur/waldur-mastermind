@@ -14972,7 +14972,9 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
         if not self._context_flag("can_view_internal_notes", obj):
             return None
         return contributions.why_step_waits(
-            obj, reads_score=self._context_flag("can_view_step_scores", obj)
+            obj,
+            reads_score=self._context_flag("can_view_step_scores", obj),
+            reads_as_manager=self._context_flag("reads_as_call_manager", obj),
         )
 
     @extend_schema_field(serializers.CharField(allow_null=True))

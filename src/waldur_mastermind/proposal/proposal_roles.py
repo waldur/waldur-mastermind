@@ -647,11 +647,16 @@ def missing_lead(proposal, call_step) -> str | None:
     )
 
 
-def missing_holders(proposal, call_step) -> str | None:
+def missing_holders(proposal, call_step, reads_as_manager=False) -> str | None:
     """Why an assignment step cannot complete yet, or None when it can.
 
     Each of the step's roles needs at least ``min_holders`` holders and, when
     it has a lead, the lead marked.
+
+    That no reviewer has submitted a review of the proposal yet, which holds
+    back a role for its reviewers, is the call managers' alone
+    (``reads_as_manager``, ``permissions.user_reads_as_call_manager``): it
+    tells how the reviewers' work stands. Others read the holders missing.
     """
     if call_step.kind != StepKinds.ASSIGNMENT:
         return None
@@ -663,7 +668,8 @@ def missing_holders(proposal, call_step) -> str | None:
             if reason:
                 return reason
         if (
-            count < role.min_holders
+            reads_as_manager
+            and count < role.min_holders
             and depends_on_proposal(role)
             and not eligible_users(role, proposal).exists()
         ):

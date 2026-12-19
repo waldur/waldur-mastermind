@@ -1194,6 +1194,33 @@ def user_can_view_step_scores(user, proposal, staff=None) -> bool:
     )
 
 
+def user_reads_as_call_manager(user, proposal, staff=None) -> bool:
+    """Whether ``user`` reads ``proposal``'s steps as one of its call's
+    managers: staff and support, and whoever oversees the call or drives
+    its workflow -- never anyone on the proposal's applicant team.
+
+    Narrower than ``user_can_view_step_scores``: no other role held on the
+    call counts. Only the managers read how a step's work stands
+    (``contributions.why_step_waits``): an evaluator taking part in the
+    step would learn from it how many of their peers have submitted, which
+    ``contributions.Access`` keeps from them.
+    """
+    if _acts_as_staff(user, staff):
+        return True
+    if proposal_roles.is_on_applicant_team(user, proposal):
+        return False
+    if user.is_support:
+        return True
+    if user.is_staff:
+        # Not acting as staff (a token without the staff scope): the
+        # oversight checks below would pass on the user's flag, so only the
+        # call manager role held on the call counts.
+        return _user_is_call_manager(user, proposal)
+    return oversees_proposal_call(user, proposal) or manages_proposal_workflow(
+        user, proposal
+    )
+
+
 def user_can_view_review_scores(user, proposal, staff=None) -> bool:
     """Whether ``user`` reads the scores of ``proposal``'s submitted reviews
     taken together, as an average, say.

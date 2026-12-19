@@ -8980,6 +8980,11 @@ class ProposalViewSet(
             "can_view_step_scores": proposal_permissions.user_can_view_step_scores(
                 user, proposal, staff=has_staff_access(request)
             ),
+            # How many of a step's reviews are in is the call managers'
+            # alone: a reviewer would learn their peers' progress.
+            "reads_as_call_manager": proposal_permissions.user_reads_as_call_manager(
+                user, proposal, staff=has_staff_access(request)
+            ),
             # A reader who is only one of the proposal's reviewers sees the
             # outcome and reason only of the steps they take part in.
             "can_view_step_outcome": lambda instance: (
@@ -10832,6 +10837,7 @@ class ProposalViewSet(
             context={
                 "can_view_internal_notes": True,
                 "can_view_step_scores": True,
+                "reads_as_call_manager": True,
                 "can_view_step_actors": True,
                 "can_view_review_content": True,
             },

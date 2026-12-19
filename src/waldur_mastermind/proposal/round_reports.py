@@ -194,8 +194,14 @@ def reports_done(instance) -> bool:
     return not pending and not closed
 
 
-def why_round_step_waits(instance) -> str | None:
-    """Why a proposal stands at a round step, for the call managers."""
+def why_round_step_waits(instance, reads_as_manager=False) -> str | None:
+    """Why a proposal stands at a round step, for the call managers.
+
+    Whose reports are still out, or were submitted too early, is the
+    managers' alone (``reads_as_manager``,
+    ``permissions.user_reads_as_call_manager``): the authors taking part in
+    the step would learn their peers' progress from it.
+    """
     call_step = instance.call_step
     round_step = round_step_of(instance.proposal.round, call_step)
     if round_step is None or not round_step.is_open:
@@ -211,6 +217,8 @@ def why_round_step_waits(instance) -> str | None:
             "a holder of the step's role, or complete the step for the round "
             "as a call manager."
         )
+    if not reads_as_manager:
+        return None
     pending, closed = missing_reports(instance)
     if closed:
         names = ", ".join(user.full_name or user.username for user in closed)

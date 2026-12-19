@@ -2870,7 +2870,7 @@ def _completer_missing(instance, reads_score=False) -> str | None:
     return None
 
 
-def why_step_waits(instance, reads_score=False) -> str | None:
+def why_step_waits(instance, reads_score=False, reads_as_manager=False) -> str | None:
     """Why the active step ``instance`` cannot move on without someone being
     added or acting in another's place, or None when its own people can.
 
@@ -2878,17 +2878,21 @@ def why_step_waits(instance, reads_score=False) -> str | None:
     the proposal. A step simply waiting for its contributors' work is not
     stalled and gives no reason. The step's score threshold is named only
     to a reader of its score (``reads_score``,
-    ``permissions.user_can_view_step_scores``); the evaluators taking part
-    in the step read the rest.
+    ``permissions.user_can_view_step_scores``), and how many of its reviews
+    are in, or a round step's reports, only to the call's managers
+    (``reads_as_manager``, ``permissions.user_reads_as_call_manager``): a
+    reviewer or report author would learn their peers' progress. The
+    evaluators taking part in the step read the rest, which tells nothing
+    of their peers' work.
     """
     if instance.status != WorkflowStepInstanceStatuses.ACTIVE:
         return None
     call_step = instance.call_step
     proposal = instance.proposal
     if call_step.round_scoped:
-        return round_reports.why_round_step_waits(instance)
+        return round_reports.why_round_step_waits(instance, reads_as_manager)
     for reason in (
-        proposal_roles.missing_holders(proposal, call_step),
+        proposal_roles.missing_holders(proposal, call_step, reads_as_manager),
         proposal_roles.missing_lead(proposal, call_step),
     ):
         if reason:
@@ -2946,7 +2950,8 @@ def why_step_waits(instance, reads_score=False) -> str | None:
                 "contribute: assign a holder."
             )
     if (
-        source == ContributorSources.ASSIGNED_REVIEWERS
+        reads_as_manager
+        and source == ContributorSources.ASSIGNED_REVIEWERS
         and call_step.min_contributions
         and not instance.contributions.filter(status__in=Statuses.OPEN).exists()
     ):
