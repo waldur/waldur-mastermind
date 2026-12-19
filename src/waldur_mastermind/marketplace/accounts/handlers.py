@@ -28,6 +28,7 @@ from waldur_mastermind.marketplace.accounts.options import OfferingUserPluginOpt
 from waldur_mastermind.marketplace.accounts.tasks import (
     remove_users_from_robot_accounts_on_permission_loss,
 )
+from waldur_mastermind.marketplace.catalog import events as catalog_events
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog.models import Offering
 from waldur_mastermind.marketplace.enums import (
@@ -490,32 +491,27 @@ def create_offering_users_if_order_is_valid(
 
 
 def update_offering_user_username_after_offering_settings_change(
-    sender, instance: Offering, created=False, **kwargs
+    event: catalog_events.OfferingPluginOptionsChanged,
 ):
     """
     Update offering user usernames after offering settings change.
 
-    This handler is triggered when offering plugin_options change, which may affect
-    username generation policies. It updates usernames for all OfferingUsers associated
-    with the offering.
+    Subscribed in the transaction to
+    ``catalog.events.OfferingPluginOptionsChanged``: the plugin options may
+    change the username generation policy. It updates usernames for all
+    OfferingUsers associated with the offering.
 
     Important: We call save() without update_fields to ensure state transition logic runs
     when username changes from empty to a valid value.
     """
-    if created:
-        return
+    offering = event.offering
 
-    offering = instance
-
-    if (
-        offering.type not in OFFERING_USER_ALLOWED_OFFERING_TYPES
-        or not offering.tracker.has_changed("plugin_options")
-    ):
+    if offering.type not in OFFERING_USER_ALLOWED_OFFERING_TYPES:
         return
 
     # Compared as resolved, so dropping an option the provider already sets to
     # the same value is not a change, and dropping one it sets differently is.
-    old_plugin_options = offering.tracker.previous("plugin_options") or {}
+    old_plugin_options = event.previous_plugin_options
     old_settings = _username_settings(offering, plugin_options=old_plugin_options)
     if old_settings == _username_settings(offering):
         return
@@ -524,28 +520,23 @@ def update_offering_user_username_after_offering_settings_change(
 
 
 def create_offering_users_when_allowed(
-    sender, instance: Offering, created=False, **kwargs
+    event: catalog_events.OfferingPluginOptionsChanged,
 ):
     """Create the accounts an offering could not create until now.
 
+    Subscribed on commit to ``catalog.events.OfferingPluginOptionsChanged``.
     Offering users are created when a project member gets a role or a project
     gets a resource, and only while service_provider_can_create_offering_user
     is on. Turned on later, it would otherwise leave every member of a project
     that already has a resource without an account until one of those happens.
     """
-    if created:
-        return
+    offering = event.offering
 
-    offering = instance
-
-    if (
-        offering.type not in OFFERING_USER_ALLOWED_OFFERING_TYPES
-        or not offering.tracker.has_changed("plugin_options")
-    ):
+    if offering.type not in OFFERING_USER_ALLOWED_OFFERING_TYPES:
         return
 
     was_enabled = OfferingUserPluginOptions.from_dict(
-        offering.tracker.previous("plugin_options")
+        event.previous_plugin_options
     ).service_provider_can_create_offering_user
     is_enabled = OfferingUserPluginOptions.of(
         offering
@@ -553,11 +544,7 @@ def create_offering_users_when_allowed(
     if was_enabled or not is_enabled:
         return
 
-    transaction.on_commit(
-        lambda: accounts_tasks.create_offering_users_for_offering.delay(
-            offering.uuid.hex
-        )
-    )
+    accounts_tasks.create_offering_users_for_offering.delay(offering.uuid.hex)
 
 
 #: Account settings a generated username depends on.

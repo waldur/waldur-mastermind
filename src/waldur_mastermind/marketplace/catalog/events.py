@@ -10,7 +10,7 @@ under ``skip_side_effects()``.
 """
 
 import dataclasses
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from waldur_core.structure.models import Customer
@@ -50,3 +50,23 @@ class OfferingStateChanged:
 
     offering: "Offering"
     previous_state: int
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class OfferingPluginOptionsChanged:
+    """A save of the offering changed its plugin options, the settings its
+    integration reads; ``previous_plugin_options`` are the options it had
+    before.
+
+    Published from ``post_save`` (``catalog.lifecycle``), like
+    ``OfferingStateChanged``, for every writer of the options. Subscribers
+    compare the setting they follow, since any edit of the options announces
+    it.
+    """
+
+    offering: "Offering"
+    previous_plugin_options: dict[str, Any]
+
+
+#: What one save of an offering may announce (``catalog.lifecycle.classify``).
+OfferingSaveEvent = OfferingStateChanged | OfferingPluginOptionsChanged

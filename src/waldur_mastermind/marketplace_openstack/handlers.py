@@ -9,6 +9,7 @@ from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
 from waldur_core.quotas.models import QuotaUsage
 from waldur_mastermind.marketplace import enums as marketplace_enums
+from waldur_mastermind.marketplace.catalog import events as catalog_events
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.catalog.models import Offering
@@ -486,20 +487,17 @@ def delete_offering_component_for_volume_type(sender, instance: VolumeType, **kw
 
 
 def synchronize_limits_when_storage_mode_is_switched(
-    sender, instance: Offering, created=False, **kwargs
+    event: catalog_events.OfferingPluginOptionsChanged,
 ):
-    offering = instance
-
-    if created:
-        return
+    """Subscribed in the transaction to
+    ``catalog.events.OfferingPluginOptionsChanged``: a tenant offering whose
+    storage mode is switched re-imports its resources' limits and usage."""
+    offering = event.offering
 
     if offering.type != OPENSTACK_TENANT_OFFERING:
         return
 
-    if not offering.tracker.has_changed("plugin_options"):
-        return
-
-    old_mode = (offering.tracker.previous("plugin_options") or {}).get("storage_mode")
+    old_mode = event.previous_plugin_options.get("storage_mode")
     new_mode = (offering.plugin_options or {}).get("storage_mode")
 
     if not new_mode:

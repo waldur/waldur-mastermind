@@ -8,7 +8,8 @@ instead. It is the step that ``resources.lifecycle`` took for resources: the
 events come from the save while not every writer is a command yet (#1493).
 
 It decides as the handlers did: a created offering announces nothing, and a
-save announces a state change whenever the tracker reports one.
+save announces a change of the state or of the plugin options whenever the
+tracker reports one.
 """
 
 from typing import TYPE_CHECKING
@@ -20,16 +21,28 @@ if TYPE_CHECKING:
     from waldur_mastermind.marketplace.catalog.models import Offering
 
 
-def classify(offering: "Offering", created: bool) -> list[events.OfferingStateChanged]:
+def classify(offering: "Offering", created: bool) -> list[events.OfferingSaveEvent]:
     """What one save of ``offering`` was, read from its tracker during the
-    save (``post_save``), before the tracker resets."""
-    if created or not offering.tracker.has_changed("state"):
+    save (``post_save``), before the tracker resets: a state change, then a
+    change of the plugin options."""
+    if created:
         return []
-    return [
-        events.OfferingStateChanged(
-            offering=offering, previous_state=offering.tracker.previous("state")
+    tracker = offering.tracker
+    found: list[events.OfferingSaveEvent] = []
+    if tracker.has_changed("state"):
+        found.append(
+            events.OfferingStateChanged(
+                offering=offering, previous_state=tracker.previous("state")
+            )
         )
-    ]
+    if tracker.has_changed("plugin_options"):
+        found.append(
+            events.OfferingPluginOptionsChanged(
+                offering=offering,
+                previous_plugin_options=tracker.previous("plugin_options") or {},
+            )
+        )
+    return found
 
 
 def publish_after_save(sender, instance: "Offering", created=False, **kwargs):
