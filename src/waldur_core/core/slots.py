@@ -23,16 +23,11 @@ broke (an error: see the system checks that call it).
 
 from __future__ import annotations
 
-import weakref
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from typing import TYPE_CHECKING
 
 from django.apps import apps
 from django.core.exceptions import ImproperlyConfigured
-
-if TYPE_CHECKING:
-    from django.dispatch import Signal
 
 
 class Slot[T]:
@@ -85,29 +80,3 @@ class Slot[T]:
 
 def missing(slots: Iterable[Slot]) -> list[Slot]:
     return [slot for slot in slots if slot.is_missing]
-
-
-def has_app_listener(signal: Signal, sender: object, app: str) -> bool:
-    """Whether ``app`` itself has a live listener connected to ``signal`` for ``sender``.
-
-    ``signal.has_listeners(sender)`` only tells whether *some* receiver is
-    connected, so a second listener from another app would hide a missing one.
-    """
-    none_id = id(None)
-    sender_id = id(sender)
-    prefix = f"{app}."
-    with signal.lock:
-        entries = list(signal.receivers)
-    for (_receiver_key, r_sender_key), receiver, sender_ref, *_ in entries:
-        if r_sender_key not in (none_id, sender_id):
-            continue
-        if isinstance(receiver, weakref.ReferenceType):
-            receiver = receiver()
-            if receiver is None:
-                continue
-        if sender_ref is not None and sender_ref() is None:
-            continue
-        module = getattr(receiver, "__module__", "")
-        if module == app or module.startswith(prefix):
-            return True
-    return False

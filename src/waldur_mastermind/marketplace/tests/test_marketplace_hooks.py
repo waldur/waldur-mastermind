@@ -34,11 +34,11 @@ from waldur_mastermind.demo_presets.manifest import DEFAULT_PERMISSIONS_PATHS
 from waldur_mastermind.invoices import billing as invoices_billing
 from waldur_mastermind.invoices import billing_usage as invoices_billing_usage
 from waldur_mastermind.invoices import checks as invoices_checks
+from waldur_mastermind.invoices import events as invoices_events
 from waldur_mastermind.invoices import handlers as invoices_handlers
 from waldur_mastermind.invoices import hooks as invoices_hooks
 from waldur_mastermind.invoices import marketplace_hooks as invoices_marketplace_hooks
 from waldur_mastermind.invoices import serializers as invoices_serializers
-from waldur_mastermind.invoices import signals as invoices_signals
 from waldur_mastermind.marketplace import admin as marketplace_admin
 from waldur_mastermind.marketplace import checks as marketplace_checks
 from waldur_mastermind.marketplace import enums as marketplace_enums
@@ -583,8 +583,8 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                 policy_handlers, "customer_component_usage_policy_trigger_handler"
             ) as customer_mock,
         ):
-            invoices_signals.component_usage_billed.send(
-                sender=usage_models.ComponentUsage, usage=sentinel_usage, created=True
+            domain_events.publish(
+                invoices_events.ComponentUsageBilled(usage=sentinel_usage, created=True)
             )
             for handler_mock in (offering_mock, slurm_mock, customer_mock):
                 handler_mock.assert_called_once_with(
@@ -670,6 +670,9 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                 policy_handlers.reevaluate_slurm_policies_when_limits_updated
             ),
             orders_events.OrderInfoSet: site_agent_handlers.publish_order_info,
+            invoices_events.ComponentUsageBilled: (
+                policy_handlers.evaluate_usage_policies_when_usage_billed
+            ),
         }
         for event_type, handler in expected.items():
             with self.subTest(event_type.__name__):
@@ -696,9 +699,6 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                 )
             ],
         )
-
-    def test_required_signal_listeners_connected(self):
-        self.assertEqual(invoices_checks.invoices_signal_listeners_connected(None), [])
 
     def test_proposal_provider_and_customer_extensions(self):
         self.assertIsNotNone(marketplace_hooks.proposal.get())

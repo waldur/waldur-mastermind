@@ -178,14 +178,14 @@ class PolicyConfig(AppConfig):
             dispatch_uid="waldur_mastermind.policy.lift_slurm_actions_upon_policy_deletion",
         )
 
+        from waldur_mastermind.invoices import events as invoices_events
         from waldur_mastermind.invoices import hooks as invoices_hooks
-        from waldur_mastermind.invoices import signals as invoices_signals
         from waldur_mastermind.marketplace import hooks as marketplace_hooks
         from waldur_mastermind.marketplace.orders import events as orders_events
 
-        invoices_signals.component_usage_billed.connect(
+        domain_events.subscribe_on_commit(
+            invoices_events.ComponentUsageBilled,
             handlers.evaluate_usage_policies_when_usage_billed,
-            sender=usage_models.ComponentUsage,
             dispatch_uid="waldur_mastermind.policy.evaluate_usage_policies_when_usage_billed",
         )
         domain_events.subscribe_on_commit(

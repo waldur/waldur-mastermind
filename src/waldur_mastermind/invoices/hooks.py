@@ -54,7 +54,7 @@ class PreviewPolicyActionResources(Protocol):
 @dataclass(frozen=True)
 class PolicyProvider:
     """The rebill preview's policy figures (``policy``). Billed usage reaches
-    policy as ``signals.component_usage_billed``."""
+    policy as ``events.ComponentUsageBilled``."""
 
     # (resource) -> [(cost policy in scope, whether it has fired)]
     snapshot_estimated_cost_policies: Callable[[Resource], list[tuple[Model, bool]]]
