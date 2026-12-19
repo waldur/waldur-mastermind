@@ -697,6 +697,20 @@ REMOTE_OFFERING = "Waldur.RemoteOffering"
 SCRIPT_OFFERING = "Marketplace.Script"
 SLURM_OFFERING = "SlurmInvoices.SlurmPackage"
 SITE_AGENT_OFFERING = "Marketplace.SiteAgent"
+
+
+class SiteAgentDeliveryProblems:
+    """What a site agent did not carry out for a resource."""
+
+    FLAGS_NOT_APPLIED = "flags_not_applied"
+    NEVER_CONFIRMED = "never_confirmed"
+
+    CHOICES = (
+        (FLAGS_NOT_APPLIED, "Flags not applied"),
+        (NEVER_CONFIRMED, "Never confirmed"),
+    )
+
+
 # Mode the site agent registers for usage reporting, both the long-running
 # report process and the one-shot command. The User-Agent is
 # ``waldur-site-agent-<mode>/<version>``, so the mark is that same mode.

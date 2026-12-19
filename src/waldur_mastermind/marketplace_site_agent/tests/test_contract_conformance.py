@@ -615,6 +615,10 @@ class ProducerConformanceTest(ConformanceMixin, test.APITestCase):
         self.assert_conforms("BackendResourceRequestMessage", received)
 
     def test_offering_resources_sync(self):
+        # Sent only when an agent of the offering takes it.
+        site_agent_factories.AgentIdentityFactory(
+            offering=self.offering, event_consumer=self.consumer
+        )
         with self.capture() as received:
             mp_site_agent_utils.publish_offering_resources_sync_request(
                 self.offering, self.fixture.staff

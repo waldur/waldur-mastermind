@@ -21,6 +21,7 @@ from rest_framework.response import Response
 from waldur_core.core import access
 from waldur_core.core import validators as core_validators
 from waldur_core.core import views as core_views
+from waldur_core.core.permissions import support_or
 from waldur_core.core.serializers import (
     StatusSerializer,
 )
@@ -665,25 +666,37 @@ class ProviderOfferingSiteAgentMixin:
         if offering.type != SITE_AGENT_OFFERING:
             return Response(
                 status=status.HTTP_400_BAD_REQUEST,
-                data="Only site-agent based offerings support resource synchronization.",
+                data={
+                    "detail": _(
+                        "Only site-agent based offerings support resource synchronization."
+                    )
+                },
             )
         if not site_agent_utils.publish_offering_resources_sync_request(
             offering, request.user
         ):
             return Response(
                 status=status.HTTP_409_CONFLICT,
-                data="No site agent is subscribed to resource synchronization "
-                "events for this offering.",
+                data={
+                    "detail": _(
+                        "No site agent of this offering takes resource "
+                        "synchronization requests."
+                    )
+                },
             )
         return Response(
             status=status.HTTP_202_ACCEPTED,
             data={"status": _("Resource synchronization has been requested.")},
         )
 
+    # Support may ask for one too: it changes no configuration, it only has
+    # the agents reconcile what they hold, as delivery problems call for.
     sync_resources_permissions = [
-        permission_factory(
-            PermissionEnum.UPDATE_OFFERING_INTEGRATION,
-            catalog_permissions.OFFERING_ADMIN_SOURCES,
+        support_or(
+            permission_factory(
+                PermissionEnum.UPDATE_OFFERING_INTEGRATION,
+                catalog_permissions.OFFERING_ADMIN_SOURCES,
+            )
         )
     ]
 

@@ -11,9 +11,10 @@ from waldur_mastermind.marketplace.enums import (
     SITE_AGENT_COMPATIBLE_OFFERING_TYPES,
 )
 from waldur_mastermind.marketplace.plugin_options import serializer_from_options
-from waldur_mastermind.marketplace.site_agent import agent_configuration
+from waldur_mastermind.marketplace.site_agent import agent_configuration, queries
 from waldur_mastermind.marketplace_site_agent import (
     config_drift,
+    delivery_health,
     enums,
     models,
 )
@@ -866,3 +867,65 @@ AgentPluginOptionsSerializer = serializer_from_options(
     "AgentPluginOptionsSerializer",
     module=__name__,
 )
+
+
+class DeliveryHealthQuerySerializer(serializers.Serializer):
+    offering_uuid = serializers.UUIDField(required=False)
+    problem = serializers.ChoiceField(choices=queries.PROBLEM_CHOICES, required=False)
+
+
+class AgentHealthSerializer(serializers.Serializer):
+    uuid = serializers.CharField()
+    name = serializers.CharField()
+    version = serializers.CharField(allow_blank=True)
+    last_run = serializers.DateTimeField(allow_null=True)
+    problems = serializers.ListField(
+        child=serializers.ChoiceField(choices=delivery_health.AGENT_PROBLEM_CHOICES)
+    )
+
+
+class OfferingDeliveryHealthSerializer(serializers.Serializer):
+    offering_uuid = serializers.CharField(source="offering.uuid.hex")
+    offering_name = serializers.CharField(source="offering.name")
+    customer_name = serializers.CharField(source="offering.customer.name")
+    flags_not_applied = serializers.IntegerField(
+        help_text="Resources whose reported QoS disagrees with paused or downscaled."
+    )
+    never_confirmed = serializers.IntegerField(
+        help_text="Resources asked to sync again whose last sync is over a day old."
+    )
+    not_verifiable = serializers.IntegerField(
+        help_text=(
+            "Paused or downscaled resources whose QoS the offering does not "
+            "set, so whether it was applied cannot be told."
+        )
+    )
+    agents = AgentHealthSerializer(many=True)
+    has_problems = serializers.BooleanField()
+    takes_resource_messages = serializers.BooleanField(
+        help_text=(
+            "Whether a site agent of the offering is on a queue that resource "
+            "messages reach, so that a pull of one of its resources is heard."
+        )
+    )
+    takes_sync_requests = serializers.BooleanField(
+        help_text=(
+            "Whether a site agent of the offering receives requests to "
+            "synchronize all of its resources."
+        )
+    )
+
+
+class DeliveryAffectedResourceSerializer(serializers.Serializer):
+    resource_uuid = serializers.CharField()
+    resource_name = serializers.CharField()
+    backend_id = serializers.CharField(allow_blank=True)
+    project_uuid = serializers.CharField()
+    project_name = serializers.CharField()
+    customer_uuid = serializers.CharField()
+    customer_name = serializers.CharField()
+    offering_uuid = serializers.CharField()
+    offering_name = serializers.CharField()
+    problem = serializers.ChoiceField(choices=queries.PROBLEM_CHOICES)
+    reason = serializers.CharField()
+    last_sync = serializers.DateTimeField()

@@ -235,6 +235,29 @@ def has_support_access(request) -> bool:
     )
 
 
+def support_or(check):
+    """``check``, with staff and global support let through as well.
+
+    For actions that only ask an integration to do again what it should
+    already have done, such as a resync: support may run those, while the
+    rest of the role's rights stay read-only. ``check`` keeps its own
+    description and its need for the object.
+    """
+
+    def support_or_check(request, view, obj=None, *args, **kwargs):
+        if has_support_access(request):
+            return
+        check(request, view, obj, *args, **kwargs)
+
+    support_or_check.access_entries = [
+        access.any_of(access.staff_or_support(), *access.describe_check(check))
+    ]
+    support_or_check.needs_object = True
+    support_or_check.sources = getattr(check, "sources", None)
+    support_or_check.__name__ = f"support_or_{getattr(check, '__name__', 'check')}"
+    return support_or_check
+
+
 def has_staff_or_support_read_access(request) -> bool:
     """Whether the request reaches every user's rows rather than its own.
 

@@ -9,6 +9,7 @@ from django.db import transaction
 from django.db.models import Count, Q
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import generics, status
 from rest_framework import permissions as rf_permissions
@@ -45,6 +46,7 @@ from waldur_mastermind.marketplace.resources import serializers as resources_ser
 from waldur_mastermind.marketplace.site_agent import agent_configuration
 from waldur_mastermind.marketplace_site_agent import (
     config_drift,
+    delivery_health,
     filters,
     models,
     serializers,
@@ -1125,6 +1127,88 @@ class AgentTaskStatsViewSet(generics.GenericAPIView):
         output_serializer = serializers.AgentTaskStatsResponseSerializer(data=data)
         output_serializer.is_valid(raise_exception=True)
         return Response(output_serializer.data, status=status.HTTP_200_OK)
+
+
+_DELIVERY_QUERY = [
+    OpenApiParameter(
+        "offering_uuid",
+        OpenApiTypes.UUID,
+        description="Only this offering.",
+        required=False,
+        extensions={"x-waldur-operation-id": "marketplace_provider_offerings_retrieve"},
+    ),
+]
+
+
+class DeliveryHealthView(generics.GenericAPIView):
+    """What site agents did not carry out, per offering."""
+
+    permission_classes = [rf_permissions.IsAuthenticated, IsSupport]
+    serializer_class = serializers.OfferingDeliveryHealthSerializer
+    pagination_class = None
+    # Rows are computed, not a queryset: nothing for the filter backends.
+    filter_backends = ()
+
+    @extend_schema(
+        summary="Site agent delivery health per offering",
+        description=(
+            "For each site agent offering: resources whose reported QoS "
+            "disagrees with their pause or downscale, resources that never "
+            "confirm the syncs asked of them, paused or downscaled resources "
+            "that cannot be checked, and its agents with their version and "
+            "last run. Read from what agents report; nothing is changed. "
+            "Staff and support only."
+        ),
+        parameters=_DELIVERY_QUERY,
+        responses={200: serializers.OfferingDeliveryHealthSerializer(many=True)},
+    )
+    def get(self, request, *args, **kwargs):
+        query = serializers.DeliveryHealthQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        rows = delivery_health.offering_health(
+            offering_uuid=query.validated_data.get("offering_uuid")
+        )
+        return Response(
+            serializers.OfferingDeliveryHealthSerializer(rows, many=True).data
+        )
+
+
+class DeliveryHealthResourcesView(generics.GenericAPIView):
+    """The resources behind the delivery health counts, with the reason."""
+
+    permission_classes = [rf_permissions.IsAuthenticated, IsSupport]
+    serializer_class = serializers.DeliveryAffectedResourceSerializer
+    # Rows are computed, not a queryset: nothing for the filter backends.
+    filter_backends = ()
+
+    @extend_schema(
+        summary="Resources a site agent did not carry out a request for",
+        description=(
+            "Resources with a delivery problem, oldest sync first, each with "
+            "the reason and its dates. Staff and support only."
+        ),
+        parameters=[
+            *_DELIVERY_QUERY,
+            OpenApiParameter(
+                "problem",
+                str,
+                enum=[choice for choice, _ in serializers.queries.PROBLEM_CHOICES],
+                description="Only this problem.",
+                required=False,
+            ),
+        ],
+        responses={200: serializers.DeliveryAffectedResourceSerializer(many=True)},
+    )
+    def get(self, request, *args, **kwargs):
+        query = serializers.DeliveryHealthQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        rows = delivery_health.affected_resources(
+            offering_uuid=query.validated_data.get("offering_uuid"),
+            problem=query.validated_data.get("problem"),
+        )
+        page = self.paginate_queryset(rows)
+        data = serializers.DeliveryAffectedResourceSerializer(page, many=True).data
+        return self.get_paginated_response(data)
 
 
 class AgentConnectionStatsViewSet(generics.GenericAPIView):

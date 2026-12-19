@@ -28,6 +28,7 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.orders import models as orders_models
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.site_agent import models as site_agent_models
+from waldur_mastermind.marketplace.site_agent import queries
 
 logger = logging.getLogger(__name__)
 
@@ -611,7 +612,8 @@ def publish_offering_resources_sync_request(
     resources by the connected site agents (e.g. to restore backend accounts
     after the provider backend has lost state).
 
-    Returns True if at least one agent subscription received the request.
+    Returns True if a site agent of the offering receives the request:
+    other consumers get it too, but none acts on it.
     """
     logger.info(
         "Requesting synchronization of all resources for offering %s by user %s",
@@ -619,6 +621,10 @@ def publish_offering_resources_sync_request(
         user,
     )
 
+    if not queries.reaches_agent(
+        offering, ObservableObjectType.OFFERING_RESOURCES_SYNC
+    ):
+        return False
     payload = {
         "requested_by_user_uuid": user.uuid.hex,
     }

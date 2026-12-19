@@ -7,6 +7,7 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework import serializers
 
 from waldur_core.core import serializers as core_serializers
+from waldur_core.core.permissions import has_support_access
 from waldur_core.core.validators import BackendURLValidator
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import (
@@ -21,7 +22,7 @@ from waldur_mastermind.marketplace.enums import (
 from waldur_mastermind.marketplace.site_agent import (
     agent_configuration as site_agent_configuration,
 )
-from waldur_mastermind.marketplace.site_agent import consistency
+from waldur_mastermind.marketplace.site_agent import consistency, queries
 from waldur_mastermind.marketplace.site_agent import models as site_agent_models
 from waldur_mastermind.marketplace.site_agent import (
     permissions as site_agent_permissions,
@@ -159,6 +160,33 @@ def add_integration_status(sender, fields, **kwargs):
     """Add an integration status field to the serializer."""
     fields["integration_status"] = serializers.SerializerMethodField()
     setattr(sender, "get_integration_status", get_integration_status)
+
+
+class DeliveryProblemSerializer(serializers.Serializer):
+    problem = serializers.ChoiceField(choices=queries.PROBLEM_CHOICES)
+    reason = serializers.CharField()
+
+
+def can_see_delivery_problems(serializer) -> bool:
+    """Staff and support only: the reasons read the backend's own state."""
+    # As IsSupport decides it: a personal access token needs the scope too.
+    request = serializer.context.get("request")
+    return request is not None and has_support_access(request)
+
+
+@extend_schema_field(DeliveryProblemSerializer(many=True, allow_null=True))
+def get_delivery_problems(serializer, resource):
+    """What the resource's site agent did not carry out; null for anyone but
+    staff and support, as is integration_status for those who may not see it."""
+    if not can_see_delivery_problems(serializer):
+        return None
+    return queries.resource_problems(resource)
+
+
+def add_delivery_problems(sender, fields, **kwargs):
+    """Add what the resource's site agent did not carry out."""
+    fields["delivery_problems"] = serializers.SerializerMethodField()
+    setattr(sender, "get_delivery_problems", get_delivery_problems)
 
 
 class BackendResourceSerializer(

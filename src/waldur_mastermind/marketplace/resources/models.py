@@ -437,6 +437,16 @@ class Resource(
             "others from their turn."
         ),
     )
+    flags_changed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text=_(
+            "When paused or downscaled last changed. Tells how long the site "
+            "agent has had to apply the change. Empty if it has not changed "
+            "since this was first recorded."
+        ),
+    )
     terminated_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -464,22 +474,32 @@ class Resource(
         "current_usages",
         "paused_by_grace_period",
         "terminated_at",
+        "flags_changed_at",
     )
+
+    # The flags a site agent applies on the backend, for flags_changed_at.
+    BACKEND_FLAGS = ("paused", "downscaled")
 
     def save(self, *args, **kwargs):
         update_fields = kwargs.get("update_fields")
         if update_fields is not None:
             update_fields = set(update_fields)
             kwargs["update_fields"] = update_fields
-        if (
-            not self._state.adding
-            and self.tracker.has_changed("state")
-            and (update_fields is None or "state" in update_fields)
-        ):
-            self._update_terminated_at(update_fields)
-        end_date_changed = not self._state.adding and self.tracker.has_changed(
-            "end_date"
+        # Only the fields save() acts on: changed() would compare every
+        # tracked field, JSON blobs included, on every save.
+        changed = (
+            set()
+            if self._state.adding
+            else {
+                field
+                for field in ("state", "end_date", *self.BACKEND_FLAGS)
+                if self.tracker.has_changed(field)
+            }
         )
+        if "state" in changed and (update_fields is None or "state" in update_fields):
+            self._update_terminated_at(update_fields)
+        self._update_flags_changed_at(changed, update_fields)
+        end_date_changed = "end_date" in changed
         # One transaction for a save and what it means, when it may mean
         # something: the lifecycle events go out from post_save
         # (resources.lifecycle), and a receiver that cannot follow the change
@@ -497,6 +517,16 @@ class Resource(
     def has_open_plan_period(self) -> bool:
         """Whether a plan period of the resource is open: it is in service."""
         return ResourcePlanPeriod.objects.filter(resource=self, end=None).exists()
+
+    def _update_flags_changed_at(self, changed, update_fields: set[str] | None):
+        if not any(
+            flag in changed and (update_fields is None or flag in update_fields)
+            for flag in self.BACKEND_FLAGS
+        ):
+            return
+        self.flags_changed_at = timezone.now()
+        if update_fields is not None:
+            update_fields.add("flags_changed_at")
 
     def _update_terminated_at(self, update_fields: set[str] | None):
         # Done here because the transition is not the only way in:
