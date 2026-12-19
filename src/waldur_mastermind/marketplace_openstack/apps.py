@@ -47,8 +47,10 @@ class MarketplaceOpenStackConfig(AppConfig):
     verbose_name = "Marketplace OpenStack"
 
     def ready(self):
+        from waldur_core.core import events as domain_events
         from waldur_core.quotas import models as quota_models
         from waldur_core.structure import signals as structure_signals
+        from waldur_mastermind.marketplace.catalog import events as catalog_events
         from waldur_mastermind.marketplace.catalog import models as catalog_models
         from waldur_mastermind.marketplace.orders import models as orders_models
         from waldur_mastermind.marketplace.plugins import PluginSpec, manager
@@ -271,9 +273,9 @@ class MarketplaceOpenStackConfig(AppConfig):
             "delete_offering_component_for_volume_type",
         )
 
-        signals.post_save.connect(
+        domain_events.subscribe_in_transaction(
+            catalog_events.OfferingPluginOptionsChanged,
             handlers.synchronize_limits_when_storage_mode_is_switched,
-            sender=catalog_models.Offering,
             dispatch_uid="waldur_mastermind.marketplace_openstack."
             "synchronize_limits_when_storage_mode_is_switched",
         )

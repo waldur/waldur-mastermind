@@ -693,24 +693,19 @@ def notify_about_resource_end_date_change_request(
 
 
 def follow_grace_windows_when_offering_grace_changes(
-    sender, instance: Offering, created=False, **kwargs
+    event: catalog_events.OfferingPluginOptionsChanged,
 ):
-    """Apply a changed offering grace length now, not on the next daily run.
+    """Subscribed on commit to ``catalog.events.OfferingPluginOptionsChanged``:
+    apply a changed offering grace length now, not on the next daily run.
 
     Only a change to the length the offering resolves counts, so editing any
-    other plugin option sends nothing. The task runs once the save commits.
+    other plugin option sends nothing.
     """
-    if created or not instance.tracker.has_changed("plugin_options"):
+    offering = event.offering
+    previous = Offering.grace_period_days_from(event.previous_plugin_options)
+    if previous == offering.configured_grace_period_days():
         return
-    previous = Offering.grace_period_days_from(
-        instance.tracker.previous("plugin_options")
-    )
-    if previous == instance.configured_grace_period_days():
-        return
-    offering_id = instance.pk
-    transaction.on_commit(
-        lambda: resources_tasks.follow_offering_grace_windows.delay(offering_id)
-    )
+    resources_tasks.follow_offering_grace_windows.delay(offering.pk)
 
 
 def update_resource_scope_availability_on_offering_state_change(

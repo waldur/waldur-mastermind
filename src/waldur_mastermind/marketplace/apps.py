@@ -166,9 +166,9 @@ class MarketplaceConfig(AppConfig):
             sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.update_api_keys_when_offering_models_change",
         )
-        signals.post_save.connect(
+        domain_events.subscribe_on_commit(
+            catalog_events.OfferingPluginOptionsChanged,
             resources_handlers.follow_grace_windows_when_offering_grace_changes,
-            sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.follow_grace_windows_when_offering_grace_changes",
         )
         signals.post_save.connect(
@@ -823,15 +823,15 @@ class MarketplaceConfig(AppConfig):
             dispatch_uid="waldur_mastermind.marketplace.create_offering_user_for_new_resource",
         )
 
-        signals.post_save.connect(
+        domain_events.subscribe_in_transaction(
+            catalog_events.OfferingPluginOptionsChanged,
             accounts_handlers.update_offering_user_username_after_offering_settings_change,
-            sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.update_offering_user_username_after_offering_settings_change",
         )
 
-        signals.post_save.connect(
+        domain_events.subscribe_on_commit(
+            catalog_events.OfferingPluginOptionsChanged,
             accounts_handlers.create_offering_users_when_allowed,
-            sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.create_offering_users_when_allowed",
         )
 

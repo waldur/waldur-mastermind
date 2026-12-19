@@ -447,6 +447,13 @@ without is in place, in its tier (`waldur_core.core.events.subscriptions()`).
   the transaction, and marks the resources' scopes unmanageable while the
   offering is unavailable on commit. Subscribe to it instead of reading
   `Offering.tracker` for the state.
+- `catalog.events.OfferingPluginOptionsChanged`, published the same way when a
+  save changes an offering's plugin options, with the options it had before.
+  `accounts` regenerates offering users' usernames in the transaction and
+  creates the accounts a newly allowed offering could not create on commit;
+  `resources` applies a changed grace length on commit; `marketplace_openstack`
+  re-imports a tenant's limits when its storage mode switches, in the
+  transaction. Each compares the setting it follows.
 - `orders.events.ResourceProvisioned`, `ResourceLimitsApplied` and
   `OrderInfoSet`, published by `orders.services` when a create or restore
   order succeeds, a limit update or renewal order applies its limits, and one
