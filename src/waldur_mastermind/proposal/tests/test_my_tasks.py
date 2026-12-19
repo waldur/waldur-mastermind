@@ -502,9 +502,50 @@ class CallManagerStandsInTest(MyTasksBase):
         self.move_to("panel-discussion")
         rows = self.tasks(self.call_manager)
         self.assertEqual([row["needed"] for row in rows], [Needs.DECIDE], rows)
-        self.assertIn("panel member", rows[0]["detail"])
+        self.assertEqual(
+            rows[0]["detail"],
+            "Nobody holds the panel member role, complete it in its place",
+        )
         self.assertTrue(
             permissions.user_can_act_on_active_step(self.call_manager, self.proposal)
+        )
+
+    def test_a_panel_step_gated_on_its_work_asks_for_a_holder_first(self):
+        self.panel.completer = ResponsibleRoles.PANEL_MEMBER
+        self.panel.contributor_source = ContributorSources.NONE
+        # Not declinable: the minimum of work holds every outcome.
+        self.panel.outcome_set = OutcomeSets.ELIGIBILITY
+        self.panel.min_contributions = 1
+        self.panel.full_clean()
+        self.panel.save()
+        for member in (self.panel_1, self.panel_2, self.panel_3):
+            self.call.remove_user(member, CallRole.PANEL_MEMBER)
+        self.move_to("panel-discussion")
+        rows = self.tasks(self.call_manager)
+        self.assertEqual([row["needed"] for row in rows], [Needs.DECIDE], rows)
+        self.assertEqual(
+            rows[0]["detail"],
+            "Nobody holds the panel member role: add a holder, or complete it "
+            "in its place once its requirements are met",
+        )
+
+    def test_a_declinable_step_gated_on_its_work_is_the_managers_to_decline(self):
+        """Declining passes the minimum of work, so the manager may act in
+        the holders' place at once, as why the step waits says."""
+        self.panel.completer = ResponsibleRoles.PANEL_MEMBER
+        self.panel.contributor_source = ContributorSources.NONE
+        self.panel.outcome_set = OutcomeSets.APPROVAL
+        self.panel.min_contributions = 1
+        self.panel.full_clean()
+        self.panel.save()
+        for member in (self.panel_1, self.panel_2, self.panel_3):
+            self.call.remove_user(member, CallRole.PANEL_MEMBER)
+        self.move_to("panel-discussion")
+        rows = self.tasks(self.call_manager)
+        self.assertEqual([row["needed"] for row in rows], [Needs.DECIDE], rows)
+        self.assertEqual(
+            rows[0]["detail"],
+            "Nobody holds the panel member role, complete it in its place",
         )
 
     def test_a_panel_step_with_a_panel_is_the_panels(self):

@@ -69,6 +69,9 @@ from waldur_mastermind.proposal.tests.test_proposal_roles import (
     EvaluatorRoleTestMixin,
 )
 from waldur_mastermind.proposal.tests.test_step_discussions import MATRIX
+from waldur_mastermind.proposal.tests.test_step_waiting_for import (
+    assert_manager_completion_offered_only_when_possible,
+)
 
 SIGNED = datetime.date(2026, 12, 1)
 
@@ -503,6 +506,12 @@ class EvaluatorSlotContractTest(EvaluatorRoleAccessBase, test.APITestCase):
         self.assertIsNone(proposal_roles.missing_lead(self.proposal, call_step))
         self.assertIsNone(contributions._completer_missing(instance))
 
+    def test_a_manager_is_offered_completing_only_when_they_can(self):
+        instance = self.completer_form().proposal_step
+        assert_manager_completion_offered_only_when_possible(
+            self, instance, "record their contract's signature"
+        )
+
 
 class ExpertContractHandlerTest(EvaluatorRoleAccessBase, test.APITestCase):
     """What a change to a contract settles, and when."""
@@ -766,6 +775,31 @@ class PanelContractAccessTest(PanelReadsBase):
                 call_step=models.CallWorkflowStep.objects.get(call=self.call, key=key),
             )
             self.assertIsNone(contributions._completer_missing(instance), key)
+
+    def test_a_manager_is_offered_completing_only_when_they_can(self):
+        for key, completer in (
+            ("panel_review", ResponsibleRoles.PANEL_MEMBER),
+            ("chair_review", ResponsibleRoles.PANEL_CHAIR),
+        ):
+            call_step = factories.CallWorkflowStepFactory(
+                call=self.call,
+                key=key,
+                kind=StepKinds.ASSESSMENT,
+                outcome_set=OutcomeSets.DONE,
+                completer=completer,
+            )
+            call_step.full_clean()
+            instance = factories.ProposalWorkflowStepInstanceFactory(
+                proposal=self.of_earth,
+                call_step=call_step,
+                step=key,
+                status=WorkflowStepInstanceStatuses.ACTIVE,
+                started_at=timezone.now(),
+            )
+            with self.subTest(key):
+                assert_manager_completion_offered_only_when_possible(
+                    self, instance, "record their contract's signature"
+                )
 
     def test_the_panels_discussions_wait_for_the_contract(self):
         self.assertEqual(

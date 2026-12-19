@@ -15,7 +15,12 @@ from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.permissions.fixtures import CallRole
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_mastermind.proposal import models, permissions, workflow_service
+from waldur_mastermind.proposal import (
+    contributions,
+    models,
+    permissions,
+    workflow_service,
+)
 from waldur_mastermind.proposal.enums import (
     ContributorSources,
     OutcomeSets,
@@ -174,7 +179,7 @@ class ScoreFromInputStepsTest(ScoreGateTestBase):
         # The experts scored high, the consensus graded low: the grading counts.
         self._expert_reviews(5, 5)
         self._consensus(2, 3)
-        score, source = workflow_service.gate_score(self.decision)
+        score, source = contributions.gate_score(self.decision)
         self.assertEqual(score, 2.5)
         self.assertEqual(source, self.consensus_instance)
         with self.assertRaisesRegex(ValueError, "Consensus report.*2.50.*3.00"):
@@ -187,7 +192,7 @@ class ScoreFromInputStepsTest(ScoreGateTestBase):
 
     def test_experts_average_decides_without_a_consensus_report(self):
         self._expert_reviews(4, 3)
-        score, source = workflow_service.gate_score(self.decision)
+        score, source = contributions.gate_score(self.decision)
         self.assertEqual(score, 3.5)
         self.assertEqual(source, self.expert_instance)
         self._gate()
@@ -203,7 +208,7 @@ class ScoreFromInputStepsTest(ScoreGateTestBase):
         self._consensus(1, 1)
         self.consensus_instance.status = WorkflowStepInstanceStatuses.EXPIRED
         self.consensus_instance.save()
-        _, source = workflow_service.gate_score(self.decision)
+        _, source = contributions.gate_score(self.decision)
         self.assertEqual(source, self.expert_instance)
 
     def test_declining_is_always_allowed(self):
@@ -232,7 +237,7 @@ class ScoreFromInputStepsTest(ScoreGateTestBase):
         self.decision.input_steps.clear()
         self._consensus(1, 1)
         self._expert_reviews(4, 4)
-        score, source = workflow_service.gate_score(self.decision)
+        score, source = contributions.gate_score(self.decision)
         self.assertEqual(score, 4)
         self.assertIsNone(source)
 
@@ -355,6 +360,26 @@ class ReviewerStepScoreConcealmentTest(test.APITestCase):
                 "outcome": WorkflowStepOutcomes.REVIEWED,
             },
         )
+
+    def test_why_the_step_waits_tells_them_nothing_of_the_score(self):
+        """Nobody can hold the step's completer role, so its readers are told
+        what completing it needs: the call managers its score threshold too,
+        the reviewer nothing of the score -- not even that it has one, the
+        same whether it passes or not."""
+        self.expert_step.completer = ResponsibleRoles.PANEL_CHAIR
+        self.expert_step.full_clean()
+        self.expert_step.save()
+        self.assertIsNone(self._row(self.reviewer)["score_gate"])
+        failing = self._row(self.reviewer)["waiting_for"]
+        self.assertIsNotNone(failing)
+        self.assertNotIn("score", failing)
+        self.assertIn(
+            "once its score reaches 4.00",
+            self._row(self.fixture.call_manager)["waiting_for"],
+        )
+        models.Review.objects.filter(proposal=self.proposal).update(summary_score=5)
+        self.assertTrue(self._row(self.fixture.call_manager)["score_gate"]["passes"])
+        self.assertEqual(self._row(self.reviewer)["waiting_for"], failing)
 
     def test_call_manager_sees_the_score(self):
         self.assertEqual(

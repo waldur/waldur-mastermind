@@ -8,7 +8,7 @@ active step instance (via select_for_update) before invoking these helpers.
 import logging
 
 from django.db import transaction
-from django.db.models import Avg, Q
+from django.db.models import Q
 from django.utils import timezone
 
 from waldur_core.core.models import User
@@ -38,7 +38,6 @@ from waldur_mastermind.proposal import (
 from waldur_mastermind.proposal.enums import (
     CallStates,
     ChangeRequestResolutions,
-    ContributorSources,
     DeadlineRules,
     NotificationRuleTriggers,
     ProposalRunStates,
@@ -810,6 +809,10 @@ def _enforce_step_gates(proposal, current_instance, outcome, call_step):
     reviews, as before steps had contributions. A ``DECLINED`` outcome is
     never blocked — declining a weak proposal must always be possible
     regardless of how much work came in.
+
+    The call managers are told what stops completing a step other than by
+    declining, besides the holders and the lead, by ``contributions``'
+    ``blocking_required_questions`` and ``completion_conditions``.
     """
     if outcome == WorkflowStepOutcomes.DECLINED:
         return
@@ -826,37 +829,27 @@ def _enforce_step_gates(proposal, current_instance, outcome, call_step):
         raise ValueError(f"Cannot complete {_step_label(current_instance)}: {missing}")
 
     # Checklist gate: a step with an attached, required checklist cannot be
-    # completed until every required question is answered in the step's
-    # contributions. Advisory checklists (checklist_required=False) never
-    # block. A round step's form is answered in its round reports, which
-    # are submitted only once it is.
-    if (
-        call_step.checklist_id
-        and call_step.checklist_required
-        and not call_step.round_scoped
-    ):
-        unanswered = contributions.unanswered_required_questions(current_instance)
-        if unanswered.exists():
-            raise ValueError(
-                f"Cannot complete {_step_label(current_instance)}: "
-                f"{unanswered.count()} required checklist "
-                f"{'question is' if unanswered.count() == 1 else 'questions are'} "
-                "unanswered."
-            )
+    # completed, other than by declining, until every required question is
+    # answered in the step's contributions. Advisory checklists
+    # (checklist_required=False) never block.
+    unanswered = contributions.blocking_required_questions(current_instance, call_step)
+    if unanswered.exists():
+        raise ValueError(
+            f"Cannot complete {_step_label(current_instance)}: "
+            f"{unanswered.count()} required checklist "
+            f"{'question is' if unanswered.count() == 1 else 'questions are'} "
+            "unanswered."
+        )
 
     # Every requested offering's contribution is in, or out of the work.
-    if call_step.per_requested_offering:
-        open_slots = current_instance.contributions.filter(
-            requested_offering__isnull=False,
-            status__in=StepContributionStatuses.OPEN,
-        ).count()
-        if open_slots:
-            raise ValueError(
-                f"Cannot complete {_step_label(current_instance)}: "
-                f"{open_slots} requested "
-                f"{'offering is' if open_slots == 1 else 'offerings are'} "
-                "still to be assessed."
-            )
+    open_slots = contributions.open_offering_slots(current_instance, call_step)
+    if open_slots:
+        raise ValueError(
+            f"Cannot complete {_step_label(current_instance)}: "
+            f"{open_slots} requested "
+            f"{'offering is' if open_slots == 1 else 'offerings are'} "
+            "still to be assessed."
+        )
 
     # ``max_contributions`` is no gate: it is enforced where a contribution
     # is submitted (``contributions.submit``), so a step never ends up with
@@ -866,92 +859,36 @@ def _enforce_step_gates(proposal, current_instance, outcome, call_step):
     if call_step.min_contributions is None and call_step.min_score_threshold is None:
         return
 
-    submitted, count, noun = _gate_work(current_instance)
-    if call_step.min_contributions is not None and count < call_step.min_contributions:
+    # Counted once, for both gates.
+    work = (
+        contributions.gate_work(current_instance, call_step)
+        if call_step.min_contributions is not None
+        else None
+    )
+    shortfall = contributions.work_shortfall(current_instance, call_step, work)
+    if shortfall:
+        count, required, noun = shortfall
         raise ValueError(
             f"Cannot complete {_step_label(current_instance)}: "
-            f"{count} of {call_step.min_contributions} required {noun} "
-            "have been submitted."
+            f"{count} of {required} required {noun} have been submitted."
         )
-    if call_step.min_score_threshold is not None:
-        avg_score, source = gate_score(current_instance)
-        if avg_score is None or avg_score < call_step.min_score_threshold:
-            if source is not None:
-                raise ScoreBelowThreshold(
-                    current_instance,
-                    f"Cannot complete {_step_label(current_instance)}: the "
-                    f"score from {_step_label(source)} ({_format_score(avg_score)}) "
-                    "is below the required minimum of "
-                    f"{call_step.min_score_threshold}.",
-                )
+    low = contributions.score_shortfall(current_instance, call_step, work)
+    if low:
+        avg_score, source, threshold = low
+        if source is not None:
             raise ScoreBelowThreshold(
                 current_instance,
-                f"Cannot complete {_step_label(current_instance)}: the average review "
-                f"score ({_format_score(avg_score)}) is below "
-                f"the required minimum of {call_step.min_score_threshold}.",
+                f"Cannot complete {_step_label(current_instance)}: the score "
+                f"from {_step_label(source)} "
+                f"({contributions.format_score(avg_score)}) is below the "
+                f"required minimum of {threshold}.",
             )
-
-
-def _gate_work(instance):
-    """The submitted reviews a step's gates read, how much work came in, and
-    what to call it.
-
-    On a step with contributors, this step's own work; on a step without,
-    the proposal's submitted reviews, as before steps had contributions.
-    """
-    call_step = instance.call_step
-    if call_step.contributor_source_kind == ContributorSources.ASSIGNED_REVIEWERS:
-        # A reviewer's contribution is their review.
-        submitted = models.Review.objects.filter(
-            contribution__proposal_step=instance,
-            contribution__status=StepContributionStatuses.SUBMITTED,
-            state=models.Review.States.SUBMITTED,
+        raise ScoreBelowThreshold(
+            current_instance,
+            f"Cannot complete {_step_label(current_instance)}: the average review "
+            f"score ({contributions.format_score(avg_score)}) is below "
+            f"the required minimum of {threshold}.",
         )
-        return submitted, submitted.count(), "reviews"
-    if call_step.collects_contributions:
-        submitted_contributions = contributions.counted_contributions(instance)
-        submitted = models.Review.objects.filter(
-            contribution__in=submitted_contributions,
-            state=models.Review.States.SUBMITTED,
-        )
-        return submitted, submitted_contributions.count(), "contributions"
-    submitted = instance.proposal.review_set.filter(
-        state=models.Review.States.SUBMITTED
-    )
-    return submitted, submitted.count(), "reviews"
-
-
-def _has_own_work(call_step) -> bool:
-    return (
-        call_step.contributor_source_kind == ContributorSources.ASSIGNED_REVIEWERS
-        or call_step.collects_contributions
-    )
-
-
-def _format_score(score) -> str:
-    return "none yet" if score is None else f"{float(score):.2f}"
-
-
-def gate_score(instance):
-    """The score ``instance``'s ``min_score_threshold`` is checked against,
-    and the input step instance it comes from (None: not an input step).
-
-    A step without contributors that reads input steps takes the score of
-    the latest completed input step that has one (``contributions.step_score``):
-    a consensus grading made after the experts' reviews outranks them, and
-    the reviews count when no grading was made. Otherwise -- no input step
-    scored the proposal, the step has none, or it has work of its own -- the
-    average of the reviews ``_gate_work`` reads, as before.
-    """
-    if not _has_own_work(instance.call_step):
-        for source in reversed(list(contributions.input_instances(instance))):
-            if source.status != WorkflowStepInstanceStatuses.COMPLETED:
-                continue
-            score = contributions.step_score(source)
-            if score is not None:
-                return score, source
-    submitted, _, _ = _gate_work(instance)
-    return submitted.aggregate(avg=Avg("summary_score"))["avg"], None
 
 
 def score_gate(instance):
@@ -960,7 +897,7 @@ def score_gate(instance):
     threshold = instance.call_step.min_score_threshold
     if threshold is None:
         return None
-    score, source = gate_score(instance)
+    score, source = contributions.gate_score(instance)
     return {
         "score": None if score is None else round(float(score), 2),
         "threshold": threshold,
