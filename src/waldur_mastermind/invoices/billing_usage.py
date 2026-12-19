@@ -6,12 +6,13 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.db import models as models_q
 from django.db import transaction
 
+from waldur_core.core import events as domain_events
 from waldur_core.core import utils as core_utils
 from waldur_core.core.middleware import get_skip_side_effects
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.invoices import billing_discount
+from waldur_mastermind.invoices import events as invoices_events
 from waldur_mastermind.invoices import models as invoice_models
-from waldur_mastermind.invoices import signals as invoices_signals
 from waldur_mastermind.marketplace import billing_mode
 from waldur_mastermind.marketplace.billing_utils import get_component_details
 from waldur_mastermind.marketplace.catalog import models as catalog_models
@@ -399,10 +400,10 @@ def process_component_usage_billing(
         BillingUsageProcessor._run_billing(usage, created=created)
 
     # The policy handlers that used to be wired directly to ComponentUsage
-    # post_save (those with trigger_class=ComponentUsage) listen to this. They
-    # hear every save, matching the semantics they had there.
-    invoices_signals.component_usage_billed.send(
-        sender=usage_models.ComponentUsage, usage=usage, created=created
+    # post_save (those with trigger_class=ComponentUsage) subscribe to this.
+    # They hear every save, matching the semantics they had there.
+    domain_events.publish(
+        invoices_events.ComponentUsageBilled(usage=usage, created=created)
     )
 
 

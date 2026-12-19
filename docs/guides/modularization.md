@@ -175,15 +175,13 @@ flowchart TD
 - Hook or signal: a hook is a query, or a command whose effect the caller
   depends on (a renewal billed, a discount priced). A fact the lower layer
   only announces, with no return value and nothing it waits for, is a domain
-  event (`marketplace.orders.events.ResourceLimitsApplied`) or, until it is
-  converted, a signal (`invoices.signals.component_usage_billed`). The
+  event (`marketplace.orders.events.ResourceLimitsApplied`,
+  `invoices.events.ComponentUsageBilled`). The
   receiver decides whether the fact
   concerns it (policy, not marketplace, knows that only a downscaled or paused
   resource needs re-evaluation).
-- A signal an installed app must hear is listed in its sender's
-  `REQUIRED_LISTENERS`, and `waldur.invoices.E002` fails when that app is
-  installed but has not connected to it. A domain event has no such check: a
-  test asserts each subscription the domain cannot do without, in its tier
+- No startup check notices a missing subscriber of a domain event: a test
+  asserts each subscription the domain cannot do without, in its tier
   (`events.subscriptions(EventType)`).
 - Type a provider's callbacks with the lower layer's own models (imported
   under `TYPE_CHECKING`), and give callbacks whose arguments are easy to swap
@@ -327,7 +325,7 @@ follow three boundary rules when interacting with marketplace contexts:
 | `invoices` | `supporting` | Monthly customer ledger (`Invoice`, `InvoiceItem`, `CustomerCredit`, `ProjectCredit`, `MonthlyCompensation`). Reads `catalog`, `resources`, `orders` and `usage` models, shares pure formulas from `pricing`, and fills `hooks.invoices_billing` and `hooks.invoices_reporting` (`hooks.InvoicesBillingProvider`, `hooks.InvoicesReportingProvider`) so marketplace can check invoice mutability and offering costs without importing `invoices`. Its revenue figures for the reports are `invoices.reports`. |
 | `billing` | `supporting` | Cached `PriceEstimate` rollups per `Project` and `Customer`. Subscribes to marketplace and invoice lifecycle signals and reads `catalog`, `resources` and `invoices`. |
 | `proposal` | `supporting` | Calls for proposals, reviews and resource allocations. Reads `catalog` offerings/plans, registers `dependents.register_provider` and fills `hooks.proposal` (`hooks.ProposalProvider`) to guard offerings/plans used in active calls, and places orders through provisioning entry points. |
-| `policy` | `supporting` | Cost, SLURM periodic and component usage policies (`ProjectEstimatedCostPolicy`, `CustomerEstimatedCostPolicy`, `SlurmPeriodicUsagePolicy`). Subscribes to `signals.resource_creation_validation`, `orders.events.ResourceLimitsApplied` (on commit) and `invoices.signals.component_usage_billed`, fills `hooks.policy` (`hooks.PolicyProvider`), and requests pause/downscale/notify actions on resources. |
+| `policy` | `supporting` | Cost, SLURM periodic and component usage policies (`ProjectEstimatedCostPolicy`, `CustomerEstimatedCostPolicy`, `SlurmPeriodicUsagePolicy`). Subscribes to `signals.resource_creation_validation`, `orders.events.ResourceLimitsApplied` (on commit) and `invoices.events.ComponentUsageBilled` (on commit), fills `hooks.policy` (`hooks.PolicyProvider`), and requests pause/downscale/notify actions on resources. |
 | `promotions` | `supporting` | Promotional `Campaign` discounts on offerings and resources. Fills `invoices.hooks.promotions`, and subscribes to resource activation signals to apply campaign discounts. |
 | `support` | `supporting` | Helpdesk/ticketing (`Issue`, `Comment`) and request-based order fulfilment (`marketplace_support`). Links issues to orders and resources. |
 | `reporting` | `supporting` | The read-only statistics: `/api/marketplace-stats/` and the `state_counters`, `stats` and `stat` actions on offerings and service providers. Reads marketplace models and `resources.queries`, and imports `invoices.reports`, `support` and `promotions` directly, as one app of their layer; it mounts its viewsets on the marketplace's prefixes. A report that reads a `supporting` app lives here, not in a marketplace context. |

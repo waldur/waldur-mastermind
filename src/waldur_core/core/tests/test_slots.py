@@ -3,10 +3,9 @@ from unittest import mock
 
 from django.apps import apps
 from django.core.exceptions import ImproperlyConfigured
-from django.dispatch import Signal
 from django.test import SimpleTestCase
 
-from waldur_core.core.slots import Slot, has_app_listener, missing
+from waldur_core.core.slots import Slot, missing
 
 
 def _first():
@@ -86,18 +85,3 @@ class SlotTest(SimpleTestCase):
         provider = _Provider(call=_first)
         self.slot.register(provider)
         self.assertIs(self.slot.require(), provider)
-
-    def test_has_app_listener_checks_the_named_app_not_any_listener(self):
-        signal = Signal()
-        sender = object()
-
-        def other_app_receiver(**kwargs):
-            pass
-
-        other_app_receiver.__module__ = "waldur_mastermind.support.handlers"
-        signal.connect(other_app_receiver, sender=sender, weak=False)
-
-        # Another app listening must not mask that waldur_core.core has not connected.
-        self.assertTrue(signal.has_listeners(sender))
-        self.assertFalse(has_app_listener(signal, sender, "waldur_core.core"))
-        self.assertTrue(has_app_listener(signal, sender, "waldur_mastermind.support"))

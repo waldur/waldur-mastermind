@@ -5,11 +5,13 @@ from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Q
 
+from waldur_mastermind.invoices import events as invoices_events
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.invoices import simulation as billing_simulation
 from waldur_mastermind.invoices.models import CustomerCredit, ProjectCredit
 from waldur_mastermind.marketplace.exceptions import PolicyException
 from waldur_mastermind.marketplace.orders import events as orders_events
+from waldur_mastermind.marketplace.usage import models as usage_models
 
 from . import models, tasks, utils
 from .models import ProjectEstimatedCostPolicy
@@ -308,16 +310,22 @@ def customer_component_usage_policy_trigger_handler(
     )
 
 
-def evaluate_usage_policies_when_usage_billed(sender, usage, created=False, **kwargs):
-    """Listens to ``invoices.signals.component_usage_billed``: the handlers
-    that used to be wired to ComponentUsage post_save (those with
+def evaluate_usage_policies_when_usage_billed(
+    event: invoices_events.ComponentUsageBilled,
+):
+    """Subscribed on commit to ``invoices.events.ComponentUsageBilled``: the
+    handlers that used to be wired to ComponentUsage post_save (those with
     trigger_class=ComponentUsage), fired for every save as they were there."""
     for handler in (
         offering_usage_policy_trigger_handler,
         slurm_periodic_usage_policy_trigger_handler,
         customer_component_usage_policy_trigger_handler,
     ):
-        handler(sender=sender, instance=usage, created=created)
+        handler(
+            sender=usage_models.ComponentUsage,
+            instance=event.usage,
+            created=event.created,
+        )
 
 
 def schedule_slurm_policy_evaluation(offering_id: int, resource_uuid: str) -> None:
