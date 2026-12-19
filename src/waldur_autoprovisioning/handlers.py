@@ -9,6 +9,7 @@ from waldur_autoprovisioning.reconciliation import (
     reconcile_autoprovisioned_roles,
     resolve_customer,
 )
+from waldur_core.core import identity_events
 from waldur_core.core.models import User
 from waldur_core.structure.models import Customer, Project
 from waldur_mastermind.marketplace.enums import OrderStates, ResourceStates
@@ -127,7 +128,7 @@ def handle_new_user(sender, instance: User, created=False, **kwargs):
     provision_for_user(instance)
 
 
-def handle_identity_synced(sender, user: User, created=False, **kwargs):
+def handle_identity_synced(event: identity_events.UserIdentitySynced):
     """Apply the rules to an existing account after identity data is refreshed.
 
     Skipped for a freshly created account: ``handle_new_user`` has already run
@@ -138,10 +139,10 @@ def handle_identity_synced(sender, user: User, created=False, **kwargs):
     that already exist, so a rule created after the account could never give
     it a project.
     """
-    if created:
+    if event.created:
         return
 
-    provision_for_user(user, skip_provisioned=True)
+    provision_for_user(event.user, skip_provisioned=True)
 
 
 def provision_for_user(user: User, skip_provisioned: bool = False):

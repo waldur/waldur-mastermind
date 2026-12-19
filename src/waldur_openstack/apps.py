@@ -14,8 +14,9 @@ class OpenStackConfig(AppConfig):
     service_name = "OpenStack"
 
     def ready(self):
+        from waldur_core.core import events as domain_events
+        from waldur_core.core import identity_events
         from waldur_core.core import models as core_models
-        from waldur_core.core import signals as core_signals
         from waldur_core.permissions import signals as permission_signals
         from waldur_core.quotas.fields import QuotaField, TotalQuotaField
         from waldur_core.quotas.models import QuotaLimit
@@ -86,7 +87,8 @@ class OpenStackConfig(AppConfig):
             dispatch_uid="openstack.handlers.sync_federated_tenant_access_on_user_activation",
         )
 
-        core_signals.user_identity_synced.connect(
+        domain_events.subscribe_on_commit(
+            identity_events.UserIdentitySynced,
             handlers.sync_federated_tenant_access_on_identity_sync,
             dispatch_uid="openstack.handlers.sync_federated_tenant_access_on_identity_sync",
         )

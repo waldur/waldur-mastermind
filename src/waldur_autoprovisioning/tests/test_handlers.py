@@ -1,11 +1,12 @@
 from unittest import mock
 from unittest.mock import call, patch
 
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 
 from waldur_autoprovisioning import handlers, models
 from waldur_autoprovisioning.tests import factories as autoprovisioning_factories
-from waldur_core.core import signals as core_signals
+from waldur_core.core import events as domain_events
+from waldur_core.core import identity_events
 from waldur_core.core.models import User
 from waldur_core.core.tests.helpers import override_waldur_core_settings
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
@@ -410,8 +411,10 @@ class ExistingUserProvisioningTest(TestCase):
         return autoprovisioning_factories.RuleFactory(**kwargs)
 
     def _sync(self):
-        core_signals.user_identity_synced.send(
-            sender=User, user=self.user, source="keycloak", created=False
+        domain_events.publish(
+            identity_events.UserIdentitySynced(
+                user=self.user, source="keycloak", created=False
+            )
         )
 
     def _projects(self):
@@ -499,3 +502,15 @@ class ExistingUserProvisioningTest(TestCase):
         self._sync()
 
         self.assertFalse(self.customer.has_user(self.user, CustomerRole.OWNER))
+
+
+class IdentitySyncSubscriptionTest(SimpleTestCase):
+    def test_rules_are_applied_in_the_login_transaction(self):
+        # The projects and roles rules grant hold or fall with the login.
+        self.assertIn(
+            (handlers.handle_identity_synced, domain_events.Tier.IN_TRANSACTION),
+            [
+                (s.handler, s.tier)
+                for s in domain_events.subscriptions(identity_events.UserIdentitySynced)
+            ],
+        )

@@ -233,10 +233,12 @@ The handler returns early unless `created`, so an ordinary profile edit never
 creates projects.
 
 **Identity refresh** (after an OIDC login and after a SCIM pull) runs through
-`waldur_core.core.signals.user_identity_synced`:
+the domain event `waldur_core.core.identity_events.UserIdentitySynced`, in the
+transaction of the login or pull:
 
 ```python
-core_signals.user_identity_synced.connect(
+domain_events.subscribe_in_transaction(
+    identity_events.UserIdentitySynced,
     handlers.handle_identity_synced,
     dispatch_uid="waldur_autoprovisioning.handle_identity_synced",
 )
