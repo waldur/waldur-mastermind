@@ -7,6 +7,7 @@ from typing import Any, Literal
 
 import reversion
 from django.db import transaction
+from django.db.models import QuerySet
 from django.utils.translation import gettext_lazy as _
 from django_fsm import TransitionNotAllowed
 from rest_framework import exceptions as rf_exceptions
@@ -141,6 +142,32 @@ def _set_plugin_component_limits(offering, limits) -> None:
             limit_decimal_places=limit_decimal_places,
             article_code=values.get("article_code", ""),
         )
+
+
+def save_offering_from_admin(*, offering: catalog_models.Offering) -> None:
+    """Save ``offering`` as the Django admin's change form edited it.
+
+    Staff edit any field there, so the whole row is saved, as
+    ``ModelAdmin.save_model`` saves it; the admin's revision wraps the save.
+    """
+    offering.save()
+
+
+def delete_offering_from_admin(*, offering: catalog_models.Offering) -> None:
+    """Delete ``offering`` as the Django admin's delete view deletes it.
+
+    Unlike ``delete_offering`` it runs no ``dependents`` guard: the admin
+    never has.
+    """
+    offering.delete()
+
+
+def delete_offerings_from_admin(
+    *, offerings: QuerySet[catalog_models.Offering]
+) -> None:
+    """Delete ``offerings`` as the Django admin's "delete selected" action
+    deletes them, with one queryset delete and no ``dependents`` guard."""
+    offerings.delete()
 
 
 def restore_offering_state(*, offering_id: int, state: int) -> catalog_models.Offering:

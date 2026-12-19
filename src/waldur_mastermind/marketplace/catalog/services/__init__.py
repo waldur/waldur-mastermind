@@ -14,7 +14,9 @@ so callers write ``catalog_services.<command>``:
     (``OFFERING_STATE_ACTIONS``); the actions that stop it from taking
     orders (``WITHDRAWING_ACTIONS``) pass ``dependents.Changes.OFFERING_WITHDRAWN``
     first. ``restore_offering_state`` writes back a state an undo recorded
-    (an offering merge's), as recorded. ``delete_offering`` passes ``OFFERING_DELETED`` and, for anyone but
+    (an offering merge's), as recorded. ``save_offering_from_admin``,
+    ``delete_offering_from_admin`` and ``delete_offerings_from_admin`` make the
+    Django admin's writes as it makes them. ``delete_offering`` passes ``OFFERING_DELETED`` and, for anyone but
     staff, refuses an offering that has live resources or has left draft.
     ``move_offering`` hands the offering to another organization and
     publishes ``catalog.events.OfferingMoved``.
@@ -187,8 +189,11 @@ from waldur_mastermind.marketplace.catalog.services.offerings import (  # noqa: 
     change_offering_state,
     create_offering,
     delete_offering,
+    delete_offering_from_admin,
+    delete_offerings_from_admin,
     move_offering,
     restore_offering_state,
+    save_offering_from_admin,
 )
 from waldur_mastermind.marketplace.catalog.services.plans import (  # noqa: F401
     PLAN_FIELDS,
