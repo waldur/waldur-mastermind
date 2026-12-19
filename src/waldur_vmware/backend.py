@@ -963,7 +963,6 @@ class VMwareBackend(ServiceBackend):
             for network in vm.networks.all():
                 self._attach_nic(vm.backend_id, network)
 
-        signals.vm_created.send(self.__class__, vm=vm)
         return vm
 
     def _get_vm_placement(self, vm):

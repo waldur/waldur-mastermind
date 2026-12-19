@@ -2,7 +2,6 @@ import datetime
 import decimal
 import logging
 
-from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
@@ -25,7 +24,6 @@ from waldur_mastermind.invoices import (
     tasks,
     vat,
 )
-from waldur_mastermind.invoices import signals as cost_signals
 from waldur_mastermind.invoices import utils as invoice_utils
 from waldur_mastermind.invoices.audit import credit_audit_skipped, skip_credit_audit
 from waldur_mastermind.invoices.billing import (
@@ -182,8 +180,10 @@ def notify_owners_about_invoice_emails_change(
     )
 
 
-def emit_invoice_created_event(sender, instance: Invoice, created=False, **kwargs):
-    """Emit invoice created signal when invoice state changes to CREATED."""
+def accrue_affiliate_fees_when_invoice_is_finalized(
+    sender, instance: Invoice, created=False, **kwargs
+):
+    """Accrue affiliate fees when an invoice's state changes to CREATED."""
     if created:
         return
 
@@ -193,11 +193,7 @@ def emit_invoice_created_event(sender, instance: Invoice, created=False, **kwarg
     ):
         return
 
-    cost_signals.invoice_created.send(
-        sender=models.Invoice,
-        invoice=instance,
-        issuer_details=settings.WALDUR_INVOICES["ISSUER_DETAILS"],
-    )
+    process_affiliate_fees(instance)
 
 
 def update_cache_when_invoice_item_is_updated(
@@ -798,11 +794,11 @@ def log_affiliate(sender, instance: models.CustomerAffiliate, created=False, **k
     )
 
 
-def process_affiliate_fees(sender, invoice: Invoice, **kwargs):
+def process_affiliate_fees(invoice: Invoice):
     """Accrue affiliate fees when an invoice is finalized.
 
-    Runs after credit compensations (the invoice_created signal fires on
-    the PENDING -> CREATED transition), so fees are computed on the
+    Runs after credit compensations (finalization compensates the invoice
+    before its PENDING -> CREATED transition), so fees are computed on the
     post-compensation net price plus what paid credit compensated. Any per-link failure is logged and
     skipped: fee accrual must never block invoice finalization.
     """

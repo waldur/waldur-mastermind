@@ -21,7 +21,7 @@ class BaseAffiliateTest(test.APITestCase):
     def finalize_invoice(self):
         # Materialize the invoice item before finalization so the invoice
         # has a non-zero price, then run the real PENDING -> CREATED
-        # transition which emits the invoice_created signal.
+        # transition which accrues the affiliate fees.
         self.fixture.invoice_item
         self.fixture.invoice.set_created()
         return self.fixture.invoice
@@ -231,8 +231,8 @@ class AffiliateFeeAccrualTest(BaseAffiliateTest):
 
     def test_accrual_is_idempotent(self):
         invoice = self.finalize_invoice()
-        process_affiliate_fees(sender=models.Invoice, invoice=invoice)
-        process_affiliate_fees(sender=models.Invoice, invoice=invoice)
+        process_affiliate_fees(invoice)
+        process_affiliate_fees(invoice)
 
         self.assertEqual(
             models.AffiliateFeeAccrual.objects.filter(affiliate_link=self.link).count(),
@@ -493,7 +493,7 @@ class AffiliateFeatureToggleTest(BaseAffiliateTest):
 
         # Re-enabling and re-processing the already-finalized invoice
         # accrues the fee exactly once.
-        process_affiliate_fees(sender=models.Invoice, invoice=invoice)
+        process_affiliate_fees(invoice)
         self.assertEqual(self.affiliate_credit.value, decimal.Decimal("30"))
 
 

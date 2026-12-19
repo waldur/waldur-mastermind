@@ -695,7 +695,7 @@ class Command(BaseCommand):
 
         if invoice_models.AffiliateFeeAccrual.objects.filter(invoice=invoice).exists():
             # accrue_affiliate_fee() is idempotent per (link, invoice) --
-            # invoice.set_created() re-fires the invoice_created signal, but
+            # invoice.set_created() re-runs the fee accrual, but
             # the already-existing accrual makes it a no-op, so the fee
             # stays based on the pre-correction price.
             self.stdout.write(
