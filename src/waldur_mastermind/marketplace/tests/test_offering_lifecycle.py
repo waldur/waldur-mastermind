@@ -11,6 +11,7 @@ from waldur_mastermind.marketplace.enums import OfferingStates
 from waldur_mastermind.marketplace.resources import handlers as resources_handlers
 from waldur_mastermind.marketplace.resources import tasks as resources_tasks
 from waldur_mastermind.marketplace.tests import factories
+from waldur_mastermind.marketplace.tests.utils import real_on_commit
 
 S = OfferingStates
 
@@ -79,7 +80,10 @@ class ResourceScopeAvailabilityTest(test.APITestCase):
 
     @mock.patch.object(resources_tasks.update_resource_scope_availability, "delay")
     def test_the_task_is_queued_on_commit(self, delay):
-        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+        with (
+            real_on_commit(),
+            self.captureOnCommitCallbacks(execute=False) as callbacks,
+        ):
             self.offering.state = S.UNAVAILABLE
             self.offering.save()
 
@@ -101,7 +105,7 @@ class ResourceScopeAvailabilityTest(test.APITestCase):
 
     @mock.patch.object(resources_tasks.update_resource_scope_availability, "delay")
     def test_a_rolled_back_change_queues_nothing(self, delay):
-        with self.captureOnCommitCallbacks(execute=True):
+        with real_on_commit(), self.captureOnCommitCallbacks(execute=True):
             try:
                 with transaction.atomic():
                     self.offering.state = S.UNAVAILABLE
