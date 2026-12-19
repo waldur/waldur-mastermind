@@ -505,14 +505,60 @@ class ProposalReviewersEligibilityTest(EvaluatorRoleTestMixin, test.APITestCase)
         )
 
     def test_the_step_says_it_waits_for_reviews(self):
+        self.step.full_clean()
         self.reach_assignment_step()
         instance = self.proposal.workflow_step_instances.get(call_step=self.step)
         self.assertIn(
             "no reviewer has submitted a review",
-            contributions.why_step_waits(instance),
+            contributions.why_step_waits(instance, reads_as_manager=True),
         )
+        self.client.force_authenticate(self.manager)
+        response = self.client.get(
+            factories.ProposalFactory.get_url(self.proposal, action="workflow_states")
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        active = next(s for s in response.data if s["status"] == "active")
+        self.assertIn("no reviewer has submitted a review", active["waiting_for"])
         self.add_reviews()
         self.assertNotIn(
             "no reviewer has submitted a review",
-            contributions.why_step_waits(instance) or "",
+            contributions.why_step_waits(instance, reads_as_manager=True) or "",
         )
+
+    def test_only_the_call_managers_learn_whether_reviews_are_in(self):
+        """Anyone else reading the step learns only the holders missing,
+        alike before and after a review is submitted."""
+        self.step.full_clean()
+        self.reach_assignment_step()
+        instance = self.proposal.workflow_step_instances.get(call_step=self.step)
+        message = "0 of 1 required holders of the role 'Consensus expert' are assigned."
+        self.assertEqual(contributions.why_step_waits(instance), message)
+        self.add_reviews()
+        self.assertEqual(contributions.why_step_waits(instance), message)
+
+    def test_a_panel_chair_completing_the_step_learns_nothing_of_the_reviews(self):
+        chair = self.panel_member()
+        self.call.panel_chair = chair
+        self.call.save(update_fields=["panel_chair"])
+        self.step.completer = ResponsibleRoles.PANEL_CHAIR
+        self.step.full_clean()
+        self.step.save(update_fields=["completer"])
+        self.reach_assignment_step()
+
+        def waiting_for(user):
+            self.client.force_authenticate(user)
+            response = self.client.get(
+                factories.ProposalFactory.get_url(
+                    self.proposal, action="workflow_states"
+                )
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+            return next(s for s in response.data if s["status"] == "active")[
+                "waiting_for"
+            ]
+
+        message = "0 of 1 required holders of the role 'Consensus expert' are assigned."
+        self.assertEqual(waiting_for(chair), message)
+        self.assertIn("no reviewer has submitted a review", waiting_for(self.manager))
+        self.add_reviews()
+        self.assertEqual(waiting_for(chair), message)

@@ -19,6 +19,7 @@ from waldur_mastermind.proposal import (
     contributions,
     models,
     my_tasks,
+    permissions,
     proposal_roles,
     round_reports,
     round_steps,
@@ -526,7 +527,9 @@ class RoundReportTest(RoundStepTestBase):
             self.instance(self.third).status, WorkflowStepInstanceStatuses.ACTIVE
         )
         self.assertEqual(
-            contributions.why_step_waits(self.instance(self.third)),
+            contributions.why_step_waits(
+                self.instance(self.third), reads_as_manager=True
+            ),
             "Waiting for 1 round report.",
         )
 
@@ -557,6 +560,51 @@ class RoundReportTest(RoundStepTestBase):
             self.instance(self.first).status, WorkflowStepInstanceStatuses.COMPLETED
         )
 
+    def waiting_for(self, proposal, user):
+        """The meeting step's ``waiting_for`` on ``proposal``, as ``user``
+        reads it."""
+        self.client.force_authenticate(user)
+        response = self.client.get(
+            factories.ProposalFactory.get_url(proposal, action="workflow_states")
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        step = next(s for s in response.data if s["step"] == self.meeting.key)
+        self.assertEqual(step["status"], "active")
+        return step["waiting_for"]
+
+    def test_an_author_reads_nothing_of_their_peers_reports(self):
+        """Whose reports are still out is the call managers' alone."""
+        self.meeting.full_clean()
+        co_chair = self.panel_member()
+        self.role.max_holders = 2
+        self.role.full_clean()
+        self.role.save(update_fields=["max_holders"])
+        models.ProposalRoleAssignment.objects.create(
+            proposal=self.first, role=self.role, user=co_chair
+        )
+        round_step = models.RoundStep.objects.get(round=self.round)
+        with mock.patch(AUTHORS_MAIL), self.captureOnCommitCallbacks(execute=True):
+            with transaction.atomic():
+                round_reports.sync_reports(round_step)
+        # The co-chair takes part in the step: they read why it waits.
+        self.assertTrue(
+            permissions.user_can_view_internal_notes(
+                co_chair, self.first, self.instance(self.first)
+            )
+        )
+        self.assertEqual(
+            self.waiting_for(self.first, self.manager), "Waiting for 2 round reports."
+        )
+        before = self.waiting_for(self.first, co_chair)
+        self.answer(self.report_a)
+        response = self.submit(self.report_a)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            self.waiting_for(self.first, self.manager), "Waiting for 1 round report."
+        )
+        self.assertEqual(self.waiting_for(self.first, co_chair), before)
+        self.assertIsNone(before)
+
     def test_straggler_waits_for_a_reopened_report(self):
         self.answer(self.report_b)
         self.submit(self.report_b)
@@ -565,8 +613,16 @@ class RoundReportTest(RoundStepTestBase):
         with mock.patch(AUTHORS_MAIL), self.captureOnCommitCallbacks(execute=True):
             with transaction.atomic():
                 workflow_service.advance_step(fourth, acting_user=self.manager)
-        reason = contributions.why_step_waits(self.instance(fourth))
+        reason = contributions.why_step_waits(
+            self.instance(fourth), reads_as_manager=True
+        )
         self.assertIn("reopen it", reason)
+        # The report's author reads none of it: the managers reopen it.
+        self.assertIsNone(self.waiting_for(fourth, self.chair_b))
+        self.assertIn(
+            self.chair_b.full_name or self.chair_b.username,
+            self.waiting_for(fourth, self.manager),
+        )
         self.client.force_authenticate(self.chair_b)
         response = self.client.post(note_url(self.report_b, "reopen"))
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)

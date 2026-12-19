@@ -12,7 +12,13 @@ from rest_framework import status, test
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.permissions.fixtures import CallRole, OfferingRole
 from waldur_core.permissions.utils import get_users
-from waldur_mastermind.proposal import contributions, models, workflow_service
+from waldur_core.structure.tests import factories as structure_factories
+from waldur_mastermind.proposal import (
+    contributions,
+    models,
+    permissions,
+    workflow_service,
+)
 from waldur_mastermind.proposal.enums import (
     COIStatuses,
     ContributorSources,
@@ -20,11 +26,12 @@ from waldur_mastermind.proposal.enums import (
     ProposalRoleEligibility,
     ProposalStates,
     ResponsibleRoles,
+    StepContributionStatuses,
     StepKinds,
     WorkflowStepInstanceStatuses,
     WorkflowStepOutcomes,
 )
-from waldur_mastermind.proposal.tests import factories
+from waldur_mastermind.proposal.tests import factories, fixtures
 from waldur_mastermind.proposal.tests.test_call_steps import CallStepsTestMixin
 from waldur_mastermind.proposal.tests.test_lead_only_contributions import (
     LeadOnlyStepMixin,
@@ -476,19 +483,59 @@ class EvaluatorRoleWithoutHoldersTest(EvaluatorRoleTestMixin, test.APITestCase):
 
 
 class TooFewReviewersTest(CallStepsTestMixin, test.APITestCase):
-    def test_a_review_step_without_reviewers_asks_for_more(self):
+    def setUp(self):
+        super().setUp()
         review = self.call.workflow_steps.get(key="expert_review")
         review.is_enabled = True
         review.contributor_source = ContributorSources.ASSIGNED_REVIEWERS
         review.min_contributions = 2
+        review.full_clean()
         review.save()
         models.CallWorkflowStep.objects.filter(
             call=self.call, key="administrative_check"
         ).update(is_enabled=False)
         self.submit()
         self.assertEqual(self.proposal.workflow_step, "expert_review")
+        self.instance = self.proposal.current_step
+
+    def submit_review(self, reviewer):
+        review = factories.ReviewFactory(
+            proposal=self.proposal,
+            reviewer=reviewer,
+            state=models.Review.States.SUBMITTED,
+        )
+        # The review's contribution on the step, made with it.
+        contribution = models.StepContribution.objects.get(
+            proposal_step=self.instance, review=review
+        )
+        contribution.status = StepContributionStatuses.SUBMITTED
+        contribution.save()
+
+    def test_a_review_step_without_reviewers_asks_for_more(self):
         message = waiting_for(self, self.proposal, self.fixture.call_manager)
-        self.assertIn("0 of 2 required reviews", message)
+        self.assertEqual(
+            message,
+            "0 of 2 required reviews are in and no reviewer is working on the "
+            "proposal: assign more reviewers to it with Create review.",
+        )
+        self.submit_review(self.fixture.reviewer_1)
+        message = waiting_for(self, self.proposal, self.fixture.call_manager)
+        self.assertIn("1 of 2 required reviews are in", message)
+
+    def test_a_reviewer_on_the_step_learns_nothing_of_their_peers(self):
+        """How many reviews are in is the call managers' alone."""
+        before = contributions.why_step_waits(self.instance)
+        self.submit_review(self.fixture.reviewer_1)
+        self.assertTrue(
+            contributions.takes_part_in_step(self.fixture.reviewer_1, self.instance)
+        )
+        message = waiting_for(self, self.proposal, self.fixture.reviewer_1)
+        self.assertEqual(message, before)
+        self.assertNotIn("reviews are in", message or "")
+        self.assertIn(
+            "1 of 2 required reviews are in",
+            waiting_for(self, self.proposal, self.fixture.call_manager),
+        )
 
 
 class LeadConflictWordingTest(LeadOnlyStepMixin, test.APITestCase):
@@ -562,3 +609,65 @@ class ReviewersShortAheadTest(CallStepsTestMixin, test.APITestCase):
 
     def test_completing_anyway_is_not_refused(self):
         self.assertEqual(self.complete("done").status_code, status.HTTP_200_OK)
+
+
+class ReadsAsCallManagerTest(test.APITestCase):
+    """Who reads a step as one of its call's managers
+    (``permissions.user_reads_as_call_manager``): how its work stands is
+    theirs alone."""
+
+    def setUp(self):
+        self.fixture = fixtures.ProposalFixture()
+        self.call = self.fixture.call
+        self.proposal = self.fixture.proposal
+
+    def reads(self, user, staff=None):
+        return permissions.user_reads_as_call_manager(user, self.proposal, staff=staff)
+
+    def test_the_calls_managers_do(self):
+        support = structure_factories.UserFactory(is_support=True)
+        for user, staff in (
+            (self.fixture.call_manager, None),
+            (self.fixture.call_organizer_user, None),
+            (support, None),
+            (self.fixture.staff, True),
+        ):
+            self.assertTrue(self.reads(user, staff), user)
+
+    def test_nobody_else_does(self):
+        on_team = self.fixture.proposal_creator
+        self.call.add_user(on_team, CallRole.MANAGER)
+
+        chair = structure_factories.UserFactory()
+        self.call.add_user(chair, CallRole.PANEL_MEMBER)
+        self.call.panel_chair = chair
+        self.call.save(update_fields=["panel_chair"])
+
+        evaluator = structure_factories.UserFactory()
+        role = models.CallProposalRole.objects.create(
+            call=self.call,
+            key="rapporteur",
+            name="Rapporteur",
+            eligible_from=ProposalRoleEligibility.ANY_USER,
+        )
+        models.ProposalRoleAssignment.objects.create(
+            proposal=self.proposal, role=role, user=evaluator
+        )
+
+        offering_manager = structure_factories.UserFactory()
+        self.fixture.offering.add_user(offering_manager, OfferingRole.MANAGER)
+
+        for user in (
+            on_team,
+            self.fixture.reviewer_1,
+            chair,
+            evaluator,
+            offering_manager,
+        ):
+            self.assertFalse(self.reads(user), user)
+
+    def test_staff_without_the_staff_scope_only_as_call_manager(self):
+        staff = self.fixture.staff
+        self.assertFalse(self.reads(staff, staff=False))
+        self.call.add_user(staff, CallRole.MANAGER)
+        self.assertTrue(self.reads(staff, staff=False))
