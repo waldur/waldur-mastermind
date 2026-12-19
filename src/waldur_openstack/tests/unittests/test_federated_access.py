@@ -6,16 +6,16 @@ from django.db import transaction
 from django.test import SimpleTestCase, TestCase
 from keystoneclient import exceptions as keystone_exceptions
 
-from waldur_core.core import signals as core_signals
+from waldur_core.core import events as domain_events
+from waldur_core.core import identity_events
 from waldur_core.core import utils as core_utils
-from waldur_core.core.models import User
 from waldur_core.logging.enums import EVENT_GROUP_MAPPING, EventGroup, EventType
 from waldur_core.logging.models import Event
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.permissions.tests import factories as permissions_factories
 from waldur_core.structure.models import Project
 from waldur_core.structure.tests import factories as structure_factories
-from waldur_openstack import executors, tasks
+from waldur_openstack import executors, handlers, tasks
 from waldur_openstack.exceptions import OpenStackBackendError
 from waldur_openstack.serializers import OpenStackServiceSerializer
 
@@ -222,8 +222,10 @@ class FederatedAccessHandlerTest(TestCase):
         self.tenant.project.add_user(self.user, ProjectRole.MEMBER)
         mocked_delay.reset_mock()
 
-        core_signals.user_identity_synced.send(
-            sender=User, user=self.user, source="keycloak", created=False
+        domain_events.publish(
+            identity_events.UserIdentitySynced(
+                user=self.user, source="keycloak", created=False
+            )
         )
 
         self.assertEqual(
@@ -241,8 +243,10 @@ class FederatedAccessHandlerTest(TestCase):
         self.tenant.project.add_user(self.user, ProjectRole.MEMBER)
         mocked_delay.reset_mock()
 
-        core_signals.user_identity_synced.send(
-            sender=User, user=self.user, source="keycloak", created=False
+        domain_events.publish(
+            identity_events.UserIdentitySynced(
+                user=self.user, source="keycloak", created=False
+            )
         )
 
         self.assertEqual(sync_calls(mocked_delay), [])
@@ -1085,4 +1089,19 @@ class PeriodicFederatedAccessSyncTest(TestCase):
 
         mocked_delay.assert_called_once_with(
             core_utils.serialize_instance(enabled), "sync_federated_tenant_access"
+        )
+
+
+class IdentitySyncSubscriptionTest(SimpleTestCase):
+    def test_federated_access_is_queued_on_commit(self):
+        # It only queues tasks, which must see what the login committed.
+        self.assertIn(
+            (
+                handlers.sync_federated_tenant_access_on_identity_sync,
+                domain_events.Tier.ON_COMMIT,
+            ),
+            [
+                (s.handler, s.tier)
+                for s in domain_events.subscriptions(identity_events.UserIdentitySynced)
+            ],
         )

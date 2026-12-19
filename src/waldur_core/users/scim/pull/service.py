@@ -10,7 +10,8 @@ from __future__ import annotations
 import logging
 
 from waldur_core.configuration import config
-from waldur_core.core import signals as core_signals
+from waldur_core.core import events as domain_events
+from waldur_core.core import identity_events
 from waldur_core.core.models import User
 from waldur_core.core.user_attributes import update_user_attributes_from_source
 from waldur_core.users.scim.pull.client import ScimError, ScimPullClient
@@ -79,8 +80,8 @@ def pull_user_attributes(
 
     # Same hook the OIDC login path uses, so a pull refreshes claim-derived
     # roles rather than only attributes.
-    core_signals.user_identity_synced.send(
-        sender=User, user=user, source=source, created=False
+    domain_events.publish(
+        identity_events.UserIdentitySynced(user=user, source=source, created=False)
     )
 
     return changed

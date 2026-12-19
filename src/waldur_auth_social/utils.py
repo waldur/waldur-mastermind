@@ -27,7 +27,8 @@ from waldur_auth_social.id_token import combine_user_claims
 from waldur_auth_social.models import IdentityProvider
 from waldur_autoprovisioning.models import Rule
 from waldur_core.configuration import config
-from waldur_core.core import signals as core_signals
+from waldur_core.core import events as domain_events
+from waldur_core.core import identity_events
 from waldur_core.core.enums import GENDER_CHOICES, LoginFailureCode
 from waldur_core.core.models import SshPublicKey, User
 from waldur_core.core.service_accounts import note_service_account_sign_in
@@ -754,11 +755,11 @@ def create_or_update_oauth_user(
         user.save()
 
     # Identity data has landed; anything that derives authorisation from claims
-    # (auto-provisioning role reconciliation) runs off this signal. Sent on both
+    # (auto-provisioning role reconciliation) runs off this event. Sent on both
     # branches: a claim can be granted or withdrawn on any subsequent login, not
     # only when the account first appears.
-    core_signals.user_identity_synced.send(
-        sender=User, user=user, source=source, created=created
+    domain_events.publish(
+        identity_events.UserIdentitySynced(user=user, source=source, created=created)
     )
 
     return user, created

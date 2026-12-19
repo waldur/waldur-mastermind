@@ -6,7 +6,8 @@ class AutoprovisioningConfig(AppConfig):
     name = "waldur_autoprovisioning"
 
     def ready(self):
-        from waldur_core.core import signals as core_signals
+        from waldur_core.core import events as domain_events
+        from waldur_core.core import identity_events
         from waldur_core.core.models import User
 
         from . import handlers
@@ -21,7 +22,8 @@ class AutoprovisioningConfig(AppConfig):
         # (OIDC login, SCIM pull). post_save is not enough and not right: it also
         # fires for ordinary profile edits, and it fires before the claims of a
         # login have necessarily been written.
-        core_signals.user_identity_synced.connect(
+        domain_events.subscribe_in_transaction(
+            identity_events.UserIdentitySynced,
             handlers.handle_identity_synced,
             dispatch_uid="waldur_autoprovisioning.handle_identity_synced",
         )

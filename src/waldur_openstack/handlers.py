@@ -5,6 +5,7 @@ from django.db import transaction
 from django.db.models import JSONField, Value
 from django.db.models.functions import Cast, NullIf
 
+from waldur_core.core import identity_events
 from waldur_core.core import models as core_models
 from waldur_core.core import tasks as core_tasks
 from waldur_core.core import utils as core_utils
@@ -192,11 +193,14 @@ def sync_federated_tenant_access_on_user_activation(
     _sync_federated_user_access(instance, _get_federated_tenants(project_ids))
 
 
-def sync_federated_tenant_access_on_identity_sync(sender, user, **kwargs):
+def sync_federated_tenant_access_on_identity_sync(
+    event: identity_events.UserIdentitySynced,
+):
     """A login can change the user field that maps the user to Keystone (e.g.
     preferred_username, saved to the user's details from the identity
     provider), so their tenants are synced then rather than on the next
     periodic run. The default username field never changes and is skipped."""
+    user = event.user
     project_ids = permissions_utils.get_scope_ids(
         user, ContentType.objects.get_for_model(structure_models.Project)
     )
