@@ -422,6 +422,16 @@ class MarketplaceConfig(AppConfig):
         # these domains. A signal's sender is the exact class, and subclasses
         # are declared in other apps too (booking's OfferingSerializer), some
         # after this runs, so one receiver checks the class on every call.
+        def add_resource_domain_fields(sender, fields, **kwargs):
+            if issubclass(sender, resources_serializers.ResourceSerializer):
+                site_agent_serializers.add_delivery_problems(sender, fields, **kwargs)
+
+        core_signals.pre_serializer_fields.connect(
+            add_resource_domain_fields,
+            weak=False,
+            dispatch_uid="waldur_mastermind.marketplace.add_resource_domain_fields",
+        )
+
         def add_offering_domain_fields(sender, fields, **kwargs):
             if issubclass(
                 sender, catalog_serializers.ProviderOfferingDetailsSerializer

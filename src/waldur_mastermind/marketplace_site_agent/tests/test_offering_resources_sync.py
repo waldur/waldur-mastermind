@@ -45,7 +45,7 @@ class OfferingResourcesSyncTest(test.APITestCase):
             self.offering, "sync_resources"
         )
 
-    @data("staff", "service_owner", "service_manager")
+    @data("staff", "global_support", "service_owner", "service_manager")
     @mock.patch("waldur_core.logging.tasks.publish_messages.delay")
     def test_sync_resources_publishes_message(self, user, mocked_publish_messages):
         user = getattr(self.fixture, user)
@@ -109,6 +109,10 @@ class OfferingResourcesSyncTest(test.APITestCase):
         response = self.client.post(url)
 
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(
+            response.data["detail"],
+            "No site agent of this offering takes resource synchronization requests.",
+        )
         mocked_publish_messages.assert_not_called()
 
     @mock.patch("waldur_core.logging.tasks.publish_messages.delay")

@@ -42,7 +42,7 @@ from waldur_core.core.exceptions import IncorrectStateException
 from waldur_core.core.facets import FacetsMixin
 from waldur_core.core.mixins import EagerLoadMixin
 from waldur_core.core.models import User
-from waldur_core.core.permissions import has_staff_access
+from waldur_core.core.permissions import has_staff_access, support_or
 from waldur_core.core.serializers import (
     ReviewCommentSerializer,
     StatusSerializer,
@@ -886,10 +886,14 @@ class BaseResourceViewSet(
 
     # A pull talks to the provider's backend, so seeing the resource is not
     # enough to schedule one.
+    # Support may ask for one too: it only repeats what the backend should
+    # already have, which is how a delivery problem is worked through.
     pull_permissions = [
-        permission_factory(
-            PermissionEnum.PULL_RESOURCE,
-            ["project", "project.customer", *ORDER_PROVIDER_SOURCES],
+        support_or(
+            permission_factory(
+                PermissionEnum.PULL_RESOURCE,
+                ["project", "project.customer", *ORDER_PROVIDER_SOURCES],
+            )
         )
     ]
     pull_validators = [

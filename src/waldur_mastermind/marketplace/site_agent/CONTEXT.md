@@ -22,11 +22,13 @@ Site agent is the marketplace-side adapter for `waldur-site-agent` instances run
   - `site_agent.consistency`: `check_document`, `check_offering`, `has_errors`
   - `site_agent.utils`: `is_site_agent_request`, `refresh_integration_agent_status`, `prepare_messages`, `publish_offering_resources_sync_request`, `publish_api_key_event`, `publish_backend_resource_request`
   - `site_agent.permissions.can_update_agent_configuration`
+  - `site_agent.queries`: `qos_settings`, `resource_findings`, `resource_problems` (whether an agent applied a resource's pause or downscale, by the QoS it reports, and confirms the syncs asked of it; read-only)
 - **Upstream ports & component hooks implemented** (wired in `apps.MarketplaceConfig.ready`):
   - `site_agent.policy.SiteAgentConfigurationPolicy` (answers `catalog.agent_configuration`)
   - `site_agent.api_key_commands.SiteAgentApiKeyCommands` (answers `api_keys.agent_commands`)
   - `site_agent.policy.follow_component_renamed` (`dependents.register_component_renamer`) and `site_agent.policy.follow_components_removed` (`dependents.register_component_remover`)
   - `site_agent.serializers.add_integration_status` (`pre_serializer_fields` on `catalog.serializers.ProviderOfferingDetailsSerializer`)
+  - `site_agent.serializers.add_delivery_problems` (`pre_serializer_fields` on `resources.serializers.ResourceSerializer` and its subclasses; staff and support only)
 - **Viewsets & composed mixins**:
   - `site_agent.views`: `IntegrationStatusViewSet`, `BackendResourceViewSet`, `BackendResourceRequestViewSet`
   - `site_agent.views.ProviderOfferingSiteAgentMixin` (composed in `provider_offerings`), `site_agent.views.ServiceProviderSiteAgentMixin` (composed in `service_providers`)

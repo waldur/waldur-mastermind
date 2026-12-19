@@ -53,6 +53,16 @@ urlpatterns = [
         name="marketplace-site-agent-task-stats",
     ),
     re_path(
+        r"^api/marketplace-site-agent-delivery-health/$",
+        views.DeliveryHealthView.as_view(),
+        name="marketplace-site-agent-delivery-health",
+    ),
+    re_path(
+        r"^api/marketplace-site-agent-delivery-health/resources/$",
+        views.DeliveryHealthResourcesView.as_view(),
+        name="marketplace-site-agent-delivery-health-resources",
+    ),
+    re_path(
         r"^api/marketplace-site-agent-connection-stats/$",
         views.AgentConnectionStatsViewSet.as_view(),
         name="marketplace-site-agent-connection-stats",

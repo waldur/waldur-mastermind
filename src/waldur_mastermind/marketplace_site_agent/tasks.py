@@ -235,19 +235,6 @@ def sync_resources():
             utils.push_resource_update_message(resource, force=True)
 
 
-@shared_task(name="waldur_mastermind.marketplace_site_agent.sync_resource")
-def sync_resource(serialized_instance):
-    """
-    Send a message to Waldur Site Agent for the resource sync.
-    Processes only resources that users have subscribed to receive updates for.
-    """
-    logger.info("Syncing resource %s", serialized_instance)
-    resource = core_utils.deserialize_instance(serialized_instance)
-    logger.info("Resource %s deserialized", resource)
-    # Push update message to Waldur Site Agent (force=True: user-triggered via pull API)
-    utils.push_resource_update_message(resource, force=True)
-
-
 # How long after its creation an executing order is still resent to agents.
 EXECUTING_ORDER_RESEND_WINDOW = datetime.timedelta(days=7)
 

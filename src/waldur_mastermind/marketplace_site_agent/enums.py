@@ -45,3 +45,17 @@ class AgentServiceState:
     CHOICES = ((ACTIVE, "Active"), (IDLE, "Idle"), (ERROR, "Error"))
 
     VALUES = [val for (_, val) in CHOICES]
+
+
+class AgentHealthProblems:
+    """Why an agent cannot be relied on to recover what it missed."""
+
+    OUTDATED = "outdated"
+    SILENT = "silent"
+    UNKNOWN_VERSION = "unknown_version"
+
+    CHOICES = (
+        (OUTDATED, "Outdated"),
+        (SILENT, "Silent"),
+        (UNKNOWN_VERSION, "Unknown version"),
+    )

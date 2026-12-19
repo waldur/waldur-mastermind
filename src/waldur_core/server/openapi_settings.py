@@ -46,6 +46,7 @@ from waldur_mastermind.marketplace.enums import (
     S3BrowserFlavors,
     S3VersioningStatuses,
     ServiceAccountState,
+    SiteAgentDeliveryProblems,
     SpendingLimitPeriods,
     SwitchBillingModes,
 )
@@ -53,7 +54,11 @@ from waldur_mastermind.marketplace.offering_merge import (
     coverage as offering_merge_coverage,
 )
 from waldur_mastermind.marketplace_metrics import enums as metrics_enums
-from waldur_mastermind.marketplace_site_agent.enums import AgentServiceState, LogLevel
+from waldur_mastermind.marketplace_site_agent.enums import (
+    AgentHealthProblems,
+    AgentServiceState,
+    LogLevel,
+)
 from waldur_mastermind.policy.structures import PolicyGates
 from waldur_mastermind.proposal.enums import (
     ApplicantVisibilityTimings,
@@ -129,6 +134,10 @@ SPECTACULAR_SETTINGS = {
     "COMPONENT_SPLIT_REQUEST": True,
     "SCHEMA_PATH_PREFIX": "/api/",
     "ENUM_NAME_OVERRIDES": {
+        # Site agent delivery health: what an agent did not carry out for a
+        # resource, and why an agent cannot be relied on to recover it.
+        "DeliveryProblemEnum": SiteAgentDeliveryProblems.CHOICES,
+        "AgentHealthProblemEnum": AgentHealthProblems.CHOICES,
         # Infosystems: the kind of an environment, a template's state, and
         # the role of a component, shared by components and template ones.
         "EnvironmentKindEnum": infosystem_enums.EnvironmentKinds.CHOICES,

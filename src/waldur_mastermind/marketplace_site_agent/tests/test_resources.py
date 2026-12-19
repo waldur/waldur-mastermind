@@ -16,6 +16,9 @@ from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace.tests import factories
 from waldur_mastermind.marketplace_site_agent import utils
 from waldur_mastermind.marketplace_site_agent.tests import (
+    factories as site_agent_factories,
+)
+from waldur_mastermind.marketplace_site_agent.tests import (
     fixtures as site_agent_fixtures,
 )
 
@@ -68,6 +71,13 @@ class ResourcePullTest(test.APITestCase):
         self.url = factories.ResourceFactory.get_url(
             self.fixture.resource, action="pull"
         )
+        # An agent of the offering on its own queue, which every type reaches.
+        site_agent_factories.make_agent_with_consumer(
+            offering=resource.offering,
+            user=self.fixture.staff,
+            rmq_username="agent",
+            queue_created=True,
+        )
 
     @override_settings(task_always_eager=True)
     @mock.patch(
@@ -90,6 +100,59 @@ class ResourcePullTest(test.APITestCase):
         self.client.force_authenticate(self.fixture.staff)
         self.client.post(self.url)
         mock_push_resource_update_message.assert_called_once_with(mock.ANY, force=True)
+
+    @override_settings(task_always_eager=True)
+    @mock.patch(
+        "waldur_mastermind.marketplace_site_agent.utils.push_resource_update_message"
+    )
+    def test_support_may_pull(self, mock_push_resource_update_message):
+        self.client.force_authenticate(structure_factories.UserFactory(is_support=True))
+        response = self.client.post(self.url)
+        self.assertEqual(status.HTTP_202_ACCEPTED, response.status_code, response.data)
+        mock_push_resource_update_message.assert_called_once_with(mock.ANY, force=True)
+
+    @mock.patch(
+        "waldur_mastermind.marketplace_site_agent.utils.push_resource_update_message"
+    )
+    def test_pull_leaves_the_resource_state_alone(self, mock_push):
+        # The agent reads the resource back and acts only on an OK or erred
+        # one, and it reports nothing back, so neither state may change.
+        self.client.force_authenticate(self.fixture.staff)
+        for state in (ResourceStates.OK, ResourceStates.ERRED):
+            models.Resource.objects.filter(pk=self.fixture.resource.pk).update(
+                state=state
+            )
+            response = self.client.post(self.url)
+            self.assertEqual(status.HTTP_202_ACCEPTED, response.status_code)
+            self.fixture.resource.refresh_from_db()
+            self.assertEqual(self.fixture.resource.state, state)
+        self.assertEqual(mock_push.call_count, 2)
+
+    @mock.patch(
+        "waldur_mastermind.marketplace_site_agent.utils.push_resource_update_message"
+    )
+    def test_pull_with_no_agent_on_a_queue_is_refused(self, mock_push):
+        models.Resource.objects.filter(pk=self.fixture.resource.pk).update(
+            offering=factories.OfferingFactory(type=self.fixture.offering.type)
+        )
+        self.client.force_authenticate(self.fixture.staff)
+        response = self.client.post(self.url)
+        self.assertEqual(status.HTTP_409_CONFLICT, response.status_code)
+        self.assertIn("next scheduled run", response.data["detail"])
+        mock_push.assert_not_called()
+        self.fixture.resource.refresh_from_db()
+        self.assertEqual(self.fixture.resource.state, ResourceStates.OK)
+
+    @mock.patch(
+        "waldur_mastermind.marketplace_site_agent.utils.push_resource_update_message"
+    )
+    def test_project_member_without_the_permission_may_not_pull(
+        self, mock_push_resource_update_message
+    ):
+        self.client.force_authenticate(self.fixture.member)
+        response = self.client.post(self.url)
+        self.assertEqual(status.HTTP_403_FORBIDDEN, response.status_code)
+        mock_push_resource_update_message.assert_not_called()
 
 
 def _django_on_commit(func, using=None, robust=False):

@@ -53,7 +53,7 @@
           "better": "lower"
         },
         "tracker_calls": {
-          "value": 98,
+          "value": 97,
           "better": "lower"
         }
       },
@@ -80,7 +80,7 @@
         "detail_loaders": 1,
         "hook_slots": 11,
         "protocol_ports": 6,
-        "serializer_field_injection": 7,
+        "serializer_field_injection": 8,
         "viewset_composition": 4,
         "hook_slots_total": 11
       }
@@ -90,13 +90,13 @@
       "target": "0 unignored",
       "ratchet": {
         "bypass_imports": {
-          "value": 214,
+          "value": 213,
           "better": "lower"
         }
       },
       "info": {
-        "read_model_imports": 463,
-        "public_imports": 523
+        "read_model_imports": 466,
+        "public_imports": 528
       }
     },
     "M6": {
@@ -138,7 +138,7 @@
           "better": "lower"
         },
         "upward_reaches": {
-          "value": 21,
+          "value": 23,
           "better": "lower"
         }
       },
