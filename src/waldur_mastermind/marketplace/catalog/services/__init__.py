@@ -39,7 +39,8 @@ the offering's settings
     ``set_offering_compliance_checklist``, ``update_offering_backend_id_rules``,
     ``set_offering_backend_metadata``, ``update_offering_attributes`` (with a
     revision), ``set_offering_image`` and ``remove_offering_image``,
-    ``set_offering_organization_groups``, ``set_offering_tags`` and
+    ``set_offering_organization_groups``, ``set_offering_profile``,
+    ``set_offering_group``, ``set_offering_tags`` and
     ``save_offering_user_attribute_config``.
 ``components`` -- custom components, billing mode, article codes
     ``create_offering_component``, ``update_offering_component`` and
@@ -137,8 +138,10 @@ from waldur_mastermind.marketplace.catalog.services.configuration import (  # no
     save_offering_user_attribute_config,
     set_offering_backend_metadata,
     set_offering_compliance_checklist,
+    set_offering_group,
     set_offering_image,
     set_offering_organization_groups,
+    set_offering_profile,
     set_offering_tags,
     update_offering_attributes,
     update_offering_backend_id_rules,

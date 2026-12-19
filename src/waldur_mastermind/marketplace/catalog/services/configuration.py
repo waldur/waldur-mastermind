@@ -195,6 +195,42 @@ def set_offering_organization_groups(
             offering.organization_groups.add(*organization_groups)
 
 
+def set_offering_profile(
+    *,
+    offering: catalog_models.Offering,
+    profile: catalog_models.OfferingProfile | None,
+) -> catalog_models.Offering:
+    """Make the roles of ``profile`` assignable on ``offering``; ``None``
+    unbinds it. Returns the offering as saved."""
+    return _write_columns(offering, {"profile": profile})
+
+
+def set_offering_group(
+    *,
+    offering: catalog_models.Offering,
+    offering_group: catalog_models.OfferingGroup | None,
+) -> catalog_models.Offering:
+    """File ``offering`` under ``offering_group``; ``None`` takes it out.
+    Returns the offering as saved.
+
+    The group must belong to the offering's organization, checked on the
+    copy read under the lock.
+    """
+    with transaction.atomic():
+        offering = _lock_offering(offering)
+        if offering_group is not None and offering_group.customer != offering.customer:
+            raise rf_exceptions.ValidationError(
+                {
+                    "offering_group": _(
+                        "Offering group must belong to the same customer as the offering."
+                    )
+                }
+            )
+        offering.offering_group = offering_group
+        offering.save(update_fields=["offering_group", "modified"])
+    return offering
+
+
 def set_offering_tags(*, offering: catalog_models.Offering, tags) -> None:
     """Tag ``offering`` with ``tags`` and nothing else."""
     with transaction.atomic():

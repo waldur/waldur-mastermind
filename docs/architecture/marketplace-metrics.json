@@ -21,14 +21,14 @@
           "better": "lower"
         },
         "http_model_writes": {
-          "value": 60,
+          "value": 58,
           "better": "lower"
         }
       },
       "info": {
         "views": 6,
         "serializers": 0,
-        "writes_in_views": 50,
+        "writes_in_views": 48,
         "writes_in_serializers": 10
       }
     },

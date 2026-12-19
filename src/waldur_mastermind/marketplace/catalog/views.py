@@ -1297,16 +1297,15 @@ class BaseProviderOfferingViewSet(
         ser = catalog_serializers.OfferingProfileBindSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         profile_uuid = ser.validated_data.get("profile")
-        if profile_uuid is None:
-            offering.profile = None
-        else:
+        profile = None
+        if profile_uuid is not None:
             try:
-                offering.profile = catalog_models.OfferingProfile.objects.get(
-                    uuid=profile_uuid
-                )
+                profile = catalog_models.OfferingProfile.objects.get(uuid=profile_uuid)
             except catalog_models.OfferingProfile.DoesNotExist:
                 raise rf_exceptions.NotFound("OfferingProfile not found.")
-        offering.save(update_fields=["profile"])
+        offering = catalog_services.set_offering_profile(
+            offering=offering, profile=profile
+        )
         return Response(
             {
                 "profile_uuid": offering.profile.uuid.hex if offering.profile else None,
@@ -1335,20 +1334,9 @@ class BaseProviderOfferingViewSet(
         offering = self.get_object()
         ser = catalog_serializers.OfferingGroupAssignSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
-        offering_group = ser.validated_data["offering_group"]
-        if (
-            offering_group is not None
-            and offering_group.customer_id != offering.customer_id
-        ):
-            raise rf_exceptions.ValidationError(
-                {
-                    "offering_group": _(
-                        "Offering group must belong to the same customer as the offering."
-                    )
-                }
-            )
-        offering.offering_group = offering_group
-        offering.save(update_fields=["offering_group"])
+        offering = catalog_services.set_offering_group(
+            offering=offering, offering_group=ser.validated_data["offering_group"]
+        )
         return Response(
             {
                 "offering_group_uuid": (
