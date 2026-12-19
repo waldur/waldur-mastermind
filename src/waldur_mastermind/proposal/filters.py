@@ -1446,6 +1446,14 @@ class WorkflowMailDeliveryFilter(django_filters.FilterSet):
     proposal_uuid = core_filters.RelatedUUIDFilter(
         view_name="proposal-proposal-detail", field_name="proposal__uuid"
     )
+    # On the read time ``sent_mails.round_mails`` annotates.
+    seen = django_filters.BooleanFilter(
+        field_name="seen_at",
+        lookup_expr="isnull",
+        exclude=True,
+        distinct=False,
+        help_text="Only copies read in the portal (true), or not (false).",
+    )
 
     class Meta:
         model = models.WorkflowMailDelivery

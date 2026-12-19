@@ -13015,6 +13015,12 @@ _SENT_MAIL_PARAMETERS = [
         description="Only the mail of this proposal of the round.",
         extensions={"x-waldur-operation-id": "proposal_proposals_list"},
     ),
+    OpenApiParameter(
+        "seen",
+        OpenApiTypes.BOOL,
+        OpenApiParameter.QUERY,
+        description="Only copies read in the portal (true), or not (false).",
+    ),
 ]
 
 # Those who read a proposal's workflow timeline, about the round's proposals.
@@ -13212,9 +13218,39 @@ class RoundViewSet(UserRoleMixin, ReadOnlyActionsViewSet):
 
     export_sent_emails_permissions = _SENT_MAIL_PERMISSIONS
 
+    @extend_schema(
+        summary="The round's proposals with no result notice sent",
+        description=(
+            "The proposals of the round due a result notice that no copy of "
+            "was sent to the applicant, by name: those whose decision was "
+            "released -- accepted, rejected, or awarded and asked to accept "
+            "or decline it -- and those whose decision could not be released "
+            "when the round published its results. Each with the notice due "
+            "and why it was not sent, when known. Mail sent before each copy "
+            "was kept counts as sent where the proposal's timeline logged "
+            "it. Bounces after the handover are not seen. For the call's "
+            "managers and those who configure it, staff and support; never "
+            "a proposal whose applicant team the caller is on."
+        ),
+        request=None,
+        responses={200: serializers.RoundMissingResultNoticeSerializer(many=True)},
+        filters=False,
+    )
+    @decorators.action(detail=True, methods=["get"], url_path="missing-result-notices")
+    def missing_result_notices(self, request, uuid=None):
+        call_round = self.get_object()
+        rows = sent_mails.missing_result_notices(call_round, request.user)
+        page = self.paginate_queryset(rows)
+        return self.get_paginated_response(
+            serializers.RoundMissingResultNoticeSerializer(page, many=True).data
+        )
+
+    missing_result_notices_permissions = _SENT_MAIL_PERMISSIONS
+
     access_declarations = {
         "sent_emails": [_SENT_MAIL_ACCESS],
         "export_sent_emails": [_SENT_MAIL_ACCESS],
+        "missing_result_notices": [_SENT_MAIL_ACCESS],
         "dashboard_deadlines": [
             access.owned(
                 "Open rounds of the calls on which the caller holds the call "
