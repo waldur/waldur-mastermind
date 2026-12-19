@@ -236,9 +236,9 @@ class MarketplaceConfig(AppConfig):
             "evaluate_usage_limit_on_component_change",
         )
 
-        signals.post_save.connect(
+        domain_events.subscribe_in_transaction(
+            catalog_events.OfferingPluginOptionsChanged,
             usage_handlers.evaluate_usage_limit_on_action_change,
-            sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace."
             "evaluate_usage_limit_on_action_change",
         )
@@ -563,9 +563,9 @@ class MarketplaceConfig(AppConfig):
             dispatch_uid="waldur_mastermind.plan_has_been_created_or_updated",
         )
 
-        signals.post_save.connect(
+        domain_events.subscribe_in_transaction(
+            catalog_events.OfferingComplianceChecklistChanged,
             accounts_handlers.create_checklist_completions_for_existing_users,
-            sender=models.Offering,
             dispatch_uid="waldur_mastermind.marketplace.create_checklist_completions_for_existing_users",
         )
 

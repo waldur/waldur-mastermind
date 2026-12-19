@@ -801,18 +801,20 @@ def update_external_addresses_on_external_subnet_delete(
 
 
 def update_instances_ip_external_addresses(
-    sender, instance: Offering, created=False, **kwargs
+    event: catalog_events.OfferingCreated | catalog_events.OfferingSecretOptionsChanged,
 ):
-    offering = instance
+    """Subscribed in the transaction to ``catalog.events.OfferingCreated`` and
+    ``catalog.events.OfferingSecretOptionsChanged``: a tenant offering's
+    floating IPs follow its external IP mapping."""
+    offering = event.offering
 
     if offering.type != OPENSTACK_TENANT_OFFERING:
         return
 
-    if not created and not offering.tracker.has_changed("secret_options"):
-        return
-
     previous_mapping = OpenStackSecretOptions.from_dict(
-        offering.tracker.previous("secret_options")
+        None
+        if isinstance(event, catalog_events.OfferingCreated)
+        else event.previous_secret_options
     ).ipv4_external_ip_mapping
     current_mapping = OpenStackSecretOptions.of(offering).ipv4_external_ip_mapping
 
@@ -890,16 +892,22 @@ def populate_volume_metadata_on_resource_creation(
     instance.save(update_fields=["backend_metadata"])
 
 
-def sync_instance_metrics(sender, instance: Offering, created=False, **kwargs):
-    """Keep the tenants' instance and volume offerings in step with the provider."""
+def sync_instance_metrics(
+    event: catalog_events.OfferingCreated | catalog_events.OfferingPluginOptionsChanged,
+):
+    """Keep the tenants' instance and volume offerings in step with the provider.
+
+    Subscribed in the transaction to ``catalog.events.OfferingCreated`` and
+    ``catalog.events.OfferingPluginOptionsChanged``.
+    """
+    instance = event.offering
+    created = isinstance(event, catalog_events.OfferingCreated)
     if instance.type in (OPENSTACK_INSTANCE_OFFERING, OPENSTACK_VOLUME_OFFERING):
         # An aggregate never holds resources, so it has no metrics to show.
         if created and instance.parent_id and not utils.is_aggregate_offering(instance):
             metrics.sync_tenant_offering(instance)
         return
     if instance.type != OPENSTACK_TENANT_OFFERING:
-        return
-    if not created and not instance.tracker.has_changed("plugin_options"):
         return
     transaction.on_commit(
         lambda: tasks.sync_instance_metric_offerings.delay(instance.id)

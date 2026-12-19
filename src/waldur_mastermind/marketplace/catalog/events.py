@@ -68,5 +68,52 @@ class OfferingPluginOptionsChanged:
     previous_plugin_options: dict[str, Any]
 
 
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class OfferingCreated:
+    """The offering was saved for the first time.
+
+    Published from ``post_save`` (``catalog.lifecycle``), like
+    ``OfferingStateChanged``, also for a fixture loaded as it is (``raw``),
+    as the handlers that follow it ran then too. A created offering announces
+    none of the change events: there is nothing it changed from.
+    """
+
+    offering: "Offering"
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class OfferingSecretOptionsChanged:
+    """A save of the offering changed its secret options;
+    ``previous_secret_options`` are the options it had before.
+
+    Published from ``post_save`` (``catalog.lifecycle``), like
+    ``OfferingPluginOptionsChanged``. The values are decrypted: the event
+    stays in the process and is never logged or sent.
+    """
+
+    offering: "Offering"
+    previous_secret_options: dict[str, Any]
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class OfferingComplianceChecklistChanged:
+    """A save of the offering changed the compliance checklist its users fill
+    in; ``previous_checklist_id`` is the one it asked for before, ``None``
+    when it asked for none.
+
+    Published from ``post_save`` (``catalog.lifecycle``), like
+    ``OfferingStateChanged``.
+    """
+
+    offering: "Offering"
+    previous_checklist_id: int | None
+
+
 #: What one save of an offering may announce (``catalog.lifecycle.classify``).
-OfferingSaveEvent = OfferingStateChanged | OfferingPluginOptionsChanged
+OfferingSaveEvent = (
+    OfferingCreated
+    | OfferingStateChanged
+    | OfferingPluginOptionsChanged
+    | OfferingSecretOptionsChanged
+    | OfferingComplianceChecklistChanged
+)

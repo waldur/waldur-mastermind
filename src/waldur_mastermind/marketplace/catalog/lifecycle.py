@@ -7,9 +7,10 @@ decided (``catalog.events``), so that those handlers subscribe to an event
 instead. It is the step that ``resources.lifecycle`` took for resources: the
 events come from the save while not every writer is a command yet (#1493).
 
-It decides as the handlers did: a created offering announces nothing, and a
-save announces a change of the state or of the plugin options whenever the
-tracker reports one.
+It decides as the handlers did: a created offering announces that it was
+created and nothing else, and a later save announces a change of the state,
+the plugin options, the secret options or the compliance checklist whenever
+the tracker reports one.
 """
 
 from typing import TYPE_CHECKING
@@ -23,10 +24,11 @@ if TYPE_CHECKING:
 
 def classify(offering: "Offering", created: bool) -> list[events.OfferingSaveEvent]:
     """What one save of ``offering`` was, read from its tracker during the
-    save (``post_save``), before the tracker resets: a state change, then a
-    change of the plugin options."""
+    save (``post_save``), before the tracker resets: its creation, or else a
+    state change, a change of the plugin options, of the secret options, then
+    one of the compliance checklist."""
     if created:
-        return []
+        return [events.OfferingCreated(offering=offering)]
     tracker = offering.tracker
     found: list[events.OfferingSaveEvent] = []
     if tracker.has_changed("state"):
@@ -42,7 +44,30 @@ def classify(offering: "Offering", created: bool) -> list[events.OfferingSaveEve
                 previous_plugin_options=tracker.previous("plugin_options") or {},
             )
         )
+    if tracker.has_changed("secret_options"):
+        found.append(
+            events.OfferingSecretOptionsChanged(
+                offering=offering,
+                previous_secret_options=tracker.previous("secret_options") or {},
+            )
+        )
+    if tracker.has_changed("compliance_checklist"):
+        found.append(
+            events.OfferingComplianceChecklistChanged(
+                offering=offering,
+                previous_checklist_id=_checklist_id(
+                    tracker.previous("compliance_checklist")
+                ),
+            )
+        )
     return found
+
+
+def _checklist_id(checklist) -> int | None:
+    """The tracker hands back a foreign key as its id or as the object."""
+    if checklist is None or isinstance(checklist, int):
+        return checklist
+    return checklist.id
 
 
 def publish_after_save(sender, instance: "Offering", created=False, **kwargs):
