@@ -320,6 +320,13 @@ class CallReviewerPoolQuerySet(django_models.QuerySet):
         )
 
 
+def _round_limits():
+    """The rounds the outer call offering is limited to, as through rows."""
+    return models.RequestedOffering.rounds.through.objects.filter(
+        requestedoffering=django_models.OuterRef("pk")
+    )
+
+
 class RequestedOfferingQuerySet(django_models.QuerySet):
     def open_for_proposals(self):
         """Rows through which a proposal can be submitted right now.
@@ -341,6 +348,10 @@ class RequestedOfferingQuerySet(django_models.QuerySet):
         call_has_open_round = models.Round.objects.open_at(now).filter(
             call=django_models.OuterRef("call"),
         )
+        # An offering limited to some rounds is open through those alone.
+        open_round_of_offering = call_has_open_round.filter(
+            requested_offerings=django_models.OuterRef("pk")
+        )
         call_defines_templates = models.CallResourceTemplate.objects.filter(
             call=django_models.OuterRef("call")
         )
@@ -352,7 +363,11 @@ class RequestedOfferingQuerySet(django_models.QuerySet):
         )
         return (
             self.filter(
-                django_models.Exists(call_has_open_round),
+                (
+                    django_models.Exists(call_has_open_round)
+                    & ~django_models.Exists(_round_limits())
+                )
+                | django_models.Exists(open_round_of_offering),
                 state=RequestedOfferingStates.ACCEPTED,
                 call__state=CallStates.ACTIVE,
             )
@@ -366,6 +381,22 @@ class RequestedOfferingQuerySet(django_models.QuerySet):
                 django_models.Q(_call_defines_templates=False)
                 | django_models.Q(_covered_by_template=True)
             )
+        )
+
+    def open_to_round(self, call_round):
+        """The call offerings a proposal of ``call_round`` may request: those
+        limited to no round, and those whose rounds include it."""
+        return self.filter(
+            ~django_models.Exists(_round_limits())
+            | django_models.Exists(_round_limits().filter(round=call_round))
+        )
+
+    def open_to_round_uuid(self, round_uuid):
+        """``open_to_round`` for the round of ``round_uuid``. Of a call with
+        no such round, only the offerings open to every round."""
+        return self.filter(
+            ~django_models.Exists(_round_limits())
+            | django_models.Exists(_round_limits().filter(round__uuid=round_uuid))
         )
 
     def offering_ids_open_for_proposals(self):

@@ -3,7 +3,7 @@ import itertools
 import logging
 import re
 import uuid
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from typing import cast
 
@@ -1685,7 +1685,14 @@ def duplicate_call(
     # RequestedOfferings: copy with state reset; build old→new map so dependent
     # CallResourceTemplate rows can remap their foreign key.
     requested_offering_map: dict[int, proposal_models.RequestedOffering] = {}
+    # The rounds each source offering is limited to, by the source round's pk.
+    offering_round_ids: dict[int, list[int]] = defaultdict(list)
     if opts["copy_offerings"]:
+        links = proposal_models.RequestedOffering.rounds.through.objects.filter(
+            requestedoffering__call=source
+        ).values_list("requestedoffering_id", "round_id")
+        for src_ro_id, round_id in links:
+            offering_round_ids[src_ro_id].append(round_id)
         for src_ro in source.requestedoffering_set.all():  # type: ignore
             src_pk = src_ro.pk
             _prepare_clone(src_ro)
@@ -1709,6 +1716,15 @@ def duplicate_call(
             src_round.call = new_call
             src_round.reset_lifecycle()
             src_round.save()
+
+    # An offering limited to some rounds stays limited to their copies.
+    # Without the rounds the copy has none of them, and is open to every
+    # round it gains.
+    if opts["copy_rounds"]:
+        for src_pk, round_ids in offering_round_ids.items():
+            requested_offering_map[src_pk].rounds.set(
+                [round_map[pk] for pk in round_ids]
+            )
 
     if opts["copy_workflow_steps"]:
         # The evaluator roles go with the workflow whose steps assign them and

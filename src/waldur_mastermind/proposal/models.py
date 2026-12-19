@@ -148,6 +148,14 @@ TEMPLATE_VALUES_LOCKED_MESSAGE = _(
     "from the template, so they cannot be set or changed. Choose a different "
     "template instead."
 )
+OFFERING_NOT_IN_ROUND_MESSAGE = _(
+    "%(offering)s cannot be requested in %(round)s: the call offers it in "
+    "other rounds only."
+)
+OFFERINGS_NOT_IN_ROUND_MESSAGE = _(
+    "The call does not offer these offerings in %(round)s: %(offerings)s. "
+    "Remove their requests."
+)
 DUPLICATE_RESOURCE_TEMPLATE_MESSAGE = _(
     "A resource template is requested more than once on this proposal. Keep "
     "one request per template."
@@ -3961,8 +3969,24 @@ class RequestedOffering(
             "a request on the offering."
         ),
     )
+    rounds = models.ManyToManyField(
+        "Round",
+        blank=True,
+        related_name="requested_offerings",
+        help_text=(
+            "The rounds whose proposals may request the offering. Empty: "
+            "every round of the call."
+        ),
+    )
 
     objects = managers.RequestedOfferingQuerySet.as_manager()
+
+    def is_open_to_round(self, call_round) -> bool:
+        """Whether a proposal of ``call_round`` may request the offering.
+
+        Read off ``rounds.all()``, so a prefetch serves a list."""
+        round_ids = {r.id for r in self.rounds.all()}
+        return not round_ids or call_round.id in round_ids
 
     def has_requests(self) -> bool:
         """Whether a proposal has a request on this call offering: its
@@ -5065,6 +5089,32 @@ class Proposal(
             }
         )
 
+    def offerings_closed_to_round(self) -> list[str]:
+        """Offerings requested that the call does not offer in the
+        proposal's round: the call manager limited them to other rounds
+        after the request was made.
+
+        Filtered in Python, as ``offerings_missing_purchase_orders`` is, so
+        the viewset's prefetch of the requests and their rounds is used."""
+        return sorted(
+            {
+                requested_resource.requested_offering.offering.name
+                for requested_resource in self.requestedresource_set.all()
+                if not requested_resource.requested_offering.is_open_to_round(
+                    self.round
+                )
+            }
+        )
+
+    def offerings_closed_to_round_error(self) -> str | None:
+        closed = self.offerings_closed_to_round()
+        if not closed:
+            return None
+        return OFFERINGS_NOT_IN_ROUND_MESSAGE % {
+            "round": self.round.name,
+            "offerings": ", ".join(closed),
+        }
+
     def call_has_resource_templates(self) -> bool:
         annotated = getattr(self, "_call_has_resource_templates", None)
         if annotated is not None:
@@ -5436,6 +5486,10 @@ class Proposal(
         template_error = self.resource_template_error()
         if template_error:
             return False, template_error
+
+        round_error = self.offerings_closed_to_round_error()
+        if round_error:
+            return False, round_error
 
         missing_amounts = self.offerings_missing_requested_amounts()
         if missing_amounts:

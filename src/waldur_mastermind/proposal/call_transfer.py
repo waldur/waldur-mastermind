@@ -552,16 +552,23 @@ def export_call(call, sections=None):
                 "request_checklist": _checklist_ref(ro.request_checklist),
                 "resource_templates": [_dump(t) for t in ro.ordered_templates],
                 "offering_components": _components(ro),
+                # The rounds it is limited to, by name, which the round's
+                # dates make; none when it is open to every round.
+                "rounds": [
+                    r.name
+                    for r in sorted(ro.rounds.all(), key=lambda r: (r.start_time, r.id))
+                ],
             }
             for ro in call.requestedoffering_set.select_related(
                 "offering", "offering__customer", "plan", "request_checklist"
             )
             .prefetch_related(
+                "rounds",
                 Prefetch(
                     "callresourcetemplate_set",
                     queryset=models.CallResourceTemplate.objects.order_by("name", "id"),
                     to_attr="ordered_templates",
-                )
+                ),
             )
             .exclude(state=RequestedOfferingStates.CANCELED)
             .order_by("id")
@@ -1282,6 +1289,7 @@ class _Importer:
                 requested.request_checklist = form
             self._validate(requested, context)
             requested.save()
+            self._import_offering_rounds(requested, values, context)
             templates = self._list(
                 values.get("resource_templates"), f"{context}.resource_templates"
             )
@@ -1299,6 +1307,33 @@ class _Importer:
             self._import_components(requested, values, context)
             count += 1
         self.mark_imported("offerings", count)
+
+    def _import_offering_rounds(self, requested, values, context):
+        """The rounds the offering is limited to, by name, among the rounds
+        imported. A round the call does not have is left out with a warning;
+        with none left, the offering is open to every round."""
+        names = self._list(values.get("rounds"), f"{context}.rounds")
+        if not names:
+            return
+        by_name = {r.name: r for r in self.rounds}
+        kept = []
+        for r_index, name in enumerate(names):
+            name = self._text(name, f"{context}.rounds[{r_index}]")
+            call_round = by_name.get(name)
+            if call_round is None:
+                self.warn(
+                    f"{context}.rounds[{r_index}]: the call has no round "
+                    f"'{name}'; left out."
+                )
+                continue
+            kept.append(call_round)
+        if kept:
+            requested.rounds.set(kept)
+        else:
+            self.warn(
+                f"{context}.rounds: none of the rounds the offering is limited "
+                "to was imported; it is open to every round."
+            )
 
     def _import_components(self, requested, values, context):
         """The offering's component rules and the pools on them, held to the

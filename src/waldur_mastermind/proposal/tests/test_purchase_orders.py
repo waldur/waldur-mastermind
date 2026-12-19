@@ -590,6 +590,7 @@ class CanSubmitQueryCountTest(test.APITestCase):
         queryset = (
             models.Proposal.objects.prefetch_related(
                 "requestedresource_set__requested_offering__offering__components",
+                "requestedresource_set__requested_offering__rounds",
                 "requestedresource_set__call_resource_template__requested_offering__offering",
                 science_fields.prefetch(),
             )
