@@ -557,9 +557,12 @@ class MarketplaceConfig(AppConfig):
             dispatch_uid="waldur_mastermind.plan_has_been_created_or_updated",
         )
 
-        signals.post_save.connect(
+        domain_events.subscribe_in_transaction(
+            catalog_events.OfferingCreated
+            | catalog_events.OfferingStateChanged
+            | catalog_events.OfferingOrderFormChanged
+            | catalog_events.OfferingReportFormChanged,
             catalog_handlers.offering_has_been_created_or_updated,
-            sender=models.Offering,
             dispatch_uid="waldur_mastermind.plan_has_been_created_or_updated",
         )
 

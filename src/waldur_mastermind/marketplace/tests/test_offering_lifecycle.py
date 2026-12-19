@@ -1,5 +1,6 @@
 """What a save of an offering announces (catalog.lifecycle)."""
 
+import typing
 from unittest import mock
 
 from django.db import transaction
@@ -11,6 +12,7 @@ from waldur_core.core import events as domain_events
 from waldur_mastermind.marketplace.accounts import handlers as accounts_handlers
 from waldur_mastermind.marketplace.accounts import tasks as accounts_tasks
 from waldur_mastermind.marketplace.catalog import events
+from waldur_mastermind.marketplace.catalog import handlers as catalog_handlers
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_TENANT_OFFERING,
     OfferingStates,
@@ -171,6 +173,58 @@ class OfferingPluginOptionsChangedTest(test.APITestCase):
         for callback in callbacks:
             callback()
         delay.assert_called_once_with(self.offering.pk)
+
+
+class OfferingFormChangedTest(test.APITestCase):
+    def setUp(self):
+        self.offering = factories.OfferingFactory(
+            options={"order": [], "options": {}},
+            resource_options={"order": [], "options": {}},
+        )
+        self.seen = []
+        domain_events.subscribe_in_transaction(
+            events.OfferingSaveEvent,
+            self.seen.append,
+            dispatch_uid="test-offering-forms",
+        )
+        self.addCleanup(domain_events.unsubscribe, "test-offering-forms")
+
+    def test_the_forms_carry_what_they_replaced_after_the_state(self):
+        self.offering.state = S.PAUSED
+        self.offering.options = {"order": ["size"], "options": {"size": {}}}
+        self.offering.resource_options = {"order": ["ip"], "options": {"ip": {}}}
+        self.offering.save()
+
+        self.assertEqual(
+            [type(event) for event in self.seen],
+            [
+                events.OfferingStateChanged,
+                events.OfferingOrderFormChanged,
+                events.OfferingReportFormChanged,
+            ],
+        )
+        self.assertEqual(self.seen[1].previous_options, {"order": [], "options": {}})
+        self.assertEqual(
+            self.seen[2].previous_resource_options, {"order": [], "options": {}}
+        )
+
+    def test_the_log_subscribes_in_the_transaction_to_what_it_logs(self):
+        subscriptions = [
+            s
+            for s in domain_events.subscriptions()
+            if s.handler is catalog_handlers.offering_has_been_created_or_updated
+        ]
+        (subscription,) = subscriptions
+        self.assertEqual(subscription.tier, domain_events.Tier.IN_TRANSACTION)
+        self.assertEqual(
+            set(typing.get_args(subscription.event_type)),
+            {
+                events.OfferingCreated,
+                events.OfferingStateChanged,
+                events.OfferingOrderFormChanged,
+                events.OfferingReportFormChanged,
+            },
+        )
 
 
 class OpenStackFollowersTest(test.APITestCase):

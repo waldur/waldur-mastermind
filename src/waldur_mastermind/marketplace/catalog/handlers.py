@@ -8,6 +8,7 @@ from waldur_core.logging.enums import EventType
 from waldur_core.permissions import models as permission_models
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.common.utils import price_has_changed
+from waldur_mastermind.marketplace.catalog import events as catalog_events
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import tasks as catalog_tasks
 from waldur_mastermind.marketplace.catalog.models import (
@@ -300,10 +301,19 @@ def _summarize_offering_form_options_diff(old_value, new_value) -> str:
 
 
 def offering_has_been_created_or_updated(
-    sender, instance: Offering, created=False, **kwargs
+    event: catalog_events.OfferingCreated
+    | catalog_events.OfferingStateChanged
+    | catalog_events.OfferingOrderFormChanged
+    | catalog_events.OfferingReportFormChanged,
 ):
-    """Log offering creation and updates."""
-    if created:
+    """Log offering creation and updates.
+
+    Subscribed in the transaction to the ``catalog.lifecycle`` events it logs,
+    which a save publishes in the order the entries were written: creation, or
+    else the state, the order form, then the report form.
+    """
+    instance = event.offering
+    if isinstance(event, catalog_events.OfferingCreated):
         event_logger.emit(
             "Offering has been created.",
             event_type=EventType.MARKETPLACE_OFFERING_CREATED,
@@ -312,52 +322,49 @@ def offering_has_been_created_or_updated(
             },
             scopes=[instance, instance.customer],
         )
+    elif isinstance(event, catalog_events.OfferingStateChanged):
+        event_logger.emit(
+            "Offering state has been updated.",
+            event_type=EventType.MARKETPLACE_OFFERING_UPDATED,
+            event_context={
+                "offering": instance,
+                "old_value": catalog_models.Offering(
+                    state=event.previous_state
+                ).get_state_display(),
+                "new_value": instance.get_state_display(),
+            },
+            scopes=[instance, instance.customer],
+        )
+    elif isinstance(event, catalog_events.OfferingOrderFormChanged):
+        changes_summary = _summarize_offering_form_options_diff(
+            event.previous_options, instance.options
+        )
+        event_logger.emit(
+            f"Offering {event_logger.literal(instance.name)} order form options "
+            f"have been updated. Details: {event_logger.literal(changes_summary)}",
+            event_type=EventType.MARKETPLACE_OFFERING_OPTIONS_UPDATED,
+            event_context={
+                "offering": instance,
+                "changes_summary": changes_summary,
+            },
+            scopes=[instance, instance.customer],
+        )
     else:
-        if instance.tracker.has_changed("state"):
-            event_logger.emit(
-                "Offering state has been updated.",
-                event_type=EventType.MARKETPLACE_OFFERING_UPDATED,
-                event_context={
-                    "offering": instance,
-                    "old_value": catalog_models.Offering(
-                        state=instance.tracker.previous("state")
-                    ).get_state_display(),
-                    "new_value": instance.get_state_display(),
-                },
-                scopes=[instance, instance.customer],
-            )
-
-        if instance.tracker.has_changed("options"):
-            changes_summary = _summarize_offering_form_options_diff(
-                instance.tracker.previous("options"), instance.options
-            )
-            event_logger.emit(
-                f"Offering {event_logger.literal(instance.name)} order form options "
-                f"have been updated. Details: {event_logger.literal(changes_summary)}",
-                event_type=EventType.MARKETPLACE_OFFERING_OPTIONS_UPDATED,
-                event_context={
-                    "offering": instance,
-                    "changes_summary": changes_summary,
-                },
-                scopes=[instance, instance.customer],
-            )
-
-        if instance.tracker.has_changed("resource_options"):
-            changes_summary = _summarize_offering_form_options_diff(
-                instance.tracker.previous("resource_options"),
-                instance.resource_options,
-            )
-            event_logger.emit(
-                f"Offering {event_logger.literal(instance.name)} resource report form "
-                "options have been updated. "
-                f"Details: {event_logger.literal(changes_summary)}",
-                event_type=EventType.MARKETPLACE_OFFERING_RESOURCE_OPTIONS_UPDATED,
-                event_context={
-                    "offering": instance,
-                    "changes_summary": changes_summary,
-                },
-                scopes=[instance, instance.customer],
-            )
+        changes_summary = _summarize_offering_form_options_diff(
+            event.previous_resource_options,
+            instance.resource_options,
+        )
+        event_logger.emit(
+            f"Offering {event_logger.literal(instance.name)} resource report form "
+            "options have been updated. "
+            f"Details: {event_logger.literal(changes_summary)}",
+            event_type=EventType.MARKETPLACE_OFFERING_RESOURCE_OPTIONS_UPDATED,
+            event_context={
+                "offering": instance,
+                "changes_summary": changes_summary,
+            },
+            scopes=[instance, instance.customer],
+        )
 
 
 def log_terms_of_service_consent_granted(
