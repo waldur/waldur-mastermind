@@ -1571,9 +1571,13 @@ class ExpertContract(TimeStampedModel, core_models.UuidMixin):
     Recorded by the call's managers when the contract is sent and dated when
     it is fully signed. On a call that ``requires_expert_contract``, the
     expert's roles on the round, and evaluator roles on its proposals, are
-    granted only once it is (``expert_contracts.check_signed``). Each round
-    has its own contracts: an expert of one cut-off may be an applicant in the
-    next, and a chair may change between them.
+    granted only once it is (``expert_contracts.check_signed``), and open the
+    round's proposals only while it stays signed: a role granted before the
+    call required contracts, or whose contract was unsigned or deleted, is
+    kept but gives no access until one is signed again
+    (``expert_contracts.in_force_q``). Each round has its own contracts: an
+    expert of one cut-off may be an applicant in the next, and a chair may
+    change between them.
     """
 
     class Permissions:
@@ -1609,6 +1613,9 @@ class ExpertContract(TimeStampedModel, core_models.UuidMixin):
         blank=True,
         related_name="+",
     )
+
+    # Whether a save signed or unsigned it (handlers).
+    tracker = cast(FieldInstanceTracker, FieldTracker(fields=["signed_on"]))
 
     class Meta:
         ordering = ["call", "round", "user", "id"]

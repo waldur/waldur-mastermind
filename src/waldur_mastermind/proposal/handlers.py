@@ -8,6 +8,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from waldur_core.checklist import models as checklist_models
+from waldur_core.core.models import User
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.models import Role, UserRole
@@ -541,6 +542,90 @@ def settle_slots_on_conflict(sender, instance, created=False, **kwargs):
                 proposal, completed, next_instance
             )
         )
+
+
+def _changes_contract_access(contract, kwargs) -> bool:
+    """Whether saving or deleting ``contract`` may change what its expert
+    reads: on a call that requires one, a contract created, its signature
+    recorded or cleared, or the contract deleted -- not along with its call,
+    its round or its expert, nor a fixture loaded."""
+    if kwargs.get("raw"):
+        return False
+    if "created" in kwargs:  # post_save
+        if not kwargs["created"] and not contract.tracker.has_changed("signed_on"):
+            return False
+    else:  # post_delete
+        origin = kwargs.get("origin")
+        if origin is not None and not isinstance(origin, models.ExpertContract):
+            # Deleting a queryset of contracts is the managers' own deletion
+            # too; deleting the call, the round or the user takes them along.
+            if getattr(origin, "model", None) is not models.ExpertContract:
+                return False
+    return models.Call.objects.filter(
+        pk=contract.call_id, requires_expert_contract=True
+    ).exists()
+
+
+def settle_expert_contract_change(sender, instance, **kwargs):
+    """An expert's contract created, signed or unsigned, or deleted, on a
+    call that requires one.
+
+    The contract decides at once whether their panel member's and evaluator
+    roles on the proposals it covers are in effect
+    (``expert_contracts.in_force_q``). The discussions it lets them into,
+    or keeps them from, are synced; once the change is committed, the open
+    slots the roles gave them lapse while no signed contract covers the
+    round, and reopen once one does
+    (``tasks.settle_expert_slots_of_contract``), which syncs the discussions
+    of the proposals whose slots changed again. No step is completed by it.
+    Nothing when the contract goes with its call, round or expert.
+    """
+    if not _changes_contract_access(instance, kwargs):
+        return
+    step_discussions.resync_expert_contract(instance)
+    if dry_run_context.current() is not None:
+        return
+    user_uuid = (
+        User.all_objects.filter(pk=instance.user_id)
+        .values_list("uuid", flat=True)
+        .first()
+    )
+    call_uuid = (
+        models.Call.objects.filter(pk=instance.call_id)
+        .values_list("uuid", flat=True)
+        .first()
+    )
+    if user_uuid is None or call_uuid is None:
+        return
+    round_uuid = None
+    if instance.round_id:
+        round_uuid = (
+            models.Round.objects.filter(pk=instance.round_id)
+            .values_list("uuid", flat=True)
+            .first()
+        )
+        if round_uuid is None:
+            return
+        round_uuid = round_uuid.hex
+    args = (call_uuid.hex, user_uuid.hex, round_uuid)
+    transaction.on_commit(lambda: tasks.settle_expert_slots_of_contract.delay(*args))
+
+
+def settle_slots_on_contract_requirement(sender, instance, created=False, **kwargs):
+    """A call's ``requires_expert_contract`` switched: every role held on it
+    is in effect, or not, from now on (``expert_contracts.in_force_q``).
+    Once the change is committed, the experts' slots on its proposals are
+    settled (``tasks.settle_expert_slots_of_call``), and its discussions
+    synced: their rooms are who reads them."""
+    if kwargs.get("raw"):
+        return
+    if created or not instance.tracker.has_changed("requires_expert_contract"):
+        return
+    step_discussions.resync_call(instance.pk)
+    if dry_run_context.current() is not None:
+        return
+    call_uuid = instance.uuid.hex
+    transaction.on_commit(lambda: tasks.settle_expert_slots_of_call.delay(call_uuid))
 
 
 def end_evaluator_roles_no_longer_eligible(call, user_ids, revoked_by=None):

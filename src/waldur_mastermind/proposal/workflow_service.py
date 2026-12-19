@@ -11,6 +11,7 @@ from django.db import transaction
 from django.db.models import Avg, Q
 from django.utils import timezone
 
+from waldur_core.core.models import User
 from waldur_core.core.utils import get_system_robot
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
@@ -28,6 +29,7 @@ from waldur_mastermind.proposal import (
     round_reports,
     round_schedule,
     runs,
+    step_discussions,
     utils,
 )
 from waldur_mastermind.proposal import (
@@ -1272,6 +1274,100 @@ def settle_evaluator_slots(proposal, user, acted_by=None):
             if done:
                 completed, next_instance = True, after
         return completed, next_instance
+
+
+def settle_expert_slots(call, user=None, call_round=None, last_attempt=False):
+    """Settle the slots experts hold through a role on ``call``'s proposals
+    -- ``user``'s alone when given, of ``call_round`` alone when given --
+    once whether the role is in effect may have changed: their expert
+    contract signed, unsigned or deleted, or the call's
+    ``requires_expert_contract`` switched.
+
+    Only the slots they already have that an expert contract decides
+    (``contributions.contract_slot_q``) are brought in line
+    (``contributions.sync_role_slots``): an open one of someone whose role
+    is not in effect lapses, a lapsed one reopens once it is. None is made:
+    an expert with no slot opens one on demand, as anyone assigned mid-step
+    does. A contract never completes a step: one whose last open slot lapsed
+    stays active for its completer, as for any other missing work.
+
+    Each proposal is settled in a transaction of its own, and the
+    discussions of those whose slots changed are synced: their rooms take in
+    whoever holds a live slot. Returns the ids of those proposals. A proposal
+    that fails to settle leaves the others settled, and raises
+    ``ExpertSlotsNotSettled`` at the end, for the task to retry; its failure
+    is logged as a warning, or as an error on the ``last_attempt``.
+    """
+    slots = models.StepContribution.objects.filter(
+        contributions.contract_slot_q(),
+        contributor__isnull=False,
+        requested_offering__isnull=True,
+        review__isnull=True,
+        status__in=(*StepContributionStatuses.OPEN, contributions.LAPSED),
+    )
+    if call_round is not None:
+        slots = slots.filter(proposal_step__proposal__round=call_round)
+    else:
+        slots = slots.filter(proposal_step__proposal__round__call=call)
+    if user is not None:
+        slots = slots.filter(contributor=user)
+    pairs = set(slots.values_list("proposal_step__proposal_id", "contributor_id"))
+    users = {u.pk: u for u in User.all_objects.filter(pk__in={u for _, u in pairs})}
+    changed, failed = set(), []
+    for proposal_id, user_id in sorted(pairs):
+        expert = users.get(user_id)
+        if expert is None:
+            continue
+        try:
+            if _settle_expert_on(proposal_id, expert):
+                changed.add(proposal_id)
+        except Exception:
+            # One proposal's failure does not keep the others unsettled;
+            # the task is retried for it, and says so loudly only once it
+            # gives up.
+            logger.log(
+                logging.ERROR if last_attempt else logging.WARNING,
+                "Failed to settle the slots of user %s on proposal id=%s",
+                user_id,
+                proposal_id,
+                exc_info=True,
+            )
+            failed.append(proposal_id)
+    if changed:
+        # Slots change through updates, which tell the rooms nothing.
+        for proposal in models.Proposal.objects.filter(pk__in=changed):
+            step_discussions.resync_proposal(proposal)
+    if failed:
+        raise ExpertSlotsNotSettled(sorted(set(failed)))
+    return changed
+
+
+class ExpertSlotsNotSettled(Exception):
+    """Settling the experts' slots failed on some proposals (their ids):
+    the others were settled."""
+
+
+def _settle_expert_on(proposal_id, expert) -> bool:
+    """Settle ``expert``'s slots on one proposal (``settle_expert_slots``);
+    returns whether any changed."""
+    with transaction.atomic():
+        # The locks of the step actions, in their order: the proposal, then
+        # its active steps, then their contributions.
+        proposal = (
+            models.Proposal.objects.select_for_update(of=("self",))
+            .filter(pk=proposal_id)
+            .first()
+        )
+        if proposal is None:
+            return False
+        list(
+            active_instances(proposal)
+            .select_for_update(of=("self",))
+            .values_list("pk", flat=True)
+        )
+        return contributions.sync_role_slots(
+            expert, proposal, contributions.contract_slot_q()
+        )
 
 
 def _enforce_award_amounts(proposal, current_instance, outcome):

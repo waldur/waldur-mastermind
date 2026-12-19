@@ -38,6 +38,7 @@ from waldur_mastermind.proposal import (
     change_requests,
     coi_declarations,
     dry_run_context,
+    expert_contracts,
     models,
     proposal_roles,
     round_reports,
@@ -68,6 +69,52 @@ User = get_user_model()
 # Sources whose contributors are the holders of a role: someone who no
 # longer holds it no longer fills its slots.
 ROLE_SOURCES = (ContributorSources.PROPOSAL_ROLE, ContributorSources.CALL_ROLE)
+
+
+def role_slot_q():
+    """A ``Q`` on contributions: the person slots a role gives -- on a step
+    of an evaluator role's or a call role's holders, or an evaluator's
+    completer's form (``proposal_roles.evaluator_form_q``). Someone who no
+    longer holds the role no longer fills them."""
+    q = proposal_roles.evaluator_form_q()
+    for source in ROLE_SOURCES:
+        q |= Q(proposal_step__call_step__contributor_source__startswith=f"{source}:")
+    return q
+
+
+def contract_slot_q():
+    """A ``Q`` on contributions: the person slots an expert contract decides
+    (``expert_contracts``) -- on a step of an evaluator role's holders or of
+    the panel's members or chair seat, and an evaluator's completer's form
+    (``proposal_roles.evaluator_form_q``). Not a reviewer's or a call
+    manager's."""
+    step = "proposal_step__call_step__"
+    return (
+        proposal_roles.evaluator_form_q()
+        | Q(
+            **{
+                f"{step}contributor_source__startswith": (
+                    f"{ContributorSources.PROPOSAL_ROLE}:"
+                )
+            }
+        )
+        | Q(
+            **{
+                f"{step}contributor_source__in": (
+                    f"{ContributorSources.CALL_ROLE}:{ResponsibleRoles.PANEL_MEMBER}",
+                    f"{ContributorSources.CALL_ROLE}:{ResponsibleRoles.PANEL_CHAIR}",
+                )
+            }
+        )
+    )
+
+
+# Completers whose role an expert contract decides, on a call requiring one.
+_CONTRACT_GATED_COMPLETERS = (
+    ResponsibleRoles.PANEL_MEMBER,
+    ResponsibleRoles.PANEL_CHAIR,
+    ResponsibleRoles.PROPOSAL_ROLE,
+)
 
 
 class ContributionError(ValueError):
@@ -872,7 +919,10 @@ class Access:
         Never once it is submitted. Staff and the call's managers otherwise
         always may. A contributor only while the step is active and the
         contribution open: a per-offering slot is anyone on that offering's
-        team, a per-person slot its contributor alone.
+        team, a per-person slot its contributor alone. On a call requiring
+        expert contracts, the completer's form of a step the panel, its
+        chair or an evaluator role completes only while the role completes
+        it for them, under a signed contract (``awaits_contract_for_form``).
         """
         instance = contribution.proposal_step
         if contribution.status == Statuses.SUBMITTED:
@@ -886,7 +936,26 @@ class Access:
             return False
         if contribution.status not in Statuses.OPEN:
             return False
+        if self.awaits_contract_for_form(contribution):
+            return False
         return self.is_filler(contribution)
+
+    def awaits_contract_for_form(self, contribution) -> bool:
+        """Whether ``contribution`` is the user's own completer's form of a
+        step a contract-gated role completes -- the panel's, its chair's or
+        an evaluator role's -- on a call requiring expert contracts, with
+        that role not completing the step for them now: no signed contract
+        covers the round. The form stays as it is; it is not theirs to
+        answer or submit until one does."""
+        instance = contribution.proposal_step
+        call_step = instance.call_step
+        return (
+            contribution.contributor_id == self.user.pk
+            and not call_step.collects_contributions
+            and call_step.completer in _CONTRACT_GATED_COMPLETERS
+            and instance.proposal.round.call.requires_expert_contract
+            and not self.may_contribute(instance)
+        )
 
     def can_read(self, contribution) -> bool:
         """Whether the user may read ``contribution`` and its answers.
@@ -1350,13 +1419,17 @@ def sync_lead_slots(proposal, role):
                 slot.save(update_fields=["status", "modified"])
 
 
-def sync_role_slots(user, proposal):
+def sync_role_slots(user, proposal, slots_q=None):
     """Bring ``user``'s slots on the proposal's steps of an evaluator role or
     a call role in line with whether they may contribute to them now.
 
     Called once that may have changed: their role revoked or given, a
     conflict of interest recorded, recused for, dismissed or waived, their
-    confirmation of having none in. An open slot of someone who may no
+    confirmation of having none in, their expert contract signed or not on
+    a call requiring one. The completer's form of a step an evaluator role
+    completes is such a slot too, when its role gave it to them
+    (``role_slot_q``) -- never one of someone overseeing the call.
+    ``slots_q`` narrows the slots looked at. An open slot of someone who may no
     longer contribute lapses (``LAPSED``); what they submitted stays on
     record (see ``counted_contributions`` for whether it still counts). A
     slot that lapsed from someone who may contribute again reopens while its
@@ -1372,23 +1445,24 @@ def sync_role_slots(user, proposal):
             review__isnull=True,
             status__in=(*Statuses.OPEN, LAPSED),
         )
-        .filter(
-            Q(
-                proposal_step__call_step__contributor_source__startswith=(
-                    f"{ContributorSources.PROPOSAL_ROLE}:"
-                )
-            )
-            | Q(
-                proposal_step__call_step__contributor_source__startswith=(
-                    f"{ContributorSources.CALL_ROLE}:"
-                )
-            )
-        )
+        .filter(role_slot_q() if slots_q is None else slots_q)
         .select_related("proposal_step__call_step", "proposal_step__proposal")
     )
     withdrawn, reopened = [], []
+    oversees = None
     for slot in slots:
         instance = slot.proposal_step
+        call_step = instance.call_step
+        if (
+            not call_step.collects_contributions
+            and call_step.completer == ResponsibleRoles.PROPOSAL_ROLE
+        ):
+            # A completer's form stays with someone overseeing the call,
+            # who may fill it in whatever role they hold.
+            if oversees is None:
+                oversees = oversees_step(user, proposal)
+            if oversees:
+                continue
         if slot.status in Statuses.OPEN:
             if not may_contribute(user, instance):
                 withdrawn.append(slot.pk)
@@ -2468,21 +2542,46 @@ def _completer_missing(instance) -> str | None:
     call_step = instance.call_step
     proposal = instance.proposal
     completer = call_step.completer
+    call = proposal.round.call
     if completer in _CALL_ROLE_LABELS:
         role_name = proposal_permissions.RESPONSIBLE_ROLE_TO_CALL_ROLE[completer]
-        if call_team.role_holders(
-            proposal.round.call, role_name, proposal.round
-        ).exists():
-            return None
+        holders = call_team.role_holders(call, role_name, proposal.round)
         label = _CALL_ROLE_LABELS[completer]
+        if holders.exists():
+            if (
+                role_name == RoleEnum.CALL_PANEL_MEMBER
+                and call.requires_expert_contract
+                and not holders.filter(
+                    pk__in=expert_contracts.signed_user_ids(call, proposal.round)
+                ).exists()
+            ):
+                return (
+                    f"No {label} has a signed expert contract for the proposal's "
+                    "round, so nobody but a call manager can complete this "
+                    "step: record their contract's signature, or complete the "
+                    "step as a call manager."
+                )
+            return None
         return (
             f"Nobody holds the {label} role for the proposal's round, so nobody "
             f"but a call manager can complete this step: add a {label} in the "
             "Team tab, or complete the step as a call manager."
         )
     if completer == ResponsibleRoles.PANEL_CHAIR:
-        if proposal_permissions.panel_chair_ids(proposal.round.call, proposal):
+        if proposal_permissions.panel_chair_ids(call, proposal):
             return None
+        if call.requires_expert_contract and (
+            call_team.role_holders(call, RoleEnum.CALL_PANEL_MEMBER, proposal.round)
+            .filter(pk__in=call_team.chair_ids(call, proposal.round))
+            .exclude(pk__in=expert_contracts.signed_user_ids(call, proposal.round))
+            .exists()
+        ):
+            return (
+                "The panel chair or vice-chair has no signed expert contract "
+                "for the proposal's round, so nobody but a call manager can "
+                "complete this step: record their contract's signature, or "
+                "complete the step as a call manager."
+            )
         return (
             "The call has no panel chair or vice-chair able to act on this "
             "proposal, so nobody but a call manager can complete this step: "
@@ -2505,6 +2604,19 @@ def _completer_missing(instance) -> str | None:
             or proposal_roles.proposal_role_holders(proposal, role).exists()
         ):
             return None
+        if (
+            proposal_roles.with_expert_contract_state(
+                proposal_roles.active_assignments(proposal, role)
+            )
+            .filter(awaits_expert_contract_annotated=True)
+            .exists()
+        ):
+            return (
+                f"The holders of the role '{role.name}' have no signed expert "
+                "contract for the proposal's round, so nobody but a call "
+                "manager can complete this step: record their contract's "
+                "signature, or complete the step as a call manager."
+            )
         return (
             f"Nobody holds the role '{role.name}' on this proposal, so nobody "
             "but a call manager can complete this step: assign a holder, or "
@@ -2554,8 +2666,10 @@ def why_step_waits(instance) -> str | None:
             and not step_role_contributors(proposal, call_step).exists()
         ):
             holders = list(
-                proposal_roles.with_standing_conflict(
-                    proposal_roles.active_assignments(proposal, role)
+                proposal_roles.with_expert_contract_state(
+                    proposal_roles.with_standing_conflict(
+                        proposal_roles.active_assignments(proposal, role)
+                    )
                 )
             )
             if holders and all(h.has_standing_conflict for h in holders):
@@ -2563,6 +2677,16 @@ def why_step_waits(instance) -> str | None:
                     f"Every holder of the role '{role.name}' has a recorded "
                     "conflict of interest with this proposal: replace them, or "
                     "dismiss or waive the conflicts."
+                )
+            if holders and any(
+                h.awaits_expert_contract_annotated
+                for h in holders
+                if not h.has_standing_conflict
+            ):
+                return (
+                    f"No holder of the role '{role.name}' can contribute yet: "
+                    "the call requires a signed expert contract, and theirs "
+                    "is not recorded as signed for this round."
                 )
             if holders:
                 return (

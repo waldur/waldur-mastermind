@@ -44,6 +44,7 @@ from waldur_mastermind.proposal import (
     call_team,
     contributions,
     dry_run_context,
+    expert_contracts,
     models,
     my_tasks,
     notification_rules,
@@ -165,7 +166,8 @@ def _contributor_ids(instance) -> set[int]:
     role, on an offering's slot a role on the offering; a slot handed on is
     its delegate's while they may still take it over
     (contributions.effective_delegate_id). An offering's slot nobody has
-    taken yet is its offering managers'."""
+    taken yet is its offering managers'. The completer's form of a step an
+    evaluator role completes is its holder's while they hold the role."""
     slots = list(
         instance.contributions.filter(status__in=LIVE_CONTRIBUTIONS).select_related(
             "delegate", "requested_offering"
@@ -204,10 +206,48 @@ def _contributor_ids(instance) -> set[int]:
             person_ids.add(slot.contributor_id)
     for offering_id in untaken:
         ids |= managers.get(offering_id, set())
-    if person_ids and (
-        instance.call_step.contributor_source_kind in contributions.ROLE_SOURCES
-    ):
+    call_step = instance.call_step
+    if person_ids and call_step.contributor_source_kind in contributions.ROLE_SOURCES:
         person_ids = _role_slot_holders(instance, person_ids)
+    elif (
+        person_ids
+        and not call_step.collects_contributions
+        and call_step.completer == ResponsibleRoles.PROPOSAL_ROLE
+    ):
+        # The completer's form of a step an evaluator role completes: its
+        # holder's while the role gives them the proposal, or that of
+        # someone overseeing the call who filled it in.
+        holders = (
+            set(
+                proposal_roles.proposal_role_holders(
+                    instance.proposal, call_step.completer_proposal_role_id
+                ).values_list("id", flat=True)
+            )
+            if call_step.completer_proposal_role_id
+            else set()
+        )
+        overseers = {
+            person.pk
+            for person in User.objects.filter(pk__in=person_ids - holders)
+            if contributions.oversees_step(person, instance.proposal)
+        }
+        person_ids &= holders | overseers
+    elif (
+        person_ids
+        and not call_step.collects_contributions
+        and call_step.completer
+        in (ResponsibleRoles.PANEL_CHAIR, ResponsibleRoles.PANEL_MEMBER)
+    ):
+        # The completer's form of a step the panel or its chair completes:
+        # its holder's while the role completes the step for them -- under
+        # a signed expert contract, on a call requiring one -- or that of
+        # someone overseeing the call who filled it in.
+        person_ids = {
+            person.pk
+            for person in User.objects.filter(pk__in=person_ids)
+            if contributions.may_contribute(person, instance)
+            or contributions.oversees_step(person, instance.proposal)
+        }
     return ids | person_ids
 
 
@@ -240,12 +280,15 @@ def _call_manager_ids(call, cache=None) -> set[int]:
 def _panel_people(call, round, cache=None):
     """``(the panel members, {panel id: its members})``: those holding the
     panel member role for ``round`` now, the only people a panel counts
-    (panels.members_of), and whom each panel names, in two queries for all
-    of the call's panels."""
+    (panels.members_of) -- under a signed expert contract for it, on a call
+    requiring one -- and whom each panel names, in two queries for all of
+    the call's panels."""
 
     def compute():
-        role_ids = set(
-            panels.call_panel_members(call, round).values_list("id", flat=True)
+        role_ids = _contracted(
+            call,
+            round,
+            set(panels.call_panel_members(call, round).values_list("id", flat=True)),
         )
         members: dict[int, set[int]] = {}
         for panel_id, user_id in models.CallPanel.members.through.objects.filter(
@@ -529,12 +572,24 @@ def _round_people(call_round, call_step, panel, discussion_id=None, cache=None):
     return ids, moderators
 
 
+def _contracted(call, round, user_ids) -> set[int]:
+    """``user_ids`` but, on a call requiring an expert contract, those no
+    signed one covers ``round`` for: a panel member's role opens nothing of
+    the round without it (``call_team``)."""
+    if not call.requires_expert_contract or not user_ids:
+        return user_ids
+    return user_ids & expert_contracts.signed_user_ids(call, round)
+
+
 def _call_role_holder_ids(call_round, role_name) -> set[int]:
-    return set(
+    ids = set(
         call_team.role_holders(call_round.call, role_name, call_round).values_list(
             "id", flat=True
         )
     )
+    if role_name == RoleEnum.CALL_PANEL_MEMBER:
+        return _contracted(call_round.call, call_round, ids)
+    return ids
 
 
 def _round_author_ids(call_round, call_step, instances, covered) -> set[int]:
@@ -1754,6 +1809,27 @@ def resync_call_role(call_id, role_name, user_id):
     if steps is not None:
         lookup |= _of_steps(_steps(steps, call_id))
     _resync(_live_rooms_discussions().filter(_of_call(call_id) & lookup))
+
+
+def resync_expert_contract(contract):
+    """An expert's contract was signed, unsigned or deleted: who it lets
+    into the discussions of the rounds it covers changes -- as a panel
+    member, a chair or the holder of an evaluator role. A contract for one
+    round changes nothing on another's."""
+    lookup = Q(id__in=_in_room_ids(contract.user_id)) | _of_steps(
+        _steps(
+            _steps_of_call_role(RoleEnum.CALL_PANEL_MEMBER)
+            | Q(contributor_source__startswith=f"{ContributorSources.PROPOSAL_ROLE}:")
+            | Q(completer=ResponsibleRoles.PROPOSAL_ROLE),
+            contract.call_id,
+        )
+    )
+    scope = _of_call(contract.call_id)
+    if contract.round_id:
+        scope &= Q(proposal_step__proposal__round_id=contract.round_id) | Q(
+            round_step__round_id=contract.round_id
+        )
+    _resync(_live_rooms_discussions().filter(scope & lookup))
 
 
 def resync_panel_members(panel):

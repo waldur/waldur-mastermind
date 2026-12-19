@@ -322,7 +322,7 @@ the next.
 - `uncontracted/?call_uuid=…[&round_uuid=…]` lists the panel members' and
   reviewers' roles held without a signed contract covering them: granted
   before the call asked for contracts, or whose contract was unsigned since.
-  Nothing is revoked on its own.
+  Nothing is revoked on its own, but such a role opens nothing (below).
 
 With `requires_expert_contract` on the call (off by default):
 
@@ -340,6 +340,49 @@ With `requires_expert_contract` on the call (off by default):
   them; moving it to no round is never refused.
 - An accepted reviewer pool invitation gives its reviewer role once the
   contract is recorded as signed.
+- The contract is also checked whenever a role is used, not only when it is
+  granted. A panel member, or the holder of an evaluator role, with no signed
+  contract covering the proposal's round -- one for that round or for the
+  whole call -- reads none of the round's proposals through the role: not as
+  the panel, not from a panel chair seat, not through a step of the panel or
+  of the evaluator role, not in its discussions, and is not told of them as
+  such. Anyone the call lets in only through a role on it or its rounds --
+  a panel member, an evaluator, a pool reviewer -- is listed in a round no
+  contract of theirs covers only the proposals they may open (a reviewer:
+  those they review); in a round one covers, every proposal, as on a call
+  requiring no contract. Staff, support, the call's managers and whoever
+  the call's customer, its call managing organisation or a site-wide grant
+  lets see the call are listed every proposal, even if they also hold an
+  expert role on it. The role is kept and listed for the call's managers,
+  but a round whose panel members all lack a contract is shown to them as
+  not yet staffed. Recording the signature gives the
+  access at once; unsigning or deleting the contract takes it away again.
+- The slots such an expert already has on the round's steps -- the
+  completer's form of a step their evaluator role completes included --
+  lapse while no signed contract covers the round, and reopen once one
+  does, shortly after the change is saved, through a background job that is
+  retried should it fail. Switching `requires_expert_contract` on or off
+  settles the call's slots and discussions the same way. A form a call
+  manager filled in is theirs, and stays open. The completer's form of a
+  step the panel or its chair completes is not settled: it is left as it
+  is, but its holder may not answer or submit it without a contract.
+- A contract change never completes a step, even when the slot it ends was
+  the last open one. The call's managers see the lapsed ("paused")
+  contributions and the evaluators' missing-contract badge, and complete the
+  step when they choose, as with any other missing work. The step's
+  deadline still applies.
+- An expert who had no slot when the step started -- they had no contract
+  then -- opens one on demand once their contract is signed, as anyone
+  assigned mid-step does.
+- Should the background job give up after its retries, an error is logged,
+  and the slots it left unsettled stay so until the contract changes again
+  or a manager switches the setting off and on again.
+- Such an evaluator role still lists under
+  `/api/proposal-role-assignments/` with `awaits_expert_contract: true`; its
+  `conflict_check` is null, and `confirm_no_conflict` is refused until the
+  contract is signed. Reporting a conflict stays possible.
+- A reviewer's access through their own reviews and assignments is not
+  contract-gated.
 
 Contracts travel with exports and imports; duplicating a call keeps the
 setting but not the contracts, which are for the source call's rounds.

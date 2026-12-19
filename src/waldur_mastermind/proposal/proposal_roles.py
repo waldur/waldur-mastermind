@@ -13,10 +13,14 @@ Holders are evaluators, not the applicant team: nothing here grants a
 mail and are never mapped onto the awarded project.
 
 A holder counts once assigned and not revoked, and -- when the assignment
-asked for it -- once they have confirmed having no conflict of interest. Until
-then the assignment exists, can be revoked, but gives no access. A conflict
-of interest recorded later stops it the same way, until it is dismissed or
-waived; a recusal revokes it.
+asked for it -- once they have confirmed having no conflict of interest. On a
+call that ``requires_expert_contract`` they count only while a signed expert
+contract covers the proposal's round, checked whenever the role is used, not
+only when it was given (``expert_contracts.in_force_q``). Until then the
+assignment exists, can be revoked, but gives no access. A conflict of
+interest recorded later stops it the same way, until it is dismissed or
+waived; a recusal revokes it. So does a contract unsigned or deleted, until
+a signed one covers the round again.
 
 One person holds at most one evaluator role on a proposal.
 """
@@ -24,7 +28,7 @@ One person holds at most one evaluator role on a proposal.
 import logging
 
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import BooleanField, Exists, ExpressionWrapper, OuterRef, Q
 from django.utils import timezone
 from rest_framework import serializers
 
@@ -138,19 +142,76 @@ def _held(assignments):
     )
 
 
+def _contract_in_force():
+    """On an assignment: its call requires no expert contract, or a signed
+    one of the holder's covers the proposal's round."""
+    return expert_contracts.in_force_q(OuterRef("user_id"), "proposal__round")
+
+
+def with_expert_contract_state(assignments):
+    """``assignments`` annotated with ``awaits_expert_contract_annotated``:
+    not revoked, on a call requiring an expert contract, and none signed of
+    the holder's covers the proposal's round -- one query for a list."""
+    return assignments.annotate(
+        awaits_expert_contract_annotated=ExpressionWrapper(
+            Q(revoked_at__isnull=True) & ~_contract_in_force(),
+            output_field=BooleanField(),
+        )
+    )
+
+
+def awaits_expert_contract(assignment) -> bool:
+    """Whether ``assignment`` gives nothing for want of its holder's signed
+    expert contract (``with_expert_contract_state`` for one)."""
+    annotated = getattr(assignment, "awaits_expert_contract_annotated", None)
+    if annotated is not None:
+        return annotated
+    if assignment.revoked_at is not None:
+        return False
+    proposal = assignment.proposal
+    return not expert_contracts.is_in_force(
+        assignment.user, proposal.round.call, proposal.round
+    )
+
+
 def _effective(assignments):
-    """Assignments that give their holder the role right now: held, and
-    confirmed when confirmation was asked for."""
-    return _held(assignments).filter(
-        Q(coi_confirmation_required=False) | Q(coi_confirmed_at__isnull=False)
+    """Assignments that give their holder the role right now: held,
+    confirmed when confirmation was asked for, and under a signed expert
+    contract on a call requiring one."""
+    return (
+        _held(assignments)
+        .filter(Q(coi_confirmation_required=False) | Q(coi_confirmed_at__isnull=False))
+        .filter(_contract_in_force())
+    )
+
+
+def evaluator_form_q():
+    """A ``Q`` on contributions: the completer's form of a step an evaluator
+    role completes and nobody contributes to, filled by someone who was
+    assigned that role on the proposal -- revoked or not. Theirs through the
+    role; a form someone overseeing the call filled in is not."""
+    step = "proposal_step__call_step__"
+    return Q(
+        **{
+            f"{step}contributor_source__in": ("", ContributorSources.NONE),
+            f"{step}completer": ResponsibleRoles.PROPOSAL_ROLE,
+        }
+    ) & Q(
+        Exists(
+            models.ProposalRoleAssignment.objects.filter(
+                proposal_id=OuterRef("proposal_step__proposal_id"),
+                user_id=OuterRef("contributor_id"),
+                role_id=OuterRef(f"{step}completer_proposal_role_id"),
+            )
+        )
     )
 
 
 def held_by(user):
     """The assignments ``user`` holds, including those still waiting for
     their conflict-of-interest confirmation -- confirming is what the holder
-    comes for -- but none that a recorded conflict or the applicant team
-    blocks."""
+    comes for -- or for their expert contract, but none that a recorded
+    conflict or the applicant team blocks."""
     return _held(models.ProposalRoleAssignment.objects.filter(user=user))
 
 
@@ -539,15 +600,22 @@ def holder_blocked_by(assignment) -> str:
     """Why the holder of ``assignment`` cannot work on the proposal yet, as
     the end of a sentence naming them, with what to do about it.
 
-    ``assignment`` is annotated by ``with_standing_conflict``. A conflict
-    recorded against the holder stops them until it is dismissed or waived:
-    the way forward is to replace them. A holder who has not confirmed
+    ``assignment`` is annotated by ``with_standing_conflict`` (and, to spare
+    a query, ``with_expert_contract_state``). A conflict recorded against the
+    holder stops them until it is dismissed or waived: the way forward is to
+    replace them. A holder waiting for the expert contract the call requires
+    waits for its signature to be recorded. A holder who has not confirmed
     having no conflict only has to confirm.
     """
     if assignment.has_standing_conflict:
         return (
             "has a recorded conflict of interest with this proposal: replace "
             "them, or dismiss or waive the conflict."
+        )
+    if awaits_expert_contract(assignment):
+        return (
+            "has no signed expert contract for this round: record its "
+            "signature, or replace them."
         )
     if assignment.coi_confirmation_required and not assignment.coi_confirmed_at:
         return "has not yet confirmed having no conflict of interest."
@@ -565,7 +633,9 @@ def missing_lead(proposal, call_step) -> str | None:
     if proposal_role_holders(proposal, role, lead_only=True).exists():
         return None
     lead = (
-        with_standing_conflict(active_assignments(proposal, role))
+        with_expert_contract_state(
+            with_standing_conflict(active_assignments(proposal, role))
+        )
         .filter(is_lead=True)
         .first()
     )
@@ -942,9 +1012,10 @@ def confirm_no_conflict(assignment):
     in the words of the declaration they were shown, which the assignment
     keeps (``coi_declarations``).
 
-    Refused while a conflict is on record. A holder without a reviewer
-    profile gives automatic conflict detection nothing to check, which the
-    assignment records.
+    Refused while a conflict is on record, and while the holder waits for
+    the expert contract the call requires: they confirm once the proposal
+    can open to them. A holder without a reviewer profile gives automatic
+    conflict detection nothing to check, which the assignment records.
     """
     assignment = models.ProposalRoleAssignment.objects.select_for_update().get(
         pk=assignment.pk
@@ -957,6 +1028,12 @@ def confirm_no_conflict(assignment):
         raise serializers.ValidationError(
             "A conflict of interest is recorded for you and this proposal; "
             "ask the call manager to resolve it."
+        )
+    # The holder confirms once they can read what they confirm.
+    if awaits_expert_contract(assignment):
+        proposal = assignment.proposal
+        raise serializers.ValidationError(
+            expert_contracts.awaiting_message(proposal.round.call, proposal.round)
         )
     assignment.coi_confirmed_at = timezone.now()
     assignment.coi_declaration_text = coi_declarations.for_assignment(assignment)

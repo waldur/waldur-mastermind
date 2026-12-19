@@ -45,6 +45,7 @@ from waldur_mastermind.proposal import (
     change_requests,
     coi_declarations,
     contributions,
+    expert_contracts,
     models,
     proposal_roles,
 )
@@ -292,9 +293,16 @@ class Standing:
                 held = self.call_roles.setdefault(call_of_round[round_id], set())
                 held.update(filter(None, (name, template)))
         # A panel member's or a reviewer's: the rounds and calls they hold
-        # the role for (``call_team``).
+        # the role for (``call_team``). A panel member's rounds, those their
+        # role opens: under a signed expert contract on a call requiring one.
         self.team_round_ids = {
-            name: set(call_team.round_ids(user, name).values_list("pk", flat=True))
+            name: set(
+                (
+                    call_team.effective_round_ids(user, name)
+                    if name == RoleEnum.CALL_PANEL_MEMBER
+                    else call_team.round_ids(user, name)
+                ).values_list("pk", flat=True)
+            )
             for name in call_team.TEAM_PERMISSIONS
         }
         self.team_call_ids = {
@@ -691,10 +699,16 @@ class StepWork:
 
         A call role (panel member, reviewer) nobody holds on the call, or the
         offering managers of a proposal none of whose offerings has a team.
+        A panel member's role, or the panel chair's seat, counts only while
+        in effect: under a signed expert contract covering the round, on a
+        call requiring one (``expert_contracts``).
         """
         completer = self.call_step.completer
         if completer == ResponsibleRoles.PANEL_CHAIR:
-            seated = call_team.chair_ids(self.call, self.proposal.round)
+            call_round = self.proposal.round
+            seated = call_team.chair_ids(self.call, call_round)
+            if seated and self.call.requires_expert_contract:
+                seated &= expert_contracts.signed_user_ids(self.call, call_round)
             return "" if seated else completer
         role_name = proposal_permissions.RESPONSIBLE_ROLE_TO_CALL_ROLE.get(completer)
         if call_team.is_team_role(role_name):
@@ -1396,18 +1410,22 @@ def _invitation_tasks(standing):
 
 def _coi_confirmation_tasks(standing):
     """Evaluator roles waiting for the holder to confirm having no conflict
-    of interest, before they open the proposal."""
+    of interest, before they open the proposal. Not one waiting for the
+    expert contract its call requires: the holder confirms once it is
+    signed."""
     assignments = (
-        proposal_roles.with_standing_conflict(
-            models.ProposalRoleAssignment.objects.filter(
-                user=standing.user,
-                revoked_at__isnull=True,
-                coi_confirmation_required=True,
-                coi_confirmed_at__isnull=True,
-                proposal__state__in=OPEN_PROPOSAL_STATES,
+        proposal_roles.with_expert_contract_state(
+            proposal_roles.with_standing_conflict(
+                models.ProposalRoleAssignment.objects.filter(
+                    user=standing.user,
+                    revoked_at__isnull=True,
+                    coi_confirmation_required=True,
+                    coi_confirmed_at__isnull=True,
+                    proposal__state__in=OPEN_PROPOSAL_STATES,
+                )
             )
         )
-        .filter(has_standing_conflict=False)
+        .filter(has_standing_conflict=False, awaits_expert_contract_annotated=False)
         .exclude(proposal_id__in=standing.team_proposal_ids)
         .select_related(
             "proposal__round__call", "role__call", "assigned_in__call_step__call"

@@ -15,6 +15,15 @@ assigned and told, call by call.
 Call managers are not here: they run the whole call, whichever way its team
 is set up.
 
+On a call that ``requires_expert_contract`` a panel member's role opens the
+round's proposals -- what they read as the panel, their chair seats, the
+steps they work on as the panel -- only while a signed expert contract
+covers the round (``expert_contracts.in_force_q``). Who holds the role, for
+its managers' lists, does not change with it; a round counts as staffed by
+its panel only through members it is in effect for (``staffed_round_ids``),
+so one whose panel all lack a contract is shown to its managers as not
+staffed.
+
 Where a call's team is set up decides only where the roles may be granted
 (``guard_team_scope``): ``CALL.PANEL_MEMBER`` and ``CALL.REVIEWER`` on a call
 named for every round, ``ROUND.PANEL_MEMBER`` and ``ROUND.REVIEWER`` on each
@@ -300,24 +309,57 @@ def fewest_chairs(call):
 
 
 def staffed_round_ids(call_ids, role_name):
-    """Ids of the rounds of ``call_ids`` somebody holds ``role_name`` for."""
+    """Ids of the rounds of ``call_ids`` somebody holds ``role_name`` for --
+    a panel member's in effect: under a signed expert contract covering the
+    round, on a call requiring one (``expert_contracts``)."""
     call_ct, round_ct = _content_types()
     grants = _grants(role_name)
+    rounds = models.Round.objects.filter(call_id__in=call_ids)
+    if role_name != RoleEnum.CALL_PANEL_MEMBER:
+        return (
+            rounds.filter(
+                Q(pk__in=grants.filter(content_type=round_ct).values("object_id"))
+                | Q(call_id__in=grants.filter(content_type=call_ct).values("object_id"))
+            )
+            .order_by()
+            .values_list("pk", flat=True)
+        )
+    held = grants.filter(
+        Q(content_type=round_ct, object_id=OuterRef("pk"))
+        | Q(content_type=call_ct, object_id=OuterRef("call_id"))
+    )
+    signed = held.filter(
+        expert_contracts.covering_exists(
+            OuterRef("user_id"), OuterRef(OuterRef("call_id")), OuterRef(OuterRef("pk"))
+        )
+    )
     return (
-        models.Round.objects.filter(call_id__in=call_ids)
-        .filter(
-            Q(pk__in=grants.filter(content_type=round_ct).values("object_id"))
-            | Q(call_id__in=grants.filter(content_type=call_ct).values("object_id"))
+        rounds.filter(
+            (Q(call__requires_expert_contract=False) & Q(Exists(held)))
+            | Q(Exists(signed))
         )
         .order_by()
         .values_list("pk", flat=True)
     )
 
 
+def effective_round_ids(user, role_name):
+    """``round_ids`` whose role opens their proposals to ``user``: on a call
+    requiring an expert contract, only those a signed contract of theirs
+    covers."""
+    return (
+        models.Round.objects.filter(pk__in=round_ids(user, role_name))
+        .filter(expert_contracts.in_force_q(user))
+        .order_by()
+        .values("pk")
+    )
+
+
 def proposals_q(user, role_name, prefix=""):
-    """Proposals of the rounds ``user`` holds ``role_name`` for, as a ``Q``
-    on a proposal path ``prefix`` (``"proposal__"``, say)."""
-    return Q(**{f"{prefix}round__in": round_ids(user, role_name)})
+    """Proposals of the rounds ``user`` holds ``role_name`` for, under a
+    signed expert contract on a call requiring one (``effective_round_ids``),
+    as a ``Q`` on a proposal path ``prefix`` (``"proposal__"``, say)."""
+    return Q(**{f"{prefix}round__in": effective_round_ids(user, role_name)})
 
 
 def _panel_seat_q(user, prefix=""):
@@ -344,8 +386,9 @@ def panel_proposals_q(user, prefix=""):
     path ``prefix``: those of the rounds they hold the panel member role
     for, narrowed on a call that keeps its panels to their own proposals
     (``Call.panel_reads``) to those routed to a panel they sit on or chair,
-    unless they hold a panel chair seat of the round. Drafts and conflicts
-    of interest are the caller's to leave out."""
+    unless they hold a panel chair seat of the round. None of a round their
+    expert contract does not cover, on a call requiring one. Drafts and
+    conflicts of interest are the caller's to leave out."""
     return proposals_q(user, RoleEnum.CALL_PANEL_MEMBER, prefix) & (
         Q(**{f"{prefix}round__call__panel_reads": PanelReads.ALL})
         | Q(**{f"{prefix}panel__in": _own_panel_ids(user)})
@@ -362,6 +405,8 @@ def reads_as_panel(user, proposal) -> bool:
     if not holds(user, call_round, RoleEnum.CALL_PANEL_MEMBER):
         return False
     call = call_round.call
+    if not expert_contracts.is_in_force(user, call, call_round):
+        return False
     if call.panel_reads == PanelReads.ALL:
         return True
     if user.pk in chair_ids(call, call_round):
@@ -377,6 +422,12 @@ def panel_readers(users, proposal):
     (``reads_as_panel``), for a queryset of its round's panel members."""
     call_round = proposal.round
     call = call_round.call
+    if expert_contracts.required(call):
+        users = users.filter(
+            id__in=models.ExpertContract.objects.filter(
+                expert_contracts.covering_q(call, call_round)
+            ).values("user_id")
+        )
     if call.panel_reads == PanelReads.ALL:
         return users
     ids = chair_ids(call, call_round)
@@ -391,9 +442,12 @@ def panel_round_ids(user):
     """Ids of the rounds ``user`` reads as the panel as a whole (their
     ranking and meeting notes): those they hold the panel member role for,
     on a call whose panel members read every proposal, and those whose
-    panel chair seat they hold."""
+    panel chair seat they hold -- under a signed expert contract on a call
+    requiring one."""
     return (
-        models.Round.objects.filter(id__in=round_ids(user, RoleEnum.CALL_PANEL_MEMBER))
+        models.Round.objects.filter(
+            id__in=effective_round_ids(user, RoleEnum.CALL_PANEL_MEMBER)
+        )
         .filter(
             Q(call__panel_reads=PanelReads.ALL)
             | Q(panel_chair=user)

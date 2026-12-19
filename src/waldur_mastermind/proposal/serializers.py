@@ -5560,11 +5560,14 @@ class ProtectedRoundSerializer(
         (see ``get_concealed_applicant_attributes``) is not shown other
         applicants' drafts -- an unsubmitted proposal is nothing to evaluate --
         and sees the creator only as far as the call's applicant visibility
-        config exposes it.
+        config exposes it. On a call requiring expert contracts, an expert
+        whose contract does not cover the round sees only the proposals they
+        may open (``_contract_visible_ids``).
         """
         request = self.context.get("request")
         user = getattr(request, "user", None)
         visibility = get_applicant_visibility(self.context, user)
+        visible_ids = self._contract_visible_ids(call_round, request)
         rows = []
         if "proposal_set" in getattr(call_round, "_prefetched_objects_cache", {}):
             # A round list prefetches them for every row at once.
@@ -5574,6 +5577,8 @@ class ProtectedRoundSerializer(
                 "round__call", "created_by", "approved_by"
             )
         for proposal in proposals:
+            if visible_ids is not None and proposal.pk not in visible_ids:
+                continue
             concealed = visibility.concealed_attributes(proposal)
             if concealed is not None and proposal.state == ProposalStates.DRAFT:
                 continue
@@ -5583,6 +5588,60 @@ class ProtectedRoundSerializer(
                     data.pop(field_name, None)
             rows.append(data)
         return rows
+
+    def _contract_visible_ids(self, call_round, request):
+        """The ids of the proposals of ``call_round`` the requester may be
+        listed, or None for every one, as on a call requiring no contract.
+
+        On a call requiring expert contracts, a requester the call lets in
+        only through a role on it or its rounds -- a panel member, an
+        evaluator, a pool reviewer -- with no signed contract covering the
+        round (one for it or for the whole call) is listed only the proposals
+        they may open: what the missing contract takes away. Anyone else sees
+        every proposal: in rounds their contract covers, and whoever the
+        customer, the site or the call's managing organisation lets in
+        (``sees_call_beyond_its_team``), as do its call managers, whatever
+        expert role they also hold. Worked out once per call for the whole
+        response (``_contract_narrowing``)."""
+        call = call_round.call
+        if not call.requires_expert_contract:
+            return None
+        cache = self.context.setdefault("_contract_narrowing", {})
+        if call.pk not in cache:
+            cache[call.pk] = self._contract_narrowing(
+                call, getattr(request, "user", None)
+            )
+        narrowing = cache[call.pk]
+        if narrowing is None:
+            return None
+        covered_round_ids, visible_ids = narrowing
+        return None if call_round.pk in covered_round_ids else visible_ids
+
+    def _contract_narrowing(self, call, user):
+        """None when ``user`` is listed every proposal of ``call``'s rounds;
+        else the ids of the rounds their signed contracts cover, where they
+        are, and of the proposals they may open, listed in the others."""
+        if user is None or user.is_anonymous:
+            return set(), set()
+        if proposal_permissions.sees_call_beyond_its_team(
+            user, call
+        ) or proposal_permissions.manages_call_workflow(user, call):
+            return None
+        covered_round_ids = set(
+            # Each round a signed contract names, None for the whole call.
+            models.ExpertContract.objects.filter(
+                user=user, call=call, signed_on__isnull=False
+            ).values_list("round_id", flat=True)
+        )
+        if None in covered_round_ids:
+            # A contract for the whole call covers every round.
+            return None
+        visible_ids = set(
+            filter_queryset_for_user(
+                models.Proposal.objects.filter(round__call=call), user
+            ).values_list("pk", flat=True)
+        )
+        return covered_round_ids, visible_ids
 
     def get_url(self, call_round) -> str:
         return self.context["request"].build_absolute_uri(
@@ -12275,6 +12334,14 @@ class ProposalRoleAssignmentSerializer(serializers.ModelSerializer):
         )
     )
     awaits_coi_confirmation = serializers.BooleanField(read_only=True, allow_null=True)
+    awaits_expert_contract = serializers.SerializerMethodField(
+        help_text=(
+            "The call requires a signed expert contract and none of the "
+            "holder's covers the proposal's round: the role gives no access, "
+            "and the holder cannot confirm having no conflict of interest, "
+            "until the call's managers record one as signed."
+        )
+    )
     has_standing_conflict = serializers.SerializerMethodField(
         help_text=(
             "A conflict of interest is recorded between the holder and the "
@@ -12300,6 +12367,7 @@ class ProposalRoleAssignmentSerializer(serializers.ModelSerializer):
         "coi_declaration_only",
         "coi_declaration_text",
         "awaits_coi_confirmation",
+        "awaits_expert_contract",
         "has_standing_conflict",
         "conflict_check",
     )
@@ -12334,6 +12402,7 @@ class ProposalRoleAssignmentSerializer(serializers.ModelSerializer):
             "coi_declaration_text",
             "is_active",
             "awaits_coi_confirmation",
+            "awaits_expert_contract",
             "has_standing_conflict",
             "conflict_check",
         ]
@@ -12359,11 +12428,20 @@ class ProposalRoleAssignmentSerializer(serializers.ModelSerializer):
             return obj.has_standing_conflict
         return proposal_roles.recorded_conflicts(obj.user, obj.proposal).exists()
 
+    @extend_schema_field(serializers.BooleanField(allow_null=True))
+    def get_awaits_expert_contract(self, obj):
+        return proposal_roles.awaits_expert_contract(obj)
+
     @extend_schema_field(ConflictCheckSerializer(allow_null=True))
     def get_conflict_check(self, obj):
         # A conflict on record closes even this: the proposal is not theirs
-        # to read while it stands.
-        if not obj.awaits_coi_confirmation or self.get_has_standing_conflict(obj):
+        # to read while it stands. Nor is it before their expert contract is
+        # signed, on a call requiring one.
+        if (
+            not obj.awaits_coi_confirmation
+            or self.get_has_standing_conflict(obj)
+            or self.get_awaits_expert_contract(obj)
+        ):
             return None
         return proposal_roles.conflict_check(obj)
 
