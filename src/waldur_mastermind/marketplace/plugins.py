@@ -160,7 +160,8 @@ class PluginSpec:
     # Plan fields that cannot be edited over the API.
     plan_fields_that_cannot_be_edited: Sequence[str] = ()
     # Offering fields kept in step with a source outside this Waldur, which
-    # would overwrite a local change: an import leaves them alone.
+    # would overwrite a local change: an import leaves them alone, and the
+    # overview and options update serializers mark them read-only.
     synced_offering_fields: Sequence[str] = ()
     # The plugin_options keys this Waldur sets itself although plugin_options
     # is synced: an import writes them as the API does.

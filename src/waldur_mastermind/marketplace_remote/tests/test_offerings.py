@@ -779,10 +779,36 @@ class OfferingUpdateTest(test.APITestCase):
     ):
         old_name = self.offering.name
         self.client.force_authenticate(user=self.fixture.staff)
-        response = self.client.post(self.url, {"name": "new_name"})
+        response = self.client.post(
+            self.url,
+            {"name": "new_name", "helpdesk_url": "https://helpdesk.example.com"},
+        )
         self.assertEqual(status.HTTP_200_OK, response.status_code)
         self.offering.refresh_from_db()
         self.assertEqual(self.offering.name, old_name)
+        self.assertEqual(self.offering.helpdesk_url, "https://helpdesk.example.com")
+
+    def test_edit_of_synced_options_is_not_available(self):
+        old_options = {
+            "order": ["a"],
+            "options": {"a": {"type": "string", "label": "A"}},
+        }
+        self.offering.options = old_options
+        self.offering.save()
+        url = factories.OfferingFactory.get_url(self.offering, "update_options")
+        self.client.force_authenticate(user=self.fixture.staff)
+        response = self.client.post(
+            url,
+            {
+                "options": {
+                    "order": ["b"],
+                    "options": {"b": {"type": "string", "label": "B"}},
+                }
+            },
+        )
+        self.assertEqual(status.HTTP_200_OK, response.status_code)
+        self.offering.refresh_from_db()
+        self.assertEqual(self.offering.options, old_options)
 
 
 @override_waldur_core_settings(MASTERMIND_URL="http://localhost")

@@ -2,11 +2,8 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
 from waldur_core.core import serializers as core_serializers
-from waldur_core.core import signals as core_signals
 from waldur_core.structure import models as structure_models
-from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.enums import (
-    REMOTE_OFFERING,
     OrderStates,
     OrderStatesType,
     RemoteResourceSyncStatus,
@@ -14,7 +11,7 @@ from waldur_mastermind.marketplace.enums import (
     ResourceStatesType,
 )
 from waldur_mastermind.marketplace.plugin_options import serializer_from_options
-from waldur_mastermind.marketplace_remote import constants, models
+from waldur_mastermind.marketplace_remote import models
 
 from .options import RemoteServiceSecretOptions
 
@@ -239,25 +236,6 @@ class RemoteSynchronisationSerializer(
             categories = validated_data.pop("remotelocalcategory_set", [])
             self._create_or_update_category_mapping(remote_synchronisation, categories)
         return super().update(remote_synchronisation, validated_data)
-
-
-def mark_synced_fields_as_read_only(sender, fields, serializer, **kwargs):
-    if serializer.instance and serializer.instance.type == REMOTE_OFFERING:
-        for field_name in constants.OFFERING_FIELDS:
-            if field_name in fields:
-                fields[field_name] = serializers.ReadOnlyField()
-
-
-core_signals.pre_serializer_fields.connect(
-    mark_synced_fields_as_read_only,
-    sender=catalog_serializers.OfferingOptionsUpdateSerializer,
-)
-
-
-core_signals.pre_serializer_fields.connect(
-    mark_synced_fields_as_read_only,
-    sender=catalog_serializers.OfferingOverviewUpdateSerializer,
-)
 
 
 class RemoteCustomerSerializer(serializers.Serializer):

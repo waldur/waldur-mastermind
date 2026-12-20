@@ -15,7 +15,6 @@ from rest_framework.serializers import BaseSerializer, ListSerializer
 
 from waldur_core.core import access, contributions
 from waldur_core.core.serializers import RestrictedSerializerMixin
-from waldur_core.core.signals import pre_serializer_fields
 
 
 def _resolve_response_serializer(response):
@@ -173,25 +172,11 @@ class WaldurOpenApiInspector(AutoSchema):
         serializer_class = serializer.__class__
 
         try:
-            # Create a temporary serializer with schema generation context
-            # but also trigger signal-based field additions
+            # Create a temporary serializer with schema generation context.
             temp_serializer = serializer_class(context={"swagger_fake_view": True})
 
-            # Get fields after initialization to include any dynamically added fields
+            # Get fields after initialization to include contributed fields.
             fields = list(temp_serializer.get_fields().keys())
-
-            # Additionally, trigger pre_serializer_fields signal to ensure
-            # signal-based fields are included in schema generation
-            # Create a temporary fields dict to collect signal-based additions
-            signal_fields = {}
-            pre_serializer_fields.send(
-                sender=serializer_class,
-                fields=signal_fields,
-            )
-
-            # Merge signal-based fields with existing fields
-            all_fields = set(fields) | set(signal_fields.keys())
-            fields = list(all_fields)
 
         except Exception:
             # Fallback: try to get fields from the Meta class directly
@@ -215,17 +200,6 @@ class WaldurOpenApiInspector(AutoSchema):
                             )
                         }
                     )
-
-                    # Even in fallback, try to get signal-based fields
-                    try:
-                        signal_fields = {}
-                        pre_serializer_fields.send(
-                            sender=serializer_class,
-                            fields=signal_fields,
-                        )
-                        fields = list(set(fields) | set(signal_fields.keys()))
-                    except Exception:
-                        pass  # If signal processing fails, continue with Meta fields only
                 else:
                     return []
             except (KeyError, AttributeError):
