@@ -85,6 +85,11 @@ class RenderContext:
     def user(self):
         return getattr(self.request, "user", None)
 
+    def get(self, key: str, default=None):
+        """A value the view put in the serializer's context, such as the
+        service provider a provider's consumers are listed for."""
+        return self._context.get(key, default)
+
     def memo[V](self, key: Hashable, compute: Callable[[], V]) -> V:
         """``compute()`` once per response: what several loaders (and the
         serializer itself) need, such as the projects the user sees."""

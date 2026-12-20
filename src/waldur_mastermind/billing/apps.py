@@ -8,16 +8,13 @@ class BillingConfig(AppConfig):
 
     def ready(self):
         from waldur_core.core import contributions
-        from waldur_core.core import signals as core_signals
         from waldur_core.structure import hooks as structure_hooks
         from waldur_core.structure import serializers as structure_serializers
+        from waldur_mastermind.billing import serializers as billing_serializers
         from waldur_mastermind.billing.serializers import (
             CUSTOMER_PRICE_ESTIMATE,
             PROJECT_PRICE_ESTIMATE,
             FinancialReportSerializer,
-            add_offering_price_estimate,
-            add_price_estimate,
-            add_resources_price_estimate,
             get_project_estimated_cost_subquery,
         )
         from waldur_mastermind.invoices import models as invoices_models
@@ -65,11 +62,6 @@ class BillingConfig(AppConfig):
             structure_serializers.ProjectSerializer, PROJECT_PRICE_ESTIMATE
         )
 
-        core_signals.pre_serializer_fields.connect(
-            sender=policy_serializers.ProjectEstimatedCostPolicySerializer,
-            receiver=add_price_estimate,
-        )
-
         contributions.register(
             structure_serializers.CustomerSerializer, CUSTOMER_PRICE_ESTIMATE
         )
@@ -77,24 +69,27 @@ class BillingConfig(AppConfig):
             FinancialReportSerializer, invoices_serializers.CUSTOMER_PAYMENT_PROFILES
         )
 
-        core_signals.pre_serializer_fields.connect(
-            sender=policy_serializers.CustomerEstimatedCostPolicySerializer,
-            receiver=add_price_estimate,
+        contributions.register(
+            policy_serializers.ProjectEstimatedCostPolicySerializer,
+            billing_serializers.PROJECT_POLICY_PRICE_ESTIMATE,
+        )
+        contributions.register(
+            policy_serializers.CustomerEstimatedCostPolicySerializer,
+            billing_serializers.CUSTOMER_POLICY_PRICE_ESTIMATE,
+        )
+        contributions.register(
+            resources_provider_consumer_serializers.MarketplaceProviderCustomerSerializer,
+            billing_serializers.PROVIDER_CUSTOMER_PRICE_ESTIMATE,
+        )
+        contributions.register(
+            resources_provider_consumer_serializers.MarketplaceProviderCustomerProjectSerializer,
+            billing_serializers.PROVIDER_PROJECT_PRICE_ESTIMATE,
+        )
+        contributions.register(
+            catalog_serializers.ProviderOfferingSerializer,
+            billing_serializers.OFFERING_PRICE_ESTIMATE,
         )
 
         structure_hooks.register_project_estimated_cost_subquery(
             get_project_estimated_cost_subquery
-        )
-
-        for serializer_cls in (
-            resources_provider_consumer_serializers.MarketplaceProviderCustomerProjectSerializer,
-            resources_provider_consumer_serializers.MarketplaceProviderCustomerSerializer,
-        ):
-            core_signals.pre_serializer_fields.connect(
-                sender=serializer_cls,
-                receiver=add_resources_price_estimate,
-            )
-        core_signals.pre_serializer_fields.connect(
-            sender=catalog_serializers.ProviderOfferingSerializer,
-            receiver=add_offering_price_estimate,
         )

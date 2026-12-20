@@ -233,6 +233,21 @@ list took 10 → 16 queries, 9 → 9 now; `?field=award` no longer loads the
 issues, nor `?field=issue` the awards. Resources with their nested orders
 stay constant (14 → 15 for any page size). The OpenAPI schema is unchanged.
 
+### Billing on the provider's lists and the cost policies
+
+Migrated: `billing_price_estimate` on `MarketplaceProviderCustomerSerializer`,
+`MarketplaceProviderCustomerProjectSerializer` and `ProviderOfferingSerializer`
+(what the current month's invoice items of their resources add up to, now
+summed for a whole page from one query,
+`invoices.utils.get_billing_price_estimates_by_group()`), and on both
+estimated cost policy serializers. A loader reads what the view put in the
+serializer's context with `ctx.get()`: the provider's lists read
+`service_provider`.
+
+A staff user, page of 2 and of 6: each provider list took 6 → 10 queries,
+6 → 6 now, with the same values. The policies lose four queries per row; the
+eleven per row they still cost are their own fields.
+
 ### Visible differences, to review
 
 - The contributed fields come after the serializer's own, ordered by
@@ -243,6 +258,9 @@ stay constant (14 → 15 for any page size). The OpenAPI schema is unchanged.
   projects' estimates. The detail view used to show the whole organization's
   estimate, because the flag that would have restricted it
   (`request._user_has_full_visibility`) is never set.
+- `billing_price_estimate` of an organization's **estimated cost policy**
+  shows the organization's estimate. It was always zero: the getter looked up
+  a `PriceEstimate` of the policy itself, which has none.
 - `billing_price_estimate` of a project in a **list** is now computed as on
   its detail view (`NestedPriceEstimateSerializer`): `total` is the stored
   estimate, and `current`/`tax_current` count elapsed time only in the current
@@ -251,8 +269,7 @@ stay constant (14 → 15 for any page size). The OpenAPI schema is unchanged.
 
 ### Not migrated yet
 
-The estimated cost policy serializers and the provider's customer
-serializers (`billing_price_estimate` through the signal), offering details
+Offering details
 (`catalog.detail_loaders`, slots in `Meta.fields`),
 `AdminAnnouncementSerializer` and `UserMeSerializer`, and
 `marketplace_remote`'s read-only offering fields, which are a rule for writes

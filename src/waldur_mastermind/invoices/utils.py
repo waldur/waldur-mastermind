@@ -1,6 +1,8 @@
 import datetime
 import logging
 import re
+from collections import defaultdict
+from collections.abc import Mapping
 from decimal import ROUND_HALF_UP, ROUND_UP, Decimal
 from pathlib import Path
 from uuid import UUID
@@ -566,6 +568,23 @@ def get_billing_price_estimate_for_resources(resources):
         month_q(get_current_year(), get_current_month()),
         resource__in=resources,
     ).select_related("invoice")
+    return _sum_price_estimate(invoice_items)
+
+
+def get_billing_price_estimates_by_group(resource_groups: Mapping) -> dict:
+    """``get_billing_price_estimate_for_resources`` for many groups of
+    resources in one query: ``resource_groups`` maps a resource id to its
+    group (a customer id, say). A group without invoice items is left out."""
+    grouped = defaultdict(list)
+    for item in models.InvoiceItem.objects.filter(
+        month_q(get_current_year(), get_current_month()),
+        resource_id__in=list(resource_groups),
+    ).select_related("invoice"):
+        grouped[resource_groups[item.resource_id]].append(item)
+    return {group: _sum_price_estimate(items) for group, items in grouped.items()}
+
+
+def _sum_price_estimate(invoice_items) -> dict[str, str]:
     result = {
         "total": Decimal(0.0),
         "current": Decimal(0.0),
@@ -578,6 +597,9 @@ def get_billing_price_estimate_for_resources(resources):
         result["tax_current"] += item.tax_current
         result["total"] += item.total
     return {k: f"{v:f}" for k, v in result.items()}
+
+
+EMPTY_RESOURCES_PRICE_ESTIMATE = _sum_price_estimate([])
 
 
 def get_billing_price_estimate_for_provider(

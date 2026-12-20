@@ -197,24 +197,31 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                 [],
             )
 
-    def test_billing_pre_serializer_fields(self):
+    def test_billing_price_estimate_contributions(self):
         factory = APIRequestFactory()
         only_estimate_req = Request(factory.get("/?field=billing_price_estimate"))
         only_uuid_req = Request(factory.get("/?field=uuid"))
 
-        for serializer_cls in (
-            resources_provider_consumer_serializers.MarketplaceProviderCustomerProjectSerializer,
-            resources_provider_consumer_serializers.MarketplaceProviderCustomerSerializer,
-            catalog_serializers.ProviderOfferingSerializer,
+        for serializer_cls, contribution in (
+            (
+                resources_provider_consumer_serializers.MarketplaceProviderCustomerProjectSerializer,
+                billing_serializers.PROVIDER_PROJECT_PRICE_ESTIMATE,
+            ),
+            (
+                resources_provider_consumer_serializers.MarketplaceProviderCustomerSerializer,
+                billing_serializers.PROVIDER_CUSTOMER_PRICE_ESTIMATE,
+            ),
+            (
+                catalog_serializers.ProviderOfferingSerializer,
+                billing_serializers.OFFERING_PRICE_ESTIMATE,
+            ),
         ):
-            serializer = serializer_cls()
-            self.assertIn("billing_price_estimate", serializer.fields)
-            annotation = getattr(
-                serializer_cls.get_billing_price_estimate,
-                "_spectacular_annotation",
-                {},
+            self.assertIn(
+                contribution,
+                {c for _, c, _ in contributions.registry.bound_fields(serializer_cls)},
             )
-            self.assertIs(annotation.get("field"), NestedPriceEstimateSerializer)
+            field = serializer_cls().fields["billing_price_estimate"]
+            self.assertIsInstance(field.schema, NestedPriceEstimateSerializer)
 
             # RestrictedSerializerMixin filters after AugmentedSerializerMixin adds fields
             self.assertEqual(
@@ -225,32 +232,6 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                 list(serializer_cls(context={"request": only_uuid_req}).fields),
                 ["uuid"],
             )
-
-            sentinel_obj = object()
-            sentinel_resources = [object()]
-            if serializer_cls is catalog_serializers.ProviderOfferingSerializer:
-                # catalog knows no resources: billing finds the offering's.
-                resources_patch = mock.patch.object(
-                    billing_serializers,
-                    "get_offering_resources",
-                    return_value=sentinel_resources,
-                )
-            else:
-                resources_patch = mock.patch.object(
-                    serializer, "get_resources", return_value=sentinel_resources
-                )
-            with (
-                resources_patch as get_resources_mock,
-                mock.patch(
-                    "waldur_mastermind.invoices.utils.get_billing_price_estimate_for_resources",
-                    return_value={"total": 42},
-                ) as estimate_mock,
-            ):
-                self.assertEqual(
-                    serializer.get_billing_price_estimate(sentinel_obj), {"total": 42}
-                )
-                get_resources_mock.assert_called_once_with(sentinel_obj)
-                estimate_mock.assert_called_once_with(sentinel_resources)
 
     def test_every_installed_provider_app_registers_its_hooks(self):
         # A misspelt app name would read as "not installed" and skip its check.

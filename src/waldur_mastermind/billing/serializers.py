@@ -10,14 +10,13 @@ from waldur_core.core import serializers as core_serializers
 from waldur_core.structure import managers as structure_managers
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import serializers as structure_serializers
-from waldur_core.structure.permissions import _get_project
 from waldur_mastermind.billing.utils import get_current_expression
 from waldur_mastermind.common.mixins import PRICE_DECIMAL_PLACES, PRICE_MAX_DIGITS
 from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.invoices import models as invoices_models
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.policy import models as policy_models
+from waldur_mastermind.marketplace.resources import queries as resources_queries
 
 from ..invoices import utils
 from . import models
@@ -279,14 +278,10 @@ def get_project_estimated_cost_subquery():
 
 
 @extend_schema_field(NestedPriceEstimateSerializer)
-def get_price_estimate(serializer, scope):
-    # For cases when we want to get project estimates under project cost policies
-    if isinstance(scope, policy_models.ProjectEstimatedCostPolicy):
-        scope = _get_project(scope)
-
-    # Standard fallback: fetch single PriceEstimate from database
+def get_price_estimate(serializer, customer):
+    """An organization's own price estimate, for the financial report."""
     try:
-        estimate = models.PriceEstimate.objects.get(scope=scope)
+        estimate = models.PriceEstimate.objects.get(scope=customer)
     except models.PriceEstimate.DoesNotExist:
         return _to_price_estimate_strings(dict(_EMPTY_ESTIMATE))
     else:
@@ -297,44 +292,113 @@ def get_price_estimate(serializer, scope):
         )
 
 
-def add_price_estimate(sender, fields, **kwargs):
-    """Add a billing price estimate field to the serializer."""
-    fields["billing_price_estimate"] = serializers.SerializerMethodField()
-    setattr(sender, "get_billing_price_estimate", get_price_estimate)
+def _policy_estimates_loader(scope_model, group_field):
+    """A loader of the price estimate of each estimated cost policy's scope:
+    its project, or its organization."""
+
+    def load(policies, ctx):
+        year, month = (
+            _parse_period_from_request(ctx.request) if ctx.request else (None, None)
+        )
+        estimates = _bulk_scope_estimates(
+            scope_model,
+            group_field,
+            {policy.scope_id for policy in policies},
+            year,
+            month,
+        )
+        return {
+            policy.pk: _to_price_estimate_strings(estimates[policy.scope_id])
+            for policy in policies
+            if policy.scope_id in estimates
+        }
+
+    return load
 
 
-@extend_schema_field(NestedPriceEstimateSerializer)
-def get_resources_price_estimate(serializer, instance):
-    resources = serializer.get_resources(instance)
-    return utils.get_billing_price_estimate_for_resources(resources)
-
-
-def add_resources_price_estimate(sender, fields, **kwargs):
-    """Add a resource-scoped billing price estimate field to provider serializers."""
-    fields["billing_price_estimate"] = serializers.SerializerMethodField()
-    setattr(sender, "get_billing_price_estimate", get_resources_price_estimate)
-
-
-def get_offering_resources(offering):
-    """The offering's live resources, whose current invoice items its price
-    estimate sums. The offering serializer is catalog's, which knows no
-    resources, so billing finds them itself."""
-    return resources_models.Resource.objects.filter(offering=offering).exclude(
-        state=ResourceStates.TERMINATED
+def _price_estimate_contribution(key, load, default):
+    return contributions.Contribution(
+        key=key,
+        load=load,
+        fields={
+            "billing_price_estimate": contributions.Projection(
+                contributions.ValueField(schema=NestedPriceEstimateSerializer()),
+                default=default,
+            )
+        },
     )
 
 
-@extend_schema_field(NestedPriceEstimateSerializer)
-def get_offering_price_estimate(serializer, offering):
-    return utils.get_billing_price_estimate_for_resources(
-        get_offering_resources(offering)
-    )
+_EMPTY_ESTIMATE_STRINGS = _to_price_estimate_strings(dict(_EMPTY_ESTIMATE))
+
+PROJECT_POLICY_PRICE_ESTIMATE = _price_estimate_contribution(
+    "billing.project_policy_price_estimate",
+    _policy_estimates_loader(structure_models.Project, "project_id"),
+    _EMPTY_ESTIMATE_STRINGS,
+)
+
+CUSTOMER_POLICY_PRICE_ESTIMATE = _price_estimate_contribution(
+    "billing.customer_policy_price_estimate",
+    _policy_estimates_loader(structure_models.Customer, "invoice__customer_id"),
+    _EMPTY_ESTIMATE_STRINGS,
+)
 
 
-def add_offering_price_estimate(sender, fields, **kwargs):
-    """Add the billing price estimate of an offering's live resources."""
-    fields["billing_price_estimate"] = serializers.SerializerMethodField()
-    setattr(sender, "get_billing_price_estimate", get_offering_price_estimate)
+def _resources_estimates_loader(resource_groups):
+    """A loader of what the current month's invoice items of each object's
+    resources add up to; ``resource_groups(objects, ctx)`` maps the id of each
+    resource to the object it counts for."""
+
+    def load(objects, ctx):
+        return utils.get_billing_price_estimates_by_group(resource_groups(objects, ctx))
+
+    return load
+
+
+def _provider_resources(ctx):
+    return resources_queries.get_service_provider_resources(ctx.get("service_provider"))
+
+
+# What a provider's consumer organizations and their projects spend on its
+# resources, shown in the provider's consumer lists.
+PROVIDER_CUSTOMER_PRICE_ESTIMATE = _price_estimate_contribution(
+    "billing.provider_customer_price_estimate",
+    _resources_estimates_loader(
+        lambda customers, ctx: dict(
+            _provider_resources(ctx)
+            .filter(project__customer_id__in=[c.pk for c in customers])
+            .values_list("id", "project__customer_id")
+        )
+    ),
+    utils.EMPTY_RESOURCES_PRICE_ESTIMATE,
+)
+
+PROVIDER_PROJECT_PRICE_ESTIMATE = _price_estimate_contribution(
+    "billing.provider_project_price_estimate",
+    _resources_estimates_loader(
+        lambda projects, ctx: dict(
+            _provider_resources(ctx)
+            .filter(project_id__in=[p.pk for p in projects])
+            .values_list("id", "project_id")
+        )
+    ),
+    utils.EMPTY_RESOURCES_PRICE_ESTIMATE,
+)
+
+# What an offering's live resources spend; catalog knows no resources.
+OFFERING_PRICE_ESTIMATE = _price_estimate_contribution(
+    "billing.offering_price_estimate",
+    _resources_estimates_loader(
+        lambda offerings, ctx: dict(
+            resources_models.Resource.objects.filter(
+                offering_id__in=[o.pk for o in offerings]
+            )
+            .exclude(state=ResourceStates.TERMINATED)
+            .values_list("id", "offering_id")
+        )
+    ),
+    utils.EMPTY_RESOURCES_PRICE_ESTIMATE,
+)
 
 
 class FinancialReportSerializer(
