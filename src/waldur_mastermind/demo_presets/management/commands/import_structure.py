@@ -12142,7 +12142,9 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
 
                 defaults = {
                     "user": user,
-                    "orcid_id": profile_data.get("orcid_id"),
+                    # Stored as none when missing: orcid_id is unique, and
+                    # the update below bypasses ReviewerProfile.save().
+                    "orcid_id": profile_data.get("orcid_id") or None,
                     "biography": profile_data.get("biography", ""),
                     "alternative_names": profile_data.get("alternative_names", []),
                     "description": profile_data.get("description", ""),
