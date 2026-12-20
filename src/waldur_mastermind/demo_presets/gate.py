@@ -8,7 +8,12 @@ portal. The `waldur demo_presets` command is not gated: shell access to the
 deployment already implies database access.
 """
 
+import os
+
 from django.conf import settings
+
+# Where initdb reads the deployment's offering catalog from.
+DEFAULT_OFFERINGS_FILE = "/etc/waldur/offerings.yaml"
 
 
 def is_enabled() -> bool:
@@ -18,6 +23,12 @@ def is_enabled() -> bool:
 def overlay_name() -> str:
     """The preset the deployment imports after every cleanup load, if any."""
     return settings.WALDUR_CORE.get("DEMO_PRESETS_OVERLAY") or ""
+
+
+def catalogue_file() -> str:
+    """The deployment's offering catalog, as initdb finds it: a cleanup load
+    loads it again, since the load deletes the offerings it declares."""
+    return os.environ.get("WALDUR_OFFERINGS_FILE") or DEFAULT_OFFERINGS_FILE
 
 
 def staff_password() -> str:

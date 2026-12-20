@@ -28,6 +28,7 @@ from waldur_mastermind.demo_presets.credit_history import (
     generate_credit_history,
 )
 from waldur_mastermind.demo_presets.gate import (
+    catalogue_file,
     overlay_name,
     staff_password,
 )
@@ -37,6 +38,7 @@ from waldur_mastermind.demo_presets.time_shift import (
 )
 from waldur_mastermind.invoices.billing import MarketplaceBillingService
 from waldur_mastermind.invoices.models import Invoice
+from waldur_mastermind.marketplace.catalog import services as catalog_services
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.resources.models import Resource
 
@@ -225,8 +227,10 @@ class DemoPresetManager:
             cleanup_first: Whether to run cleanup_structure before loading.
                 A cleanup load also returns every setting and feature to its
                 default, except the settings the deployment owns -- see
-                demo_presets/settings_reset.py -- and then imports the
-                deployment's overlay preset, if it sets one.
+                demo_presets/settings_reset.py -- and then loads the
+                deployment's offering catalog (WALDUR_OFFERINGS_FILE, as
+                initdb does), if it has one, and imports its overlay preset,
+                if it sets one.
             dry_run: Preview changes without applying
             skip_users: Skip user import/cleanup
             skip_roles: Skip role import/cleanup
@@ -261,6 +265,19 @@ class DemoPresetManager:
                 return {
                     "success": False,
                     "message": f"Overlay preset '{overlay_name()}' cannot be read",
+                    "output": "",
+                }
+
+        catalogue = None
+        if cleanup_first:
+            # Read before anything is deleted, as the overlay is: the load
+            # deletes the offerings it declares.
+            try:
+                catalogue = cls._read_catalogue()
+            except catalog_services.CatalogueFileError as e:
+                return {
+                    "success": False,
+                    "message": f"The deployment's offering catalog: {e}",
                     "output": "",
                 }
 
@@ -299,6 +316,7 @@ class DemoPresetManager:
                     skip_roles,
                     overlay_path=overlay_path,
                     emulators=emulators if seeded is not None else None,
+                    catalogue=catalogue,
                 )
             if seeded is not None:
                 # Outside skip_side_effects, which would drop the tasks.
@@ -377,6 +395,7 @@ class DemoPresetManager:
         skip_roles,
         overlay_path=None,
         emulators=None,
+        catalogue=None,
     ):
         matrix = None
         if cleanup_first:
@@ -414,6 +433,11 @@ class DemoPresetManager:
             cls._import(
                 file_path, output, dry_run, skip_users, skip_roles, emulators=emulators
             )
+            # The deployment's own offerings, before the overlay, which may
+            # build on them: what initdb loads on every start, the cleanup
+            # deleted.
+            if catalogue is not None:
+                cls._load_catalogue(*catalogue, output, dry_run)
             # The overlay goes in before the generators, which work on the whole
             # database: run after them, it would bill everything a second time.
             # Imported last, its settings and features win over the preset's.
@@ -445,6 +469,46 @@ class DemoPresetManager:
             cls._generate_credit_history(output, file_path)
             settings_reset.clear_configuration_cache()
         return kept_rooms
+
+    @staticmethod
+    def _read_catalogue() -> tuple[str, list] | None:
+        """The deployment's offering catalog file and its entries, or None
+        when it has none; raises CatalogueFileError for one that cannot be
+        read."""
+        path = catalogue_file()
+        if not Path(path).is_file():
+            return None
+        return path, catalog_services.read_offering_catalogue(path)
+
+    @staticmethod
+    def _load_catalogue(path: str, entries: list, output, dry_run: bool) -> None:
+        """Load the catalog as initdb does, recorded under the same name, so
+        that the next start finds it unchanged. Nothing is pruned: the
+        cleanup left no other offering of it. A failed entry is reported as
+        a failed import, so it fails the load."""
+        if dry_run:
+            output.write(
+                f"\nWould load the deployment's offering catalog {path} "
+                f"({len(entries)} entries)\n"
+            )
+            return
+        output.write(f"\nLoading the deployment's offering catalog {path}\n")
+        report = catalog_services.load_offering_catalogue(
+            entries,
+            source=catalog_services.catalogue_source(path),
+            prune=catalog_services.PRUNE_NONE,
+        )
+        for title, labels in (
+            ("Created", report.created),
+            ("Updated", report.updated),
+        ):
+            for label in labels:
+                output.write(f"  {title}: {label}\n")
+        for warning in report.warnings:
+            output.write(f"  Warning: {warning}\n")
+        for error in report.errors:
+            output.write(f"Failed to import offering catalog {error}\n")
+        output.write(f"  {report.summary()}\n")
 
     @classmethod
     def _import(

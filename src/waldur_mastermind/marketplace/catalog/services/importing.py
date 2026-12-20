@@ -62,6 +62,7 @@ from waldur_mastermind.marketplace.catalog.services._import_values import (
     _import_lookup,
     _import_mapping,
     _import_value,
+    _pinned_uuid,
 )
 from waldur_mastermind.marketplace.catalog.services.components import (
     update_offering_component,
@@ -335,10 +336,13 @@ def _validated_import_options(
     return validated
 
 
-def _import_offering_components(offering, components_data, gate: _PartGate):
+def _import_offering_components(
+    offering, components_data, gate: _PartGate, pin_uuids: bool = False
+):
     """Import offering components. A component the offering has already is
     changed through ``update_offering_component``, so what is built on it
-    refuses the change as it refuses it through the API."""
+    refuses the change as it refuses it through the API. One the offering
+    has not is created, with the document's uuid when ``pin_uuids``."""
     warnings = []
     shown = display_limits.display_limit_options(offering.resource_options)
 
@@ -353,11 +357,17 @@ def _import_offering_components(offering, components_data, gate: _PartGate):
             COMPONENT_IMPORT_FIELDS,
             path,
         )
-        component, created = catalog_models.OfferingComponent.objects.get_or_create(
-            offering=offering,
-            type=component_type,
-            defaults=values,
-        )
+        component = offering.components.filter(type=component_type).first()
+        created = component is None
+        if created:
+            component = catalog_models.OfferingComponent.objects.create(
+                offering=offering,
+                type=component_type,
+                **values,
+                **_pinned_uuid(
+                    catalog_models.OfferingComponent, component_data, path, pin_uuids
+                ),
+            )
         if created:
             gate.components()
 
@@ -491,8 +501,11 @@ def _plan_component_changes(plan_component, values, plan_in_use, warnings):
     return changes
 
 
-def _import_offering_plans(offering, plans_data, gate: _PartGate):
-    """Import offering plans."""
+def _import_offering_plans(
+    offering, plans_data, gate: _PartGate, pin_uuids: bool = False
+):
+    """Import offering plans, matched by name. One the offering has not is
+    created, with the document's uuid when ``pin_uuids``."""
     warnings = []
 
     for index, plan_data in enumerate(plans_data):
@@ -514,7 +527,10 @@ def _import_offering_plans(offering, plans_data, gate: _PartGate):
         )
         if plan is None:
             plan = catalog_models.Plan.objects.create(
-                offering=offering, name=plan_name, **values
+                offering=offering,
+                name=plan_name,
+                **values,
+                **_pinned_uuid(catalog_models.Plan, plan_data, path, pin_uuids),
             )
         plan_in_use = not created and offering_resources.get().plan_has_resources(plan)
 
@@ -1428,7 +1444,9 @@ def import_offering_document(
     ``customer``, ``category`` and ``project``, ``overwrite_existing``, and an
     ``import_<section>`` switch per section. The offering is left in draft,
     unless ``keep_state`` keeps the state of an existing one;
-    ``offering_uuid`` pins the offering by UUID instead of by name. Both are
+    ``offering_uuid`` pins the offering by UUID instead of by name, and gives
+    a component or plan the import creates the UUID the document gives it.
+    Both are
     for a deployment loading its catalog (``load_offering_catalogue``),
     which runs as a system actor: the checks on the caller's rights are left
     out, the checks on the data are not. Overwriting an existing offering, and
@@ -1437,6 +1455,9 @@ def import_offering_document(
     checks them. All of it is imported in one transaction: a
     validation error anywhere rolls back everything imported so far.
     """
+    # Only the catalog, which pins the offering, keeps the uuids its document
+    # gives components and plans.
+    pin_uuids = bool(params.get("offering_uuid"))
     with transaction.atomic():
         gate, warnings = _import_offering_data(import_data, params, actor)
         offering = gate.offering
@@ -1447,7 +1468,9 @@ def import_offering_document(
                 offering.type
             ):
                 warnings.extend(
-                    _import_offering_components(offering, components_data, gate)
+                    _import_offering_components(
+                        offering, components_data, gate, pin_uuids
+                    )
                 )
                 sections.extend(str(c["type"]) for c in components_data)
             elif _components_differ(offering, components_data):
@@ -1455,7 +1478,9 @@ def import_offering_document(
         if params.get("import_plans", True) and "plans" in import_data:
             plans_data = _import_list(import_data, "plans")
             if gate.created or plugins.manager.can_manage_plans(offering.type):
-                warnings.extend(_import_offering_plans(offering, plans_data, gate))
+                warnings.extend(
+                    _import_offering_plans(offering, plans_data, gate, pin_uuids)
+                )
                 sections.append("plans")
             elif _plans_differ(offering, plans_data):
                 warnings.append(_SYNCED_SECTION % {"section": _("plans")})

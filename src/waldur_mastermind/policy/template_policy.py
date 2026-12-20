@@ -18,6 +18,8 @@ follows the limit_period of the template's limit-based components, by the
 rule the policy API applies (``serializers.period_for_limit_periods``).
 """
 
+import copy
+
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
@@ -25,8 +27,12 @@ from rest_framework import serializers
 from waldur_core.logging.enums import EventType
 from waldur_mastermind.marketplace.enums import BillingTypes
 
-from . import models, policy_events
-from .serializers import _validate_owned_scope, period_for_limit_periods
+from . import handlers, models, policy_events, utils
+from .serializers import (
+    SlurmPeriodicUsagePolicySerializer,
+    _validate_owned_scope,
+    period_for_limit_periods,
+)
 
 # The policy's own settings a template holds, as the policy API names them.
 TEMPLATE_FIELDS = (
@@ -180,13 +186,7 @@ def template_policy(offering) -> dict | None:
         return None
     section = {field: getattr(policy, field) for field in TEMPLATE_FIELDS}
     section["actions"] = ",".join(actions)
-    section[COMPONENT_LIMITS] = sorted(
-        (
-            {"type": limit.component.type, "limit": limit.limit}
-            for limit in policy.component_limits_set.select_related("component")
-        ),
-        key=lambda limit: limit["type"],
-    )
+    section[COMPONENT_LIMITS] = _limits(policy)
     return section
 
 
@@ -200,10 +200,24 @@ def create_template_policy(offering, section: dict, user, request) -> list[str]:
     refused, and with them the offering.
     """
     _validate_owned_scope(request, offering)
+    policy = _create_policy(offering, section, user)
+    return [] if policy.apply_to_all else [str(APPLIES_TO_NOBODY)]
+
+
+def _create_policy(offering, section: dict, user):
     fields = {field: section[field] for field in TEMPLATE_FIELDS if field in section}
     policy = models.SlurmPeriodicUsagePolicy.objects.create(
         scope=offering, created_by=user, **fields
     )
+    _create_limits(policy, offering, section)
+    if user is not None:
+        policy_events.emit_policy_event(
+            user, policy, EventType.POLICY_CREATED, "created"
+        )
+    return policy
+
+
+def _create_limits(policy, offering, section: dict) -> None:
     for limit in section.get(COMPONENT_LIMITS) or []:
         component = offering.components.filter(type=limit["type"]).first()
         if component is None:
@@ -218,8 +232,77 @@ def create_template_policy(offering, section: dict, user, request) -> list[str]:
         models.OfferingComponentLimit.objects.create(
             policy=policy, component=component, limit=limit["limit"]
         )
-    policy_events.emit_policy_event(user, policy, EventType.POLICY_CREATED, "created")
-    return [] if policy.apply_to_all else [str(APPLIES_TO_NOBODY)]
+
+
+def _limits(policy) -> list[dict]:
+    return sorted(
+        (
+            {"type": limit.component.type, "limit": limit.limit}
+            for limit in policy.component_limits_set.select_related("component")
+        ),
+        key=lambda limit: limit["type"],
+    )
+
+
+@transaction.atomic
+def put_template_policy(offering, section: dict, user=None) -> str:
+    """Give the offering the policy ``section`` holds, as the deployment does
+    from its offering catalog: no one's permission is checked. ``section`` is
+    as ``check_template_policy`` returns it.
+
+    An offering without a policy gets one. An offering with one has its
+    settings and component limits replaced by the section's, as an edit
+    through the policy API would, lifting what removed SLURM actions held.
+    What a template does not hold stays: organization groups, and actions
+    that name a person with their options. Events are logged only for a
+    ``user``, who is named on them. Returns created, updated or unchanged.
+    """
+    policy = models.SlurmPeriodicUsagePolicy.objects.filter(scope=offering).first()
+    if policy is None:
+        _create_policy(offering, section, user)
+        return "created"
+    fields = {field: section[field] for field in TEMPLATE_FIELDS if field in section}
+    if "actions" in fields:
+        kept = [
+            name
+            for name in (policy.actions or "").split(",")
+            if name in PERSONAL_ACTIONS
+        ]
+        fields["actions"] = ",".join(
+            [name for name in fields["actions"].split(",") if name] + kept
+        )
+    limits = sorted(
+        (
+            {"type": limit["type"], "limit": limit["limit"]}
+            for limit in section.get(COMPONENT_LIMITS) or []
+        ),
+        key=lambda limit: limit["type"],
+    )
+    changes = [
+        field for field, value in fields.items() if getattr(policy, field) != value
+    ]
+    if limits != _limits(policy):
+        changes.append(COMPONENT_LIMITS)
+    if not changes:
+        return "unchanged"
+    previous = copy.copy(policy)
+    for field, value in fields.items():
+        setattr(policy, field, value)
+    policy.save()
+    policy.component_limits_set.all().delete()
+    _create_limits(policy, offering, section)
+    # What the policy API does on an edit: lift what removed SLURM actions
+    # held, and release resources the policy no longer covers.
+    SlurmPeriodicUsagePolicySerializer.lift_removed_slurm_actions(previous, policy)
+    if previous.apply_to_all != policy.apply_to_all:
+        handlers.release_uncovered_slurm_resources(
+            [policy.uuid], utils.uuid_hex(policy)
+        )
+    if user is not None:
+        policy_events.emit_policy_event(
+            user, policy, EventType.POLICY_UPDATED, "updated", ", ".join(changes)
+        )
+    return "updated"
 
 
 def may_see_template_policy(request, offering) -> bool:

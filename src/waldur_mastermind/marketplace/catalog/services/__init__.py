@@ -74,8 +74,13 @@ the offering's settings
     ``load_offering_catalogue`` writes the offerings a catalog file lists,
     each through ``import_offering_document`` as a system actor in its own
     transaction, records them (``LoadedOffering``) and reports, archives or
-    deletes the ones the file removed (``PRUNE_MODES``);
-    ``export_offering_catalogue`` writes such a file.
+    deletes the ones the file removed (``PRUNE_MODES``), creating a provider
+    and a category pinned by uuid and giving an offering the SLURM periodic
+    usage policy its document holds (``hooks.put_template_policy``);
+    ``read_offering_catalogue`` reads a file's entries (``CatalogueFileError``
+    when it cannot) and ``catalogue_source`` names what they are recorded
+    under, as ``initdb`` loads them; ``export_offering_catalogue`` writes such
+    a file.
 ``mirrors`` -- offerings that mirror another source (a remote Waldur, an
 OpenStack tenant and its volume types, ArrowSphere)
     The writes of a mirror, exactly as the app keeping it made them itself:
@@ -114,9 +119,13 @@ from waldur_mastermind.marketplace.catalog.services._common import (  # noqa: F4
 )
 from waldur_mastermind.marketplace.catalog.services.catalogue import (  # noqa: F401
     PRUNE_MODES,
+    PRUNE_NONE,
+    CatalogueFileError,
     CatalogueReport,
+    catalogue_source,
     export_offering_catalogue,
     load_offering_catalogue,
+    read_offering_catalogue,
 )
 from waldur_mastermind.marketplace.catalog.services.categories import (  # noqa: F401
     create_attribute,
