@@ -950,6 +950,47 @@ class ErrorTest(DryRunMixin, test.APITestCase):
         self.assertNotIn("Traceback", response.content.decode())
 
 
+class ReviewSlotTest(DryRunMixin, test.APITestCase):
+    def test_a_scenario_cannot_submit_a_reviews_slot_by_name(self):
+        """A review's contribution is submitted from the review, in a dry run
+        as through the API: naming it in a step's contributions is an error
+        of the scenario."""
+        call = self.import_template("single_panel_review")
+        assign = dry_run._Run.ensure_holders
+
+        def assign_and_take_on_a_review(run, instance):
+            # The assigned reviewer takes the review on as the assignment
+            # step completes, before the review step starts.
+            assign(run, instance)
+            models.Review.objects.create(
+                proposal=run.proposal,
+                reviewer=run.person("reviewer"),
+                state=models.Review.States.IN_REVIEW,
+            )
+
+        with mock.patch.object(
+            dry_run._Run, "ensure_holders", assign_and_take_on_a_review
+        ):
+            actions, data = self.walk(
+                call,
+                stop=lambda data: (
+                    self.step(data, "scientific_review")["status"] == "active"
+                ),
+            )
+            review_slots = self.step(data, "scientific_review")["contributions"]
+            self.assertEqual(len(review_slots), 1)
+            response = self.dry(
+                call,
+                [
+                    *actions,
+                    {"step": "scientific_review", "contributions": [{"slot": 0}]},
+                ],
+            )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("submitted from the review", json.dumps(response.data))
+        self.assertEqual(response.data["action"], len(actions))
+
+
 @pytest.mark.nightly
 class ExposureTest(DryRunMixin, test.APITestCase):
     def test_no_real_name_or_address_is_returned(self):

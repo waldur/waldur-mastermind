@@ -16,10 +16,17 @@ from rest_framework import status, test
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.core import models as core_models
+from waldur_core.core.tests.concurrency import capture_row_locks
 from waldur_core.permissions.fixtures import CallRole, OfferingRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
-from waldur_mastermind.proposal import contributions, models, utils, workflow_service
+from waldur_mastermind.proposal import (
+    contributions,
+    models,
+    utils,
+    views,
+    workflow_service,
+)
 from waldur_mastermind.proposal.enums import (
     AssignmentBatchStatuses,
     ContributionOutcomes,
@@ -1070,6 +1077,202 @@ class ReviewContributionGateTest(test.APITestCase):
     def test_a_new_batch_defaults_to_the_review_step(self):
         batch = factories.AssignmentBatchFactory(call=self.call)
         self.assertEqual(batch.call_step, self.review_step)
+
+
+class ReviewSlotActionsTest(test.APITestCase):
+    """A review's contribution follows its review: the contribution actions
+    neither submit it nor let its reviewer decline it."""
+
+    def setUp(self):
+        self.fixture = fixtures.ProposalFixture()
+        self.call = self.fixture.call
+        self.call_manager = self.fixture.call_manager
+        self.review_step = models.CallWorkflowStep.objects.get(
+            call=self.call, key="expert_review"
+        )
+        self.review_step.is_enabled = True
+        self.review_step.save()
+        self.proposal = factories.ProposalFactory(
+            round=self.fixture.round, state=ProposalStates.SUBMITTED
+        )
+        workflow_service.create_step_instances(self.proposal)
+        self.instance = self.proposal.workflow_step_instances.get(step="expert_review")
+        self.instance.status = WorkflowStepInstanceStatuses.ACTIVE
+        self.instance.save()
+        self.proposal.state = ProposalStates.IN_REVIEW
+        self.proposal.current_step = self.instance
+        self.proposal.save()
+        self.review = factories.ReviewFactory(
+            proposal=self.proposal, state=models.Review.States.IN_REVIEW
+        )
+        self.contribution = self.review.contribution
+
+    def _url(self, action):
+        return factories.ProposalFactory.get_url(self.proposal, action=action)
+
+    def _submit(self, user, contribution):
+        self.client.force_authenticate(user)
+        return self.client.post(
+            self._url("submit_contribution"),
+            {
+                "step_uuid": self.review_step.uuid.hex,
+                "contribution_uuid": contribution.uuid.hex,
+            },
+            format="json",
+        )
+
+    def _decline(self, user, contribution):
+        self.client.force_authenticate(user)
+        return self.client.post(
+            self._url("decline_contribution"),
+            {"contribution_uuid": contribution.uuid.hex, "comment": "Not mine."},
+            format="json",
+        )
+
+    def assertUnchanged(self):
+        self.contribution.refresh_from_db()
+        self.assertEqual(self.contribution.status, StepContributionStatuses.ACCEPTED)
+        self.assertIsNone(self.contribution.submitted_at)
+        self.assertEqual(self.contribution.comment, "")
+        self.instance.refresh_from_db()
+        self.assertEqual(self.instance.status, WorkflowStepInstanceStatuses.ACTIVE)
+
+    def test_the_reviewer_cannot_submit_the_review_slot(self):
+        response = self._submit(self.review.reviewer, self.contribution)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("submitted from the review", str(response.data["detail"]))
+        self.assertUnchanged()
+
+    def test_a_call_manager_cannot_submit_the_review_slot(self):
+        response = self._submit(self.call_manager, self.contribution)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertUnchanged()
+
+    def test_the_reviewer_cannot_decline_the_review_slot(self):
+        response = self._decline(self.review.reviewer, self.contribution)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        # The review's own action, not the assignment's: an assignment is
+        # declined only while pending, and a review exists once it is accepted.
+        self.assertEqual(
+            str(response.data["detail"]),
+            "This contribution is a review's. Reject the review itself instead.",
+        )
+        self.assertUnchanged()
+
+    def test_a_call_manager_withdraws_the_review_slot(self):
+        response = self._decline(self.call_manager, self.contribution)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.contribution.refresh_from_db()
+        self.assertEqual(self.contribution.status, StepContributionStatuses.WITHDRAWN)
+        # The review's next save leaves the withdrawal alone.
+        self.review.state = models.Review.States.SUBMITTED
+        self.review.save()
+        self.contribution.refresh_from_db()
+        self.assertEqual(self.contribution.status, StepContributionStatuses.WITHDRAWN)
+
+    def _delete(self, review):
+        self.client.force_authenticate(self.call_manager)
+        return self.client.delete(factories.ReviewFactory.get_url(review))
+
+    def test_deleting_the_review_removes_its_slot(self):
+        other = factories.StepContributionFactory(
+            proposal_step=self.instance, status=StepContributionStatuses.ACCEPTED
+        )
+        response = self._delete(self.review)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        # The review's place in the step goes with it: no ordinary slot is
+        # left for its former reviewer to submit.
+        self.assertFalse(
+            models.StepContribution.objects.filter(pk=self.contribution.pk).exists()
+        )
+        self.assertEqual(list(self.instance.contributions.all()), [other])
+        other.refresh_from_db()
+        self.assertEqual(other.status, StepContributionStatuses.ACCEPTED)
+
+    def test_deleting_the_review_locks_it_before_its_slot(self):
+        # As submitting or rejecting it does: the review, then its slot.
+        with capture_row_locks(include_dml=True) as locks:
+            response = self._delete(self.review)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        review_table = models.Review._meta.db_table
+        slot_table = models.StepContribution._meta.db_table
+        first = next(e for e in locks.events if e.table == review_table)
+        self.assertTrue(first.is_select_lock, locks.tables)
+        self.assertLess(
+            locks.tables.index(review_table), locks.tables.index(slot_table)
+        )
+
+    def test_deleting_a_review_deleted_meanwhile_still_succeeds(self):
+        # Another request -- a second click, say -- deletes the review between
+        # this one reading it and locking it.
+        destroy = views.ReviewViewSet.perform_destroy
+
+        def lose_the_race(view, review):
+            models.Review.objects.filter(pk=review.pk).delete()
+            destroy(view, review)
+
+        with mock.patch.object(views.ReviewViewSet, "perform_destroy", lose_the_race):
+            response = self._delete(self.review)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(models.Review.objects.filter(pk=self.review.pk).exists())
+
+    def test_deleting_a_second_review_of_the_same_reviewer(self):
+        second = factories.ReviewFactory(
+            proposal=self.proposal,
+            reviewer=self.review.reviewer,
+            state=models.Review.States.IN_REVIEW,
+        )
+        self.assertEqual(second.contribution.proposal_step, self.instance)
+        self.assertEqual(self._delete(self.review).status_code, 204)
+        self.assertEqual(self._delete(second).status_code, 204)
+        self.assertFalse(
+            self.instance.contributions.filter(
+                contributor=self.review.reviewer
+            ).exists()
+        )
+
+    def test_deleting_a_submitted_review_takes_it_out_of_the_count(self):
+        self.review.state = models.Review.States.SUBMITTED
+        self.review.save()
+        self.assertEqual(contributions.counted_contributions(self.instance).count(), 1)
+        self.assertEqual(self._delete(self.review).status_code, 204)
+        self.assertEqual(contributions.counted_contributions(self.instance).count(), 0)
+
+    def test_submitting_the_review_submits_its_slot(self):
+        self.client.force_authenticate(self.review.reviewer)
+        response = self.client.post(
+            factories.ReviewFactory.get_url(self.review, action="submit"),
+            {"summary_score": 5, "summary_public_comment": "Sound."},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.contribution.refresh_from_db()
+        self.assertEqual(self.contribution.status, SUBMITTED)
+        self.assertIsNotNone(self.contribution.submitted_at)
+
+    def test_staff_withdraws_the_review_slot(self):
+        staff = structure_factories.UserFactory(is_staff=True)
+        response = self._decline(staff, self.contribution)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.contribution.refresh_from_db()
+        self.assertEqual(self.contribution.status, StepContributionStatuses.WITHDRAWN)
+
+    def test_a_slot_without_a_review_is_its_contributors_to_submit_or_decline(self):
+        submitted, declined = (
+            factories.StepContributionFactory(
+                proposal_step=self.instance, status=StepContributionStatuses.ACCEPTED
+            )
+            for _ in range(2)
+        )
+        response = self._submit(submitted.contributor, submitted)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        submitted.refresh_from_db()
+        self.assertEqual(submitted.status, SUBMITTED)
+
+        response = self._decline(declined.contributor, declined)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        declined.refresh_from_db()
+        self.assertEqual(declined.status, StepContributionStatuses.DECLINED)
 
 
 class CallStepContributionConfigTest(test.APITestCase):

@@ -2203,13 +2203,18 @@ def submit(contribution, user, outcome="", conditions="", comment=""):
 
     A per-offering slot becomes the submitter's. The step's form must be
     answered first when it is required, and a step that takes at most
-    ``max_contributions`` refuses one more.
+    ``max_contributions`` refuses one more. A review's contribution is never
+    submitted here: its status follows the review (``attach_review``).
     """
     instance = contribution.proposal_step
     call_step = instance.call_step
     if contribution.status not in Statuses.OPEN:
         raise ContributionError(
             f"The contribution is {contribution.status} and cannot be submitted."
+        )
+    if contribution.review_id is not None:
+        raise ContributionError(
+            "This contribution is a review's: it is submitted from the review itself."
         )
     _validate_outcome(call_step, outcome, conditions)
     if call_step.checklist_id and call_step.checklist_required:
@@ -2267,11 +2272,18 @@ def decline(contribution, user, comment=""):
 
     Its contributor declines a per-person slot; the call's managers withdraw
     any open contribution. A per-offering slot is the offering's, so its
-    team cannot decline it.
+    team cannot decline it. A review's contribution follows its review:
+    only the call's managers withdraw it, which ``attach_review`` leaves
+    alone.
     """
     if contribution.status not in Statuses.OPEN:
         raise ContributionError(
             f"The contribution is {contribution.status} and cannot be declined."
+        )
+    oversees = oversees_step(user, contribution.proposal_step.proposal)
+    if contribution.review_id is not None and not oversees:
+        raise ContributionError(
+            "This contribution is a review's. Reject the review itself instead."
         )
     if contribution.delegate_id is not None and contribution.delegate_id == user.pk:
         # The person it was handed to hands it back to its holders.
@@ -2279,7 +2291,7 @@ def decline(contribution, user, comment=""):
         contribution.status = Statuses.PENDING
         contribution.save(update_fields=["status", *DELEGATION_FIELDS, "modified"])
         return contribution
-    if oversees_step(user, contribution.proposal_step.proposal):
+    if oversees:
         contribution.status = Statuses.WITHDRAWN
     elif not contribution.is_per_offering and contribution.contributor_id == user.id:
         contribution.status = Statuses.DECLINED

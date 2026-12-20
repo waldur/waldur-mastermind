@@ -9061,9 +9061,11 @@ class StepContribution(
         help_text="Conditions of a conditional acceptance.",
     )
     comment = models.TextField(blank=True)
+    # A review's place in the step's work: it goes with the review, as an
+    # ordinary slot left behind would be its former reviewer's to submit.
     review = models.OneToOneField(
         Review,
-        on_delete=models.SET_NULL,
+        on_delete=models.CASCADE,
         null=True,
         blank=True,
         related_name="contribution",
@@ -9199,11 +9201,12 @@ class StepContributionCoiConfirmation(models.Model):
     """One confirmation of having no conflict of interest, given on taking a
     contribution over.
 
-    Kept for good: handing the contribution on, taking it back or submitting
-    it changes the contribution, never what someone confirmed. The wording
-    confirmed is kept as it was then, with where it came from -- the step's,
-    the call's, or the platform's standard declaration, which an empty text
-    stands for.
+    Kept for as long as its contribution is: handing the contribution on,
+    taking it back or submitting it changes the contribution, never what
+    someone confirmed. Deleting a review deletes its contribution, and the
+    confirmations given on it with it. The wording confirmed is kept as it
+    was then, with where it came from -- the step's, the call's, or the
+    platform's standard declaration, which an empty text stands for.
     """
 
     class Sources:
