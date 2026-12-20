@@ -21,6 +21,7 @@ from . import models
 LIMIT_FIELDS = (
     "min_value",
     "max_value",
+    "step_value",
     "integer_only",
     "min_length",
     "max_length",

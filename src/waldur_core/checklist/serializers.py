@@ -1,4 +1,6 @@
 import math
+from decimal import Decimal
+from fractions import Fraction
 from types import SimpleNamespace
 
 from django.db.models import prefetch_related_objects
@@ -274,12 +276,31 @@ def condition_value_error(depends_on_question, operator, required_answer_value):
                 f"Required answer value '{required_answer_value}' is not valid for "
                 f"the question '{depends_on_question}' (type: {question_type})."
             )
+        step_error = off_step_value_error(depends_on_question, required_answer_value)
+        if step_error:
+            return step_error
     if not utils.is_valid_operator_for_question_type(question_type, operator):
         return (
             f"Invalid operator '{operator}' for the question "
             f"'{depends_on_question}' (type: {question_type})."
         )
     return None
+
+
+def off_step_value_error(question, value) -> str | None:
+    """Why ``value``, compared with the answers to a NUMBER or RATING
+    ``question`` that sets a step, can never match one: it lies between two
+    of its steps. None when it can, or the question sets no step."""
+    if question.step_value is None:
+        return None
+    items = value if isinstance(value, list) else [value]
+    if not any(question.is_off_step(item) for item in items):
+        return None
+    return (
+        f"Value '{value}' lies between two steps of the question "
+        f"'{question}': its answers go in steps of "
+        f"{utils.plain_number(question.step_value)}."
+    )
 
 
 def required_when_error(
@@ -485,6 +506,7 @@ class QuestionSerializer(
             "unique_columns",
             "min_value",
             "max_value",
+            "step_value",
             "integer_only",
             "min_length",
             "max_length",
@@ -646,6 +668,7 @@ class RepeatingGroupChildSerializer(DependenciesInfoMixin, serializers.ModelSeri
             "question_options",
             "min_value",
             "max_value",
+            "step_value",
             "integer_only",
             "min_length",
             "max_length",
@@ -724,6 +747,7 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "section",
             "min_value",
             "max_value",
+            "step_value",
             "integer_only",
             "min_length",
             "max_length",
@@ -767,6 +791,7 @@ class QuestionWithAnswerSerializer(DependenciesInfoMixin, serializers.ModelSeria
             "section",
             "min_value",
             "max_value",
+            "step_value",
             "integer_only",
             "min_length",
             "max_length",
@@ -1027,6 +1052,18 @@ class QuestionAdminSerializer(QuestionSerializer):
                 f"Guidance answer value '{guidance_answer_value}' is not valid for question type '{question_type}'."
             )
 
+        # A trigger or guidance value on a stepped question is one of its steps.
+        stepped = models.Question(
+            question_type=effective_question_type or "",
+            min_value=_effective(attrs, self.instance, "min_value"),
+            step_value=_effective(attrs, self.instance, "step_value"),
+        )
+        for value in (review_answer_value, guidance_answer_value):
+            if value not in (None, "", []):
+                step_error = off_step_value_error(stepped, value)
+                if step_error:
+                    raise serializers.ValidationError(step_error)
+
         # Validate min/max values for NUMBER, YEAR, and RATING questions only
         numeric_types = ["number", "year", "rating"]
         if effective_question_type and effective_question_type not in numeric_types:
@@ -1166,6 +1203,7 @@ class QuestionAdminSerializer(QuestionSerializer):
         validate_required_when(attrs, self.instance)
         validate_text_length(attrs, self.instance)
         validate_integer_only(attrs, self.instance)
+        validate_step_value(attrs, self.instance)
         validate_section(attrs, self.instance)
         validate_pdf_page_limit(attrs, self.instance)
         validate_count_limits(attrs, self.instance)
@@ -1298,6 +1336,56 @@ def validate_text_length(attrs, instance=None):
         raise serializers.ValidationError(
             "min_length cannot be greater than max_length."
         )
+
+
+def validate_step_value(attrs, instance=None):
+    """A step is taken by a NUMBER or RATING question, and divides its range
+    where it sets one: from 0 to 5, a step of 2 would never reach 5."""
+    step = _effective(attrs, instance, "step_value")
+    if step is None:
+        return
+    if _effective(attrs, instance, "question_type") not in models.STEP_TYPES:
+        raise serializers.ValidationError(
+            "step_value can only be set for NUMBER and RATING type questions."
+        )
+    min_value = _effective(attrs, instance, "min_value")
+    max_value = _effective(attrs, instance, "max_value")
+    if _effective(attrs, instance, "integer_only", False):
+        whole = _first_whole_step(min_value, step)
+        if whole is None or (
+            max_value is not None and whole > Fraction(Decimal(max_value))
+        ):
+            raise serializers.ValidationError(
+                "No whole number lies on the steps of step_value"
+                + (
+                    " between min_value and max_value."
+                    if max_value is not None
+                    else " from min_value."
+                )
+            )
+    if min_value is None or max_value is None:
+        return
+    if (Decimal(max_value) - Decimal(min_value)) % Decimal(step):
+        raise serializers.ValidationError(
+            "step_value must divide the range from min_value to max_value: "
+            f"{utils.plain_number(Decimal(max_value) - Decimal(min_value))} is "
+            f"not a multiple of {utils.plain_number(step)}."
+        )
+
+
+def _first_whole_step(min_value, step) -> Fraction | None:
+    """The lowest whole number on the steps of ``step`` from ``min_value``,
+    not below it; None when none is. Without a minimum the steps run from 0,
+    which is whole."""
+    if min_value is None:
+        return Fraction(0)
+    start, step = Fraction(Decimal(min_value)), Fraction(Decimal(step))
+    # The steps meet whole numbers, if at all, once every so many of them.
+    for count in range(step.denominator):
+        value = start + count * step
+        if value.denominator == 1:
+            return value
+    return None
 
 
 def validate_integer_only(attrs, instance=None):
@@ -2021,7 +2109,12 @@ def trim_stored_file_entries(question, answer_data):
 
 
 class AnswerSubmitSerializer(serializers.Serializer):
-    """Generic serializer for submitting checklist answers."""
+    """Generic serializer for submitting checklist answers.
+
+    The context gives the ``completion`` answered and, optionally, an
+    ``effective_question`` callable that takes each answered question and
+    returns the one to hold its answer to: an app that owns the checklist
+    sets limits of its own there, on a copy, never saved."""
 
     question_uuid = serializers.UUIDField()
     answer_data = AnyJSONField(allow_null=True)
@@ -2061,6 +2154,12 @@ class AnswerSubmitSerializer(serializers.Serializer):
                 f"Question {question_uuid} is a title, instructions or section "
                 "and takes no answer."
             )
+
+        # The app that owns the checklist may hold the answer to limits of
+        # its own: a call scores a step's rating questions on its scale.
+        effective_question = self.context.get("effective_question")
+        if effective_question is not None:
+            question = effective_question(question)
 
         if question.is_repeating_group:
             prefetch_related_objects([question], "children__dependencies")
@@ -2120,7 +2219,10 @@ class AnswerSubmitSerializer(serializers.Serializer):
         ):
             limit_error = utils.is_valid_answer(
                 answer_data, question.question_type
-            ) and question.answer_limit_error(answer_data)
+            ) and (
+                question.answer_limit_error(answer_data)
+                or question.number_range_error(answer_data)
+            )
             if limit_error:
                 raise serializers.ValidationError(
                     f"{question.description}: {limit_error}"

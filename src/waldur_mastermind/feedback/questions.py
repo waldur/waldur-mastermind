@@ -8,6 +8,7 @@ payload together, and every row created from it is new.
 
 import uuid
 from collections import Counter
+from decimal import Decimal
 from typing import NoReturn
 
 from drf_spectacular.utils import extend_schema_field
@@ -62,6 +63,13 @@ class SurveyQuestionSerializer(serializers.Serializer):
     )
     max_value = serializers.DecimalField(
         max_digits=20, decimal_places=4, required=False, allow_null=True
+    )
+    step_value = serializers.DecimalField(
+        max_digits=20,
+        decimal_places=4,
+        min_value=Decimal("0.0001"),
+        required=False,
+        allow_null=True,
     )
     integer_only = serializers.BooleanField(required=False)
     min_length = serializers.IntegerField(min_value=1, required=False, allow_null=True)

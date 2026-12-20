@@ -264,7 +264,8 @@ PUBLISH_RESULTS_LOCKED_MESSAGE = _(
     "that have not been published yet."
 )
 REVIEW_SCALE_LOCKED_MESSAGE = _(
-    "Cannot change the review score scale once a review of the call is scored."
+    "Cannot change the review score scale once the call has a score on it: a "
+    "scored review, or a rating on a step's form that takes the call's scale."
 )
 PANEL_SEAT_MESSAGES = {
     "panel_chair": _("Panel chair must hold the panel member role on this call."),
@@ -866,7 +867,8 @@ class Call(
         validators=[MinValueValidator(0)],
         help_text=(
             "The lowest score of the call's review scale. Cannot be changed "
-            "once a review of the call is scored."
+            "once the call has a score on it: a scored review, or a rating on "
+            "a step's form that takes the call's scale."
         ),
     )
     review_score_max = models.DecimalField(
@@ -876,7 +878,8 @@ class Call(
         validators=[MaxValueValidator(enums.REVIEW_SCORE_LIMIT)],
         help_text=(
             "The highest score of the call's review scale. Cannot be changed "
-            "once a review of the call is scored."
+            "once the call has a score on it: a scored review, or a rating on "
+            "a step's form that takes the call's scale."
         ),
     )
     review_score_step = models.DecimalField(
@@ -887,8 +890,9 @@ class Call(
         help_text=(
             "The step between two scores of the call's review scale: 1 for "
             "whole points, 0.5 for half points. It divides the range from the "
-            "lowest to the highest score. Cannot be changed once a review of "
-            "the call is scored."
+            "lowest to the highest score. Cannot be changed once the call has "
+            "a score on it: a scored review, or a rating on a step's form that "
+            "takes the call's scale."
         ),
     )
 
@@ -970,21 +974,49 @@ class Call(
             Q(summary_score__isnull=False) | ~Q(criteria_scores={})
         )
 
+    @staticmethod
+    def _rated_contributions(call):
+        """The step contributions to ``call`` -- a call or an ``OuterRef`` to
+        one -- with an answer to a rating question scored on the call's scale
+        (``review_scale.takes_call_scale``)."""
+        answers = checklist_models.Answer.objects.filter(
+            review_scale.call_scale_questions("question__"),
+            completion__scope_content_type=ContentType.objects.get_for_model(
+                StepContribution
+            ),
+            completion__scope_object_id=OuterRef("pk"),
+            completion__checklist__checklist_type=(
+                checklist_enums.ChecklistTypes.WORKFLOW_STEP
+            ),
+        )
+        return StepContribution.objects.filter(
+            Exists(answers), proposal_step__proposal__round__call=call
+        )
+
     @classmethod
     def annotate_has_scored_reviews(cls, queryset):
         """``queryset`` with ``has_scored_reviews_annotated`` on each call, so
         that a list of calls asks once rather than once per call."""
         return queryset.annotate(
             has_scored_reviews_annotated=Exists(cls._scored_reviews(OuterRef("pk")))
+            | Exists(cls._rated_contributions(OuterRef("pk")))
+        )
+
+    def _is_scored(self) -> bool:
+        return (
+            self._scored_reviews(self).exists()
+            or self._rated_contributions(self).exists()
         )
 
     def has_scored_reviews(self) -> bool:
-        """Whether a review of the call has a score, overall or on a
-        criterion: from then on the scale stays as it was scored on."""
+        """Whether the call has a score on its scale: a review scored overall
+        or on a criterion, or an answer to a rating question of a step's form
+        that takes the call's scale. From then on the scale stays as it was
+        scored on."""
         annotated = getattr(self, "has_scored_reviews_annotated", None)
         if annotated is not None:
             return annotated
-        return self._scored_reviews(self).exists()
+        return self._is_scored()
 
     def lock_review_scale(self) -> "review_scale.ReviewScale":
         """The review scale as saved, reloaded with the call's row locked: a
@@ -1042,7 +1074,7 @@ class Call(
             if getattr(scale, name) != getattr(saved, name)
         ]
         # Asked fresh, never from an annotation read before the lock.
-        if changed and self._scored_reviews(self).exists():
+        if changed and self._is_scored():
             return {changed[0]: REVIEW_SCALE_LOCKED_MESSAGE}
         return {}
 

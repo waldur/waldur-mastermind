@@ -68,6 +68,7 @@ import math
 import time
 import uuid
 from datetime import timedelta
+from fractions import Fraction
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import InternalError, OperationalError, connection, transaction
@@ -1318,7 +1319,10 @@ class _Run:
                     question, question.hidden_cells(completion.get_latest_answers())
                 )
             else:
-                answer_data = example_answer(question)
+                # A rating without a range of its own is on the call's scale.
+                answer_data = example_answer(
+                    review_scale.scaled_question(question, self.call, checklist)
+                )
             checklist_models.Answer.objects.create(
                 completion=completion,
                 question=question,
@@ -1603,9 +1607,11 @@ def _varied(question, value, number):
             return [options[number].uuid.hex]
         return value
     if kind in (QuestionTypes.NUMBER, QuestionTypes.YEAR):
-        # Down from the highest allowed, or up from the placeholder.
+        # Down from the highest allowed, or up from the placeholder, a step of
+        # the question's own at a time.
+        unit = decimal.Decimal(str(question.step_value or 1))
         step = -number if question.max_value is not None else number
-        return _number(decimal.Decimal(str(value)) + step, 0)
+        return _number(decimal.Decimal(str(value)) + step * unit, 0)
     if kind == QuestionTypes.DATE:
         return (timezone.localdate() - timedelta(days=number)).isoformat()
     if kind == QuestionTypes.EMAIL:
@@ -1624,6 +1630,32 @@ def _varied(question, value, number):
     return value
 
 
+def _on_step(question, value, whole):
+    """The highest answer on ``question``'s steps at or below ``value``,
+    counted from its minimum (0 without one) and not below it; a whole
+    number where ``whole`` asks for one and a step holds one."""
+    step = decimal.Decimal(str(question.step_value))
+    low = (
+        None if question.min_value is None else decimal.Decimal(str(question.min_value))
+    )
+    start = low if low is not None else decimal.Decimal(0)
+    count = math.floor((decimal.Decimal(str(value)) - start) / step)
+    if low is not None:
+        count = max(count, 0)
+    # Whole numbers recur on the steps at least once every so many of them.
+    period = Fraction(step).denominator
+    for n in (
+        *range(count, count - period - 1, -1),
+        *range(count + 1, count + period + 1),
+    ):
+        if low is not None and n < 0:
+            continue
+        candidate = start + n * step
+        if not whole or candidate == candidate.to_integral_value():
+            return candidate
+    return start + count * step
+
+
 def example_answer(question):
     """A placeholder answer of the question's type: the highest a rating
     allows, so a score gate reads it as a pass."""
@@ -1636,13 +1668,20 @@ def example_answer(question):
         return True
     if kind in (QuestionTypes.NUMBER, QuestionTypes.YEAR):
         value = _number(question.max_value, 1)
+        if question.step_value is not None:
+            return _number(_on_step(question, value, question.integer_only), 1)
         if not question.integer_only:
             return value
         value = math.floor(value)
         if question.min_value is not None and value < question.min_value:
             value = math.ceil(question.min_value)
         return value
-    if kind in (QuestionTypes.RATING, QuestionTypes.LIKERT):
+    if kind == QuestionTypes.RATING:
+        value = _number(question.max_value, 5)
+        if question.step_value is not None:
+            return _number(_on_step(question, value, False), 5)
+        return value
+    if kind == QuestionTypes.LIKERT:
         return _number(question.max_value, 5)
     if kind == QuestionTypes.SINGLE_SELECT:
         option = question.question_options.order_by("order", "id").first()

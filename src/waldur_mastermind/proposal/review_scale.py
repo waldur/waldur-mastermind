@@ -10,18 +10,29 @@ scales may differ, compare a score's place on its scale instead: 0% for the
 lowest score, 100% for the highest.
 """
 
+import copy
 import math
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 
-from django.db.models import CharField, DecimalField, ExpressionWrapper, F, Value
+from django.db.models import (
+    CharField,
+    DecimalField,
+    ExpressionWrapper,
+    F,
+    Q,
+    Value,
+)
 from django.db.models.functions import Cast, Concat
 from django.utils.translation import gettext as _
 
+from waldur_core.checklist.enums import ChecklistTypes, QuestionTypes
 from waldur_mastermind.proposal import enums
 
 FIELDS = ("review_score_min", "review_score_max", "review_score_step")
+# The fields with which a checklist question sets a range of its own.
+QUESTION_FIELDS = ("min_value", "max_value", "step_value")
 # The ``ReviewScale`` attribute each field sets.
 ATTRIBUTES = dict(zip(FIELDS, ("min", "max", "step")))
 
@@ -141,6 +152,67 @@ class ReviewScale:
             "max": number(self.max),
             "step": number(self.step),
         }
+
+
+def call_scale_questions(prefix="") -> Q:
+    """The questions ``takes_call_scale`` names, as a filter on a query that
+    reaches them through ``prefix`` (``question__``, say); their checklist's
+    type is the caller's to filter."""
+    return Q(
+        **{
+            f"{prefix}question_type": QuestionTypes.RATING,
+            f"{prefix}parent__isnull": True,
+            **{f"{prefix}{field}__isnull": True for field in QUESTION_FIELDS},
+        }
+    )
+
+
+def form_takes_call_scale(checklist) -> bool:
+    """Whether a question of ``checklist`` is scored on its call's scale."""
+    return (
+        checklist is not None
+        and checklist.checklist_type == ChecklistTypes.WORKFLOW_STEP
+        and checklist.questions.filter(call_scale_questions()).exists()
+    )
+
+
+def takes_call_scale(question, checklist=None) -> bool:
+    """Whether ``question`` is scored on its call's review scale: a rating
+    question of a workflow step's form, not in a repeating group, that sets
+    no min_value, max_value or step_value of its own. A question that sets
+    one keeps its own range. ``checklist`` is the question's, where the
+    caller has it loaded."""
+    if question.question_type != QuestionTypes.RATING or question.parent_id:
+        return False
+    if any(getattr(question, field) is not None for field in QUESTION_FIELDS):
+        return False
+    checklist = checklist or question.checklist
+    return checklist.checklist_type == ChecklistTypes.WORKFLOW_STEP
+
+
+def effective_scale(question, call, checklist=None) -> tuple:
+    """The (min_value, max_value, step_value) the answers to ``question``, a
+    question of one of ``call``'s forms, are held to: the call's review scale
+    where the question takes it (``takes_call_scale``), else the question's
+    own, each None where it sets none."""
+    if takes_call_scale(question, checklist):
+        scale = ReviewScale.of(call)
+        return scale.min, scale.max, scale.step
+    return tuple(getattr(question, field) for field in QUESTION_FIELDS)
+
+
+def scaled_question(question, call, checklist=None):
+    """``question`` as its answers are checked and its form is shown: a copy
+    with the range ``effective_scale`` gives where it takes the call's scale,
+    else the question itself. The copy is never saved."""
+    if not takes_call_scale(question, checklist):
+        return question
+    scaled = copy.copy(question)
+    for field, value in zip(
+        QUESTION_FIELDS, effective_scale(question, call, checklist)
+    ):
+        setattr(scaled, field, value)
+    return scaled
 
 
 def errors(scale: ReviewScale) -> dict:

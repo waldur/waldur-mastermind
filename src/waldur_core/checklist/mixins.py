@@ -138,6 +138,10 @@ class UserChecklistMixin(BaseChecklistMixin):
             # Return only visible questions based on saved answers (default)
             questions = checklist.get_visible_questions(completion)
 
+        effective_question = self.checklist_effective_question(completion)
+        if effective_question is not None:
+            questions = [effective_question(question) for question in questions]
+
         # Create response data
         response_data = {
             "checklist": checklist,
@@ -156,6 +160,13 @@ class UserChecklistMixin(BaseChecklistMixin):
         return response.Response(
             self.filter_checklist_response(response_serializer.data, obj, request)
         )
+
+    def checklist_effective_question(self, completion):
+        """Hook: what each question of ``completion``'s form is shown and its
+        answers are held to, as ``AnswerSubmitSerializer``'s
+        ``effective_question``: an app that owns the form may give a question
+        limits of its own. None by default: the question as it is."""
+        return None
 
     def checklist_autofill_user(self, request, obj):
         """Hook: the user whose profile suggests answers to ``obj``'s form,
@@ -227,7 +238,11 @@ class UserChecklistMixin(BaseChecklistMixin):
             serializer = checklist_serializers.AnswerSubmitSerializer(
                 data=request.data,
                 many=True,
-                context={"completion": completion, "request": request},
+                context={
+                    "completion": completion,
+                    "request": request,
+                    "effective_question": self.checklist_effective_question(completion),
+                },
             )
             serializer.is_valid(raise_exception=True)
 

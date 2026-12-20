@@ -1,4 +1,5 @@
 import datetime
+import decimal
 import re
 import uuid
 from collections.abc import Callable
@@ -38,11 +39,16 @@ _FILE_FIELDS = (
 # Fields of a question that only its type uses. Every question row holds them
 # with a default, which the type rules refuse on any other type.
 TYPE_ONLY_FIELDS = {
-    enums.QuestionTypes.NUMBER: ("min_value", "max_value", "integer_only"),
+    enums.QuestionTypes.NUMBER: (
+        "min_value",
+        "max_value",
+        "step_value",
+        "integer_only",
+    ),
     enums.QuestionTypes.TEXT_INPUT: ("min_length", "max_length"),
     enums.QuestionTypes.TEXT_AREA: ("min_length", "max_length"),
     enums.QuestionTypes.YEAR: ("min_value", "max_value"),
-    enums.QuestionTypes.RATING: ("min_value", "max_value"),
+    enums.QuestionTypes.RATING: ("min_value", "max_value", "step_value"),
     enums.QuestionTypes.LIKERT: (
         "likert_scale_length",
         "likert_low_label",
@@ -68,6 +74,14 @@ TYPE_ONLY_FIELDS = {
 ALL_TYPE_ONLY_FIELDS = frozenset(
     name for names in TYPE_ONLY_FIELDS.values() for name in names
 )
+
+
+def plain_number(value) -> str:
+    """A number as an answer limit shows it, without trailing zeros: 5, 0.5.
+    Blank for None."""
+    if value is None:
+        return ""
+    return format(decimal.Decimal(str(value)).normalize(), "f")
 
 
 def unused_type_fields(question_type) -> frozenset[str]:
@@ -382,6 +396,12 @@ def is_valid_condition_value(
     ]:
         return True
 
+    # A rating may be answered in fractions of a point, as its answers are
+    # (``is_valid_answer``); whether a value is on the question's step is
+    # checked where the question is known.
+    if question_type == enums.QuestionTypes.RATING:
+        return _is_valid_trigger_value(answer_data, enums.QuestionTypes.NUMBER)
+
     return _is_valid_trigger_value(answer_data, question_type)
 
 
@@ -433,6 +453,11 @@ def is_valid_answer(
         return isinstance(answer_data, list) and all(
             isinstance(row, dict) for row in answer_data
         )
+
+    # A rating takes fractions of a point where its question sets a step;
+    # Question.is_valid_answer holds one without a step to whole points.
+    if question_type == enums.QuestionTypes.RATING:
+        return _is_valid_trigger_value(answer_data, enums.QuestionTypes.NUMBER)
 
     return _is_valid_trigger_value(answer_data, question_type)
 

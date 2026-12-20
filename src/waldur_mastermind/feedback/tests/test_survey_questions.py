@@ -1,4 +1,5 @@
 import uuid
+from decimal import Decimal
 
 from ddt import data, ddt
 from django.test import TestCase
@@ -204,6 +205,43 @@ class SurveyQuestionSetTest(TestCase):
         text = by_type[QuestionTypes.TEXT_AREA]
         self.assertEqual((text.min_length, text.max_length), (5, 9))
         self.assertTrue(by_type[QuestionTypes.NUMBER].integer_only)
+
+    def test_a_step_survives_a_round_trip(self):
+        self.create(
+            [
+                _question(
+                    "rating",
+                    QuestionTypes.RATING,
+                    min_value="0",
+                    max_value="5",
+                    step_value="0.5",
+                )
+            ]
+        )
+        sent_back = self.validate(
+            questions._question_set_serializer(
+                instance=questions.dump_question_set(self.checklist)
+            ).data
+        )
+        self.assertEqual(sent_back.errors, {})
+        questions.replace_question_set(
+            self.checklist, sent_back.validated_data["questions"]
+        )
+        self.assertEqual(self.checklist.questions.get().step_value, Decimal("0.5"))
+
+    def test_a_step_off_the_range_is_refused(self):
+        sent = self.validate(
+            [
+                _question(
+                    "rating",
+                    QuestionTypes.RATING,
+                    min_value="0",
+                    max_value="5",
+                    step_value="2",
+                )
+            ]
+        )
+        self.assertIn("divide", str(sent.errors))
 
     def test_condition_on_single_select_maps_option_key(self):
         created = self.create(

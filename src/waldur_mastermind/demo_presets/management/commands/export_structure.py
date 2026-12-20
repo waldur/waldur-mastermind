@@ -1766,6 +1766,7 @@ class Command(BaseCommand):
                     "likert_allow_na": question.likert_allow_na,
                     "min_value": question.min_value,
                     "max_value": question.max_value,
+                    "step_value": question.step_value,
                     "integer_only": question.integer_only,
                     "min_length": question.min_length,
                     "max_length": question.max_length,

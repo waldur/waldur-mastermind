@@ -30,7 +30,7 @@ from django.db.models import Count
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
-from waldur_core.checklist.enums import QuestionTypes
+from waldur_core.checklist.enums import ChecklistTypes, QuestionTypes
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import OfferingStates
@@ -2019,23 +2019,60 @@ def _review_scale(context):
     return review_scale.ReviewScale.from_values(context.description["call"]["settings"])
 
 
-def _may_score_by_ratings(context, step):
-    """Whether ``step``'s contributions may score the proposal with the rating
-    questions of its form rather than reviews (``contributions.step_score``):
-    those answers have the question's range, not the call's scale."""
+def _own_scale_ratings(context, step):
+    """The rating questions of ``step``'s form that score the proposal on a
+    range other than the call's scale (``contributions.step_score``), by
+    description; None when the document does not carry the form, which may
+    have some.
+
+    A rating question of a workflow step's form that sets no range of its
+    own takes the call's scale (``review_scale.takes_call_scale``); one that
+    sets the call's scale is on it too. A question of a repeating group
+    scores nothing."""
     if step["contributors"]["source"] == ContributorSources.NONE:
-        return False
+        return []
     if step["checklist"] is None:
-        return False
+        return []
+    # The document names the form's type on the step as it was written.
+    ref = context.raw[step["key"]].get("checklist")
+    takes_call_scale = (
+        isinstance(ref, dict)
+        and ref.get("checklist_type") == ChecklistTypes.WORKFLOW_STEP
+    )
+    scale = _review_scale(context)
     for form in context.document.get("checklists") or []:
         if isinstance(form, dict) and form.get("name") == step["checklist"]["name"]:
-            return any(
-                isinstance(question, dict)
-                and question.get("question_type") == QuestionTypes.RATING
+            return [
+                question.get("description") or ""
                 for question in form.get("questions") or []
-            )
-    # A form the document does not carry may have rating questions.
-    return True
+                if isinstance(question, dict)
+                and question.get("question_type") == QuestionTypes.RATING
+                and question.get("parent") is None
+                and not _on_scale(question, scale, takes_call_scale)
+            ]
+    return None
+
+
+def _on_scale(question, scale, takes_call_scale):
+    """Whether the answers to a rating ``question`` of a call's document
+    are points of the call's ``scale``."""
+    own = [question.get(field) for field in review_scale.QUESTION_FIELDS]
+    if all(value is None for value in own):
+        return takes_call_scale
+    low, high, step = own
+    if low is None or high is None:
+        return False
+    try:
+        # A rating without a step takes whole points.
+        return review_scale.ReviewScale(low, high, step or 1) == scale
+    except ArithmeticError:
+        return False
+
+
+def _may_score_by_ratings(context, step):
+    """Whether ``step``'s contributions may score the proposal with rating
+    questions of its form on a range other than the call's scale."""
+    return _own_scale_ratings(context, step) != []
 
 
 def _gate_may_read_ratings(context, step):
@@ -2124,6 +2161,63 @@ def score_spread_beyond_scale(context):
                 ],
             )
         )
+    return findings
+
+
+@rule(
+    "ratings_off_call_scale",
+    WARNING,
+    gettext_lazy("Rating questions off the call's scale"),
+)
+def ratings_off_call_scale(context):
+    """A score threshold or score spread read from the rating questions of a
+    step's form compares scores of two scales when those questions set a
+    range of their own other than the call's: the reviews and the gate are
+    on the call's, the ratings on theirs."""
+    scale = _review_scale(context)
+    findings = []
+
+    def warn(step, field, source, reads):
+        questions = _own_scale_ratings(context, source)
+        if not questions:
+            return
+        findings.append(
+            context.finding(
+                step["key"],
+                field,
+                _(
+                    "Step '%(step)s' checks %(reads)s against the rating "
+                    "questions of step '%(source)s', and %(questions)s set a range other "
+                    "than the call's scale (%(scale)s): the scores compared are "
+                    "on two scales. Clear the questions' range so that they "
+                    "take the call's scale, or set it to the call's."
+                )
+                % {
+                    "step": step["name"],
+                    "reads": reads,
+                    "source": source["name"],
+                    "questions": ", ".join(f"'{q}'" for q in questions),
+                    "scale": scale,
+                },
+                [
+                    _ref("step", field, step["key"]),
+                    _ref("step", "checklist", source["key"]),
+                    _ref("call", "review_score_min"),
+                ],
+            )
+        )
+
+    for step in context.enabled:
+        if step["min_score_threshold"] is not None and _reads_proposal_reviews(step):
+            for key in step["input_steps"]:
+                source = context.by_key.get(key)
+                if source and source["enabled"]:
+                    warn(step, "min_score_threshold", source, _("its score threshold"))
+        condition = step["run_condition"] or {}
+        if condition.get("score_spread_above") is not None:
+            source = context.by_key.get(condition.get("step"))
+            if source is not None:
+                warn(step, "run_condition", source, _("the spread of scores"))
     return findings
 
 
