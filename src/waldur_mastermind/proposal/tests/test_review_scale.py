@@ -414,6 +414,50 @@ class ScaleChecksOnRatingsTest(test.APITestCase):
         self._without_ratings()
         self.assertEqual(len(self.findings("score_spread_beyond_scale")), 1)
 
+    def _range(self, min_value=None, max_value=None, step_value=None):
+        self.question.min_value = min_value
+        self.question.max_value = max_value
+        self.question.step_value = step_value
+        self.question.save()
+
+    def test_ratings_without_a_range_are_held_to_the_scale(self):
+        # They take the call's 1 to 5, which a threshold of 7 is above.
+        self._range()
+        self.assertEqual(len(self.findings("score_threshold_above_scale")), 1)
+
+    def test_a_gate_on_ratings_of_another_range_is_warned_of(self):
+        findings = self.findings("ratings_off_call_scale")
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["severity"], workflow_checks.WARNING)
+        self.assertEqual(findings[0]["field"], "min_score_threshold")
+        self.assertIn("Consensus report", findings[0]["message"])
+        self.assertIn(self.question.description, findings[0]["message"])
+        self.assertIn("1-5", findings[0]["message"])
+
+    def test_ratings_on_the_calls_scale_are_not_warned_of(self):
+        for limits in (
+            {},
+            {"min_value": 1, "max_value": 5},
+            {"min_value": 1, "max_value": 5, "step_value": 1},
+        ):
+            with self.subTest(limits=limits):
+                self._range(**limits)
+                self.assertEqual(self.findings("ratings_off_call_scale"), [])
+
+    def test_a_step_of_its_own_is_another_scale(self):
+        self._range(1, 5, Decimal("0.5"))
+        self.assertEqual(len(self.findings("ratings_off_call_scale")), 1)
+
+    def test_a_spread_on_ratings_of_another_range_is_warned_of(self):
+        self._add_step(
+            "scale-follow-up",
+            "Follow-up",
+            23,
+            run_condition={"step": "scale-consensus", "score_spread_above": 2},
+        )
+        fields = {f["field"] for f in self.findings("ratings_off_call_scale")}
+        self.assertEqual(fields, {"min_score_threshold", "run_condition"})
+
 
 class ReportScoresAcrossScalesTest(test.APITestCase):
     """Points of calls with different scales are not averaged together; the

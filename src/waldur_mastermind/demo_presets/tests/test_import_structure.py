@@ -8519,6 +8519,7 @@ class QuestionSettingsImportTest(TestCase):
             "likert_allow_na": True,
         },
         "number": {"integer_only": True},
+        "rating": {"step_value": 0.5},
         "text_area": {"min_length": 200, "max_length": 2500},
     }
     DEFAULTS = {
@@ -8535,6 +8536,7 @@ class QuestionSettingsImportTest(TestCase):
         "likert_high_label": "",
         "likert_allow_na": False,
         "integer_only": False,
+        "step_value": None,
         "min_length": None,
         "max_length": None,
         "required_when_question": None,

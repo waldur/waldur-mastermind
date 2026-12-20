@@ -18,6 +18,7 @@ from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.postgres.indexes import GinIndex
 from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator
 from django.db import models
 from django.db.models import prefetch_related_objects
 from django.db.models.functions import Coalesce
@@ -148,6 +149,15 @@ UNIQUE_COLUMN_TYPES = frozenset(
 
 # Question types whose answers are held to ``min_length`` and ``max_length``.
 TEXT_LENGTH_TYPES = (enums.QuestionTypes.TEXT_INPUT, enums.QuestionTypes.TEXT_AREA)
+# The types held to min_value and max_value, and those also to step_value.
+NUMBER_RANGE_TYPES = (
+    enums.QuestionTypes.NUMBER,
+    enums.QuestionTypes.YEAR,
+    enums.QuestionTypes.RATING,
+)
+STEP_TYPES = (enums.QuestionTypes.NUMBER, enums.QuestionTypes.RATING)
+# Digits a step check counts in: far more than any answer on a scale has.
+STEP_PRECISION = 60
 
 
 class _Cell(NamedTuple):
@@ -577,6 +587,19 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
         blank=True,
         help_text=_(
             "Maximum value allowed for NUMBER, YEAR, and RATING type questions"
+        ),
+    )
+
+    step_value = models.DecimalField(
+        max_digits=20,
+        decimal_places=4,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(decimal.Decimal("0.0001"))],
+        help_text=_(
+            "Step between the answers a NUMBER or RATING question takes: an "
+            "answer less min_value (0 without one) is a whole number of steps. "
+            "0.5 takes half points."
         ),
     )
 
@@ -1093,7 +1116,10 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                 ):
                     limit_error = utils.is_valid_answer(
                         value, child.question_type
-                    ) and child.answer_limit_error(value)
+                    ) and (
+                        child.answer_limit_error(value)
+                        or child.number_range_error(value)
+                    )
                     if limit_error:
                         errors.append(
                             _("Row %(row)s: “%(question)s”: %(error)s")
@@ -1391,6 +1417,122 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
             return None
         return _("Enter a whole number.")
 
+    def is_off_step(self, answer_data) -> bool:
+        """Whether a number answer lies between two of the question's steps:
+        less ``min_value`` (0 without one), it is no whole number of
+        ``step_value``. Counted in decimals, where 0.3 is three steps of 0.1."""
+        if self.step_value is None or self.question_type not in STEP_TYPES:
+            return False
+        if isinstance(answer_data, bool):
+            return False
+        try:
+            number = decimal.Decimal(str(answer_data))
+        except decimal.DecimalException:
+            return False  # what is no number is refused as such
+        if not number.is_finite():
+            return False
+        remainder = self._step_remainder(number)
+        # One too far from the start to count its steps is refused, never
+        # raised.
+        return remainder is None or remainder != 0
+
+    def _step_remainder(self, number):
+        """What is left of ``number`` past its last whole step from the
+        start: exact for any answer a scale holds, None for one so far from
+        the start that its count of steps runs past the precision."""
+        start = decimal.Decimal(str(self.min_value or 0))
+        step = decimal.Decimal(str(self.step_value))
+        with decimal.localcontext() as context:
+            context.prec = STEP_PRECISION
+            context.traps[decimal.Inexact] = True
+            try:
+                return (number - start) % step
+            except decimal.DecimalException:
+                return None
+
+    def number_range_error(self, answer_data) -> str | None:
+        """Why a number answer is outside the question's range or between
+        its steps, as a message naming them: "Enter a number between 0 and 5
+        in steps of 0.5." None if it is inside, or is no number."""
+        if self.question_type not in NUMBER_RANGE_TYPES or isinstance(
+            answer_data, bool
+        ):
+            return None
+        try:
+            number = decimal.Decimal(str(answer_data))
+        except decimal.DecimalException:
+            return None
+        if not number.is_finite():
+            return None
+        low, high = (
+            None if value is None else decimal.Decimal(str(value))
+            for value in (self.min_value, self.max_value)
+        )
+        # A rating without a step of its own takes whole points.
+        whole = (
+            self.question_type == enums.QuestionTypes.RATING and self.step_value is None
+        )
+        if not (
+            (low is not None and number < low)
+            or (high is not None and number > high)
+            or self.is_off_step(answer_data)
+            or (whole and number != number.to_integral_value())
+        ):
+            return None
+        stepped = self.step_value is not None and self.question_type in STEP_TYPES
+        values = {
+            "min": utils.plain_number(low),
+            "max": utils.plain_number(high),
+            "step": utils.plain_number(self.step_value),
+        }
+        if (
+            stepped
+            and not (low is not None and number < low)
+            and not (high is not None and number > high)
+            and self._step_remainder(number) is None
+        ):
+            # Inside the range, but too large to count its steps: no step
+            # message would be true of it.
+            return (
+                _(
+                    "This number is too large to check against steps of "
+                    "%(step)s. Enter one with fewer digits."
+                )
+                % values
+            )
+        if whole:
+            if low is not None and high is not None:
+                return _("Enter a whole number between %(min)s and %(max)s.") % values
+            if low is not None:
+                return _("Enter a whole number of at least %(min)s.") % values
+            if high is not None:
+                return _("Enter a whole number of at most %(max)s.") % values
+            return _("Enter a whole number.")
+        if low is not None and high is not None:
+            if stepped:
+                return (
+                    _(
+                        "Enter a number between %(min)s and %(max)s in steps of %(step)s."
+                    )
+                    % values
+                )
+            return _("Enter a number between %(min)s and %(max)s.") % values
+        if low is not None:
+            if stepped:
+                return (
+                    _("Enter a number of at least %(min)s in steps of %(step)s.")
+                    % values
+                )
+            return _("Enter a number of at least %(min)s.") % values
+        if high is not None:
+            if stepped:
+                return (
+                    _("Enter a number of at most %(max)s in steps of %(step)s.")
+                    % values
+                )
+            return _("Enter a number of at most %(max)s.") % values
+        return _("Enter a number in steps of %(step)s.") % values
+
     def is_answer_complete(self, answer_data) -> bool:
         """Whether a stored answer counts as answering the question.
 
@@ -1527,7 +1669,17 @@ class Question(core_models.UuidMixin, core_models.DescribableMixin):
                 # Check maximum value
                 if self.max_value is not None and numeric_value > float(self.max_value):
                     return False
-            except (ValueError, TypeError):
+                # A rating without a step of its own takes whole points.
+                if (
+                    self.question_type == enums.QuestionTypes.RATING
+                    and self.step_value is None
+                    and not numeric_value.is_integer()
+                ):
+                    return False
+            except (ValueError, TypeError, OverflowError):
+                # A number too large for a float is no answer anyone gives.
+                return False
+            if self.is_off_step(answer_data):
                 return False
 
         # Additional validation for FILE and MULTIPLE_FILES type with constraints

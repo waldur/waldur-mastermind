@@ -2,6 +2,7 @@
 round, and moving a round's proposals on together."""
 
 from datetime import timedelta
+from decimal import Decimal
 from unittest import mock
 
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -1064,6 +1065,52 @@ class RoundReportChecklistTest(RoundStepTestBase):
             if question["existing_answer"]
         ]
         self.assertEqual(answers, ["Discussed."])
+
+
+class RoundReportRatingScaleTest(RoundStepTestBase):
+    """A report's form takes the call's review scale as the step's
+    contributions do."""
+
+    def setUp(self):
+        super().setUp()
+        models.Call.objects.filter(pk=self.call.pk).update(
+            review_score_min=0, review_score_max=5, review_score_step=Decimal("0.5")
+        )
+        self.rating = checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            question_type=QuestionTypes.RATING,
+            operator="",
+            required=False,
+        )
+        self.open_all()
+        self.report = self.report_of(self.chair_a)
+        self.client.force_authenticate(self.chair_a)
+
+    def rate(self, value):
+        return self.client.post(
+            note_url(self.report, "submit_answers"),
+            [{"question_uuid": self.rating.uuid.hex, "answer_data": value}],
+            format="json",
+        )
+
+    def test_the_form_shows_the_calls_scale(self):
+        response = self.client.get(note_url(self.report, "checklist"))
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        entry = {q["uuid"]: q for q in response.data["questions"]}[
+            str(self.rating.uuid)
+        ]
+        self.assertEqual(
+            [Decimal(entry[f]) for f in ("min_value", "max_value", "step_value")],
+            [0, 5, Decimal("0.5")],
+        )
+
+    def test_answers_are_held_to_it(self):
+        self.assertEqual(self.rate(4.5).status_code, status.HTTP_200_OK)
+        for value in (7, 4.3, 5.5):
+            with self.subTest(value=value):
+                response = self.rate(value)
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn("between 0 and 5 in steps of 0.5", str(response.data))
 
 
 class ReviewDeadlineTest(RoundStepTestBase):

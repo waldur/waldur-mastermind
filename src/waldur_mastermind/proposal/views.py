@@ -132,6 +132,7 @@ from waldur_mastermind.proposal import (
     rankings,
     reports,
     request_checklists,
+    review_scale,
     reviewer_membership,
     reviewer_pool,
     reviewer_registry,
@@ -11806,7 +11807,13 @@ class ProposalViewSet(
         return contribution, None
 
     @extend_schema(
-        description="Get a workflow step's checklist with questions and answers.",
+        description=(
+            "Get a workflow step's checklist with questions and answers. A "
+            "rating question that sets no min_value, max_value or step_value "
+            "of its own is returned with the call's review score scale "
+            "(review_score_min, review_score_max, review_score_step), which "
+            "its answers are held to."
+        ),
         parameters=[
             OpenApiParameter(
                 name="step",
@@ -11900,6 +11907,13 @@ class ProposalViewSet(
             questions = [
                 question for question in questions if question.pk not in hidden
             ]
+        # A rating question without a range of its own is shown on the call's
+        # review scale, as its answers are checked.
+        call = obj.round.call
+        questions = [
+            review_scale.scaled_question(question, call, checklist)
+            for question in questions
+        ]
         context = {
             "request": request,
             "completion": form_completion,
@@ -11973,7 +11987,10 @@ class ProposalViewSet(
     step_checklist_permissions = [proposal_permissions.can_read_step_checklist]
 
     @extend_schema(
-        description="Submit answers to a workflow step's checklist.",
+        description=(
+            "Submit answers to a workflow step's checklist. A rating question "
+            "that sets no range of its own takes the call's review score scale."
+        ),
         parameters=STEP_CHECKLIST_ANSWER_PARAMETERS,
         request=checklist_serializers.AnswerSubmitSerializer(many=True),
         responses={
@@ -11987,6 +12004,7 @@ class ProposalViewSet(
     def submit_step_checklist_answers(self, request, uuid=None):
         obj = self.get_object()
         with transaction.atomic():
+            self._lock_scale_for_answers(request, obj)
             completion, instance, error = self._open_step_completion(request, obj)
             if error is not None:
                 return error
@@ -11994,7 +12012,12 @@ class ProposalViewSet(
             submit_serializer = checklist_serializers.AnswerSubmitSerializer(
                 data=request.data,
                 many=True,
-                context={"completion": completion, "request": request},
+                context={
+                    "completion": completion,
+                    "request": request,
+                    # Rating answers are scored on the call's scale.
+                    "effective_question": self._step_question_scale(obj),
+                },
             )
             submit_serializer.is_valid(raise_exception=True)
 
@@ -12032,6 +12055,23 @@ class ProposalViewSet(
     submit_step_checklist_answers_permissions = [
         proposal_permissions.can_submit_step_checklist_answers
     ]
+
+    def _lock_scale_for_answers(self, request, obj):
+        """Lock the call's review scale where the step's form scores ratings
+        on it: a change of the scale and the answers checked against it then
+        wait for each other. Taken first, as before saving a review's score
+        (``Call.lock_review_scale``)."""
+        call_step, error = self._resolve_step_checklist(request, obj)
+        if error is None and review_scale.form_takes_call_scale(call_step.checklist):
+            obj.round.call.lock_review_scale()
+
+    @staticmethod
+    def _step_question_scale(proposal):
+        """What a step's question is held to when it is answered: the
+        call's review scale for a rating question with no range of its own
+        (``review_scale.scaled_question``)."""
+        call = proposal.round.call
+        return lambda question: review_scale.scaled_question(question, call)
 
     def _open_step_completion(self, request, obj):
         """Return (completion, step instance, error response) for the
@@ -17724,6 +17764,14 @@ class RoundMeetingNoteViewSet(UserChecklistMixin, ActionsViewSet):
 
     def get_checklist_completion(self, obj):
         return round_steps.report_completion(obj)
+
+    def checklist_effective_question(self, completion):
+        # A report answers its step's form as the step's contributions do: a
+        # rating without a range of its own on the call's review scale.
+        call = completion.scope.round.call
+        return lambda question: review_scale.scaled_question(
+            question, call, completion.checklist
+        )
 
     @extend_schema(
         description=(

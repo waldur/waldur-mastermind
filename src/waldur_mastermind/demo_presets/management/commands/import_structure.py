@@ -330,6 +330,7 @@ QUESTION_SETTINGS = (
     "likert_low_label",
     "likert_high_label",
     "likert_allow_na",
+    "step_value",
     "integer_only",
     "min_length",
     "max_length",

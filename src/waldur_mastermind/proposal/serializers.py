@@ -4571,7 +4571,8 @@ class ProtectedCallSerializer(PublicCallSerializer):
         max_value=enums.REVIEW_SCORE_LIMIT,
         help_text=(
             "The lowest score of the call's review scale. Cannot be changed "
-            "once a review of the call is scored."
+            "once the call has a score on it: a scored review, or a rating on "
+            "a step's form that takes the call's scale."
         ),
     )
     review_score_max = score_field(
@@ -4580,7 +4581,8 @@ class ProtectedCallSerializer(PublicCallSerializer):
         max_value=enums.REVIEW_SCORE_LIMIT,
         help_text=(
             "The highest score of the call's review scale. Cannot be changed "
-            "once a review of the call is scored."
+            "once the call has a score on it: a scored review, or a rating on "
+            "a step's form that takes the call's scale."
         ),
     )
     review_score_step = score_field(
@@ -4590,13 +4592,15 @@ class ProtectedCallSerializer(PublicCallSerializer):
         help_text=(
             "The step between two scores of the call's review scale: 1 for "
             "whole points, 0.5 for half points. It divides the range from the "
-            "lowest to the highest score. Cannot be changed once a review of "
-            "the call is scored."
+            "lowest to the highest score. Cannot be changed once the call has "
+            "a score on it: a scored review, or a rating on a step's form that "
+            "takes the call's scale."
         ),
     )
     has_scored_reviews = serializers.SerializerMethodField(
-        help_text="Whether a review of the call is scored: the review scale "
-        "can no longer be changed."
+        help_text="Whether the call has a score on its review scale -- a "
+        "scored review, or a rating on a step's form that takes the call's "
+        "scale: the scale can no longer be changed."
     )
     team_scope_locked = serializers.SerializerMethodField(
         help_text="Whether a round of the call has begun evaluation: past its "
