@@ -17137,14 +17137,47 @@ class MyTaskSummarySerializer(serializers.Serializer):
     )
 
 
+class MyTaskProgressSerializer(serializers.Serializer):
+    """How far the form of a contribution the user fills is."""
+
+    status = serializers.ChoiceField(
+        choices=my_tasks.ProgressStatuses.CHOICES,
+        help_text=(
+            "not_started: no answer saved yet; draft: answers saved and the "
+            "contribution not submitted."
+        ),
+    )
+    answered = serializers.IntegerField(
+        help_text=(
+            "How many of the required questions are answered, as the form counts them."
+        )
+    )
+    required = serializers.IntegerField(
+        help_text=(
+            "How many required questions the form shows for the answers "
+            "given so far; answered equals it once the form's required "
+            "questions let it be submitted."
+        )
+    )
+    last_saved_at = serializers.DateTimeField(
+        allow_null=True, help_text="When an answer was last saved; null for none."
+    )
+
+
 class MyTaskSerializer(serializers.Serializer):
-    """One open piece of workflow work waiting for the current user."""
+    """One open piece of workflow work waiting for the current user, or with
+    include_upcoming, a step not started yet that their evaluator role will
+    work on (is_upcoming)."""
 
     key = serializers.CharField(
         help_text="Identifies the task among the user's tasks; stable while it is open."
     )
     needed = serializers.ChoiceField(
-        choices=my_tasks.Needs.CHOICES, help_text="What the task asks of the user."
+        choices=my_tasks.Needs.CHOICES,
+        help_text=(
+            "What the task asks of the user. An upcoming step is contribute, "
+            "a step the user's evaluator role only completes included."
+        ),
     )
     needed_label = serializers.CharField()
     detail = serializers.CharField(
@@ -17270,6 +17303,47 @@ class MyTaskSerializer(serializers.Serializer):
         help_text=(
             "The organization the view is under: the one managing the call "
             "for the call team's view, the provider for the offering team's."
+        ),
+    )
+    role_name = serializers.CharField(
+        source="role.name",
+        allow_null=True,
+        default=None,
+        help_text=(
+            "The evaluator role the task comes from, such as Rapporteur: a "
+            "contribution to a step the role contributes to, completing or "
+            "releasing a step the role completes, confirming no conflict of "
+            "interest for the role. Null for a task given otherwise."
+        ),
+    )
+    is_lead = serializers.BooleanField(
+        allow_null=True,
+        help_text=(
+            "Whether the user leads that evaluator role on the proposal; null "
+            "when the task comes from no evaluator role."
+        ),
+    )
+    progress = MyTaskProgressSerializer(
+        allow_null=True,
+        help_text=(
+            "How far the form of the contribution is, for a contribute task "
+            "on a step with a form; null for other tasks, for a step without "
+            "a form and for an upcoming step."
+        ),
+    )
+    is_upcoming = serializers.BooleanField(
+        help_text=(
+            "A step not started yet that the user's evaluator role will "
+            "contribute to or complete: listed with include_upcoming only, "
+            "as needed=contribute even where the role only completes it, "
+            "with no due date, and never counted in the summary."
+        )
+    )
+    waits_for = serializers.ListField(
+        child=serializers.CharField(),
+        help_text=(
+            "For an upcoming step, the names of the steps it reads that have "
+            "not ended yet; empty otherwise."
         ),
     )
 

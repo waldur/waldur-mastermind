@@ -1297,6 +1297,137 @@ def run_condition_holds(instance) -> bool:
     return run_condition_match(instance)[0]
 
 
+def run_conditions_hold(instances) -> dict:
+    """``run_condition_holds`` of many step instances at once: instance id
+    to whether its run condition holds, in a fixed number of queries.
+
+    The condition steps are read in one query, which settles a condition
+    whose step is missing, has not completed, was skipped or lapsed, or
+    ended with one of the condition's outcomes. Of a step that completed
+    otherwise, its submitted contributions with one of the outcomes are read
+    in one more, with the conflicts and applicant teams of their proposals
+    in two more when a per-person one is among them: a per-offering one
+    counts, and a per-person one does unless its contributor or delegate is
+    conflicted (``counted_contributions``). Two cases are left to
+    ``run_condition_holds``, one instance at a time: a spread of scores on a
+    step that completed (``contribution_scores``), and a matching
+    contribution on a lead-only step, which counts only from the role's
+    current lead.
+    """
+    result = {}
+    conditional = []
+    for instance in instances:
+        if instance.run_condition:
+            conditional.append(instance)
+        else:
+            result[instance.pk] = True
+    if not conditional:
+        return result
+    sources = {}
+    for source in (
+        models.ProposalWorkflowStepInstance.objects.filter(
+            proposal_id__in={i.proposal_id for i in conditional},
+            step__in={i.run_condition.get("step") for i in conditional},
+        )
+        .select_related("call_step")
+        # The first of them, as ``run_condition_match`` takes it.
+        .order_by("created", "id")
+    ):
+        sources.setdefault((source.proposal_id, source.step), source)
+    undecided = []
+    for instance in conditional:
+        condition = instance.run_condition
+        source = sources.get((instance.proposal_id, condition.get("step")))
+        if SCORE_SPREAD_ABOVE in condition:
+            if (
+                source is None
+                or source.status != WorkflowStepInstanceStatuses.COMPLETED
+            ):
+                result[instance.pk] = False
+            else:
+                result[instance.pk] = run_condition_holds(instance)
+            continue
+        outcomes = set(condition.get("outcomes") or [])
+        if source is None:
+            result[instance.pk] = False
+        elif source.status in (
+            WorkflowStepInstanceStatuses.SKIPPED,
+            WorkflowStepInstanceStatuses.EXPIRED,
+        ):
+            result[instance.pk] = WorkflowStepOutcomes.EXPIRED in outcomes
+        elif source.status != WorkflowStepInstanceStatuses.COMPLETED:
+            result[instance.pk] = False
+        elif source.outcome in outcomes:
+            result[instance.pk] = True
+        else:
+            undecided.append((instance, source, outcomes))
+    if not undecided:
+        return result
+    matching = defaultdict(list)
+    for row in models.StepContribution.objects.filter(
+        proposal_step_id__in={source.pk for _, source, _ in undecided},
+        status=Statuses.SUBMITTED,
+        outcome__in=set().union(*(outcomes for _, _, outcomes in undecided)),
+    ).values(
+        "proposal_step_id",
+        "outcome",
+        "requested_offering_id",
+        "contributor_id",
+        "delegate_id",
+    ):
+        matching[row["proposal_step_id"]].append(row)
+    # ``conflicted_contributor_ids`` of the proposals a per-person
+    # contribution of a step that excludes them matched on.
+    proposal_ids = {
+        source.proposal_id
+        for _, source, outcomes in undecided
+        if source.call_step.kind != StepKinds.APPLICANT_ACTION
+        and any(
+            row["outcome"] in outcomes and row["requested_offering_id"] is None
+            for row in matching[source.pk]
+        )
+    }
+    conflicted = defaultdict(set)
+    if proposal_ids:
+        for proposal_id, user_id in models.ConflictOfInterest.objects.filter(
+            proposal_id__in=proposal_ids,
+            status__in=proposal_roles.BLOCKING_COI_STATUSES,
+        ).values_list("proposal_id", "user_id"):
+            conflicted[proposal_id].add(user_id)
+        for proposal_id, user_id in permissions_models.UserRole.objects.filter(
+            is_active=True,
+            # ``get_users`` reads the team through the active users' manager.
+            user__is_active=True,
+            content_type=ContentType.objects.get_for_model(models.Proposal),
+            object_id__in=proposal_ids,
+        ).values_list("object_id", "user_id"):
+            conflicted[proposal_id].add(user_id)
+    for ids in conflicted.values():
+        # As for an ``__in`` lookup: nobody is matched as None.
+        ids.discard(None)
+    for instance, source, outcomes in undecided:
+        rows = [row for row in matching[source.pk] if row["outcome"] in outcomes]
+        if not rows:
+            result[instance.pk] = False
+        elif source.call_step.contributors_lead_only:
+            result[instance.pk] = run_condition_holds(instance)
+        else:
+            excluded = (
+                set()
+                if source.call_step.kind == StepKinds.APPLICANT_ACTION
+                else conflicted[source.proposal_id]
+            )
+            result[instance.pk] = any(
+                row["requested_offering_id"] is not None
+                or (
+                    row["contributor_id"] not in excluded
+                    and row["delegate_id"] not in excluded
+                )
+                for row in rows
+            )
+    return result
+
+
 def create_contributions(instance):
     """Create the slots a step's contributors are known by when it starts.
 
@@ -1635,23 +1766,41 @@ def prefetch_answers(contributions):
     }
     for answer in answers:
         completions_by_id[answer.completion_id]._prefetched_answers.append(answer)
-    checklist_ids = {
-        c.proposal_step.call_step.checklist_id
-        for c in contributions
-        if c.proposal_step.call_step.checklist_id
-    }
+    questions = form_questions(
+        {
+            c.proposal_step.call_step.checklist_id
+            for c in contributions
+            if c.proposal_step.call_step.checklist_id
+        }
+    )
+    for contribution in contributions:
+        contribution._checklist_completions = by_scope.get(contribution.pk, {})
+        contribution._checklist_questions = questions
+
+
+def form_questions(checklist_ids):
+    """Checklist id -> the top-level questions of each of the forms, in
+    display order, with what visibility and progress read loaded: for
+    ``Checklist.get_progress`` over many sets of answers."""
     questions = {checklist_id: [] for checklist_id in checklist_ids}
+    if not questions:
+        return questions
     for question in (
         checklist_models.Question.objects.filter(
             checklist_id__in=checklist_ids, parent__isnull=True
         )
         .order_by("order", "id")
-        .prefetch_related("dependencies", "children__dependencies")
+        # As ``Checklist.get_visibility_questions``: a multi-select's minimum
+        # counts only its own options.
+        .prefetch_related(
+            "dependencies",
+            "question_options",
+            "children__question_options",
+            "children__dependencies",
+        )
     ):
         questions[question.checklist_id].append(question)
-    for contribution in contributions:
-        contribution._checklist_completions = by_scope.get(contribution.pk, {})
-        contribution._checklist_questions = questions
+    return questions
 
 
 def hides_confidential_answers(access, contribution) -> bool:

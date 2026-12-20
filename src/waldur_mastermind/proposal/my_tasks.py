@@ -22,6 +22,12 @@ Those helpers answer for one proposal at a time. Here the same rules are
 evaluated against the user's roles loaded once, so the list costs a fixed
 number of queries however many tasks it holds. Staff see their own tasks,
 not everyone's: the staff bypass of the gates is not work waiting for them.
+
+A task from an evaluator role names the role and whether the user leads it;
+a contribution task on a step with a form says how far its form is
+(``set_progress``). On request the list goes on with the steps not started
+yet that the user's evaluator roles will work on (``_upcoming_tasks``):
+listed to plan by, never counted as work waiting.
 """
 
 import dataclasses
@@ -163,6 +169,30 @@ class Views:
     )
 
 
+class ProgressStatuses:
+    """How far the user is with the form of a contribution of theirs."""
+
+    NOT_STARTED = "not_started"
+    DRAFT = "draft"
+
+    CHOICES = (
+        (NOT_STARTED, "No answer given yet"),
+        (DRAFT, "Answers saved, not submitted"),
+    )
+
+
+@dataclasses.dataclass
+class Progress:
+    """Where the form of the slot a contribution task fills stands: answered
+    or not, how many of the required questions it shows are answered, and
+    when an answer was last saved."""
+
+    status: str
+    answered: int
+    required: int
+    last_saved_at: datetime.datetime | None = None
+
+
 # Section ids of the proposal page.
 ALLOCATION_SECTION = "step-awarded-resources"
 # The panel with the current step's actions: completing, deciding.
@@ -219,6 +249,18 @@ class Task:
     view: str | None = None
     # The uuid of the organisation that view is under.
     view_customer: str | None = None
+    # The evaluator role of the user's the task comes from, and whether they
+    # lead it; None for a task given otherwise.
+    role: models.CallProposalRole | None = None
+    is_lead: bool | None = None
+    # The slot a contribution task fills; None for one opened on first use.
+    contribution: models.StepContribution | None = None
+    # How far its form is, for a contribution task on a step with a form.
+    progress: Progress | None = None
+    # A step not started yet that the user's evaluator role will work on,
+    # and the names of the steps it reads that are still open.
+    is_upcoming: bool = False
+    waits_for: list[str] = dataclasses.field(default_factory=list)
 
     @property
     def needed_label(self) -> str:
@@ -510,6 +552,17 @@ class Standing:
             (r for r in self.roles_by_call.get(call.pk, []) if r.pk == role_id), None
         )
 
+    def role_fields(self, proposal, call, role_id):
+        """A task's ``role`` and ``is_lead`` for work the user holds through
+        the evaluator role ``role_id`` on ``proposal``; neither without."""
+        role = self.role(call, role_id) if role_id is not None else None
+        if role is None:
+            return {"role": None, "is_lead": None}
+        return {
+            "role": role,
+            "is_lead": self.holds_role(proposal, role_id, lead_only=True),
+        }
+
 
 # =============================================================================
 # Step rules, evaluated against the standing
@@ -527,6 +580,9 @@ class StepWork:
         self.proposal = instance.proposal
         self.call = self.proposal.round.call
         self.slots = slots
+        for slot in slots:
+            # Their step is this one: reading it costs no query.
+            slot.proposal_step = instance
 
     def manages_proposal_workflow(self) -> bool:
         """``permissions.manages_proposal_workflow``, without staff: the
@@ -639,6 +695,40 @@ class StepWork:
                 lead_only=call_step.contributors_lead_only,
             )
         return False
+
+    def contributing_role_id(self):
+        """The evaluator role of the user's they contribute to the step
+        through: the one a ``proposal_role`` step names, when they hold it.
+        None for a step taking its contributors otherwise."""
+        if self.call_step.contributor_source_kind != ContributorSources.PROPOSAL_ROLE:
+            return None
+        role_id = self.standing.resolve_role_id(
+            self.call, self.call_step.contributor_source
+        )
+        return role_id if self.standing.holds_role(self.proposal, role_id) else None
+
+    def completing_role_id(self):
+        """The evaluator role of the user's they complete the step through
+        (``completes_step_role`` on a step a proposal role completes)."""
+        if self.call_step.completer != ResponsibleRoles.PROPOSAL_ROLE:
+            return None
+        if not self.completes_step_role():
+            return None
+        return self.call_step.completer_proposal_role_id
+
+    def upcoming_role_id(self):
+        """The evaluator role of the user's through which they will
+        contribute to the step, or complete it, once it starts -- as
+        ``may_contribute`` and ``completes_step_role`` will read it then;
+        None when the step is not theirs through a role."""
+        if self.standing.on_team(self.proposal):
+            return None
+        if (
+            self.call_step.contributor_source_kind == ContributorSources.PROPOSAL_ROLE
+            and self.may_contribute()
+        ):
+            return self.contributing_role_id()
+        return self.completing_role_id()
 
     def fillable_open_slots(self):
         """The open slots the user fills (``Access.can_fill`` for a
@@ -855,6 +945,15 @@ class StepWork:
         if not self.may_contribute():
             own = []
         else:
+            # A slot of the user's own on a step their evaluator role
+            # contributes to is theirs through that role; on a step with no
+            # contributors, the form the role's completer opens a slot for.
+            role_id = self.contributing_role_id()
+            if (
+                role_id is None
+                and self.call_step.contributor_source_kind == ContributorSources.NONE
+            ):
+                role_id = self.completing_role_id()
             own = [
                 self._task(
                     Needs.CONTRIBUTE,
@@ -867,6 +966,8 @@ class StepWork:
                         if slot.requested_offering_id
                         else ""
                     ),
+                    contribution=slot,
+                    role_id=None if slot.requested_offering_id else role_id,
                 )
                 for slot in self.fillable_open_slots()
             ]
@@ -876,6 +977,7 @@ class StepWork:
                         Needs.CONTRIBUTE,
                         key=f"step:{self.instance.uuid.hex}:contribute",
                         section=contributions_section(self.call_step),
+                        role_id=role_id,
                     )
                 )
         own.extend(
@@ -899,6 +1001,7 @@ class StepWork:
                     if slot.status == Statuses.PENDING
                     else ""
                 ),
+                contribution=slot,
             )
             for slot in self.delegated_slots()
             if not any(task.key == f"contribution:{slot.uuid.hex}" for task in own)
@@ -913,6 +1016,7 @@ class StepWork:
                 detail=STAND_IN_SLOT.format(
                     offering=slot.requested_offering.offering.name
                 ),
+                contribution=slot,
             )
             for slot in self.stand_in_slots()
             if not any(task.key == f"contribution:{slot.uuid.hex}" for task in own)
@@ -959,6 +1063,7 @@ class StepWork:
                 key=f"step:{self.instance.uuid.hex}",
                 section=section,
                 detail=detail,
+                role_id=self.completing_role_id(),
             )
         ]
 
@@ -1006,6 +1111,8 @@ class StepWork:
         detail="",
         coi_declaration_text="",
         offering=None,
+        contribution=None,
+        role_id=None,
     ):
         if offering is None and (
             self.call_step.completer == ResponsibleRoles.OFFERING_MANAGER
@@ -1026,6 +1133,8 @@ class StepWork:
             detail=detail,
             coi_declaration_text=coi_declaration_text,
             offering=offering,
+            contribution=contribution,
+            **self.standing.role_fields(self.proposal, self.call, role_id),
         )
 
 
@@ -1091,6 +1200,8 @@ def _active_step_tasks(standing):
             | Q(run__state=ProposalRunStates.OPEN)
         )
         .exclude(call_step__round_scoped=True)
+        # The form a contribution task's progress is read against.
+        .select_related("call_step__checklist")
     )
     if not instances:
         return []
@@ -1146,6 +1257,14 @@ def _release_tasks(standing):
                 call_round=proposal.round,
                 instance=instance,
                 section=RELEASED_REPORTS_SECTION,
+                # Theirs as the step's completer, unless they oversee the call.
+                **standing.role_fields(
+                    proposal,
+                    work.call,
+                    None
+                    if standing.oversees_call(work.call)
+                    else work.completing_role_id(),
+                ),
             )
         )
     return tasks
@@ -1461,6 +1580,8 @@ def _coi_confirmation_tasks(standing):
             call_round=assignment.proposal.round,
             detail=assignment.role.name,
             coi_declaration_text=coi_declarations.for_assignment(assignment),
+            role=assignment.role,
+            is_lead=assignment.is_lead,
         )
         for assignment in assignments
     ]
@@ -1509,13 +1630,111 @@ def _sort_key(task):
     return (task.due_at is None, task.due_at or far, task.key)
 
 
-def tasks_of(user, offering_uuid=None, provider_uuid=None):
+def _upcoming_tasks(standing, confirming_proposal_ids):
+    """The steps not started yet that the user's evaluator roles will work
+    on, for each open proposal they hold one on: those of the proposal's
+    path (``workflow_service._next_stage`` walks the same pending instances)
+    the role will contribute to or complete, as ``StepWork`` reads it for a
+    running step. A conditional step only once its condition holds
+    (``contributions.run_conditions_hold``, for all of them at once): until
+    then whether it runs is not known.
+
+    None on a proposal whose conflict-of-interest confirmation the user owes
+    (``confirming_proposal_ids``): they have not opened it yet. Each task
+    names its step and the steps it reads still open, nothing of the
+    proposal the user's open tasks do not show.
+    """
+    proposal_ids = (
+        standing.held_role_proposal_ids
+        - standing.team_proposal_ids
+        - standing.conflicted_proposal_ids
+        - set(confirming_proposal_ids)
+    )
+    if not proposal_ids:
+        return []
+    instances = list(
+        models.ProposalWorkflowStepInstance.objects.filter(
+            proposal_id__in=proposal_ids,
+            proposal__state__in=OPEN_PROPOSAL_STATES,
+            status=WorkflowStepInstanceStatuses.PENDING,
+            # The evaluation's path: a post-award run's steps are instantiated
+            # when it opens.
+            run__isnull=True,
+        )
+        .filter(
+            Q(
+                call_step__contributor_source__startswith=(
+                    proposal_roles.ROLE_REF_PREFIX
+                )
+            )
+            | Q(call_step__completer=ResponsibleRoles.PROPOSAL_ROLE)
+        )
+        # A step run once per round is the round's work.
+        .exclude(call_step__round_scoped=True)
+        .select_related("call_step", "proposal__round__call")
+        .prefetch_related("input_steps")
+        .order_by("proposal_id", "order", "id")
+    )
+    if not instances:
+        return []
+    standing.load_proposals(
+        [i.proposal_id for i in instances],
+        [i.proposal.round.call_id for i in instances],
+    )
+    # (proposal id, call step id) of the steps of the proposals' paths that
+    # have not ended.
+    open_steps = set(
+        models.ProposalWorkflowStepInstance.objects.filter(
+            proposal_id__in={i.proposal_id for i in instances}, run__isnull=True
+        )
+        .exclude(status__in=WorkflowStepInstanceStatuses.ENDED)
+        .values_list("proposal_id", "call_step_id")
+    )
+    theirs = []
+    for instance in instances:
+        work = StepWork(standing, instance, [])
+        role_id = work.upcoming_role_id()
+        if role_id is not None:
+            theirs.append((instance, work, role_id))
+    runs = contributions.run_conditions_hold([instance for instance, _, _ in theirs])
+    tasks = []
+    for instance, work, role_id in theirs:
+        if not runs[instance.pk]:
+            continue
+        inputs = sorted(instance.input_steps.all(), key=lambda s: (s.order, s.pk))
+        tasks.append(
+            Task(
+                key=f"upcoming:{instance.uuid.hex}",
+                needed=Needs.CONTRIBUTE,
+                target=Targets.PROPOSAL,
+                proposal=instance.proposal,
+                call=work.call,
+                call_round=instance.proposal.round,
+                instance=instance,
+                is_upcoming=True,
+                waits_for=[
+                    step.name or step.key
+                    for step in inputs
+                    if (instance.proposal_id, step.pk) in open_steps
+                ],
+                **standing.role_fields(instance.proposal, work.call, role_id),
+            )
+        )
+    return tasks
+
+
+def tasks_of(user, offering_uuid=None, provider_uuid=None, include_upcoming=False):
     """Every open task of ``user``, the soonest due first; with
     ``offering_uuid`` or ``provider_uuid``, only the tasks about that offering
-    or about an offering of that provider."""
+    or about an offering of that provider.
+
+    With ``include_upcoming``, followed by the steps not started yet that
+    the user's evaluator roles will work on (``_upcoming_tasks``), in the
+    order of each proposal's path."""
     if user is None or user.is_anonymous:
         return []
     standing = Standing(user)
+    confirmations = _coi_confirmation_tasks(standing)
     tasks = [
         *_active_step_tasks(standing),
         *_release_tasks(standing),
@@ -1526,9 +1745,13 @@ def tasks_of(user, offering_uuid=None, provider_uuid=None):
         *_review_tasks(standing),
         *_assignment_tasks(standing),
         *_invitation_tasks(standing),
-        *_coi_confirmation_tasks(standing),
+        *confirmations,
         *_offering_request_tasks(standing),
     ]
+    if include_upcoming:
+        # Read after the open work: a step starting in between is in neither
+        # list for this request, and never in both. The next read has it.
+        tasks.extend(_upcoming_tasks(standing, {t.proposal.pk for t in confirmations}))
     # An archived call's evaluation asks nothing more of anyone; its award
     # stage still does.
     tasks = [
@@ -1550,7 +1773,66 @@ def tasks_of(user, offering_uuid=None, provider_uuid=None):
             and t.offering.customer.uuid.hex == provider_uuid
         ]
     _set_views(standing, tasks)
-    return sorted(tasks, key=_sort_key)
+    return sorted((t for t in tasks if not t.is_upcoming), key=_sort_key) + [
+        t for t in tasks if t.is_upcoming
+    ]
+
+
+def set_progress(tasks):
+    """Set the ``progress`` of the contribution tasks among ``tasks`` on a
+    step with a form, from the answers saved in their slots: a fixed number
+    of queries however many there are (``contributions.prefetch_answers``).
+    A task opening the user's slot on first use has none saved yet."""
+    tasks = [
+        task
+        for task in tasks
+        if task.needed == Needs.CONTRIBUTE
+        and not task.is_upcoming
+        and task.instance is not None
+        and task.instance.call_step.checklist_id
+    ]
+    if not tasks:
+        return
+    slots = [task.contribution for task in tasks if task.contribution is not None]
+    contributions.prefetch_answers(slots)
+    questions = {}
+    for slot in slots:
+        questions.update(slot._checklist_questions)
+    questions.update(
+        contributions.form_questions(
+            {task.instance.call_step.checklist_id for task in tasks} - set(questions)
+        )
+    )
+    for task in tasks:
+        checklist = task.instance.call_step.checklist
+        task.progress = _progress_of(
+            checklist, task.contribution, questions[checklist.pk]
+        )
+
+
+def _progress_of(checklist, slot, questions):
+    """``Progress`` of ``slot``'s answers to ``checklist``; of none without
+    a slot. Read from the latest answers exactly as the form shows them and
+    submitting it checks them (``Checklist.get_progress``): an answer row
+    counts whatever it holds, so ``answered`` equals ``required`` once the
+    form would be accepted."""
+    completion = slot.get_checklist_completion(checklist) if slot else None
+    answers = contributions.latest_answers(completion) if completion else {}
+    progress = checklist.get_progress(answers, questions)
+    shown = progress.visible_question_ids
+    required = {
+        question.id
+        for question in questions
+        if question.id in shown and question.is_required_for(answers, shown)
+    }
+    return Progress(
+        status=ProgressStatuses.DRAFT if answers else ProgressStatuses.NOT_STARTED,
+        answered=len(required - progress.unanswered_required_question_ids),
+        required=len(required),
+        last_saved_at=max(
+            (answer.modified for answer in answers.values()), default=None
+        ),
+    )
 
 
 class Due:
