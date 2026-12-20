@@ -6910,7 +6910,7 @@ class OpenStackBackupSerializer(structure_serializers.BaseResourceActionSerializ
             backup.snapshots.add(snapshot)
 
 
-def load_floating_ip_instances(floating_ips, ctx) -> dict[int, dict[str, str]]:
+def load_floating_ip_instances(floating_ips, ctx) -> dict[int, dict]:
     """The instance each floating IP is attached to, through the port of the
     floating IP with the same backend id and address, in one query."""
     wanted = [fip for fip in floating_ips if fip.backend_id and fip.address]
@@ -6930,7 +6930,7 @@ def load_floating_ip_instances(floating_ips, ctx) -> dict[int, dict[str, str]]:
         instance = getattr(matches[0].port, "instance", None) if matches else None
         if len(matches) == 1 and instance is not None:
             instances[fip.pk] = {
-                "uuid": instance.uuid.hex,
+                "uuid": instance.uuid,
                 "name": instance.name,
                 "url": reverse(
                     "openstack-instance-detail",
@@ -6941,7 +6941,7 @@ def load_floating_ip_instances(floating_ips, ctx) -> dict[int, dict[str, str]]:
     return instances
 
 
-def _instance_field(key: str) -> contributions.Projection[dict[str, str]]:
+def _instance_field(key: str) -> contributions.Projection[dict]:
     return contributions.Projection(
         serializers.CharField(read_only=True, allow_null=True),
         get=lambda instance: instance[key],
@@ -6952,7 +6952,10 @@ FLOATING_IP_INSTANCE = contributions.Contribution(
     key="openstack.floating_ip_instance",
     load=load_floating_ip_instances,
     fields={
-        "instance_uuid": _instance_field("uuid"),
+        "instance_uuid": contributions.Projection(
+            contributions.ValueField(schema=serializers.CharField(allow_null=True)),
+            get=lambda instance: instance["uuid"],
+        ),
         "instance_name": _instance_field("name"),
         "instance_url": _instance_field("url"),
     },
