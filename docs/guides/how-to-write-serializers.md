@@ -475,9 +475,6 @@ An object `load` leaves out shows the `default`; never query per object in a
 projection. The target must use `AugmentedSerializerMixin`. See
 [Field contributions](field-contributions.md) for the rules and the design.
 
-`pre_serializer_fields` still adds fields to serializers that have not been
-migrated; do not use it for a new field.
-
 ## Standard Meta Class Configuration
 
 ### Complete Meta Example

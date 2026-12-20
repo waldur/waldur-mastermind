@@ -10,11 +10,13 @@ from rest_framework.filters import BaseFilterBackend
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.serializers import ListSerializer
 
-from waldur_core.core import access
-from waldur_core.core import signals as core_signals
+from waldur_core.core import access, contributions
 from waldur_core.core.openapi_inspector import WaldurOpenApiInspector
 from waldur_core.core.permissions import ActionsPermission
-from waldur_core.core.serializers import RestrictedSerializerMixin
+from waldur_core.core.serializers import (
+    AugmentedSerializerMixin,
+    RestrictedSerializerMixin,
+)
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import permission_factory
 
@@ -209,24 +211,30 @@ class _TestSerializer(RestrictedSerializerMixin, serializers.ModelSerializer):
         fields = ("id", "name", "url")
 
 
-class _TestSerializerWithSignalFields(
-    RestrictedSerializerMixin, serializers.ModelSerializer
+class _TestSerializerWithContributedFields(
+    AugmentedSerializerMixin, RestrictedSerializerMixin, serializers.Serializer
 ):
-    """Test serializer that will have signal-based fields added."""
+    """Test serializer that will have contributed fields added."""
 
-    class Meta:
-        model = Mock()
-        fields = ("id", "name", "url")
-
-
-def add_test_signal_fields(sender, fields, **kwargs):
-    """Signal handler that adds test fields."""
-    fields["signal_field_1"] = serializers.SerializerMethodField()
-    fields["signal_field_2"] = serializers.ReadOnlyField()
+    id = serializers.IntegerField(read_only=True)
+    name = serializers.CharField(read_only=True)
+    url = serializers.URLField(read_only=True)
 
 
-class TestWaldurOpenApiInspectorSignalFields(unittest.TestCase):
-    """Test cases for WaldurOpenApiInspector signal-based field inclusion."""
+_TEST_CONTRIBUTION = contributions.Contribution(
+    key="test.contributed_fields",
+    load=lambda objects, ctx: {},
+    fields={
+        "contributed_field_1": contributions.Projection(
+            serializers.CharField(read_only=True)
+        ),
+        "contributed_field_2": contributions.Projection(serializers.ReadOnlyField()),
+    },
+)
+
+
+class TestWaldurOpenApiInspectorContributedFields(unittest.TestCase):
+    """Test cases for WaldurOpenApiInspector contributed field inclusion."""
 
     def setUp(self):
         """Set up test fixtures."""
@@ -235,7 +243,7 @@ class TestWaldurOpenApiInspectorSignalFields(unittest.TestCase):
         self.inspector.path = "/api/test/"
 
     def test_get_override_parameters_basic_serializer(self):
-        """Test that basic serializer without signals works correctly."""
+        """Test that basic serializer without contributions works correctly."""
         # Mock the get_response_serializers method
         serializer = _TestSerializer()
         self.inspector.get_response_serializers = Mock(return_value=serializer)
@@ -247,17 +255,13 @@ class TestWaldurOpenApiInspectorSignalFields(unittest.TestCase):
         self.assertEqual(result[0].name, RestrictedSerializerMixin.FIELDS_PARAM_NAME)
         self.assertEqual(set(result[0].enum), {"id", "name", "url"})
 
-    def test_get_override_parameters_with_signal_fields(self):
-        """Test that signal-based fields are included in field options."""
-        # Connect our test signal handler
-        core_signals.pre_serializer_fields.connect(
-            sender=_TestSerializerWithSignalFields,
-            receiver=add_test_signal_fields,
-        )
-
-        try:
-            # Mock the get_response_serializers method
-            serializer = _TestSerializerWithSignalFields()
+    def test_get_override_parameters_with_contributed_fields(self):
+        """Test that contributed fields are included in field options."""
+        with contributions.registry.override():
+            contributions.register(
+                _TestSerializerWithContributedFields, _TEST_CONTRIBUTION
+            )
+            serializer = _TestSerializerWithContributedFields()
             self.inspector.get_response_serializers = Mock(return_value=serializer)
 
             result = self.inspector.get_override_parameters()
@@ -268,28 +272,22 @@ class TestWaldurOpenApiInspectorSignalFields(unittest.TestCase):
                 result[0].name, RestrictedSerializerMixin.FIELDS_PARAM_NAME
             )
 
-            # Should include both Meta fields and signal-added fields
-            expected_fields = {"id", "name", "url", "signal_field_1", "signal_field_2"}
+            expected_fields = {
+                "id",
+                "name",
+                "url",
+                "contributed_field_1",
+                "contributed_field_2",
+            }
             self.assertEqual(set(result[0].enum), expected_fields)
 
-        finally:
-            # Clean up signal connection
-            core_signals.pre_serializer_fields.disconnect(
-                sender=_TestSerializerWithSignalFields,
-                receiver=add_test_signal_fields,
-            )
-
     def test_get_override_parameters_with_list_serializer(self):
-        """Test that signal fields work with ListSerializer wrapper."""
-        # Connect our test signal handler
-        core_signals.pre_serializer_fields.connect(
-            sender=_TestSerializerWithSignalFields,
-            receiver=add_test_signal_fields,
-        )
-
-        try:
-            # Create a ListSerializer wrapper
-            child_serializer = _TestSerializerWithSignalFields()
+        """Test that contributed fields work with ListSerializer wrapper."""
+        with contributions.registry.override():
+            contributions.register(
+                _TestSerializerWithContributedFields, _TEST_CONTRIBUTION
+            )
+            child_serializer = _TestSerializerWithContributedFields()
             list_serializer = ListSerializer(child=child_serializer)
 
             self.inspector.get_response_serializers = Mock(return_value=list_serializer)
@@ -299,16 +297,14 @@ class TestWaldurOpenApiInspectorSignalFields(unittest.TestCase):
             self.assertEqual(len(result), 1)
             self.assertIsInstance(result[0], OpenApiParameter)
 
-            # Should include both Meta fields and signal-added fields
-            expected_fields = {"id", "name", "url", "signal_field_1", "signal_field_2"}
+            expected_fields = {
+                "id",
+                "name",
+                "url",
+                "contributed_field_1",
+                "contributed_field_2",
+            }
             self.assertEqual(set(result[0].enum), expected_fields)
-
-        finally:
-            # Clean up signal connection
-            core_signals.pre_serializer_fields.disconnect(
-                sender=_TestSerializerWithSignalFields,
-                receiver=add_test_signal_fields,
-            )
 
     def test_get_override_parameters_non_get_method(self):
         """Test that non-GET methods return empty parameters."""
@@ -336,7 +332,9 @@ class TestWaldurOpenApiInspectorSignalFields(unittest.TestCase):
 
         # Mock a serializer class that raises an exception during instantiation
         class ProblematicSerializer(
-            RestrictedSerializerMixin, serializers.ModelSerializer
+            AugmentedSerializerMixin,
+            RestrictedSerializerMixin,
+            serializers.ModelSerializer,
         ):
             def __init__(self, *args, **kwargs):
                 raise ValueError("Test exception")
@@ -345,14 +343,8 @@ class TestWaldurOpenApiInspectorSignalFields(unittest.TestCase):
                 model = Mock()
                 fields = ("id", "name", "url")
 
-        # Connect signal handler for this serializer
-        core_signals.pre_serializer_fields.connect(
-            sender=ProblematicSerializer,
-            receiver=add_test_signal_fields,
-        )
-
-        try:
-            # Mock get_response_serializers to return an instance that will trigger fallback
+        with contributions.registry.override():
+            contributions.register(ProblematicSerializer, _TEST_CONTRIBUTION)
             mock_instance = Mock()
             mock_instance.__class__ = ProblematicSerializer
             self.inspector.get_response_serializers = Mock(return_value=mock_instance)
@@ -360,16 +352,15 @@ class TestWaldurOpenApiInspectorSignalFields(unittest.TestCase):
             result = self.inspector.get_override_parameters()
 
             self.assertEqual(len(result), 1)
-            # Should include Meta fields + signal fields even in fallback mode
-            expected_fields = {"id", "name", "url", "signal_field_1", "signal_field_2"}
+            # Should include Meta fields + contributed fields even in fallback mode
+            expected_fields = {
+                "id",
+                "name",
+                "url",
+                "contributed_field_1",
+                "contributed_field_2",
+            }
             self.assertEqual(set(result[0].enum), expected_fields)
-
-        finally:
-            # Clean up signal connection
-            core_signals.pre_serializer_fields.disconnect(
-                sender=ProblematicSerializer,
-                receiver=add_test_signal_fields,
-            )
 
     def test_get_override_parameters_with_all_fields_meta(self):
         """Test behavior with Meta.fields = '__all__'."""
@@ -504,8 +495,8 @@ class TestRealWorldSerializers(unittest.TestCase):
         self.inspector.method = "GET"
         self.inspector.path = "/api/test/"
 
-    def test_project_serializer_includes_signal_fields(self):
-        """Test that ProjectSerializer includes billing and invoice signal fields."""
+    def test_project_serializer_includes_contributed_fields(self):
+        """Test that ProjectSerializer includes billing and invoice contributed fields."""
         from waldur_core.structure.serializers import ProjectSerializer
 
         # Mock the get_response_serializers method
@@ -517,7 +508,7 @@ class TestRealWorldSerializers(unittest.TestCase):
         self.assertEqual(len(result), 1)
         field_enum = set(result[0].enum)
 
-        # Check that signal-based fields are included
+        # Check that contributed fields are included
         self.assertIn("billing_price_estimate", field_enum)
         self.assertIn("project_credit", field_enum)
 
@@ -527,7 +518,7 @@ class TestRealWorldSerializers(unittest.TestCase):
         self.assertIn("url", field_enum)
 
     def test_customer_serializer_includes_billing_fields(self):
-        """Test that CustomerSerializer includes billing signal fields."""
+        """Test that CustomerSerializer includes billing contributed fields."""
         from waldur_core.structure.serializers import CustomerSerializer
 
         # Mock the get_response_serializers method
@@ -539,7 +530,7 @@ class TestRealWorldSerializers(unittest.TestCase):
         self.assertEqual(len(result), 1)
         field_enum = set(result[0].enum)
 
-        # Check that billing signal-based fields are included
+        # Check that billing contributed fields are included
         self.assertIn("billing_price_estimate", field_enum)
 
         # Check that regular Meta fields are also included

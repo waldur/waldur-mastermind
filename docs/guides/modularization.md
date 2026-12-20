@@ -279,8 +279,8 @@ when you touch its code.
 
 | From → to | What it is | Way out |
 |-----------|------------|---------|
-| `resources` → `usage`, `orders` → `usage` | `Resource.spending_limits` is validated and shown through `usage.spending_limits`; `resources.limits` reads `ComponentQuota`; resource handlers call usage handlers | `usage` fills the spending limit fields through `pre_serializer_fields`, answers quotas through a port, and connects its own handlers |
-| `resources` → `resource_projects`, `resources` → `accounts` | resource views and serializers list resource projects, team users with consent, and a provider user's roles | mixins from `resource_projects` and `accounts` on the composed resource viewset, serializer fields through `pre_serializer_fields` |
+| `resources` → `usage`, `orders` → `usage` | `Resource.spending_limits` is validated and shown through `usage.spending_limits`; `resources.limits` reads `ComponentQuota`; resource handlers call usage handlers | `usage` contributes the spending limit fields through `waldur_core.core.contributions`, answers quotas through a port, and connects its own handlers |
+| `resources` → `resource_projects`, `resources` → `accounts` | resource views and serializers list resource projects, team users with consent, and a provider user's roles | mixins from `resource_projects` and `accounts` on the composed resource viewset, serializer fields through `waldur_core.core.contributions` |
 | `catalog` → `offering_templates` (the foreign key `Offering.template`) | an offering records the template it was built from | the link moves to `offering_templates` |
 
 `orm_coupling_report.py --scope waldur_mastermind.marketplace` lists the ORM
@@ -526,8 +526,7 @@ views and admin actions itself, and the marketplace names none of them:
   buttons. The app's `ready()` calls that function: `django.contrib.admin`
   precedes every app, so autodiscovery has registered all admins by then,
   whatever the order of the apps after it. Importing the marketplace admin at
-  module level instead loads it, and the serializers it imports, out of turn,
-  which reorders fields that `pre_serializer_fields` receivers add.
+  module level instead loads it, and the serializers it imports, out of turn.
   `waldur_pid.admin` adds the DataCite actions to the offering admin.
   `marketplace_openstack.admin` adds "Restore OpenStack limits" and the
   lost-instances button to the resource admin. An `ExecutorAdminAction` added
@@ -693,9 +692,9 @@ adapters in one step without scanning multi-thousand-line modules:
   metrics check (M1).
 - **Helpers, tasks and handlers** go into the owning domain's `utils.py`,
   `tasks.py` and `handlers.py`.
-- **Code that registers on import** (`pre_serializer_fields` receivers,
-  `structure_filters` backends) sits at the bottom of the defining module, and
-  `MarketplaceConfig.ready()` imports that module so every process has it.
+- **Code that registers on import** (`structure_filters` backends) sits at the
+  bottom of the defining module, and `MarketplaceConfig.ready()` imports that
+  module so every process has it.
 
 ### Moving code between modules
 

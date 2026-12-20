@@ -42,7 +42,6 @@ from waldur_core.core import utils as core_utils
 from waldur_core.core.clean_html import clean_html_text
 from waldur_core.core.enums import ReauthenticationAction, ReauthenticationMethod
 from waldur_core.core.models import PersonalAccessToken, User, UserDetailsMatchMixin
-from waldur_core.core.signals import pre_serializer_fields
 from waldur_core.core.validators import (
     normalize_network_acl,
     validate_access_email_patterns,
@@ -608,19 +607,21 @@ class AugmentedSerializerMixin:
     1.  Add extra fields to serializer from dependent applications in a way
         that doesn't introduce circular dependencies.
 
-        To achieve this, dependent application should subscribe
-        to pre_serializer_fields signal and inject additional fields.
+        To achieve this, dependent applications register a Contribution with
+        waldur_core.core.contributions in their AppConfig.ready().
 
-        Example of signal handler implementation:
+        Example:
 
+        from waldur_core.core import contributions
         from waldur_core.structure.serializers import CustomerSerializer
 
-        def add_customer_name(sender, fields, **kwargs):
-            fields['customer_name'] = ReadOnlyField(source='customer.name')
-
-        pre_serializer_fields.connect(
-            handlers.add_customer_name,
-            sender=CustomerSerializer
+        contributions.register(
+            CustomerSerializer,
+            contributions.Contribution(
+                key="my_app.extra",
+                load=load_extra,
+                fields={"extra": contributions.Projection(serializers.CharField(read_only=True))},
+            ),
         )
 
     2.  Declaratively add attributes fields of related entities for ModelSerializers.
@@ -685,9 +686,6 @@ class AugmentedSerializerMixin:
     def get_fields(self):
         fields = super().get_fields()
         contributions.registry.extend_fields(self, fields)
-        pre_serializer_fields.send(
-            sender=self.__class__, fields=fields, serializer=self
-        )
 
         return protect_fields(self, fields)
 

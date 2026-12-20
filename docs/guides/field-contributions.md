@@ -166,9 +166,6 @@ Against:
   hand inside a getter. Those load per call, as before.
 - A field is replaced by an instance attribute. It is a narrow, tested use of
   Python, but it is not a DRF extension point.
-- Until every receiver is migrated there are two mechanisms. The signal stays
-  for non-field uses such as marking fields read-only per instance
-  (`marketplace_remote`), which should become a port of the owning context.
 
 ## What the prototype changes
 
@@ -303,12 +300,20 @@ took 16 → 40 queries, 7 → 7 now. The OpenAPI schema is unchanged.
   month. The list used to recompute `total` from invoice items and always
   count elapsed time, so list and detail could disagree.
 
-### Not migrated yet
+### Remote offering read-only fields and removal of `pre_serializer_fields`
 
-`marketplace_remote`'s read-only offering fields, which are a rule for writes
-rather than a field to show, are the signal's last receivers. `users_count`, a field of
-`CustomerSerializer` itself, still costs a query per row; it can become a
-contribution of `structure` to its own serializer.
+Migrated: `marketplace_remote`'s `mark_synced_fields_as_read_only` receivers on
+`OfferingOverviewUpdateSerializer` and `OfferingOptionsUpdateSerializer`. Both
+serializers now use `SyncedOfferingFieldsMixin`, which reads
+`PluginSpec.synced_offering_fields` (already declared by `marketplace_remote`).
+Removed: `waldur_core.core.signals.pre_serializer_fields` (`waldur_core/core/signals.py`),
+its emission in `AugmentedSerializerMixin.get_fields()`, and its fallback calls
+in `WaldurOpenApiInspector`.
+
+### Follow-ups
+
+`users_count`, a field of `CustomerSerializer` itself, still costs a query per
+row; it can become a contribution of `structure` to its own serializer.
 
 ## Checking a contribution
 

@@ -36,8 +36,8 @@ A contribution registered for a serializer applies to its subclasses. A
 contributed field is read-only, and its name may be neither a field the
 serializer already has nor another contribution's.
 
-This replaces ``pre_serializer_fields`` receivers that add a
-``SerializerMethodField`` and ``setattr`` its getter onto the sender.
+This replaced ``pre_serializer_fields`` receivers that added a
+``SerializerMethodField`` and ``setattr``ed its getter onto the sender.
 """
 
 from __future__ import annotations

@@ -4361,8 +4361,23 @@ class OfferingDescriptionUpdateSerializer(
         }
 
 
+class SyncedOfferingFieldsMixin:
+    """Marks fields the offering's plugin syncs from an external source as read-only."""
+
+    def get_fields(self):
+        fields = super().get_fields()
+        if self.instance is not None:
+            for field_name in plugins.manager.get_synced_offering_fields(
+                self.instance.type
+            ):
+                if field_name in fields:
+                    fields[field_name] = serializers.ReadOnlyField()
+        return fields
+
+
 class OfferingOverviewUpdateSerializer(
     ValidateOnlySerializerMixin,
+    SyncedOfferingFieldsMixin,
     core_serializers.SlugSerializerMixin,
     core_serializers.AugmentedSerializerMixin,
     serializers.HyperlinkedModelSerializer,
@@ -4392,7 +4407,9 @@ class OfferingOverviewUpdateSerializer(
 
 
 class OfferingOptionsUpdateSerializer(
-    ValidateOnlySerializerMixin, serializers.ModelSerializer
+    ValidateOnlySerializerMixin,
+    SyncedOfferingFieldsMixin,
+    serializers.ModelSerializer,
 ):
     written_by = "catalog.services.update_offering_options"
 
