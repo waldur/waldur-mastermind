@@ -262,6 +262,31 @@ def round_ids(user, role_name):
     )
 
 
+def rounds_by_holder(call, role_name) -> dict[int, set[int]]:
+    """``{user id: ids of the rounds of call they hold role_name for}``, for
+    every active holder at once: a grant on the call covers each of its
+    rounds, a grant on a round that round. Two queries however many
+    holders."""
+    call_ct, _round_ct = _content_types()
+    call_round_ids = set(
+        models.Round.objects.filter(call=call).values_list("pk", flat=True)
+    )
+    holders: dict[int, set[int]] = {}
+    grants = (
+        _grants(role_name)
+        .filter(_on_call_q(call.pk), user__is_active=True)
+        .values_list("user_id", "content_type_id", "object_id")
+        .distinct()
+    )
+    for user_id, content_type_id, object_id in grants:
+        rounds = holders.setdefault(user_id, set())
+        if content_type_id == call_ct.pk:
+            rounds |= call_round_ids
+        else:
+            rounds.add(object_id)
+    return holders
+
+
 def call_ids(user, role_name):
     """Ids of the calls ``user`` holds ``role_name`` on, or on a round of."""
     call_ct, round_ct = _content_types()

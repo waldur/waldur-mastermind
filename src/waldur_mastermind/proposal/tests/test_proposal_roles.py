@@ -8,7 +8,9 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from rest_framework import serializers, status, test
 
+from waldur_core.configuration.testing import override_config
 from waldur_core.core.models import Notification
+from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole, ProposalRole
 from waldur_core.permissions.utils import get_users, has_user
 from waldur_core.structure.tests import factories as structure_factories
@@ -21,7 +23,9 @@ from waldur_mastermind.proposal import (
 )
 from waldur_mastermind.proposal.enums import (
     STEP_KINDS_MAP,
+    COIDetectionMethods,
     COIStatuses,
+    COITypes,
     NotificationRuleRecipients,
     NotificationRuleTriggers,
     ProposalRoleEligibility,
@@ -1391,6 +1395,74 @@ class CandidateSearchTest(EvaluatorRoleTestMixin, test.APITestCase):
         self.assertTrue(rows)
         self.assertTrue(all(row["has_recorded_conflict"] is None for row in rows))
 
+    def test_the_conflicts_type_and_reason_are_for_those_overseeing_the_call(self):
+        profile = factories.ReviewerProfileFactory(user=self.panel_3)
+        factories.ConflictOfInterestFactory(
+            reviewer=profile,
+            proposal=self.proposal,
+            call=self.call,
+            coi_type=COITypes.INST_SAME,
+            evidence_description="Reviewer currently affiliated with Tartu",
+        )
+        # A settled conflict is not the one shown.
+        factories.ConflictOfInterestFactory(
+            reviewer=profile,
+            proposal=self.proposal,
+            call=self.call,
+            coi_type=COITypes.COAUTH_OLD,
+            status=COIStatuses.DISMISSED,
+        )
+        rows = {row["uuid"]: row for row in self.candidates(self.role)}
+        conflicted = rows[self.panel_3.uuid.hex]
+        self.assertTrue(conflicted["has_recorded_conflict"])
+        self.assertEqual(conflicted["conflict_type"], COITypes.INST_SAME)
+        self.assertEqual(
+            conflicted["conflict_reason"], "Reviewer currently affiliated with Tartu"
+        )
+        free = rows[self.panel_2.uuid.hex]
+        self.assertIsNone(free["conflict_type"])
+        self.assertIsNone(free["conflict_reason"])
+
+        # A completer who may not read conflicts reads none of it.
+        rows = self.candidates(self.role, by=self.panel_1)
+        self.assertTrue(rows)
+        for row in rows:
+            self.assertIsNone(row["has_recorded_conflict"])
+            self.assertIsNone(row["conflict_type"])
+            self.assertIsNone(row["conflict_reason"])
+
+    def test_the_latest_standing_conflict_is_shown(self):
+        profile = factories.ReviewerProfileFactory(user=self.panel_3)
+        for coi_type in (COITypes.INST_FORMER, COITypes.ROLE_NAMED):
+            factories.ConflictOfInterestFactory(
+                reviewer=profile,
+                proposal=self.proposal,
+                call=self.call,
+                coi_type=coi_type,
+            )
+        rows = {row["uuid"]: row for row in self.candidates(self.role)}
+        self.assertEqual(
+            rows[self.panel_3.uuid.hex]["conflict_type"], COITypes.ROLE_NAMED
+        )
+
+    def test_query_count_does_not_grow_with_conflicted_candidates(self):
+        self.client.force_authenticate(self.manager)
+        params = {"role_uuid": self.role.uuid.hex}
+        self.client.get(self.url, params)
+        with CaptureQueriesContext(connection) as few:
+            self.client.get(self.url, params)
+        for _ in range(5):
+            factories.ConflictOfInterestFactory(
+                reviewer=factories.ReviewerProfileFactory(user=self.panel_member()),
+                proposal=self.proposal,
+                call=self.call,
+            )
+        with CaptureQueriesContext(connection) as many:
+            response = self.client.get(self.url, params)
+        self.assertEqual(len(response.data), 8)
+        self.assertEqual(sum(1 for row in response.data if row["conflict_type"]), 5)
+        self.assertEqual(len(many), len(few))
+
     def test_query_count_does_not_grow_with_the_candidates(self):
         self.client.force_authenticate(self.manager)
         params = {"role_uuid": self.role.uuid.hex}
@@ -1505,3 +1577,162 @@ class EvaluatorStepMailLinkTest(EvaluatorRoleTestMixin, test.APITestCase):
         self.assertIn(f"proposals/{self.proposal.uuid.hex}/", holder_mail)
         self.assertNotIn("call-management", holder_mail)
         self.assertIn("call-management", bodies[(self.manager.email,)])
+
+
+class AssignmentConflictDetectionTest(EvaluatorRoleTestMixin, test.APITestCase):
+    """Assigning a role to someone with a reviewer profile runs automatic
+    conflict detection for the pair first."""
+
+    def setUp(self):
+        super().setUp()
+        self.reach_assignment_step()
+        self.organization = self.proposal.project.customer
+        self.profile = factories.ReviewerProfileFactory(user=self.panel_1)
+        factories.ReviewerAffiliationFactory(
+            reviewer_profile=self.profile,
+            organization=self.organization,
+            organization_name=self.organization.name,
+            end_date=None,
+        )
+        CallRole.MANAGER.add_permission(PermissionEnum.MANAGE_PROPOSAL_REVIEW)
+
+    def conflicts(self, user=None):
+        return models.ConflictOfInterest.objects.filter(
+            user=user or self.panel_1, proposal=self.proposal
+        )
+
+    def test_a_detected_conflict_is_recorded_and_refuses_the_assignment(self):
+        response = self.assign(self.panel_1)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        message = str(response.data["user"])
+        self.assertIn("same institution", message)
+        self.assertIn(
+            f"Reviewer currently affiliated with {self.organization.name}", message
+        )
+        # Recorded, and kept although the assignment was refused.
+        conflict = self.conflicts().get()
+        self.assertEqual(conflict.coi_type, COITypes.INST_SAME)
+        self.assertEqual(conflict.status, COIStatuses.PENDING)
+        self.assertEqual(conflict.detection_method, COIDetectionMethods.AUTOMATED)
+        self.assertEqual(conflict.reviewer, self.profile)
+        self.assertFalse(
+            proposal_roles.active_assignments(self.proposal)
+            .filter(user=self.panel_1)
+            .exists()
+        )
+
+        # Refused again for the same record, not a second one.
+        response = self.assign(self.panel_1)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.conflicts().count(), 1)
+
+    def test_once_the_call_team_dismisses_it_the_assignment_goes_through(self):
+        self.assign(self.panel_1)
+        conflict = self.conflicts().get()
+        self.client.force_authenticate(self.manager)
+        response = self.client.post(
+            factories.ConflictOfInterestFactory.get_url(conflict, "dismiss"),
+            {"status": COIStatuses.DISMISSED, "review_notes": "Another faculty."},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+        response = self.assign(self.panel_1)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertFalse(response.data["coi_declaration_only"])
+        # Detection did not record it again.
+        self.assertEqual(self.conflicts().count(), 1)
+        self.assertEqual(self.conflicts().get().status, COIStatuses.DISMISSED)
+
+    def test_a_waived_conflict_is_not_recorded_again(self):
+        self.assign(self.panel_1)
+        self.conflicts().update(status=COIStatuses.WAIVED)
+        response = self.assign(self.panel_1)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(self.conflicts().count(), 1)
+
+    def test_a_user_without_a_reviewer_profile_is_assigned_on_their_declaration(
+        self,
+    ):
+        response = self.assign(self.panel_2)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertTrue(response.data["coi_declaration_only"])
+        self.assertFalse(self.conflicts(self.panel_2).exists())
+
+    def test_a_profile_without_a_conflict_is_assigned(self):
+        profile = factories.ReviewerProfileFactory(user=self.panel_2)
+        factories.ReviewerAffiliationFactory(reviewer_profile=profile)
+        response = self.assign(self.panel_2)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertFalse(response.data["coi_declaration_only"])
+        self.assertFalse(self.conflicts(self.panel_2).exists())
+
+    @override_config(COI_DETECTION_ENABLED=False)
+    def test_nothing_is_detected_while_the_platform_turns_detection_off(self):
+        response = self.assign(self.panel_1)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertFalse(self.conflicts().exists())
+
+    def test_an_ineligible_user_is_refused_without_detecting(self):
+        outsider = structure_factories.UserFactory()
+        factories.ReviewerAffiliationFactory(
+            reviewer_profile=factories.ReviewerProfileFactory(user=outsider),
+            organization=self.organization,
+            end_date=None,
+        )
+        response = self.assign(outsider)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(self.conflicts(outsider).exists())
+
+    def test_a_completer_who_may_not_read_conflicts_is_refused_without_the_reason(
+        self,
+    ):
+        self.step.completer = ResponsibleRoles.PANEL_MEMBER
+        self.step.save()
+        refusal = "The user may not hold the role 'Rapporteur' on this proposal."
+        response = self.assign(self.panel_1, by=self.panel_2)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["user"], refusal)
+        # Recorded all the same, for the call team to settle.
+        self.assertEqual(self.conflicts().get().status, COIStatuses.PENDING)
+        # Someone not eligible is refused in the same words.
+        response = self.assign(structure_factories.UserFactory(), by=self.panel_2)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["user"], refusal)
+
+    def test_a_completer_assigning_anyone_does_not_run_detection(self):
+        """A role any user may hold: detection on a completer's say would
+        tell them about the profile of anyone they name."""
+        self.step.completer = ResponsibleRoles.PANEL_MEMBER
+        self.step.save()
+        external = self.any_user_role()
+        self.step.assigns_roles.add(external)
+        outsider = structure_factories.UserFactory()
+        factories.ReviewerAffiliationFactory(
+            reviewer_profile=factories.ReviewerProfileFactory(user=outsider),
+            organization=self.organization,
+            end_date=None,
+        )
+        response = self.assign(outsider, by=self.panel_2, role=external)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertFalse(self.conflicts(outsider).exists())
+
+    def test_a_call_manager_assigning_anyone_runs_detection(self):
+        external = self.any_user_role()
+        outsider = structure_factories.UserFactory()
+        factories.ReviewerAffiliationFactory(
+            reviewer_profile=factories.ReviewerProfileFactory(user=outsider),
+            organization=self.organization,
+            end_date=None,
+        )
+        response = self.assign(outsider, role=external)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.conflicts(outsider).get().coi_type, COITypes.INST_SAME)
+
+    def test_a_failing_detection_assigns_on_what_is_on_record(self):
+        with mock.patch(
+            "waldur_mastermind.proposal.coi_detection.run_coi_detection_for_pair",
+            side_effect=RuntimeError("odd profile data"),
+        ):
+            response = self.assign(self.panel_1)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertFalse(self.conflicts().exists())
