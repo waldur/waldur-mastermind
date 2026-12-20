@@ -1,8 +1,10 @@
+from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from waldur_core.core import contributions
 from waldur_core.core import signals as core_signals
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
@@ -12,13 +14,14 @@ from waldur_mastermind.marketplace.offering_merge import (
 )
 from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace.resources import models as resources_models
+from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace_openstack import metrics
 from waldur_mastermind.marketplace_openstack.utils import _apply_quotas
 from waldur_openstack import models as openstack_models
 from waldur_openstack import serializers as openstack_serializers
 
 from .options import IPMapping, OpenStackPluginOptions, OpenStackSecretOptions
-from .utils import get_external_ip
+from .utils import external_ip_mapper
 
 
 class MarketplaceTenantCreateSerializer(
@@ -54,52 +57,54 @@ class MarketplaceTenantCreateSerializer(
         pass
 
 
-def get_marketplace_resource_uuid(serializer, volume) -> str | None:
-    try:
-        resource = resources_models.Resource.objects.filter(scope=volume).get()
-        return resource.uuid.hex
-    except resources_models.Resource.DoesNotExist:
-        return
-
-
-def add_marketplace_resource_uuid(sender, fields, **kwargs):
-    """Add a marketplace resource UUID field to the serializer."""
-    fields["marketplace_resource_uuid"] = serializers.SerializerMethodField()
-    setattr(sender, "get_marketplace_resource_uuid", get_marketplace_resource_uuid)
-
-
-core_signals.pre_serializer_fields.connect(
-    sender=openstack_serializers.OpenStackNestedVolumeSerializer,
-    receiver=add_marketplace_resource_uuid,
+# The marketplace resource of a volume nested in an instance.
+NESTED_VOLUME_RESOURCE_UUID = contributions.Contribution(
+    key="marketplace_openstack.volume_resource_uuid",
+    load=resources_utils.load_marketplace_resources,
+    obj_key=resources_utils.scope_key,
+    fields={
+        "marketplace_resource_uuid": contributions.Projection(
+            serializers.CharField(read_only=True, allow_null=True),
+            get=lambda resource: resource.uuid.hex,
+        )
+    },
 )
 
 
-def get_router_external_ips(serializer, router) -> list[str] | None:
-    try:
-        if not (router.fixed_ips or router.tenant):
-            return
+def load_router_external_ips(routers, ctx):
+    """The external addresses of each router's fixed IPs, through the
+    external IP mapping of its tenant's offering."""
+    tenant_ids = {router.tenant_id for router in routers if router.tenant_id}
+    offering_by_tenant = {
+        resource.object_id: resource.offering
+        for resource in resources_models.Resource.objects.filter(
+            content_type=ContentType.objects.get_for_model(openstack_models.Tenant),
+            object_id__in=tenant_ids,
+        ).select_related("offering")
+    }
+    mappers = {}
+    external_ips = {}
+    for router in routers:
+        offering = offering_by_tenant.get(router.tenant_id)
+        if offering is None:
+            continue
+        if offering.pk not in mappers:
+            mappers[offering.pk] = external_ip_mapper(offering)
+        mapped = (mappers[offering.pk](ip) for ip in router.fixed_ips)
+        external_ips[router.pk] = [ip for ip in mapped if ip]
+    return external_ips
 
-        resource = resources_models.Resource.objects.filter(scope=router.tenant).get()
-        external_ips = []
 
-        for router_fixed_ip in router.fixed_ips:
-            external_ip = get_external_ip(resource.offering, router_fixed_ip)
-            external_ip and external_ips.append(external_ip)
-
-        return external_ips
-    except resources_models.Resource.DoesNotExist:
-        return
-
-
-def add_router_external_ips(sender, fields, **kwargs):
-    """Add router external IPs to the serializer."""
-    fields["offering_external_ips"] = serializers.SerializerMethodField()
-    setattr(sender, "get_offering_external_ips", get_router_external_ips)
-
-
-core_signals.pre_serializer_fields.connect(
-    sender=openstack_serializers.OpenStackRouterSerializer,
-    receiver=add_router_external_ips,
+ROUTER_EXTERNAL_IPS = contributions.Contribution(
+    key="marketplace_openstack.router_external_ips",
+    load=load_router_external_ips,
+    fields={
+        "offering_external_ips": contributions.Projection(
+            serializers.ListField(
+                child=serializers.CharField(), read_only=True, allow_null=True
+            )
+        )
+    },
 )
 
 

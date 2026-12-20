@@ -8,12 +8,19 @@ class RancherConfig(AppConfig):
     service_name = "Rancher"
 
     def ready(self):
+        from waldur_core.core import contributions
         from waldur_core.structure import models as structure_models
         from waldur_core.structure.registry import SupportedServices
+        from waldur_openstack import serializers as openstack_serializers
         from waldur_openstack.models import Instance
 
-        from . import handlers, models
+        from . import handlers, models, serializers
         from .backend import RancherBackend
+
+        contributions.register(
+            openstack_serializers.OpenStackInstanceSerializer,
+            serializers.INSTANCE_RANCHER_CLUSTER,
+        )
 
         SupportedServices.register_backend(RancherBackend)
 

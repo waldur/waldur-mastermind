@@ -218,14 +218,29 @@ def resource_findings(resource, settings: QosSettings | None, now=None):
 
 def resource_problems(resource) -> list[dict[str, Any]]:
     """What the resource's site agent did not carry out, as the API shows it."""
-    offering = resource.offering
-    if offering is None or offering.type != SITE_AGENT_OFFERING:
-        return []
-    return [
-        {"problem": finding.problem, "reason": finding.reason}
-        for finding in resource_findings(resource, qos_settings(offering))
-        if finding.problem != NOT_VERIFIABLE
-    ]
+    return resources_problems([resource])[resource.pk]
+
+
+def resources_problems(resources) -> dict[int, list[dict[str, Any]]]:
+    """``resource_problems`` of many resources, reading each offering's agent
+    configuration once."""
+    settings_by_offering: dict[int, QosSettings | None] = {}
+    problems = {}
+    for resource in resources:
+        offering = resource.offering
+        if offering is None or offering.type != SITE_AGENT_OFFERING:
+            problems[resource.pk] = []
+            continue
+        if offering.pk not in settings_by_offering:
+            settings_by_offering[offering.pk] = qos_settings(offering)
+        problems[resource.pk] = [
+            {"problem": finding.problem, "reason": finding.reason}
+            for finding in resource_findings(
+                resource, settings_by_offering[offering.pk]
+            )
+            if finding.problem != NOT_VERIFIABLE
+        ]
+    return problems
 
 
 def offerings_reached_by(offerings, object_type) -> set[int]:

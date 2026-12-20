@@ -399,11 +399,10 @@ class MarketplaceConfig(AppConfig):
             catalog_serializers.CUSTOMER_SERVICE_PROVIDER,
         )
 
-        for resource_serializer in BaseResourceSerializer.get_subclasses():
-            core_signals.pre_serializer_fields.connect(
-                sender=resource_serializer,
-                receiver=resources_utils.add_marketplace_offering,
-            )
+        # Every plugin resource serializer, subclasses declared later too.
+        contributions.register(
+            BaseResourceSerializer, resources_utils.MARKETPLACE_RESOURCE
+        )
 
         # Registered in one place, in this order, as the root filters module
         # did; catalog's filters module no longer imports resources'.
@@ -429,14 +428,9 @@ class MarketplaceConfig(AppConfig):
         # these domains. A signal's sender is the exact class, and subclasses
         # are declared in other apps too (booking's OfferingSerializer), some
         # after this runs, so one receiver checks the class on every call.
-        def add_resource_domain_fields(sender, fields, **kwargs):
-            if issubclass(sender, resources_serializers.ResourceSerializer):
-                site_agent_serializers.add_delivery_problems(sender, fields, **kwargs)
-
-        core_signals.pre_serializer_fields.connect(
-            add_resource_domain_fields,
-            weak=False,
-            dispatch_uid="waldur_mastermind.marketplace.add_resource_domain_fields",
+        contributions.register(
+            resources_serializers.ResourceSerializer,
+            site_agent_serializers.RESOURCE_DELIVERY_PROBLEMS,
         )
 
         def add_offering_domain_fields(sender, fields, **kwargs):

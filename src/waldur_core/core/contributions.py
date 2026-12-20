@@ -105,7 +105,7 @@ class Projection[R]:
     default: Any = None
 
 
-type Loader[T, R] = Callable[[Sequence[T], RenderContext], Mapping[Hashable, R]]
+type Loader[T, R] = Callable[[Sequence[T], RenderContext], Mapping[Any, R]]
 
 
 # Compared and hashed by identity: one object per registered contribution.

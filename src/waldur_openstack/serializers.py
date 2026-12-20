@@ -28,10 +28,9 @@ from netaddr import AddrFormatError, IPNetwork, all_matching_cidrs
 from rest_framework import serializers
 from rest_framework.reverse import reverse
 
-from waldur_core.core import access
+from waldur_core.core import access, contributions
 from waldur_core.core import models as core_models
 from waldur_core.core import serializers as core_serializers
-from waldur_core.core import signals as core_signals
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.permissions import has_staff_access
@@ -6911,67 +6910,52 @@ class OpenStackBackupSerializer(structure_serializers.BaseResourceActionSerializ
             backup.snapshots.add(snapshot)
 
 
-def get_instance(openstack_floating_ip) -> models.Instance | None:
-    # cache openstack instance on openstack floating_ip instance
-    if hasattr(openstack_floating_ip, "_instance"):
-        return openstack_floating_ip._instance
-    if not openstack_floating_ip.backend_id or not openstack_floating_ip.address:
-        openstack_floating_ip._instance = None
-        return
-    try:
-        floating_ip = models.FloatingIP.objects.exclude(port__isnull=True).get(
-            backend_id=openstack_floating_ip.backend_id,
-            address=openstack_floating_ip.address,
+def load_floating_ip_instances(floating_ips, ctx) -> dict[int, dict[str, str]]:
+    """The instance each floating IP is attached to, through the port of the
+    floating IP with the same backend id and address, in one query."""
+    wanted = [fip for fip in floating_ips if fip.backend_id and fip.address]
+    attached = collections.defaultdict(list)
+    for fip in (
+        models.FloatingIP.objects.exclude(port__isnull=True)
+        .filter(
+            backend_id__in={fip.backend_id for fip in wanted},
+            address__in={fip.address for fip in wanted},
         )
-    except models.FloatingIP.DoesNotExist:
-        openstack_floating_ip._instance = None
-    else:
-        instance = getattr(floating_ip.port, "instance", None)
-        openstack_floating_ip._instance = instance
-        return instance
+        .select_related("port__instance")
+    ):
+        attached[fip.backend_id, fip.address].append(fip)
+    instances = {}
+    for fip in wanted:
+        matches = attached.get((fip.backend_id, fip.address), [])
+        instance = getattr(matches[0].port, "instance", None) if matches else None
+        if len(matches) == 1 and instance is not None:
+            instances[fip.pk] = {
+                "uuid": instance.uuid.hex,
+                "name": instance.name,
+                "url": reverse(
+                    "openstack-instance-detail",
+                    kwargs={"uuid": instance.uuid.hex},
+                    request=ctx.request,
+                ),
+            }
+    return instances
 
 
-def get_instance_attr(openstack_floating_ip: models.FloatingIP, name) -> str | None:
-    instance = get_instance(openstack_floating_ip)
-    return getattr(instance, name, None)
+def _instance_field(key: str) -> contributions.Projection[dict[str, str]]:
+    return contributions.Projection(
+        serializers.CharField(read_only=True, allow_null=True),
+        get=lambda instance: instance[key],
+    )
 
 
-def get_instance_uuid(
-    serializer, openstack_floating_ip: models.FloatingIP
-) -> str | None:
-    return get_instance_attr(openstack_floating_ip, "uuid")
-
-
-def get_instance_name(
-    serializer, openstack_floating_ip: models.FloatingIP
-) -> str | None:
-    return get_instance_attr(openstack_floating_ip, "name")
-
-
-def get_instance_url(
-    serializer, openstack_floating_ip: models.FloatingIP
-) -> str | None:
-    instance = get_instance(openstack_floating_ip)
-    if instance:
-        return reverse(
-            "openstack-instance-detail",
-            kwargs={"uuid": instance.uuid.hex},
-            request=serializer.context["request"],
-        )
-
-
-def add_instance_fields(sender, fields, **kwargs):
-    """Add instance-related fields to the serializer."""
-    fields["instance_uuid"] = serializers.SerializerMethodField()
-    setattr(sender, "get_instance_uuid", get_instance_uuid)
-    fields["instance_name"] = serializers.SerializerMethodField()
-    setattr(sender, "get_instance_name", get_instance_name)
-    fields["instance_url"] = serializers.SerializerMethodField()
-    setattr(sender, "get_instance_url", get_instance_url)
-
-
-core_signals.pre_serializer_fields.connect(
-    add_instance_fields, sender=OpenStackFloatingIPSerializer
+FLOATING_IP_INSTANCE = contributions.Contribution(
+    key="openstack.floating_ip_instance",
+    load=load_floating_ip_instances,
+    fields={
+        "instance_uuid": _instance_field("uuid"),
+        "instance_name": _instance_field("name"),
+        "instance_url": _instance_field("url"),
+    },
 )
 
 

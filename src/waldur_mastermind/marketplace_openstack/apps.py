@@ -47,6 +47,7 @@ class MarketplaceOpenStackConfig(AppConfig):
     verbose_name = "Marketplace OpenStack"
 
     def ready(self):
+        from waldur_core.core import contributions
         from waldur_core.core import events as domain_events
         from waldur_core.quotas import models as quota_models
         from waldur_core.structure import events as structure_events
@@ -63,6 +64,7 @@ class MarketplaceOpenStackConfig(AppConfig):
         from waldur_openstack import events as openstack_events
         from waldur_openstack import executors as openstack_executors
         from waldur_openstack import models as openstack_models
+        from waldur_openstack import serializers as openstack_serializers
         from waldur_openstack.apps import OpenStackConfig
 
         from . import (
@@ -102,6 +104,15 @@ class MarketplaceOpenStackConfig(AppConfig):
         )
         resources_handlers.connect_resource_metadata_handlers(*resource_models)
         resources_handlers.connect_resource_handlers(*resource_models)
+
+        contributions.register(
+            openstack_serializers.OpenStackNestedVolumeSerializer,
+            serializers.NESTED_VOLUME_RESOURCE_UUID,
+        )
+        contributions.register(
+            openstack_serializers.OpenStackRouterSerializer,
+            serializers.ROUTER_EXTERNAL_IPS,
+        )
 
         manager.register(
             PluginSpec(

@@ -14,8 +14,8 @@ class OpenStackConfig(AppConfig):
     service_name = "OpenStack"
 
     def ready(self):
+        from waldur_core.core import contributions, identity_events
         from waldur_core.core import events as domain_events
-        from waldur_core.core import identity_events
         from waldur_core.core import models as core_models
         from waldur_core.permissions import signals as permission_signals
         from waldur_core.quotas.fields import QuotaField, TotalQuotaField
@@ -25,6 +25,12 @@ class OpenStackConfig(AppConfig):
         from waldur_core.structure.registry import SupportedServices
 
         from . import handlers
+        from . import serializers as openstack_serializers
+
+        contributions.register(
+            openstack_serializers.OpenStackFloatingIPSerializer,
+            openstack_serializers.FLOATING_IP_INSTANCE,
+        )
 
         Tenant = self.get_model("Tenant")
         Network = self.get_model("Network")

@@ -188,6 +188,31 @@ counts stay flat (staff 12 → 13, a project manager 15 → 14, for any page
 size); what changed is who knows what. Each app now loads, conceals and
 documents its own figure, and `structure` names none of them.
 
+### Resources
+
+Migrated: the eleven `marketplace_*` fields every plugin resource serializer
+shows (on `BaseResourceSerializer`, which replaces the loop over
+`get_subclasses()` that missed classes declared after it), `delivery_problems`
+(site_agent, staff and support only, on `ResourceSerializer`, which replaces a
+receiver that checked `issubclass` on every serializer), a nested volume's
+`marketplace_resource_uuid` and a router's `offering_external_ips`
+(marketplace_openstack), a floating IP's `instance_*` (openstack) and an
+instance's `rancher_cluster` (rancher). `get_external_ip()` now reads an
+offering's subnets and mapping once for all its addresses
+(`external_ip_mapper()`).
+
+Each of the eleven marketplace fields ran its own
+`Resource.objects.get(scope=...)`. A staff user, page of 2 and of 8:
+
+| | before | after |
+|---|---|---|
+| `openstack-instances` with nested volumes and `rancher_cluster` | 71 → 257 queries (+31 per row) | 14 → 14 |
+| `openstack-volumes` | 26 → 92 (+11) | 5 → 5 |
+| `openstack-routers` | 14 → 44 (+5) | 7 → 7 |
+| `openstack-floating-ips` | 10 → 28 (+3) | 5 → 5 |
+
+The OpenAPI schema of these serializers is unchanged.
+
 ### Visible differences, to review
 
 - The contributed fields come after the serializer's own, ordered by
@@ -206,10 +231,13 @@ documents its own figure, and `structure` names none of them.
 
 ### Not migrated yet
 
-The estimated cost policy serializers (`billing_price_estimate` through the
-signal), offering details (`catalog.detail_loaders`), resource serializers,
+The estimated cost policy serializers and the provider's customer
+serializers (`billing_price_estimate` through the signal), offering details
+(`catalog.detail_loaders`, slots in `Meta.fields`),
 `OrderDetailsSerializer.page_loaders` (one more per-page loader registry),
-and the rest counted in `modularization.md`. `users_count`, a field of
+`AdminAnnouncementSerializer` and `UserMeSerializer`, and
+`marketplace_remote`'s read-only offering fields, which are a rule for writes
+rather than a field to show. `users_count`, a field of
 `CustomerSerializer` itself, still costs a query per row; it can become a
 contribution of `structure` to its own serializer.
 

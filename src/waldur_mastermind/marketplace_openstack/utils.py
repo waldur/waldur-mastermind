@@ -1563,23 +1563,36 @@ def _map_ipv4_via_cidr(ip_addr: ipaddress.IPv4Address, public_cidr: str):
 
 
 def get_external_ip(offering, floating_ip_address):
-    try:
-        return _get_external_ip(offering, floating_ip_address)
-    except (ValueError, KeyError, TypeError) as e:
-        # A malformed CIDR in an external subnet or in the offering's
-        # ipv4_external_ip_mapping must not abort the pull that saved the
-        # router, port or floating IP this is computed for.
-        logger.warning(
-            "Unable to map %s through the external IP mapping of offering %s: %s",
-            floating_ip_address,
-            offering.uuid,
-            e,
-        )
-        return None
+    return external_ip_mapper(offering)(floating_ip_address)
 
 
-def _get_external_ip(offering, floating_ip_address):
-    ip_addr = ipaddress.ip_address(floating_ip_address)
+def external_ip_mapper(offering):
+    """``get_external_ip`` for many addresses of one offering: its external
+    subnets and IPv4 mapping are read once, on the first address."""
+    tables = []
+
+    def map_ip(floating_ip_address):
+        try:
+            ip_addr = ipaddress.ip_address(floating_ip_address)
+            if not tables:
+                tables.append(_external_ip_tables(offering))
+            return _map_external_ip(ip_addr, *tables[0])
+        except (ValueError, KeyError, TypeError) as e:
+            # A malformed CIDR in an external subnet or in the offering's
+            # ipv4_external_ip_mapping must not abort the pull that saved the
+            # router, port or floating IP this is computed for.
+            logger.warning(
+                "Unable to map %s through the external IP mapping of offering %s: %s",
+                floating_ip_address,
+                offering.uuid,
+                e,
+            )
+            return None
+
+    return map_ip
+
+
+def _external_ip_tables(offering):
     external_subnets = (
         list(
             openstack_models.ExternalSubnet.objects.filter(
@@ -1599,6 +1612,10 @@ def _get_external_ip(offering, floating_ip_address):
         (entry.floating_ip, entry.external_ip)
         for entry in OpenStackSecretOptions.of(offering).ipv4_external_ip_mapping
     )
+    return external_subnets, mappings
+
+
+def _map_external_ip(ip_addr, external_subnets, mappings):
     if not mappings:
         return None
 

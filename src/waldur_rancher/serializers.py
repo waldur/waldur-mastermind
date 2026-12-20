@@ -1,16 +1,16 @@
+from collections import defaultdict
 from typing import cast
 
 from django.conf import settings
 from django.core import validators as django_validators
-from django.core.exceptions import MultipleObjectsReturned
 from django.db import transaction
 from django.db.models import QuerySet
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import exceptions, serializers
 
+from waldur_core.core import contributions
 from waldur_core.core import serializers as core_serializers
-from waldur_core.core import signals as core_signals
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.validators import (
     BackendURLValidator,
@@ -21,7 +21,6 @@ from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_core.structure.models import Project, ServiceSettings, VirtualMachine
 from waldur_openstack import models as openstack_models
-from waldur_openstack import serializers as openstack_serializers
 from waldur_openstack.serializers import (
     _validate_instance_security_groups,
     validate_security_group_rule,
@@ -1452,31 +1451,45 @@ class RancherClusterReference(serializers.ModelSerializer):
         fields = ("uuid", "name", "marketplace_uuid")
 
 
-@extend_schema_field(RancherClusterReference(allow_null=True))
-def get_rancher_cluster_for_openstack_instance(
-    serializer, scope: openstack_models.Instance
-):
-    request = serializer.context["request"]
-    queryset = filter_queryset_for_user(models.Cluster.objects.all(), request.user)
-    try:
-        if not models.Node.objects.filter(instance=scope).exists():
-            return
+def load_instance_rancher_clusters(instances, ctx):
+    """The Rancher cluster of each instance that is a cluster node: the one
+    cluster of its tenant the user sees, if there is exactly one."""
+    if ctx.request is None:
+        return {}
+    nodes = set(
+        models.Node.objects.filter(
+            instance_id__in=[instance.pk for instance in instances]
+        ).values_list("instance_id", flat=True)
+    )
+    tenant_ids = {instance.tenant_id for instance in instances if instance.pk in nodes}
+    if not tenant_ids:
+        return {}
+    clusters = defaultdict(list)
+    for cluster in filter_queryset_for_user(
+        models.Cluster.objects.all(), ctx.request.user
+    ).filter(tenant_id__in=tenant_ids):
+        clusters[cluster.tenant_id].append(cluster)
+    references = {
+        tenant_id: RancherClusterReference(found[0]).data
+        for tenant_id, found in clusters.items()
+        if len(found) == 1
+    }
+    return {
+        instance.pk: references[instance.tenant_id]
+        for instance in instances
+        if instance.pk in nodes and instance.tenant_id in references
+    }
 
-        cluster = queryset.filter(tenant=scope.tenant).get()
-    except (models.Cluster.DoesNotExist, MultipleObjectsReturned):
-        return None
-    return RancherClusterReference(cluster).data
 
-
-def add_rancher_cluster_to_openstack_instance(sender, fields, **kwargs):
-    """Add Rancher cluster information to OpenStack instance serializer."""
-    fields["rancher_cluster"] = serializers.SerializerMethodField()
-    setattr(sender, "get_rancher_cluster", get_rancher_cluster_for_openstack_instance)
-
-
-core_signals.pre_serializer_fields.connect(
-    sender=openstack_serializers.OpenStackInstanceSerializer,
-    receiver=add_rancher_cluster_to_openstack_instance,
+# The Rancher cluster an OpenStack instance is a node of.
+INSTANCE_RANCHER_CLUSTER = contributions.Contribution(
+    key="rancher.instance_cluster",
+    load=load_instance_rancher_clusters,
+    fields={
+        "rancher_cluster": contributions.Projection(
+            contributions.ValueField(schema=RancherClusterReference(allow_null=True))
+        )
+    },
 )
 
 

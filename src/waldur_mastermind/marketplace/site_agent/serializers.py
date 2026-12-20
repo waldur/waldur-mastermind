@@ -6,6 +6,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import exceptions as rf_exceptions
 from rest_framework import serializers
 
+from waldur_core.core import contributions
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core.permissions import has_support_access
 from waldur_core.core.validators import BackendURLValidator
@@ -174,19 +175,20 @@ def can_see_delivery_problems(serializer) -> bool:
     return request is not None and has_support_access(request)
 
 
-@extend_schema_field(DeliveryProblemSerializer(many=True, allow_null=True))
-def get_delivery_problems(serializer, resource):
-    """What the resource's site agent did not carry out; null for anyone but
-    staff and support, as is integration_status for those who may not see it."""
-    if not can_see_delivery_problems(serializer):
-        return None
-    return queries.resource_problems(resource)
-
-
-def add_delivery_problems(sender, fields, **kwargs):
-    """Add what the resource's site agent did not carry out."""
-    fields["delivery_problems"] = serializers.SerializerMethodField()
-    setattr(sender, "get_delivery_problems", get_delivery_problems)
+# What the resource's site agent did not carry out; null for anyone but staff
+# and support, as is integration_status for those who may not see it.
+RESOURCE_DELIVERY_PROBLEMS = contributions.Contribution(
+    key="site_agent.delivery_problems",
+    load=lambda resources, ctx: queries.resources_problems(resources),
+    visible=lambda ctx: ctx.request is not None and has_support_access(ctx.request),
+    fields={
+        "delivery_problems": contributions.Projection(
+            contributions.ValueField(
+                schema=DeliveryProblemSerializer(many=True, allow_null=True)
+            )
+        )
+    },
+)
 
 
 class BackendResourceSerializer(

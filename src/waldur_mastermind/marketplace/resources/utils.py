@@ -2,10 +2,11 @@ import datetime
 import logging
 import re
 from collections import defaultdict
+from collections.abc import Callable
 from decimal import Decimal
+from typing import Any
 
 from django.contrib.contenttypes.models import ContentType
-from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, Subquery
 from django.utils import timezone
@@ -15,6 +16,7 @@ from rest_framework import serializers, status
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 
+from waldur_core.core import contributions
 from waldur_core.core import events as domain_events
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
@@ -178,129 +180,71 @@ def get_resource_state(state):
     return mapping.get(state, ResourceStates.ERRED)
 
 
-def get_marketplace_offering_uuid(serializer, scope) -> str | None:
-    try:
-        return resources_models.Resource.objects.get(scope=scope).offering.uuid.hex
-    except ObjectDoesNotExist:
-        return
+def scope_key(scope):
+    """How a marketplace resource refers to its scope: content type and id."""
+    return ContentType.objects.get_for_model(scope).pk, scope.pk
 
 
-def get_marketplace_offering_plugin_options(serializer, scope) -> dict | None:
-    try:
-        return resources_models.Resource.objects.get(
-            scope=scope
-        ).offering.plugin_options
-    except ObjectDoesNotExist:
-        return
+def load_marketplace_resources(
+    scopes, ctx
+) -> dict[tuple[int, int], resources_models.Resource]:
+    """The marketplace resource of each plugin resource, in one query."""
+    ids_by_type = defaultdict(list)
+    for scope in scopes:
+        content_type_id, object_id = scope_key(scope)
+        ids_by_type[content_type_id].append(object_id)
+    if not ids_by_type:
+        return {}
+    in_scopes = Q()
+    for content_type_id, object_ids in ids_by_type.items():
+        in_scopes |= Q(content_type_id=content_type_id, object_id__in=object_ids)
+    resources = (
+        resources_models.Resource.objects.filter(in_scopes)
+        .select_related("offering__category", "plan")
+        # is_usage_based and is_limit_based resolve the offering's components.
+        .prefetch_related("offering__components")
+    )
+    return {
+        (resource.content_type_id, resource.object_id): resource
+        for resource in resources
+    }
 
 
-def get_marketplace_offering_name(serializer, scope) -> str | None:
-    try:
-        return resources_models.Resource.objects.get(scope=scope).offering.name
-    except ObjectDoesNotExist:
-        return
-
-
-def get_marketplace_offering_type(serializer, scope) -> str | None:
-    try:
-        return resources_models.Resource.objects.get(scope=scope).offering.type
-    except ObjectDoesNotExist:
-        return
-
-
-def get_marketplace_category_uuid(serializer, scope) -> str | None:
-    try:
-        return resources_models.Resource.objects.get(
-            scope=scope
-        ).offering.category.uuid.hex
-    except ObjectDoesNotExist:
-        return
-
-
-def get_marketplace_category_name(serializer, scope) -> str | None:
-    try:
-        return resources_models.Resource.objects.get(
-            scope=scope
-        ).offering.category.title
-    except ObjectDoesNotExist:
-        return
-
-
-def get_marketplace_resource_uuid(serializer, scope) -> str | None:
-    try:
-        return resources_models.Resource.objects.get(scope=scope).uuid.hex
-    except ObjectDoesNotExist:
-        return
-
-
-def get_marketplace_plan_uuid(serializer, scope) -> str | None:
-    try:
-        resource = resources_models.Resource.objects.get(scope=scope)
-        if resource.plan:
-            return resource.plan.uuid.hex
-    except ObjectDoesNotExist:
-        return
-
-
-def get_marketplace_resource_state(serializer, scope) -> str | None:
-    try:
-        return resources_models.Resource.objects.get(scope=scope).get_state_display()
-    except ObjectDoesNotExist:
-        return
-
-
-def get_is_usage_based(serializer, scope) -> bool | None:
-    try:
-        return resources_models.Resource.objects.get(scope=scope).is_usage_based
-    except ObjectDoesNotExist:
-        return
-
-
-def get_is_limit_based(serializer, scope) -> bool | None:
-    try:
-        return resources_models.Resource.objects.get(scope=scope).is_limit_based
-    except ObjectDoesNotExist:
-        return
-
-
-def add_marketplace_offering(sender, fields, **kwargs):
-    """Add marketplace offering related fields to the serializer."""
-    fields["marketplace_offering_uuid"] = serializers.SerializerMethodField()
-    setattr(sender, "get_marketplace_offering_uuid", get_marketplace_offering_uuid)
-
-    fields["marketplace_offering_name"] = serializers.SerializerMethodField()
-    setattr(sender, "get_marketplace_offering_name", get_marketplace_offering_name)
-
-    fields["marketplace_offering_type"] = serializers.SerializerMethodField()
-    setattr(sender, "get_marketplace_offering_type", get_marketplace_offering_type)
-
-    fields["marketplace_offering_plugin_options"] = serializers.SerializerMethodField()
-    setattr(
-        sender,
-        "get_marketplace_offering_plugin_options",
-        get_marketplace_offering_plugin_options,
+def _text(get: Callable[[resources_models.Resource], Any]):
+    return contributions.Projection(
+        serializers.CharField(read_only=True, allow_null=True), get=get
     )
 
-    fields["marketplace_category_uuid"] = serializers.SerializerMethodField()
-    setattr(sender, "get_marketplace_category_uuid", get_marketplace_category_uuid)
 
-    fields["marketplace_category_name"] = serializers.SerializerMethodField()
-    setattr(sender, "get_marketplace_category_name", get_marketplace_category_name)
+def _flag(get: Callable[[resources_models.Resource], Any]):
+    return contributions.Projection(
+        serializers.BooleanField(read_only=True, allow_null=True), get=get
+    )
 
-    fields["marketplace_resource_uuid"] = serializers.SerializerMethodField()
-    setattr(sender, "get_marketplace_resource_uuid", get_marketplace_resource_uuid)
 
-    fields["marketplace_plan_uuid"] = serializers.SerializerMethodField()
-    setattr(sender, "get_marketplace_plan_uuid", get_marketplace_plan_uuid)
-
-    fields["marketplace_resource_state"] = serializers.SerializerMethodField()
-    setattr(sender, "get_marketplace_resource_state", get_marketplace_resource_state)
-
-    fields["is_usage_based"] = serializers.SerializerMethodField()
-    setattr(sender, "get_is_usage_based", get_is_usage_based)
-
-    fields["is_limit_based"] = serializers.SerializerMethodField()
-    setattr(sender, "get_is_limit_based", get_is_limit_based)
+# The marketplace resource behind a plugin resource (an OpenStack instance,
+# say), shown on the plugin resource.
+MARKETPLACE_RESOURCE = contributions.Contribution(
+    key="marketplace.resource",
+    load=load_marketplace_resources,
+    obj_key=scope_key,
+    fields={
+        "marketplace_offering_uuid": _text(lambda r: r.offering.uuid.hex),
+        "marketplace_offering_name": _text(lambda r: r.offering.name),
+        "marketplace_offering_type": _text(lambda r: r.offering.type),
+        "marketplace_offering_plugin_options": contributions.Projection(
+            contributions.ValueField(schema=serializers.DictField(allow_null=True)),
+            get=lambda r: r.offering.plugin_options,
+        ),
+        "marketplace_category_uuid": _text(lambda r: r.offering.category.uuid.hex),
+        "marketplace_category_name": _text(lambda r: r.offering.category.title),
+        "marketplace_resource_uuid": _text(lambda r: r.uuid.hex),
+        "marketplace_plan_uuid": _text(lambda r: r.plan.uuid.hex if r.plan else None),
+        "marketplace_resource_state": _text(lambda r: r.get_state_display()),
+        "is_usage_based": _flag(lambda r: r.is_usage_based),
+        "is_limit_based": _flag(lambda r: r.is_limit_based),
+    },
+)
 
 
 class MoveResourceException(Exception):
