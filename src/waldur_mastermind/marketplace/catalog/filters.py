@@ -15,7 +15,7 @@ from drf_spectacular.utils import OpenApiParameter
 from rest_framework import exceptions as rf_exceptions
 from rest_framework.filters import BaseFilterBackend
 
-from waldur_core.core import access
+from waldur_core.core import access, filter_contributions
 from waldur_core.core import filters as core_filters
 from waldur_core.core.facets import Facet
 from waldur_core.core.filters import (
@@ -36,7 +36,7 @@ from waldur_core.structure.managers import (
     get_connected_projects,
     get_project_users,
 )
-from waldur_mastermind.marketplace import hooks, plugins
+from waldur_mastermind.marketplace import plugins
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import offering_resources, provider_accounts
 from waldur_mastermind.marketplace.catalog import utils as catalog_utils
@@ -207,24 +207,6 @@ class OfferingFilter(
             models_to_search=[structure_models.ServiceSettings]
         ),
         label="Scope UUID",
-    )
-    accessible_via_calls = django_filters.BooleanFilter(
-        label="Accessible via calls",
-        method="filter_accessible_via_calls",
-        help_text=(
-            "Deprecated: offerings accepted on an active call, regardless of "
-            "whether a proposal can actually be submitted for them. Use "
-            "open_for_proposals instead."
-        ),
-    )
-    open_for_proposals = django_filters.BooleanFilter(
-        label="Open for proposals",
-        method="filter_open_for_proposals",
-        help_text=(
-            "Offerings that can be requested through a call right now: accepted "
-            "on an active call with a round that is open, and covered by a "
-            "resource template when the call defines any."
-        ),
     )
     accessible = django_filters.BooleanFilter(
         label="Only offerings the current user can order",
@@ -400,31 +382,6 @@ class OfferingFilter(
         if not value:
             return queryset
         return queryset.filter_accessible_for_user(self.request.user)
-
-    def filter_accessible_via_calls(self, queryset, name, value):
-        # Deliberately loose and frozen: this filter is published API surface, so
-        # it keeps the meaning it shipped with. open_for_proposals is the one that
-        # answers "can a proposal be submitted for this offering right now".
-        if value is None:
-            return queryset
-
-        offerings_ids = hooks.offering_ids_in_active_calls()
-
-        if value:
-            return queryset.filter(id__in=offerings_ids)
-        else:
-            return queryset.exclude(id__in=offerings_ids)
-
-    def filter_open_for_proposals(self, queryset, name, value):
-        if value is None:
-            return queryset
-
-        offerings_ids = hooks.offering_ids_open_for_proposals()
-
-        if value:
-            return queryset.filter(id__in=offerings_ids)
-        else:
-            return queryset.exclude(id__in=offerings_ids)
 
     def filter_uuid_list(self, queryset, name, value):
         if not value:
@@ -760,53 +717,74 @@ class OfferingFileFilter(OfferingFilterMixin, django_filters.FilterSet):
         fields = []
 
 
-class ExternalOfferingFilterBackend(core_filters.ExternalFilterBackend):
-    pass
+def _filter_customers_by_service_provider(queryset, name, value):
+    customers = offering_resources.get().consumer_customer_ids(value.hex)
+    return queryset.filter(pk__in=customers)
 
 
-class ServiceProviderOfferingFilter(BaseFilterBackend):
-    def filter_queryset(self, request, queryset, view):
-        customer_uuid = request.query_params.get("service_provider_uuid")
+def _filter_customers_is_service_provider(queryset, name, value):
+    is_sp = Exists(
+        catalog_models.ServiceProvider.objects.filter(customer_id=OuterRef("pk"))
+    )
+    return queryset.filter(is_sp) if value else queryset.exclude(is_sp)
 
-        if customer_uuid and is_uuid_like(customer_uuid):
-            customers = offering_resources.get().consumer_customer_ids(customer_uuid)
-            queryset = queryset.filter(pk__in=customers)
-        return queryset
 
-    def get_schema_operation_parameters(self, view):
-        return [
-            build_parameter_type(
-                name="service_provider_uuid",
-                schema={"type": "string", "format": "uuid"},
-                location=OpenApiParameter.QUERY,
-                description="Filter by service provider UUID.",
-                extensions={
-                    "x-waldur-operation-id": "marketplace_service_providers_list"
-                },
+CUSTOMER_SERVICE_PROVIDER_FILTERS = filter_contributions.FilterContribution(
+    key="catalog.customer_service_provider",
+    filters={
+        "service_provider_uuid": core_filters.RelatedUUIDFilter(
+            view_name="marketplace-service-provider-detail",
+            method=_filter_customers_by_service_provider,
+            label="Filter by service provider UUID.",
+        ),
+        "is_service_provider": django_filters.BooleanFilter(
+            widget=BooleanWidget,
+            method=_filter_customers_is_service_provider,
+            label="Filter by customers that are service providers.",
+        ),
+    },
+)
+
+
+def _filter_access_subnets_by_offering(queryset, name, value):
+    return queryset.filter(
+        Exists(
+            catalog_models.AccessSubnetOfferingScope.objects.filter(
+                access_subnet_id=OuterRef("pk"),
+                offering__uuid=value,
             )
-        ]
+        )
+    )
 
 
-class CustomerServiceProviderFilter(core_filters.BaseFilterBackend):
-    def filter_queryset(self, request, queryset, view):
-        is_service_provider = request.query_params.get("is_service_provider")
-        if is_service_provider in ["true", "True"]:
-            customers = catalog_models.ServiceProvider.objects.values_list(
-                "customer_id", flat=True
-            )
-            return queryset.filter(pk__in=customers)
-        return queryset
+def _resolve_access_subnet_offering_order(queryset, offering_uuid, ctx):
+    if not is_uuid_like(offering_uuid):
+        return None
+    alias = f"scope_{offering_uuid.replace('-', '')}"
+    exists = Exists(
+        catalog_models.AccessSubnetOfferingScope.objects.filter(
+            access_subnet=OuterRef("pk"),
+            offering__uuid=offering_uuid,
+        )
+    )
+    return queryset.annotate(**{alias: exists}), alias
 
-    def get_schema_operation_parameters(self, view):
-        return [
-            build_parameter_type(
-                name="is_service_provider",
-                schema={"type": "boolean"},
-                location=OpenApiParameter.QUERY,
-                required=False,
-                description="Filter by customers that are service providers.",
-            )
-        ]
+
+ACCESS_SUBNET_OFFERING_FILTER = filter_contributions.FilterContribution(
+    key="catalog.access_subnet_offering",
+    filters={
+        "offering_uuid": core_filters.RelatedUUIDFilter(
+            view_name="marketplace-provider-offering-detail",
+            method=_filter_access_subnets_by_offering,
+            label="Offering UUID",
+        ),
+    },
+    prefix_orderings={
+        "offering:": filter_contributions.PrefixOrderContribution(
+            resolve=_resolve_access_subnet_offering_order,
+        ),
+    },
+)
 
 
 class CategoryGroupFilter(django_filters.FilterSet):

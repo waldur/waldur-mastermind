@@ -13,7 +13,7 @@ class ProposalConfig(AppConfig):
             CHECKLIST_EDIT_GRANTS,
             CHECKLIST_READ_GRANTS,
         )
-        from waldur_core.core import contributions
+        from waldur_core.core import contributions, filter_contributions
         from waldur_core.logging import event_dispatch
         from waldur_core.logging import utils as logging_utils
         from waldur_core.logging.enums import EventType
@@ -464,6 +464,12 @@ class ProposalConfig(AppConfig):
             return ids_q("id", ids.get("proposal"))
 
         from waldur_core.structure import filters as structure_filters
+        from waldur_mastermind.marketplace.catalog import (
+            api_extensions as catalog_api_extensions,
+        )
+        from waldur_mastermind.marketplace.orders import (
+            api_extensions as orders_api_extensions,
+        )
         from waldur_mastermind.proposal import filters as proposal_filters
         from waldur_mastermind.proposal import (
             marketplace_hooks as proposal_marketplace_hooks,
@@ -475,8 +481,17 @@ class ProposalConfig(AppConfig):
 
         proposal_structure_hooks.register_structure_hooks()
         proposal_marketplace_hooks.register_marketplace_hooks()
-        structure_filters.ExternalCustomerFilterBackend.register(
-            proposal_filters.CustomerCallManagingOrganisationFilter()
+        filter_contributions.register(
+            structure_filters.CustomerFilter,
+            proposal_filters.CUSTOMER_CALL_MANAGING_ORGANISATION,
+        )
+        filter_contributions.register(
+            catalog_api_extensions.OfferingFilter,
+            proposal_filters.OFFERING_PROPOSAL_FILTERS,
+        )
+        filter_contributions.register(
+            orders_api_extensions.OrderFilter,
+            proposal_filters.ORDER_AWARD_FILTER,
         )
         contributions.register(
             structure_serializers.CustomerSerializer,

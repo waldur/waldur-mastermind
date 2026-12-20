@@ -7,15 +7,15 @@ class BillingConfig(AppConfig):
     verbose_name = "Billing"
 
     def ready(self):
-        from waldur_core.core import contributions
-        from waldur_core.structure import hooks as structure_hooks
+        from waldur_core.core import contributions, filter_contributions
+        from waldur_core.structure import filters as structure_filters
         from waldur_core.structure import serializers as structure_serializers
+        from waldur_mastermind.billing import filters as billing_filters
         from waldur_mastermind.billing import serializers as billing_serializers
         from waldur_mastermind.billing.serializers import (
             CUSTOMER_PRICE_ESTIMATE,
             PROJECT_PRICE_ESTIMATE,
             FinancialReportSerializer,
-            get_project_estimated_cost_subquery,
         )
         from waldur_mastermind.invoices import models as invoices_models
         from waldur_mastermind.invoices import serializers as invoices_serializers
@@ -90,6 +90,7 @@ class BillingConfig(AppConfig):
             billing_serializers.OFFERING_PRICE_ESTIMATE,
         )
 
-        structure_hooks.register_project_estimated_cost_subquery(
-            get_project_estimated_cost_subquery
+        filter_contributions.register(
+            structure_filters.ProjectFilter,
+            billing_filters.PROJECT_ESTIMATED_COST_ORDERING,
         )

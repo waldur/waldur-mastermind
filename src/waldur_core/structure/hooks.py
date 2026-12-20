@@ -48,9 +48,7 @@ class MarketplaceProvider:
     # Serializer counts (structure.serializers)
     count_project_non_terminated_resources: Callable[[Any], int]
 
-    # Access subnet offering scopes (structure.filters, serializers, views)
-    filter_access_subnets_by_offering: Callable[[Any, Any], Any]
-    get_access_subnet_offering_exists_subquery: Callable[[str], Any]
+    # Access subnet offering scopes (structure.serializers, views)
     get_access_subnet_offering_representation: Callable[
         [Any], tuple[list[str], list[dict[str, Any]]]
     ]
@@ -80,7 +78,6 @@ _marketplace_provider: MarketplaceProvider | None = None
 _customer_vat_explainer: Callable[[Any, dict], tuple[Any, str | None] | None] | None = (
     None
 )
-_project_estimated_cost_subquery: Callable[[], Any] | None = None
 _remote_project_sync_handler: Callable[[list[str]], Any] | None = None
 _remote_project_clean_handler: Callable[[], Any] | None = None
 
@@ -97,18 +94,6 @@ def explain_customer_vat(customer: Any, context: dict) -> tuple[Any, str | None]
     if _customer_vat_explainer is None:
         return None
     return _customer_vat_explainer(customer, context)
-
-
-def register_project_estimated_cost_subquery(provider: Callable[[], Any]) -> None:
-    """Register a callable returning a Django Subquery for a project's estimated cost."""
-    global _project_estimated_cost_subquery
-    _project_estimated_cost_subquery = provider
-
-
-def get_project_estimated_cost_subquery() -> Any:
-    if _project_estimated_cost_subquery is None:
-        return None
-    return _project_estimated_cost_subquery()
 
 
 def register_remote_project_sync_handler(handler: Callable[[list[str]], Any]) -> None:
@@ -255,22 +240,6 @@ def count_project_non_terminated_resources(project: Any) -> int:
     if _marketplace_provider is None:
         return 0
     return _marketplace_provider.count_project_non_terminated_resources(project)
-
-
-def filter_access_subnets_by_offering(queryset: Any, offering_uuid: Any) -> Any:
-    if _marketplace_provider is None:
-        return queryset.none()
-    return _marketplace_provider.filter_access_subnets_by_offering(
-        queryset, offering_uuid
-    )
-
-
-def get_access_subnet_offering_exists_subquery(offering_uuid: str) -> Any:
-    if _marketplace_provider is None:
-        return None
-    return _marketplace_provider.get_access_subnet_offering_exists_subquery(
-        offering_uuid
-    )
 
 
 def get_access_subnet_offering_representation(

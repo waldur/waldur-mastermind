@@ -5,13 +5,20 @@ import requests
 from django.apps import apps
 from django.contrib import admin as django_admin
 from django.contrib import messages
+from django.http import QueryDict
 from django.test import SimpleTestCase, override_settings
 from python_freeipa import exceptions as freeipa_exceptions
 from rest_framework.exceptions import ValidationError
 
 from waldur_auth_social import handlers as auth_social_handlers
 from waldur_auth_social import utils as auth_social_utils
-from waldur_core.core import auth_hooks, contributions, enums, user_attributes
+from waldur_core.core import (
+    auth_hooks,
+    contributions,
+    enums,
+    filter_contributions,
+    user_attributes,
+)
 from waldur_core.structure import admin as structure_admin
 from waldur_core.structure import data_access as structure_data_access
 from waldur_core.structure import filters as structure_filters
@@ -27,7 +34,6 @@ from waldur_core.users.scim import hooks as scim_hooks
 from waldur_core.users.scim import tasks as scim_tasks
 from waldur_freeipa import handlers as freeipa_handlers
 from waldur_freeipa import utils as freeipa_utils
-from waldur_mastermind.billing import serializers as billing_serializers
 from waldur_mastermind.invoices import vat as invoice_vat
 from waldur_mastermind.marketplace import core_hooks as marketplace_core_hooks
 from waldur_mastermind.marketplace import models as marketplace_models
@@ -133,26 +139,17 @@ class TenancyExtensionHooksTest(SimpleTestCase):
             },
         )
 
-    def test_billing_and_invoices_register_cost_subquery_and_vat_explainer(self):
-        self.assertIs(
-            structure_hooks._project_estimated_cost_subquery,
-            billing_serializers.get_project_estimated_cost_subquery,
+    def test_billing_and_invoices_register_cost_ordering_and_vat_explainer(self):
+        self.assertIn(
+            "estimated_cost",
+            filter_contributions.registry.bound_orderings(
+                structure_filters.ProjectFilter
+            ),
         )
         self.assertIs(
             structure_hooks._customer_vat_explainer,
             invoice_vat.explain_customer_vat,
         )
-
-    def test_estimated_cost_filter_noop_when_subquery_provider_unregistered(self):
-        backend = structure_filters.ProjectEstimatedCostFilter()
-        queryset = mock.Mock()
-        request = SimpleNamespace(query_params={"o": "estimated_cost"})
-        with mock.patch.object(
-            structure_hooks, "get_project_estimated_cost_subquery", return_value=None
-        ):
-            result = backend.filter_queryset(request, queryset, view=mock.Mock())
-        self.assertIs(result, queryset)
-        queryset.annotate.assert_not_called()
 
     def test_customer_serializer_explain_vat_returns_none_when_unregistered(self):
         serializer = structure_serializers.CustomerSerializer(context={})
@@ -380,13 +377,6 @@ class TenancyExtensionHooksTest(SimpleTestCase):
                 structure_hooks.count_project_non_terminated_resources(fake_project), 0
             )
             self.assertEqual(
-                structure_hooks.filter_access_subnets_by_offering(fake_qs, "uuid"),
-                "empty-qs",
-            )
-            self.assertIsNone(
-                structure_hooks.get_access_subnet_offering_exists_subquery("uuid")
-            )
-            self.assertEqual(
                 structure_hooks.get_access_subnet_offering_representation(object()),
                 ([], []),
             )
@@ -519,38 +509,33 @@ class TenancyExtensionHooksTest(SimpleTestCase):
     def test_access_subnet_ordering_filter_handles_registered_and_unregistered_offering_terms(
         self,
     ):
-        ordering_filter = structure_filters.AccessSubnetOrderingFilter()
+        ordering_filter = filter_contributions.ContributedOrderingFilter()
         offering_uuid = "11111111-1111-1111-1111-111111111111"
         request = SimpleNamespace(
-            query_params=mock.Mock(
-                getlist=mock.Mock(return_value=[f"-offering:{offering_uuid},inet"])
-            )
+            query_params=QueryDict(f"o=-offering:{offering_uuid},inet")
         )
-        view = SimpleNamespace(ordering_fields=("inet",))
+        view = SimpleNamespace(
+            filterset_class=structure_filters.AccessSubnetFilter,
+            ordering_fields=("inet",),
+        )
 
-        # Unregistered marketplace provider skips offering term and preserves valid native term.
+        # Without contributed prefix orderings, falls back to stock OrderingFilter.
         qs_unregistered = mock.Mock()
-        qs_unregistered.annotate.return_value.order_by.return_value = "ordered-native"
-        with mock.patch.object(structure_hooks, "_marketplace_provider", None):
+        qs_unregistered.order_by.return_value = "ordered-native"
+        with filter_contributions.registry.override():
             result = ordering_filter.filter_queryset(request, qs_unregistered, view)
         self.assertEqual(result, "ordered-native")
-        qs_unregistered.annotate.assert_called_once_with()
-        qs_unregistered.annotate.return_value.order_by.assert_called_once_with("inet")
+        qs_unregistered.annotate.assert_not_called()
+        qs_unregistered.order_by.assert_called_once_with("inet")
 
-        # Registered provider annotates the Exists subquery and orders descending.
+        # Registered contribution annotates the Exists subquery and orders descending.
         qs_registered = mock.Mock()
         qs_registered.annotate.return_value.order_by.return_value = "ordered-offering"
-        sentinel_exists = object()
-        with mock.patch.object(
-            structure_hooks,
-            "get_access_subnet_offering_exists_subquery",
-            return_value=sentinel_exists,
-        ) as mock_exists:
-            result = ordering_filter.filter_queryset(request, qs_registered, view)
+        result = ordering_filter.filter_queryset(request, qs_registered, view)
         self.assertEqual(result, "ordered-offering")
-        mock_exists.assert_called_once_with(offering_uuid)
         alias = f"scope_{offering_uuid.replace('-', '')}"
-        qs_registered.annotate.assert_called_once_with(**{alias: sentinel_exists})
+        qs_registered.annotate.assert_called_once()
+        self.assertIn(alias, qs_registered.annotate.call_args.kwargs)
         qs_registered.annotate.return_value.order_by.assert_called_once_with(
             f"-{alias}", "inet"
         )

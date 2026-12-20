@@ -4,7 +4,7 @@ Keeping these registrations in ``marketplace`` allows ``waldur_core.structure``
 to remain decoupled from ``waldur_mastermind.marketplace``.
 """
 
-from django.db.models import Count, Exists, OuterRef, Sum
+from django.db.models import Count, Sum
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema
 from rest_framework import exceptions
@@ -220,23 +220,6 @@ PROJECT_RESOURCE_COUNT_BY_CATEGORY = contributions.Contribution(
         )
     },
 )
-
-
-def _filter_access_subnets_by_offering(queryset, offering_uuid):
-    return queryset.filter(
-        id__in=models.AccessSubnetOfferingScope.objects.filter(
-            offering__uuid=offering_uuid
-        ).values("access_subnet_id")
-    )
-
-
-def _get_access_subnet_offering_exists_subquery(offering_uuid: str) -> Exists:
-    return Exists(
-        models.AccessSubnetOfferingScope.objects.filter(
-            access_subnet=OuterRef("pk"),
-            offering__uuid=offering_uuid,
-        )
-    )
 
 
 def _get_access_subnet_offering_representation(access_subnet):
@@ -513,8 +496,6 @@ MARKETPLACE_STRUCTURE_PROVIDER = structure_hooks.MarketplaceProvider(
     has_shared_offering_for_service_settings=_has_shared_offering_for_service_settings,
     get_components_usage_data_from_resources=_get_components_usage_data_from_resources,
     count_project_non_terminated_resources=_count_project_non_terminated_resources,
-    filter_access_subnets_by_offering=_filter_access_subnets_by_offering,
-    get_access_subnet_offering_exists_subquery=_get_access_subnet_offering_exists_subquery,
     get_access_subnet_offering_representation=_get_access_subnet_offering_representation,
     resolve_access_subnet_offerings=_resolve_access_subnet_offerings,
     sync_access_subnet_offerings=_sync_access_subnet_offerings,

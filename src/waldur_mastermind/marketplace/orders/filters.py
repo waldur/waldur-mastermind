@@ -13,7 +13,6 @@ from waldur_core.structure.managers import (
     get_connected_customers_by_permission,
     get_connected_projects_by_permission,
 )
-from waldur_mastermind.marketplace import hooks
 from waldur_mastermind.marketplace.catalog.filters import (
     OfferingTypeMultipleChoiceFilter,
 )
@@ -192,10 +191,6 @@ class OrderFilter(
         method="filter_was_auto_approved",
         label="Auto-approved",
     )
-    from_award = django_filters.BooleanFilter(
-        method="filter_from_award",
-        label="Placed by a proposal's award",
-    )
 
     o = django_filters.OrderingFilter(
         fields=("created", "consumer_reviewed_at", "cost", "state")
@@ -233,14 +228,6 @@ class OrderFilter(
             auto_approved_by_customer_rule__isnull=False
         )
         return queryset.filter(by_rule) if value else queryset.exclude(by_rule)
-
-    def filter_from_award(self, queryset, name, value):
-        """Orders an allocation placed to provision an awarded proposal (or
-        every other order): the create order of a resource an award item
-        points at, as the proposal app tells the award's order apart
-        (``awarded_order_refused``). Later orders on that resource -- a
-        limit change, the termination -- are ordinary orders."""
-        return hooks.filter_orders_from_award(queryset, bool(value))
 
 
 class ProjectOrderAutoApprovalFilter(django_filters.FilterSet):

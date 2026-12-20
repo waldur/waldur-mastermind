@@ -2,9 +2,8 @@ import django_filters
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from django_filters.widgets import BooleanWidget
-from drf_spectacular.plumbing import build_parameter_type
-from drf_spectacular.utils import OpenApiParameter
 
+from waldur_core.core import filter_contributions
 from waldur_core.core import filters as core_filters
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import ReviewStates as CoreReviewStates
@@ -13,6 +12,7 @@ from waldur_core.core.models import User
 from waldur_core.logging import models as logging_models
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.fixtures import CallRole
+from waldur_mastermind.marketplace.enums import OrderTypes
 from waldur_mastermind.proposal.enums import (
     CallStates,
     PickApprovalStates,
@@ -1656,25 +1656,95 @@ REQUESTED_OFFERING_FACETS = (
 )
 
 
-class CustomerCallManagingOrganisationFilter(core_filters.BaseFilterBackend):
-    def filter_queryset(self, request, queryset, view):
-        is_call_managing_organization = request.query_params.get(
-            "is_call_managing_organization"
-        )
-        if is_call_managing_organization in ["true", "True"]:
-            customers = models.CallManagingOrganisation.objects.values_list(
-                "customer_id", flat=True
-            )
-            return queryset.filter(pk__in=customers)
-        return queryset
+def _filter_customers_is_call_managing_organization(queryset, name, value):
+    is_cmo = Exists(
+        models.CallManagingOrganisation.objects.filter(customer_id=OuterRef("pk"))
+    )
+    return queryset.filter(is_cmo) if value else queryset.exclude(is_cmo)
 
-    def get_schema_operation_parameters(self, view):
-        return [
-            build_parameter_type(
-                name="is_call_managing_organization",
-                schema={"type": "boolean"},
-                location=OpenApiParameter.QUERY,
-                required=False,
-                description="Filter by customers that are call managing organizations.",
-            )
-        ]
+
+CUSTOMER_CALL_MANAGING_ORGANISATION = filter_contributions.FilterContribution(
+    key="proposal.customer_call_managing_organisation",
+    filters={
+        "is_call_managing_organization": django_filters.BooleanFilter(
+            widget=BooleanWidget,
+            method=_filter_customers_is_call_managing_organization,
+            label="Filter by customers that are call managing organizations.",
+        ),
+    },
+)
+
+
+def _filter_offerings_accessible_via_calls(queryset, name, value):
+    # Deliberately loose and frozen: this filter is published API surface, so
+    # it keeps the meaning it shipped with. open_for_proposals is the one that
+    # answers "can a proposal be submitted for this offering right now".
+    if value is None:
+        return queryset
+    offering_ids = models.RequestedOffering.objects.offering_ids_in_active_calls()
+    return (
+        queryset.filter(id__in=offering_ids)
+        if value
+        else queryset.exclude(id__in=offering_ids)
+    )
+
+
+def _filter_offerings_open_for_proposals(queryset, name, value):
+    if value is None:
+        return queryset
+    offering_ids = models.RequestedOffering.objects.offering_ids_open_for_proposals()
+    return (
+        queryset.filter(id__in=offering_ids)
+        if value
+        else queryset.exclude(id__in=offering_ids)
+    )
+
+
+OFFERING_PROPOSAL_FILTERS = filter_contributions.FilterContribution(
+    key="proposal.offering_calls",
+    filters={
+        "accessible_via_calls": django_filters.BooleanFilter(
+            label="Accessible via calls",
+            method=_filter_offerings_accessible_via_calls,
+            help_text=(
+                "Deprecated: offerings accepted on an active call, regardless of "
+                "whether a proposal can actually be submitted for them. Use "
+                "open_for_proposals instead."
+            ),
+        ),
+        "open_for_proposals": django_filters.BooleanFilter(
+            label="Open for proposals",
+            method=_filter_offerings_open_for_proposals,
+            help_text=(
+                "Offerings that can be requested through a call right now: accepted "
+                "on an active call with a round that is open, and covered by a "
+                "resource template when the call defines any."
+            ),
+        ),
+    },
+)
+
+
+def _filter_orders_from_award(queryset, name, value):
+    """Orders an allocation placed to provision an awarded proposal (or
+    every other order): the create order of a resource an award item
+    points at, as the proposal app tells the award's order apart
+    (``awarded_order_refused``). Later orders on that resource -- a
+    limit change, the termination -- are ordinary orders."""
+    from_award = Q(type=OrderTypes.CREATE) & Q(
+        Exists(
+            models.AwardedResource.objects.filter(resource_id=OuterRef("resource_id"))
+        )
+    )
+    return queryset.filter(from_award if value else ~from_award)
+
+
+ORDER_AWARD_FILTER = filter_contributions.FilterContribution(
+    key="proposal.order_award",
+    filters={
+        "from_award": django_filters.BooleanFilter(
+            method=_filter_orders_from_award,
+            label="Placed by a proposal's award",
+        ),
+    },
+)

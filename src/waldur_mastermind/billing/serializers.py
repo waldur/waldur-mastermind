@@ -1,7 +1,7 @@
 import decimal
 
 from django.contrib.contenttypes.models import ContentType
-from django.db.models import F, OuterRef, Subquery, Sum
+from django.db.models import F, Sum
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
@@ -266,15 +266,6 @@ PROJECT_PRICE_ESTIMATE = contributions.Contribution(
         )
     },
 )
-
-
-def get_project_estimated_cost_subquery():
-    """Return a Subquery annotating each Project with its PriceEstimate.total."""
-    ct = ContentType.objects.get_for_model(structure_models.Project)
-    estimates = models.PriceEstimate.objects.filter(
-        content_type=ct, object_id=OuterRef("pk")
-    )
-    return Subquery(estimates.values("total")[:1])
 
 
 @extend_schema_field(NestedPriceEstimateSerializer)

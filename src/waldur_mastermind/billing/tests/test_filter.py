@@ -190,3 +190,31 @@ class FinancialReportProviderFilterTest(test.APITestCase):
         result = self.get_billing_price_estimate(self.another_provider.uuid.hex)
         self.assertEqual(result["current"], "120.00")  # 30*4
         self.assertEqual(result["total"], "120.00")
+
+
+class ProjectEstimatedCostOrderingTest(test.APITestCase):
+    def setUp(self):
+        self.customer = structure_factories.CustomerFactory()
+        self.p_high = structure_factories.ProjectFactory(
+            customer=self.customer, name="high"
+        )
+        self.p_low = structure_factories.ProjectFactory(
+            customer=self.customer, name="low"
+        )
+        self.p_none = structure_factories.ProjectFactory(
+            customer=self.customer, name="none"
+        )
+        models.PriceEstimate.objects.filter(scope=self.p_high).update(total=300)
+        models.PriceEstimate.objects.filter(scope=self.p_low).update(total=100)
+        models.PriceEstimate.objects.filter(scope=self.p_none).delete()
+        self.url = structure_factories.ProjectFactory.get_list_url()
+        self.client.force_authenticate(structure_factories.UserFactory(is_staff=True))
+
+    def test_ascending_and_descending_ordering(self):
+        asc = self.client.get(self.url, {"o": "estimated_cost"})
+        self.assertEqual(asc.status_code, 200, asc.data)
+        self.assertEqual([r["name"] for r in asc.data], ["none", "low", "high"])
+
+        desc = self.client.get(self.url, {"o": "-estimated_cost"})
+        self.assertEqual(desc.status_code, 200, desc.data)
+        self.assertEqual([r["name"] for r in desc.data], ["high", "low", "none"])

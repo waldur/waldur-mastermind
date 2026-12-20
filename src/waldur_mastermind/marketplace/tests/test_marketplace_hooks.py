@@ -48,8 +48,10 @@ from waldur_mastermind.marketplace import provider_offerings
 from waldur_mastermind.marketplace.accounts import handlers as accounts_handlers
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import events as catalog_events
+from waldur_mastermind.marketplace.catalog import filters as catalog_filters
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.orders import events as orders_events
+from waldur_mastermind.marketplace.orders import filters as orders_filters
 from waldur_mastermind.marketplace.posix import handlers as posix_handlers
 from waldur_mastermind.marketplace.resources import events as resource_events
 from waldur_mastermind.marketplace.resources import handlers as resources_handlers
@@ -82,9 +84,7 @@ from waldur_mastermind.policy import models as policy_models
 from waldur_mastermind.policy import rebill_helpers as policy_rebill_helpers
 from waldur_mastermind.promotions import handlers as promotions_handlers
 from waldur_mastermind.promotions import models as promotions_models
-from waldur_mastermind.proposal import filters as proposal_filters
 from waldur_mastermind.proposal import managers as proposal_managers
-from waldur_mastermind.proposal import models as proposal_models
 from waldur_mastermind.proposal import serializers as proposal_serializers
 from waldur_mastermind.reporting import views as stats_views
 from waldur_openstack import instance_reports as openstack_instance_reports
@@ -685,13 +685,9 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
 
     def test_proposal_provider_and_customer_extensions(self):
         self.assertIsNotNone(marketplace_hooks.proposal.get())
-        self.assertTrue(
-            any(
-                isinstance(
-                    backend, proposal_filters.CustomerCallManagingOrganisationFilter
-                )
-                for backend in structure_filters.ExternalCustomerFilterBackend._filters
-            )
+        self.assertIn(
+            "is_call_managing_organization",
+            structure_filters.CustomerFilter.base_filters,
         )
         self.assertIn(
             proposal_serializers.CUSTOMER_CALL_MANAGING_ORGANISATION,
@@ -702,34 +698,30 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                 )
             },
         )
+        self.assertIn(
+            "accessible_via_calls",
+            catalog_filters.OfferingFilter.base_filters,
+        )
+        self.assertIn(
+            "open_for_proposals",
+            catalog_filters.OfferingFilter.base_filters,
+        )
+        self.assertIn(
+            "from_award",
+            orders_filters.OrderFilter.base_filters,
+        )
 
         sentinel_qs = mock.MagicMock()
-        with (
-            mock.patch.object(
-                proposal_managers,
-                "annotate_offerings_open_for_proposals",
-                return_value=sentinel_qs,
-            ) as annotate_mock,
-            mock.patch.object(
-                proposal_models.RequestedOffering.objects,
-                "offering_ids_in_active_calls",
-                return_value=[1, 2],
-            ) as active_ids_mock,
-            mock.patch.object(
-                proposal_models.RequestedOffering.objects,
-                "offering_ids_open_for_proposals",
-                return_value=[3],
-            ) as open_ids_mock,
-        ):
+        with mock.patch.object(
+            proposal_managers,
+            "annotate_offerings_open_for_proposals",
+            return_value=sentinel_qs,
+        ) as annotate_mock:
             self.assertIs(
                 marketplace_hooks.annotate_offerings_open_for_proposals(sentinel_qs),
                 sentinel_qs,
             )
             annotate_mock.assert_called_once_with(sentinel_qs)
-            self.assertEqual(marketplace_hooks.offering_ids_in_active_calls(), [1, 2])
-            active_ids_mock.assert_called_once_with()
-            self.assertEqual(marketplace_hooks.offering_ids_open_for_proposals(), [3])
-            open_ids_mock.assert_called_once_with()
 
         with marketplace_hooks.proposal.override(None):
             self.assertIs(
@@ -737,14 +729,6 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                 sentinel_qs,
             )
             self.assertFalse(marketplace_hooks.is_offering_open_for_proposals(object()))
-            self.assertEqual(marketplace_hooks.offering_ids_in_active_calls(), ())
-            self.assertEqual(marketplace_hooks.offering_ids_open_for_proposals(), ())
-            self.assertIs(
-                marketplace_hooks.filter_orders_from_award(sentinel_qs, False),
-                sentinel_qs,
-            )
-            marketplace_hooks.filter_orders_from_award(sentinel_qs, True)
-            sentinel_qs.none.assert_called_once_with()
 
     def test_invoices_provider_signals_commands_and_serializer_extensions(self):
         self.assertIs(
