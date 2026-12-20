@@ -28,14 +28,6 @@ def _live():
 
 
 class ResourcesOfferingResources:
-    def offering_ids_used_by(self, *, customer_uuid=None, project_uuid=None):
-        resources = _live()
-        if customer_uuid is not None:
-            resources = resources.filter(project__customer__uuid=customer_uuid)
-        if project_uuid is not None:
-            resources = resources.filter(project__uuid=project_uuid)
-        return resources.values("offering_id")
-
     def offering_ids_visible_to(self, user):
         return Resource.objects.all().filter_for_user(user).values("offering_id")
 

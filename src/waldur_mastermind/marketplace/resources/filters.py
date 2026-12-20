@@ -748,6 +748,120 @@ CUSTOMER_HAS_RESOURCES = filter_contributions.FilterContribution(
 )
 
 
+def _live_resources():
+    return resources_models.Resource.objects.exclude(state=ResourceStates.TERMINATED)
+
+
+def _filter_offerings_consumer_customer_uuid(queryset, name, value):
+    """Offerings the given customer actually consumes.
+
+    Note this is the consumer side: ``customer_uuid`` on ``OfferingFilter``
+    matches the *provider* that publishes an offering, and
+    ``allowed_customer_uuid`` matches who is permitted to order one. Neither
+    answers "which offerings does this organization already hold resources of".
+
+    Terminated resources are excluded, and the offering must have opted into
+    access subnets. Both conditions are deliberately the same ones the
+    access-subnet serializer enforces on write: without the plugin-option
+    check the picker offered offerings whose creation then failed with
+    "Access subnets are not enabled for this offering".
+    """
+    return queryset.filter(
+        plugin_options__has_key="enable_resource_access_subnets",
+        plugin_options__enable_resource_access_subnets=True,
+    ).filter(
+        Exists(
+            _live_resources().filter(
+                offering_id=OuterRef("pk"),
+                project__customer__uuid=value,
+            )
+        )
+    )
+
+
+def _filter_offerings_resource_customer_uuid(queryset, name, value):
+    return queryset.filter(
+        Exists(
+            _live_resources().filter(
+                offering_id=OuterRef("pk"),
+                project__customer__uuid=value,
+            )
+        )
+    )
+
+
+def _filter_offerings_resource_project_uuid(queryset, name, value):
+    return queryset.filter(
+        Exists(
+            _live_resources().filter(
+                offering_id=OuterRef("pk"),
+                project__uuid=value,
+            )
+        )
+    )
+
+
+OFFERING_RESOURCE_FILTERS = filter_contributions.FilterContribution(
+    key="resources.offering_resources",
+    filters={
+        "consumer_customer_uuid": core_filters.RelatedUUIDFilter(
+            view_name="customer-detail",
+            method=_filter_offerings_consumer_customer_uuid,
+            label="Consumer customer UUID",
+        ),
+        "resource_customer_uuid": core_filters.RelatedUUIDFilter(
+            view_name="customer-detail",
+            method=_filter_offerings_resource_customer_uuid,
+            label="Resource customer UUID",
+        ),
+        "resource_project_uuid": core_filters.RelatedUUIDFilter(
+            view_name="project-detail",
+            method=_filter_offerings_resource_project_uuid,
+            label="Resource project UUID",
+        ),
+    },
+)
+
+
+def _filter_categories_resource_customer_uuid(queryset, name, value):
+    return queryset.filter(
+        Exists(
+            _live_resources().filter(
+                offering__category_id=OuterRef("pk"),
+                project__customer__uuid=value,
+            )
+        )
+    )
+
+
+def _filter_categories_resource_project_uuid(queryset, name, value):
+    return queryset.filter(
+        Exists(
+            _live_resources().filter(
+                offering__category_id=OuterRef("pk"),
+                project__uuid=value,
+            )
+        )
+    )
+
+
+CATEGORY_RESOURCE_FILTERS = filter_contributions.FilterContribution(
+    key="resources.category_resources",
+    filters={
+        "resource_customer_uuid": core_filters.RelatedUUIDFilter(
+            view_name="customer-detail",
+            method=_filter_categories_resource_customer_uuid,
+            label="Resource customer UUID",
+        ),
+        "resource_project_uuid": core_filters.RelatedUUIDFilter(
+            view_name="project-detail",
+            method=_filter_categories_resource_project_uuid,
+            label="Resource project UUID",
+        ),
+    },
+)
+
+
 class ResourceLimitChangeRequestFilter(django_filters.FilterSet):
     resource_uuid = core_filters.RelatedUUIDFilter(
         view_name="marketplace-resource-detail",

@@ -409,6 +409,14 @@ class MarketplaceConfig(AppConfig):
             structure_filters.AccessSubnetFilter,
             catalog_filters.ACCESS_SUBNET_OFFERING_FILTER,
         )
+        filter_contributions.register(
+            catalog_filters.OfferingFilter,
+            resources_filters.OFFERING_RESOURCE_FILTERS,
+        )
+        filter_contributions.register(
+            catalog_filters.CategoryFilter,
+            resources_filters.CATEGORY_RESOURCE_FILTERS,
+        )
         structure_filters.ExternalResourceVisibilityBackend.register(
             resources_filters.PluginResourceConcealmentFilter()
         )

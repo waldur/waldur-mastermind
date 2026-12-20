@@ -135,11 +135,6 @@ class OfferingFilter(
         method="filter_allowed_customer",
         label="Allowed customer UUID",
     )
-    consumer_customer_uuid = core_filters.RelatedUUIDFilter(
-        view_name="customer-detail",
-        method="filter_consumer_customer",
-        label="Consumer customer UUID",
-    )
     service_manager_uuid = core_filters.RelatedUUIDFilter(
         view_name="user-detail",
         method="filter_service_manager",
@@ -226,16 +221,6 @@ class OfferingFilter(
             "offering by UUID is not affected."
         ),
     )
-    resource_customer_uuid = core_filters.RelatedUUIDFilter(
-        view_name="customer-detail",
-        method="filter_resource_customer_uuid",
-        label="Resource customer UUID",
-    )
-    resource_project_uuid = core_filters.RelatedUUIDFilter(
-        view_name="project-detail",
-        method="filter_resource_project_uuid",
-        label="Resource project UUID",
-    )
     uuid_list = django_filters.CharFilter(
         method="filter_uuid_list",
         label="Comma-separated offering UUIDs",
@@ -292,26 +277,6 @@ class OfferingFilter(
     def filter_service_manager(self, queryset, name, value):
         return queryset.filter_for_service_manager(value)
 
-    def filter_consumer_customer(self, queryset, name, value):
-        """Offerings the given customer actually consumes.
-
-        Note this is the consumer side: ``customer_uuid`` above matches the
-        *provider* that publishes an offering, and ``allowed_customer_uuid``
-        matches who is permitted to order one. Neither answers "which offerings
-        does this organization already hold resources of".
-
-        Terminated resources are excluded, and the offering must have opted into
-        access subnets. Both conditions are deliberately the same ones the
-        access-subnet serializer enforces on write: without the plugin-option
-        check the picker offered offerings whose creation then failed with
-        "Access subnets are not enabled for this offering".
-        """
-        return queryset.filter(
-            plugin_options__has_key="enable_resource_access_subnets",
-            plugin_options__enable_resource_access_subnets=True,
-            id__in=offering_resources.get().offering_ids_used_by(customer_uuid=value),
-        ).distinct()
-
     def filter_project(self, queryset, name, value):
         return queryset.filter_for_project(value)
 
@@ -349,14 +314,6 @@ class OfferingFilter(
         # Applied by the list views (catalog_utils.list_child_offerings), which
         # also handle the parameter's absence; a retrieve must not depend on it.
         return queryset
-
-    def filter_resource_customer_uuid(self, queryset, name, value):
-        valid_ids = offering_resources.get().offering_ids_used_by(customer_uuid=value)
-        return queryset.filter(id__in=valid_ids)
-
-    def filter_resource_project_uuid(self, queryset, name, value):
-        valid_ids = offering_resources.get().offering_ids_used_by(project_uuid=value)
-        return queryset.filter(id__in=valid_ids)
 
     def filter_queryset(self, queryset):
         for name, value in self.form.cleaned_data.items():
@@ -808,7 +765,7 @@ class OfferingGroupFilter(django_filters.FilterSet):
     )
 
 
-class CategoryFilter(django_filters.FilterSet):
+class CategoryFilter(filter_contributions.ContributedFilterSet):
     class Meta:
         model = catalog_models.Category
         fields = []
@@ -853,16 +810,6 @@ class CategoryFilter(django_filters.FilterSet):
         distinct=True,
     )
 
-    resource_customer_uuid = core_filters.RelatedUUIDFilter(
-        view_name="customer-detail",
-        method="filter_resource_customer_uuid",
-        label="Resource customer UUID",
-    )
-    resource_project_uuid = core_filters.RelatedUUIDFilter(
-        view_name="project-detail",
-        method="filter_resource_project_uuid",
-        label="Resource project UUID",
-    )
     accessible = django_filters.BooleanFilter(
         method="filter_accessible",
         label="Only categories with offerings the current user can order",
@@ -891,18 +838,6 @@ class CategoryFilter(django_filters.FilterSet):
             "category_id", flat=True
         )
         return queryset.filter(id__in=category_ids)
-
-    def filter_resource_customer_uuid(self, queryset, name, value):
-        valid_ids = catalog_models.Offering.objects.filter(
-            id__in=offering_resources.get().offering_ids_used_by(customer_uuid=value)
-        ).values("category_id")
-        return queryset.filter(id__in=valid_ids)
-
-    def filter_resource_project_uuid(self, queryset, name, value):
-        valid_ids = catalog_models.Offering.objects.filter(
-            id__in=offering_resources.get().offering_ids_used_by(project_uuid=value)
-        ).values("category_id")
-        return queryset.filter(id__in=valid_ids)
 
     def filter_accessible(self, queryset, name, value):
         # When True, drop categories that have no offering the current user can

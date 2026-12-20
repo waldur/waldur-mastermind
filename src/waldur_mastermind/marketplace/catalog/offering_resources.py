@@ -37,10 +37,6 @@ class ProjectVpc:
 class OfferingResources(Protocol):
     # Who uses offerings
 
-    def offering_ids_used_by(self, *, customer_uuid=None, project_uuid=None) -> Any:
-        """The ids of the offerings the customer's or the project's live
-        resources use, as a subquery."""
-
     def offering_ids_visible_to(self, user) -> Any:
         """The ids of the offerings of the resources ``user`` sees, as a
         subquery."""

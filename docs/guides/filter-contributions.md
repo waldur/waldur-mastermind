@@ -106,8 +106,13 @@ filter_contributions.register(
   `AccessSubnetOrderingFilter` and the corresponding hooks in
   `structure/hooks.py`.
 - **`OfferingFilter`**: `accessible_via_calls` and `open_for_proposals`
-  (`proposal`). Removed `offering_ids_in_active_calls` and
-  `offering_ids_open_for_proposals` from `marketplace/hooks.py`.
+  (`proposal`), plus `consumer_customer_uuid`, `resource_customer_uuid`, and
+  `resource_project_uuid` (`marketplace.resources`). Removed
+  `offering_ids_in_active_calls` and `offering_ids_open_for_proposals` from
+  `marketplace/hooks.py` and `offering_ids_used_by` from
+  `catalog.offering_resources`.
+- **`CategoryFilter`**: `resource_customer_uuid` and `resource_project_uuid`
+  (`marketplace.resources`).
 - **`OrderFilter`**: `from_award` (`proposal`). Removed
   `filter_orders_from_award` from `marketplace/hooks.py`.
 - **`ProjectFilter`**: `o=estimated_cost` (`billing`). Removed
