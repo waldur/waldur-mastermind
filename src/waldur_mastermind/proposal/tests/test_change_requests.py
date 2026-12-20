@@ -606,7 +606,14 @@ class ChangeRequestNotificationTest(ChangeRequestBase):
         self.assertIn(self.call_manager.email, recipients)
         self.assertNotIn(self.applicant.email, recipients)
         [message] = [m for m in mail.outbox if m.to == [self.call_manager.email]]
-        self.assertIn("project summary", message.body)
+        # Submitted without an edit: the mail names what was open for
+        # changes, and does not say any of it was changed.
+        [(html, _)] = message.alternatives
+        for body in (message.body, html):
+            self.assertIn(
+                "Parts that were open for changes: project summary, documents.", body
+            )
+            self.assertNotIn("Changed:", body)
 
     def test_rules_can_tell_others_of_each_round(self):
         models.CallWorkflowStepNotificationRule.objects.create(
@@ -1026,6 +1033,9 @@ class ChangeRequestInParallelStageTest(ParallelStageBase):
         self.assertIn('"Technical assessment"', message.body)
         self.assertIn("project summary", message.body)
         self.assertIn("description", message.body)
+        [(html, _)] = message.alternatives
+        for body in (message.body, html):
+            self.assertIn("Parts that were open for changes:", body)
         for manager in (self.manager_a, self.manager_b):
             [message] = mails_to(manager)
             self.assertIn('"Technical assessment"', message.body)
