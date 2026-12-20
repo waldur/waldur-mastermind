@@ -6,12 +6,15 @@ offers what the proposal page would refuse.
 """
 
 from datetime import timedelta
+from unittest import mock
 
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status, test
 
+from waldur_core.checklist import enums as checklist_enums
+from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.permissions.fixtures import CallRole, OfferingRole, ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
@@ -175,9 +178,9 @@ class MyTasksBase(test.APITestCase):
 
     # --- reading -----------------------------------------------------------
 
-    def tasks(self, user):
+    def tasks(self, user, **params):
         self.client.force_authenticate(user)
-        response = self.client.get(URL, {"page_size": 100})
+        response = self.client.get(URL, {"page_size": 100, **params})
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         return response.data
 
@@ -881,3 +884,745 @@ class ReviewStepCompletionTest(ReviewersShortTest):
         ]
         self.assertEqual([r["needed"] for r in rows], [Needs.COMPLETE], rows)
         self.assertEqual(rows[0]["target_section"], my_tasks.STEP_ACTIONS_SECTION)
+
+
+class EvaluatorRoleTest(MyTasksBase):
+    """A task from an evaluator role names the role and whether the user
+    leads it; any other task names neither."""
+
+    def setUp(self):
+        super().setUp()
+        self.move_to("rapporteur-assignment")
+        self.lead = self.assign(self.panel_1, is_lead=True)
+        self.second = self.assign(self.panel_2)
+
+    def roles(self, user):
+        return [
+            (row["needed"], row["role_name"], row["is_lead"])
+            for row in self.tasks(user)
+        ]
+
+    def test_each_rapporteur_learns_their_part(self):
+        self.move_to("rapporteur-report")
+        self.assertEqual(
+            self.roles(self.panel_1), [(Needs.CONTRIBUTE, "Rapporteur", True)]
+        )
+        self.assertEqual(
+            self.roles(self.panel_2), [(Needs.CONTRIBUTE, "Rapporteur", False)]
+        )
+
+    def test_a_task_from_no_evaluator_role_names_none(self):
+        self.move_to("rapporteur-report")
+        self.assertEqual(self.roles(self.call_manager), [(Needs.COMPLETE, None, None)])
+        self.move_to("panel-discussion")
+        # A panel member contributes through their call role.
+        self.assertEqual(self.roles(self.panel_3), [(Needs.CONTRIBUTE, None, None)])
+
+    def test_confirming_no_conflict_names_the_role(self):
+        models.ProposalRoleAssignment.objects.filter(pk=self.lead.pk).update(
+            coi_confirmation_required=True
+        )
+        self.assertEqual(
+            self.roles(self.panel_1), [(Needs.CONFIRM_NO_COI, "Rapporteur", True)]
+        )
+
+    def test_completing_a_step_the_role_completes_names_the_role(self):
+        self.report.completer = ResponsibleRoles.PROPOSAL_ROLE
+        self.report.completer_proposal_role = self.role
+        self.report.full_clean()
+        self.report.save()
+        instance = self.move_to("rapporteur-report")
+        instance.contributions.update(status=StepContributionStatuses.SUBMITTED)
+        self.assertEqual(
+            self.roles(self.panel_1), [(Needs.COMPLETE, "Rapporteur", True)]
+        )
+        self.assertEqual(
+            self.roles(self.panel_2), [(Needs.COMPLETE, "Rapporteur", False)]
+        )
+
+    def test_releasing_a_report_the_role_completed_names_the_role(self):
+        self.report.completer = ResponsibleRoles.PROPOSAL_ROLE
+        self.report.completer_proposal_role = self.role
+        self.report.release_to_applicant = True
+        self.report.full_clean()
+        self.report.save()
+        self.move_to("rapporteur-report")
+        self.move_to("panel-discussion")
+        release = [
+            (row["role_name"], row["is_lead"])
+            for row in self.tasks(self.panel_1)
+            if row["needed"] == Needs.RELEASE_REPORT
+        ]
+        self.assertEqual(release, [("Rapporteur", True)])
+        # The call's managers release it as overseeing the call.
+        release = [
+            (row["role_name"], row["is_lead"])
+            for row in self.tasks(self.call_manager)
+            if row["needed"] == Needs.RELEASE_REPORT
+        ]
+        self.assertEqual(release, [(None, None)])
+
+
+class OfferingTeamRoleTest(MyTasksBase):
+    def test_a_per_offering_slot_names_no_evaluator_role(self):
+        self.move_to("technical_assessment")
+        rows = self.tasks(self.manager_a)
+        self.assertEqual(
+            [(row["needed"], row["role_name"], row["is_lead"]) for row in rows],
+            [(Needs.CONTRIBUTE, None, None)],
+        )
+
+
+class ProgressTest(MyTasksBase):
+    """A contribution task tells a form not started from a draft."""
+
+    def setUp(self):
+        super().setUp()
+        self.checklist = checklist_factories.ChecklistFactory(
+            checklist_type=checklist_enums.ChecklistTypes.WORKFLOW_STEP
+        )
+        self.questions = [
+            checklist_factories.QuestionFactory(
+                checklist=self.checklist,
+                required=required,
+                order=order,
+                question_type=checklist_enums.QuestionTypes.TEXT_INPUT,
+            )
+            for order, required in enumerate((True, True, False))
+        ]
+        self.report.checklist = self.checklist
+        self.report.full_clean()
+        self.report.save()
+        self.move_to("rapporteur-assignment")
+        self.assign(self.panel_1, is_lead=True)
+        self.assign(self.panel_2)
+        self.instance = self.move_to("rapporteur-report")
+
+    def answer(self, user, question, text="Sound", proposal=None):
+        self.client.force_authenticate(user)
+        response = self.client.post(
+            factories.ProposalFactory.get_url(
+                proposal or self.proposal, action="submit-step-checklist-answers"
+            )
+            + f"?step_uuid={self.report.uuid.hex}",
+            [{"question_uuid": question.uuid.hex, "answer_data": text}],
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def progress(self, user):
+        (row,) = self.tasks(user)
+        self.assertEqual(row["needed"], Needs.CONTRIBUTE)
+        return row["progress"]
+
+    def test_not_started_before_any_answer(self):
+        self.assertEqual(
+            self.progress(self.panel_1),
+            {
+                "status": my_tasks.ProgressStatuses.NOT_STARTED,
+                "answered": 0,
+                "required": 2,
+                "last_saved_at": None,
+            },
+        )
+
+    def test_a_draft_once_an_answer_is_saved(self):
+        self.answer(self.panel_1, self.questions[0])
+        progress = self.progress(self.panel_1)
+        self.assertEqual(progress["status"], my_tasks.ProgressStatuses.DRAFT)
+        self.assertEqual((progress["answered"], progress["required"]), (1, 2))
+        saved = self.instance.contributions.get(contributor=self.panel_1)
+        answer = saved.get_checklist_completion(self.checklist).answers.get()
+        self.assertEqual(progress["last_saved_at"], answer.modified)
+        # The other rapporteur's form is their own.
+        self.assertEqual(
+            self.progress(self.panel_2)["status"],
+            my_tasks.ProgressStatuses.NOT_STARTED,
+        )
+
+    def test_an_optional_answer_makes_a_draft_too(self):
+        self.answer(self.panel_1, self.questions[2])
+        progress = self.progress(self.panel_1)
+        self.assertEqual(progress["status"], my_tasks.ProgressStatuses.DRAFT)
+        self.assertEqual((progress["answered"], progress["required"]), (0, 2))
+
+    def test_a_submitted_contribution_leaves_the_list(self):
+        for question in self.questions[:2]:
+            self.answer(self.panel_1, question)
+        self.assertEqual(self.progress(self.panel_1)["answered"], 2)
+        self.client.force_authenticate(self.panel_1)
+        response = self.client.post(
+            factories.ProposalFactory.get_url(
+                self.proposal, action="submit_contribution"
+            ),
+            {"step_uuid": self.report.uuid.hex},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self.needs(self.panel_1), [])
+
+    def test_a_field_cleared_to_blank_counts_as_the_form_counts_it(self):
+        self.answer(self.panel_1, self.questions[0], "")
+        # Clearing to blank keeps the answer row, which the form counts.
+        slot = self.instance.contributions.get(contributor=self.panel_1)
+        completion = slot.get_checklist_completion(self.checklist)
+        answer = completion.answers.get()
+        self.assertEqual(answer.answer_data, "")
+        self.assertEqual(
+            self.progress(self.panel_1),
+            {
+                "status": my_tasks.ProgressStatuses.DRAFT,
+                "answered": 1,
+                "required": 2,
+                "last_saved_at": answer.modified,
+            },
+        )
+        # Clearing to null drops it.
+        self.answer(self.panel_1, self.questions[0], None)
+        self.assertFalse(completion.answers.exists())
+        self.assertEqual(
+            self.progress(self.panel_1)["status"],
+            my_tasks.ProgressStatuses.NOT_STARTED,
+        )
+
+    def submit(self, user):
+        self.client.force_authenticate(user)
+        return self.client.post(
+            factories.ProposalFactory.get_url(
+                self.proposal, action="submit_contribution"
+            ),
+            {"step_uuid": self.report.uuid.hex},
+            format="json",
+        )
+
+    def test_answered_reaches_required_when_submitting_is_accepted(self):
+        """The counts are the form's, blank answers and the questions their
+        answers require included, so the task never disagrees with
+        submitting."""
+        self.assertTrue(self.report.checklist_required)
+        # Required once the first answer is anything but "no".
+        follow_up = checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            order=10,
+            question_type=checklist_enums.QuestionTypes.TEXT_INPUT,
+            required_when_question=self.questions[0],
+            required_when_operator="not_equals",
+            required_when_value="no",
+        )
+        self.answer(self.panel_1, self.questions[0], "")
+        self.answer(self.panel_1, self.questions[1], "")
+        progress = self.progress(self.panel_1)
+        self.assertEqual((progress["answered"], progress["required"]), (2, 3))
+        response = self.submit(self.panel_1)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("1 required question is unanswered", str(response.data))
+
+        self.answer(self.panel_1, self.questions[0], "no")
+        progress = self.progress(self.panel_1)
+        self.assertEqual((progress["answered"], progress["required"]), (2, 2))
+
+        self.answer(self.panel_1, self.questions[0], "")
+        self.answer(self.panel_1, follow_up, "")
+        progress = self.progress(self.panel_1)
+        self.assertEqual((progress["answered"], progress["required"]), (3, 3))
+        response = self.submit(self.panel_1)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(self.needs(self.panel_1), [])
+
+    def test_progress_is_not_read_for_a_head_request(self):
+        self.client.force_authenticate(self.panel_1)
+        with mock.patch.object(my_tasks, "set_progress") as set_progress:
+            self.assertEqual(self.client.head(URL)["X-Result-Count"], "1")
+            set_progress.assert_not_called()
+            self.client.get(URL)
+            set_progress.assert_called_once()
+
+    def test_a_slot_opened_on_first_use_is_not_started(self):
+        self.instance.contributions.filter(contributor=self.panel_1).delete()
+        self.assertEqual(
+            self.progress(self.panel_1),
+            {
+                "status": my_tasks.ProgressStatuses.NOT_STARTED,
+                "answered": 0,
+                "required": 2,
+                "last_saved_at": None,
+            },
+        )
+
+    def test_no_progress_without_a_form_or_a_contribution(self):
+        rows = self.tasks(self.call_manager)
+        self.assertEqual([row["needed"] for row in rows], [Needs.COMPLETE])
+        self.assertIsNone(rows[0]["progress"])
+        self.move_to("panel-discussion")
+        rows = self.tasks(self.panel_3)
+        self.assertEqual([row["needed"] for row in rows], [Needs.CONTRIBUTE])
+        self.assertIsNone(rows[0]["progress"])
+
+    def test_query_count_does_not_grow_with_drafts(self):
+        # A multi-select's minimum counts only its own options: reading them
+        # is loaded with the form's questions, not per answer.
+        choices = checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            required=True,
+            order=10,
+            question_type=checklist_enums.QuestionTypes.MULTI_SELECT,
+            min_selections=2,
+        )
+        options = [
+            checklist_factories.QuestionOptionFactory(question=choices)
+            for _ in range(3)
+        ]
+
+        def add_proposals():
+            for _ in range(2):
+                proposal = self._submitted_proposal()
+                self.move_to("rapporteur-assignment", proposal)
+                self.assign(self.panel_1, proposal=proposal)
+                self.move_to("rapporteur-report", proposal)
+                self.answer(self.panel_1, self.questions[0], proposal=proposal)
+                self.answer(
+                    self.panel_1,
+                    choices,
+                    [option.uuid.hex for option in options[:2]],
+                    proposal=proposal,
+                )
+
+        def count():
+            with CaptureQueriesContext(connection) as queries:
+                self.tasks(self.panel_1)
+            return len(queries)
+
+        add_proposals()
+        baseline = count()
+        add_proposals()
+        add_proposals()
+        rows = self.tasks(self.panel_1)
+        self.assertEqual(len(rows), 7)
+        drafts = [
+            row["progress"] for row in rows if row["progress"]["status"] == "draft"
+        ]
+        self.assertEqual(len(drafts), 6, rows)
+        for progress in drafts:
+            self.assertEqual((progress["answered"], progress["required"]), (2, 3))
+        self.assertEqual(count(), baseline)
+
+
+class CompleterFormTest(MyTasksBase):
+    """A step nobody contributes to that the rapporteurs complete, with a
+    form: answering it opens a slot of the rapporteur's own, still theirs
+    through the role."""
+
+    def setUp(self):
+        super().setUp()
+        self.checklist = checklist_factories.ChecklistFactory(
+            checklist_type=checklist_enums.ChecklistTypes.WORKFLOW_STEP
+        )
+        self.question = checklist_factories.QuestionFactory(
+            checklist=self.checklist,
+            required=True,
+            question_type=checklist_enums.QuestionTypes.TEXT_INPUT,
+        )
+        self.report.contributor_source = ContributorSources.NONE
+        self.report.completer = ResponsibleRoles.PROPOSAL_ROLE
+        self.report.completer_proposal_role = self.role
+        self.report.checklist = self.checklist
+        self.report.full_clean()
+        self.report.save()
+        self.move_to("rapporteur-assignment")
+        self.assign(self.panel_1, is_lead=True)
+        self.assign(self.panel_2)
+        self.move_to("rapporteur-report")
+
+    def rows(self, user):
+        return [
+            (row["needed"], row["role_name"], row["is_lead"])
+            for row in self.tasks(user)
+        ]
+
+    def test_the_role_is_kept_once_the_form_is_answered(self):
+        self.assertEqual(
+            self.rows(self.panel_1), [(Needs.COMPLETE, "Rapporteur", True)]
+        )
+        self.assertEqual(
+            self.rows(self.panel_2), [(Needs.COMPLETE, "Rapporteur", False)]
+        )
+        for user in (self.panel_1, self.panel_2):
+            self.client.force_authenticate(user)
+            response = self.client.post(
+                factories.ProposalFactory.get_url(
+                    self.proposal, action="submit-step-checklist-answers"
+                )
+                + f"?step_uuid={self.report.uuid.hex}",
+                [{"question_uuid": self.question.uuid.hex, "answer_data": "Fine"}],
+                format="json",
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        for user, is_lead in ((self.panel_1, True), (self.panel_2, False)):
+            (row,) = self.tasks(user)
+            self.assertEqual(
+                (row["needed"], row["role_name"], row["is_lead"]),
+                (Needs.CONTRIBUTE, "Rapporteur", is_lead),
+            )
+            self.assertEqual(row["progress"]["status"], my_tasks.ProgressStatuses.DRAFT)
+
+
+class UpcomingTest(MyTasksBase):
+    """With include_upcoming, the steps an evaluator's role will work on
+    are listed before they start, and what they wait for."""
+
+    def setUp(self):
+        super().setUp()
+        self.consolidated = self._add_step(
+            "consolidated-report",
+            StepKinds.ASSESSMENT,
+            4,
+            contributor_source=f"proposal_role:{self.role.pk}",
+            contributors_lead_only=True,
+            completer=ResponsibleRoles.CALL_MANAGER,
+            outcome_set=OutcomeSets.DONE,
+        )
+        self.consolidated.input_steps.set([self.report])
+        self.consolidated.full_clean()
+        # The path is fixed at submission: a proposal submitted now has it.
+        self.proposal = self._submitted_proposal()
+        self.move_to("rapporteur-assignment")
+        self.lead = self.assign(self.panel_1, is_lead=True)
+        self.second = self.assign(self.panel_2)
+
+    def upcoming(self, user, proposal=None):
+        """The upcoming steps of ``proposal`` the user is shown."""
+        proposal = proposal or self.proposal
+        return [
+            (row["step_name"], row["waits_for"])
+            for row in self.tasks(user, include_upcoming="true")
+            if row["is_upcoming"] and row["proposal_uuid"] == proposal.uuid.hex
+        ]
+
+    def test_the_lead_sees_the_consolidated_report_coming(self):
+        self.move_to("rapporteur-report")
+        rows = self.tasks(self.panel_1, include_upcoming="true")
+        self.assertEqual(
+            [(row["needed"], row["is_upcoming"]) for row in rows],
+            [(Needs.CONTRIBUTE, False), (Needs.CONTRIBUTE, True)],
+        )
+        upcoming = rows[1]
+        self.assertEqual(upcoming["step_name"], "Consolidated-Report")
+        self.assertEqual(upcoming["waits_for"], ["Rapporteur-Report"])
+        self.assertEqual(upcoming["role_name"], "Rapporteur")
+        self.assertTrue(upcoming["is_lead"])
+        self.assertIsNone(upcoming["due_at"])
+        self.assertFalse(upcoming["is_overdue"])
+        self.assertEqual(rows[0]["waits_for"], [])
+
+    def test_the_second_rapporteur_does_not(self):
+        self.move_to("rapporteur-report")
+        self.assertEqual(self.upcoming(self.panel_2), [])
+
+    def test_before_the_reports_both_see_theirs_coming(self):
+        self.assertEqual(
+            self.upcoming(self.panel_1),
+            [
+                ("Rapporteur-Report", []),
+                ("Consolidated-Report", ["Rapporteur-Report"]),
+            ],
+        )
+        self.assertEqual(self.upcoming(self.panel_2), [("Rapporteur-Report", [])])
+
+    def test_a_started_step_is_an_open_task_instead(self):
+        self.move_to("rapporteur-report")
+        self.move_to("consolidated-report")
+        rows = self.tasks(self.panel_1, include_upcoming="true")
+        self.assertEqual(
+            [(row["needed"], row["is_upcoming"]) for row in rows],
+            [(Needs.CONTRIBUTE, False)],
+        )
+        self.assertEqual(rows[0]["step_name"], "Consolidated-Report")
+
+    def test_a_step_the_role_completes_is_listed_for_its_holders(self):
+        self.consolidated.contributor_source = ContributorSources.NONE
+        self.consolidated.contributors_lead_only = False
+        self.consolidated.completer = ResponsibleRoles.PROPOSAL_ROLE
+        self.consolidated.completer_proposal_role = self.role
+        self.consolidated.full_clean()
+        self.consolidated.save()
+        self.proposal = self._submitted_proposal()
+        self.move_to("rapporteur-assignment")
+        self.assign(self.panel_1, is_lead=True)
+        self.assign(self.panel_2)
+        self.move_to("rapporteur-report")
+        for user, is_lead in ((self.panel_1, True), (self.panel_2, False)):
+            rows = [
+                row
+                for row in self.tasks(user, include_upcoming="true")
+                if row["is_upcoming"] and row["proposal_uuid"] == self.proposal.uuid.hex
+            ]
+            self.assertEqual(len(rows), 1, rows)
+            self.assertEqual(rows[0]["needed"], Needs.CONTRIBUTE)
+            self.assertEqual(rows[0]["step_name"], "Consolidated-Report")
+            self.assertEqual(rows[0]["is_lead"], is_lead)
+
+    def test_a_conditional_step_is_listed_once_its_condition_holds(self):
+        self.consolidated.run_condition = {
+            "step": "rapporteur-report",
+            "outcomes": ["done"],
+        }
+        self.consolidated.full_clean()
+        self.consolidated.save()
+        self.proposal = self._submitted_proposal()
+        self.move_to("rapporteur-assignment")
+        self.assign(self.panel_1, is_lead=True)
+        # Whether it runs is not known before the report ends.
+        self.assertEqual(self.upcoming(self.panel_1), [("Rapporteur-Report", [])])
+
+    def test_without_the_parameter_nothing_changes(self):
+        self.move_to("rapporteur-report")
+        for user in (self.panel_1, self.panel_2, self.call_manager):
+            with_upcoming = self.tasks(user, include_upcoming="true")
+            self.assertEqual(
+                self.tasks(user),
+                [row for row in with_upcoming if not row["is_upcoming"]],
+            )
+            self.assertEqual(
+                self.tasks(user), self.tasks(user, include_upcoming="false")
+            )
+        self.client.force_authenticate(self.panel_1)
+        summary = self.client.get(URL + "summary/").data
+        self.assertEqual(summary["total"], 1)
+        self.assertEqual(
+            self.client.get(URL + "summary/", {"include_upcoming": "true"}).data,
+            summary,
+        )
+        self.assertEqual(
+            self.client.head(URL, {"include_upcoming": "true"})["X-Result-Count"],
+            "2",
+        )
+        self.assertEqual(self.client.head(URL)["X-Result-Count"], "1")
+
+    def test_an_upcoming_step_shows_no_more_than_the_open_task(self):
+        self.move_to("rapporteur-report")
+        open_task, upcoming = self.tasks(self.panel_1, include_upcoming="true")
+        for field in (
+            "proposal_uuid",
+            "proposal_name",
+            "proposal_slug",
+            "call_uuid",
+            "call_name",
+            "round_uuid",
+            "round_name",
+            "view",
+            "view_customer_uuid",
+        ):
+            self.assertEqual(upcoming[field], open_task[field], field)
+        self.assertEqual(upcoming["detail"], "")
+        self.assertEqual(upcoming["coi_declaration_text"], "")
+        for field in (
+            "offering_uuid",
+            "offering_name",
+            "provider_uuid",
+            "provider_name",
+            "target_section",
+            "target_uuid",
+            "progress",
+        ):
+            self.assertIsNone(upcoming[field], field)
+
+    def test_none_while_a_conflict_confirmation_is_outstanding(self):
+        models.ProposalRoleAssignment.objects.filter(pk=self.lead.pk).update(
+            coi_confirmation_required=True
+        )
+        self.move_to("rapporteur-report")
+        rows = self.tasks(self.panel_1, include_upcoming="true")
+        self.assertEqual([row["needed"] for row in rows], [Needs.CONFIRM_NO_COI])
+
+    def test_none_with_a_conflict_recorded(self):
+        factories.ConflictOfInterestFactory(
+            reviewer=factories.ReviewerProfileFactory(user=self.panel_1),
+            proposal=self.proposal,
+            status=COIStatuses.PENDING,
+        )
+        self.assertEqual(self.upcoming(self.panel_1), [])
+
+    def test_none_on_a_closed_proposal(self):
+        self.proposal.state = ProposalStates.CANCELED
+        self.proposal.save()
+        self.assertEqual(self.upcoming(self.panel_1), [])
+
+    def test_the_parameter_reads_as_a_boolean(self):
+        for value in ("true", "True", "1", "yes"):
+            self.assertEqual(
+                len(
+                    [
+                        row
+                        for row in self.tasks(self.panel_1, include_upcoming=value)
+                        if row["is_upcoming"]
+                    ]
+                ),
+                2,
+                value,
+            )
+        for value in ("false", "0", "no", ""):
+            self.assertEqual(
+                [
+                    row
+                    for row in self.tasks(self.panel_1, include_upcoming=value)
+                    if row["is_upcoming"]
+                ],
+                [],
+                value,
+            )
+
+    def test_conditions_read_at_once_hold_as_one_at_a_time(self):
+        check = self.proposal.workflow_step_instances.get(step="administrative_check")
+        instance = self.proposal.workflow_step_instances.get(step="consolidated-report")
+        other = self._submitted_proposal()
+        other_instance = other.workflow_step_instances.get(step="consolidated-report")
+        other_instance.run_condition = {
+            "step": "administrative_check",
+            "outcomes": ["eligible"],
+        }
+        other_instance.save()
+        contributor = structure_factories.UserFactory()
+
+        def holds(condition):
+            instance.run_condition = condition
+            instance.save()
+            batch = contributions.run_conditions_hold([instance, other_instance])
+            self.assertEqual(
+                batch[other_instance.pk],
+                contributions.run_condition_holds(other_instance),
+            )
+            self.assertEqual(
+                batch[instance.pk],
+                contributions.run_condition_holds(instance),
+                condition,
+            )
+            return batch[instance.pk]
+
+        eligible = {"step": "administrative_check", "outcomes": ["eligible"]}
+        self.assertTrue(holds({}))
+        self.assertFalse(holds({"step": "missing", "outcomes": ["eligible"]}))
+        # A step still running decides nothing yet.
+        self.assertFalse(holds({"step": "rapporteur-assignment", "outcomes": ["done"]}))
+        # Completed with another outcome, and no contribution to it.
+        self.assertFalse(holds(eligible))
+        self.assertFalse(
+            holds({"step": "administrative_check", "score_spread_above": 1})
+        )
+        # A contribution with the outcome counts, unless its contributor is
+        # conflicted.
+        contribution = factories.StepContributionFactory(
+            proposal_step=check,
+            contributor=contributor,
+            status=StepContributionStatuses.SUBMITTED,
+            outcome="eligible",
+        )
+        self.assertTrue(holds(eligible))
+        conflict = factories.ConflictOfInterestFactory(
+            reviewer=factories.ReviewerProfileFactory(user=contributor),
+            proposal=self.proposal,
+            status=COIStatuses.PENDING,
+        )
+        self.assertFalse(holds(eligible))
+        # One of an offering's counts whoever submitted it.
+        contribution.requested_offering = self.offering_a
+        contribution.save()
+        self.assertTrue(holds(eligible))
+        conflict.delete()
+        contribution.requested_offering = None
+        contribution.save()
+        # Nor does one of the applicant team's, while they are active.
+        self.proposal.add_user(contributor, ProposalRole.MEMBER)
+        self.assertFalse(holds(eligible))
+        contributor.is_active = False
+        contributor.save()
+        self.assertTrue(holds(eligible))
+        contributor.is_active = True
+        contributor.save()
+        self.proposal.remove_user(contributor, ProposalRole.MEMBER)
+        # A delegate's conflict stops it as its contributor's would.
+        delegate = structure_factories.UserFactory()
+        contribution.delegate = delegate
+        contribution.save()
+        self.assertTrue(holds(eligible))
+        delegate_conflict = factories.ConflictOfInterestFactory(
+            reviewer=factories.ReviewerProfileFactory(user=delegate),
+            proposal=self.proposal,
+            status=COIStatuses.PENDING,
+        )
+        self.assertFalse(holds(eligible))
+        # A slot with nobody on it counts, whoever is conflicted.
+        contribution.contributor = None
+        contribution.delegate = None
+        contribution.save()
+        self.assertTrue(holds(eligible))
+        delegate_conflict.delete()
+        contribution.delete()
+        # On an applicant step the team's own work counts.
+        response = self.proposal.workflow_step_instances.get(step="response-to-reports")
+        response.status = WorkflowStepInstanceStatuses.COMPLETED
+        response.save()
+        factories.StepContributionFactory(
+            proposal_step=response,
+            contributor=self.proposal.created_by,
+            status=StepContributionStatuses.SUBMITTED,
+            outcome="done",
+        )
+        self.assertTrue(holds({"step": "response-to-reports", "outcomes": ["done"]}))
+        # The step's own outcome.
+        check.outcome = "eligible"
+        check.save()
+        self.assertTrue(holds(eligible))
+        # A step skipped holds for a condition naming expiry alone.
+        check.status = WorkflowStepInstanceStatuses.SKIPPED
+        check.save()
+        self.assertFalse(holds(eligible))
+        self.assertTrue(
+            holds({"step": "administrative_check", "outcomes": ["expired"]})
+        )
+
+    def test_none_for_work_given_by_a_call_role(self):
+        # The panel discussion is the panel's, through their call role.
+        self.assertEqual(self.upcoming(self.panel_3), [])
+        self.assertEqual(self.upcoming(self.call_manager), [])
+
+    def test_query_count_does_not_grow_with_upcoming_steps(self):
+        # Conditional steps: the report on a step still running, the
+        # consolidated report on the administrative check, which ended; it
+        # holds on the proposals the check found eligible.
+        self.report.run_condition = {
+            "step": "rapporteur-assignment",
+            "outcomes": ["done"],
+        }
+        self.report.full_clean()
+        self.report.save()
+        self.consolidated.run_condition = {
+            "step": "administrative_check",
+            "outcomes": ["eligible"],
+        }
+        self.consolidated.full_clean()
+        self.consolidated.save()
+
+        def add_proposals():
+            for eligible in (True, False):
+                proposal = self._submitted_proposal()
+                self.move_to("rapporteur-assignment", proposal)
+                self.assign(self.panel_1, is_lead=True, proposal=proposal)
+                if eligible:
+                    proposal.workflow_step_instances.filter(
+                        step="administrative_check"
+                    ).update(outcome="eligible")
+
+        def count():
+            with CaptureQueriesContext(connection) as queries:
+                self.tasks(self.panel_1, include_upcoming="true")
+            return len(queries)
+
+        add_proposals()
+        baseline = count()
+        add_proposals()
+        add_proposals()
+        rows = self.tasks(self.panel_1, include_upcoming="true")
+        # Both of the proposal submitted unconditioned, and the consolidated
+        # report of each eligible one.
+        self.assertEqual(sum(row["is_upcoming"] for row in rows), 5)
+        self.assertEqual(count(), baseline)

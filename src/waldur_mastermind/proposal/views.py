@@ -55,6 +55,7 @@ from waldur_core.core import models as core_models
 from waldur_core.core import pdf as core_pdf
 from waldur_core.core import permissions as core_permissions
 from waldur_core.core import serializers as core_serializers
+from waldur_core.core import utils as core_utils
 from waldur_core.core import validators as core_validators
 from waldur_core.core.enums import ReviewStates as CoreReviewStates
 from waldur_core.core.exceptions import IncorrectStateException
@@ -17908,7 +17909,8 @@ class MyTaskViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
     answer, an applicant response or award to give, a conflict of interest
     to rule out, a report to release or a workflow to advance. Rows follow
     the rules that gate acting on them, and name only what the user can
-    already open. Soonest due first.
+    already open. Soonest due first; with include_upcoming, followed by the
+    steps not started yet that the user's evaluator roles will work on.
     """
 
     serializer_class = serializers.MyTaskSerializer
@@ -17933,12 +17935,29 @@ class MyTaskViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
                     "and not yet past it (due_soon)."
                 ),
             ),
+            OpenApiParameter(
+                "include_upcoming",
+                OpenApiTypes.BOOL,
+                description=(
+                    "Also list, after the open tasks, the steps not started "
+                    "yet that the user's evaluator roles will contribute to "
+                    "or complete (is_upcoming). Not counted in the summary."
+                ),
+            ),
         ]
     )
     def list(self, request, *args, **kwargs):
         return super().list(request, *args, **kwargs)
 
-    def _tasks(self):
+    def paginate_queryset(self, queryset):
+        page = super().paginate_queryset(queryset)
+        # The forms' progress, read for the tasks shown only: a HEAD request
+        # shows none.
+        if self.request.method != "HEAD":
+            my_tasks.set_progress(page if page is not None else queryset)
+        return page
+
+    def _tasks(self, include_upcoming=False):
         def hex_param(name):
             value = self.request.query_params.get(name) or ""
             return value.replace("-", "").lower() or None
@@ -17947,12 +17966,17 @@ class MyTaskViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
             self.request.user,
             offering_uuid=hex_param("offering_uuid"),
             provider_uuid=hex_param("provider_uuid"),
+            include_upcoming=include_upcoming,
         )
 
     def get_queryset(self):
         if getattr(self, "swagger_fake_view", False):
             return []
-        tasks = self._tasks()
+        tasks = self._tasks(
+            include_upcoming=core_utils.query_param_is_true(
+                self.request, "include_upcoming"
+            )
+        )
         due = self.request.query_params.get("due")
         if due in dict(my_tasks.Due.CHOICES):
             tasks = my_tasks.with_due(tasks, due)
