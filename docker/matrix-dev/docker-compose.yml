@@ -1,6 +1,6 @@
 services:
   tuwunel:
-    image: ghcr.io/matrix-construct/tuwunel:v1.9.3
+    image: ghcr.io/matrix-construct/tuwunel:v2.1.1
     restart: unless-stopped
     # Loopback only: tuwunel.toml allows open registration with a public token.
     ports:
