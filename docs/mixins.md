@@ -245,7 +245,9 @@ This document lists all mixin classes found in the Waldur codebase.
 | [`ReviewerSuggestionsTestMixin`](#reviewersuggestionstestmixin) | `waldur_mastermind.proposal.tests.test_proposal_reviewer_suggestions` | No description available |
 | [`EvaluatorRoleTestMixin`](#evaluatorroletestmixin) | `waldur_mastermind.proposal.tests.test_proposal_roles` | A call with a rapporteur role, picked from its panel members in an assignment... |
 | [`ProposalTeamMixin`](#proposalteammixin) | `waldur_mastermind.proposal.tests.test_proposal_team` | No description available |
+| [`RapporteurStepMixin`](#rapporteurstepmixin) | `waldur_mastermind.proposal.tests.test_rapporteur_picking` | The physics proposal waits at the rapporteur assignment, picked by the physic... |
 | [`ApplicantFormMixin`](#applicantformmixin) | `waldur_mastermind.proposal.tests.test_repeating_group` | No description available |
+| [`RoundsTestMixin`](#roundstestmixin) | `waldur_mastermind.proposal.tests.test_requested_offering_rounds` | A call with an open round and a later one, an accepted offering and a draft p... |
 | [`DeclineReasonTestMixin`](#declinereasontestmixin) | `waldur_mastermind.proposal.tests.test_review_decline_reason` | No description available |
 | [`ReviewRolesMixin`](#reviewrolesmixin) | `waldur_mastermind.proposal.tests.test_reviewer_pool_visibility` | No description available |
 | [`CallSetupMixin`](#callsetupmixin) | `waldur_mastermind.proposal.tests.test_reviewer_registry` | No description available |
@@ -2998,11 +3000,31 @@ assignment step right after the administrative check.
 
 **Description:** No description available.
 
+### RapporteurStepMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_rapporteur_picking`
+
+**Description:**
+
+The physics proposal waits at the rapporteur assignment, picked by
+the physics panel's chair.
+
+**Base classes:** `PanelsTestMixin`
+
 ### ApplicantFormMixin
 
 **Module:** `waldur_mastermind.proposal.tests.test_repeating_group`
 
 **Description:** No description available.
+
+### RoundsTestMixin
+
+**Module:** `waldur_mastermind.proposal.tests.test_requested_offering_rounds`
+
+**Description:**
+
+A call with an open round and a later one, an accepted offering and
+a draft proposal in the open round.
 
 ### DeclineReasonTestMixin
 

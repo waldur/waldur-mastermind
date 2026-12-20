@@ -301,6 +301,19 @@ options:
 
 List open project and customer service accounts whose username is invalid or shared with another open service account, and those closed in Waldur only. Read-only.
 
+## check_site_agent_delivery
+
+List what site agents did not carry out: resources whose reported QoS disagrees with their pause or downscale, resources that never confirm the syncs asked of them, and outdated or silent agents. Read-only. Exits 1 when anything is found.
+
+```bash
+
+usage: waldur check_site_agent_delivery [--offering OFFERING]
+
+options:
+  --offering OFFERING  UUID of one offering.
+
+```
+
 ## check_total_limit_units
 
 Find the resources whose next limit change will be credited a large amount. A TOTAL-period limit change on an OpenStack tenant or SLURM offering used to be billed on the raw new limit (MB, minutes) against the converted first charge (GB, hours), which left the billed total equal to the raw limit. Billing now compares converted limits, so the next limit change of such a resource -- to any component, by an order, set_limits or a backend sync -- credits the whole excess. Those are marked [raw limit billed], with that credit. A terminated resource never changes its limits again, so it is never credited: those are marked for a refund by hand. Any other difference between the billed total and the converted limit is listed too, marked for a check by hand. Only the components the current plan bills as TOTAL limits are checked, which are the ones a limit change bills. Read-only: nothing is changed.

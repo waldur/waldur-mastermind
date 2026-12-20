@@ -34,7 +34,6 @@ td:nth-child(4) {
 
 | Handler Name | Signal Type | Sender | Description |
 |--------------|-------------|--------|-------------|
-| `handle_identity_synced` | `Custom Signal (user_identity_synced)` | `—` | Apply the rules to an existing account after identity data is refreshed. |
 | `handle_new_user` | `Django Signal (post_save)` | `core.User` | Provision projects and orders when an account first appears. |
 
 ## Application: `waldur_core`
@@ -490,6 +489,7 @@ td:nth-child(4) {
 | `add_price_estimate` | `Custom Signal (pre_serializer_fields)` | `CustomerEstimatedCostPolicySerializer` | Add a billing price estimate field to the serializer. |
 | `add_project_credit` | `Custom Signal (pre_serializer_fields)` | `ProjectSerializer` | Add a project credit field to the serializer. |
 | `add_promotion_campaigns` | `Custom Signal (pre_serializer_fields)` | `PublicOfferingDetailsSerializer` | Add promotion campaigns to the serializer. |
+| `add_resource_domain_fields` | `Custom Signal (pre_serializer_fields)` | `—` | No description |
 | `add_resources_price_estimate` | `Custom Signal (pre_serializer_fields)` | `MarketplaceProviderCustomerProjectSerializer` | Add a resource-scoped billing price estimate field to provider serializers. |
 | `add_resources_price_estimate` | `Custom Signal (pre_serializer_fields)` | `MarketplaceProviderCustomerSerializer` | Add a resource-scoped billing price estimate field to provider serializers. |
 | `add_router_external_ips` | `Custom Signal (pre_serializer_fields)` | `OpenStackRouterSerializer` | Add router external IPs to the serializer. |
@@ -576,7 +576,6 @@ td:nth-child(4) {
 | `evaluate_usage_limit_on_daily_usage_report` | `Django Signal (post_save)` | `marketplace.ComponentDailyUsage` | Re-evaluate a resource with spending limits when a day's usage changes. |
 | `evaluate_usage_limit_on_resource_limit_change` | `Django Signal (post_save)` | `marketplace.Resource` | Re-evaluate a resource's usage-limit restriction when its limits change. |
 | `evaluate_usage_limit_on_usage_report` | `Django Signal (post_save)` | `marketplace.ComponentUsage` | Pause or downscale a resource when reported usage reaches a component limit. |
-| `evaluate_usage_policies_when_usage_billed` | `Custom Signal (component_usage_billed)` | `marketplace.ComponentUsage` | Listens to ``invoices.signals.component_usage_billed``: the handlers |
 | `follow_call_chairs_for_discussions` | `Django Signal (post_save)` | `proposal.Call` | The call's panel chair or vice-chair changed. |
 | `follow_discussion_settings` | `Django Signal (post_save)` | `proposal.CallWorkflowStep` | A step whose discussion is switched off closes its open discussions, |
 | `follow_panel_for_discussions` | `Django Signal (post_save)` | `proposal.CallPanel` | A panel added to the call, or its chair changed (as |
@@ -880,7 +879,6 @@ td:nth-child(4) {
 | `reconcile_federated_tenant_access_on_settings_change` | `Django Signal (post_save)` | `structure.ServiceSettings` | Changed federated access options change which roles Waldur manages, so |
 | `remove_ssh_key_from_all_tenants_on_it_deletion` | `Django Signal (pre_delete)` | `core.SshPublicKey` | Delete key from all tenants that are accessible for user on key deletion. |
 | `remove_ssh_key_from_tenants` | `Custom Signal (role_revoked)` | `—` | Delete user ssh keys from tenants that he does not have access now. |
-| `sync_federated_tenant_access_on_identity_sync` | `Custom Signal (user_identity_synced)` | `—` | A login can change the user field that maps the user to Keystone (e.g. |
 | `sync_federated_tenant_access_on_project_change` | `Django Signal (post_save)` | `openstack.Tenant` | A tenant moved to another project changes who should have access to it: |
 | `sync_federated_tenant_access_on_role_change` | `Custom Signal (role_granted)` | `—` | Mirror a project role change to the project's OpenStack tenants, so the |
 | `sync_federated_tenant_access_on_role_change` | `Custom Signal (role_revoked)` | `—` | Mirror a project role change to the project's OpenStack tenants, so the |
@@ -930,17 +928,17 @@ td:nth-child(4) {
 
 ## Summary
 
-Total unique handlers found: 846
+Total unique handlers found: 844
 
 - **waldur_auth_saml2**: 1 handlers
 - **waldur_auth_social**: 2 handlers
-- **waldur_autoprovisioning**: 2 handlers
+- **waldur_autoprovisioning**: 1 handlers
 - **waldur_core**: 361 handlers
 - **waldur_freeipa**: 13 handlers
 - **waldur_lexis**: 1 handlers
 - **waldur_mastermind**: 413 handlers
 - **waldur_openportal**: 10 handlers
-- **waldur_openstack**: 22 handlers
+- **waldur_openstack**: 21 handlers
 - **waldur_openstack_replication**: 1 handlers
 - **waldur_rancher**: 12 handlers
 - **waldur_sram**: 6 handlers
