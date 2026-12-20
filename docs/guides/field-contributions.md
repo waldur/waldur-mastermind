@@ -96,11 +96,19 @@ The rules are few, and each one removes a way the old receivers went wrong:
    its target. Fields are ordered by contribution key, not by app loading
    order. A writable field, a name the serializer already declares, or two
    contributions of one name fail at registration, at startup.
+7. **What the user may not see is left out by its owner.** A row of
+   `contributions.OMIT` leaves the contribution's fields out of that object's
+   representation. The app that owns the figure decides, with the rule of the
+   app that owns the visibility setting: billing leaves a project's price
+   estimate out with `structure.managers.get_billing_concealed_project_ids()`,
+   which reads the organization's `project_billing_visibility`.
 
 `RenderContext` gives a loader the request and user, and `memo(key, fn)`
 computes something once per response for everyone who needs it:
 `structure_serializers.customer_project_visibility()` is computed once and
-shared by `CustomerListSerializer` and billing's loader.
+shared by `CustomerListSerializer` and billing's loader, and
+`structure_serializers.project_read_only_only_ids()` once for the five loaders
+that treat a reader through a read-only grant differently.
 
 Rendering is an instance attribute on the copied field
 (`field.get_attribute`), not a subclass, so the field keeps its class and
@@ -153,6 +161,8 @@ Against:
 
 ## What the prototype changes
 
+### Organizations
+
 Migrated: all ten receivers of `CustomerSerializer` (catalog, proposal,
 support, invoices × 4, billing), `payment_profiles` on
 `MarketplaceProviderCustomerSerializer` and on billing's
@@ -160,9 +170,27 @@ support, invoices × 4, billing), `payment_profiles` on
 its two fetchers, the customer branches of `get_price_estimate`, and the
 per-serializer `_PaymentProfileAccess.for_serializer` cache.
 
-Visible differences, to review:
+### Projects
 
-- The contributed fields of `Customer` come after its own, ordered by
+Migrated: `billing_price_estimate` (billing), `project_credit` (invoices),
+`has_metrics` (marketplace_metrics), `awarded_proposal` (proposal),
+`marketplace_resource_count` and `resources_count` (marketplace; the latter
+was declared by `structure` and filled from marketplace's bulk fetcher).
+Removed from `structure`: `register_project_bulk_fetcher`,
+`FINANCIAL_FIELD_CONCEALERS`, `ProjectSerializer.FINANCIAL_FIELDS` and its
+`to_representation()`, which named those fields to pop or rewrite them,
+`granted_resource_counts()`, and the `count_project_active_resources` and
+`get_granted_resource_counts` methods of the marketplace port.
+`ProjectListSerializer` now loads only the project's own metadata.
+
+The project list had no N+1 before: its bulk fetchers worked. The query
+counts stay flat (staff 12 → 13, a project manager 15 → 14, for any page
+size); what changed is who knows what. Each app now loads, conceals and
+documents its own figure, and `structure` names none of them.
+
+### Visible differences, to review
+
+- The contributed fields come after the serializer's own, ordered by
   contribution key. Values and types are the same.
 - `payment_profiles` is documented as nullable, which it always was.
 - `billing_price_estimate` on an organization's **detail** view now follows
@@ -170,16 +198,25 @@ Visible differences, to review:
   projects' estimates. The detail view used to show the whole organization's
   estimate, because the flag that would have restricted it
   (`request._user_has_full_visibility`) is never set.
+- `billing_price_estimate` of a project in a **list** is now computed as on
+  its detail view (`NestedPriceEstimateSerializer`): `total` is the stored
+  estimate, and `current`/`tax_current` count elapsed time only in the current
+  month. The list used to recompute `total` from invoice items and always
+  count elapsed time, so list and detail could disagree.
 
-Not migrated yet: the receivers of `ProjectSerializer` (and its
-`register_project_bulk_fetcher` and `FINANCIAL_FIELD_CONCEALERS`), offering
-details (`catalog.detail_loaders`), resource serializers, and the rest
-counted in `modularization.md`. `users_count`, a field of `CustomerSerializer`
-itself, still costs a query per row; it can become a contribution of
-`structure` to its own serializer.
+### Not migrated yet
+
+The estimated cost policy serializers (`billing_price_estimate` through the
+signal), offering details (`catalog.detail_loaders`), resource serializers,
+`OrderDetailsSerializer.page_loaders` (one more per-page loader registry),
+and the rest counted in `modularization.md`. `users_count`, a field of
+`CustomerSerializer` itself, still costs a query per row; it can become a
+contribution of `structure` to its own serializer.
 
 ## Checking a contribution
 
-`src/waldur_core/structure/tests/test_customer_contributions.py` is the
-pattern: render a page of two and a page of eight, all contributed fields and
-each one alone, and assert the same number of queries.
+`src/waldur_core/structure/tests/test_customer_contributions.py` and
+`test_project_contributions.py` are the pattern: render a page of two and a
+page of eight, all contributed fields and each one alone, and assert the same
+number of queries; for a concealed figure, assert it is left out of both the
+list and the detail view.

@@ -874,15 +874,6 @@ def accrue_affiliate_fee(link: models.CustomerAffiliate, invoice: Invoice):
     )
 
 
-def bulk_fetch_project_credits(request, project_ids):
-    """Bulk loader for ``ProjectListSerializer`` project credits."""
-    return dict(
-        ProjectCredit.objects.filter(project_id__in=project_ids).values_list(
-            "project_id", "value"
-        )
-    )
-
-
 def bill_resource_lifecycle_event(event: resource_events.ResourceLifecycleEvent):
     """Bill what happened to a resource, as ``resources.lifecycle`` decided it.
 

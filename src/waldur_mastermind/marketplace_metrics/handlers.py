@@ -2,6 +2,8 @@ from django.db import connection
 from rest_framework import serializers
 
 from waldur_core.configuration import config
+from waldur_core.core import contributions
+from waldur_core.structure import serializers as structure_serializers
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.resources import models as resources_models
 
@@ -24,22 +26,27 @@ def projects_with_metrics(project_ids):
     )
 
 
-def bulk_fetch_projects_with_metrics(request, project_ids):
-    """Bulk loader for ``ProjectListSerializer`` has_metrics flag."""
-    return projects_with_metrics(project_ids)
+def load_projects_with_metrics(projects, ctx):
+    """Metrics aggregate over the whole project, so they stay closed to a
+    reader of only the resources granted with it."""
+    project_ids = [project.pk for project in projects]
+    granted = structure_serializers.project_read_only_only_ids(ctx, project_ids)
+    return dict.fromkeys(
+        projects_with_metrics([pid for pid in project_ids if pid not in granted]),
+        True,
+    )
 
 
-def get_has_metrics(serializer, project) -> bool:
-    bulk_data = serializer.context.get("bulk_data", {})
-    if "project_has_metrics" in bulk_data:
-        return project.id in bulk_data["project_has_metrics"]
-    return project.id in projects_with_metrics([project.id])
-
-
-def add_has_metrics(sender, fields, **kwargs):
-    """The project Metrics tab is shown only where this is true."""
-    fields["has_metrics"] = serializers.SerializerMethodField()
-    setattr(sender, "get_has_metrics", get_has_metrics)
+# The project Metrics tab is shown only where this is true.
+PROJECT_HAS_METRICS = contributions.Contribution(
+    key="marketplace_metrics.has_metrics",
+    load=load_projects_with_metrics,
+    fields={
+        "has_metrics": contributions.Projection(
+            serializers.BooleanField(read_only=True), default=False
+        )
+    },
+)
 
 
 def create_default_retention_policy(sender, **kwargs):

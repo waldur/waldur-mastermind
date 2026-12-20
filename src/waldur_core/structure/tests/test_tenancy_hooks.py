@@ -28,15 +28,11 @@ from waldur_core.users.scim import tasks as scim_tasks
 from waldur_freeipa import handlers as freeipa_handlers
 from waldur_freeipa import utils as freeipa_utils
 from waldur_mastermind.billing import serializers as billing_serializers
-from waldur_mastermind.invoices import handlers as invoice_handlers
 from waldur_mastermind.invoices import vat as invoice_vat
 from waldur_mastermind.marketplace import core_hooks as marketplace_core_hooks
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import (
     structure_hooks as marketplace_structure_hooks,
-)
-from waldur_mastermind.marketplace_metrics import (
-    handlers as marketplace_metrics_handlers,
 )
 from waldur_mastermind.marketplace_remote import (
     handlers as marketplace_remote_handlers,
@@ -99,27 +95,23 @@ class TenancyExtensionHooksTest(SimpleTestCase):
             with self.assertRaises(ValidationError):
                 viewset.pull_remote_user(request=mock.Mock(), uuid="123")
 
-    def test_project_bulk_fetchers_and_customer_contributions_registered(self):
-        project_fetchers = {
-            f.bulk_key: f for f in structure_hooks.get_project_bulk_fetchers()
+    def test_project_and_customer_contributions_registered(self):
+        project_contributions = {
+            contribution.key
+            for _, contribution, _ in contributions.registry.bound_fields(
+                structure_serializers.ProjectSerializer
+            )
         }
-        self.assertIn("billing_estimates", project_fetchers)
-        self.assertIs(
-            project_fetchers["billing_estimates"].fetcher,
-            billing_serializers.bulk_fetch_project_billing_estimates,
-        )
-        self.assertIn("project_credits", project_fetchers)
-        self.assertIs(
-            project_fetchers["project_credits"].fetcher,
-            invoice_handlers.bulk_fetch_project_credits,
-        )
-        self.assertIn("project_has_metrics", project_fetchers)
-        self.assertIs(
-            project_fetchers["project_has_metrics"].fetcher,
-            marketplace_metrics_handlers.bulk_fetch_projects_with_metrics,
-        )
         self.assertEqual(
-            project_fetchers["project_has_metrics"].default_factory(), set()
+            project_contributions,
+            {
+                "billing.price_estimate",
+                "invoices.project_credit",
+                "marketplace.resource_count_by_category",
+                "marketplace.resources_count",
+                "marketplace_metrics.has_metrics",
+                "proposal.awarded_proposal",
+            },
         )
 
         customer_contributions = {
@@ -140,59 +132,6 @@ class TenancyExtensionHooksTest(SimpleTestCase):
                 "support.active_helpdesk",
             },
         )
-
-    def test_project_list_serializer_executes_only_requested_bulk_fetchers(self):
-        called = []
-
-        def fetcher_a(request, project_ids):
-            called.append(("a", project_ids))
-            return {1: "ok"}
-
-        def fetcher_b(request, project_ids):
-            called.append(("b", project_ids))
-            return {1: "skipped"}
-
-        custom_fetchers = (
-            structure_hooks.ProjectBulkFetcher(
-                field_name="field_a",
-                bulk_key="key_a",
-                default_factory=dict,
-                fetcher=fetcher_a,
-            ),
-            structure_hooks.ProjectBulkFetcher(
-                field_name="field_b",
-                bulk_key="key_b",
-                default_factory=set,
-                fetcher=fetcher_b,
-            ),
-        )
-        fake_request = SimpleNamespace(
-            query_params=mock.Mock(getlist=mock.Mock(return_value=["field_a"])),
-            GET=mock.Mock(getlist=mock.Mock(return_value=[])),
-            user=None,
-        )
-        child = mock.Mock()
-        child.to_representation.return_value = {"id": 1}
-        serializer = structure_serializers.ProjectListSerializer(
-            child=child, context={"request": fake_request}
-        )
-        with (
-            mock.patch.object(
-                structure_hooks,
-                "get_project_bulk_fetchers",
-                return_value=custom_fetchers,
-            ),
-            mock.patch.object(
-                structure_serializers.managers,
-                "get_read_only_only_project_ids",
-                return_value=set(),
-            ),
-        ):
-            serializer.to_representation([SimpleNamespace(id=1)])
-
-        self.assertEqual(called, [("a", [1])])
-        self.assertEqual(serializer.context["bulk_data"]["key_a"], {1: "ok"})
-        self.assertEqual(serializer.context["bulk_data"]["key_b"], set())
 
     def test_billing_and_invoices_register_cost_subquery_and_vat_explainer(self):
         self.assertIs(
@@ -391,13 +330,6 @@ class TenancyExtensionHooksTest(SimpleTestCase):
         self.assertIn("proposal", structure_hooks._visible_customer_ids_providers)
         self.assertIn("proposal", structure_hooks._customer_permission_query_builders)
 
-        project_fetchers = {
-            f.bulk_key: f for f in structure_hooks.get_project_bulk_fetchers()
-        }
-        self.assertIn("resources_count", project_fetchers)
-        self.assertIn("marketplace_resource_counts", project_fetchers)
-        self.assertIn("awarded_proposals", project_fetchers)
-
     def test_structure_hooks_fallbacks_when_unregistered(self):
         fake_user = SimpleNamespace(id=1)
         fake_project = SimpleNamespace(id=10, customer_id=2)
@@ -446,13 +378,6 @@ class TenancyExtensionHooksTest(SimpleTestCase):
             )
             self.assertEqual(
                 structure_hooks.count_project_non_terminated_resources(fake_project), 0
-            )
-            self.assertEqual(
-                structure_hooks.count_project_active_resources(fake_project), 0
-            )
-            self.assertEqual(
-                structure_hooks.get_granted_resource_counts([10, 11], None),
-                ({10: 0, 11: 0}, {10: {}, 11: {}}),
             )
             self.assertEqual(
                 structure_hooks.filter_access_subnets_by_offering(fake_qs, "uuid"),

@@ -3,13 +3,13 @@ allocated for.
 
 A proposal points at its project (``Proposal.project``); a project does not
 point back, and the project API is the structure app's, which knows nothing of
-calls. This adds ``awarded_proposal`` to the project serializer from here, so
+calls. This contributes ``awarded_proposal`` to the project serializer from here, so
 a project page can say where the project came from and link to it.
 """
 
-from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from waldur_core.core import contributions
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_mastermind.proposal import models
 from waldur_mastermind.proposal.enums import ProposalStates
@@ -83,19 +83,16 @@ def awarded_proposals(project_ids, user=None) -> dict:
     }
 
 
-@extend_schema_field(AwardedProposalSerializer(allow_null=True))
-def get_awarded_proposal(serializer, project):
-    bulk_data = serializer.context.get("bulk_data", {})
-    if "awarded_proposals" in bulk_data:
-        return bulk_data["awarded_proposals"].get(project.id)
-    return awarded_proposals([project.id], _viewer(serializer)).get(project.id)
+def load_awarded_proposals(projects, ctx):
+    return awarded_proposals([project.pk for project in projects], ctx.user)
 
 
-def _viewer(serializer):
-    request = serializer.context.get("request")
-    return getattr(request, "user", None)
-
-
-def add_awarded_proposal(sender, fields, **kwargs):
-    fields["awarded_proposal"] = serializers.SerializerMethodField()
-    setattr(sender, "get_awarded_proposal", get_awarded_proposal)
+PROJECT_AWARDED_PROPOSAL = contributions.Contribution(
+    key="proposal.awarded_proposal",
+    load=load_awarded_proposals,
+    fields={
+        "awarded_proposal": contributions.Projection(
+            contributions.ValueField(schema=AwardedProposalSerializer(allow_null=True))
+        )
+    },
+)

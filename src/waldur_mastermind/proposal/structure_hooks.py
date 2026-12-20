@@ -8,7 +8,7 @@ from django.db.models import Q
 
 from waldur_core.structure import hooks as structure_hooks
 
-from . import managers, models, project_link
+from . import managers, models
 
 
 def _resolve_call_manager_customer_ids(call_manager_ids: list[int]):
@@ -39,12 +39,8 @@ def _build_call_customer_permission_query(user) -> Q:
     ) | Q(callmanagingorganisation__call__in=managers.get_connected_calls(user))
 
 
-def _bulk_fetch_awarded_proposals(request, project_ids: list[int]) -> dict:
-    return project_link.awarded_proposals(project_ids, getattr(request, "user", None))
-
-
 def register_structure_hooks() -> None:
-    """Register proposal customer-visibility and project bulk-fetch hooks."""
+    """Register proposal customer-visibility hooks."""
     structure_hooks.register_customer_role_scope_source(
         "proposal.call_managing_organisation",
         structure_hooks.CustomerRoleScopeSource(
@@ -66,10 +62,4 @@ def register_structure_hooks() -> None:
     structure_hooks.register_customer_permission_query_builder(
         "proposal",
         _build_call_customer_permission_query,
-    )
-    structure_hooks.register_project_bulk_fetcher(
-        field_name="awarded_proposal",
-        bulk_key="awarded_proposals",
-        default_factory=dict,
-        fetcher=_bulk_fetch_awarded_proposals,
     )

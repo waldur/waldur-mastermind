@@ -399,85 +399,36 @@ class LoadScienceDomainPresetResponseSerializer(serializers.Serializer):
     skipped_subdomains = serializers.IntegerField()
 
 
-def granted_resource_counts(user, project_ids) -> tuple[dict, dict]:
-    """The resource counts ``ProjectSerializer`` shows (active resources, and
-    non-terminated ones per category), taken over only the resources ``user``
-    is granted read-only access to, for each of ``project_ids``.
+def project_read_only_only_ids(ctx, project_ids) -> set:
+    """Which of ``project_ids`` the user of a response reads solely through a
+    read-only grant. Such a reader follows the allocation, not its money, and
+    sees only the resources granted along with the project; the apps that
+    show costs, credit and resources on a project leave those out for them.
 
-    For projects the user reads solely through a read-only grant: the grant
-    opens the project record, not everything in it, so its counts must not
-    reveal the resources the user cannot see.
+    ``ctx`` is a ``contributions.RenderContext``: computed once per response.
     """
-    granted_q = managers.get_read_only_resource_q(user)
-    if not granted_q:
-        return dict.fromkeys(project_ids, 0), {
-            project_id: {} for project_id in project_ids
-        }
-    return structure_hooks.get_granted_resource_counts(project_ids, granted_q)
-
-
-# The project's cost figures the billing and invoices apps add to
-# ProjectSerializer, each with the projects it is kept from.
-FINANCIAL_FIELD_CONCEALERS = {
-    "billing_price_estimate": managers.get_billing_concealed_project_ids,
-    "project_credit": managers.get_credit_concealed_project_ids,
-}
+    ids = tuple(sorted(project_ids))
+    return ctx.memo(
+        ("structure.project_read_only_only_ids", ids),
+        lambda: managers.get_read_only_only_project_ids(ctx.user, ids),
+    )
 
 
 class ProjectListSerializer(serializers.ListSerializer):
+    """Loads the project metadata of a page at once. Fields other apps show on
+    a project load their data themselves, per page, as contributions
+    (``waldur_core.core.contributions``)."""
+
     def to_representation(self, data):
         project_ids = [item.id for item in data]
-
-        if not project_ids:
-            return super().to_representation(data)
-
         request = self.context.get("request")
         requested_fields = self._get_requested_fields(request)
-
-        # Initialize bulk context
-        bulk_data = {
-            "resources_count": {},
-            "marketplace_resource_counts": {},
-            "project_metadata": {},
-        }
-        registered_fetchers = structure_hooks.get_project_bulk_fetchers()
-        for bulk_fetcher in registered_fetchers:
-            bulk_data[bulk_fetcher.bulk_key] = bulk_fetcher.default_factory()
-
-        # 1. Bulk fetch project metadata checklist answers
-        if not requested_fields or "project_metadata" in requested_fields:
-            bulk_data["project_metadata"] = self._bulk_fetch_project_metadata(
-                project_ids
-            )
-
-        # 2. Bulk fetch extension-provided fields (marketplace counts, billing,
-        # credits, metrics, awarded proposals, ...)
-        for bulk_fetcher in registered_fetchers:
-            if not requested_fields or bulk_fetcher.field_name in requested_fields:
-                bulk_data[bulk_fetcher.bulk_key] = bulk_fetcher.fetcher(
-                    request, project_ids
-                )
-
-        user = getattr(request, "user", None)
-        read_only_only = managers.get_read_only_only_project_ids(user, project_ids)
-        if read_only_only:
-            # Projects read solely through a grant count only the resources
-            # granted along with them.
-            resources_count, category_counts = granted_resource_counts(
-                user, read_only_only
-            )
-            bulk_data["resources_count"].update(resources_count)
-            bulk_data["marketplace_resource_counts"].update(category_counts)
-
-        self.context["bulk_data"] = bulk_data
-        self.context["read_only_only_project_ids"] = read_only_only
-        # Who of a project's own users sees its costs and credit is the
-        # organization's choice (project_billing_visibility).
-        self.context["concealed_financial_fields"] = {
-            field: concealer(user, project_ids)
-            for field, concealer in FINANCIAL_FIELD_CONCEALERS.items()
-            if not requested_fields or field in requested_fields
-        }
+        if project_ids and (
+            not requested_fields or "project_metadata" in requested_fields
+        ):
+            self.context["bulk_data"] = {
+                "project_metadata": self._bulk_fetch_project_metadata(project_ids)
+            }
         return super().to_representation(data)
 
     def _bulk_fetch_project_metadata(self, project_ids):
@@ -569,9 +520,6 @@ class ProjectSerializer(
         "holders of PROJECT.SET_SLUG on the organization, otherwise ignored.",
     )
 
-    resources_count = serializers.SerializerMethodField(
-        help_text="Number of active resources in this project"
-    )
     customer_display_billing_info_in_projects = serializers.BooleanField(
         source="customer.display_billing_info_in_projects",
         read_only=True,
@@ -721,7 +669,6 @@ class ProjectSerializer(
             "oecd_fos_2007_label",
             "is_industry",
             "image",
-            "resources_count",
             "project_metadata",
             "max_service_accounts",
             "kind",
@@ -1023,64 +970,6 @@ class ProjectSerializer(
                 )
 
         return attrs
-
-    # Cost figures the billing and invoices apps add to this serializer. They
-    # are withheld from a reader whose only access to the project is a
-    # read-only grant: such a reader follows the allocation, not its money.
-    FINANCIAL_FIELDS = ("billing_price_estimate", "project_credit")
-
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
-        hidden = self.context.get("read_only_only_project_ids")
-        is_list = hidden is not None
-        request = self.context.get("request")
-        user = getattr(request, "user", None)
-        if not is_list:
-            hidden = managers.get_read_only_only_project_ids(user, [instance.id])
-        # The organization may keep a project's costs and credit from its
-        # own users, or from all of them but managers.
-        concealed = self.context.get("concealed_financial_fields")
-        for field, concealer in FINANCIAL_FIELD_CONCEALERS.items():
-            if field not in data:
-                continue
-            if is_list:
-                concealed_ids = (concealed or {}).get(field, set())
-            else:
-                concealed_ids = concealer(user, [instance.id])
-            if instance.id in concealed_ids:
-                data.pop(field)
-        if instance.id not in hidden:
-            return data
-        for field in self.FINANCIAL_FIELDS:
-            data.pop(field, None)
-        # Such a reader sees only the resources granted along with the
-        # project, so the counts cover only those (the list serializer has
-        # already counted them in bulk), and the metrics, which aggregate
-        # over the whole project, stay closed.
-        if not is_list and (
-            "resources_count" in data or "marketplace_resource_count" in data
-        ):
-            resources_count, category_counts = granted_resource_counts(
-                user, [instance.id]
-            )
-            if "resources_count" in data:
-                data["resources_count"] = resources_count[instance.id]
-            if "marketplace_resource_count" in data:
-                data["marketplace_resource_count"] = category_counts[instance.id]
-        if "has_metrics" in data:
-            data["has_metrics"] = False
-        return data
-
-    def get_resources_count(self, project) -> int:
-        bulk_data = self.context.get("bulk_data", {})
-        if "resources_count" in bulk_data:
-            return bulk_data["resources_count"].get(project.id, 0)
-
-        # Fallback for cases when eager_load wasn't applied
-        if hasattr(project, "_resources_count"):
-            return project._resources_count
-
-        return structure_hooks.count_project_active_resources(project)
 
     @extend_schema_field(ProjectMetadataAnswerSerializer(many=True))
     def get_project_metadata(self, project) -> list[dict]:

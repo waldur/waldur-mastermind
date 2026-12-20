@@ -82,10 +82,9 @@ class ProposalConfig(AppConfig):
         )
 
         # Where a project awarded through a call came from.
-        core_signals.pre_serializer_fields.connect(
-            sender=structure_serializers.ProjectSerializer,
-            receiver=project_link.add_awarded_proposal,
-            dispatch_uid="waldur_mastermind.proposal.add_awarded_proposal",
+        contributions.register(
+            structure_serializers.ProjectSerializer,
+            project_link.PROJECT_AWARDED_PROPOSAL,
         )
 
         # The expert positions a micro-app may be offered by (users/me).

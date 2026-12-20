@@ -13,7 +13,6 @@ from rest_framework import exceptions, serializers
 from waldur_core.configuration import config
 from waldur_core.core import contributions
 from waldur_core.core import serializers as core_serializers
-from waldur_core.core import signals as core_signals
 from waldur_core.core import utils as core_utils
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
@@ -22,6 +21,7 @@ from waldur_core.permissions.utils import (
     check_pat_binding,
     has_permission,
 )
+from waldur_core.structure import managers as structure_managers
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure import serializers as structure_serializers
@@ -1847,28 +1847,32 @@ class CreditTransactionSerializer(serializers.ModelSerializer):
         )
 
 
-def get_project_credit(serializer, project) -> float | None:
-    # 1. Check bulk context
-    bulk_credits = serializer.context.get("bulk_data", {}).get("project_credits")
-    if bulk_credits and project.id in bulk_credits:
-        return bulk_credits[project.id]
+def load_project_credits(projects, ctx):
+    """Each project's credit; left out of the project for whom the
+    organization keeps it from (``project_billing_visibility``) and for a
+    reader through a read-only grant only."""
+    project_ids = [project.pk for project in projects]
+    hidden = structure_serializers.project_read_only_only_ids(ctx, project_ids)
+    hidden = hidden | structure_managers.get_credit_concealed_project_ids(
+        ctx.user, [pid for pid in project_ids if pid not in hidden]
+    )
+    credits: dict = dict.fromkeys(hidden, contributions.OMIT)
+    credits.update(
+        models.ProjectCredit.objects.filter(
+            project_id__in=[pid for pid in project_ids if pid not in hidden]
+        ).values_list("project_id", "value")
+    )
+    return credits
 
-    # 2. Fallback to prefetch/query
-    try:
-        return project.projectcredit.value
-    except models.ProjectCredit.DoesNotExist:
-        return None
 
-
-def add_project_credit(sender, fields, **kwargs):
-    """Add a project credit field to the serializer."""
-    fields["project_credit"] = serializers.SerializerMethodField()
-    setattr(sender, "get_project_credit", get_project_credit)
-
-
-core_signals.pre_serializer_fields.connect(
-    sender=structure_serializers.ProjectSerializer,
-    receiver=add_project_credit,
+PROJECT_CREDIT = contributions.Contribution(
+    key="invoices.project_credit",
+    load=load_project_credits,
+    fields={
+        "project_credit": contributions.Projection(
+            contributions.ValueField(schema=serializers.FloatField(allow_null=True))
+        )
+    },
 )
 
 

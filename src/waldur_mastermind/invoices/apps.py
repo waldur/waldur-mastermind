@@ -169,17 +169,14 @@ class InvoiceConfig(AppConfig):
             filters.pat_filter_credit_transactions
         )
 
-        structure_hooks.register_project_bulk_fetcher(
-            field_name="project_credit",
-            bulk_key="project_credits",
-            default_factory=dict,
-            fetcher=handlers.bulk_fetch_project_credits,
-        )
         contributions.register(
             structure_serializers.CustomerSerializer,
             serializers.CUSTOMER_PAYMENT_PROFILES,
             serializers.CUSTOMER_CREDIT,
             serializers.CUSTOMER_AFFILIATE_LINKS,
+        )
+        contributions.register(
+            structure_serializers.ProjectSerializer, serializers.PROJECT_CREDIT
         )
         structure_hooks.register_customer_vat_explainer(vat.explain_customer_vat)
         marketplace_hooks.register_marketplace_hooks()

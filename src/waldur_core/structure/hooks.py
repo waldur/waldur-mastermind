@@ -18,16 +18,6 @@ from rest_framework import exceptions
 
 
 @dataclass(frozen=True)
-class ProjectBulkFetcher:
-    """Bulk data fetcher contributing one key to ``ProjectListSerializer`` context."""
-
-    field_name: str
-    bulk_key: str
-    default_factory: Callable[[], Any]
-    fetcher: Callable[[Any, list[int]], Any]
-
-
-@dataclass(frozen=True)
 class CustomerRoleScopeSource:
     """Additional ``UserRole`` scope model that confers customer visibility."""
 
@@ -57,10 +47,6 @@ class MarketplaceProvider:
 
     # Serializer counts (structure.serializers)
     count_project_non_terminated_resources: Callable[[Any], int]
-    count_project_active_resources: Callable[[Any], int]
-    get_granted_resource_counts: Callable[
-        [Iterable[int], Any], tuple[dict[int, int], dict[int, dict[str, int]]]
-    ]
 
     # Access subnet offering scopes (structure.filters, serializers, views)
     filter_access_subnets_by_offering: Callable[[Any, Any], Any]
@@ -87,7 +73,6 @@ class MarketplaceProvider:
     get_projects_resource_summary: Callable[[Any], tuple[int, Any]]
 
 
-_project_bulk_fetchers: dict[str, ProjectBulkFetcher] = {}
 _customer_role_scope_sources: dict[str, CustomerRoleScopeSource] = {}
 _visible_customer_ids_providers: dict[str, Callable[[Any], Iterable[Any]]] = {}
 _customer_permission_query_builders: dict[str, Callable[[Any], Q]] = {}
@@ -98,25 +83,6 @@ _customer_vat_explainer: Callable[[Any, dict], tuple[Any, str | None] | None] | 
 _project_estimated_cost_subquery: Callable[[], Any] | None = None
 _remote_project_sync_handler: Callable[[list[str]], Any] | None = None
 _remote_project_clean_handler: Callable[[], Any] | None = None
-
-
-def register_project_bulk_fetcher(
-    field_name: str,
-    bulk_key: str,
-    default_factory: Callable[[], Any],
-    fetcher: Callable[[Any, list[int]], Any],
-) -> None:
-    """Register a bulk data loader for ``ProjectListSerializer``."""
-    _project_bulk_fetchers[bulk_key] = ProjectBulkFetcher(
-        field_name=field_name,
-        bulk_key=bulk_key,
-        default_factory=default_factory,
-        fetcher=fetcher,
-    )
-
-
-def get_project_bulk_fetchers() -> tuple[ProjectBulkFetcher, ...]:
-    return tuple(_project_bulk_fetchers.values())
 
 
 def register_customer_vat_explainer(
@@ -289,24 +255,6 @@ def count_project_non_terminated_resources(project: Any) -> int:
     if _marketplace_provider is None:
         return 0
     return _marketplace_provider.count_project_non_terminated_resources(project)
-
-
-def count_project_active_resources(project: Any) -> int:
-    if _marketplace_provider is None:
-        return 0
-    return _marketplace_provider.count_project_active_resources(project)
-
-
-def get_granted_resource_counts(
-    project_ids: Iterable[int], granted_q: Any
-) -> tuple[dict[int, int], dict[int, dict[str, int]]]:
-    if _marketplace_provider is None:
-        project_id_list = list(project_ids)
-        return (
-            dict.fromkeys(project_id_list, 0),
-            {project_id: {} for project_id in project_id_list},
-        )
-    return _marketplace_provider.get_granted_resource_counts(project_ids, granted_q)
 
 
 def filter_access_subnets_by_offering(queryset: Any, offering_uuid: Any) -> Any:

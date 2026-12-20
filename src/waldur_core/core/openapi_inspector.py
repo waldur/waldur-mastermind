@@ -13,7 +13,7 @@ from drf_spectacular.plumbing import (
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse
 from rest_framework.serializers import BaseSerializer, ListSerializer
 
-from waldur_core.core import access
+from waldur_core.core import access, contributions
 from waldur_core.core.serializers import RestrictedSerializerMixin
 from waldur_core.core.signals import pre_serializer_fields
 
@@ -204,6 +204,17 @@ class WaldurOpenApiInspector(AutoSchema):
                         # Can't determine fields for __all__, skip parameter generation
                         return []
                     fields = list(meta_fields)
+
+                    # ...and the fields other apps contribute.
+                    fields = list(
+                        set(fields)
+                        | {
+                            name
+                            for name, _, _ in contributions.registry.bound_fields(
+                                serializer_class
+                            )
+                        }
+                    )
 
                     # Even in fallback, try to get signal-based fields
                     try:

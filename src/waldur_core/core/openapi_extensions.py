@@ -61,7 +61,9 @@ class ContributedValueFieldExtension(OpenApiSerializerFieldExtension):
     target_class = "waldur_core.core.contributions.ValueField"
 
     def map_serializer_field(self, auto_schema, direction):
-        return auto_schema._map_serializer_field(self.target.schema, direction)
+        # Read-only, so only ever a response: mapping it for a request would
+        # add an unused request component of a serializer schema.
+        return auto_schema._map_serializer_field(self.target.schema, "response")
 
 
 IP_ADDRESS_BOTH_SCHEMA = {

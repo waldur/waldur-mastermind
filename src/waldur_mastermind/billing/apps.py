@@ -13,11 +13,11 @@ class BillingConfig(AppConfig):
         from waldur_core.structure import serializers as structure_serializers
         from waldur_mastermind.billing.serializers import (
             CUSTOMER_PRICE_ESTIMATE,
+            PROJECT_PRICE_ESTIMATE,
             FinancialReportSerializer,
             add_offering_price_estimate,
             add_price_estimate,
             add_resources_price_estimate,
-            bulk_fetch_project_billing_estimates,
             get_project_estimated_cost_subquery,
         )
         from waldur_mastermind.invoices import models as invoices_models
@@ -61,9 +61,8 @@ class BillingConfig(AppConfig):
             dispatch_uid="waldur_mastermind.billing.process_invoice_item",
         )
 
-        core_signals.pre_serializer_fields.connect(
-            sender=structure_serializers.ProjectSerializer,
-            receiver=add_price_estimate,
+        contributions.register(
+            structure_serializers.ProjectSerializer, PROJECT_PRICE_ESTIMATE
         )
 
         core_signals.pre_serializer_fields.connect(
@@ -83,12 +82,6 @@ class BillingConfig(AppConfig):
             receiver=add_price_estimate,
         )
 
-        structure_hooks.register_project_bulk_fetcher(
-            field_name="billing_price_estimate",
-            bulk_key="billing_estimates",
-            default_factory=dict,
-            fetcher=bulk_fetch_project_billing_estimates,
-        )
         structure_hooks.register_project_estimated_cost_subquery(
             get_project_estimated_cost_subquery
         )

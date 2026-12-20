@@ -25,7 +25,9 @@ contribution costs does not grow with the page:
 - ``load`` runs only when one of the contribution's fields is rendered, so a
   ``?field=`` that leaves them out costs nothing;
 - ``visible`` turns a contribution off for a response (a feature flag, say)
-  without loading anything; its fields then show their defaults.
+  without loading anything; its fields then show their defaults;
+- a row of ``OMIT`` leaves the contribution's fields out of that object's
+  representation altogether, for data the user may not see.
 
 A contribution registered for a serializer applies to its subclasses. A
 contributed field is read-only, and its name may be neither a field the
@@ -51,6 +53,17 @@ from rest_framework import serializers
 from rest_framework.fields import SkipField
 
 _MISSING = object()
+
+
+class _Omit:
+    def __repr__(self):
+        return "OMIT"
+
+
+# A row that leaves the contribution's fields out of the object's
+# representation: what the user is not to know exists, such as a project's
+# costs the organization keeps from them.
+OMIT: Any = _Omit()
 
 
 class RenderContext:
@@ -153,6 +166,9 @@ class Registry:
     ) -> None:
         own = self._own.setdefault(target, [])
         for contribution in contributions:
+            if contribution in own:
+                # Registering again from a second ready() call changes nothing.
+                continue
             if any(c.key == contribution.key for c in own):
                 raise ImproperlyConfigured(
                     f"Contribution {contribution.key} is already registered "
@@ -233,7 +249,12 @@ register = registry.register
 
 def _get_attribute(field, contribution: Contribution, projection: Projection, obj):
     row = _row(field.parent, contribution, obj)
-    return projection.default if row is _MISSING else projection.get(row)
+    if row is _MISSING:
+        return projection.default
+    if row is OMIT:
+        # Serializer.to_representation() leaves a skipped field out.
+        raise SkipField
+    return projection.get(row)
 
 
 def _row(row_serializer, contribution: Contribution, obj):

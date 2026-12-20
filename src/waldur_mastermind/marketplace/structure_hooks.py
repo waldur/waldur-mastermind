@@ -10,9 +10,12 @@ from drf_spectacular.utils import extend_schema
 from rest_framework import exceptions
 from rest_framework import serializers as rf_serializers
 
+from waldur_core.core import contributions
 from waldur_core.core import utils as core_utils
 from waldur_core.structure import data_access as structure_data_access
 from waldur_core.structure import hooks as structure_hooks
+from waldur_core.structure import managers as structure_managers
+from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure import views as structure_views
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
@@ -115,49 +118,40 @@ def _count_project_non_terminated_resources(project) -> int:
     )
 
 
-def _count_project_active_resources(project) -> int:
-    return models.Resource.objects.filter(
-        state__in=(enums.ResourceStates.OK, enums.ResourceStates.UPDATING),
-        project=project,
-    ).count()
-
-
-def _bulk_fetch_resources_count(request, project_ids: list[int]) -> dict[int, int]:
-    resources_counts = (
+def _active_resource_counts(project_ids) -> dict[int, int]:
+    return dict(
         models.Resource.objects.filter(
             project_id__in=project_ids,
             state__in=(enums.ResourceStates.OK, enums.ResourceStates.UPDATING),
         )
         .values("project_id")
         .annotate(count=Count("*"))
+        .values_list("project_id", "count")
     )
-    return {item["project_id"]: item["count"] for item in resources_counts}
 
 
-def _bulk_fetch_marketplace_resource_counts(
-    request, project_ids: list[int]
-) -> dict[int, dict[str, int]]:
-    category_counts = (
+def _category_resource_counts(project_ids) -> dict[int, dict[str, int]]:
+    category_counts: dict[int, dict[str, int]] = {}
+    for item in (
         models.Resource.objects.order_by()
         .exclude(state=enums.ResourceStates.TERMINATED)
         .filter(project_id__in=project_ids)
         .values("project_id", "offering__category__uuid")
         .annotate(count=Count("*"))
-    )
-    category_counts_map: dict[int, dict[str, int]] = {}
-    for item in category_counts:
-        project_id = item["project_id"]
-        category_uuid = str(item["offering__category__uuid"])
-        count = item["count"]
-        if project_id not in category_counts_map:
-            category_counts_map[project_id] = {}
-        category_counts_map[project_id][category_uuid] = count
-    return category_counts_map
+    ):
+        category_counts.setdefault(item["project_id"], {})[
+            str(item["offering__category__uuid"])
+        ] = item["count"]
+    return category_counts
 
 
-def _get_granted_resource_counts(project_ids, granted_q):
+def _granted_resource_counts(user, project_ids):
+    """The counts over only the resources ``user`` is granted read-only access
+    to: for projects they read solely through such a grant, the grant opens the
+    project record, not everything in it."""
     resources_count = dict.fromkeys(project_ids, 0)
     category_counts = {project_id: {} for project_id in project_ids}
+    granted_q = structure_managers.get_read_only_resource_q(user)
     if not granted_q:
         return resources_count, category_counts
     resources = (
@@ -182,6 +176,50 @@ def _get_granted_resource_counts(project_ids, granted_q):
             item["count"]
         )
     return resources_count, category_counts
+
+
+def _counts_loader(count, granted_index):
+    """A loader of one of the two counts: over all of a project's resources,
+    or over the granted ones for a project read solely through a grant."""
+
+    def load(projects, ctx):
+        project_ids = [project.pk for project in projects]
+        granted = structure_serializers.project_read_only_only_ids(ctx, project_ids)
+        counts = count([pid for pid in project_ids if pid not in granted])
+        if granted:
+            counts.update(_granted_resource_counts(ctx.user, granted)[granted_index])
+        return counts
+
+    return load
+
+
+# How many resources a project has, shown on the project.
+PROJECT_RESOURCES_COUNT = contributions.Contribution(
+    key="marketplace.resources_count",
+    load=_counts_loader(_active_resource_counts, 0),
+    fields={
+        "resources_count": contributions.Projection(
+            rf_serializers.IntegerField(
+                read_only=True,
+                help_text="Number of active resources in this project",
+            ),
+            default=0,
+        )
+    },
+)
+
+PROJECT_RESOURCE_COUNT_BY_CATEGORY = contributions.Contribution(
+    key="marketplace.resource_count_by_category",
+    load=_counts_loader(_category_resource_counts, 1),
+    fields={
+        "marketplace_resource_count": contributions.Projection(
+            contributions.ValueField(
+                schema=rf_serializers.DictField(child=rf_serializers.IntegerField())
+            ),
+            default={},
+        )
+    },
+)
 
 
 def _filter_access_subnets_by_offering(queryset, offering_uuid):
@@ -475,8 +513,6 @@ MARKETPLACE_STRUCTURE_PROVIDER = structure_hooks.MarketplaceProvider(
     has_shared_offering_for_service_settings=_has_shared_offering_for_service_settings,
     get_components_usage_data_from_resources=_get_components_usage_data_from_resources,
     count_project_non_terminated_resources=_count_project_non_terminated_resources,
-    count_project_active_resources=_count_project_active_resources,
-    get_granted_resource_counts=_get_granted_resource_counts,
     filter_access_subnets_by_offering=_filter_access_subnets_by_offering,
     get_access_subnet_offering_exists_subquery=_get_access_subnet_offering_exists_subquery,
     get_access_subnet_offering_representation=_get_access_subnet_offering_representation,
@@ -493,7 +529,7 @@ MARKETPLACE_STRUCTURE_PROVIDER = structure_hooks.MarketplaceProvider(
 
 
 def register_structure_hooks() -> None:
-    """Register marketplace providers, scope sources, bulk fetchers, and schema hints."""
+    """Register marketplace providers, scope sources, project fields, and schema hints."""
     structure_hooks.register_customer_role_scope_source(
         "marketplace.resource",
         structure_hooks.CustomerRoleScopeSource(
@@ -508,17 +544,10 @@ def register_structure_hooks() -> None:
             resolve_customer_ids=_resolve_resource_project_customer_ids,
         ),
     )
-    structure_hooks.register_project_bulk_fetcher(
-        field_name="resources_count",
-        bulk_key="resources_count",
-        default_factory=dict,
-        fetcher=_bulk_fetch_resources_count,
-    )
-    structure_hooks.register_project_bulk_fetcher(
-        field_name="marketplace_resource_count",
-        bulk_key="marketplace_resource_counts",
-        default_factory=dict,
-        fetcher=_bulk_fetch_marketplace_resource_counts,
+    contributions.register(
+        structure_serializers.ProjectSerializer,
+        PROJECT_RESOURCES_COUNT,
+        PROJECT_RESOURCE_COUNT_BY_CATEGORY,
     )
     structure_hooks.register_marketplace_provider(MARKETPLACE_STRUCTURE_PROVIDER)
     # Attach the concrete ServiceProviderSerializer response schema to

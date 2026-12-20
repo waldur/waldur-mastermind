@@ -7,6 +7,7 @@ from rest_framework import serializers
 
 from waldur_core.core import contributions
 from waldur_core.core import serializers as core_serializers
+from waldur_core.structure import managers as structure_managers
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure.permissions import _get_project
@@ -127,63 +128,6 @@ def _parse_period_from_request(request):
         return None, None
 
 
-def _bulk_compute_project_estimates(project_ids, year, month):
-    """Compute billing price estimates for multiple projects in a single query.
-
-    Returns a dict mapping project_id -> {total, current, tax, tax_current}.
-    Uses 1 GROUP BY query instead of 4*N individual queries.
-    """
-    query_year = year or utils.get_current_year()
-    query_month = month or utils.get_current_month()
-
-    qs = invoices_models.InvoiceItem.objects.filter(
-        utils.month_q(query_year, query_month),
-        project_id__in=project_ids,
-    ).select_related("invoice")
-
-    current_qty = get_current_expression()
-
-    aggregates = qs.values("project_id").annotate(
-        total_val=Sum(F("unit_price") * F("quantity")),
-        current_val=Sum(F("unit_price") * current_qty),
-        tax_val=Sum(F("unit_price") * F("quantity") * F("invoice__tax_percent") / 100),
-        tax_current_val=Sum(
-            F("unit_price") * current_qty * F("invoice__tax_percent") / 100
-        ),
-    )
-
-    cache = {}
-    for row in aggregates:
-        pid = row["project_id"]
-        cache[pid] = _to_price_estimate_strings(
-            {
-                "total": quantize_price(decimal.Decimal(str(row["total_val"] or 0))),
-                "current": quantize_price(
-                    decimal.Decimal(str(row["current_val"] or 0))
-                ),
-                "tax": quantize_price(decimal.Decimal(str(row["tax_val"] or 0))),
-                "tax_current": quantize_price(
-                    decimal.Decimal(str(row["tax_current_val"] or 0))
-                ),
-            }
-        )
-
-    # Fill in projects with no invoice items
-    for pid in project_ids:
-        if pid not in cache:
-            cache[pid] = _to_price_estimate_strings(dict(_EMPTY_ESTIMATE))
-
-    return cache
-
-
-def bulk_fetch_project_billing_estimates(request, project_ids):
-    """Bulk loader for ``ProjectListSerializer`` billing estimates."""
-    if not request:
-        return {}
-    year, month = _parse_period_from_request(request)
-    return _bulk_compute_project_estimates(project_ids, year, month)
-
-
 def _bulk_scope_estimates(scope_model, group_field, scope_ids, year, month):
     """``NestedPriceEstimateSerializer``'s output for many scopes of one model,
     in two queries: the stored estimates and one ``GROUP BY`` of their invoice
@@ -289,6 +233,42 @@ CUSTOMER_PRICE_ESTIMATE = contributions.Contribution(
 )
 
 
+def load_project_price_estimates(projects, ctx):
+    """Each project's price estimate; left out of the project for whom the
+    organization keeps its costs from (``project_billing_visibility``) and
+    for a reader through a read-only grant only."""
+    project_ids = [project.pk for project in projects]
+    hidden = structure_serializers.project_read_only_only_ids(ctx, project_ids)
+    hidden = hidden | structure_managers.get_billing_concealed_project_ids(
+        ctx.user, [pid for pid in project_ids if pid not in hidden]
+    )
+    year, month = (
+        _parse_period_from_request(ctx.request) if ctx.request else (None, None)
+    )
+    estimates: dict = dict.fromkeys(hidden, contributions.OMIT)
+    for project_id, estimate in _bulk_scope_estimates(
+        structure_models.Project,
+        "project_id",
+        [pid for pid in project_ids if pid not in hidden],
+        year,
+        month,
+    ).items():
+        estimates[project_id] = _to_price_estimate_strings(estimate)
+    return estimates
+
+
+PROJECT_PRICE_ESTIMATE = contributions.Contribution(
+    key="billing.price_estimate",
+    load=load_project_price_estimates,
+    fields={
+        "billing_price_estimate": contributions.Projection(
+            contributions.ValueField(schema=NestedPriceEstimateSerializer()),
+            default=_to_price_estimate_strings(dict(_EMPTY_ESTIMATE)),
+        )
+    },
+)
+
+
 def get_project_estimated_cost_subquery():
     """Return a Subquery annotating each Project with its PriceEstimate.total."""
     ct = ContentType.objects.get_for_model(structure_models.Project)
@@ -303,11 +283,6 @@ def get_price_estimate(serializer, scope):
     # For cases when we want to get project estimates under project cost policies
     if isinstance(scope, policy_models.ProjectEstimatedCostPolicy):
         scope = _get_project(scope)
-
-    # A project list loads its estimates per page (ProjectListSerializer).
-    bulk_estimates = serializer.context.get("bulk_data", {}).get("billing_estimates")
-    if bulk_estimates and scope.id in bulk_estimates:
-        return bulk_estimates[scope.id]
 
     # Standard fallback: fetch single PriceEstimate from database
     try:
