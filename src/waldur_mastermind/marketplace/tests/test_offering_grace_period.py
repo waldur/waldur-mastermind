@@ -343,6 +343,158 @@ class OfferingGracePeriodTaskTest(test.APITestCase):
         )
 
 
+class GraceAuditMessageTest(test.APITestCase):
+    """The audit messages state dates, so they hold whenever they are logged."""
+
+    def setUp(self):
+        self.fixture = fixtures.MarketplaceFixture()
+        self.project = self.fixture.project
+        self.project.end_date = END
+        self.project.save()
+        self.offering = self.fixture.offering
+        self.offering.plugin_options = {
+            "supports_pausing": True,
+            "grace_period_days": 40,
+        }
+        self.offering.save()
+        self.resource = self.fixture.resource
+        self.resource.set_state_ok()
+        self.resource.save()
+
+    def message(self, event_type):
+        return (
+            logging_models.Event.objects.filter(event_type=event_type)
+            .latest("created")
+            .message
+        )
+
+    def started(self):
+        return self.message(EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_STARTED)
+
+    def use_resource_end_date(self):
+        self.project.end_date = None
+        self.project.save()
+        self.resource.end_date = END
+        self.resource.save()
+
+    @freeze_time("2020-01-02")
+    def test_started_on_the_first_day_names_the_project_and_its_dates(self):
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
+
+        self.assertEqual(
+            self.started(),
+            f"Resource {self.resource.name} is in its grace period: project "
+            f"{self.project.name} ended on 2020-01-01, and the resource will be "
+            "terminated on 2020-02-10.",
+        )
+
+    @freeze_time(IN_GRACE)
+    def test_started_later_says_when_it_was_recorded(self):
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
+
+        self.assertTrue(
+            self.started().endswith(
+                "terminated on 2020-02-10 (recorded on 2020-01-15)."
+            ),
+            self.started(),
+        )
+
+    @freeze_time("2020-01-02")
+    def test_started_for_the_resource_end_date_names_the_resource(self):
+        self.use_resource_end_date()
+        resources_tasks.terminate_expired_resources()
+
+        self.assertEqual(
+            self.started(),
+            f"Resource {self.resource.name} is in its grace period: its end date "
+            "passed on 2020-01-01, and it will be terminated on 2020-02-10.",
+        )
+
+    @freeze_time(IN_GRACE)
+    def test_the_grace_message_does_not_speak_of_pausing(self):
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
+
+        self.resource.refresh_from_db()
+        self.assertTrue(self.resource.paused)
+        self.assertNotIn("paus", self.started().lower())
+
+    @freeze_time(IN_GRACE)
+    def test_started_without_its_dates_still_goes_out(self):
+        self.project.end_date = None
+        self.project.save()
+        with mock.patch.object(
+            models.Resource, "is_in_grace_period_on", return_value=True
+        ):
+            self.assertTrue(resources_utils.sync_grace_period_signal(self.resource))
+
+        self.assertEqual(
+            self.started(),
+            f"Resource {self.resource.name} is in its grace period.",
+        )
+
+    def test_ended_on_the_last_day_states_that_day(self):
+        with freeze_time(IN_GRACE):
+            resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
+        with freeze_time("2020-02-10"):
+            resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
+
+        self.assertEqual(
+            self.message(EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_ENDED),
+            f"The grace period of resource {self.resource.name} ended on 2020-02-10.",
+        )
+
+    def test_ended_early_by_a_termination_states_that_day(self):
+        with freeze_time(IN_GRACE):
+            resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
+        with freeze_time("2020-01-20"):
+            resources_utils.end_grace_period_signal(self.resource)
+
+        self.assertEqual(
+            self.message(EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_ENDED),
+            f"The grace period of resource {self.resource.name} ended on 2020-01-20.",
+        )
+
+    @freeze_time(IN_GRACE)
+    def test_cancelled_by_a_moved_project_end_date_states_the_new_date(self):
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
+        with self.captureOnCommitCallbacks(execute=True):
+            self.project.end_date = datetime.date(2020, 6, 1)
+            self.project.save()
+
+        self.assertEqual(
+            self.message(EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_CANCELLED),
+            f"The grace period of resource {self.resource.name} no longer "
+            f"applies: project {self.project.name} now ends on 2020-06-01.",
+        )
+
+    @freeze_time(IN_GRACE)
+    def test_cancelled_by_a_moved_resource_end_date_states_the_new_date(self):
+        self.use_resource_end_date()
+        resources_tasks.terminate_expired_resources()
+        with self.captureOnCommitCallbacks(execute=True):
+            self.resource.end_date = datetime.date(2020, 6, 1)
+            self.resource.save()
+
+        self.assertEqual(
+            self.message(EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_CANCELLED),
+            f"The grace period of resource {self.resource.name} no longer "
+            "applies: its end date is now 2020-06-01.",
+        )
+
+    @freeze_time(IN_GRACE)
+    def test_cancelled_by_a_removed_end_date_says_so(self):
+        resources_tasks.terminate_resources_if_project_end_date_has_been_reached()
+        with self.captureOnCommitCallbacks(execute=True):
+            self.project.end_date = None
+            self.project.save()
+
+        self.assertEqual(
+            self.message(EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_CANCELLED),
+            f"The grace period of resource {self.resource.name} no longer "
+            "applies: it no longer has an end date.",
+        )
+
+
 class OfferingGracePeriodFilterTest(test.APITestCase):
     def setUp(self):
         self.fixture = fixtures.MarketplaceFixture()
