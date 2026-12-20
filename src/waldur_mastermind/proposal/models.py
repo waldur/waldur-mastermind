@@ -4176,8 +4176,13 @@ class RequestedOffering(
         if self.plan_id:
             resolved = billing_mode.resolve_plan(self.plan)
             if priced is None:
-                priced = set(
-                    self.plan.components.values_list("component__type", flat=True)
+                cached = self.plan._cached_components()
+                priced = (
+                    {item.component.type for item in cached if item.component}
+                    if cached is not None
+                    else set(
+                        self.plan.components.values_list("component__type", flat=True)
+                    )
                 )
         else:
             resolved = billing_mode.resolve_offering(self.offering)

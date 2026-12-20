@@ -1,6 +1,8 @@
 import datetime
 from unittest import mock
 
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status, test
 
@@ -384,3 +386,107 @@ class DuplicateTest(RoundsTestMixin, test.APITestCase):
         )
 
         self.assertEqual(self.limited_rounds(copy), [])
+
+
+class ProviderReadsRoundsTest(RoundsTestMixin, test.APITestCase):
+    """The provider's list says which rounds its offering is open to."""
+
+    def list(self, **query):
+        self.client.force_authenticate(self.fixture.offering_owner)
+        response = self.client.get(
+            factories.RequestedOfferingFactory.get_provider_list_url(),
+            {"call_uuid": self.call.uuid.hex, **query},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return response.json()
+
+    def row(self):
+        rows = [
+            row
+            for row in self.list(offering_uuid=self.fixture.offering.uuid.hex)
+            if row["uuid"] == self.requested_offering.uuid.hex
+        ]
+        self.assertEqual(len(rows), 1)
+        return rows[0]
+
+    def test_an_unrestricted_offering_lists_no_rounds(self):
+        self.assertEqual(self.row()["rounds"], [])
+
+    def test_a_restricted_offering_names_its_rounds(self):
+        self.requested_offering.rounds.set([self.round_b])
+
+        (round_,) = self.row()["rounds"]
+
+        self.assertEqual(round_["uuid"], self.round_b.uuid.hex)
+        self.assertEqual(round_["name"], self.round_b.name)
+        self.assertIn("cutoff_time", round_)
+
+    def test_rounds_are_listed_in_the_order_they_start(self):
+        # Created last, so newest-first would list it before round_b.
+        round_c = factories.RoundFactory(
+            call=self.call,
+            start_time=self.round_b.cutoff_time + datetime.timedelta(days=5),
+            cutoff_time=self.round_b.cutoff_time + datetime.timedelta(days=10),
+        )
+        self.requested_offering.rounds.set([round_c, self.round_b])
+
+        names = [round_["name"] for round_ in self.row()["rounds"]]
+
+        self.assertEqual(names, [self.round_b.name, round_c.name])
+
+    def test_rounds_of_every_row_are_read_in_one_query(self):
+        for _ in range(3):
+            factories.RequestedOfferingFactory(
+                call=self.call,
+                offering=marketplace_factories.OfferingFactory(
+                    customer=self.fixture.offering.customer
+                ),
+                state=RequestedOfferingStates.ACCEPTED,
+            ).rounds.set([self.round_a, self.round_b])
+
+        with CaptureQueriesContext(connection) as queries:
+            rows = self.list()
+
+        self.assertGreater(len(rows), 3)
+        reads = [
+            query
+            for query in queries.captured_queries
+            if "proposal_requestedoffering_rounds" in query["sql"]
+        ]
+        self.assertEqual(len(reads), 1)
+
+    def test_more_rows_cost_no_more_queries(self):
+        def add_row():
+            requested = factories.RequestedOfferingFactory(
+                call=self.call,
+                offering=marketplace_factories.OfferingFactory(
+                    customer=self.fixture.offering.customer
+                ),
+                state=RequestedOfferingStates.ACCEPTED,
+            )
+            requested.rounds.set([self.round_b])
+            rule = models.CallOfferingComponent.objects.create(
+                requested_offering=requested, component_type="cpu"
+            )
+            models.CallResourcePool.objects.create(
+                offering_component=rule, offered_total=100
+            )
+            models.CallResourcePool.objects.create(
+                offering_component=rule, round=self.round_b, offered_total=50
+            )
+
+        def count_queries():
+            with CaptureQueriesContext(connection) as queries:
+                rows = self.list()
+            return len(rows), len(queries)
+
+        add_row()
+        # The first request also sets up the user's roles and settings.
+        self.list()
+        few_rows, few_queries = count_queries()
+        for _ in range(3):
+            add_row()
+        many_rows, many_queries = count_queries()
+
+        self.assertEqual(many_rows, few_rows + 3)
+        self.assertEqual(many_queries, few_queries)

@@ -9,7 +9,6 @@ from django.db.models import (
     F,
     IntegerField,
     OuterRef,
-    Prefetch,
     Q,
     Subquery,
     Sum,
@@ -151,12 +150,12 @@ def get_plans_available_for_user(
         qs = (offering.parent or offering).plans.all()
 
     if user.is_anonymous:
-        return _with_plan_serialization_hints(
+        return catalog_models.with_plan_serialization_hints(
             qs.filter(organization_groups__isnull=True)
         )
     if organization_groups is None:
         if user.is_staff or user.is_support:
-            return _with_plan_serialization_hints(qs)
+            return catalog_models.with_plan_serialization_hints(qs)
         organization_groups = get_organization_groups(user)
     qs = qs.filter(
         Q(organization_groups__isnull=True)
@@ -165,33 +164,7 @@ def get_plans_available_for_user(
     if allowed_customer_uuid:
         qs = qs.filter_for_customer(allowed_customer_uuid)
 
-    return _with_plan_serialization_hints(qs)
-
-
-def _with_plan_serialization_hints(qs):
-    """Preload what BasePlanSerializer reads for every plan.
-
-    Six of its method fields iterate ``plan.components.all()`` and dereference
-    ``component``, and ``get_resources_count`` counts resources per plan, so
-    without this the cost grows with plans x components.
-
-    This belongs on the plan queryset rather than on the offering queryset:
-    callers reach plans through this helper, which applies its own
-    ``.filter()`` for organization groups, and a filter discards any prefetch
-    cache built further up.
-    """
-    resources_count = offering_resources.get().plan_resource_count_subquery()
-    return qs.prefetch_related(
-        Prefetch(
-            "components",
-            queryset=catalog_models.PlanComponent.objects.select_related("component"),
-        ),
-        "organization_groups",
-    ).annotate(
-        # Subquery yields NULL when a plan has no resources; the .count() this
-        # replaces yielded 0.
-        resources_count=Coalesce(Subquery(resources_count), 0),
-    )
+    return catalog_models.with_plan_serialization_hints(qs)
 
 
 # Who administers an offering: a role on the offering itself, its organization,
