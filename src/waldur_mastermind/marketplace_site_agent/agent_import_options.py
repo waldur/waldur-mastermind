@@ -353,7 +353,7 @@ class PolicyImport:
         policy_events.save_with_events(self.request.user, serializer)
 
 
-def run_import(request, view, offering, data: dict[str, Any]) -> dict[str, Any]:
+def run_import(request, view, offering, data: dict[str, Any]) -> dict[str, object]:
     """Run an import for the offering endpoint, as validated by its request
     serializer; returns what its response serializer renders.
 

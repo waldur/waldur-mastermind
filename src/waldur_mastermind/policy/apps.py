@@ -9,6 +9,14 @@ def _sets_backend_limits(offering) -> bool:
     return models.SlurmPeriodicUsagePolicy.objects.filter(scope=offering).exists()
 
 
+def _validate_resource_cost(resource, cost) -> None:
+    from waldur_mastermind.policy import handlers
+
+    handlers.validate_resource_creation_against_cost_policies(
+        resource=resource, cost=cost
+    )
+
+
 def _check_template_policy(section, components):
     from waldur_mastermind.policy import template_policy
 
@@ -142,14 +150,6 @@ class PolicyConfig(AppConfig):
                 ),
             )
 
-        # Connect to marketplace resource creation validation signal
-        from waldur_mastermind.marketplace import signals as marketplace_signals
-
-        marketplace_signals.resource_creation_validation.connect(
-            handlers.validate_resource_creation_against_cost_policies,
-            dispatch_uid="waldur_mastermind.policy.validate_resource_creation_against_cost_policies",
-        )
-
         if policy_actions.policies_keep_paused not in resources_utils.PAUSE_KEEPERS:
             resources_utils.PAUSE_KEEPERS.append(policy_actions.policies_keep_paused)
         if (
@@ -197,6 +197,7 @@ class PolicyConfig(AppConfig):
         marketplace_hooks.policy.register(
             marketplace_hooks.PolicyProvider(
                 sets_backend_limits=_sets_backend_limits,
+                validate_resource_cost=_validate_resource_cost,
                 check_template_policy=_check_template_policy,
                 template_policy=_template_policy,
                 may_see_template_policy=_may_see_template_policy,

@@ -36,7 +36,7 @@ def record_daily_quotas(entries) -> None:
     models.DailyQuotaHistory.objects.bulk_create(records, ignore_conflicts=True)
 
 
-def get_daily_quota_history(scope, name: str) -> list[dict]:
+def get_daily_quota_history(scope, name: str) -> list:
     """Return ``[{"date": ..., "usage": ...}]`` ordered by date for ``scope``."""
     return list(
         models.DailyQuotaHistory.objects.filter(scope=scope, name=name)

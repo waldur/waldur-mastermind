@@ -22,7 +22,7 @@ from waldur_core.media.validators import FileTypeValidator
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.common import mixins as common_mixins
-from waldur_mastermind.marketplace import signals
+from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog.models import (
     Plan,
@@ -319,11 +319,7 @@ class Order(
         delta = self.cost - old_cost
         if delta <= 0:
             return
-        signals.resource_creation_validation.send(
-            sender=type(self.resource),
-            resource=self.resource,
-            cost=delta,
-        )
+        marketplace_hooks.validate_resource_cost(self.resource, delta)
 
     @property
     def is_limit_change(self) -> bool:

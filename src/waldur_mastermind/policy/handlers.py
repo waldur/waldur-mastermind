@@ -763,14 +763,16 @@ def _check_offering_policies(resource, cost):
             )
 
 
-def validate_resource_creation_against_cost_policies(sender, resource, cost, **kwargs):
+def validate_resource_creation_against_cost_policies(
+    resource, cost: decimal.Decimal
+) -> None:
     """
-    Proactively validate that creating a resource won't violate any cost policy
-    (project-, customer-, or offering-scoped) carrying the
-    ``block_creation_of_new_resources`` action.
+    Proactively validate that creating a resource (or increasing its cost)
+    won't violate any cost policy (project-, customer-, or offering-scoped)
+    carrying the ``block_creation_of_new_resources`` action.
 
-    Called by the marketplace module via the ``resource_creation_validation``
-    signal. Raising ``PolicyException`` (a DRF ``ValidationError``) aborts the
+    Called by the marketplace module via ``marketplace.hooks.validate_resource_cost``.
+    Raising ``PolicyException`` (a DRF ``ValidationError``) aborts the
     enclosing transaction and surfaces a 400 to the API client.
     """
     if not hasattr(resource, "project") or not resource.project:

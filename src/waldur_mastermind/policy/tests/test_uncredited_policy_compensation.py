@@ -120,7 +120,7 @@ class UncreditedPolicyCompensationTest(test.APITestCase):
     def assert_creation_blocked(self):
         with self.assertRaises(PolicyException) as raised:
             handlers.validate_resource_creation_against_cost_policies(
-                sender=None, resource=self.resource, cost=Decimal(1)
+                resource=self.resource, cost=Decimal(1)
             )
         return str(raised.exception.detail[0])
 

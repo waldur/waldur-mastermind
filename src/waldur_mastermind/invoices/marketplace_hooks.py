@@ -82,34 +82,6 @@ def _move_resource_invoice_items(resource, old_project, target_project) -> None:
         )
 
 
-def _get_invoice_item_for_component_usage(component_usage):
-    if not component_usage.plan_period:
-        # Field plan_period is optional if component_usage is not connected with billing
-        return None
-
-    if component_usage.plan_period.end:
-        plan_period_end = component_usage.plan_period.end
-    else:
-        plan_period_end = core_utils.month_end(component_usage.billing_period)
-
-    if component_usage.plan_period.start:
-        plan_period_start = component_usage.plan_period.start
-    else:
-        plan_period_start = component_usage.billing_period
-
-    try:
-        return models.InvoiceItem.objects.get(
-            invoice__year=component_usage.billing_period.year,
-            invoice__month=component_usage.billing_period.month,
-            resource=component_usage.resource,
-            start__gte=plan_period_start,
-            end__lte=plan_period_end,
-            details__offering_component_type=component_usage.component.type,
-        )
-    except models.InvoiceItem.DoesNotExist:
-        return None
-
-
 def _has_recent_invoice_items(resource, since) -> bool:
     return models.InvoiceItem.objects.filter(
         invoice__created__gt=since, resource=resource
@@ -346,7 +318,6 @@ def _delete_invoice_items_and_update_cache(items) -> tuple[int, int]:
 INVOICES_BILLING = marketplace_hooks.InvoicesBillingProvider(
     handle_resource_renewal=_handle_resource_renewal,
     move_resource_invoice_items=_move_resource_invoice_items,
-    get_invoice_item_for_component_usage=_get_invoice_item_for_component_usage,
     has_recent_invoice_items=_has_recent_invoice_items,
     has_mutable_invoice_for_period=_has_mutable_invoice_for_period,
     get_historical_allocated_for_component=_get_historical_allocated_for_component,

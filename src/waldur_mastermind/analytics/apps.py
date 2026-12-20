@@ -1,5 +1,10 @@
+from typing import TYPE_CHECKING
+
 from django.apps import AppConfig
 from django.db.models import signals
+
+if TYPE_CHECKING:
+    from waldur_mastermind.marketplace.hooks import DailyQuotaPoint
 
 
 def _record_daily_quotas(entries) -> None:
@@ -8,7 +13,7 @@ def _record_daily_quotas(entries) -> None:
     handlers.record_daily_quotas(entries)
 
 
-def _get_daily_quota_history(scope, name: str) -> list[dict]:
+def _get_daily_quota_history(scope, name: str) -> list["DailyQuotaPoint"]:
     from . import handlers
 
     return handlers.get_daily_quota_history(scope, name)

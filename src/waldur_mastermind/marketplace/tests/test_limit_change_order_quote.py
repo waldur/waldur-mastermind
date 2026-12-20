@@ -6,6 +6,7 @@ quote's net total, and its ``cost_lines`` are the quote's lines; components
 that are not prepaid keep the estimate on top.
 """
 
+import dataclasses
 import datetime
 from decimal import Decimal
 
@@ -16,7 +17,7 @@ from waldur_core.core.middleware import skip_side_effects
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.invoices import billing_discount
 from waldur_mastermind.invoices import models as invoices_models
-from waldur_mastermind.marketplace import models, signals
+from waldur_mastermind.marketplace import hooks, models
 from waldur_mastermind.marketplace.enums import (
     BASIC_OFFERING,
     BillingTypes,
@@ -578,14 +579,14 @@ class LimitChangeOrderQuoteTest(LimitChangeOrderQuoteMixin, test.APITestCase):
         )
         seen = []
 
-        def record(sender, resource, cost, **kwargs):
+        def record(resource, cost):
             seen.append(cost)
 
-        signals.resource_creation_validation.connect(record)
-        try:
+        provider = dataclasses.replace(
+            hooks.policy.require(), validate_resource_cost=record
+        )
+        with hooks.policy.override(provider):
             order.init_cost()
-        finally:
-            signals.resource_creation_validation.disconnect(record)
 
         self.assertEqual(seen, [Decimal("1944.32")])
 
