@@ -193,6 +193,60 @@ class OfferingTeamViewTest(ProviderTeamBase):
                 [self.offering_a.customer.uuid.hex],
             )
 
+    def _providers(self, *offerings):
+        return sorted(
+            (
+                {"uuid": offering.customer.uuid.hex, "name": offering.customer.name}
+                for offering in offerings
+            ),
+            key=lambda provider: provider["name"],
+        )
+
+    def test_staff_and_support_may_open_every_providers_view(self):
+        url = factories.ProposalFactory.get_url(self.proposal)
+        staff = structure_factories.UserFactory(is_staff=True)
+        support = structure_factories.UserFactory(is_support=True)
+        for user in (staff, support):
+            with self.subTest(staff=user.is_staff):
+                response = self.get(user, url)
+                self.assertEqual(
+                    response.status_code, status.HTTP_200_OK, response.data
+                )
+                self.assertEqual(
+                    response.data["offering_team_views"],
+                    self._providers(self.offering_a, self.offering_b),
+                )
+                # Their own teams stay none: the applicant's page is not a
+                # preview to them.
+                self.assertEqual(response.data["offering_team_providers"], [])
+
+    def test_others_may_open_only_their_own_teams_views(self):
+        url = factories.ProposalFactory.get_url(self.proposal)
+        response = self.get(self.manager_a, url)
+        self.assertEqual(
+            response.data["offering_team_views"], self._providers(self.offering_a)
+        )
+        response = self.get(self.proposal.created_by, url)
+        self.assertEqual(response.data["offering_team_views"], [])
+
+    def test_a_listed_page_names_every_proposals_providers_to_staff(self):
+        other = factories.ProposalFactory(round=self.fixture.round, state="submitted")
+        factories.RequestedResourceFactory(
+            proposal=other, requested_offering=self.requested_b
+        )
+        response = self.get(
+            structure_factories.UserFactory(is_staff=True),
+            factories.ProposalFactory.get_list_url(),
+            {"field": ["uuid", "offering_team_views"]},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        by_uuid = {row["uuid"]: row["offering_team_views"] for row in response.data}
+        self.assertEqual(
+            by_uuid[self.proposal.uuid.hex],
+            self._providers(self.offering_a, self.offering_b),
+        )
+        self.assertEqual(by_uuid[other.uuid.hex], self._providers(self.offering_b))
+
     def test_a_slot_handed_on_opens_in_the_offering_teams_view(self):
         slot = self._slot(self.requested_a)
         self.post(

@@ -6778,6 +6778,14 @@ class ProposalSerializer(
             "offering's team. Empty for everyone else."
         )
     )
+    offering_team_views = serializers.SerializerMethodField(
+        help_text=(
+            "The providers whose offering team's view of the proposal the "
+            "caller may open: those of ``offering_team_providers``, and for "
+            "staff and support, who look into any provider, every provider "
+            "whose offering the proposal requests. Empty for everyone else."
+        )
+    )
     reads_own_offerings_only = serializers.SerializerMethodField(
         help_text=(
             "Whether the caller reads the proposal only as the provider of "
@@ -6912,6 +6920,7 @@ class ProposalSerializer(
             "open_change_requests",
             "reads_own_offerings_only",
             "offering_team_providers",
+            "offering_team_views",
             "workflow_step",
             "status_labels",
             "requested_duration_months",
@@ -7079,6 +7088,24 @@ class ProposalSerializer(
             cache.update(
                 contributions.offering_team_providers_by_proposal(ids, offering_ids)
             )
+        return cache.get(obj.pk, [])
+
+    @extend_schema_field(OfferingTeamProviderSerializer(many=True))
+    def get_offering_team_views(self, obj):
+        request = self.context.get("request")
+        user = request.user if request else None
+        if user is None or user.is_anonymous:
+            return []
+        if not (user.is_staff or user.is_support):
+            return self.get_offering_team_providers(obj)
+        # One query for every proposal of a listed page.
+        cache = self.context.setdefault("_requested_providers", {})
+        if obj.pk not in cache:
+            batch = getattr(getattr(self, "parent", None), "instance", None)
+            ids = {obj.pk}
+            if isinstance(batch, list | tuple):
+                ids |= {item.pk for item in batch}
+            cache.update(contributions.requested_providers_by_proposal(ids))
         return cache.get(obj.pk, [])
 
     def get_reads_own_offerings_only(self, obj) -> bool:
