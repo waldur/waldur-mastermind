@@ -34,6 +34,15 @@ class CustomerRowSubclassSerializer(CustomerRowSerializer):
     pass
 
 
+class CustomerSlotSerializer(
+    core_serializers.AugmentedSerializerMixin, serializers.ModelSerializer
+):
+    # "projects" is a reverse relation the serializer only lists: a slot.
+    class Meta:
+        model = structure_models.Customer
+        fields = ("uuid", "projects", "name")
+
+
 class Recorder:
     """A loader that remembers what it was asked for."""
 
@@ -239,3 +248,32 @@ class ContributionRegistrationTest(TestCase):
             fields = list(CustomerRowSerializer(context=make_context()).fields)
 
         self.assertEqual(fields[-2:], ["first", "second"])
+
+    def test_a_listed_reverse_relation_is_a_slot_filled_in_place(self):
+        with contributions.registry.override():
+            contributions.register(
+                CustomerSlotSerializer, self.contribution(name="projects")
+            )
+            fields = CustomerSlotSerializer(context=make_context()).fields
+
+            self.assertEqual(list(fields), ["uuid", "projects", "name"])
+            self.assertTrue(fields["projects"].read_only)
+            self.assertIsInstance(fields["projects"], serializers.CharField)
+
+    def test_a_listed_model_field_is_refused(self):
+        with contributions.registry.override():
+            with self.assertRaises(ImproperlyConfigured):
+                contributions.register(
+                    CustomerSlotSerializer, self.contribution(name="name")
+                )
+
+    def test_a_contribution_can_leave_subclasses_out(self):
+        with contributions.registry.override():
+            contributions.register(
+                CustomerRowSerializer, self.contribution(), subclasses=False
+            )
+            own = CustomerRowSerializer(context=make_context()).fields
+            subclass = CustomerRowSubclassSerializer(context=make_context()).fields
+
+        self.assertIn("x", own)
+        self.assertNotIn("x", subclass)

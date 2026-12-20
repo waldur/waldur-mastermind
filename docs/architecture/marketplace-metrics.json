@@ -66,7 +66,7 @@
       "target": "3 and 0",
       "ratchet": {
         "mechanisms_in_use": {
-          "value": 7,
+          "value": 5,
           "better": "lower"
         },
         "untyped_hook_slots": {
@@ -77,10 +77,8 @@
       "info": {
         "custom_signals": 2,
         "dependents": 9,
-        "detail_loaders": 1,
         "hook_slots": 11,
         "protocol_ports": 6,
-        "serializer_field_injection": 8,
         "viewset_composition": 4,
         "hook_slots_total": 11
       }
@@ -95,8 +93,8 @@
         }
       },
       "info": {
-        "read_model_imports": 466,
-        "public_imports": 528
+        "read_model_imports": 467,
+        "public_imports": 529
       }
     },
     "M6": {

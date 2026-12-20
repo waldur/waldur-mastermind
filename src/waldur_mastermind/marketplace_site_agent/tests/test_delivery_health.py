@@ -10,6 +10,7 @@ from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import status, test
 
+from waldur_core.core import contributions
 from waldur_core.core.tests.helpers import create_pat
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.structure.tests import factories as structure_factories
@@ -390,9 +391,8 @@ class DeliveryProblemsGateTest(DeliveryHealthTest):
         return SimpleNamespace(user=user, auth=auth)
 
     def visible(self, request):
-        return site_agent_serializers.can_see_delivery_problems(
-            SimpleNamespace(context={"request": request})
-        )
+        visible = site_agent_serializers.RESOURCE_DELIVERY_PROBLEMS.visible
+        return visible(contributions.RenderContext({"request": request}))
 
     def test_staff_and_support_sessions_see_them(self):
         self.assertTrue(self.visible(self.request(self.staff)))

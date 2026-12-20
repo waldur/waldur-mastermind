@@ -28,8 +28,8 @@ Offering features groups optional, domain-specific capabilities hung off a `cata
   - `software_catalog.views`: `SoftwareCatalogViewSet`, `SoftwarePackageViewSet`, `SoftwareVersionViewSet`, `SoftwareTargetViewSet`
   - `maintenance.views`: `MaintenanceAnnouncementViewSet`, `MaintenanceAnnouncementOfferingViewSet`, `MaintenanceAnnouncementTemplateViewSet`, `MaintenanceAnnouncementOfferingTemplateViewSet`, `PublicMaintenanceAnnouncementViewSet`
 - **Serializer & prefetch extensions on `catalog` details** (wired in `apps.MarketplaceConfig.ready`):
-  - `slurm_qos.serializers.add_partitions_and_qos_profiles` and `slurm_qos.serializers.prefetch_partitions_and_qos_profiles`
-  - `software_catalog.serializers.add_software_catalogs`
+  - `slurm_qos.serializers.OFFERING_PARTITIONS` and `slurm_qos.serializers.OFFERING_QOS_PROFILES`
+  - `software_catalog.serializers.OFFERING_SOFTWARE_CATALOGS`
 - **Catalog loaders & reservation helpers**:
   - `software_catalog.loaders.eessi.EESSICatalogLoader`, `software_catalog.loaders.spack.SpackCatalogLoader`
   - `software_catalog.tasks`: `update_software_catalogs`, `import_software_catalog`, `cleanup_old_software_catalogs`
@@ -39,7 +39,7 @@ Offering features groups optional, domain-specific capabilities hung off a `cata
 
 ## Subscribed events
 
-- `waldur_core.core.signals.pre_serializer_fields` -> `slurm_qos.serializers.add_partitions_and_qos_profiles` and `software_catalog.serializers.add_software_catalogs`: injects `partitions`, `qos_profiles`, and `software_catalogs` into `catalog.serializers.ProviderOfferingDetailsSerializer` and its subclasses without `catalog` importing these packages.
+- `waldur_core.core.contributions` -> `slurm_qos.serializers.OFFERING_PARTITIONS`, `slurm_qos.serializers.OFFERING_QOS_PROFILES` and `software_catalog.serializers.OFFERING_SOFTWARE_CATALOGS`: fill the `partitions`, `qos_profiles`, and `software_catalogs` slots of `catalog.serializers.ProviderOfferingDetailsSerializer` and its subclasses, loaded once per page, without `catalog` importing these packages.
 - Own model signals in `maintenance.handlers`: `maintenance.handlers.log_maintenance_announcement_events` (`post_save`) and `maintenance.handlers.log_maintenance_announcement_deleted` (`pre_delete`) record audit events for `MaintenanceAnnouncement`.
 
 ## Core invariants

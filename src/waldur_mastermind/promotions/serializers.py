@@ -1,16 +1,14 @@
 import datetime
+from collections import defaultdict
 
 from django.utils.translation import gettext_lazy as _
-from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from waldur_core.core import access
+from waldur_core.core import access, contributions
 from waldur_core.core import serializers as core_serializers
-from waldur_core.core import signals as core_signals
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.utils import has_permission_on_any_source
 from waldur_mastermind.marketplace.catalog import models as catalog_models
-from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
 from waldur_mastermind.promotions import models
 
 
@@ -52,9 +50,6 @@ class CampaignSerializer(
 
     def get_fields(self):
         fields = super(core_serializers.AugmentedSerializerMixin, self).get_fields()
-        core_serializers.pre_serializer_fields.send(
-            sender=self.__class__, fields=fields, serializer=self
-        )
 
         protected_fields = self.Meta.protected_fields
 
@@ -245,36 +240,42 @@ class NestedCampaignSerializer(CampaignSerializer):
         return fields
 
 
-@extend_schema_field(NestedCampaignSerializer(many=True))
-def get_promotion_campaigns(serializer, offering):
-    campaigns = []
+def load_promotion_campaigns(offerings, ctx):
+    """The campaigns running today on each offering, each campaign rendered
+    once for the page."""
     today = datetime.date.today()
-
-    for campaign in models.Campaign.objects.filter(
-        offerings=offering,
+    active = models.Campaign.objects.filter(
         start_date__lte=today,
         end_date__gte=today,
         state=models.Campaign.States.ACTIVE,
-    ):
+    )
+    links = defaultdict(set)
+    for campaign_id, offering_id in models.Campaign.offerings.through.objects.filter(
+        offering_id__in=[offering.pk for offering in offerings],
+        campaign__in=active,
+    ).values_list("campaign_id", "offering_id"):
+        links[offering_id].add(campaign_id)
+    rendered = {}
+    for campaign in active.filter(pk__in=set().union(*links.values())):
         try:
-            campaigns.append(
-                NestedCampaignSerializer(
-                    instance=campaign, context=serializer.context
-                ).data
-            )
+            rendered[campaign.pk] = NestedCampaignSerializer(
+                instance=campaign, context=ctx.serializer_context
+            ).data
         except IndexError:
             continue
-
-    return campaigns
-
-
-def add_promotion_campaigns(sender, fields, **kwargs):
-    """Add promotion campaigns to the serializer."""
-    fields["promotion_campaigns"] = serializers.SerializerMethodField()
-    setattr(sender, "get_promotion_campaigns", get_promotion_campaigns)
+    return {
+        offering_id: [data for pk, data in rendered.items() if pk in campaign_ids]
+        for offering_id, campaign_ids in links.items()
+    }
 
 
-core_signals.pre_serializer_fields.connect(
-    sender=catalog_serializers.PublicOfferingDetailsSerializer,
-    receiver=add_promotion_campaigns,
+OFFERING_PROMOTION_CAMPAIGNS = contributions.Contribution(
+    key="promotions.offering_campaigns",
+    load=load_promotion_campaigns,
+    fields={
+        "promotion_campaigns": contributions.Projection(
+            contributions.ValueField(schema=NestedCampaignSerializer(many=True)),
+            default=[],
+        )
+    },
 )

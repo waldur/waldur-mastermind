@@ -1,11 +1,13 @@
 import uuid as uuid_lib
+from collections import defaultdict
 
-from django.db.models import Prefetch
+from django.db.models import Count, Prefetch
 from django.utils.text import format_lazy
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from waldur_core.core import contributions
 from waldur_mastermind.marketplace.shared.fields import LazyModelSlugRelatedField
 from waldur_mastermind.marketplace.slurm_qos.serializers import (
     PartitionSummarySerializer,
@@ -859,15 +861,33 @@ class NestedSoftwareCatalogSerializer(serializers.ModelSerializer):
     @extend_schema_field(serializers.IntegerField())
     def get_package_count(self, obj):
         """Get total number of packages in this catalog."""
-        return obj.catalog.packages.count()
+        # Counted for a whole page by load_offering_software_catalogs.
+        count = getattr(obj, "catalog_package_count", None)
+        return obj.catalog.packages.count() if count is None else count
 
 
-def add_software_catalogs(sender, fields, **kwargs):
-    """The software catalogs of an offering, on its detail serializers.
+def load_offering_software_catalogs(offerings, ctx):
+    """The software catalogs of each offering, with their package counts."""
+    catalogs = defaultdict(list)
+    for item in (
+        models.OfferingSoftwareCatalog.objects.filter(
+            offering_id__in=[offering.pk for offering in offerings]
+        )
+        .select_related("catalog", "partition")
+        .annotate(catalog_package_count=Count("catalog__packages"))
+    ):
+        catalogs[item.offering_id].append(item)
+    return dict(catalogs)
 
-    Connected to them in MarketplaceConfig.ready(), so catalog does not import
-    this domain.
-    """
-    fields["software_catalogs"] = NestedSoftwareCatalogSerializer(
-        many=True, read_only=True
-    )
+
+# The software catalogs of an offering, on its detail serializers; catalog
+# keeps their place with "software_catalogs" in Meta.fields.
+OFFERING_SOFTWARE_CATALOGS = contributions.Contribution(
+    key="software_catalog.offering_catalogs",
+    load=load_offering_software_catalogs,
+    fields={
+        "software_catalogs": contributions.Projection(
+            NestedSoftwareCatalogSerializer(many=True, read_only=True), default=[]
+        )
+    },
+)

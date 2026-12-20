@@ -1,11 +1,10 @@
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
+from django.db.models import prefetch_related_objects
 from django.utils.translation import gettext_lazy as _
-from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from waldur_core.core import contributions
-from waldur_core.core import signals as core_signals
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
@@ -14,7 +13,6 @@ from waldur_mastermind.marketplace.offering_merge import (
 )
 from waldur_mastermind.marketplace.plugin_options import serializer_from_options
 from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.marketplace.resources import utils as resources_utils
 from waldur_mastermind.marketplace_openstack import metrics
 from waldur_mastermind.marketplace_openstack.utils import _apply_quotas
 from waldur_openstack import models as openstack_models
@@ -57,15 +55,24 @@ class MarketplaceTenantCreateSerializer(
         pass
 
 
+def load_volume_resource_uuids(volumes, ctx):
+    """The UUID of the marketplace resource of each volume, in one query."""
+    return dict(
+        resources_models.Resource.objects.filter(
+            content_type=ContentType.objects.get_for_model(openstack_models.Volume),
+            object_id__in=[volume.pk for volume in volumes],
+        ).values_list("object_id", "uuid")
+    )
+
+
 # The marketplace resource of a volume nested in an instance.
 NESTED_VOLUME_RESOURCE_UUID = contributions.Contribution(
     key="marketplace_openstack.volume_resource_uuid",
-    load=resources_utils.load_marketplace_resources,
-    obj_key=resources_utils.scope_key,
+    load=load_volume_resource_uuids,
     fields={
         "marketplace_resource_uuid": contributions.Projection(
             serializers.CharField(read_only=True, allow_null=True),
-            get=lambda resource: resource.uuid.hex,
+            get=lambda uuid: uuid.hex,
         )
     },
 )
@@ -108,8 +115,7 @@ ROUTER_EXTERNAL_IPS = contributions.Contribution(
 )
 
 
-@extend_schema_field(serializers.BooleanField())
-def get_config_drive_default(serializer, offering: catalog_models.Offering) -> bool:
+def _config_drive_default(offering: catalog_models.Offering) -> bool:
     try:
         service = offering.scope
     except AttributeError:
@@ -121,20 +127,51 @@ def get_config_drive_default(serializer, offering: catalog_models.Offering) -> b
     return bool(service.options.get("config_drive", False))
 
 
-def add_openstack_config_drive_default(sender, fields, **kwargs):
-    """Expose the OpenStack-wide config_drive default on public offering details.
+def load_config_drive_defaults(offerings, ctx):
+    """The OpenStack-wide config_drive default of each offering's service
+    settings, reached through its scope."""
+    offerings = list(offerings)
+    prefetch_related_objects(offerings, "scope")
+    prefetch_related_objects(
+        [
+            offering.scope
+            for offering in offerings
+            if isinstance(offering.scope, structure_models.BaseResource)
+        ],
+        "service_settings",
+    )
+    return {offering.pk: _config_drive_default(offering) for offering in offerings}
 
-    Kept here (not in marketplace core) so that OpenStack-specific concerns
-    do not leak into the generic marketplace offering serializer.
-    """
-    fields["config_drive_default"] = serializers.SerializerMethodField()
-    setattr(sender, "get_config_drive_default", get_config_drive_default)
 
-
-core_signals.pre_serializer_fields.connect(
-    sender=catalog_serializers.PublicOfferingDetailsSerializer,
-    receiver=add_openstack_config_drive_default,
+# Kept here, not in marketplace core, so that OpenStack-specific concerns do
+# not leak into the generic marketplace offering serializer.
+OFFERING_CONFIG_DRIVE_DEFAULT = contributions.Contribution(
+    key="marketplace_openstack.config_drive_default",
+    load=load_config_drive_defaults,
+    fields={
+        "config_drive_default": contributions.Projection(
+            serializers.BooleanField(read_only=True), default=False
+        )
+    },
 )
+
+
+def register_contributions():
+    """What this app shows on OpenStack resources and on public offerings;
+    called from MarketplaceOpenStackConfig.ready()."""
+    contributions.register(
+        openstack_serializers.OpenStackNestedVolumeSerializer,
+        NESTED_VOLUME_RESOURCE_UUID,
+    )
+    contributions.register(
+        openstack_serializers.OpenStackRouterSerializer, ROUTER_EXTERNAL_IPS
+    )
+    # Not on booking's offering, which extends the public details.
+    contributions.register(
+        catalog_serializers.PublicOfferingDetailsSerializer,
+        OFFERING_CONFIG_DRIVE_DEFAULT,
+        subclasses=False,
+    )
 
 
 class TenantSerializer(serializers.HyperlinkedModelSerializer):

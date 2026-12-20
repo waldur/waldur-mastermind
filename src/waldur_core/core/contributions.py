@@ -50,7 +50,11 @@ from dataclasses import dataclass, field
 from operator import attrgetter
 from typing import Any, cast
 
-from django.core.exceptions import ImproperlyConfigured, ObjectDoesNotExist
+from django.core.exceptions import (
+    FieldDoesNotExist,
+    ImproperlyConfigured,
+    ObjectDoesNotExist,
+)
 from django.db.models import Manager
 from rest_framework import serializers
 from rest_framework.fields import SkipField
@@ -84,6 +88,12 @@ class RenderContext:
     @property
     def user(self):
         return getattr(self.request, "user", None)
+
+    @property
+    def serializer_context(self) -> dict:
+        """The serializer context itself, for a loader that renders nested
+        serializers of its own (``NestedCampaignSerializer(..., context=...)``)."""
+        return self._context
 
     def get(self, key: str, default=None):
         """A value the view put in the serializer's context, such as the
@@ -163,38 +173,63 @@ _LOADED_ATTR = "_contributions_loaded"
 _PRELOADED_KEY = "_contributions_preloaded"
 
 
+def _clash(cls: type, name: str) -> str | None:
+    """Why ``cls`` cannot take a contributed field ``name``, or None.
+
+    A field ``cls`` declares, or a concrete model field its ``Meta.fields``
+    lists, cannot be replaced. A reverse relation ``Meta.fields`` lists is a
+    slot: it keeps the field's place in the response, and the contributed
+    field fills it (catalog lists ``partitions`` there for slurm_qos).
+    """
+    if name in getattr(cls, "_declared_fields", {}):
+        return "declares"
+    meta = getattr(cls, "Meta", None)
+    listed = getattr(meta, "fields", ())
+    model = getattr(meta, "model", None)
+    if model is None or not isinstance(listed, list | tuple) or name not in listed:
+        return None
+    try:
+        model_field = model._meta.get_field(name)
+    except FieldDoesNotExist:
+        return None
+    return "lists the model field" if model_field.concrete else None
+
+
 class Registry:
     def __init__(self):
-        self._own: dict[type, list[Contribution]] = {}
+        # Per target class: each contribution, and whether its subclasses
+        # get it too.
+        self._own: dict[type, list[tuple[Contribution, bool]]] = {}
         self._resolved: dict[
             type, tuple[tuple[str, Contribution, Projection], ...]
         ] = {}
 
     def register(
-        self, target: type[serializers.BaseSerializer], *contributions: Contribution
+        self,
+        target: type[serializers.BaseSerializer],
+        *contributions: Contribution,
+        subclasses: bool = True,
     ) -> None:
+        """Contribute to ``target`` and, unless ``subclasses`` is False, to
+        every subclass of it, declared now or later."""
         own = self._own.setdefault(target, [])
         for contribution in contributions:
-            if contribution in own:
+            if any(c is contribution for c, _ in own):
                 # Registering again from a second ready() call changes nothing.
                 continue
-            if any(c.key == contribution.key for c in own):
+            if any(c.key == contribution.key for c, _ in own):
                 raise ImproperlyConfigured(
                     f"Contribution {contribution.key} is already registered "
                     f"for {target.__name__}."
                 )
-            own.append(contribution)
+            own.append((contribution, subclasses))
         self._resolved.clear()
         # Fail at startup, not on the first request, on a name clash.
-        declared = set(getattr(target, "_declared_fields", {}))
-        meta_fields = getattr(getattr(target, "Meta", None), "fields", ())
-        if isinstance(meta_fields, list | tuple):
-            declared.update(meta_fields)
         for name, contribution, _ in self.bound_fields(target):
-            if name in declared:
+            if clash := _clash(target, name):
                 raise ImproperlyConfigured(
                     f"{contribution.key} contributes {name}, which "
-                    f"{target.__name__} already declares."
+                    f"{target.__name__} {clash}."
                 )
 
     def bound_fields(
@@ -207,7 +242,12 @@ class Registry:
         except KeyError:
             pass
         contributions = sorted(
-            (c for klass in cls.__mro__ for c in self._own.get(klass, ())),
+            (
+                contribution
+                for klass in cls.__mro__
+                for contribution, subclasses in self._own.get(klass, ())
+                if subclasses or klass is cls
+            ),
             key=attrgetter("key"),
         )
         seen: dict[str, str] = {}
@@ -226,12 +266,12 @@ class Registry:
 
     def extend_fields(self, serializer: serializers.Serializer, fields: dict) -> None:
         """Add the contributed fields to ``fields`` of ``serializer``; called
-        from ``AugmentedSerializerMixin.get_fields()``."""
+        from ``AugmentedSerializerMixin.get_fields()``. A slot keeps its place."""
         for name, contribution, projection in self.bound_fields(type(serializer)):
-            if name in fields:
+            if name in fields and (clash := _clash(type(serializer), name)):
                 raise ImproperlyConfigured(
                     f"{contribution.key} contributes {name}, which "
-                    f"{type(serializer).__name__} already has."
+                    f"{type(serializer).__name__} {clash}."
                 )
             contributed = copy.deepcopy(projection.field)
             # An instance attribute, not a subclass: the field keeps its own

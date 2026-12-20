@@ -27,8 +27,8 @@ Site agent is the marketplace-side adapter for `waldur-site-agent` instances run
   - `site_agent.policy.SiteAgentConfigurationPolicy` (answers `catalog.agent_configuration`)
   - `site_agent.api_key_commands.SiteAgentApiKeyCommands` (answers `api_keys.agent_commands`)
   - `site_agent.policy.follow_component_renamed` (`dependents.register_component_renamer`) and `site_agent.policy.follow_components_removed` (`dependents.register_component_remover`)
-  - `site_agent.serializers.add_integration_status` (`pre_serializer_fields` on `catalog.serializers.ProviderOfferingDetailsSerializer`)
-  - `site_agent.serializers.add_delivery_problems` (`pre_serializer_fields` on `resources.serializers.ResourceSerializer` and its subclasses; staff and support only)
+  - `site_agent.serializers.OFFERING_INTEGRATION_STATUS` (a contribution to `catalog.serializers.ProviderOfferingDetailsSerializer` only, not its subclasses)
+  - `site_agent.serializers.RESOURCE_DELIVERY_PROBLEMS` (a contribution to `resources.serializers.ResourceSerializer` and its subclasses; staff and support only)
 - **Viewsets & composed mixins**:
   - `site_agent.views`: `IntegrationStatusViewSet`, `BackendResourceViewSet`, `BackendResourceRequestViewSet`
   - `site_agent.views.ProviderOfferingSiteAgentMixin` (composed in `provider_offerings`), `site_agent.views.ServiceProviderSiteAgentMixin` (composed in `service_providers`)

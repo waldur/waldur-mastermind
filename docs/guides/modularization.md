@@ -208,7 +208,7 @@ M13 (see Architecture metrics).
 
 | Interface | Exposes | Visible to |
 |-----------|---------|------------|
-| Domain | `models`, `limits`, `spending_periods`, `options`, `permissions`, `fields`, `role_scopes`, `offering_resources`, `provider_accounts`, `agent_configuration`, `detail_loaders` | everyone |
+| Domain | `models`, `limits`, `spending_periods`, `options`, `permissions`, `fields`, `role_scopes`, `offering_resources`, `provider_accounts`, `agent_configuration` | everyone |
 | HTTP layer | `views`, `serializers`, `filters`, `utils` | the app shell and the marketplace contexts that compose or subclass them; `views` and `serializers` also to `waldur_core.server`, which registers the nested service-provider routes and names a serializers enum for drf-spectacular |
 | Wiring | `urls`, `handlers`, `tasks` | the app shell |
 
@@ -551,16 +551,13 @@ views and admin actions itself, and the marketplace names none of them:
 show data other domains own (`software_catalogs`, `partitions`,
 `qos_profiles`). `catalog` keeps the names in
 `ProviderOfferingDetailsSerializer.Meta.fields`, so they keep their place in
-the API, and the owning domain fills them in through `pre_serializer_fields`
-(`software_catalog.serializers.add_software_catalogs`,
-`slurm_qos.serializers.add_partitions_and_qos_profiles`).
-`MarketplaceConfig.ready()` connects them with one receiver that checks
-`issubclass` on every call: a signal's sender is the exact class, and
-subclasses such as booking's `OfferingSerializer` are declared in other apps,
-some after `ready()` runs. The data such a field shows is loaded by the owning
-domain too: it registers a prefetch with `catalog.detail_loaders`
-(`slurm_qos.serializers.prefetch_partitions_and_qos_profiles`), which the
-offering views apply to a detail request.
+the API, and the owning domain fills those slots as contributions
+(`software_catalog.serializers.OFFERING_SOFTWARE_CATALOGS`,
+`slurm_qos.serializers.OFFERING_PARTITIONS`,
+`slurm_qos.serializers.OFFERING_QOS_PROFILES`), registered in
+`MarketplaceConfig.ready()`. A contribution reaches subclasses such as booking's
+`OfferingSerializer` too, whenever they are declared, and loads its data for a
+whole page at once; see [Field contributions](field-contributions.md).
 
 A rule that reads only the upstream domain's own data stays there, even when
 it names a downstream model: whether an offering can give resource project

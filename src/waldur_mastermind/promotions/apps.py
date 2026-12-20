@@ -19,8 +19,20 @@ class BookingConfig(AppConfig):
     verbose_name = "Promotions"
 
     def ready(self):
+        from waldur_core.core import contributions
         from waldur_mastermind.invoices import hooks as invoices_hooks
+        from waldur_mastermind.marketplace.catalog import (
+            serializers as catalog_serializers,
+        )
         from waldur_mastermind.promotions import handlers, models
+        from waldur_mastermind.promotions import serializers as promotions_serializers
+
+        # Not on booking's offering, which extends the public details.
+        contributions.register(
+            catalog_serializers.PublicOfferingDetailsSerializer,
+            promotions_serializers.OFFERING_PROMOTION_CAMPAIGNS,
+            subclasses=False,
+        )
 
         signals.post_save.connect(
             handlers.apply_campaign_to_pending_invoices,

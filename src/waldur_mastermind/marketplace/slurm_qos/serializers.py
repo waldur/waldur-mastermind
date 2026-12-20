@@ -1,6 +1,9 @@
+from collections import defaultdict
+
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
+from waldur_core.core import contributions
 from waldur_mastermind.marketplace.shared.fields import LazyModelSlugRelatedField
 
 from . import models
@@ -254,20 +257,48 @@ class RemovePartitionSerializer(serializers.Serializer):
     partition_uuid = serializers.UUIDField()
 
 
-def add_partitions_and_qos_profiles(sender, fields, **kwargs):
-    """The SLURM partitions and QoS profiles of an offering, on its detail
-    serializers.
-
-    Connected to them in MarketplaceConfig.ready(), so catalog does not import
-    this domain.
-    """
-    fields["partitions"] = NestedPartitionSerializer(many=True, read_only=True)
-    fields["qos_profiles"] = NestedQoSSerializer(many=True, read_only=True)
+def _by_offering(queryset):
+    rows = defaultdict(list)
+    for row in queryset:
+        rows[row.offering_id].append(row)
+    return dict(rows)
 
 
-def prefetch_partitions_and_qos_profiles(queryset):
-    """Load what ``add_partitions_and_qos_profiles`` shows with the offering
-    details, to avoid a query per offering: each partition nests a
-    qos_options -> SlurmOfferingQoS chain. Registered with
-    ``catalog.detail_loaders``."""
-    return queryset.prefetch_related("qos_profiles", "partitions__qos_options__qos")
+def load_offering_partitions(offerings, ctx):
+    """The SLURM partitions of each offering, with the QoS chain each nests."""
+    return _by_offering(
+        models.OfferingPartition.objects.filter(
+            offering_id__in=[offering.pk for offering in offerings]
+        ).prefetch_related("qos_options__qos")
+    )
+
+
+def load_offering_qos_profiles(offerings, ctx):
+    return _by_offering(
+        models.SlurmOfferingQoS.objects.filter(
+            offering_id__in=[offering.pk for offering in offerings]
+        )
+    )
+
+
+# The SLURM partitions and QoS profiles of an offering, on its detail
+# serializers; catalog keeps their places in Meta.fields.
+OFFERING_PARTITIONS = contributions.Contribution(
+    key="slurm_qos.offering_partitions",
+    load=load_offering_partitions,
+    fields={
+        "partitions": contributions.Projection(
+            NestedPartitionSerializer(many=True, read_only=True), default=[]
+        )
+    },
+)
+
+OFFERING_QOS_PROFILES = contributions.Contribution(
+    key="slurm_qos.offering_qos_profiles",
+    load=load_offering_qos_profiles,
+    fields={
+        "qos_profiles": contributions.Projection(
+            NestedQoSSerializer(many=True, read_only=True), default=[]
+        )
+    },
+)

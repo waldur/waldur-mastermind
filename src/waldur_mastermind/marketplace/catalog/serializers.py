@@ -3309,8 +3309,8 @@ class ProviderOfferingDetailsSerializer(
             "access_url",
             "endpoints",
             "default_access_subnets",
-            # Filled in by software_catalog and slurm_qos through
-            # pre_serializer_fields; see MarketplaceConfig.ready().
+            # Slots software_catalog and slurm_qos fill as contributions;
+            # see MarketplaceConfig.ready().
             "software_catalogs",
             "partitions",
             "qos_profiles",

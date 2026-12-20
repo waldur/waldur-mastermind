@@ -93,9 +93,13 @@ The rules are few, and each one removes a way the old receivers went wrong:
    `extend_schema_field`. `ValueField(schema=...)` passes a value through as
    it is and documents it as `schema`.
 6. **Inherited, ordered, checked.** A contribution applies to subclasses of
-   its target. Fields are ordered by contribution key, not by app loading
-   order. A writable field, a name the serializer already declares, or two
-   contributions of one name fail at registration, at startup.
+   its target, declared now or later; `register(..., subclasses=False)` keeps
+   it on the target alone. Fields are ordered by contribution key, not by app
+   loading order, unless the serializer reserves a place: a reverse relation
+   its `Meta.fields` lists is a slot the contributed field fills in place
+   (catalog lists `partitions` for slurm_qos). A writable field, a name the
+   serializer declares, a concrete model field it lists, or two contributions
+   of one name fail at registration, at startup.
 7. **What the user may not see is left out by its owner.** A row of
    `contributions.OMIT` leaves the contribution's fields out of that object's
    representation. The app that owns the figure decides, with the rule of the
@@ -248,6 +252,28 @@ A staff user, page of 2 and of 6: each provider list took 6 → 10 queries,
 6 → 6 now, with the same values. The policies lose four queries per row; the
 eleven per row they still cost are their own fields.
 
+### Offerings
+
+Migrated: `software_catalogs`, `partitions` and `qos_profiles` (slots of
+`ProviderOfferingDetailsSerializer`, which replace the receiver that checked
+`issubclass` on every serializer), `integration_status` (site_agent, the
+provider's details only), `config_drive_default` (marketplace_openstack) and
+`promotion_campaigns` (promotions, the public details only). Removed:
+`catalog.detail_loaders`, which prefetched partitions only for a detail
+request; the loaders batch lists too. A software catalog's `package_count` is
+counted for the page in the same query.
+
+A staff user, page of 2 and of 6: the provider's offering list took
+29 → 69 queries, 15 → 15 now; the public one 28 → 72, 14 → 14 now. The
+OpenAPI schema is unchanged.
+
+`config_drive_default`, `promotion_campaigns`, `integration_status` and
+Rancher's `rancher_cluster` were connected to one exact class, which booking's
+`OfferingSerializer` and `OpenStackInstanceCreateSerializer` extend; they are
+registered with `subclasses=False` so those keep their fields as they were.
+Look for such subclasses with the URLconf loaded: a subclass declared in an
+app's serializers module does not exist before something imports it.
+
 ### Visible differences, to review
 
 - The contributed fields come after the serializer's own, ordered by
@@ -269,8 +295,6 @@ eleven per row they still cost are their own fields.
 
 ### Not migrated yet
 
-Offering details
-(`catalog.detail_loaders`, slots in `Meta.fields`),
 `AdminAnnouncementSerializer` and `UserMeSerializer`, and
 `marketplace_remote`'s read-only offering fields, which are a rule for writes
 rather than a field to show. `users_count`, a field of

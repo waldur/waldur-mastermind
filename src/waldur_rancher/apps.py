@@ -20,6 +20,7 @@ class RancherConfig(AppConfig):
         contributions.register(
             openstack_serializers.OpenStackInstanceSerializer,
             serializers.INSTANCE_RANCHER_CLUSTER,
+            subclasses=False,
         )
 
         SupportedServices.register_backend(RancherBackend)

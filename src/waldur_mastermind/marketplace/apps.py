@@ -12,7 +12,6 @@ class MarketplaceConfig(AppConfig):
         from waldur_core.core import contributions
         from waldur_core.core import events as domain_events
         from waldur_core.core import models as core_models
-        from waldur_core.core import signals as core_signals
         from waldur_core.logging import availability as event_availability
         from waldur_core.permissions import signals as permission_signals
         from waldur_core.quotas import signals as quota_signals
@@ -47,9 +46,6 @@ class MarketplaceConfig(AppConfig):
         )
         from waldur_mastermind.marketplace.catalog import (
             agent_configuration as catalog_agent_configuration,
-        )
-        from waldur_mastermind.marketplace.catalog import (
-            detail_loaders as catalog_detail_loaders,
         )
         from waldur_mastermind.marketplace.catalog import events as catalog_events
         from waldur_mastermind.marketplace.catalog import handlers as catalog_handlers
@@ -422,40 +418,27 @@ class MarketplaceConfig(AppConfig):
             catalog_filters.user_extra_query
         )
 
-        # Fields of an offering's detail serializers that other domains own:
-        # catalog lists them in Meta.fields, where they keep their place in the
-        # API, and the owning domain fills them in, so catalog imports none of
-        # these domains. A signal's sender is the exact class, and subclasses
-        # are declared in other apps too (booking's OfferingSerializer), some
-        # after this runs, so one receiver checks the class on every call.
         contributions.register(
             resources_serializers.ResourceSerializer,
             site_agent_serializers.RESOURCE_DELIVERY_PROBLEMS,
         )
 
-        def add_offering_domain_fields(sender, fields, **kwargs):
-            if issubclass(
-                sender, catalog_serializers.ProviderOfferingDetailsSerializer
-            ):
-                software_catalog_serializers.add_software_catalogs(
-                    sender, fields, **kwargs
-                )
-                slurm_qos_serializers.add_partitions_and_qos_profiles(
-                    sender, fields, **kwargs
-                )
-
-        core_signals.pre_serializer_fields.connect(
-            add_offering_domain_fields,
-            weak=False,
-            dispatch_uid="waldur_mastermind.marketplace.add_offering_domain_fields",
+        # Fields of an offering's detail serializers that other domains own.
+        # catalog lists them in Meta.fields, where they keep their place in
+        # the API, and the owning domain fills those slots, so catalog imports
+        # none of these domains. Subclasses (the public details, booking's
+        # offering) get them too.
+        contributions.register(
+            catalog_serializers.ProviderOfferingDetailsSerializer,
+            software_catalog_serializers.OFFERING_SOFTWARE_CATALOGS,
+            slurm_qos_serializers.OFFERING_PARTITIONS,
+            slurm_qos_serializers.OFFERING_QOS_PROFILES,
         )
-        # ...and load them with the offering details; see catalog.detail_loaders.
-        catalog_detail_loaders.register(
-            slurm_qos_serializers.prefetch_partitions_and_qos_profiles
-        )
-        core_signals.pre_serializer_fields.connect(
-            sender=catalog_serializers.ProviderOfferingDetailsSerializer,
-            receiver=site_agent_serializers.add_integration_status,
+        # Only on the provider's own details, not on the public ones.
+        contributions.register(
+            catalog_serializers.ProviderOfferingDetailsSerializer,
+            site_agent_serializers.OFFERING_INTEGRATION_STATUS,
+            subclasses=False,
         )
 
         # catalog stores an offering's agent configuration and leaves the rest

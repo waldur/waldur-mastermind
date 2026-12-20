@@ -81,16 +81,15 @@ from waldur_mastermind.marketplace import (
     hooks,
     plugins,
 )
+from waldur_mastermind.marketplace.catalog import exporting as catalog_exporting
+from waldur_mastermind.marketplace.catalog import filters as catalog_filters
+from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import (
-    detail_loaders,
     offering_checks,
     offering_lint,
     offering_resources,
     pat_catalog,
 )
-from waldur_mastermind.marketplace.catalog import exporting as catalog_exporting
-from waldur_mastermind.marketplace.catalog import filters as catalog_filters
-from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog import releases as catalog_releases
 from waldur_mastermind.marketplace.catalog import serializers as catalog_serializers
@@ -665,9 +664,9 @@ class BaseProviderOfferingViewSet(
             )
 
         # Other domains' data on the offering details (SLURM partitions and
-        # QoS profiles, ...) is prefetched by the domains themselves.
+        # QoS profiles, ...) is loaded by the domains themselves, as
+        # contributions (waldur_core.core.contributions).
         if self.detail:
-            queryset = detail_loaders.apply(queryset)
             queryset = catalog_utils.annotate_scope_resource(queryset)
 
         # account_settings falls back to the offering's service provider.

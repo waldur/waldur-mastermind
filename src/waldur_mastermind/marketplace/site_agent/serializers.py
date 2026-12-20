@@ -1,8 +1,8 @@
+from collections import defaultdict
 from typing import Literal
 from urllib.parse import urlsplit
 
 from django.utils.translation import gettext_lazy as _
-from drf_spectacular.utils import extend_schema_field
 from rest_framework import exceptions as rf_exceptions
 from rest_framework import serializers
 
@@ -145,22 +145,38 @@ class IntegrationStatusDetailsSerializer(
         }
 
 
-@extend_schema_field(IntegrationStatusSerializer(many=True, allow_null=True))
-def get_integration_status(serializer, offering):
-    if not catalog_utils.can_update_offering_in_any_scope(
-        serializer.context["request"], offering
+def load_integration_statuses(offerings, ctx):
+    """The site agents' integration statuses of each offering, for whom may
+    update it; the others see null."""
+    if ctx.request is None:
+        return {}
+    allowed = [
+        offering
+        for offering in offerings
+        if catalog_utils.can_update_offering_in_any_scope(ctx.request, offering)
+    ]
+    statuses = defaultdict(list)
+    for status in site_agent_models.IntegrationStatus.objects.filter(
+        offering_id__in=[offering.pk for offering in allowed]
     ):
-        return None
+        statuses[status.offering_id].append(status)
+    return {
+        offering.pk: IntegrationStatusSerializer(statuses[offering.pk], many=True).data
+        for offering in allowed
+    }
 
-    statuses = site_agent_models.IntegrationStatus.objects.filter(offering=offering)
-    serializer = IntegrationStatusSerializer(instance=statuses, many=True)
-    return serializer.data
 
-
-def add_integration_status(sender, fields, **kwargs):
-    """Add an integration status field to the serializer."""
-    fields["integration_status"] = serializers.SerializerMethodField()
-    setattr(sender, "get_integration_status", get_integration_status)
+OFFERING_INTEGRATION_STATUS = contributions.Contribution(
+    key="site_agent.integration_status",
+    load=load_integration_statuses,
+    fields={
+        "integration_status": contributions.Projection(
+            contributions.ValueField(
+                schema=IntegrationStatusSerializer(many=True, allow_null=True)
+            )
+        )
+    },
+)
 
 
 class DeliveryProblemSerializer(serializers.Serializer):
@@ -168,15 +184,9 @@ class DeliveryProblemSerializer(serializers.Serializer):
     reason = serializers.CharField()
 
 
-def can_see_delivery_problems(serializer) -> bool:
-    """Staff and support only: the reasons read the backend's own state."""
-    # As IsSupport decides it: a personal access token needs the scope too.
-    request = serializer.context.get("request")
-    return request is not None and has_support_access(request)
-
-
 # What the resource's site agent did not carry out; null for anyone but staff
-# and support, as is integration_status for those who may not see it.
+# and support (as IsSupport decides it: a personal access token needs the scope
+# too), as is integration_status for those who may not see it.
 RESOURCE_DELIVERY_PROBLEMS = contributions.Contribution(
     key="site_agent.delivery_problems",
     load=lambda resources, ctx: queries.resources_problems(resources),
