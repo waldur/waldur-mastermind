@@ -1114,8 +1114,15 @@ def _emit_grace_signal(resource, event_type, today=None) -> None:
         message = _grace_ended_message(resource, today)
     else:
         message = _grace_cancelled_message(resource)
+    _emit_grace_event(resource, event_type, message)
+
+
+def _emit_grace_event(resource, event_type, template) -> None:
+    """Log and publish the grace period's change. ``template`` is one of the
+    ``_grace_*_message`` templates: its placeholders are filled from the
+    event context, and the dates in it carry no braces to escape."""
     event_logger.emit(
-        message,
+        template,
         event_type=event_type,
         event_context={"resource": resource},
         scopes=_grace_signal_scopes(resource),
