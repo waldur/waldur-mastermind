@@ -13,6 +13,7 @@ class ProposalConfig(AppConfig):
             CHECKLIST_EDIT_GRANTS,
             CHECKLIST_READ_GRANTS,
         )
+        from waldur_core.core import contributions
         from waldur_core.core import signals as core_signals
         from waldur_core.logging import event_dispatch
         from waldur_core.logging import utils as logging_utils
@@ -484,8 +485,7 @@ class ProposalConfig(AppConfig):
         structure_filters.ExternalCustomerFilterBackend.register(
             proposal_filters.CustomerCallManagingOrganisationFilter()
         )
-        core_signals.pre_serializer_fields.connect(
-            sender=structure_serializers.CustomerSerializer,
-            receiver=proposal_serializers.add_call_managing_organization_uuid,
-            dispatch_uid="waldur_mastermind.proposal.add_call_managing_organization_uuid",
+        contributions.register(
+            structure_serializers.CustomerSerializer,
+            proposal_serializers.CUSTOMER_CALL_MANAGING_ORGANISATION,
         )

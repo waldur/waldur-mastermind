@@ -7,18 +7,21 @@ class BillingConfig(AppConfig):
     verbose_name = "Billing"
 
     def ready(self):
+        from waldur_core.core import contributions
         from waldur_core.core import signals as core_signals
         from waldur_core.structure import hooks as structure_hooks
         from waldur_core.structure import serializers as structure_serializers
         from waldur_mastermind.billing.serializers import (
+            CUSTOMER_PRICE_ESTIMATE,
+            FinancialReportSerializer,
             add_offering_price_estimate,
             add_price_estimate,
             add_resources_price_estimate,
-            bulk_fetch_customer_billing_estimates,
             bulk_fetch_project_billing_estimates,
             get_project_estimated_cost_subquery,
         )
         from waldur_mastermind.invoices import models as invoices_models
+        from waldur_mastermind.invoices import serializers as invoices_serializers
         from waldur_mastermind.marketplace.catalog import (
             serializers as catalog_serializers,
         )
@@ -68,9 +71,11 @@ class BillingConfig(AppConfig):
             receiver=add_price_estimate,
         )
 
-        core_signals.pre_serializer_fields.connect(
-            sender=structure_serializers.CustomerSerializer,
-            receiver=add_price_estimate,
+        contributions.register(
+            structure_serializers.CustomerSerializer, CUSTOMER_PRICE_ESTIMATE
+        )
+        contributions.register(
+            FinancialReportSerializer, invoices_serializers.CUSTOMER_PAYMENT_PROFILES
         )
 
         core_signals.pre_serializer_fields.connect(
@@ -83,12 +88,6 @@ class BillingConfig(AppConfig):
             bulk_key="billing_estimates",
             default_factory=dict,
             fetcher=bulk_fetch_project_billing_estimates,
-        )
-        structure_hooks.register_customer_bulk_fetcher(
-            name="billing_estimates",
-            field_names=("billing_price_estimate",),
-            defaults={"billing_estimates": dict},
-            fetcher=bulk_fetch_customer_billing_estimates,
         )
         structure_hooks.register_project_estimated_cost_subquery(
             get_project_estimated_cost_subquery

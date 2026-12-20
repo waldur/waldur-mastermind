@@ -1,0 +1,185 @@
+# Field contributions
+
+How an app shows its data on another app's serializer, and why it replaced
+`pre_serializer_fields` for that.
+
+## The problem
+
+`pre_serializer_fields` let a downstream app add a field to an upstream
+serializer without the upstream importing it:
+
+```python
+def add_payment_profile(sender, fields, **kwargs):
+    fields["payment_profiles"] = serializers.SerializerMethodField()
+    setattr(sender, "get_payment_profiles", get_payment_profiles)
+```
+
+That keeps the dependency graph clean, but every receiver then decides alone
+how to load its data, one object at a time. Measured on `GET /api/customers/`
+(10 receivers on `CustomerSerializer`, staff user, both feature flags on):
+
+| | page of 2 | page of 10 | per row |
+|---|---|---|---|
+| all fields, before | 45 queries | 173 queries | +16 |
+| all fields, after | 29 queries | 69 queries | +5 |
+| each contributed field alone, before | 5 to 12 queries | 5 to 44 queries | +1 to +4 |
+| each contributed field alone, after | 4 or 5 queries | 4 or 5 queries | 0 |
+
+The five queries per row left are `CustomerSerializer`'s own fields
+(`users_count` among them), not contributions.
+
+The causes, each of which a receiver had to avoid by hand:
+
+- a getter that queries per row (`is_service_provider`,
+  `call_managing_organization_uuid`, `payment_profiles`,
+  `has_active_helpdesk`, `has_affiliate_links`), with a "use the prefetch if
+  there is one" branch that no view fed;
+- a bulk loader whose missing key reads as "not loaded": an organization
+  without project credits fell back to its own query
+  (`customer_unallocated_credit`);
+- a bulk loader that loads models rather than values:
+  `billing_price_estimate` got every `PriceEstimate` in one query and then
+  `NestedPriceEstimateSerializer` ran three invoice item aggregates per row.
+
+Around the signal grew three more registries that only existed to feed it:
+`catalog.detail_loaders`, `structure_hooks.register_{project,customer}_bulk_fetcher`
+and the `FINANCIAL_FIELD_CONCEALERS` table, which names billing's fields in
+`structure`. A receiver is matched to the exact sender class, so subclasses
+needed loops over `get_subclasses()` or a global receiver checking
+`issubclass` on every serializer of the system.
+
+## The design
+
+`waldur_core.core.contributions`. A **contribution** is one batch load and the
+fields read from it:
+
+```python
+CUSTOMER_CREDIT = contributions.Contribution(
+    key="invoices.credit",
+    load=load_customer_credits,          # (objects, ctx) -> {obj.pk: row}
+    fields={
+        "customer_credit": contributions.Projection(
+            CREDIT_FIELD, get=attrgetter("credit")
+        ),
+        "customer_unallocated_credit": contributions.Projection(
+            CREDIT_FIELD, get=attrgetter("unallocated")
+        ),
+    },
+)
+
+# InvoicesConfig.ready()
+contributions.register(structure_serializers.CustomerSerializer, CUSTOMER_CREDIT)
+```
+
+The rules are few, and each one removes a way the old receivers went wrong:
+
+1. **One load per response.** `load` gets every object the serializer renders
+   in the response: the page of a list, the one object of a detail view, and
+   for a nested serializer every nested object across the whole page. It is
+   called on the first field access and kept on the serializer that renders
+   the rows.
+2. **A missing key is the default.** An object `load` leaves out shows the
+   projection's `default`. There is no per-object fallback query, so "has no
+   data" and "was not loaded" cannot be confused again.
+3. **Values, not models.** A row is whatever the fields render from. If a
+   value needs an aggregate, `load` computes it for the batch.
+4. **Pay only for what is rendered.** `load` runs only when one of its fields
+   is in the response, so `?field=` that leaves them out costs nothing.
+   `visible(ctx)` turns a contribution off for a response (a feature flag)
+   without loading.
+5. **The field is a real field.** `Projection.field` is an ordinary read-only
+   DRF field (`BooleanField`, `SlugRelatedField`, a nested serializer with
+   `many=True`). It renders the value and documents it in OpenAPI with no
+   `extend_schema_field`. `ValueField(schema=...)` passes a value through as
+   it is and documents it as `schema`.
+6. **Inherited, ordered, checked.** A contribution applies to subclasses of
+   its target. Fields are ordered by contribution key, not by app loading
+   order. A writable field, a name the serializer already declares, or two
+   contributions of one name fail at registration, at startup.
+
+`RenderContext` gives a loader the request and user, and `memo(key, fn)`
+computes something once per response for everyone who needs it:
+`structure_serializers.customer_project_visibility()` is computed once and
+shared by `CustomerListSerializer` and billing's loader.
+
+Rendering is an instance attribute on the copied field
+(`field.get_attribute`), not a subclass, so the field keeps its class and
+drf-spectacular documents it as before.
+
+### Nested serializers
+
+The batch is found by walking from the root serializer's instance down the
+fields that lead to the serializer being rendered. A contribution on
+`ProjectRowSerializer`, nested with `many=True` in a customer list, is loaded
+once with the projects of every organization on the page. Walking reads the
+nested relation; when the view does not prefetch it, rendering it would query
+it per row anyway, and the walk adds that cost once more.
+
+## Alternatives considered
+
+| | What | For | Against |
+|---|---|---|---|
+| A | Keep the signal, add a helper for `setattr` and match subclasses | Smallest change | Every loading problem above stays; four registries stay |
+| **B** | **Typed registry of contributions (chosen)** | One mechanism for field, load, visibility and schema; N+1 is structurally hard; checked at startup | A second way to extend a serializer until the signal is gone; the batch walk is new code in a hot path |
+| C | Compose serializer mixins in each app shell, like viewsets | Fully static, Go to Definition works | `CustomerSerializer` is imported and nested in dozens of places; every one would need the composed class |
+| D | Move other apps' data under `extensions.<app>` or to their own endpoints | Cleanest boundaries | Breaks the API and Homeport |
+| E | SQL annotations registered per model | One query, no Python batching | Only for values SQL can express; can be added to B as a second kind of loader |
+
+## Trade-offs of the chosen design
+
+For:
+
+- Query count no longer depends on page size for any contributed field, and a
+  new contribution gets that without trying.
+- The owning app keeps the loading, the visibility rule and the field in one
+  place. `structure` no longer names `billing_estimates` or `credits`.
+- Field types come from real DRF fields, so the OpenAPI schema needs no
+  annotations, and a wrong type is visible in the class.
+- Mistakes fail at startup (`ImproperlyConfigured`), not as a silently
+  overwritten field.
+
+Against:
+
+- `load` takes a little more thought than a getter: it is written for many
+  objects. Most loaders here are four lines.
+- The batch walk does not see objects rendered outside the serializer's own
+  tree, such as `PaymentProfileSerializer(profiles, many=True).data` built by
+  hand inside a getter. Those load per call, as before.
+- A field is replaced by an instance attribute. It is a narrow, tested use of
+  Python, but it is not a DRF extension point.
+- Until every receiver is migrated there are two mechanisms. The signal stays
+  for non-field uses such as marking fields read-only per instance
+  (`marketplace_remote`), which should become a port of the owning context.
+
+## What the prototype changes
+
+Migrated: all ten receivers of `CustomerSerializer` (catalog, proposal,
+support, invoices × 4, billing), `payment_profiles` on
+`MarketplaceProviderCustomerSerializer` and on billing's
+`FinancialReportSerializer`. Removed: `register_customer_bulk_fetcher` and
+its two fetchers, the customer branches of `get_price_estimate`, and the
+per-serializer `_PaymentProfileAccess.for_serializer` cache.
+
+Visible differences, to review:
+
+- The contributed fields of `Customer` come after its own, ordered by
+  contribution key. Values and types are the same.
+- `payment_profiles` is documented as nullable, which it always was.
+- `billing_price_estimate` on an organization's **detail** view now follows
+  the list: a user who sees only some of its projects gets the sum of those
+  projects' estimates. The detail view used to show the whole organization's
+  estimate, because the flag that would have restricted it
+  (`request._user_has_full_visibility`) is never set.
+
+Not migrated yet: the receivers of `ProjectSerializer` (and its
+`register_project_bulk_fetcher` and `FINANCIAL_FIELD_CONCEALERS`), offering
+details (`catalog.detail_loaders`), resource serializers, and the rest
+counted in `modularization.md`. `users_count`, a field of `CustomerSerializer`
+itself, still costs a query per row; it can become a contribution of
+`structure` to its own serializer.
+
+## Checking a contribution
+
+`src/waldur_core/structure/tests/test_customer_contributions.py` is the
+pattern: render a page of two and a page of eight, all contributed fields and
+each one alone, and assert the same number of queries.

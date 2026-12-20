@@ -5,7 +5,7 @@ import logging
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
-from django.db.models import Q, Sum
+from django.db.models import Q
 from django.utils import timezone
 
 from waldur_core.core import middleware
@@ -881,25 +881,6 @@ def bulk_fetch_project_credits(request, project_ids):
             "project_id", "value"
         )
     )
-
-
-def bulk_fetch_customer_credits(visibility_map, customer_ids):
-    """Bulk loader for ``CustomerListSerializer`` customer and project credits."""
-    customer_credits = dict(
-        CustomerCredit.objects.filter(customer_id__in=customer_ids).values_list(
-            "customer_id", "value"
-        )
-    )
-    project_credits_sums = dict(
-        ProjectCredit.objects.filter(project__customer_id__in=customer_ids)
-        .values("project__customer_id")
-        .annotate(sum=Sum("value"))
-        .values_list("project__customer_id", "sum")
-    )
-    return {
-        "customer_credits": customer_credits,
-        "project_credits_sums": project_credits_sums,
-    }
 
 
 def bill_resource_lifecycle_event(event: resource_events.ResourceLifecycleEvent):

@@ -1,0 +1,302 @@
+"""Fields one app contributes to another app's serializer.
+
+An app that owns data shown on another app's resource (billing's price
+estimate on an organization, say) registers a ``Contribution`` for that
+resource's serializer from its ``AppConfig.ready()``. The serializer's own app
+names none of them::
+
+    contributions.register(
+        CustomerSerializer,
+        Contribution(
+            key="billing.price_estimate",
+            load=load_customer_price_estimates,
+            fields={"billing_price_estimate": Projection(PriceEstimateField())},
+        ),
+    )
+
+A contribution loads its data for every object of a response at once.
+``load`` is given the objects the serializer renders (the page of a list, the
+one object of a detail view, every nested object across the page) and returns
+their values by object key. Rendering then only reads that mapping, so what a
+contribution costs does not grow with the page:
+
+- an object missing from the mapping shows the projection's ``default``; there
+  is no per-object fallback query;
+- ``load`` runs only when one of the contribution's fields is rendered, so a
+  ``?field=`` that leaves them out costs nothing;
+- ``visible`` turns a contribution off for a response (a feature flag, say)
+  without loading anything; its fields then show their defaults.
+
+A contribution registered for a serializer applies to its subclasses. A
+contributed field is read-only, and its name may be neither a field the
+serializer already has nor another contribution's.
+
+This replaces ``pre_serializer_fields`` receivers that add a
+``SerializerMethodField`` and ``setattr`` its getter onto the sender.
+"""
+
+from __future__ import annotations
+
+import copy
+import functools
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from operator import attrgetter
+from typing import Any, cast
+
+from django.core.exceptions import ImproperlyConfigured, ObjectDoesNotExist
+from django.db.models import Manager
+from rest_framework import serializers
+from rest_framework.fields import SkipField
+
+_MISSING = object()
+
+
+class RenderContext:
+    """What a loader may know about the response being rendered."""
+
+    _MEMO_KEY = "_contributions_memo"
+
+    def __init__(self, serializer_context: dict):
+        self._context = serializer_context
+
+    @property
+    def request(self):
+        return self._context.get("request")
+
+    @property
+    def user(self):
+        return getattr(self.request, "user", None)
+
+    def memo[V](self, key: Hashable, compute: Callable[[], V]) -> V:
+        """``compute()`` once per response: what several loaders (and the
+        serializer itself) need, such as the projects the user sees."""
+        memo = self._context.setdefault(self._MEMO_KEY, {})
+        if key not in memo:
+            memo[key] = compute()
+        return memo[key]
+
+
+def _identity(value):
+    return value
+
+
+@dataclass(frozen=True, eq=False)
+class Projection[R]:
+    """One contributed field: how it is rendered and documented (``field``,
+    read-only) and which part of the loaded row it shows (``get``)."""
+
+    field: serializers.Field
+    get: Callable[[R], Any] = _identity
+    default: Any = None
+
+
+type Loader[T, R] = Callable[[Sequence[T], RenderContext], Mapping[Hashable, R]]
+
+
+# Compared and hashed by identity: one object per registered contribution.
+@dataclass(frozen=True, eq=False)
+class Contribution[T, R]:
+    """Fields read from one batch load.
+
+    ``load(objects, ctx)`` returns ``{obj_key(obj): row}`` for the objects that
+    have a row; each projection then reads its value from that row.
+    """
+
+    key: str
+    load: Loader[T, R]
+    fields: Mapping[str, Projection[R]]
+    obj_key: Callable[[T], Hashable] = attrgetter("pk")
+    visible: Callable[[RenderContext], bool] | None = None
+
+    def __post_init__(self):
+        if not self.fields:
+            raise ImproperlyConfigured(f"Contribution {self.key} has no fields.")
+        for name, projection in self.fields.items():
+            if not projection.field.read_only:
+                raise ImproperlyConfigured(
+                    f"Contribution {self.key}: field {name} must be read-only."
+                )
+
+
+class ValueField(serializers.ReadOnlyField):
+    """A loaded value rendered as it is, documented in OpenAPI as ``schema``
+    (a field or serializer instance); see ``openapi_extensions``."""
+
+    def __init__(self, schema: serializers.Field, **kwargs):
+        self.schema = schema
+        kwargs.setdefault("allow_null", getattr(schema, "allow_null", False))
+        super().__init__(**kwargs)
+
+
+@dataclass
+class _Loaded:
+    # Keys of the objects loaded; None when the contribution is turned off,
+    # which stands for every object.
+    keys: set | None
+    values: dict = field(default_factory=dict)
+
+
+_LOADED_ATTR = "_contributions_loaded"
+
+
+class Registry:
+    def __init__(self):
+        self._own: dict[type, list[Contribution]] = {}
+        self._resolved: dict[
+            type, tuple[tuple[str, Contribution, Projection], ...]
+        ] = {}
+
+    def register(
+        self, target: type[serializers.BaseSerializer], *contributions: Contribution
+    ) -> None:
+        own = self._own.setdefault(target, [])
+        for contribution in contributions:
+            if any(c.key == contribution.key for c in own):
+                raise ImproperlyConfigured(
+                    f"Contribution {contribution.key} is already registered "
+                    f"for {target.__name__}."
+                )
+            own.append(contribution)
+        self._resolved.clear()
+        # Fail at startup, not on the first request, on a name clash.
+        declared = set(getattr(target, "_declared_fields", {}))
+        meta_fields = getattr(getattr(target, "Meta", None), "fields", ())
+        if isinstance(meta_fields, list | tuple):
+            declared.update(meta_fields)
+        for name, contribution, _ in self.bound_fields(target):
+            if name in declared:
+                raise ImproperlyConfigured(
+                    f"{contribution.key} contributes {name}, which "
+                    f"{target.__name__} already declares."
+                )
+
+    def bound_fields(
+        self, cls: type
+    ) -> tuple[tuple[str, Contribution, Projection], ...]:
+        """The contributed fields of ``cls``, its bases' included, ordered by
+        contribution key so that the response does not depend on app order."""
+        try:
+            return self._resolved[cls]
+        except KeyError:
+            pass
+        contributions = sorted(
+            (c for klass in cls.__mro__ for c in self._own.get(klass, ())),
+            key=attrgetter("key"),
+        )
+        seen: dict[str, str] = {}
+        bound = []
+        for contribution in contributions:
+            for name, projection in contribution.fields.items():
+                if name in seen:
+                    raise ImproperlyConfigured(
+                        f"{cls.__name__}.{name} is contributed by both "
+                        f"{seen[name]} and {contribution.key}."
+                    )
+                seen[name] = contribution.key
+                bound.append((name, contribution, projection))
+        self._resolved[cls] = resolved = tuple(bound)
+        return resolved
+
+    def extend_fields(self, serializer: serializers.Serializer, fields: dict) -> None:
+        """Add the contributed fields to ``fields`` of ``serializer``; called
+        from ``AugmentedSerializerMixin.get_fields()``."""
+        for name, contribution, projection in self.bound_fields(type(serializer)):
+            if name in fields:
+                raise ImproperlyConfigured(
+                    f"{contribution.key} contributes {name}, which "
+                    f"{type(serializer).__name__} already has."
+                )
+            contributed = copy.deepcopy(projection.field)
+            # An instance attribute, not a subclass: the field keeps its own
+            # class, which is what drf-spectacular documents it by.
+            cast(Any, contributed).get_attribute = functools.partial(
+                _get_attribute, contributed, contribution, projection
+            )
+            fields[name] = contributed
+
+    @contextmanager
+    def override(self) -> Iterator[Registry]:
+        """Register contributions for one test and drop them afterwards."""
+        saved = {target: list(own) for target, own in self._own.items()}
+        try:
+            yield self
+        finally:
+            self._own = saved
+            self._resolved.clear()
+
+
+registry = Registry()
+register = registry.register
+
+
+def _get_attribute(field, contribution: Contribution, projection: Projection, obj):
+    row = _row(field.parent, contribution, obj)
+    return projection.default if row is _MISSING else projection.get(row)
+
+
+def _row(row_serializer, contribution: Contribution, obj):
+    # Kept on the serializer that renders the rows: a list renders every row
+    # with one child serializer, so the batch is loaded once per response.
+    cache = vars(row_serializer).setdefault(_LOADED_ATTR, {})
+    loaded = cache.get(contribution.key)
+    ctx = RenderContext(row_serializer.context)
+    if loaded is None:
+        if contribution.visible is not None and not contribution.visible(ctx):
+            loaded = _Loaded(keys=None)
+        else:
+            objects = _rendered_objects(row_serializer)
+            loaded = _Loaded(keys={contribution.obj_key(o) for o in objects})
+            if objects:
+                loaded.values.update(contribution.load(objects, ctx))
+        cache[contribution.key] = loaded
+    key = contribution.obj_key(obj)
+    if loaded.keys is not None and key not in loaded.keys:
+        # Rendered outside the response it belongs to, by a direct
+        # to_representation() call: load it alone.
+        loaded.keys.add(key)
+        loaded.values.update(contribution.load([obj], ctx))
+    return loaded.values.get(key, _MISSING)
+
+
+def _rendered_objects(row_serializer) -> list:
+    """Every object ``row_serializer`` renders in this response: walk down
+    from the root's instance along the fields that lead to it."""
+    path = []
+    node = row_serializer
+    while node.parent is not None:
+        path.append(node)
+        node = node.parent
+    root = node
+    if isinstance(root, serializers.ListSerializer):
+        objects = list(_items(root.instance))
+    else:
+        objects = [] if root.instance is None else [root.instance]
+
+    for node in reversed(path):
+        parent = node.parent
+        if isinstance(parent, serializers.ListSerializer) and node is parent.child:
+            continue
+        nested = []
+        for obj in objects:
+            try:
+                value = node.get_attribute(obj)
+            except (AttributeError, KeyError, ObjectDoesNotExist, SkipField):
+                continue
+            if value is None:
+                continue
+            if isinstance(node, serializers.ListSerializer):
+                nested.extend(_items(value))
+            else:
+                nested.append(value)
+        objects = nested
+    return objects
+
+
+def _items(value) -> Iterable:
+    if value is None:
+        return ()
+    if isinstance(value, Manager):
+        return value.all()
+    return value

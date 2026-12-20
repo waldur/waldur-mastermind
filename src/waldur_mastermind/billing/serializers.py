@@ -5,16 +5,15 @@ from django.db.models import F, OuterRef, Subquery, Sum
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from waldur_core.core import contributions
+from waldur_core.core import serializers as core_serializers
 from waldur_core.structure import models as structure_models
+from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure.permissions import _get_project
 from waldur_mastermind.billing.utils import get_current_expression
 from waldur_mastermind.common.mixins import PRICE_DECIMAL_PLACES, PRICE_MAX_DIGITS
 from waldur_mastermind.common.utils import quantize_price
 from waldur_mastermind.invoices import models as invoices_models
-from waldur_mastermind.invoices.serializers import (
-    PaymentProfileSerializer,
-    get_payment_profiles,
-)
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.policy import models as policy_models
@@ -185,52 +184,109 @@ def bulk_fetch_project_billing_estimates(request, project_ids):
     return _bulk_compute_project_estimates(project_ids, year, month)
 
 
-def bulk_fetch_customer_billing_estimates(visibility_map, customer_ids):
-    """Bulk loader for ``CustomerListSerializer`` billing estimates."""
-    customer_ct = ContentType.objects.get_for_model(structure_models.Customer)
-    project_ct = ContentType.objects.get_for_model(structure_models.Project)
+def _bulk_scope_estimates(scope_model, group_field, scope_ids, year, month):
+    """``NestedPriceEstimateSerializer``'s output for many scopes of one model,
+    in two queries: the stored estimates and one ``GROUP BY`` of their invoice
+    items. Only scopes that have a ``PriceEstimate`` are returned, as only
+    those are rendered from one."""
+    content_type = ContentType.objects.get_for_model(scope_model)
+    stored_totals = dict(
+        models.PriceEstimate.objects.filter(
+            content_type=content_type, object_id__in=scope_ids
+        ).values_list("object_id", "total")
+    )
+    if not stored_totals:
+        return {}
 
-    full_visibility_cids = [cid for cid, pids in visibility_map.items() if pids is None]
-    restricted_visibility_map = {
-        cid: pids for cid, pids in visibility_map.items() if pids is not None
+    current_period = (utils.get_current_year(), utils.get_current_month())
+    period = (year, month) if year and month else current_period
+    # As NestedPriceEstimateSerializer: "current" and "tax_current" count
+    # elapsed time only in the current month.
+    current_quantity = (
+        get_current_expression() if period == current_period else F("quantity")
+    )
+    tax_rate = F("invoice__tax_percent") / 100
+    sums = {
+        row[group_field]: row
+        for row in invoices_models.InvoiceItem.objects.filter(
+            utils.month_q(*period), **{f"{group_field}__in": list(stored_totals)}
+        )
+        .values(group_field)
+        .annotate(
+            total_sum=Sum(F("unit_price") * F("quantity")),
+            current_sum=Sum(F("unit_price") * current_quantity),
+            tax_sum=Sum(F("unit_price") * F("quantity") * tax_rate),
+            tax_current_sum=Sum(F("unit_price") * current_quantity * tax_rate),
+        )
     }
 
-    all_restricted_pids = []
-    for pids in restricted_visibility_map.values():
-        all_restricted_pids.extend(pids)
+    def price(value):
+        return quantize_price(decimal.Decimal(str(value or 0)))
 
-    estimates_cache = {}
+    estimates = {}
+    for scope_id, stored_total in stored_totals.items():
+        row = sums.get(scope_id, {})
+        estimates[scope_id] = {
+            # Without a period, the stored total, as the serializer shows it.
+            "total": price(row.get("total_sum") if year and month else stored_total),
+            "current": price(row.get("current_sum")),
+            "tax": price(row.get("tax_sum")),
+            "tax_current": price(row.get("tax_current_sum")),
+        }
+    return estimates
 
-    # 1. Fetch customer-level estimates for full visibility
-    if full_visibility_cids:
-        customer_estimates = models.PriceEstimate.objects.filter(
-            content_type=customer_ct, object_id__in=full_visibility_cids
-        ).select_related("content_type")
-        for est in customer_estimates:
-            estimates_cache[est.object_id] = est
 
-    # 2. Fetch project-level estimates for restricted visibility
-    if all_restricted_pids:
-        project_estimates = models.PriceEstimate.objects.filter(
-            content_type=project_ct, object_id__in=all_restricted_pids
-        ).select_related("content_type")
+def load_customer_price_estimates(customers, ctx):
+    """The price estimate of each organization, as the user sees it: the
+    organization's own estimate where they see all of its projects, the sum of
+    the estimates of the projects they see otherwise."""
+    customer_ids = [customer.pk for customer in customers]
+    visibility = structure_serializers.customer_project_visibility(ctx, customer_ids)
+    year, month = (
+        _parse_period_from_request(ctx.request) if ctx.request else (None, None)
+    )
 
-        # Group project estimates by customer
-        project_to_customer = dict(
-            structure_models.Project.available_objects.filter(
-                id__in=all_restricted_pids
-            ).values_list("id", "customer_id")
+    full = [cid for cid in customer_ids if visibility.get(cid, []) is None]
+    restricted = {
+        cid: visibility.get(cid) or []
+        for cid in customer_ids
+        if visibility.get(cid, []) is not None
+    }
+
+    estimates = {
+        cid: _to_price_estimate_strings(estimate)
+        for cid, estimate in _bulk_scope_estimates(
+            structure_models.Customer, "invoice__customer_id", full, year, month
+        ).items()
+    }
+    project_ids = [pid for pids in restricted.values() for pid in pids]
+    by_project = (
+        _bulk_scope_estimates(
+            structure_models.Project, "project_id", project_ids, year, month
         )
+        if project_ids
+        else {}
+    )
+    for cid, pids in restricted.items():
+        summed = dict.fromkeys(_EMPTY_ESTIMATE, decimal.Decimal(0))
+        for pid in pids:
+            for key, value in by_project.get(pid, {}).items():
+                summed[key] += value
+        estimates[cid] = _to_price_estimate_strings(summed)
+    return estimates
 
-        for est in project_estimates:
-            cid = project_to_customer.get(est.object_id)
-            if cid:
-                if cid not in estimates_cache:
-                    estimates_cache[cid] = []
-                if isinstance(estimates_cache[cid], list):
-                    estimates_cache[cid].append(est)
 
-    return {"billing_estimates": estimates_cache}
+# An organization's price estimate, shown on the organization.
+CUSTOMER_PRICE_ESTIMATE = contributions.Contribution(
+    key="billing.price_estimate",
+    load=load_customer_price_estimates,
+    fields={
+        "billing_price_estimate": contributions.Projection(
+            contributions.ValueField(schema=NestedPriceEstimateSerializer()),
+            default=_to_price_estimate_strings(dict(_EMPTY_ESTIMATE)),
+        )
+    },
+)
 
 
 def get_project_estimated_cost_subquery():
@@ -248,77 +304,10 @@ def get_price_estimate(serializer, scope):
     if isinstance(scope, policy_models.ProjectEstimatedCostPolicy):
         scope = _get_project(scope)
 
-    # 1. Check for pre-calculated data in the bulk context
+    # A project list loads its estimates per page (ProjectListSerializer).
     bulk_estimates = serializer.context.get("bulk_data", {}).get("billing_estimates")
     if bulk_estimates and scope.id in bulk_estimates:
-        cached = bulk_estimates[scope.id]
-
-        # Case A: Pre-computed dict (from Project bulk query)
-        if isinstance(cached, dict):
-            return cached
-
-        # Case B: List of PriceEstimate objects (from Customer restricted visibility bulk aggregation)
-        if isinstance(cached, list):
-            result = {"total": 0.0, "current": 0.0, "tax": 0.0, "tax_current": 0.0}
-            for proj_estimate in cached:
-                data = NestedPriceEstimateSerializer(
-                    instance=proj_estimate, context=serializer.context
-                ).data
-                result["total"] += float(data["total"])
-                result["current"] += float(data["current"])
-                result["tax"] += float(data["tax"])
-                result["tax_current"] += float(data["tax_current"])
-            return _to_price_estimate_strings(result)
-
-        # Case C: Single PriceEstimate object (from Customer full visibility bulk fetch)
-        if cached is not None:
-            return _to_price_estimate_strings(
-                NestedPriceEstimateSerializer(
-                    instance=cached, context=serializer.context
-                ).data
-            )
-        return _to_price_estimate_strings(dict(_EMPTY_ESTIMATE))
-
-    # 2. Detail View / Fallback logic
-    request = serializer.context.get("request")
-
-    # Handle restricted visibility for Customers in detail view
-    if (
-        request
-        and hasattr(request, "_user_has_full_visibility")
-        and not request._user_has_full_visibility
-        and hasattr(scope, "projects")
-        # Check if user has no direct customer role
-        and not structure_models.UserRole.objects.filter(
-            user=request.user,
-            is_active=True,
-            content_type=ContentType.objects.get_for_model(structure_models.Customer),
-            object_id=scope.id,
-        ).exists()
-    ):
-        visible_project_ids = list(
-            structure_models.Project.available_objects.filter(
-                customer=scope,
-                id__in=structure_models.managers.get_visible_projects(request.user),
-            ).values_list("id", flat=True)
-        )
-        if not visible_project_ids:
-            return _to_price_estimate_strings(dict(_EMPTY_ESTIMATE))
-
-        project_estimates = models.PriceEstimate.objects.filter(
-            content_type=ContentType.objects.get_for_model(structure_models.Project),
-            object_id__in=visible_project_ids,
-        )
-        result = {"total": 0.0, "current": 0.0, "tax": 0.0, "tax_current": 0.0}
-        for proj_estimate in project_estimates:
-            data = NestedPriceEstimateSerializer(
-                instance=proj_estimate, context=serializer.context
-            ).data
-            result["total"] += float(data["total"])
-            result["current"] += float(data["current"])
-            result["tax"] += float(data["tax"])
-            result["tax_current"] += float(data["tax_current"])
-        return _to_price_estimate_strings(result)
+        return bulk_estimates[scope.id]
 
     # Standard fallback: fetch single PriceEstimate from database
     try:
@@ -373,7 +362,9 @@ def add_offering_price_estimate(sender, fields, **kwargs):
     setattr(sender, "get_billing_price_estimate", get_offering_price_estimate)
 
 
-class FinancialReportSerializer(serializers.ModelSerializer):
+class FinancialReportSerializer(
+    core_serializers.AugmentedSerializerMixin, serializers.ModelSerializer
+):
     class Meta:
         model = structure_models.Customer
         fields = (
@@ -384,11 +375,10 @@ class FinancialReportSerializer(serializers.ModelSerializer):
             "accounting_start_date",
             "registration_code",
             "agreement_number",
-            "payment_profiles",
             "billing_price_estimate",
         )
 
-    payment_profiles = serializers.SerializerMethodField()
+    # payment_profiles is invoices' contribution; see BillingConfig.ready().
     billing_price_estimate = serializers.SerializerMethodField()
 
     @extend_schema_field(NestedPriceEstimateSerializer)
@@ -401,10 +391,6 @@ class FinancialReportSerializer(serializers.ModelSerializer):
             )
         else:
             return get_price_estimate(self, customer)
-
-    @extend_schema_field(PaymentProfileSerializer(many=True))
-    def get_payment_profiles(self, customer):
-        return get_payment_profiles(self, customer)
 
 
 class TotalCustomerCostSerializer(serializers.Serializer):

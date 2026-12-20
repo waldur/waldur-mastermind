@@ -55,6 +55,15 @@ class GenericRelatedFieldExtension(OpenApiSerializerFieldExtension):
         return build_basic_type(OpenApiTypes.STR)
 
 
+class ContributedValueFieldExtension(OpenApiSerializerFieldExtension):
+    """A contributed value is documented as the field it declares."""
+
+    target_class = "waldur_core.core.contributions.ValueField"
+
+    def map_serializer_field(self, auto_schema, direction):
+        return auto_schema._map_serializer_field(self.target.schema, direction)
+
+
 IP_ADDRESS_BOTH_SCHEMA = {
     "description": "An IPv4 or IPv6 address.",
     "oneOf": [

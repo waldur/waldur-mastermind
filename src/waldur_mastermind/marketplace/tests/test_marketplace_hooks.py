@@ -16,6 +16,7 @@ from rest_framework import exceptions as rf_exceptions
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
+from waldur_core.core import contributions
 from waldur_core.core import events as domain_events
 from waldur_core.core import mixins as core_mixins
 from waldur_core.core import signals as core_signals
@@ -710,12 +711,14 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
                 for backend in structure_filters.ExternalCustomerFilterBackend._filters
             )
         )
-        serializer_receivers = core_signals.pre_serializer_fields._live_receivers(
-            structure_serializers.CustomerSerializer
-        )[0]
         self.assertIn(
-            proposal_serializers.add_call_managing_organization_uuid,
-            serializer_receivers,
+            proposal_serializers.CUSTOMER_CALL_MANAGING_ORGANISATION,
+            {
+                contribution
+                for _, contribution, _ in contributions.registry.bound_fields(
+                    structure_serializers.CustomerSerializer
+                )
+            },
         )
 
         sentinel_qs = mock.MagicMock()
@@ -792,11 +795,16 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             invoices_billing_usage.schedule_component_usage_billing, usage_receivers
         )
 
-        # payment_profiles is injected on MarketplaceProviderCustomerSerializer via pre_serializer_fields.
-        serializer_receivers = core_signals.pre_serializer_fields._live_receivers(
-            resources_provider_consumer_serializers.MarketplaceProviderCustomerSerializer
-        )[0]
-        self.assertIn(invoices_serializers.add_payment_profile, serializer_receivers)
+        # invoices contributes payment_profiles to MarketplaceProviderCustomerSerializer.
+        self.assertIn(
+            invoices_serializers.CUSTOMER_PAYMENT_PROFILES,
+            {
+                contribution
+                for _, contribution, _ in contributions.registry.bound_fields(
+                    resources_provider_consumer_serializers.MarketplaceProviderCustomerSerializer
+                )
+            },
+        )
         serializer = resources_provider_consumer_serializers.MarketplaceProviderCustomerSerializer()
         self.assertIn("payment_profiles", serializer.fields)
 

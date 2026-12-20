@@ -28,16 +28,6 @@ class ProjectBulkFetcher:
 
 
 @dataclass(frozen=True)
-class CustomerBulkFetcher:
-    """Bulk data fetcher contributing one or more keys to ``CustomerListSerializer`` context."""
-
-    name: str
-    field_names: tuple[str, ...]
-    defaults: dict[str, Callable[[], Any]]
-    fetcher: Callable[[dict, list[int]], dict[str, Any]]
-
-
-@dataclass(frozen=True)
 class CustomerRoleScopeSource:
     """Additional ``UserRole`` scope model that confers customer visibility."""
 
@@ -98,7 +88,6 @@ class MarketplaceProvider:
 
 
 _project_bulk_fetchers: dict[str, ProjectBulkFetcher] = {}
-_customer_bulk_fetchers: dict[str, CustomerBulkFetcher] = {}
 _customer_role_scope_sources: dict[str, CustomerRoleScopeSource] = {}
 _visible_customer_ids_providers: dict[str, Callable[[Any], Iterable[Any]]] = {}
 _customer_permission_query_builders: dict[str, Callable[[Any], Q]] = {}
@@ -128,25 +117,6 @@ def register_project_bulk_fetcher(
 
 def get_project_bulk_fetchers() -> tuple[ProjectBulkFetcher, ...]:
     return tuple(_project_bulk_fetchers.values())
-
-
-def register_customer_bulk_fetcher(
-    name: str,
-    field_names: tuple[str, ...],
-    defaults: dict[str, Callable[[], Any]],
-    fetcher: Callable[[dict, list[int]], dict[str, Any]],
-) -> None:
-    """Register a bulk data loader for ``CustomerListSerializer``."""
-    _customer_bulk_fetchers[name] = CustomerBulkFetcher(
-        name=name,
-        field_names=field_names,
-        defaults=defaults,
-        fetcher=fetcher,
-    )
-
-
-def get_customer_bulk_fetchers() -> tuple[CustomerBulkFetcher, ...]:
-    return tuple(_customer_bulk_fetchers.values())
 
 
 def register_customer_vat_explainer(

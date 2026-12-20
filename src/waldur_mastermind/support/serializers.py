@@ -16,9 +16,8 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import exceptions, serializers
 
 from waldur_core.configuration import config, registry
-from waldur_core.core import access
+from waldur_core.core import access, contributions
 from waldur_core.core import serializers as core_serializers
-from waldur_core.core import signals as core_signals
 from waldur_core.core.clean_html import clean_html
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.models import User
@@ -26,7 +25,6 @@ from waldur_core.core.permissions import has_staff_access, has_support_access
 from waldur_core.core.utils import is_uuid_like, text2html
 from waldur_core.permissions.fixtures import CustomerRole, ProjectRole
 from waldur_core.structure import models as structure_models
-from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure.registry import get_resource_type
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.orders import models as orders_models
@@ -2328,24 +2326,27 @@ class AtlassianSettingsSaveSerializer(AtlassianSettingsPreviewSerializer):
         return value
 
 
-def get_has_active_helpdesk(serializer, customer) -> bool:
-    # Lets the UI hide the provider Helpdesk workspace tab for providers that
-    # have not configured a helpdesk yet. Only meaningful when provider routing
-    # is enabled, so the common case costs no query.
-    if not config.WALDUR_SUPPORT_PROVIDER_ROUTING_ENABLED:
-        return False
-    return models.ProviderHelpdesk.objects.filter(
-        service_provider__customer=customer, is_active=True
-    ).exists()
+def load_active_helpdesks(customers, ctx):
+    """The organizations whose service provider has an active helpdesk."""
+    return {
+        customer_id: True
+        for customer_id in models.ProviderHelpdesk.objects.filter(
+            service_provider__customer_id__in=[customer.pk for customer in customers],
+            is_active=True,
+        ).values_list("service_provider__customer_id", flat=True)
+    }
 
 
-def add_has_active_helpdesk(sender, fields, **kwargs):
-    """Add a flag telling whether the customer's provider has an active helpdesk."""
-    fields["has_active_helpdesk"] = serializers.SerializerMethodField()
-    setattr(sender, "get_has_active_helpdesk", get_has_active_helpdesk)
-
-
-core_signals.pre_serializer_fields.connect(
-    sender=structure_serializers.CustomerSerializer,
-    receiver=add_has_active_helpdesk,
+# Lets the UI hide the provider Helpdesk workspace tab for providers that have
+# not configured a helpdesk yet. Only meaningful when provider routing is
+# enabled, so otherwise it costs no query.
+CUSTOMER_ACTIVE_HELPDESK = contributions.Contribution(
+    key="support.active_helpdesk",
+    load=load_active_helpdesks,
+    visible=lambda ctx: config.WALDUR_SUPPORT_PROVIDER_ROUTING_ENABLED,
+    fields={
+        "has_active_helpdesk": contributions.Projection(
+            serializers.BooleanField(read_only=True), default=False
+        )
+    },
 )

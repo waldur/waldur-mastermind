@@ -9,12 +9,14 @@ class InvoiceConfig(AppConfig):
     verbose_name = "Invoices"
 
     def ready(self):
+        from waldur_core.core import contributions
         from waldur_core.core import events as domain_events
         from waldur_core.structure import events as structure_events
         from waldur_core.structure import models as structure_models
+        from waldur_core.structure import serializers as structure_serializers
         from waldur_mastermind.invoices import checks  # noqa: F401
 
-        from . import handlers, models
+        from . import handlers, models, serializers
 
         setting_updated.connect(
             handlers.refresh_vat_rates_when_enabled,
@@ -173,11 +175,11 @@ class InvoiceConfig(AppConfig):
             default_factory=dict,
             fetcher=handlers.bulk_fetch_project_credits,
         )
-        structure_hooks.register_customer_bulk_fetcher(
-            name="credits",
-            field_names=("customer_credit", "customer_unallocated_credit"),
-            defaults={"customer_credits": dict, "project_credits_sums": dict},
-            fetcher=handlers.bulk_fetch_customer_credits,
+        contributions.register(
+            structure_serializers.CustomerSerializer,
+            serializers.CUSTOMER_PAYMENT_PROFILES,
+            serializers.CUSTOMER_CREDIT,
+            serializers.CUSTOMER_AFFILIATE_LINKS,
         )
         structure_hooks.register_customer_vat_explainer(vat.explain_customer_vat)
         marketplace_hooks.register_marketplace_hooks()

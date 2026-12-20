@@ -9,6 +9,7 @@ class MarketplaceConfig(AppConfig):
     verbose_name = "Marketplace"
 
     def ready(self):
+        from waldur_core.core import contributions
         from waldur_core.core import events as domain_events
         from waldur_core.core import models as core_models
         from waldur_core.core import signals as core_signals
@@ -18,6 +19,7 @@ class MarketplaceConfig(AppConfig):
         from waldur_core.structure import events as structure_events
         from waldur_core.structure import filters as structure_filters
         from waldur_core.structure import models as structure_models
+        from waldur_core.structure import serializers as structure_serializers
         from waldur_core.structure.serializers import BaseResourceSerializer
         from waldur_mastermind.marketplace import (
             checks,  # noqa: F401
@@ -390,6 +392,11 @@ class MarketplaceConfig(AppConfig):
             resources_handlers.sync_limits,
             sender=models.Resource,
             dispatch_uid="waldur_mastermind.marketplace.sync_limits",
+        )
+
+        contributions.register(
+            structure_serializers.CustomerSerializer,
+            catalog_serializers.CUSTOMER_SERVICE_PROVIDER,
         )
 
         for resource_serializer in BaseResourceSerializer.get_subclasses():

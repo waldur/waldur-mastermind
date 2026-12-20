@@ -34,9 +34,8 @@ from rest_framework.reverse import reverse
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
 from waldur_core.configuration import config
-from waldur_core.core import access
+from waldur_core.core import access, contributions
 from waldur_core.core import serializers as core_serializers
-from waldur_core.core import signals as core_signals
 from waldur_core.core import utils as core_utils
 from waldur_core.core import validators as core_validators
 from waldur_core.core.enums import CoreStates
@@ -55,7 +54,6 @@ from waldur_core.permissions.utils import (
 )
 from waldur_core.quotas.serializers import QuotaSerializer
 from waldur_core.structure import models as structure_models
-from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure.managers import (
     get_connected_customers,
@@ -5083,45 +5081,46 @@ class OfferingFileSerializer(
         )
 
 
-def get_is_service_provider(serializer, scope) -> bool:
-    customer = structure_permissions._get_customer(scope)
-
-    # Use prefetched data if available to avoid N+1 queries
-    if (
-        hasattr(customer, "_prefetched_objects_cache")
-        and "serviceprovider" in customer._prefetched_objects_cache
-    ):
-        return bool(customer._prefetched_objects_cache["serviceprovider"])
-    else:
-        # Fallback to original query behavior
-        return catalog_models.ServiceProvider.objects.filter(customer=customer).exists()
+def load_service_providers(customers, ctx):
+    """The service provider of each organization that is one, in one query."""
+    return {
+        provider.customer_id: provider
+        for provider in catalog_models.ServiceProvider.objects.filter(
+            customer_id__in=[customer.pk for customer in customers]
+        ).only("uuid", "customer_id")
+    }
 
 
-def add_service_provider(sender, fields, **kwargs):
-    """Add a service provider field to the serializer."""
-    fields["is_service_provider"] = serializers.SerializerMethodField()
-    setattr(sender, "get_is_service_provider", get_is_service_provider)
-
-
-def add_service_provider_uuid(sender, fields, **kwargs):
-    """Add a service provider UUID field to the serializer."""
-    fields["service_provider_uuid"] = serializers.SlugRelatedField(
-        slug_field="uuid",
-        source="serviceprovider",
-        read_only=True,
-        allow_null=True,
-    )
-
-
-def add_service_provider_url(sender, fields, **kwargs):
-    """Add a service provider URL field to the serializer."""
-    fields["service_provider"] = serializers.HyperlinkedRelatedField(
-        lookup_field="uuid",
-        view_name="marketplace-service-provider-detail",
-        source="serviceprovider",
-        read_only=True,
-        allow_null=True,
-    )
+# An organization's service provider, shown on the organization.
+CUSTOMER_SERVICE_PROVIDER = contributions.Contribution(
+    key="catalog.service_provider",
+    load=load_service_providers,
+    fields={
+        "is_service_provider": contributions.Projection(
+            serializers.BooleanField(read_only=True),
+            get=lambda provider: True,
+            default=False,
+        ),
+        "service_provider_uuid": contributions.Projection(
+            # The source only tells drf-spectacular the field's type.
+            serializers.SlugRelatedField(
+                slug_field="uuid",
+                source="serviceprovider",
+                read_only=True,
+                allow_null=True,
+            )
+        ),
+        "service_provider": contributions.Projection(
+            serializers.HyperlinkedRelatedField(
+                lookup_field="uuid",
+                view_name="marketplace-service-provider-detail",
+                source="serviceprovider",
+                read_only=True,
+                allow_null=True,
+            )
+        ),
+    },
+)
 
 
 class OfferingThumbnailSerializer(
@@ -6475,20 +6474,6 @@ set_override(
     ProviderOfferingDetailsSerializer,
     "optional_fields",
     ["secret_options", "service_attributes"],
-)
-
-
-core_signals.pre_serializer_fields.connect(
-    sender=structure_serializers.CustomerSerializer,
-    receiver=add_service_provider,
-)
-core_signals.pre_serializer_fields.connect(
-    sender=structure_serializers.CustomerSerializer,
-    receiver=add_service_provider_url,
-)
-core_signals.pre_serializer_fields.connect(
-    sender=structure_serializers.CustomerSerializer,
-    receiver=add_service_provider_uuid,
 )
 
 

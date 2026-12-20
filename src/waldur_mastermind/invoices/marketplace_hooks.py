@@ -19,7 +19,7 @@ from django.db.models import (
 )
 from django.db.models.functions import Coalesce
 
-from waldur_core.core import signals as core_signals
+from waldur_core.core import contributions
 from waldur_core.core import utils as core_utils
 from waldur_mastermind.marketplace import dependents as marketplace_dependents
 from waldur_mastermind.marketplace import hooks as marketplace_hooks
@@ -371,8 +371,7 @@ def register_marketplace_hooks() -> None:
     marketplace_dependents.register_component_renamer(
         rename_offering_component_in_invoice_items
     )
-    core_signals.pre_serializer_fields.connect(
-        sender=resources_provider_consumer_serializers.MarketplaceProviderCustomerSerializer,
-        receiver=serializers.add_payment_profile,
-        dispatch_uid="waldur_mastermind.invoices.add_provider_customer_payment_profiles",
+    contributions.register(
+        resources_provider_consumer_serializers.MarketplaceProviderCustomerSerializer,
+        serializers.CUSTOMER_PAYMENT_PROFILES,
     )

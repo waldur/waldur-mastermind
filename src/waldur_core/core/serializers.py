@@ -37,6 +37,7 @@ from waldur_core.configuration.models import (
     locked_message,
     setting_value_differs,
 )
+from waldur_core.core import contributions
 from waldur_core.core import utils as core_utils
 from waldur_core.core.clean_html import clean_html_text
 from waldur_core.core.enums import ReauthenticationAction, ReauthenticationMethod
@@ -683,6 +684,7 @@ class AugmentedSerializerMixin:
 
     def get_fields(self):
         fields = super().get_fields()
+        contributions.registry.extend_fields(self, fields)
         pre_serializer_fields.send(
             sender=self.__class__, fields=fields, serializer=self
         )

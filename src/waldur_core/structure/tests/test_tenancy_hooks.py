@@ -11,7 +11,7 @@ from rest_framework.exceptions import ValidationError
 
 from waldur_auth_social import handlers as auth_social_handlers
 from waldur_auth_social import utils as auth_social_utils
-from waldur_core.core import auth_hooks, enums, user_attributes
+from waldur_core.core import auth_hooks, contributions, enums, user_attributes
 from waldur_core.structure import admin as structure_admin
 from waldur_core.structure import data_access as structure_data_access
 from waldur_core.structure import filters as structure_filters
@@ -99,7 +99,7 @@ class TenancyExtensionHooksTest(SimpleTestCase):
             with self.assertRaises(ValidationError):
                 viewset.pull_remote_user(request=mock.Mock(), uuid="123")
 
-    def test_structure_project_and_customer_bulk_fetchers_registered(self):
+    def test_project_bulk_fetchers_and_customer_contributions_registered(self):
         project_fetchers = {
             f.bulk_key: f for f in structure_hooks.get_project_bulk_fetchers()
         }
@@ -122,18 +122,23 @@ class TenancyExtensionHooksTest(SimpleTestCase):
             project_fetchers["project_has_metrics"].default_factory(), set()
         )
 
-        customer_fetchers = {
-            f.name: f for f in structure_hooks.get_customer_bulk_fetchers()
+        customer_contributions = {
+            contribution.key
+            for _, contribution, _ in contributions.registry.bound_fields(
+                structure_serializers.CustomerSerializer
+            )
         }
-        self.assertIn("billing_estimates", customer_fetchers)
-        self.assertIs(
-            customer_fetchers["billing_estimates"].fetcher,
-            billing_serializers.bulk_fetch_customer_billing_estimates,
-        )
-        self.assertIn("credits", customer_fetchers)
-        self.assertIs(
-            customer_fetchers["credits"].fetcher,
-            invoice_handlers.bulk_fetch_customer_credits,
+        self.assertEqual(
+            customer_contributions,
+            {
+                "billing.price_estimate",
+                "catalog.service_provider",
+                "invoices.affiliate_links",
+                "invoices.credit",
+                "invoices.payment_profiles",
+                "proposal.call_managing_organisation",
+                "support.active_helpdesk",
+            },
         )
 
     def test_project_list_serializer_executes_only_requested_bulk_fetchers(self):

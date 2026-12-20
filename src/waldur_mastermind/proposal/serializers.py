@@ -30,6 +30,7 @@ from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist import serializers as checklist_serializers
 from waldur_core.configuration import config
+from waldur_core.core import contributions as field_contributions
 from waldur_core.core import models as core_models
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core.enums import ReviewStates as CoreReviewStates
@@ -51,7 +52,6 @@ from waldur_core.permissions import enums as permissions_enums
 from waldur_core.permissions import utils as permissions_utils
 from waldur_core.permissions.models import Role
 from waldur_core.structure import models as structure_models
-from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_core.structure.models import Customer
 from waldur_mastermind.marketplace.catalog import limits as catalog_limits
@@ -19409,32 +19409,26 @@ class OpenStepDiscussionSerializer(serializers.Serializer):
         return attrs
 
 
-def get_call_managing_organization_uuid(serializer, scope) -> str | None:
-    customer = structure_permissions._get_customer(scope)
-
-    # Use prefetched data if available to avoid N+1 queries
-    if (
-        hasattr(customer, "_prefetched_objects_cache")
-        and "callmanagingorganisation" in customer._prefetched_objects_cache
-    ):
-        organization = customer._prefetched_objects_cache["callmanagingorganisation"]
-        if organization:
-            return str(organization.uuid)
-        return None
-    organization = models.CallManagingOrganisation.objects.filter(
-        customer=customer
-    ).first()
-    return str(organization.uuid) if organization else None
-
-
-def add_call_managing_organization_uuid(sender, fields, **kwargs):
-    """Add a call managing organization UUID field to the serializer."""
-    fields["call_managing_organization_uuid"] = serializers.SerializerMethodField()
-    setattr(
-        sender,
-        "get_call_managing_organization_uuid",
-        get_call_managing_organization_uuid,
+def load_call_managing_organisations(customers, ctx):
+    """The UUID of the call managing organisation each organization is."""
+    return dict(
+        models.CallManagingOrganisation.objects.filter(
+            customer_id__in=[customer.pk for customer in customers]
+        ).values_list("customer_id", "uuid")
     )
+
+
+# Which call managing organisation an organization is, shown on it.
+CUSTOMER_CALL_MANAGING_ORGANISATION = field_contributions.Contribution(
+    key="proposal.call_managing_organisation",
+    load=load_call_managing_organisations,
+    fields={
+        "call_managing_organization_uuid": field_contributions.Projection(
+            serializers.CharField(read_only=True, allow_null=True),
+            get=lambda uuid: uuid.hex,
+        )
+    },
+)
 
 
 class DecideWorkflowStepsSerializer(serializers.Serializer):

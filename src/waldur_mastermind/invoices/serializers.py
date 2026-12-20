@@ -1,5 +1,7 @@
 import datetime
+from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
+from operator import attrgetter
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -9,6 +11,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import exceptions, serializers
 
 from waldur_core.configuration import config
+from waldur_core.core import contributions
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core import signals as core_signals
 from waldur_core.core import utils as core_utils
@@ -1016,11 +1019,9 @@ class _PaymentProfileAccess:
     invoice pages read the profile to decide whether prices are shown at all,
     so an invoice viewer left without it would see what the owner does not.
 
-    Built once per response and kept in the serializer context, so that a page
-    of organizations costs two role queries in all rather than two per row.
+    Built once per page by ``load_payment_profiles``, so that a page of
+    organizations costs two role queries in all rather than two per row.
     """
-
-    _CONTEXT_KEY = "_payment_profile_access"
 
     def __init__(self, request, customers):
         self.request = request
@@ -1034,75 +1035,45 @@ class _PaymentProfileAccess:
             [(PermissionEnum.LIST_INVOICES, customer) for customer in customers],
         )
 
-    @classmethod
-    def for_serializer(cls, serializer, customer):
-        context = serializer.context
-        access = context.get(cls._CONTEXT_KEY)
-        if access is None:
-            page = getattr(serializer.parent, "instance", None)
-            if not isinstance(serializer.parent, serializers.ListSerializer) or not (
-                isinstance(page, list | tuple)
-            ):
-                # Not a page, or a queryset that iterating here would query
-                # again. Customers missing from the index fall back to their
-                # own query, which is slower but still correct.
-                page = [customer]
-            access = cls(context["request"], page)
-            context[cls._CONTEXT_KEY] = access
-        return access
-
     def allows(self, customer: structure_models.Customer) -> bool:
         return customer.id in self.owner_ids or has_permission(
             self.request, PermissionEnum.LIST_INVOICES, customer, self.role_index
         )
 
 
-@extend_schema_field(PaymentProfileSerializer(many=True))
-def get_payment_profiles(serializer, customer: structure_models.Customer):
-    user = serializer.context["request"].user
-
-    # Use prefetched data if available to avoid N+1 queries
-    if (
-        hasattr(customer, "_prefetched_objects_cache")
-        and "paymentprofile_set" in customer._prefetched_objects_cache
-    ):
-        profiles = list(customer._prefetched_objects_cache["paymentprofile_set"])
-
-        # Filter in Python if needed
-        if not (user.is_staff or user.is_support):
-            if _PaymentProfileAccess.for_serializer(serializer, customer).allows(
-                customer
-            ):
-                profiles = [p for p in profiles if p.is_active]
-            else:
-                return None
+def load_payment_profiles(customers, ctx):
+    """The payment profiles of each organization the caller is shown them of:
+    every profile to staff and support, the active ones to whom
+    ``_PaymentProfileAccess`` allows. The others are left out, so they show
+    ``None``."""
+    request = ctx.request
+    if request is None:
+        return {}
+    user = request.user
+    if user.is_staff or user.is_support:
+        shown = {customer.pk: [] for customer in customers}
+        profiles = models.PaymentProfile.objects.filter(organization_id__in=shown)
     else:
-        # Fallback to original query behavior
-        if user.is_staff or user.is_support:
-            profiles = customer.paymentprofile_set.all()
-        elif _PaymentProfileAccess.for_serializer(serializer, customer).allows(
-            customer
-        ):
-            profiles = customer.paymentprofile_set.filter(is_active=True)
-        else:
-            return None
-
-    return PaymentProfileSerializer(
-        profiles,
-        many=True,
-        context={"request": serializer.context["request"]},
-    ).data
+        access = _PaymentProfileAccess(request, customers)
+        shown = {customer.pk: [] for customer in customers if access.allows(customer)}
+        profiles = models.PaymentProfile.objects.filter(
+            organization_id__in=shown, is_active=True
+        )
+    for profile in profiles.select_related("organization"):
+        shown[profile.organization.pk].append(profile)
+    return shown
 
 
-def add_payment_profile(sender, fields, **kwargs):
-    """Add a payment profile field to the serializer."""
-    fields["payment_profiles"] = serializers.SerializerMethodField()
-    setattr(sender, "get_payment_profiles", get_payment_profiles)
-
-
-core_signals.pre_serializer_fields.connect(
-    sender=structure_serializers.CustomerSerializer,
-    receiver=add_payment_profile,
+# An organization's payment profiles, shown on the organization to whom may
+# see them.
+CUSTOMER_PAYMENT_PROFILES = contributions.Contribution(
+    key="invoices.payment_profiles",
+    load=load_payment_profiles,
+    fields={
+        "payment_profiles": contributions.Projection(
+            PaymentProfileSerializer(many=True, read_only=True, allow_null=True)
+        )
+    },
 )
 
 
@@ -1901,95 +1872,73 @@ core_signals.pre_serializer_fields.connect(
 )
 
 
-@extend_schema_field(serializers.CharField(allow_null=True))
-def get_customer_credit(serializer, customer) -> Decimal | None:
-    # 1. Check bulk context
-    bulk_credits = serializer.context.get("bulk_data", {}).get("customer_credits")
-    if bulk_credits and customer.id in bulk_credits:
-        return bulk_credits[customer.id]
+@dataclass(frozen=True)
+class CustomerCredits:
+    credit: Decimal
+    allocated_to_projects: Decimal
 
-    # 2. Fallback to prefetched data
-    if (
-        hasattr(customer, "_prefetched_objects_cache")
-        and "customercredit" in customer._prefetched_objects_cache
-    ):
-        # For OneToOneField, Django stores the related object directly, not as a list
-        credit = customer._prefetched_objects_cache.get("customercredit")
-        if credit:
-            return credit.value
-        return None
-
-    # 3. Final fallback: database query
-    try:
-        return models.CustomerCredit.objects.get(customer=customer).value
-    except models.CustomerCredit.DoesNotExist:
-        return None
+    @property
+    def unallocated(self) -> Decimal:
+        return self.credit - self.allocated_to_projects
 
 
-def add_customer_credit(sender, fields, **kwargs):
-    """Add a customer credit field to the serializer."""
-    fields["customer_credit"] = serializers.SerializerMethodField()
-    setattr(sender, "get_customer_credit", get_customer_credit)
+def load_customer_credits(customers, ctx):
+    """Each organization's credit and how much of it its projects hold. An
+    organization without credit is left out, so both fields show ``None``."""
+    ids = [customer.pk for customer in customers]
+    allocated = dict(
+        models.ProjectCredit.objects.filter(project__customer_id__in=ids)
+        .values("project__customer_id")
+        .annotate(total=Sum("value"))
+        .values_list("project__customer_id", "total")
+    )
+    return {
+        customer_id: CustomerCredits(value, allocated.get(customer_id) or Decimal(0))
+        for customer_id, value in models.CustomerCredit.objects.filter(
+            customer_id__in=ids
+        ).values_list("customer_id", "value")
+    }
 
 
-@extend_schema_field(serializers.CharField(allow_null=True))
-def get_customer_unallocated_credit(serializer, customer) -> Decimal | None:
-    # 1. Get customer credit (using bulk context if available)
-    customer_credit = get_customer_credit(serializer, customer)
-    if customer_credit is None:
-        return None
-
-    # 2. Get project credits sum
-    bulk_sums = serializer.context.get("bulk_data", {}).get("project_credits_sums")
-    if bulk_sums and customer.id in bulk_sums:
-        project_credits_sum = bulk_sums[customer.id]
-    else:
-        # Fallback: calculate project credits sum
-        project_credits_sum = (
-            models.ProjectCredit.objects.filter(project__customer=customer).aggregate(
-                sum=Sum("value")
-            )["sum"]
-            or 0
+def load_affiliate_links(customers, ctx):
+    """The organizations that are the affiliate on at least one link."""
+    return {
+        customer_id: True
+        for customer_id in models.CustomerAffiliate.objects.filter(
+            affiliate_id__in=[customer.pk for customer in customers]
         )
-
-    return customer_credit - project_credits_sum
-
-
-def add_customer_unallocated_credit(sender, fields, **kwargs):
-    """Add a customer unallocated credit field to the serializer."""
-    fields["customer_unallocated_credit"] = serializers.SerializerMethodField()
-    setattr(sender, "get_customer_unallocated_credit", get_customer_unallocated_credit)
+        .values_list("affiliate_id", flat=True)
+        .distinct()
+    }
 
 
-def get_has_affiliate_links(serializer, customer) -> bool:
-    # The affiliate earnings view is only relevant to an organization that is
-    # itself an affiliate on at least one link; the flag lets the UI hide it
-    # otherwise. Skipped entirely when the affiliate program is disabled so the
-    # common case costs no query.
-    if not config.AFFILIATES_ENABLED:
-        return False
-    return customer.affiliate_terms.exists()
+CREDIT_FIELD = contributions.ValueField(schema=serializers.CharField(allow_null=True))
 
-
-def add_has_affiliate_links(sender, fields, **kwargs):
-    """Add a flag telling whether the organization is an affiliate on any link."""
-    fields["has_affiliate_links"] = serializers.SerializerMethodField()
-    setattr(sender, "get_has_affiliate_links", get_has_affiliate_links)
-
-
-core_signals.pre_serializer_fields.connect(
-    sender=structure_serializers.CustomerSerializer,
-    receiver=add_customer_credit,
+CUSTOMER_CREDIT = contributions.Contribution(
+    key="invoices.credit",
+    load=load_customer_credits,
+    fields={
+        "customer_credit": contributions.Projection(
+            CREDIT_FIELD, get=attrgetter("credit")
+        ),
+        "customer_unallocated_credit": contributions.Projection(
+            CREDIT_FIELD, get=attrgetter("unallocated")
+        ),
+    },
 )
 
-core_signals.pre_serializer_fields.connect(
-    sender=structure_serializers.CustomerSerializer,
-    receiver=add_customer_unallocated_credit,
-)
-
-core_signals.pre_serializer_fields.connect(
-    sender=structure_serializers.CustomerSerializer,
-    receiver=add_has_affiliate_links,
+# The affiliate earnings view is only relevant to an organization that is
+# itself an affiliate on at least one link; the flag lets the UI hide it
+# otherwise. Skipped entirely when the affiliate program is disabled.
+CUSTOMER_AFFILIATE_LINKS = contributions.Contribution(
+    key="invoices.affiliate_links",
+    load=load_affiliate_links,
+    visible=lambda ctx: config.AFFILIATES_ENABLED,
+    fields={
+        "has_affiliate_links": contributions.Projection(
+            serializers.BooleanField(read_only=True), default=False
+        )
+    },
 )
 
 

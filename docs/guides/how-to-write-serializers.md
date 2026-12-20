@@ -436,27 +436,47 @@ resource_object_id = models.PositiveIntegerField(...)
 resource = GenericForeignKey('resource_content_type', 'resource_object_id')
 ```
 
-## Signal-Based Field Injection
+## Fields Other Apps Contribute
 
-### Extensible Serializers
-
-Avoid circular dependencies by using signals for field injection:
+An app shows its data on another app's serializer with a contribution
+(`waldur_core.core.contributions`), registered from its `AppConfig.ready()`.
+The serializer's app imports nothing from it. `load` gets every object of the
+response at once, so the field costs the same for any page size:
 
 ```python
-# Host serializer
-class ProjectSerializer(core_serializers.AugmentedSerializerMixin, ...):
-    pass
+def load_service_providers(customers, ctx):
+    return {
+        provider.customer_id: provider
+        for provider in ServiceProvider.objects.filter(
+            customer_id__in=[customer.pk for customer in customers]
+        )
+    }
 
-# Guest application injects fields
-def add_marketplace_resource_uuid(sender, fields, **kwargs):
-    fields["marketplace_resource_uuid"] = serializers.SerializerMethodField()
-    setattr(sender, "get_marketplace_resource_uuid", get_marketplace_resource_uuid)
 
-core_signals.pre_serializer_fields.connect(
-    sender=structure_serializers.ProjectSerializer,
-    receiver=add_marketplace_resource_uuid,
+CUSTOMER_SERVICE_PROVIDER = contributions.Contribution(
+    key="catalog.service_provider",
+    load=load_service_providers,
+    fields={
+        "is_service_provider": contributions.Projection(
+            serializers.BooleanField(read_only=True),
+            get=lambda provider: True,
+            default=False,
+        ),
+    },
+)
+
+# In MarketplaceConfig.ready()
+contributions.register(
+    structure_serializers.CustomerSerializer, CUSTOMER_SERVICE_PROVIDER
 )
 ```
+
+An object `load` leaves out shows the `default`; never query per object in a
+projection. The target must use `AugmentedSerializerMixin`. See
+[Field contributions](field-contributions.md) for the rules and the design.
+
+`pre_serializer_fields` still adds fields to serializers that have not been
+migrated; do not use it for a new field.
 
 ## Standard Meta Class Configuration
 

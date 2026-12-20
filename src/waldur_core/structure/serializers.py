@@ -27,7 +27,7 @@ from waldur_core.checklist.utils import (
     serialize_completion_answers,
 )
 from waldur_core.configuration import config
-from waldur_core.core import access, template_utils
+from waldur_core.core import access, contributions, template_utils
 from waldur_core.core import fields as core_fields
 from waldur_core.core import models as core_models
 from waldur_core.core import serializers as core_serializers
@@ -1228,10 +1228,64 @@ class CustomerContactUpdateSerializer(serializers.ModelSerializer):
         )
 
 
+def customer_project_visibility(ctx, customer_ids) -> dict:
+    """Which projects of each organization the user of a response sees:
+    ``{customer_id: None}`` for all of them (staff, support, a role on the
+    organization), ``{customer_id: [project_id, ...]}`` otherwise.
+
+    ``ctx`` is a ``contributions.RenderContext``: the map is computed once per
+    response, for the list itself and for any contribution that needs it.
+    """
+    ids = tuple(sorted(customer_ids))
+    return ctx.memo(
+        ("structure.customer_project_visibility", ids),
+        lambda: _customer_project_visibility(ctx.user, ids),
+    )
+
+
+def _customer_project_visibility(user, customer_ids) -> dict:
+    visibility_map = defaultdict(list)
+
+    if not user or not user.is_authenticated:
+        return visibility_map
+
+    if user.is_staff or user.is_support:
+        # None signifies 'Full Visibility'
+        return {cid: None for cid in customer_ids}
+
+    # Query user roles ONCE for the page
+    user_projects = managers.get_visible_projects(user)
+
+    # Map customers to their visible projects
+    visible_projects = models.Project.available_objects.filter(
+        customer_id__in=customer_ids, id__in=user_projects
+    ).values_list("customer_id", "id")
+
+    for customer_id, project_id in visible_projects:
+        visibility_map[customer_id].append(project_id)
+
+    # Check for direct customer roles (full visibility for those customers)
+    customer_ct = ContentType.objects.get_for_model(models.Customer)
+    direct_customers = UserRole.objects.filter(
+        user=user,
+        is_active=True,
+        content_type=customer_ct,
+        object_id__in=customer_ids,
+    ).values_list("object_id", flat=True)
+
+    for cid in direct_customers:
+        visibility_map[cid] = None
+
+    return visibility_map
+
+
 class CustomerListSerializer(serializers.ListSerializer):
     """
     Handles bulk optimizations for Customer collections to prevent N+1 queries.
     Calculates context data ONCE per page and injects it into child serializers.
+
+    Fields other apps show on an organization load their data themselves, per
+    page, as contributions (``waldur_core.core.contributions``).
     """
 
     def to_representation(self, data):
@@ -1240,16 +1294,16 @@ class CustomerListSerializer(serializers.ListSerializer):
         requested_fields = self._get_requested_fields(request)
 
         # 'data' is the queryset/list of objects for the current page
-        customer_ids = [item.id for item in data]
+        page_ids = [item.id for item in data]
 
-        if not customer_ids:
+        if not page_ids:
             return super().to_representation(data)
 
         # Rows reached only through a service provider role are narrowed to
         # identity fields, so skip the aggregations for them entirely.
         service_provider_manager_only_ids = (
             managers.get_service_provider_manager_only_customer_ids(
-                request.user, customer_ids
+                request.user, page_ids
             )
             if request
             else set()
@@ -1258,32 +1312,23 @@ class CustomerListSerializer(serializers.ListSerializer):
             service_provider_manager_only_ids
         )
         customer_ids = [
-            cid for cid in customer_ids if cid not in service_provider_manager_only_ids
+            cid for cid in page_ids if cid not in service_provider_manager_only_ids
         ]
 
         # 2. Build the bulk context dictionary
+        visibility = customer_project_visibility(
+            contributions.RenderContext(self.context), page_ids
+        )
         bulk_context = {
-            "visibility": self._get_visibility_context(request, customer_ids),
+            "visibility": visibility,
             "users_count": {},
         }
-        registered_fetchers = structure_hooks.get_customer_bulk_fetchers()
-        for bulk_fetcher in registered_fetchers:
-            for key, default_factory in bulk_fetcher.defaults.items():
-                bulk_context[key] = default_factory()
 
         # 3. Bulk fetch complex aggregations only if requested
         if not requested_fields or "users_count" in requested_fields:
             bulk_context["users_count"] = self._bulk_calculate_users_count(
-                bulk_context["visibility"], customer_ids
+                visibility, customer_ids
             )
-
-        for bulk_fetcher in registered_fetchers:
-            if not requested_fields or any(
-                field in requested_fields for field in bulk_fetcher.field_names
-            ):
-                bulk_context.update(
-                    bulk_fetcher.fetcher(bulk_context["visibility"], customer_ids)
-                )
 
         # 4. Inject into the serializer context for child serializers to consume
         self.context["bulk_data"] = bulk_context
@@ -1297,43 +1342,6 @@ class CustomerListSerializer(serializers.ListSerializer):
         return request.query_params.getlist(
             "field", getattr(request, "GET", {}).getlist("field")
         )
-
-    def _get_visibility_context(self, request, customer_ids):
-        """Returns a mapping of {customer_id: [visible_project_ids]}"""
-        user = getattr(request, "user", None)
-        visibility_map = defaultdict(list)
-
-        if not user or not user.is_authenticated:
-            return visibility_map
-
-        if user.is_staff or user.is_support:
-            # None signifies 'Full Visibility'
-            return {cid: None for cid in customer_ids}
-
-        # Query user roles ONCE for the page
-        user_projects = managers.get_visible_projects(user)
-
-        # Map customers to their visible projects
-        visible_projects = models.Project.available_objects.filter(
-            customer_id__in=customer_ids, id__in=user_projects
-        ).values_list("customer_id", "id")
-
-        for customer_id, project_id in visible_projects:
-            visibility_map[customer_id].append(project_id)
-
-        # Check for direct customer roles (full visibility for those customers)
-        customer_ct = ContentType.objects.get_for_model(models.Customer)
-        direct_customers = UserRole.objects.filter(
-            user=user,
-            is_active=True,
-            content_type=customer_ct,
-            object_id__in=customer_ids,
-        ).values_list("object_id", flat=True)
-
-        for cid in direct_customers:
-            visibility_map[cid] = None
-
-        return visibility_map
 
     def _bulk_calculate_users_count(self, visibility_map, customer_ids):
         """Bulk query to count unique users per customer based on visibility."""

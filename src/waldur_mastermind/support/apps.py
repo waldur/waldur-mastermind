@@ -7,7 +7,16 @@ class SupportConfig(AppConfig):
     verbose_name = "HelpDesk"
 
     def ready(self):
+        from waldur_core.core import contributions
+        from waldur_core.structure import serializers as structure_serializers
+
         from . import handlers
+        from . import serializers as support_serializers
+
+        contributions.register(
+            structure_serializers.CustomerSerializer,
+            support_serializers.CUSTOMER_ACTIVE_HELPDESK,
+        )
 
         Issue = self.get_model("Issue")
         Attachment = self.get_model("Attachment")
