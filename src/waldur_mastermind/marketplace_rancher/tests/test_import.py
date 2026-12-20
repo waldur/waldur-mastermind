@@ -4,7 +4,8 @@ from django.test import override_settings
 from rest_framework import status, test
 
 from waldur_mastermind.marketplace.enums import RANCHER_OFFERING
-from waldur_mastermind.marketplace.tests.factories import OfferingFactory
+from waldur_mastermind.marketplace.models import Resource
+from waldur_mastermind.marketplace.tests.factories import OfferingFactory, PlanFactory
 from waldur_mastermind.marketplace_rancher import (
     const,
 )
@@ -106,6 +107,23 @@ class ClusterImportResourceTest(BaseClusterImportTest):
 
         response = self.client.post(self.url, payload)
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+    def test_imported_cluster_gets_a_marketplace_resource_in_the_offering(self):
+        plan = PlanFactory(offering=self.offering)
+        payload = {
+            "backend_id": "backend_id",
+            "project": self.fixture.project.uuid.hex,
+            "plan": plan.uuid.hex,
+        }
+
+        response = self.client.post(self.url, payload)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        resource = Resource.objects.get(offering=self.offering)
+        self.assertIsInstance(resource.scope, models.Cluster)
+        self.assertEqual(resource.plan, plan)
+        self.assertEqual(resource.project, self.fixture.project)
+        self.assertEqual(response.json()["uuid"], resource.uuid.hex)
 
     def test_backend_cluster_is_imported_when_additional_details_is_null(self):
         # The schema allows null; it used to reach **additional_details as None.

@@ -6,6 +6,7 @@ from rest_framework import exceptions as rf_exceptions
 
 from waldur_core.core import events as domain_events
 from waldur_core.structure import events as structure_events
+from waldur_core.structure import models as structure_models
 from waldur_core.structure.exceptions import ServiceBackendError
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.resources import models as resources_models
@@ -27,30 +28,36 @@ def ensure_backend_resource_not_imported(queryset) -> None:
         raise rf_exceptions.ValidationError(_("Resource has been imported already."))
 
 
-def import_backend_resource(
+def import_backend_resource[T: structure_models.BaseResource](
     offering: catalog_models.Offering,
     plan: catalog_models.Plan | None,
-    import_backend: Callable,
+    import_backend: Callable[[], T],
+    create_marketplace_resource: Callable[
+        [T, catalog_models.Offering, catalog_models.Plan | None],
+        resources_models.Resource,
+    ],
     executor=None,
 ) -> resources_models.Resource:
     """Shared tail of the plugin resource importers.
 
-    ``import_backend`` creates the plugin's own resource from the backend. The
-    plugin's in-transaction subscriber of ``structure.events.ResourceImported``
-    then creates the marketplace resource, which is returned.
+    ``import_backend`` creates the plugin's own resource from the backend, and
+    ``create_marketplace_resource`` the marketplace resource for it, which is
+    returned. Both are the plugin's: the importer depends on the second one's
+    result, so it is a call and not a subscriber of ``ResourceImported``,
+    which is published afterwards for what reacts to an import.
     """
     try:
         resource = import_backend()
     except ServiceBackendError as e:
         raise rf_exceptions.ValidationError(str(e))
 
+    marketplace_resource = create_marketplace_resource(resource, offering, plan)
+
     domain_events.publish(
         structure_events.ResourceImported(
             resource=resource, offering=offering, plan=plan
         )
     )
-
-    marketplace_resource = resources_models.Resource.objects.get(scope=resource)
 
     if executor:
         transaction.on_commit(lambda: executor.execute(resource))

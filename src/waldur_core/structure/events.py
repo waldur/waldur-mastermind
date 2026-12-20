@@ -10,9 +10,10 @@ Published with ``waldur_core.core.events``:
 - ``ResourceImported`` when a plugin's resource was taken in from its backend
   or restored from a snapshot or backup: by the marketplace importer
   (``marketplace.resources.importers``), the OpenStack restore actions and the
-  Rancher node task. Its subscribers subscribe in the transaction: the
-  importer reads the marketplace resource that a plugin's subscriber creates
-  right after it publishes.
+  Rancher node task. Each of them has already created the resource's
+  marketplace resource with an explicit call, since it depends on it; the
+  subscribers only react (the audit log, importing a tenant's instances and
+  volumes) and subscribe in the transaction.
 
 The events carry instances, and a subscriber tells by the type of
 ``ResourceImported.resource`` whether the resource is one of its own, as it did

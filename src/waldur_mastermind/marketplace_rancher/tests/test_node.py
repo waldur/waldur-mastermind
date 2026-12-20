@@ -5,17 +5,19 @@ from django.contrib.auth.models import AbstractBaseUser
 from django.test import override_settings
 from django.urls import reverse
 from rest_framework import status
-from rest_framework.test import APITransactionTestCase
+from rest_framework.test import APITestCase, APITransactionTestCase
 
 from waldur_core.core.enums import CoreStates
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_mastermind.marketplace.enums import (
+    OPENSTACK_INSTANCE_OFFERING,
     OPENSTACK_TENANT_OFFERING,
     RANCHER_OFFERING,
     BillingTypes,
     ResourceStates,
 )
+from waldur_mastermind.marketplace.models import Resource
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.marketplace_openstack import (
     CORES_TYPE,
@@ -26,7 +28,9 @@ from waldur_openstack.tests import factories as openstack_factories
 from waldur_openstack.tests import fixtures as openstack_fixtures
 from waldur_rancher import models as rancher_models
 from waldur_rancher.enums import AGENT_ROLE, SERVER_ROLE
+from waldur_rancher.tasks import CreateNodeTask
 from waldur_rancher.tests import factories as rancher_factories
+from waldur_rancher.tests import fixtures as rancher_fixtures
 
 
 @override_settings(
@@ -178,3 +182,57 @@ class TestManagedRancherNodeCreate(APITransactionTestCase):
         self.client.force_login(cast(AbstractBaseUser, self.fixture.admin))
         response = self.client.post(self.url, self.payload)
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN, response.data)
+
+
+class CreateNodeTaskMarketplaceResourceTest(APITestCase):
+    """The node task creates its VM's marketplace resource with a call, not
+    through a ``ResourceImported`` subscriber."""
+
+    def setUp(self):
+        self.fixture = rancher_fixtures.RancherFixture()
+        self.vm = openstack_factories.InstanceFactory(
+            service_settings=self.fixture.tenant.service_settings,
+            tenant=self.fixture.tenant,
+            project=self.fixture.project,
+        )
+        self.node = rancher_factories.NodeFactory(
+            cluster=self.fixture.cluster,
+            initial_data={
+                "flavor": openstack_factories.FlavorFactory().uuid.hex,
+                "system_volume_size": 1024,
+                "image": openstack_factories.ImageFactory().uuid.hex,
+                "subnet": openstack_factories.SubNetFactory().uuid.hex,
+                "security_groups": [],
+                "service_settings": self.fixture.tenant.service_settings.uuid.hex,
+                "tenant": self.fixture.tenant.uuid.hex,
+                "project": self.fixture.project.uuid.hex,
+            },
+        )
+
+    def run_task(self):
+        response = mock.Mock(
+            status_code=status.HTTP_201_CREATED, data={"uuid": self.vm.uuid.hex}
+        )
+        with (
+            mock.patch(
+                "waldur_rancher.tasks.common_utils.create_request",
+                return_value=response,
+            ),
+            mock.patch(
+                "waldur_rancher.tasks.utils.format_node_cloud_config",
+                return_value="",
+            ),
+        ):
+            CreateNodeTask().execute(self.node, self.fixture.staff.pk)
+
+    def test_node_vm_gets_a_marketplace_resource_in_the_instance_offering(self):
+        offering = marketplace_factories.OfferingFactory(
+            scope=self.fixture.tenant, type=OPENSTACK_INSTANCE_OFFERING
+        )
+
+        self.run_task()
+
+        self.node.refresh_from_db()
+        self.assertEqual(self.node.instance, self.vm)
+        resource = Resource.objects.get(scope=self.vm)
+        self.assertEqual(resource.offering, offering)

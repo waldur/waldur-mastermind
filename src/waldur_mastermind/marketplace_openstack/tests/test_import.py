@@ -4,9 +4,7 @@ from unittest.mock import patch
 from ddt import data, ddt
 from rest_framework import status, test
 
-from waldur_core.core import events as domain_events
 from waldur_core.core.enums import CoreStates
-from waldur_core.structure import events as structure_events
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
@@ -71,7 +69,7 @@ class ImportAsMarketplaceResourceTest(BaseOpenStackTest):
             scope=self.fixture.tenant, type=OPENSTACK_VOLUME_OFFERING
         )
 
-        domain_events.publish(structure_events.ResourceImported(resource=volume))
+        utils.create_marketplace_resource_for_imported_resources(volume)
 
         self.assertTrue(
             marketplace_models.Resource.objects.filter(scope=volume).exists()
@@ -83,7 +81,7 @@ class ImportAsMarketplaceResourceTest(BaseOpenStackTest):
             scope=self.fixture.tenant, type=OPENSTACK_INSTANCE_OFFERING
         )
 
-        domain_events.publish(structure_events.ResourceImported(resource=instance))
+        utils.create_marketplace_resource_for_imported_resources(instance)
 
         self.assertTrue(
             marketplace_models.Resource.objects.filter(scope=instance).exists()
@@ -122,7 +120,7 @@ class ImportAsMarketplaceResourceTest(BaseOpenStackTest):
             scope=tenant.service_settings, type=OPENSTACK_TENANT_OFFERING
         )
 
-        domain_events.publish(structure_events.ResourceImported(resource=tenant))
+        utils.create_marketplace_resource_for_imported_resources(tenant)
 
 
 class BaseInstanceImportTest(BaseBackendTestCase, BaseOpenStackTest):
@@ -435,6 +433,15 @@ class TenantImportTest(test.APITestCase):
                 backend_id=self.backend_tenant.backend_id
             ).exists()
         )
+
+    def test_imported_tenant_gets_a_marketplace_resource_in_the_offering(self):
+        response = self.import_tenant()
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        tenant = models.Tenant.objects.get(backend_id=self.backend_tenant.backend_id)
+        resource = marketplace_models.Resource.objects.get(scope=tenant)
+        self.assertEqual(resource.offering, self.offering)
+        self.assertEqual(response.data["uuid"], resource.uuid.hex)
 
     @patch("waldur_core.logging.event_logger.emit")
     def test_event_is_emitted(self, logger_mock: mock.Mock):

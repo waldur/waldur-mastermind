@@ -8,7 +8,6 @@ from waldur_mastermind.infosystem import handlers as infosystem_handlers
 from waldur_mastermind.invoices import handlers as invoices_handlers
 from waldur_mastermind.marketplace.catalog import handlers as catalog_handlers
 from waldur_mastermind.marketplace_openstack import handlers as openstack_handlers
-from waldur_mastermind.marketplace_rancher import handlers as rancher_handlers
 from waldur_mastermind.marketplace_site_agent import handlers as site_agent_handlers
 
 T = domain_events.Tier
@@ -39,14 +38,16 @@ class StructureEventSubscriptionsTest(SimpleTestCase):
             with self.subTest(handler.__qualname__):
                 self.assertEqual(tiers.get(handler), tier)
 
-    def test_an_import_creates_its_marketplace_resource_in_the_transaction(self):
-        # The marketplace importer reads the resource right after it publishes.
-        tiers = self.tiers(structure_events.ResourceImported)
-        for handler in (
-            structure_handlers.log_resource_imported,
-            openstack_handlers.create_marketplace_resource_for_imported_resources,
-            openstack_handlers.import_instances_and_volumes_if_tenant_has_been_imported,
-            rancher_handlers.create_marketplace_resource_for_imported_cluster,
-        ):
-            with self.subTest(handler.__qualname__):
-                self.assertEqual(tiers.get(handler), T.IN_TRANSACTION)
+    def test_an_import_only_has_reactions(self):
+        # The importers, the OpenStack restore actions and the Rancher node
+        # task create the marketplace resource with a call: no subscriber may
+        # do it, or skip_side_effects() would leave them without one.
+        self.assertEqual(
+            self.tiers(structure_events.ResourceImported),
+            {
+                structure_handlers.log_resource_imported: T.IN_TRANSACTION,
+                openstack_handlers.import_instances_and_volumes_if_tenant_has_been_imported: (
+                    T.IN_TRANSACTION
+                ),
+            },
+        )

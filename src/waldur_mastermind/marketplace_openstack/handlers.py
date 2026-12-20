@@ -347,15 +347,6 @@ def create_resource_of_volume_if_instance_created(
         utils.import_volume_metadata(volume_resource)
 
 
-def create_marketplace_resource_for_imported_resources(
-    event: structure_events.ResourceImported,
-):
-    if isinstance(event.resource, Instance | Volume | Tenant):
-        utils.create_marketplace_resource_for_imported_resources(
-            event.resource, event.offering, event.plan
-        )
-
-
 def import_resource_metadata_when_resource_is_created(
     sender, instance: resources_models.Resource, created=False, **kwargs
 ):
