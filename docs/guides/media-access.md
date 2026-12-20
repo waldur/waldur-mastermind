@@ -29,7 +29,12 @@ it is embedded.
 The type is sniffed from the content at upload time (`File.mime_type`), not
 taken from the file name. Restrict what a field accepts with a
 `FileTypeValidator` on its serializer: `ImageValidator` for images,
-`DocumentValidator` for documents.
+`DocumentValidator` (or `document_validator(formats)`) for documents. A
+validator that lists extensions also holds a file named as a document format
+to that format: a DOCX renamed `.pdf`, or a PNG renamed `.jpg`, is refused
+even where both formats are allowed, and a `.doc` must be a Word document.
+`ImageValidator` lists no extensions, so it accepts any image type under any
+name.
 
 ## Adding a file field
 

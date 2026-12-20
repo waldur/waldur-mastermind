@@ -1,5 +1,6 @@
 """A round's ranking, its meeting notes, and completing a step for the whole round."""
 
+import base64
 import csv
 import io
 from datetime import timedelta
@@ -635,6 +636,21 @@ class MeetingNoteTest(RankingTestBase):
         self.assertEqual(note.author, self.call_manager)
         self.assertEqual(note.documents.count(), 1)
         self.assertEqual(response.data["documents"][0]["name"], "minutes.pdf")
+
+    def test_a_document_whose_content_is_another_format_is_refused(self):
+        png = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAC"
+            "hwGA60e6kgAAAABJRU5ErkJggg=="
+        )
+        response = self.create_note(
+            new_documents=[SimpleUploadedFile("minutes.pdf", png)]
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(
+            "This file is named as a PDF file, but its content is a PNG file.",
+            str(response.data["new_documents"]),
+        )
+        self.assertFalse(models.RoundMeetingNote.objects.exists())
 
     def test_documents_can_be_removed(self):
         pdf = SimpleUploadedFile(

@@ -32,7 +32,9 @@ def compound_file(stream_name="WordDocument", kind=STREAM, next_directory=None):
         # directory sectors, FAT sectors, first directory sector, transaction,
         # mini stream cutoff, first mini FAT sector, mini FAT sectors,
         # first DIFAT sector, DIFAT sectors
-        + struct.pack("<9I", 0, 1, 1, 0, 4096, END_OF_CHAIN, 0, END_OF_CHAIN, 0)
+        # A Word file always has a mini FAT; one sector is claimed here so that
+        # reading the header one field off would follow it as a DIFAT chain.
+        + struct.pack("<9I", 0, 1, 1, 0, 4096, END_OF_CHAIN, 1, END_OF_CHAIN, 0)
         + struct.pack("<I", 0)
         + struct.pack("<I", FREE) * 108
     )

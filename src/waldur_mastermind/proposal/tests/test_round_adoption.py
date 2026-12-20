@@ -1,10 +1,12 @@
 """Adopting a round's results before they are published, and who may record it."""
 
+import os
 from datetime import date
 from unittest import mock
 
 from django.contrib.contenttypes.models import ContentType
 from django.core import mail
+from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework import status
 
 from waldur_core.core.models import Notification
@@ -26,6 +28,16 @@ from waldur_mastermind.proposal.tests.test_round_lifecycle import (
 
 ADOPTION_MAIL = (
     "waldur_mastermind.proposal.tasks.notify_call_managers_about_round_adoption.delay"
+)
+MINIMAL_DOCX = os.path.join(
+    os.path.dirname(__file__),
+    "..",
+    "..",
+    "..",
+    "waldur_core",
+    "checklist",
+    "tests",
+    "minimal_word_file.docx",
 )
 ADOPTION = {"adopted_at": "2026-09-15", "adoption_note": "Governing Board decision"}
 
@@ -189,6 +201,45 @@ class AdoptionNotRequiredTest(LifecycleTestBase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.assertEqual(self.round.lifecycle_state, RoundLifecycleStates.EVALUATING)
         self.assertEqual(self.round.adopted_at, date(2026, 9, 15))
+
+
+@mock.patch(STEP_EVENT)
+@mock.patch(DECISION_EMAIL)
+class AdoptionDocumentTest(LifecycleTestBase):
+    """The adoption document's content must be the format its name says."""
+
+    def record(self, upload):
+        self.client.force_authenticate(self.call_manager)
+        url = factories.RoundFactory.get_url(self.call, self.round, "record_adoption")
+        with mock.patch(ADOPTION_MAIL), self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                url, {**ADOPTION, "adoption_document": upload}, format="multipart"
+            )
+        self.round.refresh_from_db()
+        return response
+
+    def test_a_pdf_is_accepted(self, decision_email, step_event):
+        response = self.record(SimpleUploadedFile("minutes.pdf", b"%PDF-1.4\n%%EOF\n"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertTrue(self.round.adoption_document)
+
+    def test_a_docx_renamed_pdf_is_refused(self, decision_email, step_event):
+        with open(MINIMAL_DOCX, "rb") as f:
+            upload = SimpleUploadedFile("minutes.pdf", f.read())
+
+        response = self.record(upload)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            [str(message) for message in response.data["adoption_document"]],
+            [
+                "This file is named as a PDF file, but its content is a DOCX "
+                "file. Save it in the format its extension names, or rename it."
+            ],
+        )
+        self.assertIsNone(self.round.adopted_at)
+        self.assertFalse(self.round.adoption_document)
 
 
 class AdoptionMailTest(LifecycleTestBase):

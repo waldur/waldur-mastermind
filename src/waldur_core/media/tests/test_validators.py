@@ -50,6 +50,14 @@ CHECKLIST_TESTS = os.path.join(
 )
 
 
+WORD_DOC = os.path.join(os.path.dirname(__file__), "files", "word.doc")
+
+
+def _word_doc():
+    with open(WORD_DOC, "rb") as f:
+        return f.read()
+
+
 def _fixture(name):
     with open(os.path.join(CHECKLIST_TESTS, name), "rb") as f:
         return f.read()
@@ -111,3 +119,97 @@ class OleRootEntriesTest(TestCase):
 
     def test_a_directory_chain_past_the_end(self):
         self.assertIsNone(self.entries(ole.compound_file(next_directory=40)))
+
+
+PDF = b"%PDF-1.4\n%%EOF\n"
+
+
+class DocumentValidatorContentTest(TestCase):
+    """Every document upload's content must be the format its name says,
+    not only some allowed format next to some allowed extension."""
+
+    def validate(self, name, content, validator=validators.DocumentValidator):
+        upload = SimpleUploadedFile(name, content)
+        validator(upload)
+        return upload
+
+    def refusal(self, name, content, validator=validators.DocumentValidator):
+        with self.assertRaises(ValidationError) as context:
+            self.validate(name, content, validator)
+        return context.exception
+
+    def test_each_format_is_accepted_under_its_own_name(self):
+        for name, content in (
+            ("annex.pdf", PDF),
+            ("annex.png", PNG),
+            ("annex.jpg", JPEG),
+            ("annex.jpeg", JPEG),
+            ("annex.doc", ole.compound_file()),
+            ("written-by-word.doc", _word_doc()),
+            ("annex.docx", _fixture("minimal_word_file.docx")),
+            ("ANNEX.PDF", PDF),
+        ):
+            with self.subTest(name=name):
+                self.validate(name, content)
+
+    def test_a_docx_renamed_pdf_is_refused(self):
+        error = self.refusal("annex.pdf", _fixture("minimal_word_file.docx"))
+        self.assertEqual(error.code, validators.MISMATCHED_DOCUMENT_CODE)
+        self.assertEqual(
+            error.messages,
+            [
+                "This file is named as a PDF file, but its content is a DOCX "
+                "file. Save it in the format its extension names, or rename it."
+            ],
+        )
+
+    def test_an_image_named_as_another_image_format_is_refused(self):
+        error = self.refusal("annex.jpg", PNG)
+        self.assertEqual(error.code, validators.MISMATCHED_DOCUMENT_CODE)
+
+    def test_a_compound_file_that_is_not_a_word_document_is_refused_as_doc(self):
+        # A compound file libmagic reports by its container type only; an
+        # Excel workbook it names as such, and the type check refuses it.
+        error = self.refusal("annex.doc", ole.compound_file("Foo"))
+        self.assertEqual(error.code, validators.DISGUISED_DOCUMENT_CODE)
+        self.assertEqual(
+            error.messages,
+            [
+                "This file is not a valid DOC file: its content doesn't match "
+                "its extension."
+            ],
+        )
+
+    def test_a_narrowed_validator_refuses_the_mismatch_too(self):
+        validator = validators.document_validator(["pdf", "docx"])
+        error = self.refusal("annex.pdf", _fixture("minimal_word_file.docx"), validator)
+        self.assertEqual(error.code, validators.MISMATCHED_DOCUMENT_CODE)
+
+    def test_a_type_outside_the_list_is_still_refused_by_type(self):
+        error = self.refusal("annex.pdf", b"just text")
+        self.assertEqual(error.code, "invalid_type")
+
+    def test_the_file_is_left_at_its_start(self):
+        upload = self.validate("annex.doc", ole.compound_file())
+        self.assertEqual(upload.tell(), 0)
+
+
+class RealWordDocumentTest(TestCase):
+    """A .doc a word processor wrote has a mini FAT, which the header lists
+    between the directory and the DIFAT: reading it one field off refused
+    every such file as not a Word document."""
+
+    def test_its_root_holds_the_word_document_stream(self):
+        with open(WORD_DOC, "rb") as f:
+            self.assertIn("WordDocument", validators.ole_root_entries(f))
+
+    def test_it_is_a_doc(self):
+        with open(WORD_DOC, "rb") as f:
+            self.assertEqual(validators.document_content_format(f), "doc")
+
+
+class ImageValidatorContentTest(TestCase):
+    def test_an_image_under_another_image_extension_stays_accepted(self):
+        # Image fields name no extensions, so they have no format to hold
+        # the content to; a PNG saved as .jpg is common and harmless there.
+        validators.ImageValidator(SimpleUploadedFile("logo.jpg", PNG))
