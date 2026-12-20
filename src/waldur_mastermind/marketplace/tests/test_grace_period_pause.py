@@ -855,8 +855,10 @@ class ProjectEndDatePauseTest(GracePeriodPauseBaseTest):
 
     @freeze_time("2020-01-01 01:40")
     def test_hold_pause_names_the_project_end_date_once_expired(self):
-        self.assertIn(
-            "project {project_name} has reached its end date", self.pause_message()
+        self.assertEqual(
+            "Resource {resource_name} has been paused: project {project_name} "
+            "reached its end date on 2020-01-01.",
+            self.pause_message(),
         )
 
     @freeze_time("2020-01-15")
@@ -864,7 +866,11 @@ class ProjectEndDatePauseTest(GracePeriodPauseBaseTest):
         self.project.grace_period_days = 30
         self.project.save()
 
-        self.assertIn("has entered the grace period", self.pause_message())
+        self.assertEqual(
+            "Resource {resource_name} has been paused: project {project_name} "
+            "ended on 2020-01-01 and is in its grace period until 2020-01-31.",
+            self.pause_message(),
+        )
 
 
 class ResourceEndDatePauseTest(ProjectEndDatePauseTest):
@@ -891,6 +897,26 @@ class ResourceEndDatePauseTest(ProjectEndDatePauseTest):
     test_grace_disabled_offering_is_paused_on_end_date = None
     test_hold_pause_names_the_grace_period_inside_it = None
 
+    @freeze_time("2020-01-15")
+    def test_hold_pause_names_its_own_grace_period_inside_it(self):
+        # A resource's own end date has a grace window only when the offering
+        # names a length.
+        self.offering.plugin_options = {
+            **self.offering.plugin_options,
+            "grace_period_days": 30,
+        }
+        self.offering.save()
+
+        self.assertEqual(
+            "Resource {resource_name} has been paused: its end date passed on "
+            "2020-01-01 and it is in its grace period until 2020-01-31.",
+            self.pause_message(),
+        )
+
     @freeze_time("2020-01-01 01:40")
     def test_hold_pause_names_the_project_end_date_once_expired(self):
-        self.assertIn("it has reached its end date", self.pause_message())
+        self.assertEqual(
+            "Resource {resource_name} has been paused: it reached its end date "
+            "on 2020-01-01.",
+            self.pause_message(),
+        )

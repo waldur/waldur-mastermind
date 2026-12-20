@@ -850,8 +850,9 @@ def is_held_by_project_grace(resource, today=None) -> bool:
 def _pause_held_resource(resource, reason) -> bool:
     """Pause ``resource`` and mark the pause as the end-date hold's own.
 
-    ``reason`` completes "has been paused because ..." and may name the project
-    as ``{project_name}``.
+    ``reason`` completes "has been paused: ..." with the dates that decided it,
+    so the message holds whenever it is logged, and may name the project as
+    ``{project_name}``.
     """
     if resource.paused:
         return False
@@ -864,7 +865,7 @@ def _pause_held_resource(resource, reason) -> bool:
         reason.format(project_name=resource.project.uuid),
     )
     event_logger.emit(
-        f"Resource {{resource_name}} has been paused because {reason}.",
+        f"Resource {{resource_name}} has been paused: {reason}.",
         event_type=EventType.MARKETPLACE_RESOURCE_PAUSED,
         event_context={"resource": resource, "project": resource.project},
         scopes=[resource, resource.project, resource.project.customer],
@@ -880,14 +881,44 @@ def pause_for_project_grace(resource) -> bool:
     already paused is left alone and not claimed: that pause belongs to whoever
     set it. Returns True if the resource was paused.
     """
-    return _pause_held_resource(
-        resource, "project {project_name} has entered the grace period"
-    )
+    project = resource.project
+    window_end = resource.project_effective_end()
+    if project is None or not project.end_date or window_end is None:
+        reason = "project {project_name} is in its grace period"
+    else:
+        reason = (
+            f"project {{project_name}} ended on {project.end_date.isoformat()} "
+            f"and is in its grace period until {window_end.isoformat()}"
+        )
+    return _pause_held_resource(resource, reason)
 
 
 def pause_for_resource_grace(resource) -> bool:
     """Pause ``resource`` because its own end date has entered the grace window."""
-    return _pause_held_resource(resource, "it has entered the grace period")
+    window_end = resource.resource_effective_end()
+    if not resource.end_date or window_end is None:
+        reason = "it is in its grace period"
+    else:
+        reason = (
+            f"its end date passed on {resource.end_date.isoformat()} "
+            f"and it is in its grace period until {window_end.isoformat()}"
+        )
+    return _pause_held_resource(resource, reason)
+
+
+def _project_grace_is_open(resource, today) -> bool:
+    """Whether the project's end date opened the grace window ``today`` is in.
+
+    When both clocks are open the project is named, which is the message the
+    project path has always used.
+    """
+    project = resource.project
+    return bool(
+        project
+        and project.end_date
+        and resource.project_grace_days() > 0
+        and project.end_date < today
+    )
 
 
 def pause_for_grace(resource, today=None) -> bool:
@@ -899,14 +930,7 @@ def pause_for_grace(resource, today=None) -> bool:
     not read the clock again.
     """
     today = today or timezone.localdate()
-    project = resource.project
-    project_open = bool(
-        project
-        and project.end_date
-        and resource.project_grace_days() > 0
-        and project.end_date < today
-    )
-    if not project_open and resource.end_date:
+    if not _project_grace_is_open(resource, today) and resource.end_date:
         return pause_for_resource_grace(resource)
     return pause_for_project_grace(resource)
 
@@ -919,9 +943,15 @@ def pause_for_project_end_date(resource) -> bool:
     grace-period pause, so it is lifted the same way if the end date is
     extended. Returns True if the resource was paused.
     """
-    return _pause_held_resource(
-        resource, "project {project_name} has reached its end date"
-    )
+    project = resource.project
+    if project is None or not project.end_date:
+        reason = "project {project_name} has reached its end date"
+    else:
+        reason = (
+            f"project {{project_name}} reached its end date on "
+            f"{project.end_date.isoformat()}"
+        )
+    return _pause_held_resource(resource, reason)
 
 
 def pause_for_resource_end_date(resource) -> bool:
@@ -930,7 +960,11 @@ def pause_for_resource_end_date(resource) -> bool:
     Like ``pause_for_project_end_date``: held until the termination succeeds,
     lifted if the end date is extended. Returns True if the resource was paused.
     """
-    return _pause_held_resource(resource, "it has reached its end date")
+    if not resource.end_date:
+        reason = "it has reached its end date"
+    else:
+        reason = f"it reached its end date on {resource.end_date.isoformat()}"
+    return _pause_held_resource(resource, reason)
 
 
 def pause_for_end_date_hold(resource, today=None) -> bool:
@@ -1015,20 +1049,73 @@ def _grace_signal_scopes(resource):
     return unique
 
 
-def _emit_grace_signal(resource, event_type) -> None:
+def _grace_started_message(resource, today) -> str:
+    """Which end date opened the window, when, and when the resource goes.
+
+    The event is logged on the first daily run that finds the resource in its
+    window, which can be well after the window opened (a missed run, or the
+    first run after an upgrade that introduced the event): then it says on
+    which day it was recorded. Without the dates it says only that the
+    resource is in its grace period: the message must not keep the event, and
+    the site agent's message sent with it, from going out.
+    """
+    if _project_grace_is_open(resource, today):
+        opened_by = resource.project.end_date
+        clock = "project {project_name} ended on"
+        subject = "the resource"
+    else:
+        opened_by = resource.end_date
+        clock = "its end date passed on"
+        subject = "it"
+    effective = resource.effective_end_date
+    if opened_by is None or effective is None:
+        return "Resource {resource_name} is in its grace period."
+    message = (
+        f"Resource {{resource_name}} is in its grace period: {clock} "
+        f"{opened_by.isoformat()}, and {subject} will be terminated on "
+        f"{effective.isoformat()}"
+    )
+    if today > opened_by + datetime.timedelta(days=1):
+        message += f" (recorded on {today.isoformat()})"
+    return message + "."
+
+
+def _grace_ended_message(resource, today) -> str:
+    # A resource terminated before its window runs out ends the window today.
+    effective = resource.effective_end_date
+    ended_on = min(effective, today) if effective else today
+    return (
+        f"The grace period of resource {{resource_name}} ended on "
+        f"{ended_on.isoformat()}."
+    )
+
+
+def _grace_cancelled_message(resource) -> str:
+    effective = resource.effective_end_date
+    if effective is None:
+        reason = "it no longer has an end date"
+    elif resource.project_effective_end() == effective:
+        reason = (
+            f"project {{project_name}} now ends on "
+            f"{resource.project.end_date.isoformat()}"
+        )
+    else:
+        reason = f"its end date is now {resource.end_date.isoformat()}"
+    return (
+        f"The grace period of resource {{resource_name}} no longer applies: {reason}."
+    )
+
+
+def _emit_grace_signal(resource, event_type, today=None) -> None:
+    today = today or timezone.localdate()
+    if event_type == EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_STARTED:
+        message = _grace_started_message(resource, today)
+    elif event_type == EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_ENDED:
+        message = _grace_ended_message(resource, today)
+    else:
+        message = _grace_cancelled_message(resource)
     event_logger.emit(
-        {
-            EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_STARTED: (
-                "Resource {resource_name} has entered its grace period."
-            ),
-            EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_ENDED: (
-                "The grace period of resource {resource_name} has ended."
-            ),
-            EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_CANCELLED: (
-                "The grace period of resource {resource_name} has been cancelled "
-                "because its end date was moved."
-            ),
-        }[event_type],
+        message,
         event_type=event_type,
         event_context={"resource": resource},
         scopes=_grace_signal_scopes(resource),
@@ -1072,7 +1159,7 @@ def sync_grace_period_signal(resource, today=None) -> bool:
             event_type = EventType.MARKETPLACE_RESOURCE_GRACE_PERIOD_CANCELLED
     else:
         return False
-    _emit_grace_signal(resource, event_type)
+    _emit_grace_signal(resource, event_type, today)
     return True
 
 
