@@ -4,8 +4,11 @@ from ddt import data, ddt
 from rest_framework import exceptions as rf_exceptions
 from rest_framework import status, test
 
+from waldur_core.core import events as domain_events
+from waldur_core.core.middleware import skip_side_effects
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
+from waldur_core.structure import events as structure_events
 from waldur_core.structure.exceptions import ServiceBackendError
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_mastermind.marketplace import models, plugins
@@ -223,16 +226,20 @@ class ImportResourceTest(test.APITestCase):
         offering = factories.OfferingFactory(
             type=BASIC_OFFERING, customer=self.fixture.customer
         )
+        create_marketplace_resource = mock.Mock()
 
         def fail():
             raise ServiceBackendError("Backend unavailable")
 
         with self.assertRaises(rf_exceptions.ValidationError) as ctx:
-            importers.import_backend_resource(offering, None, fail)
+            importers.import_backend_resource(
+                offering, None, fail, create_marketplace_resource
+            )
 
         self.assertIn("Backend unavailable", str(ctx.exception))
+        create_marketplace_resource.assert_not_called()
 
-    def test_import_backend_resource_does_not_schedule_executor_when_resource_missing(
+    def test_import_backend_resource_does_not_schedule_executor_when_creation_fails(
         self,
     ):
         offering = factories.OfferingFactory(
@@ -240,12 +247,92 @@ class ImportResourceTest(test.APITestCase):
         )
         executor = mock.Mock()
 
+        def fail(resource, offering, plan):
+            raise models.Resource.DoesNotExist
+
         with self.assertRaises(models.Resource.DoesNotExist):
             importers.import_backend_resource(
                 offering,
                 None,
                 lambda: self.fixture.project,
+                fail,
                 executor=executor,
             )
 
         executor.execute.assert_not_called()
+
+
+class ImportBackendResourceTest(test.APITestCase):
+    """The plugin creates the marketplace resource with a call the importer
+    returns; ``ResourceImported`` follows for what reacts to the import."""
+
+    def setUp(self):
+        self.fixture = structure_fixtures.ServiceFixture()
+        self.offering = factories.OfferingFactory(
+            type=BASIC_OFFERING, customer=self.fixture.customer
+        )
+        self.plan = factories.PlanFactory(offering=self.offering)
+        self.backend_resource = self.fixture.resource
+        self.marketplace_resource = factories.ResourceFactory(
+            offering=self.offering, project=self.fixture.project
+        )
+        self.create_marketplace_resource = mock.Mock(
+            return_value=self.marketplace_resource
+        )
+        self.published = []
+        domain_events.subscribe_in_transaction(
+            structure_events.ResourceImported,
+            self.published.append,
+            dispatch_uid="marketplace.tests.ImportBackendResourceTest",
+        )
+        self.addCleanup(
+            domain_events.unsubscribe, "marketplace.tests.ImportBackendResourceTest"
+        )
+
+    def import_resource(self, executor=None):
+        return importers.import_backend_resource(
+            self.offering,
+            self.plan,
+            lambda: self.backend_resource,
+            self.create_marketplace_resource,
+            executor=executor,
+        )
+
+    def test_returns_what_the_plugin_creates(self):
+        executor = mock.Mock()
+
+        with self.captureOnCommitCallbacks(execute=True):
+            result = self.import_resource(executor)
+
+        self.assertEqual(result, self.marketplace_resource)
+        self.create_marketplace_resource.assert_called_once_with(
+            self.backend_resource, self.offering, self.plan
+        )
+        executor.execute.assert_called_once_with(self.backend_resource)
+
+    def test_publishes_resource_imported_once_the_marketplace_resource_exists(self):
+        self.create_marketplace_resource.side_effect = lambda *args: (
+            self.assertEqual(self.published, []) or self.marketplace_resource
+        )
+
+        self.import_resource()
+
+        self.assertEqual(
+            self.published,
+            [
+                structure_events.ResourceImported(
+                    resource=self.backend_resource,
+                    offering=self.offering,
+                    plan=self.plan,
+                )
+            ],
+        )
+
+    def test_returns_the_marketplace_resource_when_side_effects_are_skipped(self):
+        # publish() dispatches nothing here: a subscriber that created the
+        # resource would leave the importer without one.
+        with skip_side_effects():
+            result = self.import_resource()
+
+        self.assertEqual(result, self.marketplace_resource)
+        self.assertEqual(self.published, [])

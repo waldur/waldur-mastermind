@@ -10,8 +10,6 @@ class MarketplaceRancherConfig(AppConfig):
     verbose_name = "Marketplace Rancher"
 
     def ready(self):
-        from waldur_core.core import events as domain_events
-        from waldur_core.structure import events as structure_events
         from waldur_mastermind.marketplace.plugins import PluginSpec, manager
         from waldur_mastermind.marketplace.resources import (
             handlers as resources_handlers,
@@ -41,13 +39,6 @@ class MarketplaceRancherConfig(AppConfig):
 
         resources_handlers.connect_resource_metadata_handlers(rancher_models.Cluster)
         resources_handlers.connect_resource_handlers(rancher_models.Cluster)
-
-        domain_events.subscribe_in_transaction(
-            structure_events.ResourceImported,
-            handlers.create_marketplace_resource_for_imported_cluster,
-            dispatch_uid="waldur_mastermind.marketplace_rancher."
-            "create_resource_for_imported_cluster",
-        )
 
         signals.post_save.connect(
             handlers.create_offering_user_for_rancher_user,

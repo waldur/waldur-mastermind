@@ -1470,16 +1470,56 @@ def sync_aggregate_offerings(parent: catalog_models.Offering):
                 )
 
 
+type ImportableResource = (
+    openstack_models.Instance | openstack_models.Volume | openstack_models.Tenant
+)
+
+
 def create_marketplace_resource_for_imported_resources(
-    instance, offering=None, plan=None
-):
-    if resources_models.Resource.objects.filter(scope=instance).exists():
+    instance: ImportableResource,
+    offering: catalog_models.Offering | None = None,
+    plan: catalog_models.Plan | None = None,
+) -> resources_models.Resource | None:
+    """Create the marketplace resource of an OpenStack instance, volume or
+    tenant that was taken in from the backend or restored, and return it.
+
+    Without ``offering`` it goes to the tenant's own instance or volume
+    offering, or to the service settings' tenant offering; when there is none,
+    nothing is created and None is returned.
+    """
+    if offering is None:
+        if isinstance(instance, openstack_models.Instance):
+            offering = get_offering(OPENSTACK_INSTANCE_OFFERING, instance.tenant)
+        elif isinstance(instance, openstack_models.Volume):
+            offering = get_offering(OPENSTACK_VOLUME_OFFERING, instance.tenant)
+        else:
+            offering = get_offering(
+                OPENSTACK_TENANT_OFFERING, instance.service_settings
+            )
+        if not offering:
+            return None
+    return create_marketplace_resource(instance, offering, plan)
+
+
+def create_marketplace_resource(
+    instance: ImportableResource,
+    offering: catalog_models.Offering,
+    plan: catalog_models.Plan | None = None,
+) -> resources_models.Resource:
+    """Create the marketplace resource of ``instance`` in ``offering`` and
+    return it, or return the one it already has.
+
+    The marketplace importers call this for the resource they took in.
+    """
+    existing = resources_models.Resource.objects.filter(scope=instance).first()
+    if existing:
         logger.warning(
             "Skipping creation of marketplace resource "
             "for OpenStack instance with ID %s because it already exists.",
-            instance.id,
+            instance.pk,
         )
-        return
+        return existing
+
     common_kwargs = {
         # backend_id is None if instance is being restored from backup because
         # on database level there's uniqueness constraint enforced for backend_id
@@ -1491,49 +1531,27 @@ def create_marketplace_resource_for_imported_resources(
         "scope": instance,
         "created": instance.created,
         "plan": plan,
+        "offering": offering,
     }
 
     if isinstance(instance, openstack_models.Instance):
-        offering = offering or get_offering(
-            OPENSTACK_INSTANCE_OFFERING, instance.tenant
-        )
-
-        if not offering:
-            return
-
-        resource = resources_services.create_resource(
-            offering=offering, **common_kwargs
-        )
+        resource = resources_services.create_resource(**common_kwargs)
         import_instance_metadata(resource)
         update_external_addresses_of_resource(resource)
+        return resource
 
     if isinstance(instance, openstack_models.Volume):
-        offering = offering or get_offering(OPENSTACK_VOLUME_OFFERING, instance.tenant)
-
-        if not offering:
-            return
-
-        resource = resources_services.create_resource(
-            offering=offering, **common_kwargs
-        )
+        resource = resources_services.create_resource(**common_kwargs)
         import_volume_metadata(resource)
+        return resource
 
-    if isinstance(instance, openstack_models.Tenant):
-        offering = offering or get_offering(
-            OPENSTACK_TENANT_OFFERING, instance.service_settings
-        )
-
-        if not offering:
-            return
-
-        backend = instance.get_backend()
-        storage_mode = offering.plugin_options.get("storage_mode")
-        limits = backend.get_tenant_limits(instance, storage_mode == STORAGE_MODE_FIXED)
-        resource = resources_services.create_resource(
-            offering=offering, limits=limits, **common_kwargs
-        )
-        import_resource_metadata(resource)
-        create_offerings_for_volume_and_instance(instance)
+    backend = instance.get_backend()
+    storage_mode = offering.plugin_options.get("storage_mode")
+    limits = backend.get_tenant_limits(instance, storage_mode == STORAGE_MODE_FIXED)
+    resource = resources_services.create_resource(limits=limits, **common_kwargs)
+    import_resource_metadata(resource)
+    create_offerings_for_volume_and_instance(instance)
+    return resource
 
 
 def _map_ipv4_via_cidr(ip_addr: ipaddress.IPv4Address, public_cidr: str):

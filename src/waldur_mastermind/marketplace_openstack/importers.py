@@ -4,6 +4,7 @@ from waldur_mastermind.marketplace.resources.importers import (
     get_offering_scope,
     import_backend_resource,
 )
+from waldur_mastermind.marketplace_openstack import utils
 from waldur_openstack import executors as openstack_executors
 from waldur_openstack import models as openstack_models
 
@@ -20,6 +21,7 @@ def import_tenant(offering, plan, project, backend_id, additional_details):
         offering,
         plan,
         lambda: backend.import_tenant(backend_id=backend_id, project=project),
+        utils.create_marketplace_resource,
         executor=openstack_executors.TenantImportExecutor,
     )
 
@@ -34,6 +36,7 @@ def import_instance(offering, plan, project, backend_id, additional_details):
         offering,
         plan,
         lambda: backend.import_instance(tenant, backend_id=backend_id, project=project),
+        utils.create_marketplace_resource,
         executor=openstack_executors.InstancePullExecutor,
     )
 
@@ -48,4 +51,5 @@ def import_volume(offering, plan, project, backend_id, additional_details):
         offering,
         plan,
         lambda: backend.import_volume(tenant, backend_id=backend_id, project=project),
+        utils.create_marketplace_resource,
     )

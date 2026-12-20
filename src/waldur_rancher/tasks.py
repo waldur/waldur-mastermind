@@ -20,7 +20,10 @@ from waldur_core.structure import events as structure_events
 from waldur_core.structure import models as structure_models
 from waldur_kubernetes.backend import KubernetesBackend
 from waldur_mastermind.common import utils as common_utils
-from waldur_mastermind.marketplace_openstack.utils import delete_instance
+from waldur_mastermind.marketplace_openstack.utils import (
+    create_marketplace_resource_for_imported_resources,
+    delete_instance,
+)
 from waldur_openstack import models as openstack_models
 from waldur_openstack.views import MarketplaceInstanceViewSet
 from waldur_rancher.enums import (
@@ -147,6 +150,9 @@ class CreateNodeTask(core_tasks.Task):
         node.state = CoreStates.CREATING
         node.save()
 
+        # The node's VM was created outside an order, so it gets its
+        # marketplace resource here, in the tenant's instance offering.
+        create_marketplace_resource_for_imported_resources(vm)
         domain_events.publish(structure_events.ResourceImported(resource=vm))
 
     @classmethod

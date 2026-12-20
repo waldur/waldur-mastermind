@@ -44,6 +44,9 @@ from waldur_core.structure import serializers as structure_serializers
 from waldur_core.structure import views as structure_views
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_core.structure.serializers import ConsoleUrlSerializer
+from waldur_mastermind.marketplace_openstack import (
+    utils as marketplace_openstack_utils,
+)
 from waldur_openstack import routes, topology
 from waldur_openstack.apps import OpenStackConfig
 from waldur_openstack.backend import OpenStackBackend
@@ -3297,6 +3300,10 @@ class SnapshotViewSet(structure_views.ResourceViewSet):
         serialized_volume = serializers.OpenStackVolumeSerializer(
             restoration.volume, context={"request": self.request}
         )
+        # In the tenant's volume offering, if it has one.
+        marketplace_openstack_utils.create_marketplace_resource_for_imported_resources(
+            restoration.volume
+        )
         domain_events.publish(
             structure_events.ResourceImported(resource=restoration.volume)
         )
@@ -4138,7 +4145,12 @@ class BackupViewSet(structure_views.ResourceViewSet):
         serializer.is_valid(raise_exception=True)
         backup_restoration = serializer.save()
 
-        # Note that connected volumes will be linked with new marketplace.Resources by handler in openstack_marketplace
+        # In the tenant's instance offering, if it has one. Creating it links
+        # the instance's volumes to new marketplace resources too
+        # (marketplace_openstack.handlers.create_resource_of_volume_if_instance_created).
+        marketplace_openstack_utils.create_marketplace_resource_for_imported_resources(
+            backup_restoration.instance
+        )
         domain_events.publish(
             structure_events.ResourceImported(resource=backup_restoration.instance)
         )

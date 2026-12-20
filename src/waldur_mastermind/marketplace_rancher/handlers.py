@@ -5,15 +5,12 @@ from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
 from model_utils.tracker import FieldInstanceTracker
 
-from waldur_core.structure import events as structure_events
 from waldur_kubernetes.backend import KubernetesBackend
 from waldur_mastermind.marketplace.accounts import models as accounts_models
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import ResourceStates
 from waldur_mastermind.marketplace.resources import models as resources_models
-from waldur_mastermind.marketplace.resources import services as resources_services
-from waldur_mastermind.marketplace.resources.utils import get_resource_state
 from waldur_mastermind.marketplace_rancher.const import (
     OS_LB_PREFIX,
 )
@@ -26,29 +23,6 @@ from waldur_rancher.exceptions import RancherException
 from waldur_rancher.models import Cluster, ClusterPublicIP, RancherUser
 
 logger = logging.getLogger(__name__)
-
-
-def create_marketplace_resource_for_imported_cluster(
-    event: structure_events.ResourceImported,
-):
-    """Create marketplace resource when Rancher cluster is imported from external system."""
-    instance, offering, plan = event.resource, event.offering, event.plan
-    if not isinstance(instance, Cluster):
-        return
-    if not offering:
-        # When cluster is imported directly (ie without marketplace),
-        # marketplace resources are not created.
-        return
-
-    resources_services.create_resource(
-        project=instance.project,
-        state=get_resource_state(instance.state),
-        created=instance.created,
-        plan=cast("catalog_models.Plan | None", plan),
-        offering=cast(catalog_models.Offering, offering),
-        name=instance.name,
-        scope=instance,
-    )
 
 
 def create_offering_user_for_rancher_user(

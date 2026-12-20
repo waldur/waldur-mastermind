@@ -233,15 +233,6 @@ class MarketplaceOpenStackConfig(AppConfig):
             "create_resource_of_volume_if_instance_created",
         )
 
-        # In the transaction: the marketplace importer reads the resource
-        # this creates right after it publishes the event.
-        domain_events.subscribe_in_transaction(
-            structure_events.ResourceImported,
-            handlers.create_marketplace_resource_for_imported_resources,
-            dispatch_uid="waldur_mastermind.marketplace_openstack."
-            "create_marketplace_resource_for_imported_resources",
-        )
-
         signals.post_save.connect(
             handlers.import_resource_metadata_when_resource_is_created,
             sender=resources_models.Resource,
