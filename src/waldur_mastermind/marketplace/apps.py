@@ -9,7 +9,7 @@ class MarketplaceConfig(AppConfig):
     verbose_name = "Marketplace"
 
     def ready(self):
-        from waldur_core.core import contributions
+        from waldur_core.core import contributions, filter_contributions
         from waldur_core.core import events as domain_events
         from waldur_core.core import models as core_models
         from waldur_core.logging import availability as event_availability
@@ -400,19 +400,17 @@ class MarketplaceConfig(AppConfig):
             BaseResourceSerializer, resources_utils.MARKETPLACE_RESOURCE
         )
 
-        # Registered in one place, in this order, as the root filters module
-        # did; catalog's filters module no longer imports resources'.
-        structure_filters.ExternalCustomerFilterBackend.register(
-            resources_filters.CustomerResourceFilter()
+        filter_contributions.register(
+            structure_filters.CustomerFilter,
+            resources_filters.CUSTOMER_HAS_RESOURCES,
+            catalog_filters.CUSTOMER_SERVICE_PROVIDER_FILTERS,
+        )
+        filter_contributions.register(
+            structure_filters.AccessSubnetFilter,
+            catalog_filters.ACCESS_SUBNET_OFFERING_FILTER,
         )
         structure_filters.ExternalResourceVisibilityBackend.register(
             resources_filters.PluginResourceConcealmentFilter()
-        )
-        structure_filters.ExternalCustomerFilterBackend.register(
-            catalog_filters.ServiceProviderOfferingFilter()
-        )
-        structure_filters.ExternalCustomerFilterBackend.register(
-            catalog_filters.CustomerServiceProviderFilter()
         )
         structure_filters.UserFilterBackend.register_extra_query(
             catalog_filters.user_extra_query

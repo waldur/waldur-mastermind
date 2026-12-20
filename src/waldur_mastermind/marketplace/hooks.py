@@ -125,25 +125,16 @@ class PolicyProvider:
 # methods) survives the call.
 
 
-class FilterOrdersFromAward(Protocol):
-    """Keep the orders of an awarded proposal (``value``) or the others."""
-
-    def __call__[QS: QuerySet](self, queryset: QS, value: bool) -> QS: ...
-
-
 class AnnotateOfferings(Protocol):
     def __call__[QS: QuerySet](self, queryset: QS) -> QS: ...
 
 
 @dataclass(frozen=True)
 class ProposalProvider:
-    """Proposal-based offering annotations and order award filters (``proposal``)."""
+    """Proposal-based offering annotations (``proposal``)."""
 
-    filter_orders_from_award: FilterOrdersFromAward
     annotate_offerings_open_for_proposals: AnnotateOfferings
     is_offering_open_for_proposals: Callable[[Offering], bool]
-    offering_ids_in_active_calls: Callable[[], Iterable[int]]
-    offering_ids_open_for_proposals: Callable[[], Iterable[int]]
 
 
 class MoveResourceInvoiceItems(Protocol):
@@ -336,12 +327,6 @@ def create_template_policy(
 # proposal
 
 
-def filter_orders_from_award[QS: QuerySet](queryset: QS, value: bool) -> QS:
-    if (provider := proposal.get()) is None:
-        return queryset.none() if value else queryset
-    return provider.filter_orders_from_award(queryset=queryset, value=value)
-
-
 def annotate_offerings_open_for_proposals[QS: QuerySet](queryset: QS) -> QS:
     if (provider := proposal.get()) is None:
         return queryset
@@ -352,18 +337,6 @@ def is_offering_open_for_proposals(offering: Offering) -> bool:
     if (provider := proposal.get()) is None:
         return False
     return provider.is_offering_open_for_proposals(offering)
-
-
-def offering_ids_in_active_calls() -> Iterable[int]:
-    if (provider := proposal.get()) is None:
-        return ()
-    return provider.offering_ids_in_active_calls()
-
-
-def offering_ids_open_for_proposals() -> Iterable[int]:
-    if (provider := proposal.get()) is None:
-        return ()
-    return provider.offering_ids_open_for_proposals()
 
 
 # invoices: billing

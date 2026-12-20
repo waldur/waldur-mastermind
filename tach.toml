@@ -1614,6 +1614,7 @@ expose = [
     "services(\\..*)?",
     "exporting(\\..*)?",
     "events(\\..*)?",
+    "api_extensions(\\..*)?",
 ]
 
 # Catalog's HTTP layer, for the contexts that compose or subclass its views

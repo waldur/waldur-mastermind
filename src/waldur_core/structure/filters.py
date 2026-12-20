@@ -8,16 +8,13 @@ from django.conf import settings as django_settings
 from django.contrib.contenttypes.models import ContentType
 from django.core import exceptions
 from django.db.models import (
-    Case,
     DateField,
     Exists,
     F,
-    FloatField,
     IntegerField,
     OuterRef,
     Q,
     Value,
-    When,
 )
 from django.db.models.functions import Cast, Coalesce, Concat, Length
 from django.shortcuts import get_object_or_404
@@ -25,12 +22,11 @@ from django.utils import timezone
 from django_filters.widgets import BooleanWidget
 from drf_spectacular.plumbing import build_parameter_type
 from drf_spectacular.utils import OpenApiParameter, extend_schema_field
-from rest_framework import filters as rf_filters
 from rest_framework.filters import BaseFilterBackend
 
+from waldur_core.core import filter_contributions, template_utils
 from waldur_core.core import filters as core_filters
 from waldur_core.core import models as core_models
-from waldur_core.core import template_utils
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.filters import (
     ExternalFilterBackend,
@@ -63,7 +59,7 @@ from waldur_core.structure.managers import (
 from waldur_core.structure.registry import SupportedServices
 
 
-class NameFilterSet(django_filters.FilterSet):
+class NameFilterSet(filter_contributions.ContributedFilterSet):
     name = django_filters.CharFilter(lookup_expr="icontains", label="Name")
     name_exact = django_filters.CharFilter(
         field_name="name", lookup_expr="exact", label="Name (exact)"
@@ -393,10 +389,6 @@ class CustomerFilter(NameFilterSet):
         ).distinct()
 
 
-class ExternalCustomerFilterBackend(ExternalFilterBackend):
-    pass
-
-
 class AccountingStartDateFilter(BaseFilterBackend):
     def filter_queryset(self, request, queryset, view):
         query = Q(accounting_start_date__gt=timezone.now())
@@ -642,7 +634,6 @@ class ProjectFilter(core_filters.CreatedModifiedFilter, NameFilterSet):
             ("customer__name", "customer_name"),
             ("customer__native_name", "customer_native_name"),
             ("customer__abbreviation", "customer_abbreviation"),
-            ("estimated_cost", "estimated_cost"),
             ("end_date", "end_date"),
             ("start_date", "start_date"),
         ),
@@ -1634,46 +1625,6 @@ class UserRolesFilter(BaseFilterBackend):
         ]
 
 
-class ProjectEstimatedCostFilter(BaseFilterBackend):
-    def filter_queryset(self, request, queryset, view):
-        order_by = get_ordering(request)
-        if order_by not in ("estimated_cost", "-estimated_cost"):
-            return queryset
-
-        estimated_cost = structure_hooks.get_project_estimated_cost_subquery()
-        if estimated_cost is None:
-            return queryset
-        # Projects read through a read-only grant hide their cost, so they
-        # sort as if they had none rather than revealing how they rank.
-        hidden = (
-            get_read_only_only_project_ids(request.user)
-            if is_read_only_project_action(view)
-            else set()
-        )
-        if hidden:
-            estimated_cost = Case(
-                When(pk__in=hidden, then=Value(None)),
-                default=estimated_cost,
-                output_field=FloatField(),
-            )
-        queryset = queryset.annotate(estimated_cost=estimated_cost)
-        return order_with_nulls(queryset, order_by)
-
-    def get_schema_operation_parameters(self, view):
-        return [
-            build_parameter_type(
-                name="o",
-                schema={
-                    "type": "string",
-                    "enum": ["estimated_cost", "-estimated_cost"],
-                },
-                location=OpenApiParameter.QUERY,
-                required=False,
-                description="Ordering. Sort by estimated cost.",
-            )
-        ]
-
-
 class NotificationTemplateFilter(NameFilterSet):
     path = django_filters.CharFilter(lookup_expr="icontains", label="Path")
     path_exact = django_filters.CharFilter(
@@ -1732,7 +1683,7 @@ class NotificationFilter(django_filters.FilterSet):
         return queryset.filter(uuid__in=overridden_notifications)
 
 
-class AccessSubnetFilter(django_filters.FilterSet):
+class AccessSubnetFilter(filter_contributions.ContributedFilterSet):
     customer = core_filters.URLFilter(
         view_name="customer-detail",
         field_name="customer__uuid",
@@ -1747,20 +1698,6 @@ class AccessSubnetFilter(django_filters.FilterSet):
     )
     applies_to_portal = django_filters.BooleanFilter(label="Applies to portal")
     is_staff_managed = django_filters.BooleanFilter(label="Is staff managed")
-    offering_uuid = core_filters.RelatedUUIDFilter(
-        view_name="marketplace-provider-offering-detail",
-        method="filter_offering",
-        label="Offering UUID",
-    )
-
-    def filter_offering(self, queryset, name, value):
-        """Entries scoped to the given offering.
-
-        The scope table lives in the marketplace, and AccessSubnet deliberately
-        exposes no reverse accessor to it, so this delegates through the
-        structure hooks registry.
-        """
-        return structure_hooks.filter_access_subnets_by_offering(queryset, value)
 
     class Meta:
         model = models.AccessSubnet
@@ -1771,68 +1708,7 @@ class AccessSubnetFilter(django_filters.FilterSet):
             "description",
             "applies_to_portal",
             "is_staff_managed",
-            "offering_uuid",
         ]
-
-
-class AccessSubnetOrderingFilter(rf_filters.OrderingFilter):
-    """Ordering that also understands the per-offering columns.
-
-    Most columns map to a field and sort natively. An offering column does not:
-    "sorted by whether this entry applies to offering X" carries the offering
-    identity in the sort key itself, which ``ordering_fields`` cannot express
-    because the set of offerings is data, not a fixed list.
-
-    Such a term is spelled ``o=offering:<uuid>`` and is resolved into an
-    annotated ``Exists`` for that offering. Anything else is validated against
-    the view's ``ordering_fields`` exactly as the parent would, so this does not
-    become a way to order by arbitrary columns.
-    """
-
-    OFFERING_PREFIX = "offering:"
-
-    def filter_queryset(self, request, queryset, view):
-        terms = [
-            term.strip()
-            for value in request.query_params.getlist(self.ordering_param)
-            for term in value.split(",")
-            if term.strip()
-        ]
-        offering_terms = [
-            term for term in terms if term.lstrip("-").startswith(self.OFFERING_PREFIX)
-        ]
-        if not offering_terms:
-            return super().filter_queryset(request, queryset, view)
-
-        allowed = set(getattr(view, "ordering_fields", ()) or ())
-        annotations = {}
-        ordering = []
-        for term in terms:
-            descending = term.startswith("-")
-            key = term[1:] if descending else term
-            if not key.startswith(self.OFFERING_PREFIX):
-                # Same validation the parent applies: an unknown field is
-                # dropped rather than passed through to order_by.
-                if key in allowed:
-                    ordering.append(term)
-                continue
-            offering_uuid = key[len(self.OFFERING_PREFIX) :]
-            if not is_uuid_like(offering_uuid):
-                continue
-            exists_subquery = (
-                structure_hooks.get_access_subnet_offering_exists_subquery(
-                    offering_uuid
-                )
-            )
-            if exists_subquery is None:
-                continue
-            alias = f"scope_{offering_uuid.replace('-', '')}"
-            annotations[alias] = exists_subquery
-            ordering.append(f"-{alias}" if descending else alias)
-
-        if not ordering:
-            return queryset
-        return queryset.annotate(**annotations).order_by(*ordering)
 
 
 class ExternalLinkFilter(django_filters.FilterSet):

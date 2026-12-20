@@ -592,7 +592,6 @@ class BaseProviderOfferingViewSet(
         DjangoFilterBackend,
         catalog_filters.OfferingCustomersFilterBackend,
         catalog_filters.OfferingImportableFilterBackend,
-        catalog_filters.ExternalOfferingFilterBackend,
     )
 
     # Read actions that look the offering up as retrieve does and return what

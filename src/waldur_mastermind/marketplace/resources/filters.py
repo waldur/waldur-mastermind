@@ -19,11 +19,11 @@ from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast, Coalesce, Least
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
-from drf_spectacular.plumbing import build_parameter_type
-from drf_spectacular.utils import OpenApiParameter
+from django_filters.widgets import BooleanWidget
 from rest_framework import exceptions as rf_exceptions
 from rest_framework.filters import BaseFilterBackend
 
+from waldur_core.core import filter_contributions
 from waldur_core.core import filters as core_filters
 from waldur_core.core.facets import Facet
 from waldur_core.core.filters import (
@@ -729,25 +729,23 @@ class ResourceScopeFilterBackend(core_filters.GenericKeyFilterBackend):
         return "scope"
 
 
-class CustomerResourceFilter(BaseFilterBackend):
-    def filter_queryset(self, request, queryset, view):
-        if "has_resources" in request.query_params:
-            customers = resources_models.Resource.objects.all().values_list(
-                "project__customer_id", flat=True
-            )
-            queryset = queryset.filter(pk__in=customers)
-        return queryset
+def _filter_customers_has_resources(queryset, name, value):
+    has_resource = Exists(
+        resources_models.Resource.objects.filter(project__customer_id=OuterRef("pk"))
+    )
+    return queryset.filter(has_resource) if value else queryset.exclude(has_resource)
 
-    def get_schema_operation_parameters(self, view):
-        return [
-            build_parameter_type(
-                name="has_resources",
-                schema={"type": "string"},
-                location=OpenApiParameter.QUERY,
-                required=False,
-                description="Filter by customers with resources.",
-            )
-        ]
+
+CUSTOMER_HAS_RESOURCES = filter_contributions.FilterContribution(
+    key="resources.customer_has_resources",
+    filters={
+        "has_resources": django_filters.BooleanFilter(
+            widget=BooleanWidget,
+            method=_filter_customers_has_resources,
+            label="Filter by customers with resources.",
+        ),
+    },
+)
 
 
 class ResourceLimitChangeRequestFilter(django_filters.FilterSet):

@@ -11,7 +11,7 @@ from django_filters.constants import EMPTY_VALUES
 from django_filters.filters import MultipleChoiceFilter
 from rest_framework.filters import BaseFilterBackend
 
-from waldur_core.core import access
+from waldur_core.core import access, filter_contributions
 from waldur_core.core import fields as core_fields
 from waldur_core.core import models as core_models
 from waldur_core.core import serializers as core_serializers
@@ -334,7 +334,7 @@ class ExtendedOrderingFilter(django_filters.OrderingFilter):
         return qs.order_by(*ordering)
 
 
-class CreatedModifiedFilter(django_filters.FilterSet):
+class CreatedModifiedFilter(filter_contributions.ContributedFilterSet):
     created = django_filters.DateTimeFilter(lookup_expr="gte", label="Created after")
     created_before = django_filters.DateTimeFilter(
         field_name="created", lookup_expr="lte", label="Created before"

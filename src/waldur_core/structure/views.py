@@ -36,7 +36,7 @@ from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist.models import Answer, ChecklistCompletion, Question
 from waldur_core.checklist.utils import latest_answers_by_question
 from waldur_core.configuration import config as constance_config
-from waldur_core.core import access, auth_hooks, reauthentication
+from waldur_core.core import access, auth_hooks, filter_contributions, reauthentication
 from waldur_core.core import mixins as core_mixins
 from waldur_core.core import models as core_models
 from waldur_core.core import permissions as core_permissions
@@ -233,7 +233,6 @@ class CustomerViewSet(
         DjangoFilterBackend,
         rf_filters.OrderingFilter,
         filters.AccountingStartDateFilter,
-        filters.ExternalCustomerFilterBackend,
     )
     ordering_fields = (
         "abbreviation",
@@ -725,11 +724,10 @@ class AccessSubnetViewSet(core_views.ActionsViewSet):
     filter_backends = (
         DjangoFilterBackend,
         filters.GenericRoleFilter,
-        filters.AccessSubnetOrderingFilter,
+        filter_contributions.ContributedOrderingFilter,
     )
-    # Every column the portal renders is sortable. The offering columns are not
-    # listed here because their sort key carries an offering uuid; the ordering
-    # backend resolves `o=offering:<uuid>` into an annotation instead.
+    # Every column the portal renders is sortable. Additional dynamic ordering
+    # prefixes (such as `o=offering:<uuid>`) are contributed on AccessSubnetFilter.
     ordering_fields = ("inet", "description", "applies_to_portal", "is_staff_managed")
     destroy_permissions = [
         permission_factory(PermissionEnum.DELETE_ACCESS_SUBNET, ["customer"])
@@ -984,7 +982,6 @@ class ProjectViewSet(
     lookup_field = "uuid"
     filter_backends = (
         filters.GenericUserFilter,
-        filters.ProjectEstimatedCostFilter,
         filters.GenericRoleFilter,
         filters.CustomerAccountingStartDateFilter,
         DjangoFilterBackend,

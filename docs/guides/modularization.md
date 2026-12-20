@@ -558,6 +558,16 @@ the API, and the owning domain fills those slots as contributions
 `OfferingSerializer` too, whenever they are declared, and loads its data for a
 whole page at once; see [Field contributions](field-contributions.md).
 
+**Filters and orderings from another domain.** Query filters and `o=` ordering
+keys owned by a downstream app are registered on the upstream `ContributedFilterSet`
+through `waldur_core.core.filter_contributions` from `AppConfig.ready()` (for
+example `proposal`'s `accessible_via_calls`, `open_for_proposals`, and `from_award`
+on `OfferingFilter` and `OrderFilter`, imported via `api_extensions`; `billing`'s
+`o=estimated_cost` on `ProjectFilter`; `marketplace`'s `has_resources`,
+`is_service_provider`, `service_provider_uuid`, and `AccessSubnetFilter`
+`offering_uuid` / `o=offering:<uuid>`). See
+[Filter contributions](filter-contributions.md).
+
 A rule that reads only the upstream domain's own data stays there, even when
 it names a downstream model: whether an offering can give resource project
 roles is `catalog`'s, read from its `enable_resource_projects` option, and it

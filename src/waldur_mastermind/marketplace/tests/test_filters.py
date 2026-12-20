@@ -45,8 +45,53 @@ class CustomerResourcesFilterTest(test.APITestCase):
     def test_list_customers_with_resources(self):
         self.assertEqual(1, len(self.list_customers(True)))
 
+    def test_list_customers_without_resources(self):
+        list_url = structure_factories.CustomerFactory.get_list_url()
+        self.client.force_authenticate(self.fixture1.staff)
+        response = self.client.get(list_url, {"has_resources": "false"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [row["uuid"] for row in response.data], [self.customer2.uuid.hex]
+        )
+
     def test_list_all_customers(self):
         self.assertEqual(2, len(self.list_customers(False)))
+
+    def test_filter_is_service_provider_true_and_false(self):
+        factories.ServiceProviderFactory(customer=self.customer1)
+        list_url = structure_factories.CustomerFactory.get_list_url()
+        self.client.force_authenticate(self.fixture1.staff)
+
+        res_true = self.client.get(list_url, {"is_service_provider": "true"})
+        self.assertEqual(res_true.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [row["uuid"] for row in res_true.data], [self.customer1.uuid.hex]
+        )
+
+        res_false = self.client.get(list_url, {"is_service_provider": "false"})
+        self.assertEqual(res_false.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [row["uuid"] for row in res_false.data], [self.customer2.uuid.hex]
+        )
+
+    def test_filter_is_call_managing_organization_true_and_false(self):
+        proposal_factories.CallManagingOrganisationFactory(customer=self.customer1)
+        list_url = structure_factories.CustomerFactory.get_list_url()
+        self.client.force_authenticate(self.fixture1.staff)
+
+        res_true = self.client.get(list_url, {"is_call_managing_organization": "true"})
+        self.assertEqual(res_true.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [row["uuid"] for row in res_true.data], [self.customer1.uuid.hex]
+        )
+
+        res_false = self.client.get(
+            list_url, {"is_call_managing_organization": "false"}
+        )
+        self.assertEqual(res_false.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [row["uuid"] for row in res_false.data], [self.customer2.uuid.hex]
+        )
 
 
 class ServiceProviderFilterTest(test.APITestCase):
