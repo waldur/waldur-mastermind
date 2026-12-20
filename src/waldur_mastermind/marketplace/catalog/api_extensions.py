@@ -5,6 +5,9 @@ Downstream apps import filterset targets from here when registering
 public surface rather than its internal ``filters`` module.
 """
 
-from waldur_mastermind.marketplace.catalog.filters import OfferingFilter
+from waldur_mastermind.marketplace.catalog.filters import (
+    CategoryFilter,
+    OfferingFilter,
+)
 
-__all__ = ["OfferingFilter"]
+__all__ = ["CategoryFilter", "OfferingFilter"]

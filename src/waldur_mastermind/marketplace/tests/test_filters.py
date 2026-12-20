@@ -488,6 +488,125 @@ class CategoryFilterTest(test.APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 1)
 
+    def test_resource_customer_uuid_filter(self):
+        resource = self.fixture.resource
+        other_customer = structure_factories.CustomerFactory()
+        self.client.force_authenticate(self.fixture.staff)
+
+        response = self.client.get(
+            self.url, {"resource_customer_uuid": self.fixture.customer.uuid.hex}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual([c["uuid"] for c in response.data], [self.category.uuid.hex])
+
+        response = self.client.get(
+            self.url, {"resource_customer_uuid": other_customer.uuid.hex}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [])
+
+        resource.state = ResourceStates.TERMINATED
+        resource.save(update_fields=["state"])
+        response = self.client.get(
+            self.url, {"resource_customer_uuid": self.fixture.customer.uuid.hex}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [])
+
+    def test_resource_project_uuid_filter(self):
+        resource = self.fixture.resource
+        other_project = structure_factories.ProjectFactory(
+            customer=self.fixture.customer
+        )
+        self.client.force_authenticate(self.fixture.staff)
+
+        response = self.client.get(
+            self.url, {"resource_project_uuid": self.fixture.project.uuid.hex}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual([c["uuid"] for c in response.data], [self.category.uuid.hex])
+
+        response = self.client.get(
+            self.url, {"resource_project_uuid": other_project.uuid.hex}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [])
+
+        resource.state = ResourceStates.TERMINATED
+        resource.save(update_fields=["state"])
+        response = self.client.get(
+            self.url, {"resource_project_uuid": self.fixture.project.uuid.hex}
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [])
+
+
+class OfferingResourceFilterTest(test.APITestCase):
+    def setUp(self):
+        self.fixture = fixtures.MarketplaceFixture()
+        self.offering = self.fixture.offering
+        self.offering.state = OfferingStates.ACTIVE
+        self.offering.shared = True
+        self.offering.save()
+        self.other_offering = factories.OfferingFactory(
+            state=OfferingStates.ACTIVE, shared=True
+        )
+        self.resource = self.fixture.resource
+        # Second live resource of the same offering must not duplicate the row.
+        self.second_resource = factories.ResourceFactory(
+            offering=self.offering,
+            project=self.fixture.project,
+            state=ResourceStates.OK,
+        )
+        self.provider_url = factories.OfferingFactory.get_list_url()
+        self.public_url = factories.OfferingFactory.get_public_list_url()
+        self.client.force_authenticate(self.fixture.staff)
+
+    def test_resource_customer_uuid_filter_on_provider_and_public_lists(self):
+        other_customer = structure_factories.CustomerFactory()
+        for url in (self.provider_url, self.public_url):
+            response = self.client.get(
+                url, {"resource_customer_uuid": self.fixture.customer.uuid.hex}
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(
+                [o["uuid"] for o in response.data], [self.offering.uuid.hex]
+            )
+
+            response = self.client.get(
+                url, {"resource_customer_uuid": other_customer.uuid.hex}
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(response.data, [])
+
+    def test_resource_project_uuid_filter_excludes_terminated(self):
+        other_project = structure_factories.ProjectFactory(
+            customer=self.fixture.customer
+        )
+        response = self.client.get(
+            self.provider_url,
+            {"resource_project_uuid": self.fixture.project.uuid.hex},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual([o["uuid"] for o in response.data], [self.offering.uuid.hex])
+
+        response = self.client.get(
+            self.provider_url,
+            {"resource_project_uuid": other_project.uuid.hex},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [])
+
+        models.Resource.objects.filter(
+            pk__in=[self.resource.pk, self.second_resource.pk]
+        ).update(state=ResourceStates.TERMINATED)
+        response = self.client.get(
+            self.provider_url,
+            {"resource_project_uuid": self.fixture.project.uuid.hex},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [])
+
 
 class CategoryOrderingTest(test.APITestCase):
     def setUp(self):
