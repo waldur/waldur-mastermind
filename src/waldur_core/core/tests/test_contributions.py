@@ -179,6 +179,18 @@ class ContributionRenderingTest(TestCase):
             {p.name.upper() for p in projects},
         )
 
+    def test_preload_serves_serializers_built_one_object_at_a_time(self):
+        context = make_context()
+        contributions.preload(CustomerRowSerializer, self.customers, context)
+
+        labels = [
+            CustomerRowSerializer(customer, context=context).data["label"]
+            for customer in self.customers
+        ]
+
+        self.assertEqual(self.recorder.calls, [sorted(c.pk for c in self.customers)])
+        self.assertEqual(labels, ["value-c0", "value-c1", "none"])
+
     def test_the_contributed_field_keeps_its_own_class(self):
         fields = CustomerRowSerializer(context=make_context()).fields
 

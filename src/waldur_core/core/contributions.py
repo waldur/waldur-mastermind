@@ -29,6 +29,9 @@ contribution costs does not grow with the page:
 - a row of ``OMIT`` leaves the contribution's fields out of that object's
   representation altogether, for data the user may not see.
 
+A parent that renders objects one at a time, each with a serializer built in
+a getter, loads them for the whole page with ``preload()`` first.
+
 A contribution registered for a serializer applies to its subclasses. A
 contributed field is read-only, and its name may be neither a field the
 serializer already has nor another contribution's.
@@ -152,6 +155,7 @@ class _Loaded:
 
 
 _LOADED_ATTR = "_contributions_loaded"
+_PRELOADED_KEY = "_contributions_preloaded"
 
 
 class Registry:
@@ -247,6 +251,32 @@ registry = Registry()
 register = registry.register
 
 
+def preload(serializer_class: type, objects: Iterable, context: dict) -> None:
+    """Load the contributions of ``serializer_class`` for ``objects`` that a
+    parent renders one at a time, each with a serializer of its own built in
+    a getter (``OrderDetailsSerializer(order, context=self.context).data``).
+
+    Such a serializer is a root of one object, so it cannot see the others.
+    It shares the parent's context, though, and reads what is loaded here.
+    """
+    objects = list(objects)
+    if not objects:
+        return
+    ctx = RenderContext(context)
+    store = context.setdefault(_PRELOADED_KEY, {})
+    for contribution in dict.fromkeys(
+        contribution for _, contribution, _ in registry.bound_fields(serializer_class)
+    ):
+        if contribution.visible is not None and not contribution.visible(ctx):
+            values = {}
+        else:
+            values = contribution.load(objects, ctx)
+        loaded = store.setdefault(contribution, {})
+        for obj in objects:
+            key = contribution.obj_key(obj)
+            loaded[key] = values.get(key, _MISSING)
+
+
 def _get_attribute(field, contribution: Contribution, projection: Projection, obj):
     row = _row(field.parent, contribution, obj)
     if row is _MISSING:
@@ -258,6 +288,11 @@ def _get_attribute(field, contribution: Contribution, projection: Projection, ob
 
 
 def _row(row_serializer, contribution: Contribution, obj):
+    preloaded = row_serializer.context.get(_PRELOADED_KEY, {}).get(contribution)
+    if preloaded is not None:
+        key = contribution.obj_key(obj)
+        if key in preloaded:
+            return preloaded[key]
     # Kept on the serializer that renders the rows: a list renders every row
     # with one child serializer, so the batch is loaded once per response.
     cache = vars(row_serializer).setdefault(_LOADED_ATTR, {})

@@ -72,13 +72,8 @@ class ProposalConfig(AppConfig):
             serializers as orders_serializers,
         )
 
-        core_signals.pre_serializer_fields.connect(
-            sender=orders_serializers.OrderDetailsSerializer,
-            receiver=order_link.add_award,
-            dispatch_uid="waldur_mastermind.proposal.add_order_award",
-        )
-        orders_serializers.OrderDetailsSerializer.page_loaders.append(
-            order_link.attach_awards
+        contributions.register(
+            orders_serializers.OrderDetailsSerializer, order_link.ORDER_AWARD
         )
 
         # Where a project awarded through a call came from.

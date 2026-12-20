@@ -110,6 +110,13 @@ shared by `CustomerListSerializer` and billing's loader, and
 `structure_serializers.project_read_only_only_ids()` once for the five loaders
 that treat a reader through a read-only grant differently.
 
+A parent that renders objects one at a time, each with a serializer of its
+own built in a getter (`ResourceSerializer.get_creation_order()` returns
+`OrderDetailsSerializer(order, context=self.context).data`), calls
+`contributions.preload(OrderDetailsSerializer, orders, self.context)` for the
+page first. Each such serializer is a root of one object and cannot see the
+others, but it shares the parent's context and reads what was preloaded.
+
 Rendering is an instance attribute on the copied field
 (`field.get_attribute`), not a subclass, so the field keeps its class and
 drf-spectacular documents it as before.
@@ -213,6 +220,19 @@ Each of the eleven marketplace fields ran its own
 
 The OpenAPI schema of these serializers is unchanged.
 
+### Orders
+
+Migrated: `award` (proposal) and `issue` (marketplace_support) on
+`OrderDetailsSerializer`. Removed: `OrderDetailsSerializer.page_loaders`, a
+second per-page loader registry that existed for exactly these two fields;
+`ResourceSerializer.load_page()` preloads the orders it nests instead.
+
+`award` asked whether the viewer may open the proposal once per proposal;
+it is one query per page now. A staff user, page of 2 and of 8: the order
+list took 10 → 16 queries, 9 → 9 now; `?field=award` no longer loads the
+issues, nor `?field=issue` the awards. Resources with their nested orders
+stay constant (14 → 15 for any page size). The OpenAPI schema is unchanged.
+
 ### Visible differences, to review
 
 - The contributed fields come after the serializer's own, ordered by
@@ -234,7 +254,6 @@ The OpenAPI schema of these serializers is unchanged.
 The estimated cost policy serializers and the provider's customer
 serializers (`billing_price_estimate` through the signal), offering details
 (`catalog.detail_loaders`, slots in `Meta.fields`),
-`OrderDetailsSerializer.page_loaders` (one more per-page loader registry),
 `AdminAnnouncementSerializer` and `UserMeSerializer`, and
 `marketplace_remote`'s read-only offering fields, which are a rule for writes
 rather than a field to show. `users_count`, a field of

@@ -1,5 +1,3 @@
-from collections.abc import Callable
-
 from django.db.models import (
     Manager,
 )
@@ -251,10 +249,9 @@ class OrderDetailsListSerializer(serializers.ListSerializer):
 
 
 class OrderDetailsSerializer(BaseOrderSerializer):
-    # Apps that add a field to this serializer (see marketplace_support's
-    # issue) register here a function that loads what the field reads for a
-    # whole page of orders at once.
-    page_loaders: list[Callable[[list[orders_models.Order]], None]] = []
+    # Fields other apps show on an order (proposal's award, marketplace_support's
+    # issue) are contributions (waldur_core.core.contributions), which load
+    # for a whole page at once.
 
     @classmethod
     def load_page(cls, orders: list[orders_models.Order]) -> None:
@@ -267,8 +264,6 @@ class OrderDetailsSerializer(BaseOrderSerializer):
         )
         for order in orders:
             order.option_secret_statuses = statuses.get(order.resource_id, {})
-        for loader in cls.page_loaders:
-            loader(orders)
 
     @staticmethod
     def eager_load(queryset):

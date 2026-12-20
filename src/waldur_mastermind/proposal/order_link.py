@@ -3,14 +3,14 @@ order provisions, and what it was awarded against what was asked.
 
 Allocation places the orders of an award like any other order, so the
 provider reviews them in its ordinary order list. That list is the
-marketplace's and knows nothing of calls; this adds ``award`` to the order
+marketplace's and knows nothing of calls; this contributes ``award`` to the order
 serializer from here (as ``project_link`` does for projects), so the
 provider sees the call and proposal an order comes from before approving it.
 """
 
-from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from waldur_core.core import contributions
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_mastermind.proposal import models
 
@@ -55,41 +55,37 @@ def awards_by_resource(resource_ids) -> dict:
     }
 
 
-def _can_read(serializer, proposal_uuid) -> bool:
-    """Whether the viewer may open the proposal, asked once per proposal of
-    the page being serialized."""
-    request = serializer.context.get("request")
-    user = getattr(request, "user", None)
-    if user is None:
-        return False
-    cache = serializer.root.__dict__.setdefault("_readable_proposals", {})
-    if proposal_uuid not in cache:
-        cache[proposal_uuid] = filter_queryset_for_user(
-            models.Proposal.objects.filter(uuid=proposal_uuid), user
-        ).exists()
-    return cache[proposal_uuid]
-
-
-_MISSING = object()
-
-
-def attach_awards(orders):
-    """Page loader: the awards of a page of orders, in one query."""
+def load_order_awards(orders, ctx) -> dict[int, dict]:
+    """The award each order provisions, and whether the viewer may open its
+    proposal: two queries for a page of orders."""
     awards = awards_by_resource({order.resource_id for order in orders})
-    for order in orders:
-        order._award = awards.get(order.resource_id)
+    readable = set()
+    if ctx.user is not None and awards:
+        readable = {
+            uuid.hex
+            for uuid in filter_queryset_for_user(
+                models.Proposal.objects.filter(
+                    uuid__in={award["proposal_uuid"] for award in awards.values()}
+                ),
+                ctx.user,
+            ).values_list("uuid", flat=True)
+        }
+    return {
+        order.pk: {
+            **awards[order.resource_id],
+            "can_read": awards[order.resource_id]["proposal_uuid"] in readable,
+        }
+        for order in orders
+        if order.resource_id in awards
+    }
 
 
-@extend_schema_field(OrderAwardSerializer(allow_null=True))
-def get_award(serializer, order):
-    award = getattr(order, "_award", _MISSING)
-    if award is _MISSING:
-        award = awards_by_resource([order.resource_id]).get(order.resource_id)
-    if award is None:
-        return None
-    return {**award, "can_read": _can_read(serializer, award["proposal_uuid"])}
-
-
-def add_award(sender, fields, **kwargs):
-    fields["award"] = serializers.SerializerMethodField()
-    setattr(sender, "get_award", get_award)
+ORDER_AWARD = contributions.Contribution(
+    key="proposal.order_award",
+    load=load_order_awards,
+    fields={
+        "award": contributions.Projection(
+            contributions.ValueField(schema=OrderAwardSerializer(allow_null=True))
+        )
+    },
+)

@@ -23,7 +23,7 @@ from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.utils import html
 
 from waldur_core.configuration import config
-from waldur_core.core import access
+from waldur_core.core import access, contributions
 from waldur_core.core import models as core_models
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core import validators as core_validators
@@ -972,17 +972,16 @@ class ResourceSerializer(core_serializers.SlugSerializerMixin, BaseItemSerialize
             return
         fields = self.fields
         if "order_in_progress" in fields or "creation_order" in fields:
-            OrderDetailsSerializer.load_page(
-                [
-                    order
-                    for resource in resources
-                    for attr in (
-                        "prefetched_create_orders",
-                        "prefetched_pending_orders",
-                    )
-                    for order in getattr(resource, attr, None) or []
-                ]
-            )
+            orders = [
+                order
+                for resource in resources
+                for attr in ("prefetched_create_orders", "prefetched_pending_orders")
+                for order in getattr(resource, attr, None) or []
+            ]
+            OrderDetailsSerializer.load_page(orders)
+            # get_order_in_progress and get_creation_order render each order
+            # with a serializer of its own, which reads what is loaded here.
+            contributions.preload(OrderDetailsSerializer, orders, self.context)
 
         page = ResourcePage()
         if "limit_usage" in fields:

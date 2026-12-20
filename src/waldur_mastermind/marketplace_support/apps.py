@@ -7,7 +7,7 @@ class MarketplaceSupportConfig(AppConfig):
     verbose_name = "Marketplace supports"
 
     def ready(self):
-        from waldur_core.core import signals as core_signals
+        from waldur_core.core import contributions
         from waldur_core.core.models import SshPublicKey
         from waldur_core.permissions.models import UserRole
         from waldur_mastermind.marketplace.enums import SUPPORT_OFFERING
@@ -17,10 +17,9 @@ class MarketplaceSupportConfig(AppConfig):
         )
         from waldur_mastermind.marketplace.plugins import PluginSpec, manager
         from waldur_mastermind.marketplace_support.serializers import (
+            ORDER_ISSUE,
             SupportPluginOptionsSerializer,
             SupportSecretOptionsSerializer,
-            add_issue,
-            attach_issues,
         )
         from waldur_mastermind.support import models as support_models
 
@@ -53,11 +52,7 @@ class MarketplaceSupportConfig(AppConfig):
             )
         )
 
-        core_signals.pre_serializer_fields.connect(
-            sender=orders_serializers.OrderDetailsSerializer,
-            receiver=add_issue,
-        )
-        orders_serializers.OrderDetailsSerializer.page_loaders.append(attach_issues)
+        contributions.register(orders_serializers.OrderDetailsSerializer, ORDER_ISSUE)
 
         signals.post_save.connect(
             handlers.create_issue_for_pending_support_order,
