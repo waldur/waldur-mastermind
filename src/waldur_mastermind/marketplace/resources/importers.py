@@ -4,7 +4,8 @@ from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
 
-from waldur_core.structure import signals as structure_signals
+from waldur_core.core import events as domain_events
+from waldur_core.structure import events as structure_events
 from waldur_core.structure.exceptions import ServiceBackendError
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.resources import models as resources_models
@@ -35,19 +36,18 @@ def import_backend_resource(
     """Shared tail of the plugin resource importers.
 
     ``import_backend`` creates the plugin's own resource from the backend. The
-    ``resource_imported`` handler of the plugin then creates the marketplace
-    resource, which is returned.
+    plugin's in-transaction subscriber of ``structure.events.ResourceImported``
+    then creates the marketplace resource, which is returned.
     """
     try:
         resource = import_backend()
     except ServiceBackendError as e:
         raise rf_exceptions.ValidationError(str(e))
 
-    structure_signals.resource_imported.send(
-        sender=resource.__class__,
-        instance=resource,
-        plan=plan,
-        offering=offering,
+    domain_events.publish(
+        structure_events.ResourceImported(
+            resource=resource, offering=offering, plan=plan
+        )
     )
 
     marketplace_resource = resources_models.Resource.objects.get(scope=resource)

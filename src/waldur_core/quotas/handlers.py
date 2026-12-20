@@ -4,6 +4,7 @@ from django.db.models import signals
 from waldur_core.core.models import DescendantMixin
 from waldur_core.quotas import fields
 from waldur_core.quotas.models import QuotaLimit, QuotaModelMixin, QuotaUsage
+from waldur_core.structure import events as structure_events
 from waldur_core.structure import models as structure_models
 
 # new quotas
@@ -126,10 +127,9 @@ def delete_quotas_when_model_is_deleted(sender, instance, **kwargs):
     QuotaUsage.objects.filter(scope=instance).delete()
 
 
-def projects_customer_has_been_changed(
-    sender, project, old_customer, new_customer, created=False, **kwargs
-):
+def projects_customer_has_been_changed(event: structure_events.ProjectMoved):
     """Recalculate quotas when a project's customer has been changed."""
+    old_customer, new_customer = event.old_customer, event.new_customer
 
     def recalculate_quotas(field_class):
         for counter_field in structure_models.Customer.get_quotas_fields(

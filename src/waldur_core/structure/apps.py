@@ -17,12 +17,14 @@ class StructureConfig(AppConfig):
 
         self._register_digest_providers()
 
+        from waldur_core.core import events as domain_events
         from waldur_core.core import hooks as core_hooks
         from waldur_core.core.models import ChangeEmailRequest
         from waldur_core.permissions import handlers as permission_handlers
         from waldur_core.permissions import signals as permission_signals
         from waldur_core.permissions.pat_filtering import register_pat_filter
         from waldur_core.quotas import signals as quota_signals
+        from waldur_core.structure import events as structure_events
         from waldur_core.structure import handlers, kernel_hooks, managers
         from waldur_core.structure import signals as structure_signals
         from waldur_core.structure.executors import check_cleanup_executors
@@ -102,17 +104,19 @@ class StructureConfig(AppConfig):
             dispatch_uid="waldur_core.structure.handlers.revoke_roles_on_project_deletion",
         )
 
+        # In the transaction, like the audit log of the other resource events:
+        # the log row is written with the import and rolls back with it.
+        domain_events.subscribe_in_transaction(
+            structure_events.ResourceImported,
+            handlers.log_resource_imported,
+            dispatch_uid="waldur_core.structure.handlers.log_resource_imported",
+        )
+
         for index, model in enumerate(BaseResource.get_all_models()):
             signals.pre_delete.connect(
                 handlers.log_resource_deleted,
                 sender=model,
                 dispatch_uid=f"waldur_core.structure.handlers.log_resource_deleted_{model.__name__}_{index}",
-            )
-
-            structure_signals.resource_imported.connect(
-                handlers.log_resource_imported,
-                sender=model,
-                dispatch_uid=f"waldur_core.structure.handlers.log_resource_imported_{model.__name__}_{index}",
             )
 
             fsm_signals.post_transition.connect(

@@ -14,6 +14,7 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.logging.middleware import get_event_context
 from waldur_core.media.validators import parse_email_list
+from waldur_core.structure import events as structure_events
 from waldur_core.structure.models import Project
 from waldur_mastermind.invoices import (
     billing_discount,
@@ -220,9 +221,9 @@ def update_cache_when_invoice_item_is_deleted(sender, instance: InvoiceItem, **k
     transaction.on_commit(update_invoice)
 
 
-def projects_customer_has_been_changed(
-    sender, project, old_customer, new_customer, created=False, **kwargs
-):
+def projects_customer_has_been_changed(event: structure_events.ProjectMoved):
+    project = event.project
+    old_customer, new_customer = event.old_customer, event.new_customer
     try:
         today = timezone.now()
         date = core_utils.month_start(today)

@@ -64,7 +64,7 @@ class MarketplaceSlurmConfig(AppConfig):
     def ready(self):
         from waldur_core.core import events as domain_events
         from waldur_core.permissions import signals as permission_signals
-        from waldur_core.structure import signals as structure_signals
+        from waldur_core.structure import events as structure_events
         from waldur_mastermind.marketplace import hooks as marketplace_hooks
         from waldur_mastermind.marketplace.accounts import models as accounts_models
         from waldur_mastermind.marketplace.plugins import PluginSpec, manager
@@ -157,7 +157,8 @@ class MarketplaceSlurmConfig(AppConfig):
             dispatch_uid="waldur_mastermind.marketplace_site_agent.cleanup_agent_identity_queue",
         )
 
-        structure_signals.project_moved.connect(
+        domain_events.subscribe_on_commit(
+            structure_events.ProjectMoved,
             handlers.send_resource_messages_on_project_move,
             dispatch_uid="waldur_mastermind.marketplace_site_agent.send_resource_messages_on_project_move",
         )

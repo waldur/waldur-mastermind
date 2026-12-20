@@ -10,13 +10,14 @@ from keycloak import exceptions as keycloak_exceptions
 from rest_framework import status
 from rest_framework.reverse import reverse
 
+from waldur_core.core import events as domain_events
 from waldur_core.core import tasks as core_tasks
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
 from waldur_core.core.exceptions import RuntimeStateException
 from waldur_core.core.models import User
+from waldur_core.structure import events as structure_events
 from waldur_core.structure import models as structure_models
-from waldur_core.structure.signals import resource_imported
 from waldur_kubernetes.backend import KubernetesBackend
 from waldur_mastermind.common import utils as common_utils
 from waldur_mastermind.marketplace_openstack.utils import delete_instance
@@ -146,10 +147,7 @@ class CreateNodeTask(core_tasks.Task):
         node.state = CoreStates.CREATING
         node.save()
 
-        resource_imported.send(
-            sender=vm.__class__,
-            instance=vm,
-        )
+        domain_events.publish(structure_events.ResourceImported(resource=vm))
 
     @classmethod
     def get_description(cls, instance, *args, **kwargs):

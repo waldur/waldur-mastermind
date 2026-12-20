@@ -22,6 +22,7 @@ from rest_framework import decorators, exceptions, generics, response, status
 from rest_framework import permissions as rf_permissions
 
 from waldur_core.core import access
+from waldur_core.core import events as domain_events
 from waldur_core.core import exceptions as core_exceptions
 from waldur_core.core import mixins as core_mixins
 from waldur_core.core import permissions as core_permissions
@@ -35,15 +36,14 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.diff import compute_collection_diff
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.models import UserRole
+from waldur_core.structure import events as structure_events
 from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure import serializers as structure_serializers
-from waldur_core.structure import signals as structure_signals
 from waldur_core.structure import views as structure_views
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_core.structure.serializers import ConsoleUrlSerializer
-from waldur_core.structure.signals import resource_imported
 from waldur_openstack import routes, topology
 from waldur_openstack.apps import OpenStackConfig
 from waldur_openstack.backend import OpenStackBackend
@@ -3297,9 +3297,8 @@ class SnapshotViewSet(structure_views.ResourceViewSet):
         serialized_volume = serializers.OpenStackVolumeSerializer(
             restoration.volume, context={"request": self.request}
         )
-        resource_imported.send(
-            sender=models.Volume,
-            instance=restoration.volume,
+        domain_events.publish(
+            structure_events.ResourceImported(resource=restoration.volume)
         )
         return response.Response(serialized_volume.data, status=status.HTTP_201_CREATED)
 
@@ -4140,9 +4139,8 @@ class BackupViewSet(structure_views.ResourceViewSet):
         backup_restoration = serializer.save()
 
         # Note that connected volumes will be linked with new marketplace.Resources by handler in openstack_marketplace
-        structure_signals.resource_imported.send(
-            sender=models.Instance,
-            instance=backup_restoration.instance,
+        domain_events.publish(
+            structure_events.ResourceImported(resource=backup_restoration.instance)
         )
 
         # It is assumed that SSH public key is already stored in OpenStack system volume.

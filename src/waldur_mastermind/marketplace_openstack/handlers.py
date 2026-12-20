@@ -8,6 +8,7 @@ from django.db import transaction
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates
 from waldur_core.quotas.models import QuotaUsage
+from waldur_core.structure import events as structure_events
 from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace.catalog import events as catalog_events
 from waldur_mastermind.marketplace.catalog import models as catalog_models
@@ -347,9 +348,12 @@ def create_resource_of_volume_if_instance_created(
 
 
 def create_marketplace_resource_for_imported_resources(
-    sender, instance: Instance, offering=None, plan=None, **kwargs
+    event: structure_events.ResourceImported,
 ):
-    utils.create_marketplace_resource_for_imported_resources(instance, offering, plan)
+    if isinstance(event.resource, Instance | Volume | Tenant):
+        utils.create_marketplace_resource_for_imported_resources(
+            event.resource, event.offering, event.plan
+        )
 
 
 def import_resource_metadata_when_resource_is_created(
@@ -533,9 +537,10 @@ def synchronize_limits_when_storage_mode_is_switched(
 
 
 def import_instances_and_volumes_if_tenant_has_been_imported(
-    sender, instance: Tenant, *args, **kwargs
+    event: structure_events.ResourceImported,
 ):
-    import_instances_and_volumes_of_tenant(instance)
+    if isinstance(event.resource, Tenant):
+        import_instances_and_volumes_of_tenant(event.resource)
 
 
 def import_instances_and_volumes_when_tenant_is_pulled(

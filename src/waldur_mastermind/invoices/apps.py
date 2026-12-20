@@ -9,8 +9,9 @@ class InvoiceConfig(AppConfig):
     verbose_name = "Invoices"
 
     def ready(self):
+        from waldur_core.core import events as domain_events
+        from waldur_core.structure import events as structure_events
         from waldur_core.structure import models as structure_models
-        from waldur_core.structure import signals as structure_signals
         from waldur_mastermind.invoices import checks  # noqa: F401
 
         from . import handlers, models
@@ -68,9 +69,9 @@ class InvoiceConfig(AppConfig):
             dispatch_uid="waldur_mastermind.invoices.update_invoice_item_on_project_name_update",
         )
 
-        structure_signals.project_moved.connect(
+        domain_events.subscribe_in_transaction(
+            structure_events.ProjectMoved,
             handlers.projects_customer_has_been_changed,
-            sender=structure_models.Project,
             dispatch_uid="waldur_mastermind.invoices.projects_customer_has_been_changed",
         )
 
@@ -142,7 +143,6 @@ class InvoiceConfig(AppConfig):
             dispatch_uid="waldur_mastermind.invoices.create_initial_revision_Invoice",
         )
 
-        from waldur_core.core import events as domain_events
         from waldur_core.permissions.pat_filtering import register_pat_filter
         from waldur_core.structure import hooks as structure_hooks
         from waldur_mastermind.marketplace.resources import events as resource_events

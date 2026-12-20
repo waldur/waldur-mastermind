@@ -13,8 +13,7 @@ class InfosystemConfig(AppConfig):
             register_role_change_guard,
             register_role_event_describer,
         )
-        from waldur_core.structure import models as structure_models
-        from waldur_core.structure import signals as structure_signals
+        from waldur_core.structure import events as structure_events
         from waldur_mastermind.marketplace import dependents as marketplace_dependents
 
         from . import dependents, filters, handlers, models, pat_templates
@@ -69,8 +68,8 @@ class InfosystemConfig(AppConfig):
                 sender=model.security_groups.through,
                 dispatch_uid=f"waldur_mastermind.infosystem.redetect_on_{model.__name__}_groups",
             )
-        structure_signals.project_moved.connect(
+        domain_events.subscribe_in_transaction(
+            structure_events.ProjectMoved,
             handlers.retire_environments_of_moved_project,
-            sender=structure_models.Project,
             dispatch_uid="waldur_mastermind.infosystem.retire_infosystems_of_moved_project",
         )

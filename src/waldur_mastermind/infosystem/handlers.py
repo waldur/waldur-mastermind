@@ -14,6 +14,7 @@ from waldur_core.permissions.utils import (
     get_update_permission,
     has_permission,
 )
+from waldur_core.structure import events as structure_events
 from waldur_mastermind.marketplace.resources import events as resource_events
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_openstack import models as openstack_models
@@ -67,15 +68,14 @@ def update_bindings_on_resource_change(event):
     bindings.sync_resource(resource)
 
 
-def retire_environments_of_moved_project(
-    sender, project, old_customer, new_customer, **kwargs
-):
+def retire_environments_of_moved_project(event: structure_events.ProjectMoved):
     """An infosystem limited to a project that moves to another organisation
     no longer has resources of its own organisation behind it. It is retired
     and its bindings end; it keeps its project so that it does not widen to
     the whole organisation, and the views keep it out of sight of the new
     organisation's members. The project's resources also leave the old
     organisation's other infosystems, and may be taken by the new one's."""
+    project, old_customer = event.project, event.old_customer
     environments = models.InfosystemEnvironment.objects.filter(
         project=project, customer=old_customer
     )

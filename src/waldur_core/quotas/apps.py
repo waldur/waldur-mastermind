@@ -12,9 +12,9 @@ class QuotasConfig(AppConfig):
     verbose_name = "Quotas"
 
     def ready(self):
+        from waldur_core.core import events as domain_events
         from waldur_core.quotas import handlers, utils
-        from waldur_core.structure import models as structure_models
-        from waldur_core.structure import signals as structure_signals
+        from waldur_core.structure import events as structure_events
 
         QuotaUsage = self.get_model("QuotaUsage")
 
@@ -50,9 +50,9 @@ class QuotasConfig(AppConfig):
             dispatch_uid="waldur_core.quotas.handle_aggregated_quotas_pre_delete",
         )
 
-        structure_signals.project_moved.connect(
+        domain_events.subscribe_in_transaction(
+            structure_events.ProjectMoved,
             handlers.projects_customer_has_been_changed,
-            sender=structure_models.Project,
             dispatch_uid="waldur_core.quotas.projects_customer_has_been_changed",
         )
 

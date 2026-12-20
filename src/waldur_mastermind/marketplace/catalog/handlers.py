@@ -6,6 +6,7 @@ from waldur_core.configuration import config
 from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions import models as permission_models
+from waldur_core.structure import events as structure_events
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.common.utils import price_has_changed
 from waldur_mastermind.marketplace.catalog import events as catalog_events
@@ -115,9 +116,11 @@ def delete_service_setting_when_offering_is_deleted(
 
 
 def update_customer_of_offering_if_project_has_been_moved(
-    sender, project, old_customer, new_customer, **kwargs
+    event: structure_events.ProjectMoved,
 ):
     """Update the customer of an offering if the project has been moved."""
+    project = event.project
+    old_customer, new_customer = event.old_customer, event.new_customer
     for offering in catalog_models.Offering.objects.filter(
         project=project, customer=old_customer
     ):
