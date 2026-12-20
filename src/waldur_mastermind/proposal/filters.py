@@ -15,6 +15,7 @@ from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.fixtures import CallRole
 from waldur_mastermind.proposal.enums import (
     CallStates,
+    PickApprovalStates,
     PostAwardStatuses,
     ProposalRunStates,
     ProposalStates,
@@ -684,6 +685,13 @@ class ProposalRoleAssignmentFilter(django_filters.FilterSet):
     )
     is_active = django_filters.BooleanFilter(
         field_name="revoked_at", lookup_expr="isnull", widget=BooleanWidget
+    )
+    round_uuid = core_filters.RelatedUUIDFilter(
+        view_name="call-round-detail", field_name="proposal__round__uuid"
+    )
+    approval_state = django_filters.ChoiceFilter(
+        choices=PickApprovalStates.CHOICES,
+        label="Where a pick waiting for a call manager's approval stands",
     )
 
     class Meta:

@@ -37,7 +37,11 @@ from waldur_mastermind.proposal import (
     round_schedule,
     workflow_description,
 )
-from waldur_mastermind.proposal.enums import CallStates, RoundLifecycleStates
+from waldur_mastermind.proposal.enums import (
+    CallStates,
+    PickApprovalStates,
+    RoundLifecycleStates,
+)
 from waldur_mastermind.proposal.permissions import configurable_call_ids
 from waldur_mastermind.proposal.working_calendar import WorkingCalendar
 
@@ -217,9 +221,13 @@ class _Participation:
             )
         )
         assignments = {}
-        for call_id, key, is_lead in models.ProposalRoleAssignment.objects.filter(
-            user=user, revoked_at__isnull=True
-        ).values_list("proposal__round__call_id", "role__key", "is_lead"):
+        for call_id, key, is_lead in (
+            models.ProposalRoleAssignment.objects.filter(
+                user=user, revoked_at__isnull=True
+            )
+            .exclude(approval_state=PickApprovalStates.PROPOSED)
+            .values_list("proposal__round__call_id", "role__key", "is_lead")
+        ):
             keys = assignments.setdefault(call_id, set())
             keys.add(f"{workflow_description.ROLE_PREFIX}{key}")
             if is_lead:

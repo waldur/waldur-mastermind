@@ -57,6 +57,7 @@ from waldur_mastermind.proposal import permissions as proposal_permissions
 from waldur_mastermind.proposal.enums import (
     CallStates,
     ContributorSources,
+    PickApprovalStates,
     ProposalStates,
     RequestedOfferingStates,
     ResponsibleRoles,
@@ -723,9 +724,11 @@ def discussion_ids_for_user(user):
             ).values("call_id")
         )
     ).values("pk")
-    held = models.ProposalRoleAssignment.objects.filter(
-        user=user, revoked_at__isnull=True
-    ).values("proposal_id")
+    held = (
+        models.ProposalRoleAssignment.objects.filter(user=user, revoked_at__isnull=True)
+        .exclude(approval_state=PickApprovalStates.PROPOSED)
+        .values("proposal_id")
+    )
     contributed = models.StepContribution.objects.filter(
         Q(contributor=user) | Q(delegate=user)
     ).values("proposal_step_id")

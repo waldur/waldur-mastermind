@@ -76,6 +76,7 @@ from waldur_mastermind.proposal.enums import (
     COIStatuses,
     COITypes,
     EvaluationStart,
+    ExpertAvailabilityAnswers,
     ExpertiseProficiencyLevels,
     FinancialInterestAmountRanges,
     FinancialInterestEntityTypes,
@@ -84,6 +85,7 @@ from waldur_mastermind.proposal.enums import (
     MatchingAlgorithms,
     OrderAuthors,
     PanelReads,
+    PickApprovalStates,
     ProposalDisclosureLevels,
     ProposalFieldStates,
     ProposalStates,
@@ -759,6 +761,36 @@ class Call(
             "submitted proposal of the rounds they sit for, or only those "
             "routed to a panel they sit on. The panel chair and vice-chair "
             "seats read every proposal of their round either way."
+        ),
+    )
+    evaluators_need_availability = models.BooleanField(
+        default=False,
+        help_text=(
+            "An evaluator role held through the members of the proposal's "
+            "panel (a rapporteur, say) is given only to members available "
+            "for the proposal's round: as the call's managers decided it, "
+            "else as the expert answered it. Without an answer or a decision "
+            "a member is not available."
+        ),
+    )
+    evaluator_picks_need_approval = models.BooleanField(
+        default=False,
+        help_text=(
+            "An evaluator picked by anyone but the call's managers (the panel "
+            "chair completing an assignment step, say) stays proposed, with "
+            "no access to the proposal, until a call manager approves the "
+            "pick; a rejected pick goes back to whoever made it with the "
+            "reason. Off: a pick takes effect at once."
+        ),
+    )
+    evaluator_workload_limit = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1)],
+        help_text=(
+            "How many proposals of one round an expert may hold an evaluator "
+            "role on before the picker warns of their workload. Empty: no "
+            "warning. Nothing is refused."
         ),
     )
 
@@ -1646,6 +1678,77 @@ class ExpertContract(TimeStampedModel, core_models.UuidMixin):
     @property
     def is_signed(self) -> bool:
         return self.signed_on is not None
+
+
+class ExpertAvailability(TimeStampedModel, core_models.UuidMixin):
+    """Whether an expert is available to evaluate a round's proposals.
+
+    The expert answers it themselves, and the call's managers may confirm or
+    override the answer: their decision, when they made one, is what counts
+    (``is_available``). On a call that ``evaluators_need_availability``, only
+    an available panel member is offered, and given, an evaluator role held
+    through the proposal's panel (``expert_availability``).
+    """
+
+    class Permissions:
+        customer_path = "round__call__manager__customer"
+
+    round = models.ForeignKey(
+        "Round", on_delete=models.CASCADE, related_name="expert_availability"
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="expert_availability",
+    )
+    expert_answer = models.CharField(
+        max_length=20,
+        choices=ExpertAvailabilityAnswers.CHOICES,
+        blank=True,
+        help_text="The expert's own answer; empty until they give one.",
+    )
+    expert_note = models.TextField(blank=True)
+    expert_answered_at = models.DateTimeField(null=True, blank=True)
+    office_decision = models.CharField(
+        max_length=20,
+        choices=ExpertAvailabilityAnswers.CHOICES,
+        blank=True,
+        help_text=(
+            "The call managers' decision, which overrides the expert's answer; "
+            "empty while they leave it to the expert."
+        ),
+    )
+    office_note = models.TextField(blank=True)
+    office_decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    office_decided_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["round", "user", "id"]
+        verbose_name_plural = _("Expert availability")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["round", "user"], name="proposal_expert_availability_unique"
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.user} for {self.round}"
+
+    @property
+    def effective_answer(self) -> str:
+        """The decision of the call's managers when made, else the expert's
+        own answer; empty when neither is given."""
+        return self.office_decision or self.expert_answer
+
+    @property
+    def is_available(self) -> bool:
+        return self.effective_answer == ExpertAvailabilityAnswers.AVAILABLE
 
 
 class CallOwnedForm(models.Model):
@@ -6482,6 +6585,29 @@ class ProposalRoleAssignment(
             "declaration is all there is."
         ),
     )
+    approval_state = models.CharField(
+        max_length=10,
+        choices=PickApprovalStates.CHOICES,
+        default=PickApprovalStates.NOT_REQUIRED,
+        blank=True,
+        help_text=(
+            "On a call whose picks wait for a call manager's approval: "
+            "proposed until approved, when the pick takes effect, or rejected, "
+            "when it is revoked with the reason. Empty for a pick that needed "
+            "no approval."
+        ),
+    )
+    approval_decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    approval_decided_at = models.DateTimeField(null=True, blank=True)
+    approval_reason = models.TextField(
+        blank=True, help_text="Why the pick was rejected, for whoever made it."
+    )
 
     class Meta:
         ordering = ["created", "id"]
@@ -6509,9 +6635,19 @@ class ProposalRoleAssignment(
         return self.revoked_at is None
 
     @property
+    def is_proposed(self) -> bool:
+        """A pick waiting for a call manager's approval: it gives nothing
+        yet."""
+        return (
+            self.revoked_at is None
+            and self.approval_state == PickApprovalStates.PROPOSED
+        )
+
+    @property
     def awaits_coi_confirmation(self) -> bool:
         return (
             self.revoked_at is None
+            and not self.is_proposed
             and self.coi_confirmation_required
             and self.coi_confirmed_at is None
         )

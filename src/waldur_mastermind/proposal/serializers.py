@@ -117,12 +117,14 @@ from waldur_mastermind.proposal.enums import (
     DelegationTargets,
     EligibilityReasonCodes,
     EvaluationStart,
+    ExpertAvailabilityAnswers,
     NonWorkingDayKinds,
     NotificationRuleRecipients,
     NotificationRuleTriggers,
     OnNegativeOutcomes,
     OrderAuthors,
     OutcomeSets,
+    PickApprovalStates,
     PostAwardStatuses,
     ProposalFieldStates,
     ProposalRunStates,
@@ -4672,6 +4674,9 @@ class ProtectedCallSerializer(PublicCallSerializer):
             "team_rounds",
             "requires_expert_contract",
             "panel_reads",
+            "evaluators_need_availability",
+            "evaluator_picks_need_approval",
+            "evaluator_workload_limit",
             "proposal_slug_template",
             "project_description_template",
             "user_email_patterns",
@@ -12425,6 +12430,20 @@ class ProposalRoleAssignmentSerializer(serializers.ModelSerializer):
     assigned_in_step_name = serializers.SerializerMethodField()
     revoked_by_full_name = serializers.SerializerMethodField()
     is_active = serializers.BooleanField(read_only=True)
+    approval_state = serializers.ChoiceField(
+        choices=PickApprovalStates.CHOICES,
+        read_only=True,
+        help_text=(
+            "On a call whose picks wait for a call manager's approval: "
+            "proposed, approved or rejected. Empty for a pick that needed no "
+            "approval. A proposed pick gives no access yet."
+        ),
+    )
+    approval_decided_by_full_name = serializers.SerializerMethodField()
+    approval_reason = serializers.CharField(
+        read_only=True,
+        help_text="Why the call's managers rejected the pick, for whoever made it.",
+    )
     coi_confirmation_required = serializers.BooleanField(
         read_only=True, allow_null=True
     )
@@ -12504,6 +12523,10 @@ class ProposalRoleAssignmentSerializer(serializers.ModelSerializer):
             "coi_declaration_only",
             "coi_declaration_text",
             "is_active",
+            "approval_state",
+            "approval_decided_at",
+            "approval_decided_by_full_name",
+            "approval_reason",
             "awaits_coi_confirmation",
             "awaits_expert_contract",
             "has_standing_conflict",
@@ -12568,6 +12591,18 @@ class ProposalRoleAssignmentSerializer(serializers.ModelSerializer):
     def get_revoked_by_full_name(self, obj):
         return obj.revoked_by.full_name if obj.revoked_by else None
 
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_approval_decided_by_full_name(self, obj):
+        return obj.approval_decided_by.full_name if obj.approval_decided_by else None
+
+
+class ProposalRolePickRejectSerializer(serializers.Serializer):
+    assignment_uuid = serializers.UUIDField()
+    reason = serializers.CharField(
+        max_length=2000,
+        help_text="Why the pick is rejected; whoever made it reads it.",
+    )
+
 
 class ProposalRoleAssignSerializer(serializers.Serializer):
     role_uuid = serializers.UUIDField(help_text="The call's evaluator role.")
@@ -12618,6 +12653,189 @@ class ProposalRoleCandidateSerializer(serializers.Serializer):
             "Without a reviewer profile no conflict can be on record: the "
             "user is checked by their own declaration only."
         )
+    )
+    availability = serializers.ChoiceField(
+        choices=ExpertAvailabilityAnswers.CHOICES,
+        allow_null=True,
+        help_text=(
+            "Whether the expert is available for the proposal's round: as "
+            "the call's managers decided it, else as the expert answered it. "
+            "Null without either."
+        ),
+    )
+    availability_set_by_office = serializers.BooleanField(
+        help_text="The call's managers decided the availability, not the expert."
+    )
+    round_count = serializers.IntegerField(
+        help_text=(
+            "How many proposals of the round the expert holds the role on, "
+            "picks waiting for approval included."
+        )
+    )
+    round_lead_count = serializers.IntegerField(
+        help_text="Of those, how many as the role's lead."
+    )
+    round_second_count = serializers.IntegerField(
+        help_text="Of those, how many not as the lead."
+    )
+    workload_limit = serializers.IntegerField(
+        allow_null=True,
+        help_text="The call's workload limit per round; null for none.",
+    )
+    workload_warning = serializers.BooleanField(
+        help_text=(
+            "The expert already holds the role on as many proposals of the "
+            "round as the call's workload limit: another pick takes them "
+            "above it. Nothing is refused."
+        )
+    )
+
+
+class ExpertPanelRefSerializer(serializers.Serializer):
+    uuid = serializers.UUIDField(format="hex")
+    name = serializers.CharField()
+    is_chair = serializers.BooleanField()
+
+
+class ExpertAvailabilitySerializer(serializers.Serializer):
+    """An expert's availability for a round, as they answered it and as the
+    call's managers decided it."""
+
+    round_uuid = serializers.UUIDField(format="hex")
+    round_name = serializers.CharField()
+    round_cutoff_time = serializers.DateTimeField(allow_null=True)
+    round_lifecycle_state = serializers.CharField(allow_null=True)
+    call_uuid = serializers.UUIDField(format="hex")
+    call_name = serializers.CharField()
+    user_uuid = serializers.UUIDField(format="hex")
+    user_full_name = serializers.CharField()
+    panels = ExpertPanelRefSerializer(
+        many=True, help_text="The call's panels the expert chairs or sits on."
+    )
+    expert_answer = serializers.ChoiceField(
+        choices=ExpertAvailabilityAnswers.CHOICES,
+        allow_null=True,
+        help_text="The expert's own answer; null until they give one.",
+    )
+    expert_note = serializers.CharField(allow_blank=True)
+    expert_answered_at = serializers.DateTimeField(allow_null=True)
+    office_decision = serializers.ChoiceField(
+        choices=ExpertAvailabilityAnswers.CHOICES,
+        allow_null=True,
+        help_text=(
+            "The call managers' decision, which counts over the expert's "
+            "answer; null while they leave it to the expert."
+        ),
+    )
+    office_note = serializers.CharField(allow_blank=True)
+    office_decided_at = serializers.DateTimeField(allow_null=True)
+    office_decided_by_full_name = serializers.CharField(allow_null=True)
+    is_available = serializers.BooleanField(
+        help_text="The decision when made, else the answer: available or not."
+    )
+
+
+class ExpertAvailabilityAnswerSerializer(serializers.Serializer):
+    round_uuid = serializers.UUIDField(help_text="The round (cut-off) answered for.")
+    available = serializers.BooleanField()
+    note = serializers.CharField(max_length=2000, required=False, allow_blank=True)
+
+
+class ExpertAvailabilityDecisionSerializer(serializers.Serializer):
+    round_uuid = serializers.UUIDField(help_text="A round of the call.")
+    user_uuid = serializers.UUIDField(help_text="A panel member of the round.")
+    decision = serializers.ChoiceField(
+        choices=ExpertAvailabilityAnswers.CHOICES,
+        allow_null=True,
+        allow_blank=True,
+        help_text=(
+            "available or unavailable, over the expert's own answer; null or "
+            "empty leaves it to the expert's answer again."
+        ),
+    )
+    note = serializers.CharField(max_length=2000, required=False, allow_blank=True)
+
+
+class PanelAssignmentSummaryHoldingSerializer(serializers.Serializer):
+    proposal_uuid = serializers.UUIDField(format="hex")
+    proposal_name = serializers.CharField()
+    proposal_slug = serializers.CharField()
+    role_uuid = serializers.UUIDField(format="hex")
+    role_name = serializers.CharField()
+    is_lead = serializers.BooleanField()
+    approval_state = serializers.ChoiceField(choices=PickApprovalStates.CHOICES)
+
+
+class PanelAssignmentSummaryExpertSerializer(serializers.Serializer):
+    user_uuid = serializers.UUIDField(format="hex")
+    full_name = serializers.CharField()
+    panel_uuid = serializers.UUIDField(format="hex")
+    panel_name = serializers.CharField()
+    is_chair = serializers.BooleanField()
+    availability = serializers.ChoiceField(
+        choices=ExpertAvailabilityAnswers.CHOICES, allow_null=True
+    )
+    availability_set_by_office = serializers.BooleanField()
+    round_count = serializers.IntegerField()
+    round_lead_count = serializers.IntegerField()
+    round_second_count = serializers.IntegerField()
+    workload_limit = serializers.IntegerField(allow_null=True)
+    workload_warning = serializers.BooleanField()
+    holdings = PanelAssignmentSummaryHoldingSerializer(many=True)
+
+
+class PanelAssignmentSummaryGapSerializer(serializers.Serializer):
+    proposal_uuid = serializers.UUIDField(format="hex")
+    proposal_name = serializers.CharField()
+    proposal_slug = serializers.CharField()
+    panel_uuid = serializers.UUIDField(format="hex")
+    panel_name = serializers.CharField()
+    role_uuid = serializers.UUIDField(format="hex")
+    role_name = serializers.CharField()
+    holders = serializers.IntegerField(
+        help_text="Holders not revoked, picks waiting for approval included."
+    )
+    min_holders = serializers.IntegerField()
+    proposed = serializers.IntegerField(help_text="Picks waiting for approval.")
+    missing_holders = serializers.IntegerField()
+    missing_lead = serializers.BooleanField()
+
+
+class PanelAssignmentSummaryConflictSerializer(serializers.Serializer):
+    uuid = serializers.UUIDField(format="hex")
+    proposal_uuid = serializers.UUIDField(format="hex")
+    proposal_name = serializers.CharField()
+    user_uuid = serializers.UUIDField(format="hex")
+    user_full_name = serializers.CharField()
+    coi_type = serializers.CharField()
+    severity = serializers.CharField()
+    detection_method = serializers.CharField()
+    evidence_description = serializers.CharField(allow_blank=True)
+    created = serializers.DateTimeField()
+
+
+class PanelAssignmentSummarySerializer(serializers.Serializer):
+    """Who holds the round's panel-based evaluator roles, per panel."""
+
+    round_uuid = serializers.UUIDField(format="hex")
+    round_name = serializers.CharField()
+    workload_limit = serializers.IntegerField(allow_null=True)
+    experts = PanelAssignmentSummaryExpertSerializer(many=True)
+    gaps = PanelAssignmentSummaryGapSerializer(
+        many=True,
+        help_text=(
+            "Proposals of the panel short of a role's required holders, or "
+            "without its lead."
+        ),
+    )
+    pending_conflicts = PanelAssignmentSummaryConflictSerializer(
+        many=True,
+        allow_null=True,
+        help_text=(
+            "Conflicts of interest recorded and not yet reviewed (pending) "
+            "between the panel's experts and its proposals of the round. "
+            "Null for a reader not overseeing the call."
+        ),
     )
 
 

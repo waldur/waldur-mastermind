@@ -72,8 +72,10 @@ from waldur_mastermind.proposal.enums import (
     COITypes,
     ContributionOutcomes,
     EligibilityReasonCodes,
+    ExpertAvailabilityAnswers,
     MatchingAlgorithms,
     NonWorkingDayKinds,
+    PickApprovalStates,
     ProposalFieldStates,
     ProposalReviewerSuggestionStatuses,
     ProposalStates,
@@ -239,6 +241,10 @@ SPECTACULAR_SETTINGS = {
         "ApplicantVisibilityTimingEnum": ApplicantVisibilityTimings.CHOICES,
         # A step's discussion, on a proposal's step and on a round step.
         "StepDiscussionStateEnum": StepDiscussionStates.CHOICES,
+        # An expert's availability for a round, as answered and as decided.
+        "ExpertAvailabilityEnum": ExpertAvailabilityAnswers.CHOICES,
+        # A pick of an evaluator waiting for a call manager's approval.
+        "PickApprovalStateEnum": PickApprovalStates.CHOICES,
         # Why a caller may not apply to a call; would otherwise be a generic
         # CodeEnum.
         "EligibilityReasonCodeEnum": EligibilityReasonCodes.CHOICES,

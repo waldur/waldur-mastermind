@@ -56,6 +56,7 @@ from waldur_mastermind.proposal.enums import (
     AssignmentItemStatuses,
     CallStates,
     ContributorSources,
+    PickApprovalStates,
     ProposalRunStates,
     ProposalStates,
     RequestedOfferingStates,
@@ -1434,6 +1435,11 @@ def _coi_confirmation_tasks(standing):
                     revoked_at__isnull=True,
                     coi_confirmation_required=True,
                     coi_confirmed_at__isnull=True,
+                    # Not a pick still waiting for a call manager's approval.
+                    approval_state__in=(
+                        PickApprovalStates.NOT_REQUIRED,
+                        PickApprovalStates.APPROVED,
+                    ),
                     proposal__state__in=OPEN_PROPOSAL_STATES,
                 )
             )

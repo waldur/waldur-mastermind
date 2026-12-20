@@ -52,6 +52,7 @@ from waldur_mastermind.proposal.enums import (
     CallStates,
     ChangeRequestParts,
     ContributorSources,
+    PickApprovalStates,
     ProposalRoleEligibility,
     ProposalStates,
     RequestedOfferingStates,
@@ -1622,6 +1623,76 @@ def can_export_panel_evaluations(request, view, obj=None):
     )
 
 
+def named_round(call, raw):
+    """The round of ``call`` that the ``round_uuid`` query parameter ``raw``
+    names; None when it names none, or no round of the call."""
+    if not raw:
+        return None
+    try:
+        round_uuid = uuid.UUID(str(raw)).hex
+    except (TypeError, ValueError, AttributeError):
+        return None
+    return proposal_models.Round.objects.filter(call=call, uuid=round_uuid).first()
+
+
+def oversees_panel_assignments(request, call) -> bool:
+    """Whether the caller reads every panel's assignments of ``call``:
+    staff and support, and whoever may update the call."""
+    user = request.user
+    if has_staff_access(request) or (
+        user.is_support and check_pat_support_scope(request)
+    ):
+        return True
+    return has_permission_on_any_source(
+        request, PermissionEnum.UPDATE_CALL, call, CALL_PERMISSION_SOURCES
+    )
+
+
+def chairs_panel_in_round(user, panel, call_round) -> bool:
+    """Whether ``user`` chairs ``panel`` for ``call_round`` -- holding the
+    panel member role for it -- under a signed expert contract covering the
+    round on a call requiring one."""
+    if panel is None or call_round is None or user is None or user.is_anonymous:
+        return False
+    chair = panels.chair_of_panel(panel, call_round)
+    if chair is None or chair.pk != user.pk:
+        return False
+    return expert_contracts.is_in_force(user, call_round.call, call_round)
+
+
+@access.describes(
+    access.any_of(
+        access.staff_or_support(),
+        access.permission(PermissionEnum.UPDATE_CALL, CALL_PERMISSION_SOURCES),
+        access.custom(
+            "The chair of the call's panel named in panel_uuid, for that panel "
+            "and the round named in round_uuid; they need the panel member "
+            "role for the round and, on a call requiring one, a signed expert "
+            "contract covering it."
+        ),
+    ),
+    needs_object=True,
+)
+def can_read_panel_assignments(request, view, obj=None):
+    """Read who holds a round's panel-based evaluator roles, and its experts'
+    availability: those who may update the call, staff and support for every
+    panel; a panel's chair for their own panel alone, named in
+    ``panel_uuid``, for the round named in ``round_uuid``."""
+    if obj is None:
+        return
+    if oversees_panel_assignments(request, obj):
+        return
+    panel = export_panel(obj, request.query_params.get("panel_uuid"))
+    call_round = named_round(obj, request.query_params.get("round_uuid"))
+    if chairs_panel_in_round(request.user, panel, call_round):
+        return
+    raise exceptions.PermissionDenied(
+        "Only the call's managers and a panel's chair can read the panel's "
+        "assignments; name a panel you chair in panel_uuid and its round in "
+        "round_uuid."
+    )
+
+
 def can_act_on_active_workflow_step(request, view, obj=None):
     """ActionsPermission check for complete/reject workflow step actions,
     on the active step the request names (``step_uuid``)."""
@@ -1692,12 +1763,16 @@ def completes_call_step(user, call, call_step, round=None) -> bool:
             for call_round in call.round_set.all()
         ) or user.pk in panel_chair_ids(call)
     if role == ResponsibleRoles.PROPOSAL_ROLE:
-        assignments = proposal_models.ProposalRoleAssignment.objects.filter(
-            user=user,
-            role_id=call_step.completer_proposal_role_id,
-            proposal__round__call=call,
-            revoked_at__isnull=True,
-        ).filter(expert_contracts.in_force_q(user, "proposal__round"))
+        assignments = (
+            proposal_models.ProposalRoleAssignment.objects.filter(
+                user=user,
+                role_id=call_step.completer_proposal_role_id,
+                proposal__round__call=call,
+                revoked_at__isnull=True,
+            )
+            .exclude(approval_state=PickApprovalStates.PROPOSED)
+            .filter(expert_contracts.in_force_q(user, "proposal__round"))
+        )
         if round is not None:
             assignments = assignments.filter(proposal__round=round)
         return assignments.exists()
@@ -2070,8 +2145,38 @@ def may_move_lead(user, proposal, role, to_assignment=None) -> bool:
 
 def may_revoke_holder(user, proposal, assignment) -> bool:
     """Whether ``user`` may take ``assignment`` away: those changing any
-    holder, and a peer their own."""
-    return user_changes_any_holder(user, proposal) or assignment.user_id == user.id
+    holder, a peer their own, and whoever made a pick still waiting for a
+    call manager's approval that pick -- to pick someone else."""
+    return (
+        user_changes_any_holder(user, proposal)
+        or assignment.user_id == user.id
+        or (assignment.is_proposed and assignment.assigned_by_id == user.id)
+    )
+
+
+def pick_needs_approval(user, proposal) -> bool:
+    """Whether a pick ``user`` makes on ``proposal`` waits for a call
+    manager's approval: on a call asking for it, a pick by anyone but those
+    changing any holder -- the panel chair completing an assignment step,
+    say."""
+    return proposal.round.call.evaluator_picks_need_approval and not (
+        user_changes_any_holder(user, proposal)
+    )
+
+
+def can_decide_evaluator_picks(request, view, obj=None):
+    """Approve or reject a pick waiting for approval: staff and those
+    overseeing the proposal's call, never from its applicant team
+    (``user_changes_any_holder``)."""
+    if obj is None:
+        return
+    if not user_changes_any_holder(request.user, obj):
+        raise exceptions.PermissionDenied(
+            "Only the call's managers approve or reject a pick."
+        )
+
+
+can_decide_evaluator_picks.sources = ["*"]
 
 
 def user_can_view_proposal_roles(user, proposal) -> bool:

@@ -165,6 +165,39 @@ class ProposalRoleEligibility:
     )
 
 
+class ExpertAvailabilityAnswers:
+    """Whether an expert is available to evaluate a round's proposals, as
+    they answer it themselves or as the call's managers decide it."""
+
+    AVAILABLE = "available"
+    UNAVAILABLE = "unavailable"
+
+    CHOICES = (
+        (AVAILABLE, "Available"),
+        (UNAVAILABLE, "Not available"),
+    )
+
+
+class PickApprovalStates:
+    """Where a pick of an evaluator stands on a call whose picks wait for a
+    call manager's approval (``Call.evaluator_picks_need_approval``).
+
+    Empty for a pick that needed no approval: it took effect when made.
+    """
+
+    NOT_REQUIRED = ""
+    PROPOSED = "proposed"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+    CHOICES = (
+        (NOT_REQUIRED, "Not required"),
+        (PROPOSED, "Proposed"),
+        (APPROVED, "Approved"),
+        (REJECTED, "Rejected"),
+    )
+
+
 class NotificationRuleTriggers:
     """Workflow events a call's notification rule can react to."""
 
