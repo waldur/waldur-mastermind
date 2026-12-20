@@ -3805,6 +3805,14 @@ class ProviderRequestedOfferingSerializer(NestedRequestedOfferingSerializer):
             "to open, else the one that ended last."
         )
     )
+    rounds = NestedRoundSerializer(
+        many=True,
+        read_only=True,
+        help_text=(
+            "The rounds whose proposals may request the offering. Empty: every "
+            "round of the call."
+        ),
+    )
     proposals_count = serializers.SerializerMethodField(
         help_text="Proposals, past their draft, requesting the offering in this call."
     )
@@ -3846,6 +3854,7 @@ class ProviderRequestedOfferingSerializer(NestedRequestedOfferingSerializer):
             "call_state",
             "call",
             "current_round",
+            "rounds",
             "proposals_count",
             "offering_managers_count",
             "team_steps_count",
@@ -3916,9 +3925,13 @@ class ProviderRequestedOfferingSerializer(NestedRequestedOfferingSerializer):
 
     @extend_schema_field(CallPoolSummarySerializer(many=True))
     def get_pools(self, requested_offering):
-        pools = models.CallResourcePool.objects.filter(
-            offering_component__requested_offering=requested_offering
-        ).select_related("offering_component", "round")
+        # Read through the rules, which the provider list prefetches with
+        # their pools, so a page costs no query per row.
+        pools = [
+            pool
+            for rule in requested_offering.component_rules.all()
+            for pool in rule.pools.all()
+        ]
         return CallPoolSummarySerializer(pools, many=True).data
 
 

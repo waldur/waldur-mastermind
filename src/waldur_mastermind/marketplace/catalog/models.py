@@ -11,7 +11,8 @@ from django.core.validators import (
     RegexValidator,
 )
 from django.db import models
-from django.db.models import Index, Q
+from django.db.models import Index, Prefetch, Q, Subquery
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
@@ -1927,6 +1928,36 @@ class PlanComponent(LoggableMixin, models.Model):
             "price",
             "future_price",
         )
+
+
+def with_plan_serialization_hints(queryset):
+    """Preload what BasePlanSerializer reads for every plan.
+
+    Six of its method fields iterate ``plan.components.all()`` and dereference
+    ``component``, and ``get_resources_count`` counts resources per plan, so
+    without this the cost grows with plans x components. Its plan URL reads
+    the offering, so that comes along too.
+
+    Apply it to the plan queryset itself -- directly, or as the queryset of a
+    ``Prefetch("plan", ...)`` on rows that point at a plan: a ``.filter()``
+    discards any prefetch cache built further up.
+    """
+    resources_count = offering_resources.get().plan_resource_count_subquery()
+    return (
+        queryset.select_related("offering")
+        .prefetch_related(
+            Prefetch(
+                "components",
+                queryset=PlanComponent.objects.select_related("component"),
+            ),
+            "organization_groups",
+        )
+        .annotate(
+            # Subquery yields NULL when a plan has no resources; the .count()
+            # this replaces yielded 0.
+            resources_count=Coalesce(Subquery(resources_count), 0),
+        )
+    )
 
 
 class Screenshot(

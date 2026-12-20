@@ -12996,10 +12996,37 @@ class ProviderRequestedOfferingViewSet(FacetsMixin, ReadOnlyActionsViewSet):
                 "call__manager__customer",
                 "offering__customer",
                 "offering__category",
-                "plan",
                 "created_by",
+                "default_delegate",
+                "request_checklist",
             )
-            .prefetch_related("call__round_set", "offering__components")
+            .prefetch_related(
+                "call__round_set",
+                Prefetch(
+                    "rounds", queryset=models.Round.objects.order_by("start_time")
+                ),
+                "offering__components",
+                # What the plan details read of every plan: its prices,
+                # quotas, resources and URL; and the offering's components,
+                # which resolve how the plan bills each one.
+                Prefetch(
+                    "plan",
+                    queryset=catalog_models.with_plan_serialization_hints(
+                        catalog_models.Plan.objects.all()
+                    ).prefetch_related("offering__components"),
+                ),
+                Prefetch(
+                    "component_rules",
+                    queryset=models.CallOfferingComponent.objects.prefetch_related(
+                        Prefetch(
+                            "pools",
+                            queryset=models.CallResourcePool.objects.select_related(
+                                "round"
+                            ),
+                        )
+                    ),
+                ),
+            )
         )
 
     @extend_schema(
