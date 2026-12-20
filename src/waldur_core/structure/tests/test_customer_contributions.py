@@ -34,7 +34,7 @@ CONTRIBUTED_FIELDS = (
 
 
 @override_config(AFFILIATES_ENABLED=True, WALDUR_SUPPORT_PROVIDER_ROUTING_ENABLED=True)
-class CustomerContributionsTest(test.APITransactionTestCase):
+class CustomerContributionsTest(test.APITestCase):
     PAGE_SIZES = (2, 8)
 
     def setUp(self):
@@ -55,7 +55,7 @@ class CustomerContributionsTest(test.APITransactionTestCase):
                 project=project, value=Decimal(30)
             )
             invoices_models.CustomerAffiliate.objects.create(
-                customer=structure_factories.CustomerFactory(),
+                customer=structure_factories.CustomerFactory(name=f"referred-{i:02d}"),
                 affiliate=customer,
                 fee_percent=Decimal(5),
             )

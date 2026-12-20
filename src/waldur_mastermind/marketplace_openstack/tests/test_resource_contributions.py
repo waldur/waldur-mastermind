@@ -32,7 +32,7 @@ MARKETPLACE_FIELDS = (
 )
 
 
-class OpenStackResourceContributionsTest(test.APITransactionTestCase):
+class OpenStackResourceContributionsTest(test.APITestCase):
     PAGE_SIZES = (2, 6)
 
     def setUp(self):

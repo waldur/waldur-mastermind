@@ -17,7 +17,7 @@ from waldur_mastermind.proposal.tests import factories as proposal_factories
 from waldur_mastermind.support.tests import factories as support_factories
 
 
-class OrderContributionsTest(test.APITransactionTestCase):
+class OrderContributionsTest(test.APITestCase):
     PAGE_SIZES = (2, 6)
 
     def setUp(self):
