@@ -997,7 +997,7 @@ class SlurmPeriodicUsagePolicySerializer(OfferingUsagePolicySerializer):
         )
         policy = super().save(**kwargs)
         if previous is not None:
-            self._lift_removed_slurm_actions(previous, policy)
+            self.lift_removed_slurm_actions(previous, policy)
             # An edit of `apply_to_all` or the groups can drop resources from
             # the policy; it lifts the flags it set on them.
             groups = set(policy.organization_groups.values_list("pk", flat=True))
@@ -1012,7 +1012,7 @@ class SlurmPeriodicUsagePolicySerializer(OfferingUsagePolicySerializer):
         return policy
 
     @staticmethod
-    def _lift_removed_slurm_actions(previous, policy):
+    def lift_removed_slurm_actions(previous, policy):
         """Lift what the SLURM actions an edit removed were holding.
 
         They have no reset method, so the cost-policy edit path

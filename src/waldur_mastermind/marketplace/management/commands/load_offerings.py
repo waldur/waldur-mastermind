@@ -1,11 +1,9 @@
 import os
 
-import yaml
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from waldur_core.core.models import User
-from waldur_core.core.yaml_utils import load_yaml
 from waldur_mastermind.marketplace.catalog import services as catalog_services
 
 
@@ -73,15 +71,10 @@ class Command(BaseCommand):
                 f"{', '.join(catalog_services.PRUNE_MODES)}."
             )
         try:
-            with open(path, encoding="utf-8") as catalogue_file:
-                entries = load_yaml(catalogue_file.read())
-        except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
+            entries = catalog_services.read_offering_catalogue(path)
+        except catalog_services.CatalogueFileError as e:
             # Nothing is written or removed from a file that cannot be read.
-            raise CommandError(f"Cannot read {path}: {e}")
-        if entries is None:
-            entries = []
-        if not isinstance(entries, list):
-            raise CommandError(f"{path} must hold a list of offerings.")
+            raise CommandError(str(e))
 
         user = None
         if options["user"]:
@@ -89,7 +82,7 @@ class Command(BaseCommand):
             if user is None:
                 raise CommandError(f"No user is named {options['user']}.")
 
-        source = options["source"] or os.path.basename(path)
+        source = options["source"] or catalog_services.catalogue_source(path)
         with transaction.atomic():
             report = catalog_services.load_offering_catalogue(
                 entries,
@@ -131,9 +124,4 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING(warning))
         for error in report.errors:
             self.stdout.write(self.style.ERROR(error))
-        self.stdout.write(
-            f"{len(report.created)} created, {len(report.updated)} updated, "
-            f"{len(report.unchanged)} unchanged, {len(report.removed)} removed "
-            f"from the file, {len(report.archived)} archived, "
-            f"{len(report.deleted)} deleted, {len(report.errors)} errors."
-        )
+        self.stdout.write(report.summary())

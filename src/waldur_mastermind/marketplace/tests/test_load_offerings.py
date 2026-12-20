@@ -2,6 +2,7 @@ import copy
 import os
 import tempfile
 from unittest import mock
+from uuid import UUID
 
 import yaml
 from django.core.management import CommandError, call_command
@@ -30,6 +31,7 @@ from waldur_mastermind.marketplace.tests.test_derived_limits import (
     DATABASE_OPTIONS,
     PAIRED_RESOURCE_OPTIONS,
 )
+from waldur_mastermind.policy import models as policy_models
 
 States = models.Offering.States
 UUID_1 = "f3000000000000000000000000000001"
@@ -1072,3 +1074,539 @@ class ImportOntoExistingOfferingTest(TestCase):
 
         own = structure_factories.ProjectFactory(customer=self.offering.customer)
         self.assertEqual(self.import_document(project=own).offering.project, own)
+
+
+POLICY_SECTION = "slurm_periodic_usage_policy"
+PROVIDER_UUID = "f3000000000000000000000000000101"
+SERVICE_PROVIDER_UUID = "f3000000000000000000000000000102"
+CATEGORY_UUID = "f3000000000000000000000000000103"
+
+NODE_HOURS_POLICY = {
+    "actions": "notify_organization_owners,request_slurm_resource_pausing",
+    "apply_to_all": True,
+    "limit_type": "GrpTRESMins",
+    "grace_ratio": 0.3,
+    "carryover_enabled": False,
+    "component_limits_set": [{"type": "node", "limit": 1000}],
+}
+
+AGENT_CONFIGURATION = {
+    "order_processing_backend": "slurm",
+    "membership_sync_backend": "slurm",
+    "reporting_backend": "slurm",
+    "username_management_backend": "base",
+    "backend_settings": {
+        "default_account": "root",
+        "customer_prefix": "c-",
+        "project_prefix": "p-",
+        "allocation_prefix": "",
+        "qos_default": "normal",
+    },
+    "event_settings": {
+        "stomp_enabled": True,
+        "stomp_ws_host": "waldur-queue",
+        "stomp_ws_port": 15674,
+        "stomp_ws_path": "/ws",
+    },
+}
+
+
+def node_hours_entry(uuid=UUID_1, policy=None, **extra):
+    """A site-agent offering of node hours, limited per month, as a
+    deployment declares one of its clusters' offerings."""
+    entry = make_entry(
+        uuid=uuid,
+        name="Node hours",
+        provider={
+            "uuid": PROVIDER_UUID,
+            "name": "Emulator Site",
+            "service_provider_uuid": SERVICE_PROVIDER_UUID,
+        },
+        category={"uuid": CATEGORY_UUID, "title": "HPC"},
+        **extra,
+    )
+    document = entry["document"]
+    document["offering"].update({"type": SITE_AGENT_OFFERING, "backend_id": "beta"})
+    document["components"] = [
+        {
+            "type": "node",
+            "name": "Node hours",
+            "billing_type": BillingTypes.LIMIT,
+            "limit_period": "month",
+            "measured_unit": "node-hours",
+            "unit_factor": 60,
+        }
+    ]
+    document["plans"] = [
+        {
+            "name": "Standard",
+            "unit": "month",
+            "components": [{"component_type": "node", "price": 0}],
+        }
+    ]
+    document["agent_configuration"] = copy.deepcopy(AGENT_CONFIGURATION)
+    document[POLICY_SECTION] = copy.deepcopy(
+        NODE_HOURS_POLICY if policy is None else policy
+    )
+    return entry
+
+
+class CataloguePolicyTest(CatalogueTestCase):
+    """An entry's SLURM periodic usage policy, in the format of offering
+    templates."""
+
+    def policy(self, uuid=UUID_1):
+        return policy_models.SlurmPeriodicUsagePolicy.objects.get(
+            scope=self.offering(uuid)
+        )
+
+    def limits(self, policy):
+        return {
+            limit.component.type: limit.limit
+            for limit in policy.component_limits_set.all()
+        }
+
+    def test_creates_the_policy(self):
+        output = self.load([node_hours_entry()])
+
+        policy = self.policy()
+        self.assertEqual(policy.grace_ratio, 0.3)
+        self.assertEqual(policy.limit_type, "GrpTRESMins")
+        self.assertTrue(policy.apply_to_all)
+        self.assertEqual(
+            set(policy.actions.split(",")),
+            {"notify_organization_owners", "request_slurm_resource_pausing"},
+        )
+        self.assertEqual(self.limits(policy), {"node": 1000})
+        self.assertIn("0 errors", output)
+
+    def test_a_changed_section_updates_the_policy(self):
+        self.load([node_hours_entry()])
+        original = self.policy()
+
+        self.load(
+            [
+                node_hours_entry(
+                    policy={
+                        **NODE_HOURS_POLICY,
+                        "grace_ratio": 0.5,
+                        "component_limits_set": [{"type": "node", "limit": 2000}],
+                    }
+                )
+            ]
+        )
+
+        policy = self.policy()
+        self.assertEqual(policy.pk, original.pk)
+        self.assertEqual(policy.grace_ratio, 0.5)
+        self.assertEqual(self.limits(policy), {"node": 2000})
+
+    def test_a_document_without_the_section_leaves_the_policy_alone(self):
+        self.load([node_hours_entry()])
+        entry = node_hours_entry()
+        del entry["document"][POLICY_SECTION]
+        entry["document"]["offering"]["description"] = "Changed"
+
+        self.load([entry])
+
+        self.assertEqual(self.offering().description, "Changed")
+        self.assertEqual(self.policy().grace_ratio, 0.3)
+
+    def test_an_unchanged_entry_keeps_edits_made_since(self):
+        self.load([node_hours_entry()])
+        policy_models.SlurmPeriodicUsagePolicy.objects.filter(
+            scope=self.offering()
+        ).update(grace_ratio=0.9)
+
+        self.load([node_hours_entry()])
+
+        self.assertEqual(self.policy().grace_ratio, 0.9)
+
+    def test_an_update_keeps_organization_groups_and_personal_actions(self):
+        grouped = {**NODE_HOURS_POLICY, "apply_to_all": False}
+        self.load([node_hours_entry(policy=grouped)])
+        policy = self.policy()
+        group = structure_factories.OrganizationGroupFactory()
+        policy.organization_groups.add(group)
+        policy.actions += ",notify_external_user"
+        policy.options = {"notify_external_user": "pi@example.com"}
+        policy.save()
+
+        self.load([node_hours_entry(policy={**grouped, "grace_ratio": 0.4})])
+
+        policy = self.policy()
+        self.assertEqual(policy.grace_ratio, 0.4)
+        self.assertIn("notify_external_user", policy.actions.split(","))
+        self.assertEqual(policy.options, {"notify_external_user": "pi@example.com"})
+        self.assertEqual(list(policy.organization_groups.all()), [group])
+
+    def test_removing_an_action_lifts_what_it_held(self):
+        self.load([node_hours_entry()])
+
+        with (
+            mock.patch(
+                "waldur_mastermind.policy.serializers.lift_slurm_actions"
+            ) as lift,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.load(
+                [
+                    node_hours_entry(
+                        policy={
+                            **NODE_HOURS_POLICY,
+                            "actions": "notify_organization_owners",
+                        }
+                    )
+                ]
+            )
+
+        self.assertEqual(self.policy().actions, "notify_organization_owners")
+        lift.assert_called_once()
+        self.assertEqual(lift.call_args.args[1], {"request_slurm_resource_pausing"})
+
+    def test_a_load_by_a_user_logs_the_policy_change(self):
+        structure_factories.UserFactory(username="deployer")
+        self.load([node_hours_entry()], "--user", "deployer")
+
+        with mock.patch(
+            "waldur_mastermind.policy.policy_events.event_logger"
+        ) as event_logger:
+            self.load(
+                [node_hours_entry(policy={**NODE_HOURS_POLICY, "grace_ratio": 0.4})],
+                "--user",
+                "deployer",
+            )
+
+        context = event_logger.emit.call_args.kwargs["event_context"]
+        self.assertEqual(context["user"].username, "deployer")
+        self.assertEqual(context["policy_changes"], "grace_ratio")
+
+    def test_a_limit_on_a_component_the_offering_lacks_refuses_the_entry(self):
+        output = self.load(
+            [
+                node_hours_entry(
+                    policy={
+                        **NODE_HOURS_POLICY,
+                        "component_limits_set": [{"type": "gpu", "limit": 1}],
+                    }
+                )
+            ]
+        )
+
+        self.assertIn(POLICY_SECTION, output)
+        self.assertFalse(models.Offering.objects.filter(uuid=UUID_1).exists())
+        self.assertFalse(policy_models.SlurmPeriodicUsagePolicy.objects.exists())
+
+    def test_a_section_a_template_may_not_hold_refuses_the_entry(self):
+        output = self.load(
+            [node_hours_entry(policy={**NODE_HOURS_POLICY, "options": {"x": 1}})]
+        )
+
+        self.assertIn(POLICY_SECTION, output)
+        self.assertFalse(models.Offering.objects.filter(uuid=UUID_1).exists())
+
+    def test_export_writes_the_policy_and_loads_back_unchanged(self):
+        self.load([node_hours_entry()])
+
+        entries = catalog_services.export_offering_catalogue(
+            models.Offering.objects.all()
+        )
+        self.assertEqual(
+            entries[0]["document"][POLICY_SECTION]["component_limits_set"],
+            [{"type": "node", "limit": 1000}],
+        )
+        before = copy.deepcopy(entries)
+
+        self.load(entries, "--force")
+
+        self.assertEqual(policy_models.SlurmPeriodicUsagePolicy.objects.count(), 1)
+        self.assertEqual(
+            catalog_services.export_offering_catalogue(models.Offering.objects.all()),
+            before,
+        )
+
+    def test_an_offering_without_a_policy_exports_no_section(self):
+        self.load([make_entry()])
+
+        entries = catalog_services.export_offering_catalogue(
+            models.Offering.objects.all()
+        )
+
+        self.assertNotIn(POLICY_SECTION, entries[0]["document"])
+
+
+class PinnedProviderAndCategoryTest(CatalogueTestCase):
+    """A provider and a category pinned by uuid, created when absent, so a
+    catalog loads on an empty database."""
+
+    def test_a_provider_pinned_by_uuid_with_a_name_is_created(self):
+        self.load([make_entry(provider={"uuid": PROVIDER_UUID, "name": "Site"})])
+
+        customer = self.offering().customer
+        self.assertEqual(customer.uuid.hex, PROVIDER_UUID)
+        self.assertEqual(customer.name, "Site")
+        self.assertTrue(customer.slug)
+        self.assertTrue(
+            models.ServiceProvider.objects.filter(customer=customer).exists()
+        )
+
+    def test_a_created_provider_takes_the_slug_given(self):
+        self.load(
+            [
+                make_entry(
+                    provider={"uuid": PROVIDER_UUID, "name": "Site", "slug": "site-x"}
+                )
+            ]
+        )
+
+        self.assertEqual(self.offering().customer.slug, "site-x")
+
+    def test_the_created_service_provider_gets_the_uuid_given(self):
+        self.load(
+            [
+                make_entry(
+                    provider={
+                        "uuid": PROVIDER_UUID,
+                        "name": "Site",
+                        "service_provider_uuid": SERVICE_PROVIDER_UUID,
+                    }
+                )
+            ]
+        )
+
+        service_provider = models.ServiceProvider.objects.get(
+            customer=self.offering().customer
+        )
+        self.assertEqual(service_provider.uuid.hex, SERVICE_PROVIDER_UUID)
+
+    def test_an_existing_organization_pinned_by_uuid_is_not_renamed(self):
+        customer = structure_factories.CustomerFactory(uuid=PROVIDER_UUID, name="Kept")
+
+        self.load([make_entry(provider={"uuid": PROVIDER_UUID, "name": "Site"})])
+
+        customer.refresh_from_db()
+        self.assertEqual(self.offering().customer, customer)
+        self.assertEqual(customer.name, "Kept")
+
+    def test_a_service_provider_with_another_uuid_is_kept_with_a_warning(self):
+        customer = structure_factories.CustomerFactory(uuid=PROVIDER_UUID)
+        existing = factories.ServiceProviderFactory(customer=customer)
+
+        output = self.load(
+            [
+                make_entry(
+                    provider={
+                        "uuid": PROVIDER_UUID,
+                        "service_provider_uuid": SERVICE_PROVIDER_UUID,
+                    }
+                )
+            ]
+        )
+
+        self.assertEqual(
+            models.ServiceProvider.objects.get(customer=customer).uuid, existing.uuid
+        )
+        self.assertIn(existing.uuid.hex, output)
+        self.assertTrue(models.Offering.objects.filter(uuid=UUID_1).exists())
+
+    def test_a_service_provider_uuid_of_another_organization_is_refused(self):
+        factories.ServiceProviderFactory(uuid=SERVICE_PROVIDER_UUID)
+
+        output = self.load(
+            [
+                make_entry(
+                    provider={
+                        "uuid": PROVIDER_UUID,
+                        "name": "Site",
+                        "service_provider_uuid": SERVICE_PROVIDER_UUID,
+                    }
+                )
+            ]
+        )
+
+        self.assertIn("service_provider_uuid", output)
+        self.assertFalse(models.Offering.objects.filter(uuid=UUID_1).exists())
+        self.assertFalse(
+            structure_models.Customer.objects.filter(uuid=PROVIDER_UUID).exists()
+        )
+
+    def test_a_category_pinned_by_uuid_is_created(self):
+        self.load(
+            [
+                make_entry(
+                    category={
+                        "uuid": CATEGORY_UUID,
+                        "title": "Clusters",
+                        "description": "Batch",
+                    }
+                )
+            ]
+        )
+
+        category = self.offering().category
+        self.assertEqual(category.uuid.hex, CATEGORY_UUID)
+        self.assertEqual(category.title, "Clusters")
+        self.assertEqual(category.description, "Batch")
+
+    def test_an_existing_category_pinned_by_uuid_is_used_as_it_is(self):
+        category = factories.CategoryFactory(uuid=CATEGORY_UUID, title="Kept")
+
+        self.load([make_entry(category={"uuid": CATEGORY_UUID, "title": "HPC"})])
+
+        category.refresh_from_db()
+        self.assertEqual(self.offering().category, category)
+        self.assertEqual(category.title, "Kept")
+
+    def test_a_category_pinned_by_uuid_is_found_when_its_title_is_shared(self):
+        factories.CategoryFactory(title="HPC")
+        factories.CategoryFactory(uuid=CATEGORY_UUID, title="HPC")
+
+        self.load([make_entry(category={"uuid": CATEGORY_UUID, "title": "HPC"})])
+
+        self.assertEqual(self.offering().category.uuid.hex, CATEGORY_UUID)
+
+    def test_a_shared_title_suggests_pinning_the_category_by_uuid(self):
+        factories.CategoryFactory(title="HPC")
+
+        output = self.load([make_entry()])
+
+        self.assertIn("several categories are titled HPC", output)
+        self.assertIn("uuid", output)
+        self.assertFalse(models.Offering.objects.filter(uuid=UUID_1).exists())
+
+    def test_a_category_without_a_title_to_create_it_is_refused(self):
+        output = self.load([make_entry(category={"uuid": CATEGORY_UUID})])
+
+        self.assertIn("category", output)
+        self.assertFalse(models.Offering.objects.filter(uuid=UUID_1).exists())
+
+    def test_export_pins_the_provider_and_category_by_uuid(self):
+        self.load(
+            [
+                make_entry(
+                    provider={
+                        "uuid": PROVIDER_UUID,
+                        "name": "Site",
+                        "service_provider_uuid": SERVICE_PROVIDER_UUID,
+                    },
+                    category={"uuid": CATEGORY_UUID, "title": "Clusters"},
+                )
+            ]
+        )
+
+        entry = catalog_services.export_offering_catalogue(
+            models.Offering.objects.all()
+        )[0]
+
+        self.assertEqual(entry["provider"]["uuid"], PROVIDER_UUID)
+        self.assertEqual(entry["provider"]["name"], "Site")
+        self.assertEqual(
+            entry["provider"]["service_provider_uuid"], SERVICE_PROVIDER_UUID
+        )
+        self.assertEqual(
+            entry["category"], {"uuid": CATEGORY_UUID, "title": "Clusters"}
+        )
+
+
+class SiteAgentClusterOnAnEmptyDatabaseTest(CatalogueTestCase, test.APITestCase):
+    """The catalog alone sets up what a site agent's bootstrap file names:
+    the service provider and the offerings with a backend ID."""
+
+    def setUp(self):
+        super().setUp()
+        self.category.delete()
+
+    def test_the_agent_is_served_the_offering_the_catalog_declares(self):
+        output = self.load([node_hours_entry()])
+        self.assertIn("1 created", output)
+
+        self.client.force_authenticate(structure_factories.UserFactory(is_staff=True))
+        response = self.client.get(
+            reverse(
+                "marketplace-service-provider-site-agent-config",
+                kwargs={"uuid": SERVICE_PROVIDER_UUID},
+            ),
+            {"backend_id": "beta"},
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            [UUID(item["offering_uuid"]).hex for item in response.data], [UUID_1]
+        )
+        block = response.data[0]["offering"]
+        self.assertEqual(block["backend_components"]["node"]["unit_factor"], 60)
+        self.assertTrue(block["backend_settings"]["periodic_limits"]["enabled"])
+
+
+COMPONENT_UUID = "f3000000000000000000000000000201"
+PLAN_UUID = "f3000000000000000000000000000202"
+
+
+def pinned_entry(**extra):
+    entry = make_entry(**extra)
+    entry["document"]["components"][0]["uuid"] = COMPONENT_UUID
+    entry["document"]["plans"][0]["uuid"] = PLAN_UUID
+    return entry
+
+
+class PinnedComponentsAndPlansTest(CatalogueTestCase):
+    """What a preset or a resource names by uuid keeps it from file to
+    database: a component or plan the load creates gets the uuid given."""
+
+    def test_components_and_plans_are_created_with_the_uuids_given(self):
+        self.load([pinned_entry()])
+
+        offering = self.offering()
+        self.assertEqual(offering.components.get().uuid.hex, COMPONENT_UUID)
+        self.assertEqual(offering.plans.get().uuid.hex, PLAN_UUID)
+
+    def test_existing_ones_keep_their_uuids(self):
+        self.load([make_entry()])
+        component = self.offering().components.get()
+        plan = self.offering().plans.get()
+
+        self.load([pinned_entry()])
+
+        self.assertEqual(self.offering().components.get().uuid, component.uuid)
+        self.assertEqual(self.offering().plans.get().uuid, plan.uuid)
+
+    def test_a_uuid_another_offering_has_refuses_the_entry(self):
+        factories.OfferingComponentFactory(uuid=COMPONENT_UUID)
+
+        output = self.load([pinned_entry()])
+
+        self.assertIn(COMPONENT_UUID, output)
+        self.assertFalse(models.Offering.objects.filter(uuid=UUID_1).exists())
+
+    def test_a_plan_uuid_another_offering_has_refuses_the_entry(self):
+        factories.PlanFactory(uuid=PLAN_UUID)
+
+        output = self.load([pinned_entry()])
+
+        self.assertIn(PLAN_UUID, output)
+        self.assertFalse(models.Offering.objects.filter(uuid=UUID_1).exists())
+
+    def test_export_writes_the_uuids(self):
+        self.load([pinned_entry()])
+
+        document = catalog_services.export_offering_catalogue(
+            models.Offering.objects.all()
+        )[0]["document"]
+
+        self.assertEqual(document["components"][0]["uuid"], COMPONENT_UUID)
+        self.assertEqual(document["plans"][0]["uuid"], PLAN_UUID)
+
+    def test_an_api_import_ignores_the_uuids(self):
+        customer = structure_factories.CustomerFactory()
+        factories.ServiceProviderFactory(customer=customer)
+        document = pinned_entry()["document"]
+
+        imported = catalog_services.import_offering_document(
+            import_data=document,
+            params={"customer": customer, "category": self.category},
+            actor=catalog_services.OfferingActor.system(None),
+        )
+
+        offering = imported.offering
+        self.assertNotEqual(offering.components.get().uuid.hex, COMPONENT_UUID)
+        self.assertNotEqual(offering.plans.get().uuid.hex, PLAN_UUID)

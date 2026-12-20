@@ -119,6 +119,11 @@ class PolicyProvider:
     create_template_policy: Callable[
         [Offering, dict[str, object], User, Request], list[str]
     ]
+    # (offering, its policy section as check_template_policy returns it, the
+    # user named on the change or None) -> created, updated or unchanged;
+    # gives the offering that policy as the deployment's offering catalog
+    # does, without a permission check.
+    put_template_policy: Callable[[Offering, dict[str, object], User | None], str]
 
 
 # Queryset in, queryset out: generic so that a custom queryset class (and its
@@ -331,6 +336,16 @@ def create_template_policy(
     if (provider := policy.get()) is None:
         raise LookupError(TEMPLATE_POLICY_UNAVAILABLE)
     return provider.create_template_policy(offering, section, user, request)
+
+
+def put_template_policy(
+    offering: Offering, section: dict[str, object], user: User | None
+) -> str:
+    """Give an offering the policy its catalog entry holds. Without the
+    policy app raises LookupError."""
+    if (provider := policy.get()) is None:
+        raise LookupError(TEMPLATE_POLICY_UNAVAILABLE)
+    return provider.put_template_policy(offering, section, user)
 
 
 # proposal

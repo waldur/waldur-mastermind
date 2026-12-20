@@ -96,11 +96,13 @@ def export_offering_document(
         export_data["secret_options"] = offering.secret_options
 
     # Add related entities based on parameters
+    # A deployment's catalog keeps what presets and resources name by uuid.
+    include_uuids = params.get("include_part_uuids", False)
     if params.get("include_components", True):
-        export_data["components"] = _components(offering)
+        export_data["components"] = _components(offering, include_uuids)
 
     if params.get("include_plans", True):
-        export_data["plans"] = _plans(offering)
+        export_data["plans"] = _plans(offering, include_uuids)
 
     if params.get("include_screenshots", True):
         export_data["screenshots"] = _screenshots(offering)
@@ -150,12 +152,15 @@ def exported_parts(
     return exported_components
 
 
-def _components(offering: catalog_models.Offering) -> list[dict[str, Any]]:
+def _components(
+    offering: catalog_models.Offering, include_uuids: bool = False
+) -> list[dict[str, Any]]:
     """Export offering components."""
     components = []
     for component in offering.components.all():
         components.append(
             {
+                **({"uuid": component.uuid.hex} if include_uuids else {}),
                 "type": component.type,
                 "name": component.name,
                 "description": component.description,
@@ -179,11 +184,14 @@ def _components(offering: catalog_models.Offering) -> list[dict[str, Any]]:
     return components
 
 
-def _plans(offering: catalog_models.Offering) -> list[dict[str, Any]]:
+def _plans(
+    offering: catalog_models.Offering, include_uuids: bool = False
+) -> list[dict[str, Any]]:
     """Export offering plans."""
     plans = []
     for plan in offering.plans.all():
         plan_data = {
+            **({"uuid": plan.uuid.hex} if include_uuids else {}),
             "name": plan.name,
             "description": plan.description,
             "unit_price": float(plan.unit_price) if plan.unit_price else 0,

@@ -331,6 +331,21 @@ settings and features win over the preset's.
 To keep an agent's token from expiring, give its user `"token_lifetime": null`;
 without the key, a new user gets the deployment's default lifetime.
 
+### Offering Catalog
+
+A deployment that declares offerings in an
+[offering catalog file](../admin/offering-catalog.md), which `initdb` loads on
+every start, gets them back after a load that cleans up first: the file
+(`WALDUR_OFFERINGS_FILE`, else `/etc/waldur/offerings.yaml`) is loaded after the
+preset and before the overlay, so the overlay can build on its offerings (an
+agent user's role on one, say). Offerings that should follow a file on every
+start belong there rather than in the overlay: the overlay skips an offering
+that already exists, and leaves its components' `unit_factor` at 1.
+
+- A load with `--no-cleanup` loads no catalog.
+- A file that cannot be read fails the load before anything is deleted.
+- An entry that cannot be loaded fails the load, as a failed import does.
+
 ### Staff Password
 
 When set, every staff and support user of the loaded preset and overlay

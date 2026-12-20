@@ -3,11 +3,13 @@ imported after every cleanup load, and the password its staff users get."""
 
 import datetime
 import json
+import os
 import pathlib
 import tempfile
 from io import StringIO
 from unittest import mock
 
+import yaml
 from django.conf import settings
 from django.core.cache import cache
 from django.core.management import call_command
@@ -16,6 +18,7 @@ from rest_framework import status, test
 from rest_framework.authtoken.models import Token
 
 from waldur_core.core.models import Feature, User
+from waldur_core.permissions.utils import has_user
 from waldur_core.structure.models import Customer
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.demo_presets import jobs
@@ -100,6 +103,40 @@ DEPLOYMENT = {
         features=[{"key": FEATURE, "value": True}],
     ),
 }
+
+
+CATALOGUE_OFFERING = "a3000000000000000000000000000011"
+CATALOGUE_PROVIDER = "a3000000000000000000000000000010"
+CATALOGUE_CATEGORY = "a3000000000000000000000000000012"
+
+CATALOGUE = [
+    {
+        "uuid": CATALOGUE_OFFERING,
+        "provider": {"uuid": CATALOGUE_PROVIDER, "name": "Catalog Site"},
+        "category": {"uuid": CATALOGUE_CATEGORY, "title": "Catalog HPC"},
+        "state": "active",
+        "document": {
+            "offering": {"name": "Catalog compute", "type": "Marketplace.Basic"},
+            # An offering without a plan cannot be active.
+            "plans": [{"name": "Default", "unit": "month"}],
+        },
+    }
+]
+
+# An overlay that builds on the catalog's offering.
+CATALOGUE_ROLES = _preset(
+    "catalogue-roles",
+    users=[_user("00000000000000000000000000000011", "catalogue-manager")],
+    user_roles=[
+        {
+            "uuid": "00000000000000000000000000000012",
+            "user_uuid": "00000000000000000000000000000011",
+            "role_name": "OFFERING.MANAGER",
+            "scope_type": "marketplace.offering",
+            "scope_uuid": CATALOGUE_OFFERING,
+        }
+    ],
+)
 
 
 def deployment_settings(**values):
@@ -265,6 +302,96 @@ class OverlayTest(DeploymentPresetsMixin, TransactionTestCase):
         self.assertFalse(result["success"])
         self.assertIn("Overlay preset 'gone' not found", result["message"])
         self.assertTrue(Customer.objects.filter(pk=existing.pk).exists())
+
+
+class CatalogueTest(DeploymentPresetsMixin, TransactionTestCase):
+    """A cleanup load loads the deployment's offering catalog, which initdb
+    loads on every start, after the preset and before the overlay."""
+
+    deployment = {"DEMO_PRESETS_OVERLAY": "catalogue-roles"}
+
+    def setUp(self):
+        super().setUp()
+        (self.extra / "catalogue-roles.json").write_text(json.dumps(CATALOGUE_ROLES))
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.catalogue = pathlib.Path(directory.name) / "offerings.yaml"
+        self.catalogue.write_text(yaml.safe_dump(CATALOGUE))
+        patcher = mock.patch.dict(
+            os.environ, {"WALDUR_OFFERINGS_FILE": str(self.catalogue)}
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_cleanup_load_loads_the_catalog_before_the_overlay(self):
+        result = self.load("demo")
+
+        offering = models.Offering.objects.get(uuid=CATALOGUE_OFFERING)
+        self.assertEqual(offering.customer.uuid.hex, CATALOGUE_PROVIDER)
+        self.assertTrue(
+            has_user(offering, User.objects.get(username="catalogue-manager"))
+        )
+        self.assertIn("offering catalog", result["output"])
+        self.assertIn(
+            f"Created: Catalog compute ({CATALOGUE_OFFERING})", result["output"]
+        )
+
+    def test_the_catalog_is_recorded_as_initdb_records_it(self):
+        self.load("demo")
+
+        output = StringIO()
+        call_command("load_offerings", str(self.catalogue), stdout=output)
+
+        self.assertIn("1 unchanged", output.getvalue())
+
+    def test_catalog_offerings_loaded_before_are_loaded_again(self):
+        call_command("load_offerings", str(self.catalogue), stdout=StringIO())
+
+        self.load("demo")
+
+        self.assertTrue(
+            models.Offering.objects.filter(uuid=CATALOGUE_OFFERING).exists()
+        )
+
+    def test_load_without_cleanup_loads_no_catalog(self):
+        self.load("site", cleanup_first=False)
+
+        self.assertFalse(models.Offering.objects.exists())
+
+    def test_dry_run_says_it_would_load_the_catalog(self):
+        result = DemoPresetManager.load_preset("demo", dry_run=True)
+
+        self.assertIn("Would load the deployment's offering catalog", result["output"])
+        self.assertFalse(models.Offering.objects.exists())
+
+    def test_missing_catalog_changes_nothing(self):
+        self.catalogue.unlink()
+        with deployment_settings(DEMO_PRESETS_OVERLAY="infra"):
+            result = self.load("demo")
+
+        self.assertNotIn("offering catalog", result["output"])
+        self.assertFalse(models.Offering.objects.exists())
+
+    def test_unreadable_catalog_fails_the_load_before_anything_is_deleted(self):
+        self.catalogue.write_text("- [")
+        existing = structure_factories.CustomerFactory()
+
+        result = DemoPresetManager.load_preset("demo")
+
+        self.assertFalse(result["success"])
+        self.assertIn(str(self.catalogue), result["message"])
+        self.assertTrue(Customer.objects.filter(pk=existing.pk).exists())
+
+    def test_a_failed_entry_fails_the_load(self):
+        broken = json.loads(json.dumps(CATALOGUE))
+        broken[0]["category"] = {"uuid": CATALOGUE_CATEGORY}
+        self.catalogue.write_text(yaml.safe_dump(broken))
+        with deployment_settings(DEMO_PRESETS_OVERLAY="infra"):
+            result = DemoPresetManager.load_preset("demo")
+
+        self.assertFalse(result["success"])
+        self.assertIn("1 failed entity", result["message"])
+        self.assertIn(CATALOGUE_CATEGORY, result["output"])
 
 
 class StaffPasswordTest(DeploymentPresetsMixin, TransactionTestCase):

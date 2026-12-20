@@ -6,9 +6,11 @@ database error. ``catalog.services.importing`` decides what to do with them.
 """
 
 from typing import Any
+from uuid import UUID
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import DecimalField
+from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
 
 from waldur_core.core.serializers import HTMLCleanField
@@ -123,3 +125,23 @@ def _import_lookup(model, data, key, path):
     if value is None or value == "":
         raise _import_error(f"{path}.{key}", "This field is required.")
     return _import_value(model._meta.get_field(key), value, f"{path}.{key}")
+
+
+def _pinned_uuid(model, data, path, pin_uuids: bool) -> dict[str, UUID]:
+    """The uuid a component or plan the import creates gets: the document's,
+    for a deployment's catalog (``pin_uuids``), so what a preset or resource
+    names by uuid finds it; another import gets a new one."""
+    value = data.get("uuid")
+    if not pin_uuids or value is None:
+        return {}
+    try:
+        pinned = UUID(str(value))
+    except ValueError:
+        raise _import_error(f"{path}.uuid", _("Give 32 hexadecimal digits."))
+    if model.objects.filter(uuid=pinned).exists():
+        raise _import_error(
+            f"{path}.uuid",
+            _("Another %(kind)s has the uuid %(uuid)s.")
+            % {"kind": model._meta.verbose_name, "uuid": pinned.hex},
+        )
+    return {"uuid": pinned}

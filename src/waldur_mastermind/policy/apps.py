@@ -33,6 +33,12 @@ def _create_template_policy(offering, section, user, request):
     return template_policy.create_template_policy(offering, section, user, request)
 
 
+def _put_template_policy(offering, section, user):
+    from waldur_mastermind.policy import template_policy
+
+    return template_policy.put_template_policy(offering, section, user)
+
+
 def _snapshot_estimated_cost_policies(resource):
     from waldur_mastermind.policy import rebill_helpers
 
@@ -201,6 +207,7 @@ class PolicyConfig(AppConfig):
                 template_policy=_template_policy,
                 may_see_template_policy=_may_see_template_policy,
                 create_template_policy=_create_template_policy,
+                put_template_policy=_put_template_policy,
             )
         )
         invoices_hooks.policy.register(

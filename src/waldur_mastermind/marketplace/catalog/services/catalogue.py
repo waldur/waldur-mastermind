@@ -11,6 +11,13 @@ An entry of the file pins an offering by UUID and holds the document
       manage: [components, plans, plugin_options]
       document: {offering: {...}, components: [...], plans: [...]}
 
+The provider and the category may be pinned by uuid instead, and are then
+created when absent (``provider: {uuid, name, service_provider_uuid}``,
+``category: {uuid, title}``), so that a catalog loads on an empty database
+and a site agent can name the service provider. A document may also hold the
+offering's SLURM periodic usage policy, in the section offering templates use
+(``slurm_periodic_usage_policy``).
+
 Each entry is written through ``import_offering_document`` as a system actor,
 in its own transaction: a bad entry is reported and rolled back, the others
 load. Every offering written is recorded (``catalog.models.LoadedOffering``)
@@ -26,16 +33,21 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import os
 from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
 
+import yaml
 from django.db import transaction
 from django.utils.translation import gettext as _
+from rest_framework import serializers
 
 from waldur_core.core.models import User
 from waldur_core.core.utils import is_uuid_like
+from waldur_core.core.yaml_utils import load_yaml
 from waldur_core.structure import models as structure_models
+from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace.catalog import (
     exporting,
     offering_checks,
@@ -62,6 +74,11 @@ PRUNE_DELETE = "delete"
 PRUNE_MODES = (PRUNE_NONE, PRUNE_ARCHIVE, PRUNE_DELETE)
 
 ABSENT = "absent"
+
+# The offering's SLURM periodic usage policy, as offering templates hold it
+# (``offering_templates.POLICY_SECTION``). Written whenever the document
+# holds it, whatever ``manage`` names.
+POLICY_SECTION = "slurm_periodic_usage_policy"
 
 # The states an entry may ask for, by the name the file uses.
 STATES = {
@@ -91,6 +108,30 @@ class EntryError(ValueError):
     """An entry of the catalog that cannot be loaded as written."""
 
 
+class CatalogueFileError(ValueError):
+    """A catalog file that cannot be read, so nothing of it is loaded."""
+
+
+def read_offering_catalogue(path: str) -> list[Any]:
+    """The entries of the catalog file at ``path``; an empty file has none."""
+    try:
+        with open(path, encoding="utf-8") as catalogue_file:
+            entries = load_yaml(catalogue_file.read())
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
+        raise CatalogueFileError(f"Cannot read {path}: {e}")
+    if entries is None:
+        return []
+    if not isinstance(entries, list):
+        raise CatalogueFileError(f"{path} must hold a list of offerings.")
+    return entries
+
+
+def catalogue_source(path: str) -> str:
+    """The name a file's offerings are recorded under unless told otherwise:
+    its file name, as ``initdb`` loads it."""
+    return os.path.basename(path)
+
+
 @dataclasses.dataclass
 class CatalogueReport:
     """What a load did, by offering: ``"<name> (<uuid>)"`` strings."""
@@ -104,6 +145,14 @@ class CatalogueReport:
     deleted: list[str] = dataclasses.field(default_factory=list)
     warnings: list[str] = dataclasses.field(default_factory=list)
     errors: list[str] = dataclasses.field(default_factory=list)
+
+    def summary(self) -> str:
+        return (
+            f"{len(self.created)} created, {len(self.updated)} updated, "
+            f"{len(self.unchanged)} unchanged, {len(self.removed)} removed "
+            f"from the file, {len(self.archived)} archived, "
+            f"{len(self.deleted)} deleted, {len(self.errors)} errors."
+        )
 
 
 def entry_digest(entry: dict[str, Any]) -> str:
@@ -146,28 +195,47 @@ def _state_actions(current: int, desired: int) -> list[OfferingStateAction]:
     return actions
 
 
-def _provider(value) -> structure_models.Customer:
+def _uuid(value, field: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not is_uuid_like(value):
+        raise EntryError(_("%s must be 32 hexadecimal digits.") % field)
+    return UUID(value).hex
+
+
+def _provider(value, warnings: list[str]) -> structure_models.Customer:
     """The provider organization of an entry.
 
-    Pinned by ``uuid``, the organization is made a service provider. Named by
+    Pinned by ``uuid``, the organization is made a service provider, and is
+    created with that uuid when the entry gives its name too. Named by
     ``slug``, it must already be one: a slug follows an organization's name,
     so anyone who can have an organization created could otherwise claim the
     file's offerings before the first load. Without a match the organization
-    is created, as a service provider, when the entry gives its name too.
+    is created, as a service provider, when the entry gives its name too. A
+    service provider the load creates gets ``service_provider_uuid``.
     """
     if isinstance(value, str):
         value = {"slug": value}
     if not isinstance(value, dict):
         raise EntryError(_("provider: give the organization's slug or uuid."))
-    if value.get("uuid") is not None:
-        if not isinstance(value["uuid"], str) or not is_uuid_like(value["uuid"]):
-            raise EntryError(_("provider: uuid must be 32 hexadecimal digits."))
-        customer = structure_models.Customer.objects.filter(uuid=value["uuid"]).first()
+    service_provider_uuid = _uuid(
+        value.get("service_provider_uuid"), "provider: service_provider_uuid"
+    )
+    name = value.get("name")
+    customer_uuid = _uuid(value.get("uuid"), "provider: uuid")
+    if customer_uuid is not None:
+        customer = structure_models.Customer.objects.filter(uuid=customer_uuid).first()
         if customer is None:
-            raise EntryError(
-                _("provider: no organization has the uuid %s.") % value["uuid"]
-            )
-        catalog_models.ServiceProvider.objects.get_or_create(customer=customer)
+            if not isinstance(name, str) or not name:
+                raise EntryError(
+                    _(
+                        "provider: no organization has the uuid %s; give its "
+                        "name to create it."
+                    )
+                    % customer_uuid
+                )
+            customer = _create_customer(customer_uuid, name, value.get("slug"))
+        _service_provider(customer, service_provider_uuid, warnings)
         return customer
     if not isinstance(value.get("slug"), str):
         raise EntryError(_("provider: give the organization's slug or uuid."))
@@ -187,29 +255,109 @@ def _provider(value) -> structure_models.Customer:
                 )
                 % {"slug": slug}
             )
+        _service_provider(customer, service_provider_uuid, warnings)
         return customer
-    name = value.get("name")
     if not isinstance(name, str) or not name:
         raise EntryError(
             _("provider: no organization has the slug %s; give its name to create it.")
             % slug
         )
     customer = structure_models.Customer.objects.create(name=name, slug=slug)
-    catalog_models.ServiceProvider.objects.create(customer=customer)
+    _service_provider(customer, service_provider_uuid, warnings)
     return customer
 
 
+def _create_customer(customer_uuid: str, name: str, slug) -> structure_models.Customer:
+    if slug is not None and (not isinstance(slug, str) or not slug):
+        raise EntryError(_("provider: slug must be text."))
+    if slug and structure_models.Customer.objects.filter(slug=slug).exists():
+        raise EntryError(_("provider: another organization has the slug %s.") % slug)
+    # Without a slug, one is made from the name.
+    return structure_models.Customer.objects.create(
+        uuid=customer_uuid, name=name, slug=slug or ""
+    )
+
+
+def _service_provider(customer, service_provider_uuid, warnings) -> None:
+    """Make ``customer`` a service provider, with ``service_provider_uuid``
+    when it is not one yet. An existing one keeps its uuid: agents and API
+    clients may already name it."""
+    existing = catalog_models.ServiceProvider.objects.filter(customer=customer).first()
+    if existing is not None:
+        if service_provider_uuid and existing.uuid.hex != service_provider_uuid:
+            warnings.append(
+                _(
+                    "provider: organization %(customer)s is already the service "
+                    "provider %(existing)s, not %(given)s; it keeps its uuid."
+                )
+                % {
+                    "customer": customer.uuid.hex,
+                    "existing": existing.uuid.hex,
+                    "given": service_provider_uuid,
+                }
+            )
+        return
+    if service_provider_uuid is None:
+        catalog_models.ServiceProvider.objects.create(customer=customer)
+        return
+    if catalog_models.ServiceProvider.objects.filter(
+        uuid=service_provider_uuid
+    ).exists():
+        raise EntryError(
+            _(
+                "provider: service_provider_uuid %s is another organization's "
+                "service provider."
+            )
+            % service_provider_uuid
+        )
+    catalog_models.ServiceProvider.objects.create(
+        customer=customer, uuid=service_provider_uuid
+    )
+
+
 def _category(value) -> catalog_models.Category | None:
+    """The category of an entry: by title, which must name one category, or
+    pinned by uuid, and created with its title when absent."""
     if value is None:
         return None
+    if isinstance(value, dict):
+        return _pinned_category(value)
     if not isinstance(value, str):
-        raise EntryError(_("category: give the category's title."))
+        raise EntryError(_("category: give the category's title, or its uuid."))
     categories = list(catalog_models.Category.objects.filter(title=value)[:2])
     if not categories:
         raise EntryError(_("category: no category is titled %s.") % value)
     if len(categories) > 1:
-        raise EntryError(_("category: several categories are titled %s.") % value)
+        raise EntryError(
+            _(
+                "category: several categories are titled %s; pin it by uuid "
+                "instead ({uuid, title})."
+            )
+            % value
+        )
     return categories[0]
+
+
+def _pinned_category(value: dict) -> catalog_models.Category:
+    category_uuid = _uuid(value.get("uuid"), "category: uuid")
+    if category_uuid is None:
+        raise EntryError(_("category: give the category's uuid, or its title."))
+    category = catalog_models.Category.objects.filter(uuid=category_uuid).first()
+    if category is not None:
+        # Used as it is: what the portal made of it is its own.
+        return category
+    title = value.get("title")
+    description = value.get("description") or ""
+    if not isinstance(title, str) or not title:
+        raise EntryError(
+            _("category: no category has the uuid %s; give its title to create it.")
+            % category_uuid
+        )
+    if not isinstance(description, str):
+        raise EntryError(_("category: description must be text."))
+    return catalog_models.Category.objects.create(
+        uuid=category_uuid, title=title, description=description
+    )
 
 
 def _import_params(entry, customer, category, offering_uuid) -> dict[str, Any]:
@@ -279,11 +427,14 @@ def _load_entry(entry, offering_uuid, source, user, force, report) -> None:
         report.unchanged.append(_label(existing))
         return
 
-    customer = _provider(entry.get("provider"))
+    customer = _provider(entry.get("provider"), report.warnings)
     category = _category(entry.get("category"))
     if existing is None and category is None:
         raise EntryError(_("category: a new offering needs one."))
     document = _document(entry, report.warnings, label)
+    policy = document.pop(POLICY_SECTION, None)
+    if policy is not None and not isinstance(policy, dict):
+        raise EntryError(_("%s: give the policy's settings.") % POLICY_SECTION)
     actor = OfferingActor.system(user)
     imported = import_offering_document(
         import_data=document,
@@ -301,6 +452,8 @@ def _load_entry(entry, offering_uuid, source, user, force, report) -> None:
     report.warnings.extend(f"{_label(offering)}: {w}" for w in imported.warnings)
     if category and not imported.created and offering.category != category:
         offering = update_offering_category(offering=offering, category=category)
+    if policy is not None:
+        _put_policy(offering, policy, user)
     if state is not None:
         for action in _state_actions(offering.state, STATES[state]):
             offering = change_offering_state(
@@ -310,6 +463,26 @@ def _load_entry(entry, offering_uuid, source, user, force, report) -> None:
         offering=offering, defaults={"source": source, "digest": digest}
     )
     (report.created if imported.created else report.updated).append(_label(offering))
+
+
+def _put_policy(offering, section: dict, user) -> None:
+    """Give the offering the policy its document holds: checked against the
+    components it has once imported, and created or updated as the system."""
+    components = [
+        {
+            "type": component.type,
+            "billing_type": component.billing_type,
+            "limit_period": component.limit_period,
+        }
+        for component in offering.components.all()
+    ]
+    try:
+        checked = marketplace_hooks.check_template_policy(section, components)
+        marketplace_hooks.put_template_policy(offering, checked, user)
+    except LookupError as e:
+        raise EntryError(f"{POLICY_SECTION}: {e}")
+    except serializers.ValidationError as e:
+        raise serializers.ValidationError({POLICY_SECTION: e.detail})
 
 
 def _keep_archived(offering, state, source, digest, report) -> None:
@@ -475,6 +648,7 @@ def export_offering_catalogue(
     ``include_media``, since they are written into the file in full."""
     params = {
         "include_backend_id": True,
+        "include_part_uuids": True,
         "include_secret_options": False,
         "include_screenshots": include_media,
         "include_files": include_media,
@@ -485,16 +659,35 @@ def export_offering_catalogue(
         # The entry names the category and the state itself.
         document["offering"].pop("category_name", None)
         document["offering"].pop("state", None)
-        customer = offering.customer
+        policy = marketplace_hooks.template_policy(offering)
+        if policy is not None:
+            document[POLICY_SECTION] = policy
+        category = offering.category
         entries.append(
             {
                 "uuid": offering.uuid.hex,
-                "provider": (
-                    {"slug": customer.slug, "name": customer.name} if customer else None
+                "provider": _exported_provider(offering.customer),
+                "category": (
+                    {"uuid": category.uuid.hex, "title": category.title}
+                    if category
+                    else None
                 ),
-                "category": offering.category.title if offering.category else None,
                 "state": STATE_NAMES[offering.state],
                 "document": document,
             }
         )
     return entries
+
+
+def _exported_provider(customer) -> dict[str, Any] | None:
+    """The provider pinned by uuid, with what creates it on another
+    database: its name and slug, and its service provider's uuid."""
+    if customer is None:
+        return None
+    provider = {"uuid": customer.uuid.hex, "slug": customer.slug, "name": customer.name}
+    service_provider = catalog_models.ServiceProvider.objects.filter(
+        customer=customer
+    ).first()
+    if service_provider is not None:
+        provider["service_provider_uuid"] = service_provider.uuid.hex
+    return provider
