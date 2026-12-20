@@ -11,9 +11,9 @@ that is not archived, with no detail per call, in one query.
 
 from django.contrib.auth import get_user_model
 from django.db.models import Exists, Q
-from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from waldur_core.core import contributions
 from waldur_mastermind.proposal import models, proposal_roles
 from waldur_mastermind.proposal.enums import (
     CallStates,
@@ -89,23 +89,28 @@ def positions_of(user) -> list[str]:
     return [kind for kind in CallPosition.ALL if kind in held]
 
 
-@extend_schema_field(
-    serializers.ListField(
-        child=serializers.ChoiceField(choices=CallPosition.ALL),
-    )
-)
-def get_call_positions(serializer, user):
-    return positions_of(user)
+def load_call_positions(users, ctx):
+    return {user.pk: positions_of(user) for user in users}
 
 
-def add_call_positions(sender, fields, **kwargs):
-    fields["call_positions"] = serializers.SerializerMethodField(
-        help_text=(
-            "The kinds of expert position the user holds on a call that is not "
-            "archived: evaluator_role (an evaluator role on a proposal), "
-            "panel_chair (a call's or round's chair or vice-chair, or a panel's chair), "
-            "expert_contract (an expert contract, signed or not) and "
-            "reviewer_pool (an accepted place in a reviewer pool)."
+# The expert positions a micro-app may be offered by, on users/me.
+USER_CALL_POSITIONS = contributions.Contribution(
+    key="proposal.call_positions",
+    load=load_call_positions,
+    fields={
+        "call_positions": contributions.Projection(
+            serializers.ListField(
+                child=serializers.ChoiceField(choices=CallPosition.ALL),
+                read_only=True,
+                help_text=(
+                    "The kinds of expert position the user holds on a call that is not "
+                    "archived: evaluator_role (an evaluator role on a proposal), "
+                    "panel_chair (a call's or round's chair or vice-chair, or a panel's chair), "
+                    "expert_contract (an expert contract, signed or not) and "
+                    "reviewer_pool (an accepted place in a reviewer pool)."
+                ),
+            ),
+            default=[],
         )
-    )
-    setattr(sender, "get_call_positions", get_call_positions)
+    },
+)

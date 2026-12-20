@@ -14,7 +14,6 @@ class ProposalConfig(AppConfig):
             CHECKLIST_READ_GRANTS,
         )
         from waldur_core.core import contributions
-        from waldur_core.core import signals as core_signals
         from waldur_core.logging import event_dispatch
         from waldur_core.logging import utils as logging_utils
         from waldur_core.logging.enums import EventType
@@ -83,10 +82,10 @@ class ProposalConfig(AppConfig):
         )
 
         # The expert positions a micro-app may be offered by (users/me).
-        core_signals.pre_serializer_fields.connect(
-            sender=structure_serializers.UserMeSerializer,
-            receiver=call_positions.add_call_positions,
-            dispatch_uid="waldur_mastermind.proposal.add_call_positions",
+        contributions.register(
+            structure_serializers.UserMeSerializer,
+            call_positions.USER_CALL_POSITIONS,
+            subclasses=False,
         )
 
         permission_signals.role_revoked.connect(

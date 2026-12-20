@@ -19,7 +19,6 @@ from rest_framework.test import APIRequestFactory
 from waldur_core.core import contributions
 from waldur_core.core import events as domain_events
 from waldur_core.core import mixins as core_mixins
-from waldur_core.core import signals as core_signals
 from waldur_core.structure import filters as structure_filters
 from waldur_core.structure import serializers as structure_serializers
 from waldur_core.users import utils as users_utils
@@ -346,12 +345,14 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             post_save_receivers,
         )
 
-        serializer_receivers = core_signals.pre_serializer_fields._live_receivers(
-            notifications_serializers.AdminAnnouncementSerializer
-        )[0]
         self.assertIn(
-            maintenance_handlers.add_maintenance_fields_to_admin_announcement_serializer,
-            serializer_receivers,
+            maintenance_handlers.ANNOUNCEMENT_MAINTENANCE,
+            {
+                contribution
+                for _, contribution, _ in contributions.registry.bound_fields(
+                    notifications_serializers.AdminAnnouncementSerializer
+                )
+            },
         )
 
     def test_pid_mixin_url_and_offering_admin_actions(self):

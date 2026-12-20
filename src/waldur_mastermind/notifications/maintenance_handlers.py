@@ -1,15 +1,15 @@
 """Signal handlers bridging marketplace MaintenanceAnnouncement to AdminAnnouncement."""
 
 import logging
+from operator import attrgetter
 from typing import Any
 
 from django.core.exceptions import ObjectDoesNotExist
 from django.utils import timezone
-from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from waldur_core.configuration import config
+from waldur_core.core import contributions
 from waldur_mastermind.marketplace.enums import MaintenanceState
 from waldur_mastermind.notifications.maintenance_utils import (
     MaintenanceAnnouncementTemplate,
@@ -275,166 +275,84 @@ def cleanup_admin_announcement_on_maintenance_deletion(sender, instance, **kwarg
             )
 
 
-def add_maintenance_fields_to_admin_announcement_serializer(sender, fields, **kwargs):
-    """Add maintenance-related fields to AdminAnnouncementSerializer when maintenance is scheduled."""
-    # Add maintenance fields if the AdminAnnouncement has a related MaintenanceAnnouncement
-    fields["maintenance_uuid"] = serializers.SerializerMethodField()
-    fields["maintenance_name"] = serializers.SerializerMethodField()
-    fields["maintenance_type"] = serializers.SerializerMethodField()
-    fields["maintenance_state"] = serializers.SerializerMethodField()
-    fields["maintenance_scheduled_start"] = serializers.SerializerMethodField()
-    fields["maintenance_scheduled_end"] = serializers.SerializerMethodField()
-    fields["maintenance_service_provider"] = serializers.SerializerMethodField()
-    fields["maintenance_affected_offerings"] = serializers.SerializerMethodField()
-    fields["maintenance_external_reference_url"] = serializers.SerializerMethodField()
+def load_announcement_maintenances(announcements, ctx):
+    """The maintenance announcement behind each admin announcement, with its
+    provider and affected offerings, in two queries."""
+    # marketplace's model, reached through the relation rather than imported.
+    maintenance_model = AdminAnnouncement._meta.get_field(
+        "maintenance_announcement"
+    ).related_model
+    return {
+        maintenance.admin_announcement_id: maintenance
+        for maintenance in maintenance_model.objects.filter(
+            admin_announcement_id__in=[a.pk for a in announcements]
+        )
+        .select_related("service_provider__customer")
+        .prefetch_related("affected_offerings__offering")
+    }
 
-    # Add methods to the sender class (AdminAnnouncementSerializer)
-    @extend_schema_field(OpenApiTypes.STR)
-    def get_maintenance_uuid(self, obj) -> str | None:
-        try:
-            return (
-                str(obj.maintenance_announcement.uuid)
-                if hasattr(obj, "maintenance_announcement")
-                and obj.maintenance_announcement
-                else None
-            )
-        except AttributeError:
-            return None
 
-    @extend_schema_field(OpenApiTypes.STR)
-    def get_maintenance_name(self, obj) -> str | None:
-        try:
-            return (
-                obj.maintenance_announcement.name
-                if hasattr(obj, "maintenance_announcement")
-                and obj.maintenance_announcement
-                else None
-            )
-        except AttributeError:
-            return None
-
-    @extend_schema_field(OpenApiTypes.STR)
-    def get_maintenance_type(self, obj) -> str | None:
-        try:
-            return (
-                obj.maintenance_announcement.maintenance_type
-                if hasattr(obj, "maintenance_announcement")
-                and obj.maintenance_announcement
-                else None
-            )
-        except AttributeError:
-            return None
-
-    @extend_schema_field(OpenApiTypes.STR)
-    def get_maintenance_state(self, obj) -> str | None:
-        try:
-            return (
-                obj.maintenance_announcement.state
-                if hasattr(obj, "maintenance_announcement")
-                and obj.maintenance_announcement
-                else None
-            )
-        except AttributeError:
-            return None
-
-    @extend_schema_field(OpenApiTypes.DATETIME)
-    def get_maintenance_scheduled_start(self, obj) -> str | None:
-        try:
-            return (
-                obj.maintenance_announcement.scheduled_start
-                if hasattr(obj, "maintenance_announcement")
-                and obj.maintenance_announcement
-                else None
-            )
-        except AttributeError:
-            return None
-
-    @extend_schema_field(OpenApiTypes.DATETIME)
-    def get_maintenance_scheduled_end(self, obj) -> str | None:
-        try:
-            return (
-                obj.maintenance_announcement.scheduled_end
-                if hasattr(obj, "maintenance_announcement")
-                and obj.maintenance_announcement
-                else None
-            )
-        except AttributeError:
-            return None
-
-    @extend_schema_field(OpenApiTypes.STR)
-    def get_maintenance_service_provider(self, obj) -> str | None:
-        try:
-            return (
-                obj.maintenance_announcement.service_provider.customer.name
-                if hasattr(obj, "maintenance_announcement")
-                and obj.maintenance_announcement
-                and obj.maintenance_announcement.service_provider
-                else None
-            )
-        except AttributeError:
-            return None
-
-    @extend_schema_field(
+def _affected_offerings(maintenance) -> list[dict[str, Any]]:
+    return [
         {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "uuid": {"type": "string", "format": "uuid"},
-                    "name": {"type": "string"},
-                    "impact_level": {"type": "string"},
-                    "impact_level_display": {"type": "string"},
-                    "impact_description": {"type": "string"},
+            "uuid": str(affected.offering.uuid),
+            "name": affected.offering.name,
+            "impact_level": affected.impact_level,
+            "impact_level_display": affected.get_impact_level_display(),
+            "impact_description": affected.impact_description,
+        }
+        for affected in maintenance.affected_offerings.all()
+    ]
+
+
+def _maintenance_field(schema, get, default=None):
+    # Values go out as the model holds them, as the getters returned them.
+    return contributions.Projection(
+        contributions.ValueField(schema=schema), get=get, default=default
+    )
+
+
+_STRING = serializers.CharField()
+_DATETIME = serializers.DateTimeField()
+
+# What an admin announcement made for a scheduled maintenance tells of it.
+ANNOUNCEMENT_MAINTENANCE = contributions.Contribution(
+    key="notifications.announcement_maintenance",
+    load=load_announcement_maintenances,
+    fields={
+        "maintenance_uuid": _maintenance_field(_STRING, lambda m: str(m.uuid)),
+        "maintenance_name": _maintenance_field(_STRING, attrgetter("name")),
+        "maintenance_type": _maintenance_field(_STRING, attrgetter("maintenance_type")),
+        "maintenance_state": _maintenance_field(_STRING, attrgetter("state")),
+        "maintenance_scheduled_start": _maintenance_field(
+            _DATETIME, attrgetter("scheduled_start")
+        ),
+        "maintenance_scheduled_end": _maintenance_field(
+            _DATETIME, attrgetter("scheduled_end")
+        ),
+        "maintenance_service_provider": _maintenance_field(
+            _STRING,
+            lambda m: m.service_provider.customer.name if m.service_provider else None,
+        ),
+        "maintenance_affected_offerings": _maintenance_field(
+            {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "uuid": {"type": "string", "format": "uuid"},
+                        "name": {"type": "string"},
+                        "impact_level": {"type": "string"},
+                        "impact_level_display": {"type": "string"},
+                        "impact_description": {"type": "string"},
+                    },
                 },
             },
-        }
-    )
-    def get_maintenance_affected_offerings(self, obj) -> list[dict[str, Any]]:
-        try:
-            if (
-                not hasattr(obj, "maintenance_announcement")
-                or not obj.maintenance_announcement
-            ):
-                return []
-
-            affected_offerings = []
-            for (
-                affected_offering
-            ) in obj.maintenance_announcement.affected_offerings.all():
-                offering_info = {
-                    "uuid": str(affected_offering.offering.uuid),
-                    "name": affected_offering.offering.name,
-                    "impact_level": affected_offering.impact_level,
-                    "impact_level_display": affected_offering.get_impact_level_display(),
-                    "impact_description": affected_offering.impact_description,
-                }
-                affected_offerings.append(offering_info)
-
-            return affected_offerings
-        except AttributeError:
-            return []
-
-    @extend_schema_field(OpenApiTypes.STR)
-    def get_maintenance_external_reference_url(self, obj) -> str | None:
-        try:
-            return (
-                obj.maintenance_announcement.external_reference_url
-                if hasattr(obj, "maintenance_announcement")
-                and obj.maintenance_announcement
-                else None
-            )
-        except AttributeError:
-            return None
-
-    # Add the methods to the serializer class
-    sender.get_maintenance_uuid = get_maintenance_uuid
-    sender.get_maintenance_name = get_maintenance_name
-    sender.get_maintenance_type = get_maintenance_type
-    sender.get_maintenance_state = get_maintenance_state
-    sender.get_maintenance_scheduled_start = get_maintenance_scheduled_start
-    sender.get_maintenance_scheduled_end = get_maintenance_scheduled_end
-    sender.get_maintenance_service_provider = get_maintenance_service_provider
-    sender.get_maintenance_affected_offerings = get_maintenance_affected_offerings
-    sender.get_maintenance_external_reference_url = (
-        get_maintenance_external_reference_url
-    )
+            _affected_offerings,
+            default=[],
+        ),
+        "maintenance_external_reference_url": _maintenance_field(
+            _STRING, attrgetter("external_reference_url")
+        ),
+    },
+)

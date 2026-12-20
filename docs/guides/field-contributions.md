@@ -274,6 +274,16 @@ registered with `subclasses=False` so those keep their fields as they were.
 Look for such subclasses with the URLconf loaded: a subclass declared in an
 app's serializers module does not exist before something imports it.
 
+### Admin announcements and users/me
+
+Migrated: the nine `maintenance_*` fields of `AdminAnnouncementSerializer`
+(notifications) and `call_positions` of `UserMeSerializer` (proposal), both
+on their exact class. The maintenance values go out as the model holds them,
+through `ValueField`, so the response is unchanged byte for byte; a
+`ValueField` may give its OpenAPI schema written out as a dict where no DRF
+field describes it. A staff user, page of 2 and of 6: the announcement list
+took 16 → 40 queries, 7 → 7 now. The OpenAPI schema is unchanged.
+
 ### Visible differences, to review
 
 - The contributed fields come after the serializer's own, ordered by
@@ -295,9 +305,8 @@ app's serializers module does not exist before something imports it.
 
 ### Not migrated yet
 
-`AdminAnnouncementSerializer` and `UserMeSerializer`, and
 `marketplace_remote`'s read-only offering fields, which are a rule for writes
-rather than a field to show. `users_count`, a field of
+rather than a field to show, are the signal's last receivers. `users_count`, a field of
 `CustomerSerializer` itself, still costs a query per row; it can become a
 contribution of `structure` to its own serializer.
 

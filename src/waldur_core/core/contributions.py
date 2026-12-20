@@ -152,10 +152,11 @@ class Contribution[T, R]:
 
 
 class ValueField(serializers.ReadOnlyField):
-    """A loaded value rendered as it is, documented in OpenAPI as ``schema``
-    (a field or serializer instance); see ``openapi_extensions``."""
+    """A loaded value rendered as it is, documented in OpenAPI as ``schema``:
+    a field or serializer instance, or an OpenAPI schema written out as a
+    dict; see ``openapi_extensions``."""
 
-    def __init__(self, schema: serializers.Field, **kwargs):
+    def __init__(self, schema: serializers.Field | dict, **kwargs):
         self.schema = schema
         kwargs.setdefault("allow_null", getattr(schema, "allow_null", False))
         super().__init__(**kwargs)

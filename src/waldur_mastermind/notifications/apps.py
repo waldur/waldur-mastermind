@@ -7,7 +7,7 @@ class NotificationsConfig(AppConfig):
     verbose_name = "Notifications"
 
     def ready(self):
-        from waldur_core.core import signals as core_signals
+        from waldur_core.core import contributions
         from waldur_mastermind.marketplace.maintenance import (
             models as maintenance_models,
         )
@@ -36,8 +36,8 @@ class NotificationsConfig(AppConfig):
             sender=maintenance_models.MaintenanceAnnouncement,
             dispatch_uid="waldur_mastermind.notifications.cleanup_admin_announcement_on_maintenance_deletion",
         )
-        core_signals.pre_serializer_fields.connect(
-            maintenance_handlers.add_maintenance_fields_to_admin_announcement_serializer,
-            sender=AdminAnnouncementSerializer,
-            dispatch_uid="waldur_mastermind.notifications.add_maintenance_fields_to_admin_announcement_serializer",
+        contributions.register(
+            AdminAnnouncementSerializer,
+            maintenance_handlers.ANNOUNCEMENT_MAINTENANCE,
+            subclasses=False,
         )
