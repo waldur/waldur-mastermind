@@ -74,7 +74,7 @@ from waldur_core.logging.enums import EventType
 from waldur_core.logging.models import NotificationDelivery
 from waldur_core.permissions import models as permissions_models
 from waldur_core.permissions import utils as permissions_utils
-from waldur_core.permissions.enums import PermissionEnum
+from waldur_core.permissions.enums import PermissionEnum, RoleEnum
 from waldur_core.permissions.fixtures import CallRole, ProposalRole
 from waldur_core.permissions.utils import permission_factory
 from waldur_core.permissions.views import UserRoleMixin
@@ -112,6 +112,7 @@ from waldur_mastermind.proposal import (
     coi_detection,
     contributions,
     dry_run,
+    expert_availability,
     expert_contracts,
     exports,
     filters,
@@ -122,6 +123,7 @@ from waldur_mastermind.proposal import (
     notification_rules,
     offering_demand,
     orcid_service,
+    panel_assignment_summary,
     panel_exports,
     panels,
     proposal_pdf,
@@ -1915,6 +1917,29 @@ class CallImportThrottle(UserRateThrottle):
     scope = "call_import"
 
 
+def _availability_data(row) -> dict:
+    """What a candidate list or a summary says of an expert's availability
+    for the round, from their ``ExpertAvailability`` row or None."""
+    return {
+        "availability": (row.effective_answer or None) if row else None,
+        "availability_set_by_office": bool(row and row.office_decision),
+    }
+
+
+def _workload_data(counts, limit) -> dict:
+    """An expert's workload in the round, ``{"lead": n, "second": n}`` or
+    None, against the call's workload limit."""
+    lead = counts["lead"] if counts else 0
+    second = counts["second"] if counts else 0
+    return {
+        "round_count": lead + second,
+        "round_lead_count": lead,
+        "round_second_count": second,
+        "workload_limit": limit,
+        "workload_warning": limit is not None and lead + second >= limit,
+    }
+
+
 class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
     lookup_field = "uuid"
     serializer_class = serializers.ProtectedCallSerializer
@@ -1959,6 +1984,8 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         "generate_assignments",
         "send_all_assignments",
         "import_assignments",
+        # The experts' availability is recorded for the call's rounds.
+        "set_expert_availability",
     )
     # POST to the list route has no object to check against; creation is gated
     # by CREATE_CALL on the managing organisation in the serializer.
@@ -2111,6 +2138,9 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             # The call goes, or only its state or people change.
             "destroy",
             "archive",
+            # Whether an expert is available is a round's people, not the
+            # call's configuration.
+            "set_expert_availability",
             "add_user",
             "update_user",
             "delete_user",
@@ -2769,6 +2799,224 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
         )
 
     export_panel_sheet_permissions = export_evaluations_permissions
+
+    def _panel_assignments_scope(self, request, call):
+        """The round ``round_uuid`` names (required) and the panels the
+        caller reads in it: the one ``panel_uuid`` names, or every panel of
+        the call for those overseeing it."""
+        raw = _export_uuid(request, "round_uuid")
+        call_round = proposal_permissions.named_round(call, raw)
+        if call_round is None:
+            raise exceptions.ValidationError(
+                {"round_uuid": _("Name a round of the call.")}
+            )
+        panel = _export_panel(request, call)
+        oversees = proposal_permissions.oversees_panel_assignments(request, call)
+        if panel is not None:
+            return call_round, [panel], oversees
+        if not oversees:
+            raise exceptions.ValidationError(
+                {"panel_uuid": _("Name the panel you chair.")}
+            )
+        return call_round, list(call.panels.order_by("order", "id")), oversees
+
+    def _panel_assignment_summary(self, request, call):
+        call_round, call_panels, oversees = self._panel_assignments_scope(request, call)
+        data = panel_assignment_summary.build(
+            call,
+            call_round,
+            call_panels,
+            hidden_proposal_ids=set(
+                proposal_roles.applicant_team_proposal_ids(request.user)
+            ),
+        )
+        # Conflicts of interest are the call team's to know, as on the
+        # candidates and the role assignments.
+        if not oversees:
+            data["pending_conflicts"] = None
+        return call_round, call_panels, data
+
+    @extend_schema(
+        summary="Who holds a round's panel-based evaluator roles, per panel",
+        description=(
+            "For one round and one panel (or every panel, for those "
+            "overseeing the call): each of the panel's experts with their "
+            "availability for the round, how many proposals of the round they "
+            "hold the call's panel-member evaluator roles on (lead and second "
+            "apart, against the call's workload limit) and the panel's "
+            "proposals they hold one on; the panel's proposals short of a "
+            "role's required holders or of its lead, or with picks waiting "
+            "for approval; and the conflicts of interest recorded and not yet "
+            "reviewed between the panel's experts and its proposals -- the "
+            "last for those overseeing the call only, null for a chair. Open "
+            "to those overseeing the call and to a panel's chair for their "
+            "panel. Never lists a proposal the caller applies with."
+        ),
+        parameters=[
+            OpenApiParameter(
+                "round_uuid",
+                OpenApiTypes.UUID,
+                OpenApiParameter.QUERY,
+                required=True,
+                description="The round (cut-off).",
+                extensions={
+                    "x-waldur-operation-id": "proposal_protected_calls_rounds_list"
+                },
+            ),
+            _EXPORT_PANEL_PARAMETER,
+        ],
+        request=None,
+        responses={200: serializers.PanelAssignmentSummarySerializer},
+        filters=False,
+    )
+    @decorators.action(detail=True, methods=["get"], url_path="assignment-summary")
+    def assignment_summary(self, request, uuid=None):
+        call: models.Call = self.get_object()
+        _, _, data = self._panel_assignment_summary(request, call)
+        return response.Response(
+            serializers.PanelAssignmentSummarySerializer(data).data
+        )
+
+    assignment_summary_permissions = [proposal_permissions.can_read_panel_assignments]
+
+    @extend_schema(
+        operation_id="proposal_protected_calls_export_assignment_summary",
+        summary="Export who holds a round's panel-based evaluator roles",
+        description=(
+            "The assignment-summary as one table, CSV or an Excel workbook: a "
+            "row per expert and proposal they hold a role on, a row per gap "
+            "and a row per pending conflict, told apart by the Section column."
+        ),
+        parameters=[
+            OpenApiParameter(
+                "round_uuid",
+                OpenApiTypes.UUID,
+                OpenApiParameter.QUERY,
+                required=True,
+                description="The round (cut-off).",
+                extensions={
+                    "x-waldur-operation-id": "proposal_protected_calls_rounds_list"
+                },
+            ),
+            _EXPORT_PANEL_PARAMETER,
+            _EXPORT_FILE_FORMAT_PARAMETER,
+        ],
+        request=None,
+        responses=_EXPORT_RESPONSES,
+        filters=False,
+    )
+    @decorators.action(
+        detail=True, methods=["get"], url_path="export-assignment-summary"
+    )
+    def export_assignment_summary(self, request, uuid=None):
+        call: models.Call = self.get_object()
+        file_format = _export_file_format(request)
+        call_round, call_panels, data = self._panel_assignment_summary(request, call)
+        if data["pending_conflicts"] is None:
+            data["pending_conflicts"] = []
+        basename = f"{call.slug}-{call_round.slug}-assignments"
+        if len(call_panels) == 1:
+            basename = f"{call.slug}-{call_round.slug}-{call_panels[0].key}-assignments"
+        return _export_response(
+            file_format,
+            panel_assignment_summary.export_rows(data),
+            basename,
+            "Assignments",
+        )
+
+    export_assignment_summary_permissions = assignment_summary_permissions
+
+    @extend_schema(
+        summary="The experts' availability for a round",
+        description=(
+            "The panel members of a round -- of one panel, its chair and "
+            "members, when panel_uuid names it -- each with their own answer "
+            "whether they are available to evaluate the round's proposals and "
+            "the call managers' decision, which counts over it. Open to those "
+            "overseeing the call and to a panel's chair for their panel."
+        ),
+        parameters=[
+            OpenApiParameter(
+                "round_uuid",
+                OpenApiTypes.UUID,
+                OpenApiParameter.QUERY,
+                required=True,
+                description="The round (cut-off).",
+                extensions={
+                    "x-waldur-operation-id": "proposal_protected_calls_rounds_list"
+                },
+            ),
+            _EXPORT_PANEL_PARAMETER,
+        ],
+        request=None,
+        responses={200: serializers.ExpertAvailabilitySerializer(many=True)},
+        filters=False,
+    )
+    @decorators.action(detail=True, methods=["get"], url_path="expert-availability")
+    def expert_availability(self, request, uuid=None):
+        call: models.Call = self.get_object()
+        call_round, _, _ = self._panel_assignments_scope(request, call)
+        users = expert_availability.round_experts(
+            call_round, _export_panel(request, call)
+        )
+        return response.Response(
+            serializers.ExpertAvailabilitySerializer(
+                expert_availability.describe(call_round, users), many=True
+            ).data
+        )
+
+    expert_availability_permissions = assignment_summary_permissions
+
+    @extend_schema(
+        summary="Decide whether an expert is available for a round",
+        description=(
+            "Confirm or override a panel member's own answer whether they are "
+            "available to evaluate the round's proposals; null leaves it to "
+            "their answer again. On a call asking for available experts, only "
+            "an available member is offered and given an evaluator role held "
+            "through the proposal's panel. Refused for someone not a panel "
+            "member of the round, and once the round's results are out."
+        ),
+        request=serializers.ExpertAvailabilityDecisionSerializer,
+        responses={200: serializers.ExpertAvailabilitySerializer},
+    )
+    @decorators.action(
+        detail=True, methods=["post"], url_path="set-expert-availability"
+    )
+    def set_expert_availability(self, request, uuid=None):
+        call: models.Call = self.get_object()
+        serializer = serializers.ExpertAvailabilityDecisionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        call_round = models.Round.objects.filter(
+            call=call, uuid=data["round_uuid"]
+        ).first()
+        if call_round is None:
+            raise exceptions.ValidationError(
+                {"round_uuid": _("The call has no such round.")}
+            )
+        user = User.objects.filter(uuid=data["user_uuid"]).first()
+        if user is None:
+            raise exceptions.ValidationError({"user_uuid": _("No such user.")})
+        expert_availability.decide(
+            call_round,
+            user,
+            data.get("decision") or "",
+            request.user,
+            note=data.get("note", ""),
+        )
+        logger.info(
+            "User %s set the availability of %s for round %s to %r",
+            request.user.uuid.hex,
+            user.uuid.hex,
+            call_round.uuid.hex,
+            data.get("decision") or "",
+        )
+        return response.Response(
+            serializers.ExpertAvailabilitySerializer(
+                expert_availability.describe(call_round, [user])[0]
+            ).data
+        )
 
     @extend_schema(
         operation_id="proposal_protected_calls_duplicate",
@@ -9786,8 +10034,12 @@ class ProposalViewSet(
             "time, the completer of an assignment step for the role while it "
             "runs -- who may make someone the lead only while the role has "
             "none, or when they are its lead handing it over. Refused for an "
-            "ineligible user, a recorded conflict of interest, a member of "
-            "the applicant team, or one holder too many."
+            "ineligible user, an expert not available for the round where "
+            "the call asks for it, a recorded conflict of interest, a member "
+            "of the applicant team, or one holder too many. On a call whose "
+            "picks wait for approval, a pick by anyone but the call's "
+            "managers is made proposed (approval_state): it gives no access "
+            "and tells nobody until a call manager approves it."
         ),
     )
     @decorators.action(detail=True, methods=["get", "post"])
@@ -9841,6 +10093,7 @@ class ProposalViewSet(
             self._check_can_manage_role(proposal, role)
             if input_serializer.validated_data["is_lead"]:
                 self._check_can_move_lead(proposal, role)
+            proposed = proposal_permissions.pick_needs_approval(request.user, proposal)
             assignment = proposal_roles.assign(
                 proposal,
                 role,
@@ -9849,13 +10102,16 @@ class ProposalViewSet(
                 assigned_in=proposal_roles.active_assignment_step(proposal, role),
                 is_lead=input_serializer.validated_data["is_lead"],
                 discloses_conflicts=self._sees_evaluator_detail(proposal),
+                proposed=proposed,
             )
             contributions.sync_lead_slots(proposal, role)
             # Someone given back a role gets back the slots that lapsed with it.
             completed, next_instance = workflow_service.settle_evaluator_slots(
                 proposal, user, request.user
             )
-            self._notify_role_change(assignment, True)
+            # A proposed pick is nobody's news until approved.
+            if not proposed:
+                self._notify_role_change(assignment, True)
         self._notify_contribution_decision(proposal, completed, next_instance)
         logger.info(
             "User %s assigned %s as %s on proposal %s",
@@ -9870,6 +10126,99 @@ class ProposalViewSet(
         )
 
     role_assignments_permissions = [proposal_permissions.can_view_proposal_roles]
+
+    def _proposed_pick(self, proposal, assignment_uuid):
+        assignment = self._role_assignment(proposal, assignment_uuid)
+        if not assignment.is_proposed:
+            raise exceptions.ValidationError(
+                {"assignment_uuid": _("The pick does not wait for an approval.")}
+            )
+        return assignment
+
+    @extend_schema(
+        request=serializers.ProposalRoleAssignmentActionSerializer,
+        responses=serializers.ProposalRoleAssignmentSerializer,
+        description=(
+            "Approve a pick waiting for a call manager's approval: it takes "
+            "effect, and its holder is told, as for a pick made by the call's "
+            "managers. Refused while a conflict of interest stands between "
+            "the expert and the proposal. For staff and those overseeing the "
+            "call."
+        ),
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def approve_role_assignment(self, request, uuid=None):
+        proposal = cast(models.Proposal, self.get_object())
+        input_serializer = serializers.ProposalRoleAssignmentActionSerializer(
+            data=request.data
+        )
+        input_serializer.is_valid(raise_exception=True)
+        assignment = self._proposed_pick(
+            proposal, input_serializer.validated_data["assignment_uuid"]
+        )
+        with transaction.atomic():
+            proposal = proposal_roles.lock_role_holders(proposal, assignment.role)
+            assignment = proposal_roles.approve_pick(assignment, request.user)
+            contributions.sync_lead_slots(proposal, assignment.role)
+            completed, next_instance = workflow_service.settle_evaluator_slots(
+                proposal, assignment.user, request.user
+            )
+            self._notify_role_change(assignment, True)
+        self._notify_contribution_decision(proposal, completed, next_instance)
+        logger.info(
+            "User %s approved the pick %s on proposal %s",
+            request.user.uuid.hex,
+            assignment.uuid.hex,
+            proposal.uuid.hex,
+        )
+        return response.Response(
+            self._assignment_data(proposal, assignment), status=status.HTTP_200_OK
+        )
+
+    approve_role_assignment_permissions = [
+        proposal_permissions.can_decide_evaluator_picks
+    ]
+
+    @extend_schema(
+        request=serializers.ProposalRolePickRejectSerializer,
+        responses=serializers.ProposalRoleAssignmentSerializer,
+        description=(
+            "Reject a pick waiting for a call manager's approval, saying why: "
+            "the pick is revoked, and whoever made it reads the reason "
+            "(approval_reason) among the proposal's revoked assignments and "
+            "picks someone else. The expert is not told. For staff and those "
+            "overseeing the call."
+        ),
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def reject_role_assignment(self, request, uuid=None):
+        proposal = cast(models.Proposal, self.get_object())
+        input_serializer = serializers.ProposalRolePickRejectSerializer(
+            data=request.data
+        )
+        input_serializer.is_valid(raise_exception=True)
+        assignment = self._proposed_pick(
+            proposal, input_serializer.validated_data["assignment_uuid"]
+        )
+        with transaction.atomic():
+            proposal = proposal_roles.lock_role_holders(proposal, assignment.role)
+            assignment = proposal_roles.reject_pick(
+                assignment, request.user, input_serializer.validated_data["reason"]
+            )
+            contributions.sync_lead_slots(proposal, assignment.role)
+        logger.info(
+            "User %s rejected the pick %s on proposal %s",
+            request.user.uuid.hex,
+            assignment.uuid.hex,
+            proposal.uuid.hex,
+        )
+        return response.Response(
+            self._assignment_data(proposal, assignment), status=status.HTTP_200_OK
+        )
+
+    reject_role_assignment_permissions = [
+        proposal_permissions.can_decide_evaluator_picks
+    ]
 
     # =========================================================================
     # Reviewers suggested by the proposal's evaluators
@@ -10116,8 +10465,8 @@ class ProposalViewSet(
         description=(
             "Take an evaluator role away. The holder loses the access it gave; "
             "the assignment is kept as history. The completer of an "
-            "assignment step takes away only their own; the call manager "
-            "anyone's."
+            "assignment step takes away only their own, and withdraws a pick "
+            "of theirs still waiting for approval; the call manager anyone's."
         ),
     )
     @decorators.action(detail=True, methods=["post"])
@@ -10137,6 +10486,7 @@ class ProposalViewSet(
             # meanwhile.
             proposal = proposal_roles.lock_role_holders(proposal, assignment.role)
             self._check_can_revoke(proposal, assignment)
+            was_proposed = assignment.is_proposed
             assignment = proposal_roles.revoke(assignment, revoked_by=request.user)
             contributions.sync_lead_slots(proposal, assignment.role)
             # Their open slots go with the role; taking out the last open one
@@ -10144,7 +10494,9 @@ class ProposalViewSet(
             completed, next_instance = workflow_service.settle_evaluator_slots(
                 proposal, assignment.user, request.user
             )
-            self._notify_role_change(assignment, False)
+            # A pick withdrawn before its approval was never news.
+            if not was_proposed:
+                self._notify_role_change(assignment, False)
         self._notify_contribution_decision(proposal, completed, next_instance)
         logger.info(
             "User %s revoked role assignment %s on proposal %s",
@@ -10184,7 +10536,8 @@ class ProposalViewSet(
             self._check_can_move_lead(proposal, assignment.role, assignment)
             assignment = proposal_roles.set_lead(assignment)
             contributions.sync_lead_slots(proposal, assignment.role)
-            self._notify_role_change(assignment, True)
+            if not assignment.is_proposed:
+                self._notify_role_change(assignment, True)
         logger.info(
             "User %s made %s the lead %s on proposal %s",
             request.user.uuid.hex,
@@ -10237,7 +10590,12 @@ class ProposalViewSet(
             "Users who may hold the role on the proposal by its eligibility, "
             "at most 50 (10 for a role any user may hold), with whether they can be assigned: a conflict of "
             "interest on record or another evaluator role on the proposal "
-            "rules them out. The applicant team is left out. Email, and "
+            "rules them out. On a call asking for available experts, a role "
+            "held through the panel's members lists only the members "
+            "available for the proposal's round. Each candidate comes with "
+            "their availability for the round and how many proposals of the "
+            "round they hold the role on, lead and second apart, against the "
+            "call's workload limit. The applicant team is left out. Email, and "
             "whether a conflict is on record, are shown to staff and those "
             "overseeing the call only -- email for a role any user may hold "
             "to staff only; anyone else finds a user by email only by their "
@@ -10267,6 +10625,7 @@ class ProposalViewSet(
         users = proposal_roles.eligible_users(role, proposal).exclude(
             id__in=proposal_roles.applicant_team_user_ids(proposal)
         )
+        users = expert_availability.narrow(role, users, proposal.round)
         show_detail = self._sees_evaluator_detail(proposal)
         # Overseeing the call shows the email of the call's own people, not
         # of every user of the deployment: for a role anyone may hold, only
@@ -10308,6 +10667,9 @@ class ProposalViewSet(
                 user_id__in=candidate_ids
             ).values_list("user_id", flat=True)
         )
+        availability = expert_availability.by_user(proposal.round, candidate_ids)
+        workload = proposal_roles.round_workload(role, proposal.round, candidate_ids)
+        limit = proposal.round.call.evaluator_workload_limit
         data = [
             {
                 "uuid": user.uuid,
@@ -10323,6 +10685,8 @@ class ProposalViewSet(
                     user.id in conflicted if show_detail else None
                 ),
                 "has_reviewer_profile": user.id in with_profiles,
+                **_availability_data(availability.get(user.id)),
+                **_workload_data(workload.get(user.id), limit),
             }
             for user in candidates
         ]
@@ -13709,7 +14073,12 @@ class ProposalRoleAssignmentViewSet(ReadOnlyActionsViewSet):
         )
         if user.is_staff or user.is_support:
             return queryset
-        own = proposal_roles.assignments_of(user).values_list("pk", flat=True)
+        # A pick still waiting for approval is not the expert's news yet.
+        own = (
+            proposal_roles.assignments_of(user)
+            .exclude(approval_state=proposal_enums.PickApprovalStates.PROPOSED)
+            .values_list("pk", flat=True)
+        )
         managed = Q(
             proposal__round__call__in=get_connected_calls(user, CallRole.MANAGER)
         ) | Q(proposal__round__call__manager__in=get_connected_call_organizers(user))
@@ -17546,6 +17915,80 @@ class MyTaskViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
                 my_tasks.summary_of(self._tasks())
             ).data,
             status=status.HTTP_200_OK,
+        )
+
+
+class ExpertAvailabilityViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
+    """The caller's availability to evaluate the coming rounds of the calls
+    they sit on the panel of, answered by themselves. The call's managers
+    may confirm or override an answer (the call's set-expert-availability);
+    their decision counts over it."""
+
+    serializer_class = serializers.ExpertAvailabilitySerializer
+    permission_classes = (rf_permissions.IsAuthenticated,)
+    filter_backends = ()
+
+    access_declarations = {
+        "list": [access.owned("The caller's own availability.")],
+        "answer": [
+            access.owned(
+                "The caller's own availability, for a round they hold the "
+                "panel member role for, checked in the action."
+            )
+        ],
+    }
+
+    @extend_schema(
+        description=(
+            "The rounds the caller may answer for -- of the calls they hold "
+            "the panel member role for, on the round or on its call, whose "
+            "results are not out yet -- the soonest cut-off first, each with "
+            "their answer and the call managers' decision."
+        )
+    )
+    def list(self, request, *args, **kwargs):
+        return super().list(request, *args, **kwargs)
+
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):
+            return []
+        return expert_availability.for_user(self.request.user)
+
+    @extend_schema(
+        description=(
+            "Answer whether one is available to evaluate a round's proposals. "
+            "Refused for a round the caller holds no panel member role for, "
+            "and once its results are out. The call managers' decision, when "
+            "made, still counts over the answer."
+        ),
+        request=serializers.ExpertAvailabilityAnswerSerializer,
+        responses={200: serializers.ExpertAvailabilitySerializer},
+    )
+    @decorators.action(detail=False, methods=["post"])
+    def answer(self, request):
+        serializer = serializers.ExpertAvailabilityAnswerSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        # Only the rounds one sits on the panel of are found at all.
+        call_round = (
+            models.Round.objects.filter(
+                uuid=data["round_uuid"],
+                pk__in=call_team.round_ids(request.user, RoleEnum.CALL_PANEL_MEMBER),
+            )
+            .select_related("call")
+            .first()
+        )
+        if call_round is None:
+            raise exceptions.ValidationError(
+                {"round_uuid": _("No such round of a panel you sit on.")}
+            )
+        expert_availability.answer(
+            request.user, call_round, data["available"], data.get("note", "")
+        )
+        return response.Response(
+            serializers.ExpertAvailabilitySerializer(
+                expert_availability.describe(call_round, [request.user])[0]
+            ).data
         )
 
 

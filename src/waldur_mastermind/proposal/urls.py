@@ -35,6 +35,11 @@ def register_in(router):
         basename="proposal-my-task",
     )
     router.register(
+        r"proposal-expert-availability",
+        views.ExpertAvailabilityViewSet,
+        basename="proposal-expert-availability",
+    )
+    router.register(
         r"proposal-reviews",
         views.ReviewViewSet,
         basename="proposal-review",

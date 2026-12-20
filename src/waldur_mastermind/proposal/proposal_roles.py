@@ -13,7 +13,9 @@ Holders are evaluators, not the applicant team: nothing here grants a
 mail and are never mapped onto the awarded project.
 
 A holder counts once assigned and not revoked, and -- when the assignment
-asked for it -- once they have confirmed having no conflict of interest. On a
+asked for it -- once they have confirmed having no conflict of interest. A
+pick that waits for a call manager's approval
+(``Call.evaluator_picks_need_approval``) counts for nobody until approved. On a
 call that ``requires_expert_contract`` they count only while a signed expert
 contract covers the proposal's round, checked whenever the role is used, not
 only when it was given (``expert_contracts.in_force_q``). Until then the
@@ -40,6 +42,7 @@ from waldur_mastermind.proposal import (
     call_team,
     coi_declarations,
     coi_detection,
+    expert_availability,
     expert_contracts,
     models,
     panels,
@@ -49,6 +52,7 @@ from waldur_mastermind.proposal.enums import (
     COIDetectionMethods,
     COIStatuses,
     ContributorSources,
+    PickApprovalStates,
     ProposalRoleEligibility,
     ProposalStates,
     ResponsibleRoles,
@@ -130,13 +134,15 @@ def _held(assignments):
     """Assignments their holder holds, given the role now or once they
     confirm having no conflict of interest.
 
-    Not revoked, with no conflict of interest standing between the holder and
-    the proposal -- whenever it was recorded -- and not while the holder is on
+    Not revoked, not a pick still waiting for a call manager's approval,
+    with no conflict of interest standing between the holder and the
+    proposal -- whenever it was recorded -- and not while the holder is on
     the applicant team: joining it is a conflict of its own (see
     ``revoke_on_joining_team``).
     """
     return (
         assignments.filter(revoked_at__isnull=True)
+        .exclude(approval_state=PickApprovalStates.PROPOSED)
         .exclude(Exists(_standing_conflict()))
         .exclude(on_applicant_team_expression())
     )
@@ -228,7 +234,9 @@ def active_assignments(proposal, role_ref=None):
 
     Includes those still waiting for their holder's conflict-of-interest
     confirmation: these count against ``max_holders`` and for the step gate,
-    but give no access until confirmed.
+    but give no access until confirmed. Includes picks waiting for a call
+    manager's approval too: these count against ``max_holders``, hold the
+    person's place on the proposal and keep the step waiting.
     """
     assignments = models.ProposalRoleAssignment.objects.filter(
         proposal=proposal, revoked_at__isnull=True
@@ -662,6 +670,13 @@ def missing_holders(proposal, call_step, reads_as_manager=False) -> str | None:
         return None
     for role in call_step.assigns_roles.all():
         assignments = active_assignments(proposal, role)
+        proposed = assignments.filter(approval_state=PickApprovalStates.PROPOSED)
+        if (waiting := proposed.count()) > 0:
+            return (
+                f"{waiting} {'pick' if waiting == 1 else 'picks'} for the role "
+                f"'{role.name}' {'awaits' if waiting == 1 else 'await'} a call "
+                "manager's approval."
+            )
         count = assignments.count()
         if count < role.min_holders and panels.is_panel_based(role):
             reason = _panel_staffing_gap(proposal, role)
@@ -700,6 +715,7 @@ def _panel_staffing_gap(proposal, role) -> str | None:
         id__in=applicant_team_user_ids(proposal)
     )
     available = available.exclude(id__in=users_with_recorded_conflicts(proposal))
+    available = expert_availability.narrow(role, available, proposal.round)
     if role.eligible_from == ProposalRoleEligibility.PANEL_CHAIR:
         if panels.chair_of_panel(panel) is None:
             return (
@@ -715,6 +731,14 @@ def _panel_staffing_gap(proposal, role) -> str | None:
         return None
     held = active_assignments(proposal, role).values_list("user_id", flat=True)
     if available.exclude(id__in=held).count() + held.count() < role.min_holders:
+        if expert_availability.applies_to(role):
+            return (
+                f"The panel '{panel.name}' has too few members available for "
+                f"the round and able to take this proposal for the "
+                f"{role.min_holders} required holders of the role "
+                f"'{role.name}': mark more members available, add members to "
+                "the panel, or move the proposal to another panel."
+            )
         return (
             f"The panel '{panel.name}' has too few members able to take this "
             f"proposal for the {role.min_holders} required holders of the role "
@@ -748,14 +772,20 @@ def assign(
     assigned_in=None,
     is_lead=False,
     discloses_conflicts=True,
+    proposed=False,
 ):
     """Make ``user`` a holder of ``role`` on ``proposal``.
 
     Refused with a ``ValidationError`` for a role of another call, a draft or
-    settled proposal, someone on the applicant team, an ineligible user, a
-    user with a recorded conflict of interest, one holder too many, a lead the
-    role does not have, or someone already holding an evaluator role on the
-    proposal. A lead replaces the previous one.
+    settled proposal, someone on the applicant team, an ineligible user, an
+    expert not available for the proposal's round where the role asks for
+    it, a user with a recorded conflict of interest, one holder too many, a
+    lead the role does not have, or someone already holding an evaluator
+    role on the proposal. A lead replaces the previous one.
+
+    A ``proposed`` pick waits for a call manager's approval
+    (``approve_pick``): until then it holds its place among the holders and
+    gives nothing.
 
     Without ``discloses_conflicts`` -- for whoever may not read who is
     conflicted with the proposal -- a recorded conflict is refused as an
@@ -808,6 +838,7 @@ def assign(
         raise serializers.ValidationError(
             {"user": "A conflict of interest is recorded for this user and proposal."}
         )
+    expert_availability.check_available(user, role, proposal.round)
     held = active_assignments(proposal).filter(user=user).select_related("role")
     held = held.first()
     if held is not None:
@@ -844,6 +875,9 @@ def assign(
         assigned_in=assigned_in,
         coi_confirmation_required=coi_confirmation_required(role, assigned_in),
         coi_declaration_only=not has_reviewer_profile(user),
+        approval_state=(
+            PickApprovalStates.PROPOSED if proposed else PickApprovalStates.NOT_REQUIRED
+        ),
     )
 
 
@@ -1028,6 +1062,10 @@ def confirm_no_conflict(assignment):
     )
     if assignment.revoked_at is not None:
         raise serializers.ValidationError("The assignment is revoked.")
+    if assignment.is_proposed:
+        raise serializers.ValidationError(
+            "The pick waits for a call manager's approval."
+        )
     if assignment.coi_confirmed_at is not None:
         raise serializers.ValidationError("Already confirmed.")
     if recorded_conflicts(assignment.user, assignment.proposal).exists():
@@ -1053,6 +1091,104 @@ def confirm_no_conflict(assignment):
         ]
     )
     return assignment
+
+
+# -- approving picks -------------------------------------------------------------
+
+REJECTED_PICK_REASON = "Pick rejected by the call's managers."
+
+
+def _lock_pick(assignment):
+    assignment = models.ProposalRoleAssignment.objects.select_for_update().get(
+        pk=assignment.pk
+    )
+    if not assignment.is_proposed:
+        raise serializers.ValidationError(
+            {"assignment_uuid": "The pick does not wait for an approval."}
+        )
+    return assignment
+
+
+@transaction.atomic
+def approve_pick(assignment, approved_by):
+    """A call manager approves a proposed pick: it takes effect from now on,
+    as a pick made by the call's managers would. Refused while a conflict of
+    interest stands between the expert and the proposal: reject the pick, or
+    settle the conflict first. The caller holds the role holders' lock."""
+    assignment = _lock_pick(assignment)
+    if recorded_conflicts(assignment.user, assignment.proposal).exists():
+        raise serializers.ValidationError(
+            {
+                "assignment_uuid": (
+                    "A conflict of interest is recorded for this user and "
+                    "proposal: reject the pick, or dismiss or waive the "
+                    "conflict first."
+                )
+            }
+        )
+    assignment.approval_state = PickApprovalStates.APPROVED
+    assignment.approval_decided_by = approved_by
+    assignment.approval_decided_at = timezone.now()
+    assignment.save(
+        update_fields=[
+            "approval_state",
+            "approval_decided_by",
+            "approval_decided_at",
+            "modified",
+        ]
+    )
+    return assignment
+
+
+@transaction.atomic
+def reject_pick(assignment, rejected_by, reason):
+    """A call manager rejects a proposed pick, saying why: it is revoked,
+    and its maker -- the panel chair, say -- reads the reason and picks
+    someone else. The caller holds the role holders' lock."""
+    assignment = _lock_pick(assignment)
+    now = timezone.now()
+    assignment.approval_state = PickApprovalStates.REJECTED
+    assignment.approval_decided_by = rejected_by
+    assignment.approval_decided_at = now
+    assignment.approval_reason = reason
+    assignment.revoked_at = now
+    assignment.revoked_by = rejected_by
+    assignment.revoked_reason = REJECTED_PICK_REASON
+    assignment.is_lead = False
+    assignment.save(
+        update_fields=[
+            "approval_state",
+            "approval_decided_by",
+            "approval_decided_at",
+            "approval_reason",
+            "revoked_at",
+            "revoked_by",
+            "revoked_reason",
+            "is_lead",
+            "modified",
+        ]
+    )
+    return assignment
+
+
+# -- workload --------------------------------------------------------------------
+
+
+def round_workload(role, call_round, user_ids=None) -> dict[int, dict[str, int]]:
+    """How many proposals of ``call_round`` each person holds ``role`` on,
+    picks waiting for approval included, as ``{user id: {"lead": n,
+    "second": n}}``; ``user_ids`` narrows it to those. A holder not marked
+    the lead counts as second."""
+    assignments = models.ProposalRoleAssignment.objects.filter(
+        role=role, proposal__round=call_round, revoked_at__isnull=True
+    )
+    if user_ids is not None:
+        assignments = assignments.filter(user_id__in=user_ids)
+    workload: dict[int, dict[str, int]] = {}
+    for user_id, is_lead in assignments.values_list("user_id", "is_lead"):
+        counts = workload.setdefault(user_id, {"lead": 0, "second": 0})
+        counts["lead" if is_lead else "second"] += 1
+    return workload
 
 
 # -- checking a proposal for a conflict ----------------------------------------
