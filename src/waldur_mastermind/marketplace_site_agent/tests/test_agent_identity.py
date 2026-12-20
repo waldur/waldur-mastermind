@@ -71,6 +71,25 @@ class AgentIdentityCreateTest(test.APITestCase):
         self.assertEqual(agent_identity.dependencies, self.payload["dependencies"])
         self.assertEqual(response.json()["dependencies"], self.payload["dependencies"])
 
+    def test_a_package_is_stored_once_for_each_version(self):
+        self.client.force_login(self.fixture.staff)
+        ceph = {"package": "waldur-site-agent-ceph-s3", "version": "1.0.8"}
+        litellm = {"package": "waldur-site-agent-litellm", "version": "1.0.8"}
+        newer_ceph = {"package": "waldur-site-agent-ceph-s3", "version": "1.0.9"}
+        self.payload["dependencies"] = [ceph, litellm, ceph, newer_ceph, litellm]
+
+        response = self.client.post(
+            factories.AgentIdentityFactory.get_list_url(), self.payload, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.json())
+        expected = [ceph, litellm, newer_ceph]
+        self.assertEqual(response.json()["dependencies"], expected)
+        self.assertEqual(
+            models.AgentIdentity.objects.get(uuid=response.json()["uuid"]).dependencies,
+            expected,
+        )
+
     @data("offering_admin", "admin", "manager", "global_support")
     def test_agent_identity_create_forbidden(self, user_role):
         user = getattr(self.fixture, user_role)
@@ -113,6 +132,20 @@ class AgentIdentityListTest(test.APITestCase):
         self.assertEqual(results[0]["name"], self.agent_identity.name)
         self.assertEqual(len(results[0]["services"]), 1)
         self.assertEqual(results[0]["services"][0]["uuid"], agent_service.uuid.hex)
+        self.assertEqual(results[0]["offering_name"], self.offering.name)
+
+    def test_duplicates_stored_by_an_older_version_are_listed_once(self):
+        ceph = {"package": "waldur-site-agent-ceph-s3", "version": "1.0.8"}
+        self.agent_identity.dependencies = [ceph, ceph]
+        self.agent_identity.save()
+        self.client.force_login(self.fixture.staff)
+
+        response = self.client.get(self.agent_identity_url())
+
+        self.assertEqual(response.json()["dependencies"], [ceph])
+
+    def agent_identity_url(self):
+        return factories.AgentIdentityFactory.get_url(self.agent_identity)
 
     @data("admin", "manager", "owner")
     def test_consumers_can_not_see_agent_identities(self, user_role):

@@ -174,6 +174,22 @@ class AgentCompatibilitySerializer(serializers.Serializer):
     message = serializers.CharField()
 
 
+def unique_dependencies(dependencies):
+    """The dependencies in their order, each package and version once.
+
+    An agent reports one entry per plugin entry point, so a package that
+    registers several backends would otherwise be listed several times.
+    """
+    seen = set()
+    result = []
+    for dependency in dependencies or []:
+        key = (dependency.get("package"), dependency.get("version"))
+        if key not in seen:
+            seen.add(key)
+            result.append(dependency)
+    return result
+
+
 class AgentIdentitySerializer(serializers.HyperlinkedModelSerializer):
     offering = serializers.SlugRelatedField(
         slug_field="uuid",
@@ -183,6 +199,7 @@ class AgentIdentitySerializer(serializers.HyperlinkedModelSerializer):
         queryset=catalog_models.Offering.objects.all(),
         help_text="UUID of an offering with a site-agent compatible type.",
     )
+    offering_name = serializers.CharField(source="offering.name", read_only=True)
     created_by = serializers.SlugRelatedField(
         slug_field="uuid",
         read_only=True,
@@ -224,6 +241,7 @@ class AgentIdentitySerializer(serializers.HyperlinkedModelSerializer):
             "uuid",
             "url",
             "offering",
+            "offering_name",
             "created_by",
             "name",
             "version",
@@ -244,8 +262,15 @@ class AgentIdentitySerializer(serializers.HyperlinkedModelSerializer):
             "config_file_content": {"help_text": AGENT_CONFIG_VISIBILITY},
         }
 
+    def validate_dependencies(self, value):
+        return unique_dependencies(value)
+
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        # Identities registered before duplicates were dropped on write still
+        # hold them.
+        if "dependencies" in data:
+            data["dependencies"] = unique_dependencies(data["dependencies"])
         # Decided per identity, as secret_options is per offering: one page
         # mixes identities of offerings the caller may and may not change.
         if "config_file_content" in data and not self._can_see_config(instance):
