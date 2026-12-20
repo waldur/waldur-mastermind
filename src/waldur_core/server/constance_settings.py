@@ -208,6 +208,7 @@ PROPOSAL_CONFIGURABLE_FIELD_CHOICES = [
     ("description", "Description"),
     ("science_fields", "Science fields"),
     ("supporting_documentation", "Supporting documentation"),
+    ("contact_emails", "Contact emails"),
 ]
 
 USER_ATTRIBUTE_CHOICES = [
@@ -1410,7 +1411,8 @@ CONSTANCE_CONFIG = {
     "DEFAULT_PROPOSAL_HIDDEN_FIELDS": (
         [],
         "Project details fields a new call does not ask for at all. Applied when "
-        "the call is created; changing this never alters an existing call.",
+        "the call is created; changing this never alters an existing call. "
+        "Contact emails are not asked for unless listed as required.",
         "multiple_choice_field",
     ),
     "INVITATION_ALLOWED_FIELDS": (

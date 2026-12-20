@@ -275,7 +275,13 @@ class ChangeRequestParts:
     # The Project details fields the applicant edits through
     # update_project_details, besides those the call configures
     # (PROPOSAL_CONFIGURABLE_FIELDS).
-    FIELDS = ("name", "project_summary", "description", "science_fields")
+    FIELDS = (
+        "name",
+        "project_summary",
+        "description",
+        "science_fields",
+        "contact_emails",
+    )
     DURATION_FIELD = "requested_duration_months"
     DOCUMENTS = "documents"
     RESOURCES = "resources"
@@ -2014,6 +2020,7 @@ class ProposalFieldUsages:
     MANAGER_LISTS = "manager_lists"
     AI_ASSISTANT = "ai_assistant"
     EXPORT_IMPORT = "export_import"
+    APPLICANT_MAIL_COPIES = "applicant_mail_copies"
 
     CHOICES = (
         (APPLICANT_FORM, "Applicant form"),
@@ -2022,6 +2029,7 @@ class ProposalFieldUsages:
         (MANAGER_LISTS, "Call manager lists"),
         (AI_ASSISTANT, "AI assistant context"),
         (EXPORT_IMPORT, "Export and import"),
+        (APPLICANT_MAIL_COPIES, "Copies of the mail to the applicant"),
     )
 
 
@@ -2054,6 +2062,13 @@ PROPOSAL_CONFIGURABLE_FIELDS = {
     "supporting_documentation": (
         ProposalFieldUsages.APPLICANT_FORM,
         ProposalFieldUsages.REVIEWER_COMMENT,
+    ),
+    # Addresses copied on every mail to the applicant about the proposal.
+    # Hidden unless the call asks for them (CallProposalFieldConfig), and
+    # read by the applicant team and the call team only.
+    "contact_emails": (
+        ProposalFieldUsages.APPLICANT_FORM,
+        ProposalFieldUsages.APPLICANT_MAIL_COPIES,
     ),
 }
 

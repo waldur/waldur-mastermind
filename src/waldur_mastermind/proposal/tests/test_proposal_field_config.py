@@ -28,6 +28,7 @@ class SeedingTest(test.APITestCase):
                 "description": ProposalFieldStates.OPTIONAL,
                 "science_fields": ProposalFieldStates.OPTIONAL,
                 "supporting_documentation": ProposalFieldStates.OPTIONAL,
+                "contact_emails": ProposalFieldStates.HIDDEN,
             },
         )
 

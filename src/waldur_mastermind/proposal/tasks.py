@@ -132,6 +132,11 @@ def deliver(mail: Mail) -> int:
     return len(reached)
 
 
+def _address_key(recipient) -> str:
+    """A user or an address, as the address it is mailed at, case folded."""
+    return str(getattr(recipient, "email", recipient) or "").lower()
+
+
 def _users_by_email(users, emails):
     """``emails`` as the users of ``users`` they were taken from, in their
     order, so that each recipient's record names the user; an address none of
@@ -2571,8 +2576,17 @@ _STEP_OUTCOME_TRIGGERS = frozenset(
 
 
 def step_event_mails(instance, trigger, rules, days_before=None):
-    """The mails ``_send_step_event`` sends for ``rules``."""
+    """The mails ``_send_step_event`` sends for ``rules``.
+
+    Each address is mailed once across the rules. A rule's extra emails
+    (``CallWorkflowStepNotificationRule.extra_emails``) are copied on the
+    mail it sends: on the one message to an applicant audience, after the
+    copies every mail to the applicant carries; to any other audience as a
+    private copy each, telling no more than it tells someone who may not
+    read the proposal. A rule that reaches nobody sends no copies either.
+    """
     mails = []
+    # Addresses mailed so far, case folded.
     already_addressed = set()
     for rule in rules:
         if (
@@ -2584,21 +2598,28 @@ def step_event_mails(instance, trigger, rules, days_before=None):
             # applicant with the results, not before.
             continue
         users = notification_rules.resolve_recipients(rule, instance.proposal)
-        emails = sorted(set(users.values_list("email", flat=True)) - already_addressed)
+        emails = sorted(
+            {
+                email
+                for email in users.values_list("email", flat=True)
+                if email.lower() not in already_addressed
+            }
+        )
         if not emails:
             continue
-        already_addressed.update(emails)
+        already_addressed.update(email.lower() for email in emails)
         is_applicant = notification_rules.is_applicant_audience(rule, instance.proposal)
         cc = []
+        extra = []
         if is_applicant:
-            cc = [
-                user
-                for user in notification_rules.applicant_cc_users(
-                    instance.proposal, emails
-                )
-                if user.email not in already_addressed
-            ]
-            already_addressed.update(user.email for user in cc)
+            cc = notification_rules.applicant_cc_users(
+                instance.proposal, already_addressed
+            )
+            already_addressed.update(_address_key(recipient) for recipient in cc)
+            cc += notification_rules.rule_extra_emails(rule, already_addressed)
+        else:
+            extra = notification_rules.rule_extra_emails(rule, already_addressed)
+        already_addressed.update(_address_key(recipient) for recipient in cc + extra)
         counted = trigger == NotificationRuleTriggers.CONTRIBUTION_SUBMITTED
         as_offering_team = _addresses_offering_team_members(rule, instance)
         if is_applicant:
@@ -2626,6 +2647,10 @@ def step_event_mails(instance, trigger, rules, days_before=None):
                     provider,
                 )
                 batches.setdefault(key, []).append(user)
+            if extra:
+                # As to someone who may not read the proposal: no outcome,
+                # no counts, no provider's view of it.
+                batches.setdefault((None, "", False, None), []).extend(extra)
         log = {
             "proposal": instance.proposal,
             "template": "workflow_step_event",

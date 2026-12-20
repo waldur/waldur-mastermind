@@ -16,6 +16,7 @@ from django.db import transaction
 
 from waldur_core.core import utils as core_utils
 from waldur_core.core.models import User
+from waldur_core.media.validators import parse_email_list
 from waldur_core.permissions import models as permissions_models
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.utils import get_users
@@ -234,34 +235,56 @@ def _applicant_users(proposal, roles=()):
 applicant_users = _applicant_users
 
 
+def _address_key(recipient) -> str:
+    """A user or an address, as the address it is mailed at, case folded."""
+    return str(getattr(recipient, "email", recipient) or "").lower()
+
+
 def applicant_cc_users(proposal, addressed=()):
-    """Users copied on a mail to the applicant about ``proposal``: the
-    holders of the proposal roles its call copies (``Call.applicant_cc_roles``)
-    -- the principal investigator, the proposal administrators -- on the
-    proposal's team now, mail-eligible, and whose address is not already among
-    ``addressed`` (addresses or users), one per address, by address.
-    Someone removed from the team is no longer copied."""
-    roles = proposal.round.call.applicant_cc_roles or []
-    if not roles:
-        return []
-    ids = permissions_models.UserRole.objects.filter(
-        scope=proposal, is_active=True, role__name__in=roles
-    ).values_list("user_id", flat=True)
-    users = (
-        User.objects.filter(id__in=ids, is_active=True)
-        .exclude(email="")
-        .exclude(notifications_enabled=False)
-    )
-    seen = {
-        str(getattr(address, "email", address)).lower()
-        for address in addressed
-        if getattr(address, "email", address)
-    }
+    """Who is copied on a mail to the applicant about ``proposal``.
+
+    The holders of the proposal roles its call copies
+    (``Call.applicant_cc_roles``) -- the principal investigator, the proposal
+    administrators -- on the proposal's team now and mail-eligible, as users;
+    then the proposal's contact emails, while its call asks for them
+    (``Proposal.copied_contact_emails``), as addresses. None whose address is
+    already among ``addressed`` (addresses or users), one per address, by
+    address. Someone removed from the team is no longer copied; a contact
+    address is copied whoever it belongs to.
+    """
+    seen = {_address_key(address) for address in addressed if _address_key(address)}
     result = []
-    for user in sorted(users, key=lambda user: (user.email, user.id)):
-        if user.email.lower() not in seen:
-            seen.add(user.email.lower())
-            result.append(user)
+    roles = proposal.round.call.applicant_cc_roles or []
+    if roles:
+        ids = permissions_models.UserRole.objects.filter(
+            scope=proposal, is_active=True, role__name__in=roles
+        ).values_list("user_id", flat=True)
+        users = (
+            User.objects.filter(id__in=ids, is_active=True)
+            .exclude(email="")
+            .exclude(notifications_enabled=False)
+        )
+        for user in sorted(users, key=lambda user: (user.email, user.id)):
+            if user.email.lower() not in seen:
+                seen.add(user.email.lower())
+                result.append(user)
+    for address in proposal.copied_contact_emails():
+        if address.lower() not in seen:
+            seen.add(address.lower())
+            result.append(address)
+    return result
+
+
+def rule_extra_emails(rule, addressed=()):
+    """The fixed addresses ``rule`` copies on every mail it sends
+    (``CallWorkflowStepNotificationRule.extra_emails``), none already among
+    ``addressed`` (addresses or users), once each."""
+    seen = {_address_key(address) for address in addressed if _address_key(address)}
+    result = []
+    for address in parse_email_list(rule.extra_emails):
+        if address.lower() not in seen:
+            seen.add(address.lower())
+            result.append(address)
     return result
 
 
@@ -303,11 +326,12 @@ def manager_message_reviews(proposal):
 
 
 def manager_message_recipients(proposal, recipients):
-    """``(to, cc)`` of a call manager's message about ``proposal``, as users.
+    """``(to, cc)`` of a call manager's message about ``proposal``: users,
+    and the contact addresses copied.
 
     ``applicant``: the proposal's creator while still on its team, else its
-    managers, copied to the proposal roles the call copies on mail to the
-    applicant. ``team``: everyone on its team now. Mail-eligible users only,
+    managers, copied as any mail to the applicant is
+    (``applicant_cc_users``). ``team``: everyone on its team now. Mail-eligible users only,
     one account per address, by address; someone removed from the team is no
     longer told. The reviewers are written to one by one instead
     (``manager_message_reviews``).

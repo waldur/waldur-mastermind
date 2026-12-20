@@ -1326,6 +1326,14 @@ class CallProposalFieldConfig(TimeStampedModel, core_models.UuidMixin):
             "sets no limit; documents in other formats are not counted."
         ),
     )
+    # Hidden unless the call asks for them: addresses the applicant gives are
+    # copied on the mail about the proposal, which a call that never asked
+    # for them should not start doing.
+    field_contact_emails = models.CharField(
+        max_length=10,
+        choices=ProposalFieldStates.CHOICES,
+        default=ProposalFieldStates.HIDDEN,
+    )
 
     def __str__(self):
         return f"Proposal field config for {self.call}"
@@ -1359,7 +1367,8 @@ class CallProposalFieldConfig(TimeStampedModel, core_models.UuidMixin):
 
         Read from Constance so an operator can set the house style once, and
         applied only when a call is created. Anything neither required nor
-        hidden is optional.
+        hidden is optional, except a field hidden by default (contact
+        emails): it stays hidden unless listed as required.
         """
         required = {
             enums.canonical_proposal_field(name)
@@ -1375,9 +1384,15 @@ class CallProposalFieldConfig(TimeStampedModel, core_models.UuidMixin):
                 states[field_name] = ProposalFieldStates.HIDDEN
             elif field_name in required:
                 states[field_name] = ProposalFieldStates.REQUIRED
+            elif cls.model_default(field_name) == ProposalFieldStates.HIDDEN:
+                states[field_name] = ProposalFieldStates.HIDDEN
             else:
                 states[field_name] = ProposalFieldStates.OPTIONAL
         return states
+
+    @classmethod
+    def model_default(cls, field_name: str) -> str:
+        return cls._meta.get_field(cls.column_for(field_name)).default
 
     def get_states(self) -> dict[str, str]:
         return {
@@ -1396,7 +1411,7 @@ class CallProposalFieldConfig(TimeStampedModel, core_models.UuidMixin):
         if config is not None:
             return config.get_states()
         return {
-            field_name: cls._meta.get_field(cls.column_for(field_name)).default
+            field_name: cls.model_default(field_name)
             for field_name in cls.field_names()
         }
 
@@ -3850,6 +3865,17 @@ class CallWorkflowStepNotificationRule(
             "evaluator role whose holders, or whose lead, are notified."
         ),
     )
+    extra_emails = models.CharField(
+        blank=True,
+        default="",
+        max_length=640,
+        validators=[media_validators.validate_notification_emails],
+        help_text=(
+            "Comma-separated email addresses copied on every mail the rule "
+            "sends, whatever its audience: a mailbox that does not change from "
+            "one proposal to the next."
+        ),
+    )
 
     class Meta:
         constraints = [
@@ -4991,6 +5017,17 @@ class Proposal(
         related_name="+",
     )
     project_summary = models.TextField(blank=True, max_length=PROJECT_SUMMARY_LENGTH)
+    contact_emails = models.CharField(
+        blank=True,
+        default="",
+        max_length=640,
+        validators=[media_validators.validate_notification_emails],
+        help_text=(
+            "Comma-separated email addresses copied on every mail to the "
+            "applicant about the proposal, while its call asks for them "
+            "(field_contact_emails)."
+        ),
+    )
     submitted_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -5552,6 +5589,17 @@ class Proposal(
         if shortfall is None:
             return None
         return supporting_documents_shortfall_message(*shortfall)
+
+    def copied_contact_emails(self) -> list[str]:
+        """The contact addresses copied on mail to the applicant: none while
+        the call does not ask for them, whatever was given before it stopped
+        asking. Once each, compared case-insensitively, in the order given."""
+        state = CallProposalFieldConfig.get_states_for_call(self.round.call)[
+            "contact_emails"
+        ]
+        if state == ProposalFieldStates.HIDDEN:
+            return []
+        return media_validators.parse_email_list(self.contact_emails)
 
     def science_fields_error(self, state=None):
         """Why the science fields cannot be submitted, or None.
