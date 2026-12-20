@@ -12777,6 +12777,19 @@ class ReviewViewSet(FacetsMixin, ActionsViewSet):
     create_permissions = [check_create_permissions]
     destroy_permissions = [check_destroy_permissions]
 
+    def perform_destroy(self, instance):
+        # The review's row first, then its contribution (deleted with it), in
+        # the order submitting or rejecting the review takes them. Gone
+        # already, deleted by a request in between (a second click), it is
+        # deleted as asked.
+        review = (
+            models.Review.objects.select_for_update(of=("self",))
+            .filter(pk=instance.pk)
+            .first()
+        )
+        if review is not None:
+            review.delete()
+
     @access.describes(
         access.any_of(access.owned("The review's reviewer."), access.staff()),
         needs_object=True,
