@@ -10,7 +10,7 @@ from waldur_mastermind.marketplace.tests import factories as marketplace_factori
 from waldur_mastermind.notifications.tests import factories
 
 
-class AnnouncementMaintenanceContributionTest(test.APITransactionTestCase):
+class AnnouncementMaintenanceContributionTest(test.APITestCase):
     PAGE_SIZES = (2, 5)
 
     def setUp(self):

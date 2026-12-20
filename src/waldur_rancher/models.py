@@ -50,6 +50,7 @@ class Cluster(SettingsMixin, BaseResource, core_models.AvailableMixin):
         ACTIVE = "active"
 
     id: int
+    tenant_id: int | None
     tracker = cast(FieldInstanceTracker, FieldTracker())
     tenant = models.ForeignKey(
         to=openstack_models.Tenant,

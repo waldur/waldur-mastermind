@@ -34,7 +34,7 @@ FINANCIAL_FIELDS = ("billing_price_estimate", "project_credit")
 COSTS = ("billing_price_estimate",)
 
 
-class ProjectContributionsTest(test.APITransactionTestCase):
+class ProjectContributionsTest(test.APITestCase):
     PAGE_SIZES = (2, 8)
 
     def setUp(self):

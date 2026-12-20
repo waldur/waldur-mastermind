@@ -35,7 +35,7 @@ PUBLIC_FIELDS = (
 )
 
 
-class OfferingContributionsTest(test.APITransactionTestCase):
+class OfferingContributionsTest(test.APITestCase):
     PAGE_SIZES = (2, 5)
 
     def setUp(self):

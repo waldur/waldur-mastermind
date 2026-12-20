@@ -18,7 +18,7 @@ from waldur_mastermind.marketplace.tests import factories as marketplace_factori
 from waldur_mastermind.policy.tests import factories as policy_factories
 
 
-class PriceEstimateContributionsTest(test.APITransactionTestCase):
+class PriceEstimateContributionsTest(test.APITestCase):
     PAGE_SIZES = (2, 5)
 
     def setUp(self):
