@@ -209,7 +209,7 @@ class AgentIdentityViewSet(ActionsViewSet):
     serializer_class = serializers.AgentIdentitySerializer
     filterset_class = filters.AgentIdentityFilter
     filter_backends = (DjangoFilterBackend,)
-    queryset = models.AgentIdentity.objects.all()
+    queryset = models.AgentIdentity.objects.select_related("offering")
 
     disabled_actions = ["partial_update"]
 
@@ -233,7 +233,7 @@ class AgentIdentityViewSet(ActionsViewSet):
                 created_by=user,
             )
 
-        return models.AgentIdentity.objects.filter(base_q).distinct()
+        return qs.filter(base_q).distinct()
 
     @access.describes(MANAGES_OFFERING_AGENT)
     def check_create_permissions(request, view, obj=None):
