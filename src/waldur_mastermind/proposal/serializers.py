@@ -12713,6 +12713,23 @@ class ProposalRoleCandidateSerializer(serializers.Serializer):
             "overseeing the call only, null for anyone else."
         ),
     )
+    conflict_type = serializers.ChoiceField(
+        choices=COITypes.CHOICES,
+        allow_null=True,
+        help_text=(
+            "The type of the conflict of interest recorded for the user and "
+            "the proposal, the latest when several stand. Null without one, "
+            "and for anyone but staff and those overseeing the call."
+        ),
+    )
+    conflict_reason = serializers.CharField(
+        allow_null=True,
+        help_text=(
+            "The recorded conflict's evidence, as the call's conflict-of-"
+            "interest list shows it (evidence_description): why the user "
+            "cannot be assigned. Null as conflict_type is."
+        ),
+    )
     has_reviewer_profile = serializers.BooleanField(
         help_text=(
             "Without a reviewer profile no conflict can be on record: the "

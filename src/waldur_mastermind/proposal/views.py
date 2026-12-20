@@ -10038,8 +10038,12 @@ class ProposalViewSet(
             "none, or when they are its lead handing it over. Refused for an "
             "ineligible user, an expert not available for the round where "
             "the call asks for it, a recorded conflict of interest, a member "
-            "of the applicant team, or one holder too many. On a call whose "
-            "picks wait for approval, a pick by anyone but the call's "
+            "of the applicant team, or one holder too many. For a user with a "
+            "reviewer profile automatic conflict detection runs first: a "
+            "conflict it finds is recorded as pending and refuses the "
+            "assignment -- with its type and evidence for those overseeing "
+            "the call -- until the call team dismisses or waives it. On a "
+            "call whose picks wait for approval, a pick by anyone but the call's "
             "managers is made proposed (approval_state): it gives no access "
             "and tells nobody until a call manager approves it."
         ),
@@ -10087,6 +10091,16 @@ class ProposalViewSet(
         ).first()
         if user is None:
             raise exceptions.ValidationError({"user_uuid": _("No such user.")})
+        # Automatic detection first, in its own transaction: a conflict it
+        # finds is recorded, and stays on record when the assignment below is
+        # refused for it.
+        proposal_roles.detect_conflicts(
+            proposal,
+            role,
+            user,
+            triggered_by=request.user,
+            discloses_conflicts=self._sees_evaluator_detail(proposal),
+        )
         with transaction.atomic():
             # Checked again under the holders' lock, as a revocation is: the
             # assignment step may have completed meanwhile, or the user's own
@@ -10157,6 +10171,14 @@ class ProposalViewSet(
         input_serializer.is_valid(raise_exception=True)
         assignment = self._proposed_pick(
             proposal, input_serializer.validated_data["assignment_uuid"]
+        )
+        # As for an assignment: the pick takes effect now, so a conflict
+        # detected since it was made is recorded, and refuses the approval.
+        proposal_roles.detect_conflicts(
+            proposal,
+            assignment.role,
+            assignment.user,
+            triggered_by=request.user,
         )
         with transaction.atomic():
             proposal = proposal_roles.lock_role_holders(proposal, assignment.role)
@@ -10592,7 +10614,9 @@ class ProposalViewSet(
             "Users who may hold the role on the proposal by its eligibility, "
             "at most 50 (10 for a role any user may hold), with whether they can be assigned: a conflict of "
             "interest on record or another evaluator role on the proposal "
-            "rules them out. On a call asking for available experts, a role "
+            "rules them out, and to staff and those overseeing the call the "
+            "conflict's type and evidence come with it (conflict_type, "
+            "conflict_reason). On a call asking for available experts, a role "
             "held through the panel's members lists only the members "
             "available for the proposal's round. Each candidate comes with "
             "their availability for the round and how many proposals of the "
@@ -10663,7 +10687,13 @@ class ProposalViewSet(
             .filter(user_id__in=candidate_ids)
             .values_list("user_id", flat=True)
         )
-        conflicted = proposal_roles.users_with_recorded_conflicts(proposal)
+        # Conflicts of interest are the call team's to know, as on the role
+        # assignments: their type and evidence as its conflict list shows them.
+        conflicts = (
+            proposal_roles.standing_conflicts_by_user(proposal, candidate_ids)
+            if show_detail
+            else {}
+        )
         with_profiles = set(
             models.ReviewerProfile.objects.filter(
                 user_id__in=candidate_ids
@@ -10681,10 +10711,16 @@ class ProposalViewSet(
                 "holds_role": user.id in holders_of_role,
                 "holds_other_role": user.id in held and user.id not in holders_of_role,
                 "held_role_name": held.get(user.id),
-                # Conflicts of interest are the call team's to know, as on
-                # the role assignments.
                 "has_recorded_conflict": (
-                    user.id in conflicted if show_detail else None
+                    user.id in conflicts if show_detail else None
+                ),
+                "conflict_type": (
+                    conflicts[user.id].coi_type if user.id in conflicts else None
+                ),
+                "conflict_reason": (
+                    conflicts[user.id].evidence_description
+                    if user.id in conflicts
+                    else None
                 ),
                 "has_reviewer_profile": user.id in with_profiles,
                 **_availability_data(availability.get(user.id)),

@@ -34,6 +34,7 @@ from django.db.models import BooleanField, Exists, ExpressionWrapper, OuterRef, 
 from django.utils import timezone
 from rest_framework import serializers
 
+from waldur_core.configuration import config
 from waldur_core.core.models import User
 from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.models import UserRole
@@ -552,6 +553,118 @@ def users_with_recorded_conflicts(proposal):
     )
 
 
+def standing_conflicts_by_user(proposal, user_ids) -> dict:
+    """``{user id: conflict}``: the latest conflict of interest standing
+    between each of ``user_ids`` and ``proposal``, for those with one. One
+    query however many users."""
+    conflicts: dict = {}
+    for conflict in (
+        models.ConflictOfInterest.objects.filter(
+            proposal=proposal,
+            user_id__in=user_ids,
+            status__in=BLOCKING_COI_STATUSES,
+        )
+        .only("id", "user_id", "coi_type", "evidence_description", "detected_at")
+        .order_by("user_id", "-detected_at", "-id")
+    ):
+        conflicts.setdefault(conflict.user_id, conflict)
+    return conflicts
+
+
+def conflict_refusal(conflict) -> str:
+    """Why its person is not assigned for the recorded ``conflict``: its
+    type and its evidence, as the call's managers read them in its
+    record."""
+    reason = (conflict.evidence_description or "").strip().rstrip(".")
+    message = (
+        "A conflict of interest is recorded for this user and proposal "
+        f"({conflict.get_coi_type_display().lower()})"
+    )
+    return f"{message}: {reason}." if reason else f"{message}."
+
+
+def detect_conflicts(
+    proposal, role, user, *, triggered_by=None, discloses_conflicts=True
+):
+    """Run automatic conflict-of-interest detection between ``user`` and
+    ``proposal`` before ``user`` is assigned ``role`` on it, recording what
+    it finds as pending -- which ``assign`` then refuses, with its reason.
+    Returns the conflicts recorded now.
+
+    Call it before, and outside, the transaction ``assign`` runs in: the
+    refusal rolls that back, and the conflict it was refused for must stay
+    on record for the call's managers to dismiss, waive or recuse. Once they
+    dismiss or waive it, detecting again records nothing
+    (``coi_detection.record_conflicts_for_pair``), so the assignment goes
+    through.
+
+    Nothing for a user without a reviewer profile -- there is nothing to
+    compare them with: they are assigned on their own declaration
+    (``coi_declaration_only``) -- nor for a proposal not open to evaluators,
+    a user who may not hold the role or is on the applicant team, all
+    refused anyway, nor while the platform turns automated detection off.
+    Nor for a role any user may hold, asked for by someone who may not read
+    who is conflicted with the proposal (``discloses_conflicts``, a step's
+    completer, say): whether naming anyone at all is refused would tell them
+    what that person's reviewer profile says. A conflict on record still
+    refuses them.
+
+    ``triggered_by`` is who asked, None for the workflow. A detection that
+    fails is logged and records nothing: the assignment is checked against
+    what is on record, as before.
+    """
+    if not config.COI_DETECTION_ENABLED:
+        return []
+    if proposal.state in CLOSED_PROPOSAL_STATES:
+        return []
+    if (
+        role.eligible_from == ProposalRoleEligibility.ANY_USER
+        and not discloses_conflicts
+    ):
+        return []
+    profile = (
+        models.ReviewerProfile.objects.filter(user=user).select_related("user").first()
+    )
+    if profile is None:
+        return []
+    if is_on_applicant_team(user, proposal) or not is_eligible(user, role, proposal):
+        return []
+    requested_by = triggered_by.uuid.hex if triggered_by else "the workflow"
+    try:
+        # A savepoint: a detector failing on a query leaves the caller's
+        # transaction -- the step starting, say -- usable.
+        with transaction.atomic():
+            conflicts = coi_detection.record_conflicts_for_pair(
+                profile,
+                proposal,
+                models.CallCOIConfiguration.objects.filter(
+                    call_id=proposal.round.call_id
+                ).first(),
+            )
+    except Exception:
+        logger.exception(
+            "Conflict-of-interest detection failed between user %s and "
+            "proposal %s before assigning the role %s, asked by %s",
+            user.uuid.hex,
+            proposal.uuid.hex,
+            role.key,
+            requested_by,
+        )
+        return []
+    for conflict in conflicts:
+        logger.info(
+            "Conflict of interest %s (%s) detected between user %s and "
+            "proposal %s before assigning the role %s, asked by %s",
+            conflict.uuid.hex,
+            conflict.coi_type,
+            user.uuid.hex,
+            proposal.uuid.hex,
+            role.key,
+            requested_by,
+        )
+    return conflicts
+
+
 # -- the assignment step -----------------------------------------------------
 
 
@@ -789,7 +902,12 @@ def assign(
 
     Without ``discloses_conflicts`` -- for whoever may not read who is
     conflicted with the proposal -- a recorded conflict is refused as an
-    ineligible user is, so the refusal does not tell one from the other.
+    ineligible user is, so the refusal does not tell one from the other;
+    else with the conflict's type and evidence.
+
+    A conflict is refused only once recorded: the caller runs
+    ``detect_conflicts`` first, outside this transaction, so that one
+    detected for this very assignment is recorded and stays on record.
     """
     if role.call_id != proposal.round.call_id:
         raise serializers.ValidationError({"role": "The role belongs to another call."})
@@ -817,13 +935,10 @@ def assign(
         not is_eligible(user, role, proposal)
         or recorded_conflicts(user, proposal).exists()
     ):
+        # True either way, and the same either way: nothing tells a
+        # conflict from not being eligible.
         raise serializers.ValidationError(
-            {
-                "user": (
-                    f"The user may not hold the role '{role.name}' on this "
-                    f"proposal; it is for {role.get_eligible_from_display().lower()}."
-                )
-            }
+            {"user": f"The user may not hold the role '{role.name}' on this proposal."}
         )
     if not is_eligible(user, role, proposal):
         raise serializers.ValidationError(
@@ -834,10 +949,11 @@ def assign(
                 )
             }
         )
-    if recorded_conflicts(user, proposal).exists():
-        raise serializers.ValidationError(
-            {"user": "A conflict of interest is recorded for this user and proposal."}
-        )
+    conflict = (
+        recorded_conflicts(user, proposal).order_by("-detected_at", "-id").first()
+    )
+    if conflict is not None:
+        raise serializers.ValidationError({"user": conflict_refusal(conflict)})
     expert_availability.check_available(user, role, proposal.round)
     held = active_assignments(proposal).filter(user=user).select_related("role")
     held = held.first()
@@ -935,17 +1051,35 @@ def assign_panel_chairs(instance):
             continue
         if active_assignments(proposal, role).exists():
             continue
+        # Detected outside ``assign``'s savepoint, so that a conflict it is
+        # refused for stays on record with the step starting. Recording one
+        # here, mid-activation, is safe: it settles the chair's slots
+        # (``handlers.settle_slots_on_conflict``), taking the proposal's and
+        # the active steps' locks in this same transaction, and can complete
+        # a step only from contributions already submitted -- the stage being
+        # entered has none yet, its slots were made just now. Moving the
+        # proposal to another panel records it as any conflict recorded
+        # while steps run is, with the same effect.
+        detect_conflicts(proposal, role, chair)
         try:
             assignment = assign(
                 proposal, role, chair, assigned_by=None, assigned_in=instance
             )
         except serializers.ValidationError as error:
+            # Not the refusal itself: it may quote a conflict's evidence.
+            conflict = (
+                recorded_conflicts(chair, proposal)
+                .order_by("-detected_at", "-id")
+                .first()
+            )
             logger.info(
                 "Panel chair %s not assigned as %s on proposal %s: %s",
                 chair.uuid.hex,
                 role.key,
                 proposal.uuid.hex,
-                error.detail,
+                f"conflict of interest {conflict.uuid.hex} ({conflict.coi_type})"
+                if conflict is not None
+                else error.detail,
             )
             continue
         made.append(assignment)
@@ -1116,13 +1250,18 @@ def approve_pick(assignment, approved_by):
     interest stands between the expert and the proposal: reject the pick, or
     settle the conflict first. The caller holds the role holders' lock."""
     assignment = _lock_pick(assignment)
-    if recorded_conflicts(assignment.user, assignment.proposal).exists():
+    conflict = (
+        recorded_conflicts(assignment.user, assignment.proposal)
+        .order_by("-detected_at", "-id")
+        .first()
+    )
+    if conflict is not None:
+        # Only those overseeing the call approve: they read the conflict.
         raise serializers.ValidationError(
             {
                 "assignment_uuid": (
-                    "A conflict of interest is recorded for this user and "
-                    "proposal: reject the pick, or dismiss or waive the "
-                    "conflict first."
+                    f"{conflict_refusal(conflict)} Reject the pick, or dismiss "
+                    "or waive the conflict first."
                 )
             }
         )

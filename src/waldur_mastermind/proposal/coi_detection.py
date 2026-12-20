@@ -7,20 +7,27 @@ This module provides automated conflict of interest detection algorithms:
 - Named personnel detection (reviewer named in proposal)
 """
 
+import itertools
 import logging
 from datetime import date, timedelta
 from difflib import SequenceMatcher
 
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from waldur_core.permissions.enums import RoleEnum
 from waldur_core.permissions.models import UserRole
-from waldur_mastermind.proposal import models
+from waldur_mastermind.proposal import call_team, models
 from waldur_mastermind.proposal.enums import (
+    COIDetectionJobStates,
     COIDetectionMethods,
     COISeverityLevels,
     COIStatuses,
     COITypes,
+    PanelReads,
+    ProposalStates,
+    ReviewerPoolInvitationStatuses,
 )
 
 logger = logging.getLogger(__name__)
@@ -286,7 +293,7 @@ def detect_coauthorship_conflicts(
 
             # Check if this COI already exists
             existing = models.ConflictOfInterest.objects.filter(
-                reviewer=reviewer,
+                user_id=reviewer.user_id,
                 proposal=proposal,
                 coi_type=coi_type,
                 conflicting_user=member_user,
@@ -368,6 +375,7 @@ def detect_institutional_conflicts(
         reviewer_profile=reviewer
     ).filter(Q(end_date__isnull=True) | Q(end_date__gte=cutoff_date))
 
+    found_types = set()
     for affil in reviewer_affiliations:
         matched_org = None
 
@@ -394,14 +402,20 @@ def detect_institutional_conflicts(
 
             severity = default_severity(coi_type, config)
 
+            # One conflict of a type per pair: two matching affiliations
+            # (two current posts at the applicant, say) are one conflict.
+            if coi_type in found_types:
+                continue
+
             # Check if this COI already exists
             existing = models.ConflictOfInterest.objects.filter(
-                reviewer=reviewer,
+                user_id=reviewer.user_id,
                 proposal=proposal,
                 coi_type=coi_type,
             ).first()
 
             if not existing:
+                found_types.add(coi_type)
                 conflict = models.ConflictOfInterest(
                     reviewer=reviewer,
                     proposal=proposal,
@@ -480,7 +494,7 @@ def _detect_same_department_conflicts(reviewer, proposal, config=None):
             continue
         affil, member_affil = match
         if models.ConflictOfInterest.objects.filter(
-            reviewer=reviewer,
+            user_id=reviewer.user_id,
             proposal=proposal,
             coi_type=COITypes.INST_DEPT,
             conflicting_user=member_user,
@@ -573,7 +587,7 @@ def detect_named_personnel_conflicts(
         if match_reason:
             # Check if this COI already exists
             existing = models.ConflictOfInterest.objects.filter(
-                reviewer=reviewer,
+                user_id=reviewer.user_id,
                 proposal=proposal,
                 coi_type=COITypes.ROLE_NAMED,
             ).first()
@@ -631,6 +645,118 @@ def run_coi_detection_for_pair(
     return all_conflicts
 
 
+def record_conflicts_for_pair(
+    reviewer: "models.ReviewerProfile",
+    proposal: "models.Proposal",
+    config: "models.CallCOIConfiguration | None" = None,
+) -> list["models.ConflictOfInterest"]:
+    """Run ``run_coi_detection_for_pair`` and record what it finds, as
+    pending. Returns the conflicts recorded now.
+
+    Each detector skips a conflict of its type already on record between
+    the person (``user``, whichever profile it was recorded against, or
+    none: one they reported themselves) and the proposal, whatever its
+    status, so one the call's managers dismissed or waived is not recorded
+    again. What it finds is checked again and saved under the
+    proposal's row lock -- the lock saving a conflict takes anyway
+    (``handlers.settle_slots_on_conflict``), taken first, as every step
+    action takes it -- so two detections of one pair at once do not record
+    the same conflict twice. A pair with nothing to record takes no lock.
+    """
+    if not run_coi_detection_for_pair(reviewer, proposal, config):
+        return []
+    with transaction.atomic():
+        models.Proposal.objects.select_for_update(of=("self",)).filter(
+            pk=proposal.pk
+        ).first()
+        conflicts = run_coi_detection_for_pair(reviewer, proposal, config)
+        for conflict in conflicts:
+            conflict.save()
+    return conflicts
+
+
+# Proposals no evaluator is assigned to: not submitted yet, or settled
+# (``proposal_roles.CLOSED_PROPOSAL_STATES``).
+_UNASSIGNABLE_STATES = (ProposalStates.DRAFT, *ProposalStates.ALLOCATED_STATES)
+
+
+def evaluator_pairs(
+    call: "models.Call", proposals, skip_reviewer_ids=()
+) -> list[tuple["models.ReviewerProfile", "models.Proposal"]]:
+    """The ``(reviewer profile, proposal)`` pairs of the people who can hold
+    an evaluator role on ``call``'s proposals, beyond its reviewer pool.
+
+    - The chair and members of each of the call's panels, while they hold
+      the panel member role, with the proposals they can be given: those of
+      the rounds they hold it for, and only those routed to a panel they sit
+      on or chair when the call keeps its panels to their own proposals
+      (``Call.panel_reads``). Neither drafts nor settled proposals.
+    - Whoever holds an evaluator role on a proposal of the call (not
+      revoked), with that proposal, unless it is a draft or settled.
+
+    Only people with a reviewer profile -- detection has nothing to compare
+    anyone else with -- and not those of ``skip_reviewer_ids``, the reviewer
+    pool, already paired with every proposal. ``proposals`` are the call's
+    proposals, every pair's proposal is one of them. A handful of queries
+    however large the call, and as many pairs as panel members times their
+    panels' proposals, not every person times every proposal.
+    """
+    by_id = {proposal.pk: proposal for proposal in proposals}
+    panels_of: dict[int, set[int]] = {}
+    for user_id, panel_id in models.CallPanel.members.through.objects.filter(
+        callpanel__call=call
+    ).values_list("user_id", "callpanel_id"):
+        panels_of.setdefault(user_id, set()).add(panel_id)
+    for user_id, panel_id in models.CallPanel.objects.filter(
+        call=call, chair__isnull=False
+    ).values_list("chair_id", "pk"):
+        panels_of.setdefault(user_id, set()).add(panel_id)
+    held = list(
+        models.ProposalRoleAssignment.objects.filter(
+            proposal__round__call=call, revoked_at__isnull=True
+        )
+        .order_by("id")
+        .values_list("user_id", "proposal_id")
+    )
+    profiles = {
+        profile.user_id: profile
+        for profile in models.ReviewerProfile.objects.filter(
+            user_id__in={*panels_of, *(user_id for user_id, _ in held)}
+        )
+        .exclude(pk__in=set(skip_reviewer_ids))
+        .select_related("user")
+    }
+    pairs: dict[tuple[int, int], tuple] = {}
+
+    rounds_of = call_team.rounds_by_holder(call, RoleEnum.CALL_PANEL_MEMBER)
+    own_panel_only = call.panel_reads == PanelReads.OWN_PANEL
+    assignable = [
+        proposal
+        for proposal in by_id.values()
+        if proposal.state not in _UNASSIGNABLE_STATES
+    ]
+    for user_id in sorted(panels_of):
+        profile = profiles.get(user_id)
+        rounds = rounds_of.get(user_id)
+        if profile is None or not rounds:
+            continue
+        for proposal in assignable:
+            if proposal.round_id not in rounds:
+                continue
+            if own_panel_only and proposal.panel_id not in panels_of[user_id]:
+                continue
+            pairs.setdefault((profile.pk, proposal.pk), (profile, proposal))
+
+    for user_id, proposal_id in held:
+        profile = profiles.get(user_id)
+        proposal = by_id.get(proposal_id)
+        if profile is None or proposal is None:
+            continue
+        if proposal.state not in _UNASSIGNABLE_STATES:
+            pairs.setdefault((profile.pk, proposal_id), (profile, proposal))
+    return list(pairs.values())
+
+
 def run_coi_detection_for_call(
     call: "models.Call",
     job: "models.COIDetectionJob | None" = None,
@@ -638,26 +764,41 @@ def run_coi_detection_for_call(
     """
     Run COI detection for all reviewer-proposal pairs in a call.
 
+    The call's accepted reviewer pool is paired with every proposal of the
+    call; then the people who can hold an evaluator role on its proposals
+    with the proposals they can be given (``evaluator_pairs``) -- a panel
+    member in the pool too is checked once.
+
     Returns summary of detection results.
     """
-    from waldur_mastermind.proposal.enums import (
-        COIDetectionJobStates,
-        ReviewerPoolInvitationStatuses,
-    )
-
     # Get COI configuration for this call
     config = getattr(call, "coi_configuration", None)
 
-    # Get active reviewers in the pool
-    pool_members = models.CallReviewerPool.objects.filter(
-        call=call,
-        invitation_status=ReviewerPoolInvitationStatuses.ACCEPTED,
-    ).select_related("reviewer")
+    # Get active reviewers in the pool: those with a reviewer profile, as an
+    # accepted entry of a reviewer added to the call's team without one has
+    # nothing to compare.
+    pool_members = list(
+        models.CallReviewerPool.objects.filter(
+            call=call,
+            invitation_status=ReviewerPoolInvitationStatuses.ACCEPTED,
+            reviewer__isnull=False,
+        ).select_related("reviewer")
+    )
 
     # Get proposals for this call
-    proposals = models.Proposal.objects.filter(round__call=call)
+    proposals = list(
+        models.Proposal.objects.filter(round__call=call)
+        .select_related("round__call", "project__customer")
+        .order_by("id")
+    )
 
-    total_pairs = pool_members.count() * proposals.count()
+    extra_pairs = evaluator_pairs(
+        call,
+        proposals,
+        skip_reviewer_ids={pool_member.reviewer_id for pool_member in pool_members},
+    )
+
+    total_pairs = len(pool_members) * len(proposals) + len(extra_pairs)
     processed = 0
     conflicts_found = 0
     created_conflicts = []
@@ -702,24 +843,22 @@ def run_coi_detection_for_call(
         }
         job.save()
 
+    pool_pairs = (
+        (pool_member.reviewer, proposal)
+        for pool_member in pool_members
+        for proposal in proposals
+    )
     try:
-        for pool_member in pool_members:
-            reviewer = pool_member.reviewer
+        for reviewer, proposal in itertools.chain(pool_pairs, extra_pairs):
+            conflicts = record_conflicts_for_pair(reviewer, proposal, config)
+            created_conflicts.extend(conflicts)
+            conflicts_found += len(conflicts)
+            processed += 1
 
-            for proposal in proposals:
-                conflicts = run_coi_detection_for_pair(reviewer, proposal, config)
-
-                for conflict in conflicts:
-                    conflict.save()
-                    created_conflicts.append(conflict)
-                    conflicts_found += 1
-
-                processed += 1
-
-                if job and processed % 10 == 0:
-                    job.processed_pairs = processed
-                    job.conflicts_found = conflicts_found
-                    job.save(update_fields=["processed_pairs", "conflicts_found"])
+            if job and processed % 10 == 0:
+                job.processed_pairs = processed
+                job.conflicts_found = conflicts_found
+                job.save(update_fields=["processed_pairs", "conflicts_found"])
 
         if job:
             job.state = COIDetectionJobStates.COMPLETED
