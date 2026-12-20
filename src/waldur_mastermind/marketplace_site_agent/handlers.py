@@ -6,6 +6,7 @@ from waldur_core.core.middleware import get_skip_side_effects
 from waldur_core.logging import enums as logging_enums
 from waldur_core.logging import tasks as logging_tasks
 from waldur_core.permissions import models as permission_models
+from waldur_core.structure import events as structure_events
 from waldur_core.structure import models as structure_models
 from waldur_mastermind.marketplace import enums as marketplace_enums
 from waldur_mastermind.marketplace.accounts import models as accounts_models
@@ -287,9 +288,7 @@ def cleanup_agent_identity_queue(sender, instance, **kwargs):
     consumer.delete()
 
 
-def send_resource_messages_on_project_move(
-    sender, project, old_customer, new_customer, **kwargs
-):
+def send_resource_messages_on_project_move(event: structure_events.ProjectMoved):
     """Push a RESOURCE message for every active site-agent resource in a moved project.
 
     Waldur does not emit a RESOURCE event when a project changes its customer,
@@ -297,9 +296,8 @@ def send_resource_messages_on_project_move(
     force=True bypasses the idempotency guard because the resource's own fields
     (downscaled, paused, …) haven't changed, but the hierarchy has.
     """
-    if get_skip_side_effects():
-        return
-
+    project = event.project
+    old_customer, new_customer = event.old_customer, event.new_customer
     resources = resources_models.Resource.objects.filter(
         project=project,
         offering__type=SITE_AGENT_OFFERING,

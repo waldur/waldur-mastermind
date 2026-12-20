@@ -15,9 +15,9 @@ class MarketplaceConfig(AppConfig):
         from waldur_core.logging import availability as event_availability
         from waldur_core.permissions import signals as permission_signals
         from waldur_core.quotas import signals as quota_signals
+        from waldur_core.structure import events as structure_events
         from waldur_core.structure import filters as structure_filters
         from waldur_core.structure import models as structure_models
-        from waldur_core.structure import signals as structure_signals
         from waldur_core.structure.serializers import BaseResourceSerializer
         from waldur_mastermind.marketplace import (
             checks,  # noqa: F401
@@ -613,9 +613,9 @@ class MarketplaceConfig(AppConfig):
             )
         )
 
-        structure_signals.project_moved.connect(
+        domain_events.subscribe_in_transaction(
+            structure_events.ProjectMoved,
             catalog_handlers.update_customer_of_offering_if_project_has_been_moved,
-            sender=structure_models.Project,
             dispatch_uid="waldur_mastermind.marketplace.update_customer_of_offering_if_project_has_been_moved",
         )
 

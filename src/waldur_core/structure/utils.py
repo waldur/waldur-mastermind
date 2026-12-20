@@ -9,12 +9,13 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import ValidationError
 
 from waldur_core.core import auth_hooks, features
+from waldur_core.core import events as domain_events
 from waldur_core.core import utils as core_utils
 from waldur_core.core.enums import CoreStates, ProviderChoices
 from waldur_core.core.models import User
 from waldur_core.permissions.utils import get_permissions
+from waldur_core.structure import events as structure_events
 from waldur_core.structure import hooks as structure_hooks
-from waldur_core.structure.signals import project_moved
 
 logger = logging.getLogger(__name__)
 
@@ -340,11 +341,10 @@ def move_project(project, customer, current_user=None, preserve_permissions=Fals
             )
             logger.info(f"Permission {permission} has been revoked")
 
-    project_moved.send(
-        sender=project.__class__,
-        project=project,
-        old_customer=old_customer,
-        new_customer=customer,
+    domain_events.publish(
+        structure_events.ProjectMoved(
+            project=project, old_customer=old_customer, new_customer=customer
+        )
     )
 
 

@@ -4,8 +4,9 @@ from unittest.mock import patch
 from ddt import data, ddt
 from rest_framework import status, test
 
+from waldur_core.core import events as domain_events
 from waldur_core.core.enums import CoreStates
-from waldur_core.structure import signals as structure_signals
+from waldur_core.structure import events as structure_events
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace.enums import (
     OPENSTACK_INSTANCE_OFFERING,
@@ -70,10 +71,7 @@ class ImportAsMarketplaceResourceTest(BaseOpenStackTest):
             scope=self.fixture.tenant, type=OPENSTACK_VOLUME_OFFERING
         )
 
-        structure_signals.resource_imported.send(
-            sender=volume.__class__,
-            instance=volume,
-        )
+        domain_events.publish(structure_events.ResourceImported(resource=volume))
 
         self.assertTrue(
             marketplace_models.Resource.objects.filter(scope=volume).exists()
@@ -85,10 +83,7 @@ class ImportAsMarketplaceResourceTest(BaseOpenStackTest):
             scope=self.fixture.tenant, type=OPENSTACK_INSTANCE_OFFERING
         )
 
-        structure_signals.resource_imported.send(
-            sender=instance.__class__,
-            instance=instance,
-        )
+        domain_events.publish(structure_events.ResourceImported(resource=instance))
 
         self.assertTrue(
             marketplace_models.Resource.objects.filter(scope=instance).exists()
@@ -127,10 +122,7 @@ class ImportAsMarketplaceResourceTest(BaseOpenStackTest):
             scope=tenant.service_settings, type=OPENSTACK_TENANT_OFFERING
         )
 
-        structure_signals.resource_imported.send(
-            sender=tenant.__class__,
-            instance=tenant,
-        )
+        domain_events.publish(structure_events.ResourceImported(resource=tenant))
 
 
 class BaseInstanceImportTest(BaseBackendTestCase, BaseOpenStackTest):

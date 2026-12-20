@@ -15,6 +15,7 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_core.permissions.models import UserRole
 from waldur_core.permissions.utils import get_customer, get_permissions
+from waldur_core.structure import events as structure_events
 from waldur_core.structure.managers import count_customer_users
 from waldur_core.structure.models import (
     AccessSubnet,
@@ -278,9 +279,11 @@ def log_resource_deleted(sender, instance: BaseResource, **kwargs):
     )
 
 
-def log_resource_imported(sender, instance: BaseResource, **kwargs):
+def log_resource_imported(event: structure_events.ResourceImported):
     """Log resource import."""
-    if not instance.pk:
+    instance = event.resource
+    # The signal this replaces was connected for BaseResource senders only.
+    if not isinstance(instance, BaseResource) or not instance.pk:
         return
     event_logger.emit(
         "Resource {resource_full_name} has been imported.",

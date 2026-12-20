@@ -49,7 +49,7 @@ class MarketplaceOpenStackConfig(AppConfig):
     def ready(self):
         from waldur_core.core import events as domain_events
         from waldur_core.quotas import models as quota_models
-        from waldur_core.structure import signals as structure_signals
+        from waldur_core.structure import events as structure_events
         from waldur_mastermind.marketplace.catalog import events as catalog_events
         from waldur_mastermind.marketplace.catalog import models as catalog_models
         from waldur_mastermind.marketplace.orders import models as orders_models
@@ -233,17 +233,14 @@ class MarketplaceOpenStackConfig(AppConfig):
             "create_resource_of_volume_if_instance_created",
         )
 
-        for model in [
-            openstack_models.Instance,
-            openstack_models.Volume,
-            openstack_models.Tenant,
-        ]:
-            structure_signals.resource_imported.connect(
-                handlers.create_marketplace_resource_for_imported_resources,
-                sender=model,
-                dispatch_uid="waldur_mastermind.marketplace_openstack."
-                "create_resource_for_imported_%s" % model,
-            )
+        # In the transaction: the marketplace importer reads the resource
+        # this creates right after it publishes the event.
+        domain_events.subscribe_in_transaction(
+            structure_events.ResourceImported,
+            handlers.create_marketplace_resource_for_imported_resources,
+            dispatch_uid="waldur_mastermind.marketplace_openstack."
+            "create_marketplace_resource_for_imported_resources",
+        )
 
         signals.post_save.connect(
             handlers.import_resource_metadata_when_resource_is_created,
@@ -280,9 +277,9 @@ class MarketplaceOpenStackConfig(AppConfig):
             "synchronize_limits_when_storage_mode_is_switched",
         )
 
-        structure_signals.resource_imported.connect(
+        domain_events.subscribe_in_transaction(
+            structure_events.ResourceImported,
             handlers.import_instances_and_volumes_if_tenant_has_been_imported,
-            sender=openstack_models.Tenant,
             dispatch_uid="waldur_mastermind.marketplace_openstack."
             "import_instances_and_volumes_if_tenant_has_been_imported",
         )

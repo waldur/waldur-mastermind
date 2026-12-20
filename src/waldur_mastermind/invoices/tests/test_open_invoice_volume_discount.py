@@ -16,6 +16,7 @@ from django.utils import timezone
 from freezegun import freeze_time
 from rest_framework import status, test
 
+from waldur_core.structure import events as structure_events
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.billing import models as billing_models
 from waldur_mastermind.invoices import billing_discount, handlers, tasks
@@ -332,10 +333,11 @@ class MoveTest(OpenInvoiceDiscountTest):
 
     def test_moving_a_project_rebuilds_both_invoices(self):
         invoices_handlers.projects_customer_has_been_changed(
-            sender=None,
-            project=self.moving.project,
-            old_customer=self.customer,
-            new_customer=self.other_customer,
+            structure_events.ProjectMoved(
+                project=self.moving.project,
+                old_customer=self.customer,
+                new_customer=self.other_customer,
+            )
         )
 
         self.assertTrue(self.other_invoice.items.filter(pk=self.moving.pk).exists())
