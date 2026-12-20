@@ -121,12 +121,13 @@ class AttachTest(test.APITestCase):
         response = self.attach(_docx("annex.pdf"))
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        # Its name is an accepted format, so the refusal is about its content.
+        # Its name is an accepted format, so the refusal is about its content,
+        # in the words every document upload uses for it.
         self.assertEqual(
             [str(message) for message in response.data["file"]],
             [
-                "This file is not a valid PDF file: its content doesn't match "
-                "its extension."
+                "This file is named as a PDF file, but its content is a DOCX "
+                "file. Save it in the format its extension names, or rename it."
             ],
         )
         self.assertFalse(self.proposal.proposaldocumentation_set.exists())

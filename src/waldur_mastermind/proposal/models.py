@@ -216,23 +216,7 @@ def supporting_document_format_message(formats):
 def disguised_supporting_document_message(file_format):
     """Why a file named as an accepted format but holding another is refused.
     The upload it answers names the file already."""
-    return _(
-        "This file is not a valid %(format)s file: its content doesn't match "
-        "its extension."
-    ) % {"format": media_validators.document_format_labels([file_format])}
-
-
-def mismatched_supporting_document_message(file_format, content_format):
-    """Why a file named as one accepted format but holding another is
-    refused: a call accepting both would otherwise take it as the first."""
-    return _(
-        "This file is named as a %(format)s file, but its content is a "
-        "%(content)s file. Save it in the format its extension names, or "
-        "rename it."
-    ) % {
-        "format": media_validators.document_format_labels([file_format]),
-        "content": media_validators.document_format_labels([content_format]),
-    }
+    return media_validators.disguised_document_message(file_format)
 
 
 def supporting_document_pages_message(name, pages, limit):

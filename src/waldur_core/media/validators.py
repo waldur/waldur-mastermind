@@ -74,6 +74,34 @@ class FileTypeValidator:
                 code="invalid_extension",
             )
 
+        if self.allowed_exts:
+            self._check_content_matches_extension(fileobj, detected_type)
+
+    def _check_content_matches_extension(self, fileobj, detected_type):
+        """Each check above compares the content and the name against the
+        allowed lists on its own, so a DOCX renamed .pdf passes a validator
+        that allows both. Where the name and the content are both document
+        formats, they must be the same one.
+
+        Only validators that restrict extensions run this: an image field
+        allowing any image type has no named format to hold the content to.
+        """
+        named_format = document_format(fileobj.name)
+        if named_format is None or not is_document_type(detected_type):
+            return
+        content_format = content_format_of(fileobj, detected_type)
+        if content_format == named_format:
+            return
+        if content_format is None:
+            raise ValidationError(
+                message=disguised_document_message(named_format),
+                code=DISGUISED_DOCUMENT_CODE,
+            )
+        raise ValidationError(
+            message=mismatched_document_message(named_format, content_format),
+            code=MISMATCHED_DOCUMENT_CODE,
+        )
+
     def _normalize(self, allowed_types):
         """
         Validate and transforms given allowed types
@@ -215,8 +243,11 @@ def ole_root_entries(fileobj) -> dict[str, int] | None:
             return None
         sector_size = 1 << sector_shift
         per_sector = sector_size // 4
-        (fat_count, first_directory, _, _, _, first_difat, difat_count) = (
-            struct.unpack_from("<7I", header, 44)
+        # FAT sectors, first directory sector, transaction signature, mini
+        # stream cutoff, first mini FAT sector, mini FAT sectors, first DIFAT
+        # sector, DIFAT sectors.
+        (fat_count, first_directory, _, _, _, _, first_difat, difat_count) = (
+            struct.unpack_from("<8I", header, 44)
         )
 
         # The FAT's own sectors: 109 listed in the header, the rest in a
@@ -302,12 +333,49 @@ def document_content_format(fileobj) -> str | None:
     fileobj.seek(0)
     detected_type = magic.from_buffer(fileobj.read(READ_SIZE), mime=True)
     fileobj.seek(0)
+    return content_format_of(fileobj, detected_type)
+
+
+def content_format_of(fileobj, detected_type) -> str | None:
+    """``document_content_format`` for a file whose type libmagic already
+    reported as ``detected_type``."""
     if detected_type in OLE_TYPES:
         return "doc" if is_word_document(fileobj) else None
     for name, (types, _extensions) in DOCUMENT_FORMATS.items():
         if detected_type in types:
             return name
     return None
+
+
+def is_document_type(detected_type) -> bool:
+    """Whether libmagic's ``detected_type`` is one a document format has."""
+    return any(detected_type in types for types, _ in DOCUMENT_FORMATS.values())
+
+
+DISGUISED_DOCUMENT_CODE = "disguised_document"
+MISMATCHED_DOCUMENT_CODE = "mismatched_document"
+
+
+def disguised_document_message(file_format):
+    """Why a file named as a document format but holding none of them is
+    refused. The upload it answers names the file already."""
+    return _(
+        "This file is not a valid %(format)s file: its content doesn't match "
+        "its extension."
+    ) % {"format": document_format_labels([file_format])}
+
+
+def mismatched_document_message(file_format, content_format):
+    """Why a file named as one document format but holding another is
+    refused: a field accepting both would otherwise take it as the first."""
+    return _(
+        "This file is named as a %(format)s file, but its content is a "
+        "%(content)s file. Save it in the format its extension names, or "
+        "rename it."
+    ) % {
+        "format": document_format_labels([file_format]),
+        "content": document_format_labels([content_format]),
+    }
 
 
 def document_format_labels(formats) -> str:

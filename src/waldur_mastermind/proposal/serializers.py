@@ -41,7 +41,9 @@ from waldur_core.core.yaml_utils import load_document
 from waldur_core.logging import models as logging_models
 from waldur_core.media import models as media_models
 from waldur_core.media.validators import (
+    DISGUISED_DOCUMENT_CODE,
     DOCUMENT_FORMAT_CHOICES,
+    MISMATCHED_DOCUMENT_CODE,
     DocumentValidator,
     ImageValidator,
     document_content_format,
@@ -5982,6 +5984,10 @@ class ProposalDocumentationSerializer(serializers.ModelSerializer):
             try:
                 document_validator(formats)(upload)
             except DjangoValidationError as error:
+                # The content is another format than the name: the validator
+                # says which, and the accepted formats would not explain it.
+                if error.code in (DISGUISED_DOCUMENT_CODE, MISMATCHED_DOCUMENT_CODE):
+                    raise serializers.ValidationError(error.messages)
                 # Named as an accepted format, but its content is another:
                 # saying which formats are accepted would not explain it.
                 named_format = document_format(upload.name)
@@ -5992,21 +5998,9 @@ class ProposalDocumentationSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     models.supporting_document_format_message(formats)
                 )
-        # The checks above compare the content and the name each against the
-        # accepted formats; they must also be the same format, or a DOCX
-        # renamed .pdf passes a call that accepts both.
-        named_format = document_format(upload.name)
+        # DocumentValidator on the field has refused a file whose content is
+        # another format than its name, so this is the format of both.
         content_format = document_content_format(upload)
-        if content_format != named_format:
-            if content_format is None:
-                raise serializers.ValidationError(
-                    models.disguised_supporting_document_message(named_format)
-                )
-            raise serializers.ValidationError(
-                models.mismatched_supporting_document_message(
-                    named_format, content_format
-                )
-            )
         self._check_pdf_pages(upload, proposal, content_format)
         # Hashed in chunks from the start, whatever an earlier validator left
         # the position at, and rewound for the storage that saves it.
