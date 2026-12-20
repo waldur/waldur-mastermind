@@ -198,6 +198,47 @@ class UserRoleFilterTest(test.APITestCase):
             self._usernames(project_roles=CallRole.REVIEWER.name),
         )
 
+    def test_legacy_role_name_filters_skip_expired_grants(self):
+        # A grant past its expiration time stays active until the periodic
+        # deactivation task runs; neither filter should match it meanwhile.
+        expired = {"expiration_time": timezone.now() - datetime.timedelta(minutes=1)}
+        current = {"expiration_time": timezone.now() + datetime.timedelta(days=1)}
+        expired_owner = self._user(self.fixture.customer, CustomerRole.OWNER, **expired)
+        owner = self._user(self.fixture.customer, CustomerRole.OWNER, **current)
+        expired_admin = self._user(
+            self.fixture.proposal_project, ProjectRole.ADMIN, **expired
+        )
+        admin = self._user(self.fixture.proposal_project, ProjectRole.ADMIN, **current)
+
+        owners = self._usernames(organization_roles=CustomerRole.OWNER.name)
+        admins = self._usernames(project_roles=ProjectRole.ADMIN.name)
+
+        self.assertIn(owner.username, owners)
+        self.assertNotIn(expired_owner.username, owners)
+        self.assertIn(admin.username, admins)
+        self.assertNotIn(expired_admin.username, admins)
+
+    def test_legacy_role_name_filters_list_a_user_once(self):
+        user = self._user(self.fixture.customer, CustomerRole.OWNER)
+        self.fixture.proposal_project.add_user(user, ProjectRole.ADMIN)
+        other = structure_factories.CustomerFactory()
+        other.add_user(user, CustomerRole.OWNER)
+
+        other_project = structure_factories.ProjectFactory(customer=other)
+        other_project.add_user(user, ProjectRole.ADMIN)
+
+        for params in (
+            {"organization_roles": CustomerRole.OWNER.name},
+            {"project_roles": ProjectRole.ADMIN.name},
+            {
+                "organization_roles": CustomerRole.OWNER.name,
+                "project_roles": ProjectRole.ADMIN.name,
+            },
+        ):
+            response = self.client.get(self.url, {"page_size": 100, **params})
+            usernames = [row["username"] for row in response.data]
+            self.assertEqual(usernames.count(user.username), 1, params)
+
 
 class UserListQueryCountTest(test.APITestCase):
     """A page of users costs one query per scope type on it, whatever the
