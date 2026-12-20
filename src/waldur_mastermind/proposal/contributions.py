@@ -309,13 +309,27 @@ def offering_team_providers_by_proposal(proposal_ids, offering_ids) -> dict:
     ``offering_ids`` that the proposal requests: whose offering team the
     holder of those roles opens it as. Each as ``{uuid, name}``; one query
     for them all."""
+    if not offering_ids:
+        return {pk: [] for pk in proposal_ids}
+    return _requested_providers_by_proposal(
+        proposal_ids, Q(requested_offering__offering_id__in=offering_ids)
+    )
+
+
+def requested_providers_by_proposal(proposal_ids) -> dict:
+    """Per proposal id, the providers, by name, of every offering the
+    proposal requests. Each as ``{uuid, name}``; one query for them all."""
+    return _requested_providers_by_proposal(proposal_ids, Q())
+
+
+def _requested_providers_by_proposal(proposal_ids, offerings_q) -> dict:
     result = {pk: [] for pk in proposal_ids}
-    if not offering_ids or not proposal_ids:
+    if not proposal_ids:
         return result
     rows = (
         models.RequestedResource.objects.filter(
+            offerings_q,
             proposal_id__in=proposal_ids,
-            requested_offering__offering_id__in=offering_ids,
             requested_offering__offering__customer__isnull=False,
         )
         .values_list(
