@@ -14436,6 +14436,44 @@ class ReviewerProfileViewSet(ActionsViewSet):
         )
 
     @extend_schema(
+        description="Create the reviewer profile of the current user, as POST "
+        "to me/ does. A user has one profile; a second is refused.",
+        request=serializers.ReviewerProfileCreateSerializer,
+        responses={201: serializers.ReviewerProfileSerializer},
+    )
+    def create(self, request, *args, **kwargs):
+        # The generic create saved ReviewerProfileSerializer, whose user is
+        # read-only, so nothing set the profile's user and every POST here
+        # failed with an IntegrityError.
+        return self._create_own_profile(request)
+
+    def _create_own_profile(self, request):
+        reviewer_standing.ensure_reviewer_profiles_enabled()
+        if models.ReviewerProfile.objects.filter(user=request.user).exists():
+            raise exceptions.ValidationError(
+                _("Profile already exists. Use PATCH to update.")
+            )
+        serializer = serializers.ReviewerProfileCreateSerializer(
+            data=request.data, context=self.get_serializer_context()
+        )
+        serializer.is_valid(raise_exception=True)
+        try:
+            with transaction.atomic():
+                profile = serializer.save()
+        except IntegrityError:
+            # Created by a request in between: one profile per user. Any other
+            # clash (an ORCID taken in between) is not a duplicate profile.
+            if not models.ReviewerProfile.objects.filter(user=request.user).exists():
+                raise
+            raise exceptions.ValidationError(
+                _("Profile already exists. Use PATCH to update.")
+            )
+        return response.Response(
+            self.get_serializer(profile).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    @extend_schema(
         description="Get or create reviewer profile for the current user.",
         request=serializers.ReviewerProfileCreateSerializer,
         responses=serializers.ReviewerProfileSerializer,
@@ -14457,16 +14495,7 @@ class ReviewerProfileViewSet(ActionsViewSet):
             serializer = self.get_serializer(profile)
             return response.Response(serializer.data)
         elif request.method == "POST" and profile is None:
-            reviewer_standing.ensure_reviewer_profiles_enabled()
-            serializer = serializers.ReviewerProfileCreateSerializer(
-                data=request.data, context=self.get_serializer_context()
-            )
-            serializer.is_valid(raise_exception=True)
-            profile = serializer.save()
-            return response.Response(
-                self.get_serializer(profile).data,
-                status=status.HTTP_201_CREATED,
-            )
+            return self._create_own_profile(request)
         elif request.method in ["POST", "PATCH"] and profile is not None:
             serializer = serializers.ReviewerProfileSerializer(
                 profile,

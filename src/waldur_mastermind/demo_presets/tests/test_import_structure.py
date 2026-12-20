@@ -8045,6 +8045,31 @@ class ReviewerSideRoundTripTest(TestCase):
         self.assertEqual(profile.orcid_access_token, "")
         self.assertEqual(profile.orcid_id, self.profile.orcid_id)
 
+    def test_profiles_updated_without_an_orcid_do_not_collide(self):
+        """An export with two blank ORCIDs, imported over the profiles, stores
+        none for both: orcid_id is unique and the update bypasses save()."""
+        path = os.path.join(self.temp_dir, "export.json")
+        call_command("export_structure", "-o", path, stdout=StringIO())
+        with open(path) as f:
+            data = json.load(f)
+        for row in data["reviewer_profiles"]:
+            row["orcid_id"] = ""
+        with open(path, "w") as f:
+            json.dump(data, f)
+
+        output = StringIO()
+        call_command("import_structure", "-i", path, "--update", stdout=output)
+
+        self.assertNotIn("Failed", output.getvalue())
+        self.assertEqual(
+            set(
+                ReviewerProfile.objects.filter(
+                    uuid__in=[self.profile.uuid, self.former.uuid]
+                ).values_list("orcid_id", flat=True)
+            ),
+            {None},
+        )
+
     def test_an_accepted_reviewer_keeps_the_reviewer_role_they_had(self):
         before = self._reviewer_roles()
         self.assertEqual(len(before), 1)

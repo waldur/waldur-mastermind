@@ -7027,6 +7027,13 @@ class ReviewerProfile(
     def __str__(self):
         return f"ReviewerProfile: {self.user.full_name}"
 
+    def save(self, *args, **kwargs):
+        # No ORCID is stored as NULL: orcid_id is unique, so a second profile
+        # holding "" would collide with the first.
+        if not self.orcid_id:
+            self.orcid_id = None
+        super().save(*args, **kwargs)
+
     @classmethod
     def get_url_name(cls):
         return "reviewer-profile"

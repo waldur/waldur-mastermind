@@ -1,13 +1,16 @@
 """Tests for reviewer profile functionality."""
 
+from unittest import mock
+
 from django.contrib.contenttypes.models import ContentType
-from django.db import connection
+from django.db import IntegrityError, connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status, test
 
 from waldur_core.checklist import utils as checklist_utils
 from waldur_core.checklist.enums import AutofillSources
+from waldur_core.configuration.testing import override_config
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CallRole, CustomerRole, ProjectRole
 from waldur_core.permissions.models import Role
@@ -249,6 +252,106 @@ class ReviewerProfileAPITest(test.APITestCase):
             response.status_code, [status.HTTP_200_OK, status.HTTP_201_CREATED]
         )
         self.assertTrue(models.ReviewerProfile.objects.filter(user=self.user).exists())
+
+    def test_create_own_profile_through_the_list(self):
+        """Posting to the list creates the caller's own profile, as /me/ does."""
+        self.client.force_authenticate(self.user)
+
+        url = factories.ReviewerProfileFactory.get_list_url()
+        response = self.client.post(url, {"biography": "I am a researcher."})
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        profile = models.ReviewerProfile.objects.get(user=self.user)
+        self.assertEqual(profile.biography, "I am a researcher.")
+        self.assertEqual(response.data["uuid"], profile.uuid.hex)
+
+    def test_create_through_the_list_ignores_another_user(self):
+        """The profile is always the caller's, whoever the body names."""
+        other = structure_factories.UserFactory()
+        self.client.force_authenticate(self.user)
+
+        url = factories.ReviewerProfileFactory.get_list_url()
+        response = self.client.post(
+            url,
+            {
+                "user": structure_factories.UserFactory.get_url(other),
+                "biography": "Not theirs.",
+            },
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(models.ReviewerProfile.objects.filter(user=self.user).exists())
+        self.assertFalse(models.ReviewerProfile.objects.filter(user=other).exists())
+
+    def test_create_through_the_list_twice_is_refused(self):
+        """A second profile for the same user is refused, not a server error."""
+        factories.ReviewerProfileFactory(user=self.user)
+        self.client.force_authenticate(self.user)
+
+        url = factories.ReviewerProfileFactory.get_list_url()
+        response = self.client.post(url, {"biography": "Again."})
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            models.ReviewerProfile.objects.filter(user=self.user).count(), 1
+        )
+
+    def test_profiles_without_an_orcid_do_not_collide(self):
+        """A blank ORCID is stored as none, so many profiles can lack one."""
+        other = structure_factories.UserFactory()
+        url = factories.ReviewerProfileFactory.get_list_url()
+        for user in (self.user, other):
+            self.client.force_authenticate(user)
+            response = self.client.post(url, {"orcid_id": "", "biography": "x"})
+            self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        self.assertEqual(
+            models.ReviewerProfile.objects.filter(
+                user__in=[self.user, other], orcid_id__isnull=True
+            ).count(),
+            2,
+        )
+
+    def test_disconnecting_two_orcids_leaves_both_profiles_without_one(self):
+        """Disconnecting stored "" before, so the second disconnect failed."""
+        first = factories.ReviewerProfileFactory(
+            user=self.user, orcid_id="0000-0001-2345-6789"
+        )
+        second = factories.ReviewerProfileFactory(orcid_id="0000-0002-3456-7890")
+        for profile in (first, second):
+            self.client.force_authenticate(profile.user)
+            url = factories.ReviewerProfileFactory.get_url(
+                profile, action="disconnect-orcid"
+            )
+            response = self.client.post(url)
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        first.refresh_from_db()
+        second.refresh_from_db()
+        self.assertIsNone(first.orcid_id)
+        self.assertIsNone(second.orcid_id)
+
+    def test_another_integrity_error_is_not_reported_as_a_duplicate_profile(self):
+        """Only a profile created in between is reported as already existing."""
+        self.client.force_authenticate(self.user)
+        url = factories.ReviewerProfileFactory.get_list_url()
+        with mock.patch(
+            "waldur_mastermind.proposal.serializers."
+            "ReviewerProfileCreateSerializer.create",
+            side_effect=IntegrityError("another clash"),
+        ):
+            with self.assertRaises(IntegrityError):
+                self.client.post(url, {"biography": "x"})
+
+    @override_config(REVIEWER_PROFILES_ENABLED=False)
+    def test_create_through_the_list_is_refused_when_profiles_are_off(self):
+        self.client.force_authenticate(self.user)
+
+        url = factories.ReviewerProfileFactory.get_list_url()
+        response = self.client.post(url, {"biography": "Off."})
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(models.ReviewerProfile.objects.filter(user=self.user).exists())
 
     def test_get_own_profile(self):
         """User can retrieve their own profile."""
