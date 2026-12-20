@@ -6058,6 +6058,19 @@ def _normalize_newlines(text: str) -> str:
     return text.replace("\r\n", "\n")
 
 
+def hidden_contact_emails_error(call, value):
+    """Why ``value`` cannot be the contact emails of a proposal to ``call``,
+    or None. They are not taken while the call does not ask for them: they
+    would be copied on the proposal's mail without the applicant ever having
+    been shown the field."""
+    if not value:
+        return None
+    state = models.CallProposalFieldConfig.get_states_for_call(call)["contact_emails"]
+    if state == ProposalFieldStates.HIDDEN:
+        return _("This call does not ask for contact emails.")
+    return None
+
+
 # The limit stays in the schema although the field carries no validator: the
 # serializer's validate_project_summary applies it, minus the grandfather rule.
 @extend_schema_field({"type": "string", "maxLength": models.PROJECT_SUMMARY_LENGTH})
@@ -6104,7 +6117,14 @@ class ProposalUpdateProjectDetailsSerializer(serializers.ModelSerializer):
             "project_summary",
             "science_fields",
             "requested_duration_months",
+            "contact_emails",
         ]
+
+    def validate_contact_emails(self, value):
+        error = hidden_contact_emails_error(self.instance.round.call, value)
+        if error:
+            raise serializers.ValidationError(error)
+        return value
 
     def validate_project_summary(self, value):
         # A textarea hands back LF where the row may hold CRLF (an import, the
@@ -6827,6 +6847,7 @@ class ProposalSerializer(
             "description",
             "project_name",
             "project_summary",
+            "contact_emails",
             "supporting_documentation",
             "state",
             "approved_by",
@@ -6947,6 +6968,11 @@ class ProposalSerializer(
             raise serializers.ValidationError(
                 _("Round has closed, so a proposal can no longer be created.")
             )
+        error = hidden_contact_emails_error(
+            call_round.call, attrs.get("contact_emails")
+        )
+        if error:
+            raise serializers.ValidationError({"contact_emails": error})
 
         attrs["round"] = call_round
         return attrs
@@ -6993,7 +7019,35 @@ class ProposalSerializer(
         # part of it: not a provider's, who reads only their own part.
         if data.get("allocation_comment") and not self._reads_whole(user, instance):
             data["allocation_comment"] = None
+        if "contact_emails" in data and not self._reads_contact_emails(user, instance):
+            del data["contact_emails"]
         return filter_applicant_fields_for_reviewer(data, instance, user)
+
+    def _reads_contact_emails(self, user, proposal) -> bool:
+        """Whether ``user`` reads the proposal's contact emails: while its
+        call asks for them, its applicant team and the call's team (staff and
+        support included), not its reviewers or experts. Answered once per
+        listing for the team, and once per call for the rest."""
+        if user is None or user.is_anonymous:
+            return False
+        call = proposal.round.call
+        states = self.context.setdefault("_contact_emails_state", {})
+        if call.pk not in states:
+            states[call.pk] = models.CallProposalFieldConfig.get_states_for_call(call)[
+                "contact_emails"
+            ]
+        if states[call.pk] == ProposalFieldStates.HIDDEN:
+            return False
+        if "_team_proposal_ids" not in self.context:
+            self.context["_team_proposal_ids"] = set(
+                proposal_roles.applicant_team_proposal_ids(user)
+            )
+        if proposal.pk in self.context["_team_proposal_ids"]:
+            return True
+        teams = self.context.setdefault("_on_call_team", {})
+        if call.pk not in teams:
+            teams[call.pk] = proposal_permissions.is_on_call_team(user, call)
+        return teams[call.pk]
 
     @extend_schema_field(OfferingTeamProviderSerializer(many=True))
     def get_offering_team_providers(self, obj):
@@ -12912,6 +12966,7 @@ class CallWorkflowStepNotificationRuleSerializer(
             "notified_proposal_roles",
             "proposal_role",
             "proposal_role_name",
+            "extra_emails",
         ]
         read_only_fields = ("uuid", "created", "modified")
         # Uniqueness of the audience is checked in validate(): an evaluator
@@ -13065,6 +13120,7 @@ class CallWorkflowStepNotificationRuleNestedSerializer(serializers.ModelSerializ
             "notified_proposal_roles",
             "proposal_role",
             "proposal_role_name",
+            "extra_emails",
         ]
         read_only_fields = fields
 
