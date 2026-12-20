@@ -27,7 +27,7 @@ def _generate_agent_config(validated_offerings, validated_data, waldur_api_url: 
     return generated
 
 
-def _offering_agent_config(offering):
+def _offering_agent_config(offering) -> dict[str, object]:
     from waldur_mastermind.marketplace_site_agent import config_builder, config_drift
 
     served = config_builder.offering_agent_config(offering)
@@ -37,7 +37,9 @@ def _offering_agent_config(offering):
     return served
 
 
-def _import_agent_configuration(request, view, offering, data):
+def _import_agent_configuration(
+    request, view, offering, data: dict[str, object]
+) -> dict[str, object]:
     from waldur_mastermind.marketplace_site_agent import agent_import_options
 
     return agent_import_options.run_import(request, view, offering, data)

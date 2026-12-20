@@ -31,16 +31,17 @@ keyword, so a provider that names them differently fails loudly.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Protocol, TypedDict
 
 from waldur_core.core.slots import Slot, missing
 
 if TYPE_CHECKING:
     from django.db.models import Model, QuerySet
+    from rest_framework.generics import GenericAPIView
     from rest_framework.request import Request
 
     from waldur_core.core.models import User
@@ -61,11 +62,15 @@ if TYPE_CHECKING:
     # tach-ignore(type-only: hook signatures name the resource; nothing is imported at runtime)
     from waldur_mastermind.marketplace.resources.models import Resource
 
-    # tach-ignore(type-only: hook signatures name component usage; nothing is imported at runtime)
-    from waldur_mastermind.marketplace.usage.models import ComponentUsage
-
 
 # --- Providers ---------------------------------------------------------------
+
+
+class DailyQuotaPoint(TypedDict):
+    """One day's recorded quota usage for an object."""
+
+    date: date
+    usage: int
 
 
 @dataclass(frozen=True)
@@ -75,7 +80,15 @@ class QuotaHistoryProvider:
     # [(scope, quota name, usage, day)]
     record_daily_quotas: Callable[[list[tuple[Model, str, int, date]]], None]
     # (scope, quota name) -> [{"date", "usage"}]
-    get_daily_quota_history: Callable[[Model, str], list[dict[str, Any]]]
+    get_daily_quota_history: Callable[[Model, str], list[DailyQuotaPoint]]
+
+
+class GeneratedAgentConfigProtocol(Protocol):
+    """Site-agent configuration built for download and its secret inventory."""
+
+    secrets: list[dict[str, object]]
+
+    def yaml_content(self) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -83,16 +96,24 @@ class SiteAgentProvider:
     """Site-agent messaging and config generation (``marketplace_site_agent``)."""
 
     # (offerings, validated request, Waldur API URL) -> the agent's config
-    generate_agent_config: Callable[[list[Offering], dict[str, Any], str], Any]
+    generate_agent_config: Callable[
+        [list[Offering], Mapping[str, object], str], GeneratedAgentConfigProtocol
+    ]
     # offering -> what site_agent_config serves; the provider also keeps a
     # digest of the version, to tell a running agent what changed since
-    offering_agent_config: Callable[[Offering], dict[str, Any]]
+    offering_agent_config: Callable[[Offering], dict[str, object]]
     # (request, view, offering, validated request) -> the import's response data
     import_agent_configuration: Callable[
-        [Request, Any, Offering, dict[str, Any]], dict[str, Any]
+        [Request, GenericAPIView, Offering, dict[str, object]], dict[str, object]
     ]
     # offering -> how many of its long-running agents are disconnected
     count_disconnected_agents: Callable[[Offering], int]
+
+
+class ValidateResourceCost(Protocol):
+    """Refuse a resource creation or cost increase that would breach a cost policy."""
+
+    def __call__(self, resource: Resource, cost: Decimal) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -103,6 +124,10 @@ class PolicyProvider:
     # backend limits from ``Resource.limits``, so that limits a backend
     # reports back are the policy's own output, not a change.
     sets_backend_limits: Callable[[Offering], bool]
+    # Guard called before a resource is created or an update order raises its
+    # cost: raises PolicyException (DRF ValidationError) when a cost policy
+    # would be exceeded.
+    validate_resource_cost: ValidateResourceCost
     # An offering template's SLURM periodic usage policy section: (section,
     # the template's components) -> the section normalised, or raises a
     # ValidationError.
@@ -168,7 +193,6 @@ class InvoicesBillingProvider:
 
     handle_resource_renewal: Callable[[Resource, Order], None]
     move_resource_invoice_items: MoveResourceInvoiceItems
-    get_invoice_item_for_component_usage: Callable[[ComponentUsage], Any]
     has_recent_invoice_items: Callable[[Resource, date], bool]
     has_mutable_invoice_for_period: HasMutableInvoiceForPeriod
     get_historical_allocated_for_component: GetHistoricalAllocatedForComponent
@@ -258,7 +282,7 @@ def record_daily_quotas(entries: list[tuple[Model, str, int, date]]) -> None:
         provider.record_daily_quotas(entries)
 
 
-def get_daily_quota_history(scope: Model, name: str) -> list[dict[str, Any]]:
+def get_daily_quota_history(scope: Model, name: str) -> list[DailyQuotaPoint]:
     if (provider := quota_history.get()) is None:
         return []
     return provider.get_daily_quota_history(scope, name)
@@ -283,6 +307,13 @@ def policy_sets_backend_limits(offering: Offering) -> bool:
     if (provider := policy.get()) is None:
         return False
     return provider.sets_backend_limits(offering)
+
+
+def validate_resource_cost(resource: Resource, cost: Decimal) -> None:
+    """Refuse a resource creation or cost increase that would breach a cost
+    policy; passes without the policy app."""
+    if (provider := policy.get()) is not None:
+        provider.validate_resource_cost(resource=resource, cost=cost)
 
 
 TEMPLATE_POLICY_UNAVAILABLE = "Offering template policies need the policy app."
@@ -354,12 +385,6 @@ def move_resource_invoice_items(
         provider.move_resource_invoice_items(
             resource=resource, old_project=old_project, target_project=target_project
         )
-
-
-def get_invoice_item_for_component_usage(component_usage: ComponentUsage) -> Any:
-    if (provider := invoices_billing.get()) is None:
-        return None
-    return provider.get_invoice_item_for_component_usage(component_usage)
 
 
 def has_recent_invoice_items(resource: Resource, since: date) -> bool:

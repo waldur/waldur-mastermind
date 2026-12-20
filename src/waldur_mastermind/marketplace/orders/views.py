@@ -49,7 +49,6 @@ from waldur_core.structure.managers import (
     get_connected_projects,
 )
 from waldur_mastermind.marketplace import plugins
-from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.catalog import permissions as catalog_permissions
 from waldur_mastermind.marketplace.catalog.plugin_options import LifecyclePluginOptions
@@ -299,25 +298,6 @@ class OrderViewSet(
 
     update_permissions = partial_update_permissions = approve_by_consumer_permissions
     update_validators = partial_update_validators = approve_by_consumer_validators
-
-    def list(self, request, *args, **kwargs):
-        marketplace_signals.integration_polled.send(
-            sender=self.__class__, request=request, endpoint="orders", action="list"
-        )
-        return super().list(request, *args, **kwargs)
-
-    def retrieve(self, request, *args, **kwargs):
-        # RetrieveModelMixin.retrieve, keeping the object for its offering
-        # rather than looking it up a second time.
-        order = self.get_object()
-        marketplace_signals.integration_polled.send(
-            sender=self.__class__,
-            request=request,
-            endpoint="orders",
-            action="retrieve",
-            offering=order.offering,
-        )
-        return Response(self.get_serializer(order).data)
 
     @extend_schema(
         summary="Approve an order (consumer)",

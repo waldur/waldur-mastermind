@@ -36,7 +36,6 @@ from waldur_core.structure.managers import (
     get_connected_customers,
     get_connected_projects,
 )
-from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.accounts import provider_accounts
 from waldur_mastermind.marketplace.accounts.options import OfferingUserPluginOptions
 from waldur_mastermind.marketplace.catalog import models as catalog_models
@@ -681,10 +680,6 @@ class ProviderOfferingPosixMixin:
                 % offering,
             )
 
-        marketplace_signals.integration_polled.send(
-            sender=self.__class__, request=request, endpoint="glauth", offering=offering
-        )
-
         response_text = posix_glauth.render_glauth_toml(offering, resource_filter=None)
         return Response(response_text)
 
@@ -715,9 +710,6 @@ class ProviderOfferingPosixMixin:
                     "service_provider_can_create_offering_user enabled" % offering
                 ),
             )
-        marketplace_signals.integration_polled.send(
-            sender=self.__class__, request=request, endpoint="glauth", offering=offering
-        )
         tree = posix_glauth.build_glauth_tree(offering)
         serializer = posix_serializers.GlauthTreeSerializer(
             posix_glauth.strip_internal(tree)
@@ -825,9 +817,6 @@ class ProviderResourcePosixMixin:
                 % offering,
             )
 
-        marketplace_signals.integration_polled.send(
-            sender=self.__class__, request=request, endpoint="glauth", offering=offering
-        )
         response_text = posix_glauth.render_glauth_toml(
             offering, resource_filter=resource
         )
@@ -858,9 +847,6 @@ class ProviderResourcePosixMixin:
                     "service_provider_can_create_offering_user enabled" % offering
                 ),
             )
-        marketplace_signals.integration_polled.send(
-            sender=self.__class__, request=request, endpoint="glauth", offering=offering
-        )
         tree = posix_glauth.build_glauth_tree(offering, resource_filter=resource)
         serializer = posix_serializers.GlauthTreeSerializer(
             posix_glauth.strip_internal(tree)

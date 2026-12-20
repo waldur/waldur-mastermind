@@ -30,19 +30,18 @@ Site agent is the marketplace-side adapter for `waldur-site-agent` instances run
   - `site_agent.serializers.OFFERING_INTEGRATION_STATUS` (a contribution to `catalog.serializers.ProviderOfferingDetailsSerializer` only, not its subclasses)
   - `site_agent.serializers.RESOURCE_DELIVERY_PROBLEMS` (a contribution to `resources.serializers.ResourceSerializer` and its subclasses; staff and support only)
 - **Viewsets & composed mixins**:
-  - `site_agent.views`: `IntegrationStatusViewSet`, `BackendResourceViewSet`, `BackendResourceRequestViewSet`
-  - `site_agent.views.ProviderOfferingSiteAgentMixin` (composed in `provider_offerings`), `site_agent.views.ServiceProviderSiteAgentMixin` (composed in `service_providers`)
+  - `site_agent.views`: `IntegrationStatusViewSet`, `BackendResourceViewSet`, `BackendResourceRequestViewSet`, `IntegrationPollMixin`
+  - `site_agent.views.ProviderOfferingSiteAgentMixin` (composed in `provider_offerings`), `site_agent.views.ServiceProviderSiteAgentMixin` (composed in `service_providers`), `site_agent.views.OrderSiteAgentMixin` (composed in `marketplace_orders`), `site_agent.views.ConsumerResourceSiteAgentMixin` (composed in `consumer_resources`), `site_agent.views.ProviderResourceSiteAgentMixin` (composed in `provider_resources`)
 
 ## Subscribed events
 
-- `signals.integration_polled` -> `site_agent.handlers.record_integration_poll`: stamps `IntegrationStatus` when an authenticated site-agent user-agent polls `orders`, `resources`, or `glauth` endpoints (`site_agent.utils.is_site_agent_request`).
 - `orders.events.OrderInfoSet`, on commit -> `site_agent.handlers.publish_order_info`: pushes provider/consumer order info updates to the message queue.
 - `Order`, `Resource`, and `ResourceEndDateChangeRequest` `post_save` -> `site_agent.handlers.send_order_state_change_to_message_queue`, `site_agent.handlers.send_resource_state_change_to_message_queue`, `site_agent.handlers.send_end_date_change_request_to_message_queue`.
 - `OfferingUser`, `ServiceProviderAccount`, and `waldur_core.core.models.User` `post_save` / `post_delete` -> `site_agent.handlers.send_offering_user_created_message`, `site_agent.handlers.send_offering_user_updated_message`, `site_agent.handlers.send_offering_user_deleted_message`, `site_agent.handlers.send_provider_account_created_message`, `site_agent.handlers.send_provider_account_updated_message`, `site_agent.handlers.send_provider_account_deleted_message`, `site_agent.handlers.send_user_attribute_update_message`, `site_agent.handlers.send_user_account_status_message`.
 
 ## Core invariants
 
-- **Upstream views stay ignorant of agent clients**: `orders`, `resources`, and `posix` emit generic `signals.integration_polled` events; only `site_agent.handlers.record_integration_poll` inspects request headers to update `IntegrationStatus`.
+- **Upstream views stay ignorant of agent clients**: `orders`, `resources`, and `posix` know nothing of site agents; `site_agent.views.IntegrationPollMixin` (composed in the app shell) inspects request headers after successful responses to update `IntegrationStatus`.
 - **Agent configuration applies only to site-agent offerings and trusted scopes**: enforced by `site_agent.serializers.refuse_agent_configuration_of_other_types`, `site_agent.serializers.validate_agent_configuration_scope`, and `site_agent.serializers.validate_agent_configuration_trust`.
 - **Secrets in agent configuration are split from plain options**: `site_agent.agent_configuration.find_secret_settings` and `site_agent.agent_configuration.configuration_secret_paths` route credential keys into `Offering.secret_options` so they never leak through public `plugin_options`.
 - **Component references in agent configuration stay synchronized**: `site_agent.policy.follow_component_renamed` and `site_agent.policy.follow_components_removed` rewrite or strip component keys inside the same transaction as `catalog` component edits.

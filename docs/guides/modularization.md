@@ -325,7 +325,7 @@ follow three boundary rules when interacting with marketplace contexts:
 | `invoices` | `supporting` | Monthly customer ledger (`Invoice`, `InvoiceItem`, `CustomerCredit`, `ProjectCredit`, `MonthlyCompensation`). Reads `catalog`, `resources`, `orders` and `usage` models, shares pure formulas from `pricing`, and fills `hooks.invoices_billing` and `hooks.invoices_reporting` (`hooks.InvoicesBillingProvider`, `hooks.InvoicesReportingProvider`) so marketplace can check invoice mutability and offering costs without importing `invoices`. Its revenue figures for the reports are `invoices.reports`. |
 | `billing` | `supporting` | Cached `PriceEstimate` rollups per `Project` and `Customer`. Subscribes to marketplace and invoice lifecycle signals and reads `catalog`, `resources` and `invoices`. |
 | `proposal` | `supporting` | Calls for proposals, reviews and resource allocations. Reads `catalog` offerings/plans, registers `dependents.register_provider` and fills `hooks.proposal` (`hooks.ProposalProvider`) to guard offerings/plans used in active calls, and places orders through provisioning entry points. |
-| `policy` | `supporting` | Cost, SLURM periodic and component usage policies (`ProjectEstimatedCostPolicy`, `CustomerEstimatedCostPolicy`, `SlurmPeriodicUsagePolicy`). Subscribes to `signals.resource_creation_validation`, `orders.events.ResourceLimitsApplied` (on commit) and `invoices.events.ComponentUsageBilled` (on commit), fills `hooks.policy` (`hooks.PolicyProvider`), and requests pause/downscale/notify actions on resources. |
+| `policy` | `supporting` | Cost, SLURM periodic and component usage policies (`ProjectEstimatedCostPolicy`, `CustomerEstimatedCostPolicy`, `SlurmPeriodicUsagePolicy`). Subscribes to `orders.events.ResourceLimitsApplied` (on commit) and `invoices.events.ComponentUsageBilled` (on commit), fills `hooks.policy` (`hooks.PolicyProvider`, including the `validate_resource_cost` creation/update guard), and requests pause/downscale/notify actions on resources. |
 | `promotions` | `supporting` | Promotional `Campaign` discounts on offerings and resources. Fills `invoices.hooks.promotions`, and subscribes to resource activation signals to apply campaign discounts. |
 | `support` | `supporting` | Helpdesk/ticketing (`Issue`, `Comment`) and request-based order fulfilment (`marketplace_support`). Links issues to orders and resources. |
 | `reporting` | `supporting` | The read-only statistics: `/api/marketplace-stats/` and the `state_counters`, `stats` and `stat` actions on offerings and service providers. Reads marketplace models and `resources.queries`, and imports `invoices.reports`, `support` and `promotions` directly, as one app of their layer; it mounts its viewsets on the marketplace's prefixes. A report that reads a `supporting` app lives here, not in a marketplace context. |
@@ -478,14 +478,9 @@ without is in place, in its tier (`waldur_core.core.events.subscriptions()`).
   resource against its SLURM periodic policies, and `site_agent` tells the
   agents, all on commit.
 
-**Signals and registries** in the kernel. The upstream domain fires them and
-the downstream one connects in `ready()`. The custom signals become domain
-events as the command that owns each one lands (#1493):
+**Guards and registries** in the kernel. The upstream domain asks them and
+the downstream one registers in `ready()`:
 
-- `signals.integration_polled`, sent by the order and resource list and
-  retrieve views and the GLAuth directory views. `site_agent` records an
-  agent's request against the offering's integration status; the sender names
-  what it served and never whether the client is an agent;
 - `dependents.register_provider`, asked before a change of an offering, plan,
   component or resource option, to refuse it or name what it affects:
   `resources` refuses deleting an offering that promised its live resources
@@ -511,7 +506,9 @@ composed class: it is the one routed, and the base lacks the domain actions.
 | `/api/marketplace-provider-offerings/` | `provider_offerings` | `catalog.views.BaseProviderOfferingViewSet` | `accounts`, `maintenance`, `offering_templates`, `orders`, `posix`, `resources`, `site_agent`, `slurm_qos`, `software_catalog` |
 | `/api/marketplace-service-providers/` | `service_providers` | `catalog.views.BaseServiceProviderViewSet` | `accounts`, `posix`, `site_agent` |
 | `/api/marketplace-plans/` | `provider_plans` | `catalog.views.BaseProviderPlanViewSet` | `usage` |
-| `/api/marketplace-provider-resources/` | `provider_resources` | `resources.views.ProviderResourceViewSet` | `posix` |
+| `/api/marketplace-provider-resources/` | `provider_resources` | `resources.views.ProviderResourceViewSet` | `posix`, `site_agent` |
+| `/api/marketplace-resources/` | `consumer_resources` | `resources.views.ConsumerResourceViewSet` | `site_agent` |
+| `/api/marketplace-orders/` | `marketplace_orders` | `orders.views.OrderViewSet` | `site_agent` |
 
 A new action goes into the mixin of the domain it acts on, or into the base
 when it acts on the base domain's object alone.

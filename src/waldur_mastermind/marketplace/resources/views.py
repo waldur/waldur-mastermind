@@ -72,7 +72,6 @@ from waldur_core.structure.managers import (
 )
 from waldur_core.structure.utils_data_access import bulk_log_user_data_access
 from waldur_mastermind.marketplace import billing_mode, hooks, plugins
-from waldur_mastermind.marketplace import signals as marketplace_signals
 from waldur_mastermind.marketplace.accounts import serializers as accounts_serializers
 from waldur_mastermind.marketplace.accounts import utils as accounts_utils
 from waldur_mastermind.marketplace.catalog import models as catalog_models
@@ -287,25 +286,6 @@ class BaseResourceViewSet(
             serializer.save()
             reversion.set_user(self.request.user)
             reversion.set_comment("Updated via REST API")
-
-    def list(self, request, *args, **kwargs):
-        marketplace_signals.integration_polled.send(
-            sender=self.__class__, request=request, endpoint="resources", action="list"
-        )
-        return super().list(request, *args, **kwargs)
-
-    def retrieve(self, request, *args, **kwargs):
-        # RetrieveModelMixin.retrieve, keeping the object for its offering
-        # rather than looking it up a second time.
-        resource = self.get_object()
-        marketplace_signals.integration_polled.send(
-            sender=self.__class__,
-            request=request,
-            endpoint="resources",
-            action="retrieve",
-            offering=resource.offering,
-        )
-        return Response(self.get_serializer(resource).data)
 
     @extend_schema(
         summary="Get resource details",

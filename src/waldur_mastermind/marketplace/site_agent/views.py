@@ -61,6 +61,114 @@ from waldur_mastermind.marketplace.site_agent import utils as site_agent_utils
 
 logger = logging.getLogger(__name__)
 
+_AgentTypes = site_agent_models.IntegrationStatus.AgentTypes
+
+# The integrations a request to each polled endpoint stands for. Listing
+# resources is how several agent modes talk to Waldur; a retrieve is how the
+# event agent fetches the order or resource an event is about.
+POLLED_AGENT_TYPES = {
+    ("orders", "list"): (
+        _AgentTypes.ORDER_PROCESSING,
+        _AgentTypes.EVENT_PROCESSING,
+    ),
+    ("orders", "retrieve"): (
+        _AgentTypes.ORDER_PROCESSING,
+        _AgentTypes.EVENT_PROCESSING,
+    ),
+    ("resources", "list"): (
+        _AgentTypes.USAGE_REPORTING,
+        _AgentTypes.RESOURCE_SYNC,
+        _AgentTypes.EVENT_PROCESSING,
+    ),
+    ("resources", "retrieve"): (
+        _AgentTypes.RESOURCE_SYNC,
+        _AgentTypes.EVENT_PROCESSING,
+    ),
+}
+
+
+class IntegrationPollMixin:
+    """Record site-agent and GLAuth endpoint polls against ``IntegrationStatus``.
+
+    Mixed into the marketplace viewsets that agents poll (orders, resources,
+    provider offerings, provider resources) in the app shell so ``orders``,
+    ``resources`` and ``posix`` stay ignorant of site agents.
+
+    Captures the object fetched by ``get_object()`` (avoiding a second lookup)
+    and stamps ``IntegrationStatus`` in ``finalize_response()`` only when the
+    response succeeded (HTTP 200), without overriding ``list``, ``retrieve`` or
+    ``@action`` methods so DRF routing and ``@extend_schema_view`` stay intact.
+    """
+
+    integration_poll_endpoint: str | None = None
+    integration_poll_glauth: bool = False
+
+    def get_object(self):
+        obj = super().get_object()
+        self._polled_object = obj
+        return obj
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        if response.status_code == status.HTTP_200_OK:
+            self._record_integration_poll(request)
+        return response
+
+    def _record_integration_poll(self, request):
+        action_name = getattr(self, "action", None)
+        if self.integration_poll_glauth and action_name in (
+            "glauth_users_config",
+            "glauth_tree",
+        ):
+            polled = getattr(self, "_polled_object", None)
+            if polled is not None:
+                offering = (
+                    polled
+                    if isinstance(polled, catalog_models.Offering)
+                    else polled.offering
+                )
+                site_agent_utils.stamp_glauth_integration_status(offering, request)
+            return
+
+        if self.integration_poll_endpoint is None or action_name not in (
+            "list",
+            "retrieve",
+        ):
+            return
+
+        offering = None
+        if action_name == "retrieve":
+            polled = getattr(self, "_polled_object", None)
+            if polled is None:
+                return
+            offering = polled.offering
+
+        for agent_type in POLLED_AGENT_TYPES[
+            (self.integration_poll_endpoint, action_name)
+        ]:
+            site_agent_utils.refresh_integration_agent_status(
+                request, agent_type, offering=offering
+            )
+
+
+class OrderSiteAgentMixin(IntegrationPollMixin):
+    """Track site-agent order list/retrieve polls on ``/api/marketplace-orders/``."""
+
+    integration_poll_endpoint = "orders"
+
+
+class ConsumerResourceSiteAgentMixin(IntegrationPollMixin):
+    """Track site-agent resource list/retrieve polls on ``/api/marketplace-resources/``."""
+
+    integration_poll_endpoint = "resources"
+
+
+class ProviderResourceSiteAgentMixin(IntegrationPollMixin):
+    """Track site-agent resource and GLAuth polls on ``/api/marketplace-provider-resources/``."""
+
+    integration_poll_endpoint = "resources"
+    integration_poll_glauth = True
+
 
 @extend_schema_view(
     list=extend_schema(
@@ -486,7 +594,7 @@ SITE_AGENT_CONFIG_ACCESS = access.custom(
 )
 
 
-class ProviderOfferingSiteAgentMixin:
+class ProviderOfferingSiteAgentMixin(IntegrationPollMixin):
     """Site agent configuration and synchronisation of a provider offering.
 
     Its actions are served under /api/marketplace-provider-offerings/: the
@@ -494,6 +602,8 @@ class ProviderOfferingSiteAgentMixin:
     it into ProviderOfferingViewSet, so the offering is looked up, and its
     visibility applied, as for every other action there.
     """
+
+    integration_poll_glauth = True
 
     @extend_schema(
         summary="Site agent configuration of an offering",

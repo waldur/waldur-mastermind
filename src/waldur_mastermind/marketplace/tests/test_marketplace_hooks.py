@@ -617,8 +617,17 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
             self.assertTrue(marketplace_hooks.policy_sets_backend_limits(offering))
         model.objects.filter.assert_called_once_with(scope=offering)
         self.assertIsNotNone(provider)
+        sentinel_resource = object()
+        with mock.patch.object(
+            policy_handlers, "validate_resource_creation_against_cost_policies"
+        ) as validate_mock:
+            marketplace_hooks.validate_resource_cost(sentinel_resource, Decimal("12.5"))
+            validate_mock.assert_called_once_with(
+                resource=sentinel_resource, cost=Decimal("12.5")
+            )
         with marketplace_hooks.policy.override(None):
             self.assertFalse(marketplace_hooks.policy_sets_backend_limits(object()))
+            marketplace_hooks.validate_resource_cost(object(), Decimal("12.5"))
 
     def test_policy_reevaluates_restricted_resource_when_limits_updated(self):
         restricted = mock.MagicMock(
@@ -803,9 +812,6 @@ class MarketplaceHooksWiringTest(SimpleTestCase):
         ):
             marketplace_hooks.handle_resource_renewal(object(), object())
             marketplace_hooks.move_resource_invoice_items(object(), object(), object())
-            self.assertIsNone(
-                marketplace_hooks.get_invoice_item_for_component_usage(object())
-            )
             self.assertFalse(
                 marketplace_hooks.has_recent_invoice_items(object(), object())
             )

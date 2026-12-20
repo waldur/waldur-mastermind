@@ -5,11 +5,6 @@ from waldur_mastermind.marketplace.resources import views
 
 def register_urls(router):
     router.register(
-        r"marketplace-resources",
-        views.ConsumerResourceViewSet,
-        basename="marketplace-resource",
-    )
-    router.register(
         r"marketplace-resource-limit-change-requests",
         views.ResourceLimitChangeRequestViewSet,
         basename="marketplace-resource-limit-change-request",

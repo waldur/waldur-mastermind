@@ -28,7 +28,7 @@ from waldur_core.structure import models as structure_models
 from waldur_mastermind.common import formula as common_formula
 from waldur_mastermind.common import mixins as common_mixins
 from waldur_mastermind.common.utils import quantize_price
-from waldur_mastermind.marketplace import billing_mode, managers, plugins, signals
+from waldur_mastermind.marketplace import billing_mode, managers, plugins
 from waldur_mastermind.marketplace import hooks as marketplace_hooks
 from waldur_mastermind.marketplace.catalog.models import (
     Offering,
@@ -149,16 +149,12 @@ class CostEstimateMixin(models.Model):
 
     def _validate_project_cost_policies(self):
         """
-        Emit signal to allow external modules to validate resource creation.
+        Validate resource creation against registered cost-policy guards.
 
         This prevents the first resource from bypassing cost limits when policy.has_fired=False.
-        External modules (e.g., policy) can subscribe to this signal and raise PolicyException.
+        The policy provider can raise PolicyException (a DRF ValidationError).
         """
-        # Emit signal with resource and cost information
-        # External validators (policy module) can raise PolicyException
-        signals.resource_creation_validation.send(
-            sender=self.__class__, resource=self, cost=self.cost
-        )
+        marketplace_hooks.validate_resource_cost(self, self.cost)
 
 
 class SafeAttributesMixin(models.Model):

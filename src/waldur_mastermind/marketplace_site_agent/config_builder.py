@@ -483,7 +483,7 @@ class _SecretList:
     with_placeholders = True
 
     def __init__(self):
-        self.secrets = []
+        self.secrets: list[dict[str, object]] = []
         self.legacy_offerings = False
 
     def add_secret(
@@ -626,7 +626,7 @@ class GeneratedAgentConfig(_SecretList):
             and not any(part == "*" or part.endswith("[]") for part in parts)
         )
 
-    def yaml_content(self):
+    def yaml_content(self) -> str:
         """The configuration as YAML, with instructional header comments."""
         hostname_hint = (
             "#   - hostname: Your SLURM cluster hostname (if shown as placeholder)\n"
@@ -693,7 +693,7 @@ def config_version(offering_config: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def offering_agent_config(offering) -> dict[str, Any]:
+def offering_agent_config(offering) -> dict[str, object]:
     """The configuration a site agent loads for one offering, without secrets.
 
     ``offering`` is the offering block generate_site_agent_config writes, minus

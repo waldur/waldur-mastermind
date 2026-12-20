@@ -124,7 +124,6 @@ class MarketplaceConfig(AppConfig):
 
         from . import dependents as marketplace_dependents
         from . import models, processors
-        from . import signals as marketplace_signals
 
         # Every option type is declared before anything reads them.
         option_registry.autodiscover()
@@ -950,10 +949,6 @@ class MarketplaceConfig(AppConfig):
             resource_events.ResourceMoved,
             posix_handlers.ensure_group_on_resource_moved,
             dispatch_uid="waldur_mastermind.marketplace.ensure_group_on_resource_moved",
-        )
-        marketplace_signals.integration_polled.connect(
-            site_agent_handlers.record_integration_poll,
-            dispatch_uid="waldur_mastermind.marketplace.record_integration_poll",
         )
         domain_events.subscribe_on_commit(
             orders_events.OrderInfoSet,
