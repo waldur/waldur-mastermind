@@ -13558,6 +13558,8 @@ class CallWorkflowStepSerializer(
             "delegable_to",
             "min_contributions",
             "max_contributions",
+            "completes_on_contributions",
+            "on_deadline",
             "min_reviewers",
             "min_score_threshold",
             "applicant_visible",
@@ -13951,6 +13953,12 @@ class CallWorkflowStepSerializer(
             attrs, "collects_reviewer_suggestions", False
         )
         candidate.round_scoped = self._current(attrs, "round_scoped", False)
+        candidate.completes_on_contributions = self._current(
+            attrs, "completes_on_contributions", False
+        )
+        candidate.on_deadline = self._current(
+            attrs, "on_deadline", enums.OnDeadline.LAPSE
+        )
         candidate.blind_review = self._current(attrs, "blind_review", False)
         candidate.has_discussion = self._current(attrs, "has_discussion", False)
         if (
@@ -14180,16 +14188,20 @@ class CallWorkflowStepSerializer(
         "completer_proposal_role",
         "is_enabled",
         "round_scoped",
+        "on_deadline",
+        "completes_on_contributions",
     )
 
     def _refuse_change_under_proposals(self, attrs):
-        """Keep who completes a step, and whether it runs, while a proposal
-        stands on it.
+        """Keep who completes a step, whether it runs, and how it ends while
+        a proposal stands on it.
 
         The proposals at the step were handed to its completer: changing who
         that is would give their evaluation to someone else -- the applicant,
         say -- halfway through it, and disabling the step would leave them
-        on a step that no longer runs.
+        on a step that no longer runs. A step already held overdue would
+        never lapse if it stopped holding, and one whose contributions are
+        all in would not complete if it started completing on them.
         """
         instance = self.instance
         changed = [
@@ -14206,8 +14218,9 @@ class CallWorkflowStepSerializer(
         raise serializers.ValidationError(
             {
                 field: _(
-                    "Proposals stand on this step; who completes it and whether "
-                    "it runs can no longer change until they leave it."
+                    "Proposals stand on this step; who completes it, whether "
+                    "it runs and how it ends can no longer change until they "
+                    "leave it."
                 )
                 for field in changed
             }
@@ -14789,20 +14802,15 @@ class ProposalWorkflowStepInstanceSerializer(serializers.ModelSerializer):
     )
     is_overdue = serializers.SerializerMethodField(
         help_text=(
-            "A final report past its due date, still to be submitted. Other "
-            "steps lapse at their deadline instead."
+            "A step past its due date that still waits for its work: a final "
+            "report still to be submitted, or a step set to hold the "
+            "proposal when overdue. Other steps lapse at their deadline "
+            "instead."
         )
     )
 
     def get_is_overdue(self, obj) -> bool:
-        return bool(
-            obj.run_id
-            and obj.call_step.phase == WorkflowPhases.CLOSING
-            and obj.call_step.kind == StepKinds.APPLICANT_ACTION
-            and obj.status == WorkflowStepInstanceStatuses.ACTIVE
-            and obj.deadline is not None
-            and obj.deadline < timezone.now()
-        )
+        return workflow_service.is_overdue(obj)
 
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_status_label(self, obj):

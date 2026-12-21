@@ -935,10 +935,8 @@ class RegularAccessWalkTest(DryRunMixin, test.APITestCase):
         actions.append({"step": "individual_reports", "contributions": [{"slot": 0}]})
         data = self.ok(call, actions)
         self.assertEqual(self.step(data, "consolidated_report")["status"], "pending")
-        actions += [
-            {"step": "individual_reports", "contributions": [{"slot": 1}]},
-            {"step": "individual_reports", "outcome": "done"},
-        ]
+        # The second report completes the step by itself.
+        actions.append({"step": "individual_reports", "contributions": [{"slot": 1}]})
         told = []
         message = dry_run._Run.message
 
@@ -971,7 +969,7 @@ class RegularAccessWalkTest(DryRunMixin, test.APITestCase):
     def test_one_individual_report_does_not_complete_the_step(self):
         """The dry run writes every report a step still waits for before
         completing it; on a real proposal, the individual reports cannot be
-        completed with one report in."""
+        completed with one report in, and complete by themselves with both."""
         call = self.import_template("regular_access")
         # Straight to the individual reports, the rapporteurs already
         # assigned.
@@ -1042,8 +1040,10 @@ class RegularAccessWalkTest(DryRunMixin, test.APITestCase):
         instance.refresh_from_db()
         self.assertEqual(instance.status, WorkflowStepInstanceStatuses.ACTIVE)
 
+        # The second report completes the step by itself.
         submit_report(second)
-        response = complete()
-        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        instance.refresh_from_db()
+        self.assertEqual(instance.status, WorkflowStepInstanceStatuses.COMPLETED)
+        self.assertEqual(instance.outcome, "done")
         proposal.refresh_from_db()
         self.assertEqual(proposal.current_step.step, "consolidated_report")

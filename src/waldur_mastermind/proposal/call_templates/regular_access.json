@@ -494,6 +494,8 @@
       },
       "min_contributions": 2,
       "max_contributions": 2,
+      "completes_on_contributions": true,
+      "on_deadline": "hold",
       "blind_review": true,
       "notification_rules": [
         {
@@ -2227,6 +2229,136 @@
             "step": "allocation_decision",
             "text": "Not awarded",
             "role": "applicant"
+          }
+        }
+      ]
+    },
+    {
+      "key": "individual_report_late",
+      "name": "One individual report late",
+      "description": "One rapporteur submits their individual report and the other misses the deadline: the proposal stays at the individual reports, marked overdue, the call managers are told, and the consolidated report does not start.",
+      "request": {
+        "offerings": 2,
+        "actions": [
+          {
+            "step": "administrative_check",
+            "outcome": "eligible"
+          },
+          {
+            "step": "domain_panel_chair_assignment",
+            "outcome": "done"
+          },
+          {
+            "step": "technical_assessment",
+            "outcome": "feasible"
+          },
+          {
+            "step": "rapporteur_assignment",
+            "outcome": "done"
+          },
+          {
+            "advance": true
+          },
+          {
+            "step": "individual_reports",
+            "contributions": [
+              {
+                "slot": 0
+              }
+            ]
+          },
+          {
+            "step": "individual_reports",
+            "expire": true
+          }
+        ]
+      },
+      "assertions": [
+        {
+          "proposal_state": "in_review"
+        },
+        {
+          "step_status": {
+            "step": "individual_reports",
+            "status": "active"
+          }
+        },
+        {
+          "step_status": {
+            "step": "consolidated_report",
+            "status": "pending"
+          }
+        },
+        {
+          "notified": {
+            "actor": "call_manager",
+            "trigger": "step_expired",
+            "step": "individual_reports"
+          }
+        }
+      ]
+    },
+    {
+      "key": "individual_reports_in",
+      "name": "Both individual reports in",
+      "description": "Both rapporteurs submit their individual reports before the deadline: the step completes by itself and the lead rapporteur's consolidated report starts.",
+      "request": {
+        "offerings": 2,
+        "actions": [
+          {
+            "step": "administrative_check",
+            "outcome": "eligible"
+          },
+          {
+            "step": "domain_panel_chair_assignment",
+            "outcome": "done"
+          },
+          {
+            "step": "technical_assessment",
+            "outcome": "feasible"
+          },
+          {
+            "step": "rapporteur_assignment",
+            "outcome": "done"
+          },
+          {
+            "advance": true
+          },
+          {
+            "step": "individual_reports",
+            "contributions": [
+              {
+                "slot": 0
+              },
+              {
+                "slot": 1
+              }
+            ]
+          }
+        ]
+      },
+      "assertions": [
+        {
+          "proposal_state": "in_review"
+        },
+        {
+          "step_status": {
+            "step": "individual_reports",
+            "status": "completed",
+            "outcome": "done"
+          }
+        },
+        {
+          "step_status": {
+            "step": "consolidated_report",
+            "status": "active"
+          }
+        },
+        {
+          "notified": {
+            "actor": "proposal_role:rapporteur",
+            "trigger": "step_started",
+            "step": "consolidated_report"
           }
         }
       ]

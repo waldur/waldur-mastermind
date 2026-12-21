@@ -493,6 +493,18 @@ class OnNegativeOutcomes:
     )
 
 
+class OnDeadline:
+    """What a call step's deadline does when the step is still open."""
+
+    LAPSE = "lapse"
+    HOLD = "hold"
+
+    CHOICES = (
+        (LAPSE, "Lapse and move on to the next step"),
+        (HOLD, "Hold the proposal at the step, marked overdue"),
+    )
+
+
 class ContributorSources:
     """Who contributes to a call step, each with a contribution of their own.
 
@@ -880,6 +892,8 @@ STEP_KINDS = [
             "delegable_to",
             "min_contributions",
             "max_contributions",
+            "completes_on_contributions",
+            "on_deadline",
             "min_score_threshold",
             "criteria",
             "release_to_applicant",

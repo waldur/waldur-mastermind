@@ -277,10 +277,14 @@ def _rearm(instance, deadline) -> bool:
         # How it is counted may have changed, the date has not.
         instance.save(update_fields=fields)
         return False
+    # A step held overdue that gets a later date is overdue again, and told
+    # of it, only once that date passes.
+    rearmed_overdue = deadline.at is None or deadline.at > timezone.now()
     instance.sent_notifications = [
         key
         for key in instance.sent_notifications
         if not key.startswith(NotificationRuleTriggers.DEADLINE_APPROACHING)
+        and not (rearmed_overdue and key == workflow_service.OVERDUE_LEDGER_KEY)
     ]
     instance.save(update_fields=[*fields, "sent_notifications"])
     instance.contributions.filter(due_at=previous).update(due_at=deadline.at)
