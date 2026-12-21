@@ -97,10 +97,13 @@ class PriceEstimateContributionsTest(test.APITestCase):
 
     def test_provider_lists_sum_the_resources_of_each_row(self):
         size = self.PAGE_SIZES[1]
-        customers, _ = self.get("customers", size)
+        # setUp creates self.consumer (one resource per offering) plus `size`
+        # other organizations (one resource each), so all `size + 1` rows fit
+        # on one page regardless of random Faker name ordering.
+        customers, _ = self.get("customers", size + 1)
         self.assertEqual(
             sorted(row["billing_price_estimate"]["current"] for row in customers),
-            sorted(["10.00"] * (size - 1) + [f"{10 * size}.00"]),
+            sorted(["10.00"] * size + [f"{10 * size}.00"]),
         )
         for name, expected in (
             ("customer_projects", "10.00"),
