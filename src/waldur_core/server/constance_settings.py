@@ -1039,7 +1039,7 @@ CONSTANCE_CONFIG = {
     ),
     "ORCID_REDIRECT_URI": (
         "",
-        "ORCID OAuth2 Redirect URI. Typically {HOMEPORT_URL}/orcid-callback/",
+        "ORCID OAuth2 Redirect URI. Must be {HOMEPORT_URL}/orcid-callback/, the portal page that completes the connection; register the same URI with ORCID.",
         "url_field",
     ),
     "ORCID_API_URL": (

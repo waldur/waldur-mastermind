@@ -10121,9 +10121,8 @@ class OrcidCallbackSerializer(serializers.Serializer):
         help_text="Authorization code from ORCID OAuth callback",
     )
     state = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        help_text="State token for CSRF protection",
+        help_text="The state that connect-orcid put into the authorization URL; "
+        "it binds the code to the caller and the profile.",
     )
 
 

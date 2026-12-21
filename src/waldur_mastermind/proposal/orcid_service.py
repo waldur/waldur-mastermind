@@ -20,6 +20,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 import requests
+from django.core import signing
 from django.utils import timezone
 
 from waldur_core.configuration import config
@@ -76,6 +77,42 @@ def is_orcid_configured() -> bool:
         config.ORCID_CLIENT_ID
         and config.ORCID_CLIENT_SECRET
         and config.ORCID_REDIRECT_URI
+    )
+
+
+# How long the user may take at ORCID between starting and finishing.
+ORCID_STATE_MAX_AGE = timedelta(minutes=30)
+_STATE_SALT = "waldur.proposal.orcid-connect"
+
+
+def make_state(user, profile) -> str:
+    """
+    Sign the OAuth state that binds a connection to the user and profile.
+
+    The API is called with a token, so there is no session to keep a nonce
+    in between the two steps; a signed, time-limited value needs no store.
+    """
+    return signing.dumps(
+        {"user": user.uuid.hex, "profile": profile.uuid.hex},
+        salt=_STATE_SALT,
+        compress=True,
+    )
+
+
+def check_state(state: str, user, profile) -> bool:
+    """Whether the state was issued to this user for this profile, recently."""
+    try:
+        payload = signing.loads(
+            state,
+            salt=_STATE_SALT,
+            max_age=ORCID_STATE_MAX_AGE,
+        )
+    except signing.BadSignature:  # SignatureExpired is a subclass
+        return False
+    return (
+        isinstance(payload, dict)
+        and payload.get("user") == user.uuid.hex
+        and payload.get("profile") == profile.uuid.hex
     )
 
 
