@@ -1,6 +1,8 @@
 import functools
 import logging
 import uuid as uuid_lib
+from dataclasses import dataclass
+from operator import attrgetter
 from typing import Literal
 
 from django.contrib.contenttypes.models import ContentType
@@ -18,7 +20,7 @@ from rest_framework.permissions import SAFE_METHODS
 from waldur_core.checklist import models as checklist_models
 from waldur_core.checklist import utils as checklist_utils
 from waldur_core.configuration import config
-from waldur_core.core import access
+from waldur_core.core import access, contributions
 from waldur_core.core import models as core_models
 from waldur_core.core import serializers as core_serializers
 from waldur_core.core import utils as core_utils
@@ -304,9 +306,156 @@ UPDATES_OFFERING_USER = access.permission(
 )
 
 
+@dataclass(frozen=True)
+class _OfferingUserConsentRow:
+    has_consent: bool
+    requires_reconsent: bool
+    offering_has_active_tos: bool
+    consent_data: dict | None
+
+
+def _load_offering_user_consents(offering_users, ctx: contributions.RenderContext):
+    """Batch-load ToS and consent state for every OfferingUser on the page."""
+    if not offering_users:
+        return {}
+
+    offering_ids = {ou.offering_id for ou in offering_users}
+    active_tos_by_offering: dict[int, catalog_models.OfferingTermsOfService] = {}
+    for tos in catalog_models.OfferingTermsOfService.objects.filter(
+        offering_id__in=offering_ids, is_active=True
+    ):
+        active_tos_by_offering.setdefault(tos.offering_id, tos)
+
+    if not active_tos_by_offering:
+        return {}
+
+    user_ids = {
+        ou.user_id for ou in offering_users if ou.offering_id in active_tos_by_offering
+    }
+    active_consents: dict[tuple[int, int], catalog_models.UserOfferingConsent] = {}
+    any_consents: dict[tuple[int, int], catalog_models.UserOfferingConsent] = {}
+    for consent in catalog_models.UserOfferingConsent.objects.filter(
+        offering_id__in=active_tos_by_offering,
+        user_id__in=user_ids,
+    ):
+        pair = (consent.offering_id, consent.user_id)
+        any_consents.setdefault(pair, consent)
+        if consent.revocation_date is None:
+            active_consents.setdefault(pair, consent)
+
+    enforce_consent = ctx.memo(
+        "accounts.enforce_user_consent",
+        lambda: config.ENFORCE_USER_CONSENT_FOR_OFFERINGS,
+    )
+
+    rows = {}
+    for ou in offering_users:
+        active_tos = active_tos_by_offering.get(ou.offering_id)
+        if active_tos is None:
+            continue
+        pair = (ou.offering_id, ou.user_id)
+        active_consent = active_consents.get(pair)
+        requires_reconsent = (
+            active_consent is not None
+            and bool(active_tos.requires_reconsent)
+            and active_tos.version != active_consent.version
+        )
+        consent_data = None
+        if enforce_consent:
+            consent = any_consents.get(pair)
+            if consent is not None:
+                consent_data = {
+                    "uuid": str(consent.uuid),
+                    "version": consent.version,
+                    "agreement_date": (
+                        consent.agreement_date.isoformat()
+                        if consent.agreement_date
+                        else None
+                    ),
+                }
+        rows[ou.pk] = _OfferingUserConsentRow(
+            has_consent=active_consent is not None,
+            requires_reconsent=requires_reconsent,
+            offering_has_active_tos=True,
+            consent_data=consent_data,
+        )
+    return rows
+
+
+OFFERING_USER_CONSENT = contributions.FieldBatch(
+    key="offering_user_consent",
+    load=_load_offering_user_consents,
+    fields={
+        "has_consent": contributions.Projection(
+            serializers.BooleanField(read_only=True),
+            get=attrgetter("has_consent"),
+            default=False,
+        ),
+        "requires_reconsent": contributions.Projection(
+            serializers.BooleanField(read_only=True),
+            get=attrgetter("requires_reconsent"),
+            default=False,
+        ),
+        "offering_has_active_tos": contributions.Projection(
+            serializers.BooleanField(read_only=True),
+            get=attrgetter("offering_has_active_tos"),
+            default=False,
+        ),
+        "consent_data": contributions.Projection(
+            contributions.ValueField(
+                schema=serializers.DictField(
+                    allow_null=True,
+                    child=serializers.CharField(),
+                    help_text="User consent data including uuid, version, and agreement_date",
+                )
+            ),
+            get=attrgetter("consent_data"),
+            default=None,
+        ),
+    },
+)
+
+
+def _load_offering_user_compliance_checklists(
+    offering_users, ctx: contributions.RenderContext
+):
+    """Batch-load whether each OfferingUser has a connected compliance checklist completion."""
+    candidates = [
+        ou for ou in offering_users if ou.offering.compliance_checklist_id is not None
+    ]
+    if not candidates:
+        return {}
+    offering_user_ct = ContentType.objects.get_for_model(accounts_models.OfferingUser)
+    existing = set(
+        checklist_models.ChecklistCompletion.objects.filter(
+            scope_content_type=offering_user_ct,
+            scope_object_id__in=[ou.id for ou in candidates],
+            checklist_id__in={ou.offering.compliance_checklist_id for ou in candidates},
+        ).values_list("scope_object_id", "checklist_id")
+    )
+    return {
+        ou.pk: True
+        for ou in candidates
+        if (ou.id, ou.offering.compliance_checklist_id) in existing
+    }
+
+
+OFFERING_USER_COMPLIANCE_CHECKLIST = contributions.FieldBatch(
+    key="offering_user_compliance_checklist",
+    load=_load_offering_user_compliance_checklists,
+    fields={
+        "has_compliance_checklist": contributions.Projection(
+            serializers.BooleanField(read_only=True),
+            default=False,
+        ),
+    },
+)
+
+
 class OfferingUserSerializer(
     UserProfileAttributeFieldsMixin,
     core_serializers.RestrictedSerializerMixin,
+    contributions.BatchFieldsMixin,
     serializers.HyperlinkedModelSerializer,
 ):
     """
@@ -317,6 +466,11 @@ class OfferingUserSerializer(
     At runtime, fields are filtered based on the offering's configuration,
     supporting GDPR compliance by exposing only declared personal data.
     """
+
+    batch_fields = (
+        OFFERING_USER_CONSENT,
+        OFFERING_USER_COMPLIANCE_CHECKLIST,
+    )
 
     offering = serializers.HyperlinkedRelatedField(
         queryset=catalog_models.Offering.objects.all(),
@@ -385,12 +539,7 @@ class OfferingUserSerializer(
     service_provider_account_username = serializers.CharField(
         source="service_provider_account.username", read_only=True, allow_null=True
     )
-    has_consent = serializers.SerializerMethodField()
-    requires_reconsent = serializers.SerializerMethodField()
-    offering_has_active_tos = serializers.SerializerMethodField()
-    has_compliance_checklist = serializers.SerializerMethodField()
     has_initial_password = serializers.SerializerMethodField()
-    consent_data = serializers.SerializerMethodField()
     is_profile_complete = serializers.SerializerMethodField()
     missing_profile_attributes = serializers.SerializerMethodField()
     uidnumber = serializers.SerializerMethodField()
@@ -491,12 +640,7 @@ class OfferingUserSerializer(
             "service_provider_comment_url",
             "service_provider_account_uuid",
             "service_provider_account_username",
-            "has_consent",
-            "requires_reconsent",
-            "offering_has_active_tos",
-            "has_compliance_checklist",
             "has_initial_password",
-            "consent_data",
             "is_profile_complete",
             "missing_profile_attributes",
             "uidnumber",
@@ -526,10 +670,13 @@ class OfferingUserSerializer(
     )
     def get_warnings(self, offering_user: accounts_models.OfferingUser) -> list[str]:
         request = self.context.get("request")
+        visibility_cache = contributions.RenderContext(self.context).memo(
+            "accounts.sees_account_warnings", dict
+        )
         if not account_warnings.sees_account_warnings(
             request,
             offering_user.offering,
-            self.context.setdefault("_sees_account_warnings", {}),
+            visibility_cache,
         ):
             return []
         return account_warnings.account_warnings_of(offering_user)
@@ -644,137 +791,9 @@ class OfferingUserSerializer(
 
         return super().to_internal_value(data)
 
-    def _has_active_terms_of_service(self, offering) -> bool:
-        """Check if offering has active ToS using prefetched data."""
-        # Use prefetched terms_of_service_configs to avoid N+1 query
-        if (
-            hasattr(offering, "_prefetched_objects_cache")
-            and "terms_of_service_configs" in offering._prefetched_objects_cache
-        ):
-            return any(tos.is_active for tos in offering.terms_of_service_configs.all())
-        # Fall back to model method if not prefetched
-        return offering.has_terms_of_service()
-
-    def _get_active_tos(self, offering):
-        """Get active ToS using prefetched data."""
-        # Use prefetched terms_of_service_configs to avoid N+1 query
-        if (
-            hasattr(offering, "_prefetched_objects_cache")
-            and "terms_of_service_configs" in offering._prefetched_objects_cache
-        ):
-            for tos in offering.terms_of_service_configs.all():
-                if tos.is_active:
-                    return tos
-            return None
-        # Fall back to query if not prefetched
-        return offering.terms_of_service_configs.filter(is_active=True).first()
-
-    def _get_user_consent(self, offering, user):
-        """Get user consent using prefetched data."""
-        # Use prefetched user_consents to avoid N+1 query
-        if (
-            hasattr(offering, "_prefetched_objects_cache")
-            and "user_consents" in offering._prefetched_objects_cache
-        ):
-            for consent in offering.user_consents.all():
-                if consent.user_id == user.id and consent.revocation_date is None:
-                    return consent
-            return None
-        # Fall back to model method if not prefetched
-        return offering.check_user_consent(user)
-
-    def _get_enforce_consent_config(self) -> bool:
-        """Get ENFORCE_USER_CONSENT_FOR_OFFERINGS config with request-level caching."""
-        request = self.context.get("request")
-        if request and hasattr(request, "_enforce_user_consent_cached"):
-            return request._enforce_user_consent_cached
-        value = config.ENFORCE_USER_CONSENT_FOR_OFFERINGS
-        if request:
-            request._enforce_user_consent_cached = value
-        return value
-
-    def get_has_consent(self, obj) -> bool:
-        """Check if the user has active consent for this offering."""
-        if not self._has_active_terms_of_service(obj.offering):
-            return False
-        consent = self._get_user_consent(obj.offering, obj.user)
-        return consent is not None
-
-    def get_requires_reconsent(self, obj) -> bool:
-        """Check if the user needs to re-consent due to ToS changes."""
-        consent = self._get_user_consent(obj.offering, obj.user)
-        if not consent:
-            return False
-
-        active_tos = self._get_active_tos(obj.offering)
-        if not active_tos or not active_tos.requires_reconsent:
-            return False
-        return active_tos.version != consent.version
-
-    @extend_schema_field(serializers.BooleanField())
-    def get_offering_has_active_tos(self, obj) -> bool:
-        return self._has_active_terms_of_service(obj.offering)
-
     def get_has_initial_password(self, offering_user) -> bool:
         """Whether the site agent stored an initial password the user can reveal."""
         return bool(offering_user.initial_password_ciphertext)
-
-    def get_has_compliance_checklist(self, offering_user) -> bool:
-        """Check if the offering user has a connected compliance checklist completion."""
-        # Check if the offering has compliance requirements
-        if not offering_user.offering.compliance_checklist:
-            return False
-
-        # Use cached data if available to avoid N+1 queries
-        if hasattr(offering_user, "_compliance_completion_exists"):
-            return offering_user._compliance_completion_exists
-
-        # Fall back to individual query if not pre-loaded
-        offering_user_ct = ContentType.objects.get_for_model(offering_user)
-        return checklist_models.ChecklistCompletion.objects.filter(
-            scope_content_type=offering_user_ct,
-            scope_object_id=offering_user.id,
-            checklist=offering_user.offering.compliance_checklist,
-        ).exists()
-
-    @extend_schema_field(
-        serializers.DictField(
-            allow_null=True,
-            child=serializers.CharField(),
-            help_text="User consent data including uuid, version, and agreement_date",
-        )
-    )
-    def get_consent_data(self, obj):
-        """Get the user's consent data for this offering."""
-        if not self._get_enforce_consent_config():
-            return None
-
-        if not self._has_active_terms_of_service(obj.offering):
-            return None
-
-        # Use prefetched user_consents - note: we need any consent for the user,
-        # not just active ones, so we iterate through all and find by user
-        consent = None
-        if (
-            hasattr(obj.offering, "_prefetched_objects_cache")
-            and "user_consents" in obj.offering._prefetched_objects_cache
-        ):
-            for c in obj.offering.user_consents.all():
-                if c.user_id == obj.user.id:
-                    consent = c
-                    break
-        else:
-            consent = obj.offering.user_consents.filter(user=obj.user).first()
-        if not consent:
-            return None
-
-        return {
-            "uuid": str(consent.uuid),
-            "version": consent.version,
-            "agreement_date": (
-                consent.agreement_date.isoformat() if consent.agreement_date else None
-            ),
-        }
 
     def _get_missing_attributes(self, obj):
         """Get missing profile attributes for this offering user, with caching."""
@@ -828,37 +847,27 @@ class OfferingUserSerializer(
         return fields
 
     def _get_default_offering_user_attributes_cached(self):
-        """Get DEFAULT_OFFERING_USER_ATTRIBUTES config with request-level caching."""
-        request = self.context.get("request")
-        if request and hasattr(request, "_default_offering_user_attrs_cached"):
-            return request._default_offering_user_attrs_cached
-        value = config.DEFAULT_OFFERING_USER_ATTRIBUTES or [
-            "username",
-            "full_name",
-            "email",
-        ]
-        if request:
-            request._default_offering_user_attrs_cached = value
-        return value
+        """Get DEFAULT_OFFERING_USER_ATTRIBUTES config with response-level memoization."""
+        return contributions.RenderContext(self.context).memo(
+            "accounts.default_offering_user_attributes",
+            lambda: (
+                config.DEFAULT_OFFERING_USER_ATTRIBUTES
+                or ["username", "full_name", "email"]
+            ),
+        )
 
     def _get_exposed_attributes_cached(self, offering):
-        """Get exposed attributes for an offering with request-level caching."""
-        request = self.context.get("request")
-        cache_key = f"_offering_exposed_attrs_{offering.id}"
+        """Get exposed attributes for an offering with response-level memoization."""
 
-        if request and hasattr(request, cache_key):
-            return getattr(request, cache_key)
+        def _load():
+            try:
+                return offering.user_attribute_config.get_exposed_fields()
+            except catalog_models.OfferingUserAttributeConfig.DoesNotExist:
+                return self._get_default_offering_user_attributes_cached()
 
-        # Try to get from offering's config, fallback to cached default
-        try:
-            exposed_attributes = offering.user_attribute_config.get_exposed_fields()
-        except catalog_models.OfferingUserAttributeConfig.DoesNotExist:
-            exposed_attributes = self._get_default_offering_user_attributes_cached()
-
-        if request:
-            setattr(request, cache_key, exposed_attributes)
-
-        return exposed_attributes
+        return contributions.RenderContext(self.context).memo(
+            ("accounts.offering_exposed_attrs", offering.id), _load
+        )
 
     def to_representation(self, instance):
         """

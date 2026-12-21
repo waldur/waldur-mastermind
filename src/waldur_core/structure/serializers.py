@@ -1,7 +1,9 @@
 import logging
 import re
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import datetime
+from operator import attrgetter
 
 from cryptography.hazmat.primitives.serialization import load_ssh_public_key
 from django.conf import settings
@@ -21,7 +23,12 @@ from rest_framework import exceptions, serializers
 from rest_framework.authtoken import models as authtoken_models
 
 from waldur_core.checklist.enums import ChecklistTypes
-from waldur_core.checklist.models import Checklist, ChecklistCompletion
+from waldur_core.checklist.models import (
+    Answer,
+    Checklist,
+    ChecklistCompletion,
+    Question,
+)
 from waldur_core.checklist.utils import (
     latest_answers_by_question,
     serialize_completion_answers,
@@ -4076,123 +4083,105 @@ class ProjectDetailsResponseSerializer(serializers.Serializer):
     project_details = ProjectDetailSerializer(many=True, read_only=True)
 
 
-class ProjectAnswerSerializer(serializers.ModelSerializer):
+@dataclass(frozen=True)
+class _ProjectAnswerCompletionRow:
+    completion_uuid: str | None
+    completion_percentage: float
+    is_completed: bool
+    requires_review: bool
+    answers_count: int
+    unanswered_required_count: int
+
+
+def _load_project_answer_completions(projects, ctx: contributions.RenderContext):
+    """Batch-load checklist completion and progress stats for every project on the page."""
+    checklist = ctx.get("checklist")
+    if not checklist or not projects:
+        return {}
+
+    project_ct = ContentType.objects.get_for_model(models.Project)
+    project_ids = [project.id for project in projects]
+    completions_by_project = {
+        completion.scope_object_id: completion
+        for completion in ChecklistCompletion.objects.filter(
+            checklist=checklist,
+            scope_content_type=project_ct,
+            scope_object_id__in=project_ids,
+        ).prefetch_related("answers")
+    }
+    questions = list(checklist.get_visibility_questions())
+
+    rows = {}
+    for project in projects:
+        completion = completions_by_project.get(project.id)
+        answers = (
+            latest_answers_by_question(completion.answers.all()) if completion else {}
+        )
+        progress = checklist.get_progress(answers, questions)
+        rows[project.pk] = _ProjectAnswerCompletionRow(
+            completion_uuid=completion.uuid.hex if completion else None,
+            completion_percentage=progress.percentage if completion else 0.0,
+            is_completed=completion.is_completed if completion else False,
+            requires_review=completion.requires_review if completion else False,
+            answers_count=len(answers),
+            unanswered_required_count=len(progress.unanswered_required_question_ids),
+        )
+    return rows
+
+
+PROJECT_ANSWER_COMPLETION = contributions.FieldBatch(
+    key="project_answer_completion",
+    load=_load_project_answer_completions,
+    fields={
+        "completion_uuid": contributions.Projection(
+            serializers.CharField(read_only=True, allow_null=True),
+            get=attrgetter("completion_uuid"),
+        ),
+        "completion_percentage": contributions.Projection(
+            serializers.FloatField(read_only=True),
+            get=attrgetter("completion_percentage"),
+            default=0.0,
+        ),
+        "is_completed": contributions.Projection(
+            serializers.BooleanField(read_only=True),
+            get=attrgetter("is_completed"),
+            default=False,
+        ),
+        "requires_review": contributions.Projection(
+            serializers.BooleanField(read_only=True),
+            get=attrgetter("requires_review"),
+            default=False,
+        ),
+        "answers_count": contributions.Projection(
+            serializers.IntegerField(read_only=True),
+            get=attrgetter("answers_count"),
+            default=0,
+        ),
+        "unanswered_required_count": contributions.Projection(
+            serializers.IntegerField(read_only=True),
+            get=attrgetter("unanswered_required_count"),
+            default=0,
+        ),
+    },
+)
+
+
+class ProjectAnswerSerializer(
+    contributions.BatchFieldsMixin, serializers.ModelSerializer
+):
     """Serializer for project checklist answer details."""
+
+    batch_fields = (PROJECT_ANSWER_COMPLETION,)
 
     project_uuid = serializers.UUIDField(source="uuid", read_only=True)
     project_name = serializers.CharField(source="name", read_only=True)
-    completion_uuid = serializers.SerializerMethodField()
-    completion_percentage = serializers.SerializerMethodField()
-    is_completed = serializers.SerializerMethodField()
-    requires_review = serializers.SerializerMethodField()
-    answers_count = serializers.SerializerMethodField()
-    unanswered_required_count = serializers.SerializerMethodField()
 
     class Meta:
         model = models.Project
         fields = [
             "project_uuid",
             "project_name",
-            "completion_uuid",
-            "completion_percentage",
-            "is_completed",
-            "requires_review",
-            "answers_count",
-            "unanswered_required_count",
         ]
-
-    def _get_completion_data(self, project):
-        """Get or calculate completion data for project."""
-        # Use bulk-loaded completion data if available (most efficient)
-        serializer_class = self.__class__
-        if hasattr(serializer_class, "_bulk_completion_data"):
-            return serializer_class._bulk_completion_data.get(project.id)
-
-        # Fallback to individual queries (less efficient)
-        if not hasattr(self, "_completion_cache"):
-            self._completion_cache = {}
-
-        if project.id not in self._completion_cache:
-            checklist = self.context.get("checklist")
-            if not checklist:
-                self._completion_cache[project.id] = None
-                return None
-
-            # Import here to avoid circular imports
-            from django.contrib.contenttypes.models import ContentType
-
-            from waldur_core.checklist import models as checklist_models
-
-            content_type = ContentType.objects.get_for_model(models.Project)
-            try:
-                completion = checklist_models.ChecklistCompletion.objects.get(
-                    checklist=checklist,
-                    scope_content_type=content_type,
-                    scope_object_id=project.id,
-                )
-                self._completion_cache[project.id] = completion
-            except checklist_models.ChecklistCompletion.DoesNotExist:
-                self._completion_cache[project.id] = None
-
-        return self._completion_cache[project.id]
-
-    def get_completion_uuid(self, project) -> str | None:
-        """Get completion UUID."""
-        completion = self._get_completion_data(project)
-        return completion.uuid.hex if completion else None
-
-    def _get_progress(self, project):
-        """The project's progress through the checklist, worked out once.
-
-        The checklist's questions are loaded once for all projects on the page.
-        """
-        if not hasattr(self, "_progress_cache"):
-            self._progress_cache = {}
-            self._questions = list(self.context["checklist"].get_visibility_questions())
-        if project.id not in self._progress_cache:
-            completion = self._get_completion_data(project)
-            answers = (
-                latest_answers_by_question(completion.answers.all())
-                if completion
-                else {}
-            )
-            self._progress_cache[project.id] = self.context["checklist"].get_progress(
-                answers, self._questions
-            )
-        return self._progress_cache[project.id]
-
-    def get_completion_percentage(self, project) -> float:
-        """Get completion percentage."""
-        completion = self._get_completion_data(project)
-        if not completion:
-            return 0.0
-        return self._get_progress(project).percentage
-
-    def get_is_completed(self, project) -> bool:
-        """Get completion status."""
-        completion = self._get_completion_data(project)
-        return completion.is_completed if completion else False
-
-    def get_requires_review(self, project) -> bool:
-        """Get review requirement status."""
-        completion = self._get_completion_data(project)
-        return completion.requires_review if completion else False
-
-    def get_answers_count(self, project) -> int:
-        """Get count of answers."""
-        completion = self._get_completion_data(project)
-        if completion:
-            # Answered questions, not per-user answer rows
-            return completion.answers.values("question_id").distinct().count()
-        return 0
-
-    def get_unanswered_required_count(self, project) -> int:
-        """Get count of unanswered required questions shown to the user."""
-        checklist = self.context.get("checklist")
-        if not checklist:
-            return 0
-
-        return len(self._get_progress(project).unanswered_required_question_ids)
 
 
 class ProjectAnswerDetailSerializer(serializers.Serializer):
@@ -4211,123 +4200,83 @@ class ProjectAnswerDetailSerializer(serializers.Serializer):
     requires_review = serializers.BooleanField(read_only=True)
 
 
-class QuestionAnswerSerializer(serializers.ModelSerializer):
-    """Serializer for question with all project answers."""
+@dataclass(frozen=True)
+class _QuestionAnswersRow:
+    total_projects: int
+    answered_projects_count: int
+    project_answers: list[dict]
 
-    question_uuid = serializers.UUIDField(source="uuid", read_only=True)
-    question_description = serializers.CharField(source="description", read_only=True)
-    question_type = serializers.CharField(read_only=True)
-    required = serializers.BooleanField(read_only=True)
-    order = serializers.IntegerField(read_only=True)
-    total_projects = serializers.SerializerMethodField()
-    answered_projects_count = serializers.SerializerMethodField()
-    project_answers = serializers.SerializerMethodField()
-    question_options = serializers.SerializerMethodField()
-    min_value = serializers.DecimalField(
-        max_digits=20, decimal_places=4, read_only=True, allow_null=True
-    )
-    max_value = serializers.DecimalField(
-        max_digits=20, decimal_places=4, read_only=True, allow_null=True
-    )
 
-    class Meta:
-        # Import here to avoid circular imports
-        from waldur_core.checklist.models import Question
+def _format_question_answer_labels(
+    question, answer_data, options_map: dict[str, str]
+) -> list[str] | str | None:
+    """Convert answer data UUIDs to human-readable labels for select-type questions."""
+    if not answer_data or question.question_type not in (
+        "single_select",
+        "multi_select",
+    ):
+        return answer_data
 
-        model = Question
-        fields = [
-            "question_uuid",
-            "question_description",
-            "question_type",
-            "required",
-            "order",
-            "min_value",
-            "max_value",
-            "total_projects",
-            "answered_projects_count",
-            "project_answers",
-            "question_options",
-        ]
+    if question.question_type == "single_select":
+        # answer_data is a single UUID string (for single_select questions stored as list of one item)
+        if isinstance(answer_data, list) and len(answer_data) == 1:
+            uuid_str = str(answer_data[0])
+            return options_map.get(uuid_str, answer_data)
+        if isinstance(answer_data, str):
+            return options_map.get(answer_data, answer_data)
+        return answer_data
 
-    def _get_projects_and_answers_data(self, question):
-        """Get or calculate project and answer data for this question."""
-        # Use bulk-loaded data if available (most efficient)
-        serializer_class = self.__class__
-        if hasattr(serializer_class, "_bulk_question_data"):
-            return serializer_class._bulk_question_data.get(
-                question.id,
-                {
-                    "projects": [],
-                    "answers_by_project": {},
-                    "total_projects": 0,
-                    "answered_projects_count": 0,
-                },
-            )
+    if question.question_type == "multi_select":
+        if isinstance(answer_data, list):
+            return [
+                options_map.get(str(uuid_val), str(uuid_val))
+                for uuid_val in answer_data
+            ]
+        return answer_data
 
-        # Fallback to individual queries (less efficient)
-        customer = self.context.get("customer")
-        if not customer:
-            return {
-                "projects": [],
-                "answers_by_project": {},
-                "total_projects": 0,
-                "answered_projects_count": 0,
-            }
+    return answer_data
 
-        from django.contrib.contenttypes.models import ContentType
 
-        from waldur_core.checklist.models import Answer
-        from waldur_core.structure import models
+def _load_question_project_answers(questions, ctx: contributions.RenderContext):
+    """Batch-load project answers for every question on the page."""
+    customer = ctx.get("customer")
+    if not customer or not questions:
+        return {q.pk: _QuestionAnswersRow(0, 0, []) for q in questions}
 
-        # Get all projects for the customer
-        projects = list(
-            models.Project.objects.filter(customer=customer).order_by("name")
-        )
-        project_ct = ContentType.objects.get_for_model(models.Project)
+    projects = list(models.Project.objects.filter(customer=customer).order_by("name"))
+    project_ct = ContentType.objects.get_for_model(models.Project)
+    project_ids = [p.id for p in projects]
+    question_ids = [q.id for q in questions]
 
-        # Get answers for this question across all projects
+    answers_by_question: dict[int, dict[int, Answer]] = defaultdict(dict)
+    if project_ids:
         answers = (
             Answer.objects.filter(
-                question=question,
+                question_id__in=question_ids,
                 completion__scope_content_type=project_ct,
-                completion__scope_object_id__in=[p.id for p in projects],
+                completion__scope_object_id__in=project_ids,
             )
             .select_related("user", "completion")
             .order_by("modified", "id")
         )
+        # Answers are per-user rows; later rows overwrite earlier ones so each
+        # project keeps its latest answer.
+        for answer in answers:
+            answers_by_question[answer.question_id][
+                answer.completion.scope_object_id
+            ] = answer
 
-        # Create mapping of project_id -> answer. Answers are per-user rows; later
-        # rows overwrite earlier ones, so each project keeps its latest answer.
-        answers_by_project = {
-            answer.completion.scope_object_id: answer for answer in answers
-        }
-
-        return {
-            "projects": projects,
-            "answers_by_project": answers_by_project,
-            "total_projects": len(projects),
-            "answered_projects_count": len(answers_by_project),
-        }
-
-    def get_total_projects(self, question) -> int:
-        """Get total projects count."""
-        data = self._get_projects_and_answers_data(question)
-        return data["total_projects"]
-
-    def get_answered_projects_count(self, question) -> int:
-        """Get count of projects that answered this question."""
-        data = self._get_projects_and_answers_data(question)
-        return data["answered_projects_count"]
-
-    @extend_schema_field(ProjectAnswerDetailSerializer(many=True))
-    def get_project_answers(self, question) -> list[dict]:
-        """Get all project answers for this question."""
-        data = self._get_projects_and_answers_data(question)
-        projects = data["projects"]
-        answers_by_project = data["answers_by_project"]
+    rows = {}
+    for question in questions:
+        answers_by_project = answers_by_question.get(question.id, {})
+        options_map: dict[str, str] = {}
+        if question.question_type in ("single_select", "multi_select"):
+            options_map = {
+                str(option.uuid): option.label
+                for option in question.question_options.all()
+            }
 
         project_answers = []
-
         for project in projects:
             answer = answers_by_project.get(project.id)
             if answer:
@@ -4337,8 +4286,8 @@ class QuestionAnswerSerializer(serializers.ModelSerializer):
                         "project_name": project.name,
                         "answer_uuid": answer.uuid.hex,
                         "answer_data": answer.answer_data,
-                        "answer_labels": self._get_answer_labels(
-                            question, answer.answer_data
+                        "answer_labels": _format_question_answer_labels(
+                            question, answer.answer_data, options_map
                         ),
                         "answered_by": answer.user.full_name if answer.user else None,
                         # The shown answer's last save, not when its row was created
@@ -4347,7 +4296,6 @@ class QuestionAnswerSerializer(serializers.ModelSerializer):
                     }
                 )
             else:
-                # No answer for this project
                 project_answers.append(
                     {
                         "project_uuid": project.uuid.hex,
@@ -4361,7 +4309,69 @@ class QuestionAnswerSerializer(serializers.ModelSerializer):
                     }
                 )
 
-        return project_answers
+        rows[question.pk] = _QuestionAnswersRow(
+            total_projects=len(projects),
+            answered_projects_count=len(answers_by_project),
+            project_answers=project_answers,
+        )
+    return rows
+
+
+QUESTION_PROJECT_ANSWERS = contributions.FieldBatch(
+    key="question_project_answers",
+    load=_load_question_project_answers,
+    fields={
+        "total_projects": contributions.Projection(
+            serializers.IntegerField(read_only=True),
+            get=attrgetter("total_projects"),
+            default=0,
+        ),
+        "answered_projects_count": contributions.Projection(
+            serializers.IntegerField(read_only=True),
+            get=attrgetter("answered_projects_count"),
+            default=0,
+        ),
+        "project_answers": contributions.Projection(
+            contributions.ValueField(schema=ProjectAnswerDetailSerializer(many=True)),
+            get=attrgetter("project_answers"),
+            default=(),
+        ),
+    },
+)
+
+
+class QuestionAnswerSerializer(
+    contributions.BatchFieldsMixin, serializers.ModelSerializer
+):
+    """Serializer for question with all project answers."""
+
+    batch_fields = (QUESTION_PROJECT_ANSWERS,)
+
+    question_uuid = serializers.UUIDField(source="uuid", read_only=True)
+    question_description = serializers.CharField(source="description", read_only=True)
+    question_type = serializers.CharField(read_only=True)
+    required = serializers.BooleanField(read_only=True)
+    order = serializers.IntegerField(read_only=True)
+    question_options = serializers.SerializerMethodField()
+    min_value = serializers.DecimalField(
+        max_digits=20, decimal_places=4, read_only=True, allow_null=True
+    )
+    max_value = serializers.DecimalField(
+        max_digits=20, decimal_places=4, read_only=True, allow_null=True
+    )
+
+    class Meta:
+        model = Question
+        fields = [
+            "question_uuid",
+            "question_description",
+            "question_type",
+            "required",
+            "order",
+            "min_value",
+            "max_value",
+            "question_options",
+        ]
 
     def get_question_options(self, question) -> list[dict]:
         """Get question options for select-type questions."""
@@ -4379,46 +4389,6 @@ class QuestionAnswerSerializer(serializers.ModelSerializer):
                 for option in sorted_options
             ]
         return []
-
-    def _get_answer_labels(self, question, answer_data) -> list[str] | str | None:
-        """Convert answer data UUIDs to human-readable labels for select-type questions."""
-        if not answer_data or question.question_type not in [
-            "single_select",
-            "multi_select",
-        ]:
-            return answer_data
-
-        # Use pre-computed options map if available (most efficient)
-        serializer_class = self.__class__
-        if hasattr(serializer_class, "_bulk_question_data"):
-            question_data = serializer_class._bulk_question_data.get(question.id, {})
-            options_map = question_data.get("options_map", {})
-        else:
-            # Fallback to querying (less efficient)
-            options_map = {
-                str(option.uuid): option.label
-                for option in question.question_options.all()
-            }
-
-        if question.question_type == "single_select":
-            # answer_data is a single UUID string (for single_select questions stored as list of one item)
-            if isinstance(answer_data, list) and len(answer_data) == 1:
-                uuid_str = str(answer_data[0])
-                return options_map.get(uuid_str, answer_data)
-            elif isinstance(answer_data, str):
-                return options_map.get(answer_data, answer_data)
-            return answer_data
-
-        elif question.question_type == "multi_select":
-            # answer_data is a list of UUID strings
-            if isinstance(answer_data, list):
-                return [
-                    options_map.get(str(uuid_val), str(uuid_val))
-                    for uuid_val in answer_data
-                ]
-            return answer_data
-
-        return answer_data
 
 
 class AvailableProjectDigestSectionSerializer(serializers.Serializer):

@@ -25,7 +25,6 @@ from waldur_core.permissions.tests import factories as permission_factories
 from waldur_core.structure.tests import fixtures as structure_fixtures
 from waldur_core.structure.tests.factories import UserFactory
 from waldur_mastermind.marketplace import models
-from waldur_mastermind.marketplace.accounts import serializers as accounts_serializers
 from waldur_mastermind.marketplace.enums import (
     OfferingUserRuntimeStates,
     OfferingUserStates,
@@ -3405,15 +3404,24 @@ class OfferingUserComplianceFieldTest(test.APITestCase):
         response = self.client.get(OfferingUserFactory.get_list_url())
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
-        serializer = accounts_serializers.OfferingUserSerializer()
+        by_username = {
+            payload["username"]: payload["has_compliance_checklist"]
+            for payload in response.data
+        }
+        self.assertTrue(by_username["with_completion"])
+        self.assertFalse(by_username["without_completion"])
+        self.assertFalse(by_username["no_checklist"])
+
+        # Detail endpoint uses the same batch loader and agrees with the list.
         for payload in response.data:
-            # Re-fetch without the annotation so the serializer takes its
-            # fallback branch, and compare the two answers.
-            unannotated = OfferingUser.objects.get(uuid=payload["uuid"])
-            self.assertFalse(hasattr(unannotated, "_compliance_completion_exists"))
+            detail_url = OfferingUserFactory.get_url(
+                OfferingUser.objects.get(uuid=payload["uuid"])
+            )
+            detail_resp = self.client.get(detail_url)
+            self.assertEqual(detail_resp.status_code, status.HTTP_200_OK)
             self.assertEqual(
                 payload["has_compliance_checklist"],
-                serializer.get_has_compliance_checklist(unannotated),
+                detail_resp.data["has_compliance_checklist"],
                 f"mismatch for {payload['username']}",
             )
 
