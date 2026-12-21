@@ -1,0 +1,84 @@
+"""Who holds a resource's ``paused`` / ``downscaled`` / ``restrict_member_access``.
+
+``Resource.attributes._policy_attribution[<field>]`` names the last writer of
+the flag. A policy writes an entry with its ``policy_class`` and
+``policy_uuid`` (``policy.resource_flags``). Every other writer that sets a flag
+writes an entry with a ``source`` and no policy, so the flag is never taken
+for a policy's:
+
+- a cost policy lifts only a flag whose entry is its own request, or that of a
+  policy that no longer exists or no longer fires;
+- a SLURM policy lifts a flag outside its coverage only when the entry names it,
+  or there is no entry at all;
+- the UI explains the flag by the policy the entry names.
+
+Without its own entry a writer would leave the previous one in place -- often
+a policy's record of lifting the flag, from before it was set again -- and the
+flag would be explained by, and liftable as, that policy's.
+
+The helpers only change ``resource.attributes`` in memory: the caller saves
+``attributes`` with the flag.
+"""
+
+from django.utils import timezone
+
+ATTRIBUTION_KEY = "_policy_attribution"
+
+# Staff set the flag with ``set_paused`` / ``set_downscaled`` /
+# ``set_restrict_member_access``.
+STAFF_SOURCE = "staff"
+# The end-date hold paused the resource: the project or resource grace period,
+# or an end date that has passed (``paused_by_grace_period``).
+GRACE_PERIOD_SOURCE = "grace_period"
+# Reported usage reached the offering's limit (``usage_limit_restriction``).
+USAGE_LIMIT_SOURCE = "usage_limit"
+
+
+def get_entry(resource, field: str) -> dict | None:
+    """The entry recorded for ``field``, or None."""
+    return ((resource.attributes or {}).get(ATTRIBUTION_KEY) or {}).get(field)
+
+
+def record_source(resource, field: str, source: str, **details) -> None:
+    """Record ``source`` as having set ``field``, replacing any earlier entry."""
+    attributes = dict(resource.attributes or {})
+    attribution = dict(attributes.get(ATTRIBUTION_KEY) or {})
+    attribution[field] = {
+        "source": source,
+        "timestamp": timezone.now().isoformat(),
+        **details,
+    }
+    attributes[ATTRIBUTION_KEY] = attribution
+    resource.attributes = attributes
+
+
+def drop_entry(resource, field: str, source: str | None = None) -> bool:
+    """Drop the entry for ``field``; with ``source``, only an entry of that source.
+
+    Returns whether ``resource.attributes`` changed.
+    """
+    entry = get_entry(resource, field)
+    if entry is None or (source is not None and entry.get("source") != source):
+        return False
+    attributes = dict(resource.attributes or {})
+    attribution = dict(attributes.get(ATTRIBUTION_KEY) or {})
+    attribution.pop(field, None)
+    attributes[ATTRIBUTION_KEY] = attribution
+    resource.attributes = attributes
+    return True
+
+
+def holds_flag(entry: dict | None) -> bool:
+    """Whether ``entry`` names a holder a new writer must leave in place.
+
+    Staff, and a policy's ``request_*``: the policy's own reset needs that entry
+    to lift the flag later. A policy's ``reset_*`` entry, an entry of the grace
+    period or the usage limit, and no entry may be replaced.
+    """
+    if not entry:
+        return False
+    if entry.get("source") == STAFF_SOURCE:
+        return True
+    return bool(entry.get("policy_class")) and str(entry.get("action", "")).startswith(
+        "request_"
+    )

@@ -59,6 +59,7 @@ from waldur_mastermind.marketplace.resource_projects import (
 )
 from waldur_mastermind.marketplace.resources import events as resource_events
 from waldur_mastermind.marketplace.resources import filters as resources_filters
+from waldur_mastermind.marketplace.resources import flag_attribution
 from waldur_mastermind.marketplace.resources import models as resources_models
 from waldur_mastermind.marketplace.resources.limits import validate_limits
 
@@ -800,9 +801,26 @@ def _pause_held_resource(resource, reason) -> bool:
     """
     if resource.paused:
         return False
+    with transaction.atomic():
+        # Locked and read again: ``attributes`` is saved whole, and a policy or
+        # a backend sync may have written it since the caller read the row.
+        locked = resources_models.Resource.objects.select_for_update().get(
+            pk=resource.pk
+        )
+        if locked.paused:
+            resource.paused = True
+            return False
+        locked.paused = True
+        locked.paused_by_grace_period = True
+        # Replaces the entry of whoever last wrote the flag -- a policy that
+        # lifted its pause, say -- so the pause is not taken for theirs.
+        flag_attribution.record_source(
+            locked, "paused", flag_attribution.GRACE_PERIOD_SOURCE
+        )
+        locked.save(update_fields=["paused", "paused_by_grace_period", "attributes"])
     resource.paused = True
     resource.paused_by_grace_period = True
-    resource.save(update_fields=["paused", "paused_by_grace_period"])
+    resource.attributes = locked.attributes
     logger.info(
         "Resource %s paused because %s",
         resource.uuid,
@@ -1187,12 +1205,32 @@ def adopt_grace_period_pauses() -> int:
         .filter(changed_since=False)
         .values_list("pk", flat=True)
     )
+    marked = 0
     if adopted:
-        resources_models.Resource.objects.filter(pk__in=adopted).update(
-            paused_by_grace_period=True
-        )
-        logger.info("Marked %s resources as paused by grace period", len(adopted))
-    return len(adopted)
+        with transaction.atomic():
+            for resource in (
+                resources_models.Resource.objects.filter(pk__in=adopted)
+                .select_for_update()
+                .order_by("pk")
+            ):
+                # A pause something else keeps is not the grace period's alone:
+                # a cost policy that fired on it records no event, so the feed
+                # still shows the grace pause last. Marking it would only be
+                # undone by the release, every day, and would replace the
+                # policy's entry -- the one its own reset needs to lift it.
+                if another_reason_keeps_paused(resource):
+                    continue
+                resource.paused_by_grace_period = True
+                if not flag_attribution.holds_flag(
+                    flag_attribution.get_entry(resource, "paused")
+                ):
+                    flag_attribution.record_source(
+                        resource, "paused", flag_attribution.GRACE_PERIOD_SOURCE
+                    )
+                resource.save(update_fields=["paused_by_grace_period", "attributes"])
+                marked += 1
+        logger.info("Marked %s resources as paused by grace period", marked)
+    return marked
 
 
 # Checks (resource -> bool) telling whether a mechanism that pauses resources
@@ -1268,6 +1306,12 @@ def release_project_grace_pauses(resources, today=None) -> list:
                 continue
             resource.paused_by_grace_period = False
             update_fields = ["paused_by_grace_period"]
+            # The grace period no longer holds the pause, whether or not
+            # another reason keeps it.
+            if flag_attribution.drop_entry(
+                resource, "paused", flag_attribution.GRACE_PERIOD_SOURCE
+            ):
+                update_fields.append("attributes")
             if resource.paused and not another_reason_keeps_paused(resource):
                 resource.paused = False
                 update_fields.append("paused")
