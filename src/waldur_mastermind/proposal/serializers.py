@@ -16876,6 +16876,16 @@ class _RoundStepChoiceMixin:
             )
         if call_step is None:
             raise serializers.ValidationError({"step": _("The call has no such step.")})
+        if (
+            attrs.get("step_uuid")
+            and attrs.get("step")
+            and (attrs["step"] != call_step.key)
+        ):
+            # Named twice, it must be the same step: neither name is taken
+            # over the other.
+            raise serializers.ValidationError(
+                {"step": _("step and step_uuid name different steps.")}
+            )
         return call_step
 
 
@@ -16990,6 +17000,93 @@ class RoundWorkflowStepDueDateSerializer(_RoundStepChoiceMixin, serializers.Seri
             raise serializers.ValidationError(
                 {"due_at": _("The due date must be in the future.")}
             )
+        return attrs
+
+
+class CompleteStepForSelectionSerializer(_RoundStepChoiceMixin, serializers.Serializer):
+    """An assessment completed for a selection of the round's proposals, the
+    steps they go on to opened with a deadline of their own."""
+
+    step_uuid = serializers.UUIDField(
+        required=False,
+        help_text="UUID of the assessment step to complete. Either this or step.",
+    )
+    step = serializers.CharField(
+        required=False,
+        help_text=(
+            "Key of the assessment step to complete, such as scientific_review. "
+            "Either this or step_uuid."
+        ),
+    )
+    proposal_uuids = serializers.ListField(
+        child=serializers.UUIDField(),
+        min_length=1,
+        max_length=200,
+        help_text=(
+            "The proposals of the round to complete the step for, at most 200: "
+            "they are completed within the request. Send a larger selection "
+            "in parts."
+        ),
+    )
+    outcome = serializers.ChoiceField(
+        choices=WorkflowStepOutcomes.CHOICES,
+        required=False,
+        help_text=(
+            "The outcome every proposal is completed with; may be left out "
+            "when the step has only one."
+        ),
+    )
+    outcome_reason = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        help_text="Explanation for the outcome, recorded on each proposal.",
+    )
+    due_at = serializers.DateTimeField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "When the steps the proposals go on to are due, for these "
+            "proposals alone: in place of the steps' duration and the round's "
+            "due date for them. Left out, they are due 7 calendar days from "
+            "now, and lapse then like any other deadline -- even a step that "
+            "would otherwise have no deadline at all."
+        ),
+    )
+
+    def validate(self, attrs):
+        call_step = self._call_step(attrs)
+        # Which steps are completed for a selection is the caller's to say:
+        # the serializers do not import the bulk decision module.
+        refusal = self.context["refuse_step"](call_step)
+        if refusal:
+            raise serializers.ValidationError({"step": refusal})
+        outcome = attrs.get("outcome")
+        allowed = [
+            value
+            for value in call_step.allowed_outcomes
+            if value not in WorkflowStepOutcomes.SYSTEM_RESERVED
+        ]
+        if outcome is None:
+            if len(allowed) != 1:
+                raise serializers.ValidationError(
+                    {"outcome": _("Name the outcome the step is completed with.")}
+                )
+            outcome = allowed[0]
+        elif outcome not in allowed:
+            raise serializers.ValidationError(
+                {
+                    "outcome": _("'%(outcome)s' is not an outcome of step %(step)s.")
+                    % {"outcome": outcome, "step": call_step.name or call_step.key}
+                }
+            )
+        due_at = attrs.get("due_at")
+        if due_at is not None and due_at <= timezone.now():
+            raise serializers.ValidationError(
+                {"due_at": _("The due date must be in the future.")}
+            )
+        attrs["call_step"] = call_step
+        attrs["outcome"] = outcome
         return attrs
 
 
@@ -17294,7 +17391,9 @@ class CalendarFeedCreatedSerializer(serializers.Serializer):
     created = serializers.DateTimeField()
 
 
-class CompleteRoundWorkflowStepSerializer(serializers.Serializer):
+class CompleteRoundWorkflowStepSerializer(
+    _RoundStepChoiceMixin, serializers.Serializer
+):
     step_uuid = serializers.UUIDField(
         required=False,
         help_text="UUID of the call step to complete. Either this or step.",
@@ -17319,18 +17418,7 @@ class CompleteRoundWorkflowStepSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         call_round = self.context["round"]
-        steps = models.CallWorkflowStep.objects.filter(call=call_round.call)
-        if attrs.get("step_uuid"):
-            call_step = steps.filter(uuid=attrs["step_uuid"]).first()
-        elif attrs.get("step"):
-            # A step's key is unique within its call.
-            call_step = steps.filter(key=attrs["step"]).first()
-        else:
-            raise serializers.ValidationError(
-                {"step": _("Name the step by step or step_uuid.")}
-            )
-        if call_step is None:
-            raise serializers.ValidationError({"step": _("The call has no such step.")})
+        call_step = self._call_step(attrs)
         if call_step.is_allocation_decision:
             raise serializers.ValidationError(
                 {
@@ -20012,6 +20100,25 @@ class BulkStepDecisionResultSerializer(serializers.Serializer):
     proposal_state = serializers.CharField(allow_blank=True)
     current_step_name = serializers.CharField(
         allow_blank=True, help_text="Where the proposal stands now."
+    )
+
+
+class CompleteStepForSelectionResponseSerializer(serializers.Serializer):
+    step_uuid = serializers.UUIDField()
+    step_name = serializers.CharField()
+    outcome = serializers.CharField()
+    due_at = serializers.DateTimeField(
+        help_text="When the steps the completed proposals went on to are due."
+    )
+    decided_count = serializers.IntegerField()
+    refused_count = serializers.IntegerField()
+    results = BulkStepDecisionResultSerializer(
+        many=True,
+        help_text=(
+            "What came of each proposal named, in the order named: decided, "
+            "or refused with the reason. Of a proposal the caller may not act "
+            "on, only its id and the reason are told."
+        ),
     )
 
 

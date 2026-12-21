@@ -234,18 +234,19 @@ def next_stage_preview(proposal, after=None):
     return members
 
 
-def _enter_stage(proposal, members):
+def _enter_stage(proposal, members, deadline=None):
     """Start every step of a stage at once; the proposal stands in its first.
 
     The one place a proposal enters steps: its first stage, the stage after
     one that ended, and the stage after a lapse all come through here, and
     steps whose run condition does not hold were skipped before it
-    (``_next_stage``).
+    (``_next_stage``). ``deadline``, when given, is each step's deadline
+    (``_activate_next_step``).
     """
     proposal.current_step = members[0]
     proposal.save(update_fields=["current_step"])
     for member in members:
-        _activate_next_step(proposal, member)
+        _activate_next_step(proposal, member, deadline=deadline)
     # Every member runs before an automatic decision among them is taken, so
     # the decision's completion sees the rest of its stage still active.
     for member in members:
@@ -324,18 +325,24 @@ def _withdraw_siblings(proposal, instance):
         activity.log_step_withdrawn(sibling)
 
 
-def _activate_next_step(proposal, instance):
+def _activate_next_step(proposal, instance, deadline=None):
     """Activate a pending step instance, set its deadline, return it.
 
     Duration is read live from the ``CallWorkflowStep`` so admins can adjust
-    deadlines before activation.
+    deadlines before activation. A ``deadline`` given -- by the call's
+    managers completing a step for a selection of the round's proposals
+    (``bulk_decisions.complete_for_selection``) -- is the step's, set by hand,
+    in place of its duration and the round's date for it.
     """
     call_step = instance.call_step
     instance.status = WorkflowStepInstanceStatuses.ACTIVE
     instance.started_at = timezone.now()
     round_step = round_reports.round_step_of(proposal.round, call_step)
     deadline_fields = round_schedule.assign(
-        instance, round_schedule.instance_deadline(instance, round_step)
+        instance,
+        round_schedule.instance_deadline(instance, round_step)
+        if deadline is None
+        else round_schedule.Deadline(deadline, DeadlineRules.MANUAL),
     )
     instance.save(update_fields=["status", "started_at", *deadline_fields])
     if call_step.round_scoped:
@@ -575,6 +582,7 @@ def complete_step(
     internal_notes="",
     budget_override_reason="",
     declined_awarded_resources=(),
+    next_deadline=None,
 ):
     """Complete an active step. Advance only if transition_mode is automatic.
 
@@ -605,6 +613,10 @@ def complete_step(
 
     ``declined_awarded_resources`` names the awarded items the applicant
     declines in accepting the award (``record_award_item_responses``).
+
+    ``next_deadline``, when given, is the deadline of the steps this
+    completion starts, in place of their duration and the round's date for
+    them; steps started later, by another completion, count their own.
     """
     archive.refuse_step(proposal, current_instance)
     call_step = current_instance.call_step
@@ -705,7 +717,12 @@ def complete_step(
             proposal.save(update_fields=["current_step"])
         return None
 
-    return _advance_to_next(proposal, current_instance, acting_user=completed_by)
+    return _advance_to_next(
+        proposal,
+        current_instance,
+        acting_user=completed_by,
+        deadline=next_deadline,
+    )
 
 
 def answers_award_items(instance) -> bool:
@@ -1450,7 +1467,7 @@ def _award_approver(proposal, acting_user):
     return get_system_robot()
 
 
-def _advance_to_next(proposal, from_instance, acting_user=None):
+def _advance_to_next(proposal, from_instance, acting_user=None, deadline=None):
     """Advance the proposal past ``from_instance`` to the next stage.
 
     Returns the first newly active step instance, or None if the workflow
@@ -1494,7 +1511,7 @@ def _advance_to_next(proposal, from_instance, acting_user=None):
         proposal.save(update_fields=["state", "current_step", "approved_by"])
         return None
 
-    return _enter_stage(proposal, members)
+    return _enter_stage(proposal, members, deadline=deadline)
 
 
 def automatic_decision_refusal(proposal, instance):

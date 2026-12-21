@@ -930,6 +930,44 @@ class RoundStepDueDateTest(RoundStepTestBase):
         response = self.set_due(timezone.now() - timedelta(days=1))
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def test_a_step_named_twice_must_be_the_same(self):
+        self.client.force_authenticate(self.manager)
+        url = factories.RoundFactory.get_url(
+            self.call, self.round, "set_workflow_step_due_date"
+        )
+        due = timezone.now() + timedelta(days=3)
+        response = self.client.post(
+            url,
+            {
+                "step": self.decision.key,
+                "step_uuid": self.meeting.uuid.hex,
+                "due_at": due.isoformat(),
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("step", response.data)
+        self.assertFalse(
+            models.RoundStep.objects.filter(round=self.round, due_at=due).exists()
+        )
+
+        response = self.client.post(
+            url,
+            {
+                "step": self.meeting.key,
+                "step_uuid": self.meeting.uuid.hex,
+                "due_at": due.isoformat(),
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            models.RoundStep.objects.get(
+                round=self.round, call_step=self.meeting
+            ).due_at,
+            due,
+        )
+
     def test_reminders_go_to_draft_authors_once(self):
         self.open_all()
         # Due tomorrow by the calendar, as the reminders count days: an hour

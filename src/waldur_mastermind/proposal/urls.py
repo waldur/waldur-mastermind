@@ -271,6 +271,7 @@ urlpatterns += [
         "complete_workflow_step",
         "open_workflow_step",
         "advance_workflow_step",
+        "complete_workflow_step_for_selection",
         "set_workflow_step_due_date",
         "apply_schedule",
         "allocate_in_submission_order",

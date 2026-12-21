@@ -34,6 +34,14 @@ Only plain decision steps are decided in bulk: the allocation decision
 settles each award and its budget, an assessment waits for its contributors,
 a step run once per round is completed for the round, and an applicant action
 is the applicant's. Those stay on each proposal's page.
+
+An assessment is completed for a selection of one round's proposals by
+``complete_for_selection``, once its contributors are in: the call's
+managers close the scientific review of the proposals whose reviews are
+in, say, and open the applicant's response to them with a deadline of its
+own, leaving the rest of the round at the review. Each proposal is checked
+and completed as above, within the request, and comes back decided or
+refused in the same terms.
 """
 
 import dataclasses
@@ -65,6 +73,7 @@ from waldur_mastermind.proposal.enums import (
     ProposalStates,
     ResponsibleRoles,
     StepKinds,
+    WorkflowPhases,
     WorkflowStepInstanceStatuses,
 )
 from waldur_mastermind.proposal.managers import get_connected_calls
@@ -160,6 +169,9 @@ class Decision:
     user: User
     # Whether the user acts with staff access (``has_staff_access``).
     staff: bool
+    # Set for a selection of one round's proposals: those of other rounds
+    # are not found (``complete_for_selection``).
+    call_round: models.Round | None = None
 
     @cached_property
     def oversees(self):
@@ -201,9 +213,10 @@ def unique_uuids(proposal_uuids):
 
 
 def _visible(decision):
-    return filter_queryset_for_user(
-        models.Proposal.objects.filter(round__call=decision.call), decision.user
-    )
+    proposals = models.Proposal.objects.filter(round__call=decision.call)
+    if decision.call_round is not None:
+        proposals = proposals.filter(round=decision.call_round)
+    return filter_queryset_for_user(proposals, decision.user)
 
 
 def _active_instances(proposals, **filters):
@@ -803,3 +816,165 @@ def hidden_from(user, run):
         {proposal_uuid.hex for proposal_uuid, _ in proposals},
         any(held for _, held in proposals),
     )
+
+
+# =============================================================================
+# An assessment completed for a selection of a round's proposals
+# =============================================================================
+
+# Without a date, the steps a selection opens are due this many calendar
+# days later.
+SELECTION_DEFAULT_DAYS = 7
+NEXT_STEP_DEFERRED = _(
+    "Completed. The next step waits for the steps beside this one, or for the "
+    "call's managers to move the proposal on, and takes its own deadline then."
+)
+
+
+def selection_refusal(call_step):
+    """Why ``call_step`` is not completed for a selection of a round's
+    proposals, or None when it is: an assessment of the evaluation run on
+    each proposal."""
+    if call_step.kind != StepKinds.ASSESSMENT:
+        return _(
+            "Only an assessment is completed for a selection of the round's "
+            "proposals; a decision is decided for many proposals at once."
+        )
+    if call_step.phase != WorkflowPhases.EVALUATION:
+        return _(
+            "A step of an extension or closing runs on each accepted "
+            "proposal's own run."
+        )
+    if call_step.round_scoped:
+        return _("This step is completed once per round: complete it for the round.")
+    if not call_step.is_enabled:
+        return _("The step is disabled.")
+    return None
+
+
+def selection_deadline(due_at=None):
+    """When the steps a selection opens are due: ``due_at``, by default
+    ``SELECTION_DEFAULT_DAYS`` calendar days from now."""
+    return due_at or timezone.now() + timedelta(days=SELECTION_DEFAULT_DAYS)
+
+
+def _started_detail(proposal, started):
+    if started:
+        return _("Completed. %(steps)s started.") % {
+            "steps": ", ".join(
+                instance.call_step.name or instance.step for instance in started
+            )
+        }
+    if proposal.state == ProposalStates.IN_REVIEW and not proposal.decision_held:
+        return NEXT_STEP_DEFERRED
+    return _decided_detail(proposal)
+
+
+def _complete_and_open_locked(decision, proposal_uuid, due_at):
+    """Complete the named proposal's step and start the steps that follow
+    it with ``due_at``; the caller holds a transaction. Returns its result;
+    raises whatever refuses it.
+
+    The deadline goes to whatever the completion starts -- a step whose run
+    condition reads this step's outcome included -- in place of its duration
+    and the round's date for it (``workflow_service.complete_step``), so that
+    its contributions, reminders, expiry and the mail telling of its start
+    read it.
+    """
+    proposal = _proposal(decision, proposal_uuid, lock=True)
+    if proposal is None:
+        raise Refused(NOT_FOUND)
+    instance = _check(decision, proposal, lock=True)
+    active_before = set(
+        workflow_service.active_instances(proposal).values_list("pk", flat=True)
+    )
+    next_instance = workflow_service.complete_step(
+        proposal=proposal,
+        current_instance=instance,
+        outcome=decision.outcome,
+        outcome_reason=decision.outcome_reason,
+        completed_by=decision.user,
+        next_deadline=due_at,
+    )
+    started = list(
+        workflow_service.active_instances(proposal)
+        .exclude(pk__in=active_before)
+        .select_related("call_step")
+    )
+    proposal.refresh_from_db()
+    if (
+        next_instance is None
+        and not proposal.decision_held
+        and proposal.state
+        in (ProposalStates.ACCEPTED, ProposalStates.REJECTED, ProposalStates.CANCELED)
+    ):
+        # The workflow ended: tell the applicant, as on the proposal's page.
+        transaction.on_commit(
+            lambda proposal_uuid=proposal.uuid, state=proposal.state: (
+                tasks.notify_proposal_decision(
+                    proposal_uuid, ProposalStates.IN_REVIEW, state
+                )
+            ),
+            robust=True,
+        )
+    return _entry(
+        proposal_uuid,
+        BulkStepDecisionResults.DECIDED,
+        _started_detail(proposal, started),
+        proposal,
+    )
+
+
+def complete_for_selection(decision, proposal_uuids, due_at):
+    """Complete ``decision.call_step`` -- an assessment
+    (``selection_refusal``) -- for the named proposals of
+    ``decision.call_round``, and start the steps each goes on to with the
+    deadline ``due_at``, for them alone.
+
+    Each proposal is checked as ``decide`` checks it -- it stands on the
+    step, the user may act on it, and the step's gates let the outcome
+    through -- and is completed in its own transaction under its own row
+    locks, taken in the order of the proposals' ids. One refused is rolled
+    back alone; the rest of the round is left where it stands. The caller
+    must not hold a transaction. Returns a result per proposal, in the order
+    named.
+    """
+    uuids = unique_uuids(proposal_uuids)
+    found = {
+        proposal_uuid.hex: pk
+        for proposal_uuid, pk in _visible(decision)
+        .filter(uuid__in=uuids)
+        .values_list("uuid", "pk")
+    }
+    results = {
+        proposal_uuid: _entry(proposal_uuid, BulkStepDecisionResults.REFUSED, NOT_FOUND)
+        for proposal_uuid in uuids
+        if proposal_uuid not in found
+    }
+    for proposal_uuid in sorted(found, key=found.get):
+        try:
+            with transaction.atomic():
+                results[proposal_uuid] = _complete_and_open_locked(
+                    decision, proposal_uuid, due_at
+                )
+        except Exception as error:
+            _log_unexpected(error, decision, proposal_uuid)
+            results[proposal_uuid] = _refusal_entry(proposal_uuid, error)
+    ordered = [results[proposal_uuid] for proposal_uuid in uuids]
+    logger.info(
+        "Step %s completed as %s for %s selected proposal(s) of round %s by "
+        "user %s, the next steps due %s: %s completed, %s refused",
+        decision.call_step.uuid.hex,
+        decision.outcome,
+        len(ordered),
+        decision.call_round.uuid.hex if decision.call_round else "-",
+        decision.user.uuid.hex,
+        due_at.isoformat(),
+        sum(
+            1 for entry in ordered if entry["status"] == BulkStepDecisionResults.DECIDED
+        ),
+        sum(
+            1 for entry in ordered if entry["status"] == BulkStepDecisionResults.REFUSED
+        ),
+    )
+    return ordered
