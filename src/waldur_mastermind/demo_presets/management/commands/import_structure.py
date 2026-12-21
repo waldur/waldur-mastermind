@@ -263,6 +263,8 @@ CALL_WORKFLOW_STEP_FIELDS = (
     "contributors_lead_only",
     "min_contributions",
     "max_contributions",
+    "completes_on_contributions",
+    "on_deadline",
     "min_score_threshold",
     "applicant_visible",
     "applicant_visibility_timing",

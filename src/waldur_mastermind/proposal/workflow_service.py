@@ -40,6 +40,7 @@ from waldur_mastermind.proposal.enums import (
     ChangeRequestResolutions,
     DeadlineRules,
     NotificationRuleTriggers,
+    OnDeadline,
     ProposalRunStates,
     ProposalStates,
     StepContributionStatuses,
@@ -957,13 +958,22 @@ def is_ready_to_complete(user, instance, reads_score=True) -> bool:
     return True
 
 
+def completes_on_contributions(call_step) -> bool:
+    """Whether the step completes by itself once its contributions are in:
+    its outcome derived from them, or set to (``completes_on_contributions``)."""
+    return bool(call_step.derives_outcome or call_step.completes_on_contributions)
+
+
 def complete_from_contributions(proposal, instance, completed_by):
-    """Complete a step whose outcome its contributions decide, once all are in.
+    """Complete a step whose contributions decide it, once all are in.
 
     For a step with a derived outcome set: when no contribution is open and
     at least one was submitted, the step is completed with the outcome they
-    add up to, by whoever submitted the last one. A gate that still holds
-    (too few contributions, say) leaves the step active for the completer.
+    add up to, by whoever submitted the last one. A step set to complete on
+    its contributions (``completes_on_contributions``) is completed the same
+    way with its one outcome, once its minimum of contributions is in. A
+    gate that still holds (too few contributions, say) leaves the step
+    active for the completer.
     Returns ``(completed, next_instance)``. The caller holds the proposal's
     and the step's row locks inside a transaction.
     """
@@ -973,13 +983,13 @@ def complete_from_contributions(proposal, instance, completed_by):
     # the activation carries on exactly these (``resume_after_archive``).
     if archive.freezes_step(proposal, instance):
         if (
-            call_step.derives_outcome
+            completes_on_contributions(call_step)
             and instance.status == WorkflowStepInstanceStatuses.ACTIVE
         ):
             _mark(instance, HELD_WHILE_ARCHIVED_KEY)
         return False, None
     if (
-        not call_step.derives_outcome
+        not completes_on_contributions(call_step)
         or call_step.round_scoped
         or instance.status != WorkflowStepInstanceStatuses.ACTIVE
         or instance.proposal_id != proposal.pk
@@ -988,7 +998,10 @@ def complete_from_contributions(proposal, instance, completed_by):
         ).exists()
     ):
         return False, None
-    outcome = contributions.derive_step_outcome(instance)
+    if call_step.derives_outcome:
+        outcome = contributions.derive_step_outcome(instance)
+    else:
+        (outcome,) = call_step.allowed_outcomes
     if outcome is None:
         return False, None
     try:
@@ -1679,7 +1692,7 @@ def expire_step(current_instance):
     Returns a tuple (next_instance, proposal_was_rejected).
     """
     proposal = current_instance.proposal
-    if is_final_report(current_instance):
+    if waits_when_overdue(current_instance):
         return _mark_overdue(current_instance)
     if current_instance.responds_to_inputs:
         return _complete_without_response(proposal, current_instance)
@@ -1708,20 +1721,32 @@ def is_final_report(instance) -> bool:
     )
 
 
+def waits_when_overdue(instance) -> bool:
+    """Whether a step past its deadline stays where it is instead of lapsing:
+    a final report, which is still owed, and a step set to hold
+    (``CallWorkflowStep.on_deadline``)."""
+    return is_final_report(instance) or (
+        instance.call_step.on_deadline == OnDeadline.HOLD
+    )
+
+
 def is_overdue(instance) -> bool:
-    """Whether an active step is past its deadline and still waits: only a
-    final report does, the rest lapse."""
+    """Whether an active step is past its deadline and still waits for its
+    work (``waits_when_overdue``); the rest lapse."""
     return bool(
-        instance.status == WorkflowStepInstanceStatuses.ACTIVE
+        waits_when_overdue(instance)
+        and instance.status == WorkflowStepInstanceStatuses.ACTIVE
         and instance.deadline is not None
         and instance.deadline < timezone.now()
     )
 
 
 def _mark_overdue(instance):
-    """A final report past its due date stays to be submitted: the report is
-    still owed. Its lapse is told once, through the step's expiry rules, and
-    the sweep leaves the step alone afterwards (``OVERDUE_LEDGER_KEY``)."""
+    """A step that waits when overdue stays active past its deadline: a
+    final report is still owed, a held step's work is still to come, and its
+    open contributions stay open. Its lapse is told once, through the step's
+    expiry rules, and the sweep leaves the step alone afterwards
+    (``OVERDUE_LEDGER_KEY``)."""
     _announce(instance, NotificationRuleTriggers.STEP_EXPIRED)
     instance.refresh_from_db(fields=["sent_notifications"])
     if OVERDUE_LEDGER_KEY not in instance.sent_notifications:
@@ -1733,7 +1758,7 @@ def _mark_overdue(instance):
     return None, False
 
 
-# Recorded on a final report once its lapse has been told.
+# Recorded on a step that waits when overdue once its lapse has been told.
 OVERDUE_LEDGER_KEY = "overdue"
 
 
@@ -2170,6 +2195,8 @@ def _reactivate(proposal, instance):
         not in (
             NotificationRuleTriggers.STEP_COMPLETED,
             NotificationRuleTriggers.STEP_REJECTED,
+            # A fresh deadline: overdue again once it passes.
+            OVERDUE_LEDGER_KEY,
         )
     ]
     instance.save(

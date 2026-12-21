@@ -2014,6 +2014,23 @@ class CallWorkflowStep(
         blank=True,
         help_text="Most contributions the step accepts; no limit when empty.",
     )
+    completes_on_contributions = models.BooleanField(
+        default=False,
+        help_text=(
+            "Complete the step by itself, with its one outcome, once its "
+            "minimum of contributions is submitted and none is still open."
+        ),
+    )
+    on_deadline = models.CharField(
+        max_length=16,
+        choices=enums.OnDeadline.CHOICES,
+        default=enums.OnDeadline.LAPSE,
+        help_text=(
+            "What the step's deadline does while the step is open: lapse "
+            "moves the proposal on to the next step; hold keeps it at the "
+            "step, marked overdue, with its contributions still open."
+        ),
+    )
     contributor_source = models.CharField(
         max_length=64,
         default=enums.ContributorSources.NONE,
@@ -3557,6 +3574,59 @@ class CallWorkflowStep(
             }
         )
 
+    def _clean_self_completion(self, kind, source):
+        """A step completing by itself, or held when overdue, does so on the
+        work of its contributors, one proposal at a time."""
+        if self.completes_on_contributions:
+            if source == enums.ContributorSources.NONE or not self.min_contributions:
+                raise DjangoValidationError(
+                    {
+                        "completes_on_contributions": (
+                            "A step completes by itself on its contributions: "
+                            "give it contributors and a minimum of "
+                            "contributions."
+                        )
+                    }
+                )
+            # The kind's outcome set stands in until the step is saved.
+            outcomes = enums.OutcomeSets.OUTCOMES.get(
+                self.outcome_set or kind.default_outcome_set, ()
+            )
+            if self.derives_outcome or len(outcomes) != 1:
+                raise DjangoValidationError(
+                    {
+                        "completes_on_contributions": (
+                            "A step completes by itself only with an outcome "
+                            "set of one outcome; a per-offering step already "
+                            "completes on its contributions."
+                        )
+                    }
+                )
+        if (
+            self.on_deadline == enums.OnDeadline.HOLD
+            and kind.id != enums.StepKinds.ASSESSMENT
+        ):
+            raise DjangoValidationError(
+                {
+                    "on_deadline": (
+                        "Only an assessment step holds the proposal when "
+                        "overdue; other steps lapse at their deadline."
+                    )
+                }
+            )
+        if self.round_scoped and (
+            self.completes_on_contributions or self.on_deadline == enums.OnDeadline.HOLD
+        ):
+            raise DjangoValidationError(
+                {
+                    "round_scoped": (
+                        "A round step ends for the round: it neither completes "
+                        "on one proposal's contributions nor holds a proposal "
+                        "when overdue."
+                    )
+                }
+            )
+
     def _clean_contributions(self, kind):
         """Validate who contributes to the step and how their work counts."""
         try:
@@ -3605,6 +3675,7 @@ class CallWorkflowStep(
                     )
                 }
             )
+        self._clean_self_completion(kind, source)
         if (
             self.collects_reviewer_suggestions
             and source != enums.ContributorSources.PROPOSAL_ROLE
