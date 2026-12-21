@@ -12,7 +12,7 @@ from django.core import exceptions as django_exceptions
 from django.core.exceptions import ImproperlyConfigured
 from django.db import connection, transaction
 from django.db import models as django_models
-from django.db.models import Count, Prefetch, Q
+from django.db.models import Prefetch, Q
 from django.template import Template, TemplateSyntaxError
 from django.utils import timezone
 from django.utils import timezone as django_timezone
@@ -49,7 +49,6 @@ from waldur_core.core.permissions import (
     has_staff_or_support_read_access,
     has_support_access,
 )
-from waldur_core.passkeys import policy as passkey_policy
 from waldur_core.permissions.enums import PermissionEnum
 from waldur_core.permissions.fixtures import CustomerRole
 from waldur_core.permissions.models import UserRole
@@ -211,19 +210,15 @@ class BasicProjectSerializer(core_serializers.BasicInfoSerializer):
         model = models.Project
 
 
-class PermissionProjectSerializer(BasicProjectSerializer):
-    resource_count = serializers.SerializerMethodField()
-
+class PermissionProjectSerializer(
+    contributions.BatchFieldsMixin, BasicProjectSerializer
+):
     class Meta(BasicProjectSerializer.Meta):
         list_serializer_class = PermissionListSerializer
         fields = BasicProjectSerializer.Meta.fields + (
             "image",
-            "resource_count",
             "end_date",
         )
-
-    def get_resource_count(self, project) -> int:
-        return structure_hooks.count_project_non_terminated_resources(project)
 
 
 class ProjectTypeSerializer(serializers.HyperlinkedModelSerializer):
@@ -1313,12 +1308,6 @@ class CustomerSerializer(
     users_count = serializers.SerializerMethodField(
         help_text="Number of users with access to this organization"
     )
-    vat_percent = serializers.SerializerMethodField(
-        help_text="VAT percent calculated from EU VAT rules, when VAT taxation is on."
-    )
-    vat_rule = serializers.SerializerMethodField(
-        help_text="Which EU VAT rule picked vat_percent, or why it cannot be calculated."
-    )
     vat_code_verified = serializers.BooleanField(
         source="is_vat_code_verified",
         read_only=True,
@@ -1397,8 +1386,6 @@ class CustomerSerializer(
             "default_tax_percent",
             "is_private_person",
             "vat_code_verified",
-            "vat_percent",
-            "vat_rule",
             "accounting_start_date",
             "projects_count",
             "users_count",
@@ -1519,25 +1506,6 @@ class CustomerSerializer(
                 fields[field_name].read_only = True
 
         return fields
-
-    def _explain_vat(self, customer):
-        if not config.VAT_TAXATION_ENABLED:
-            return None
-        return structure_hooks.explain_customer_vat(customer, self.context)
-
-    @extend_schema_field(
-        serializers.DecimalField(max_digits=4, decimal_places=2, allow_null=True)
-    )
-    def get_vat_percent(self, customer):
-        explanation = self._explain_vat(customer)
-        if not explanation or explanation[0] is None:
-            return None
-        return f"{explanation[0]:.2f}"
-
-    @extend_schema_field(serializers.CharField(allow_null=True))
-    def get_vat_rule(self, customer):
-        explanation = self._explain_vat(customer)
-        return explanation[1] if explanation else None
 
     def create(self, validated_data):
         user = self.context["request"].user
@@ -1698,6 +1666,18 @@ class CustomerSerializer(
     def get_projects(self, customer):
         # Use prefetched projects if available (via to_attr="visible_projects")
         if hasattr(customer, "visible_projects"):
+            contributions.RenderContext(self.context).memo(
+                "structure.customer_projects_preloaded",
+                lambda: contributions.preload(
+                    PermissionProjectSerializer,
+                    [
+                        project
+                        for page_customer in contributions._rendered_objects(self)
+                        for project in getattr(page_customer, "visible_projects", ())
+                    ],
+                    self.context,
+                ),
+            )
             projects = customer.visible_projects
         else:
             projects = models.Project.available_objects.filter(customer=customer)
@@ -1769,18 +1749,6 @@ class CustomerSerializer(
 core_serializers.register_meta_option("staff_only_fields", CustomerSerializer)
 
 
-class ScopedOfferingSerializer(serializers.Serializer):
-    """An offering an access subnet applies to, with enough to label it."""
-
-    uuid = serializers.CharField()
-    name = serializers.CharField()
-    # False once the organization has terminated its last resource of the
-    # offering. The scope is kept so re-provisioning restores protection, but
-    # the portal has to show it as stale — it can be removed, not re-added, and
-    # is no longer exported.
-    has_live_resources = serializers.BooleanField()
-
-
 # Who AccessSubnetSerializer.validate lets create an entry: the permission
 # held on the organization the request names. Change the two together.
 CREATES_ACCESS_SUBNET = access.permission(
@@ -1802,17 +1770,15 @@ class AccessSubnetSerializer(
             "customer",
             "applies_to_portal",
             "offerings",
-            "scoped_offerings",
             "is_staff_managed",
         )
         extra_kwargs = {
             "customer": {"lookup_field": "uuid"},
         }
         protected_fields = ["customer"]
-        read_only_fields = ["is_staff_managed", "scoped_offerings"]
+        read_only_fields = ["is_staff_managed"]
 
     inet = serializers.CharField()
-    scoped_offerings = ScopedOfferingSerializer(many=True, read_only=True)
     offerings = serializers.ListField(
         child=serializers.UUIDField(),
         required=False,
@@ -1825,11 +1791,8 @@ class AccessSubnetSerializer(
         # Names travel with the entry because there is no way to look an
         # offering up by uuid from the portal, and a dormant one is absent from
         # the list of offerings the organization consumes.
-        offerings, scoped_offerings = (
-            structure_hooks.get_access_subnet_offering_representation(instance)
-        )
-        data["offerings"] = offerings
-        data["scoped_offerings"] = scoped_offerings
+        scoped_offerings = data.get("scoped_offerings") or []
+        data["offerings"] = [item["uuid"] for item in scoped_offerings]
         return data
 
     def _resolve_offerings(self, customer, uuids):
@@ -2389,8 +2352,6 @@ class UserSerializer(
     identity_provider_fields = serializers.SerializerMethodField()
     has_active_session = serializers.SerializerMethodField()
     has_usable_password = serializers.SerializerMethodField()
-    has_passkey = serializers.SerializerMethodField()
-    passkey_count = serializers.SerializerMethodField()
     cookie_consent = serializers.SerializerMethodField(
         help_text="The user's own decision on the optional cookies, shown to "
         "the user, staff and support. Read-only: only the user records it, "
@@ -2419,15 +2380,6 @@ class UserSerializer(
                 to_attr="prefetched_permissions",
             )
         )
-        # Only when passkeys are switched on: otherwise this adds a join and a
-        # grouping to every user listing for a column that always reads zero.
-        if passkey_policy.is_enabled():
-            queryset = queryset.annotate(
-                active_passkey_count=Count(
-                    "passkey_credentials",
-                    filter=Q(passkey_credentials__is_active=True),
-                )
-            )
         return queryset
 
     @extend_schema_field(PermissionSerializer(many=True))
@@ -2555,22 +2507,6 @@ class UserSerializer(
     def get_has_usable_password(self, user: core_models.User) -> bool:
         return user.has_usable_password()
 
-    def get_has_passkey(self, user: core_models.User) -> bool:
-        return self.get_passkey_count(user) > 0
-
-    def get_passkey_count(self, user: core_models.User) -> int:
-        # Reported as 0 rather than hidden when passkeys are disabled, so the
-        # frontend has one shape to render regardless of deployment config.
-        if not passkey_policy.is_enabled():
-            return 0
-        # eager_load annotates this for lists, where counting per row would
-        # be an N+1. Single-instance use (e.g. /api/users/me) falls through to
-        # one query, which is what it would have cost anyway.
-        annotated = getattr(user, "active_passkey_count", None)
-        if annotated is not None:
-            return annotated
-        return user.passkey_credentials.filter(is_active=True).count()
-
     def get_token_expires_at(self, user: core_models.User) -> None | datetime:
         if hasattr(user, "auth_token") and user.auth_token and user.token_lifetime:
             return user.auth_token.created + timezone.timedelta(
@@ -2621,8 +2557,6 @@ class UserSerializer(
             "has_active_session",
             "cookie_consent",
             "has_usable_password",
-            "has_passkey",
-            "passkey_count",
             "ip_address",
             # User profile attributes
             "gender",
@@ -2665,8 +2599,6 @@ class UserSerializer(
             "should_protect_user_details",
             "has_active_session",
             "has_usable_password",
-            "has_passkey",
-            "passkey_count",
             "attribute_sources",
             "active_isds",
             "is_admin_deactivated",

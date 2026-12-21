@@ -1,7 +1,7 @@
 import datetime
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
-from operator import attrgetter
+from operator import attrgetter, itemgetter
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -36,7 +36,7 @@ from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes
 from waldur_mastermind.marketplace.usage import models as usage_models
 
-from . import log, models, utils
+from . import log, models, utils, vat
 
 
 class ResourceLimitPeriod(serializers.Serializer):
@@ -2066,6 +2066,32 @@ CUSTOMER_AFFILIATE_LINKS = contributions.Contribution(
         "has_affiliate_links": contributions.Projection(
             serializers.BooleanField(read_only=True), default=False
         )
+    },
+)
+
+CUSTOMER_VAT = contributions.Contribution(
+    key="invoices.customer_vat",
+    load=vat.load_customer_vat,
+    visible=lambda ctx: config.VAT_TAXATION_ENABLED,
+    fields={
+        "vat_percent": contributions.Projection(
+            serializers.DecimalField(
+                max_digits=4,
+                decimal_places=2,
+                read_only=True,
+                allow_null=True,
+                help_text="VAT percent calculated from EU VAT rules, when VAT taxation is on.",
+            ),
+            get=itemgetter(0),
+        ),
+        "vat_rule": contributions.Projection(
+            serializers.CharField(
+                read_only=True,
+                allow_null=True,
+                help_text="Which EU VAT rule picked vat_percent, or why it cannot be calculated.",
+            ),
+            get=itemgetter(1),
+        ),
     },
 )
 

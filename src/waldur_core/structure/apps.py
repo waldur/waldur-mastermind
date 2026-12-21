@@ -222,6 +222,15 @@ class StructureConfig(AppConfig):
             managers.pat_filter_end_date_change_requests
         )
 
+        from waldur_core.core import contributions
+        from waldur_core.passkeys import serializers as passkeys_serializers
+        from waldur_core.structure import serializers as structure_serializers
+
+        contributions.register(
+            structure_serializers.UserSerializer,
+            passkeys_serializers.USER_PASSKEYS,
+        )
+
     def _register_digest_providers(self):
         """Auto-discover project digest providers and operator report sections."""
         from django.apps import apps

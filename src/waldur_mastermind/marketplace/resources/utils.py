@@ -8,7 +8,7 @@ from typing import Any
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q, Subquery
+from django.db.models import Count, Exists, OuterRef, Q, Subquery
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions as rf_exceptions
@@ -244,6 +244,99 @@ MARKETPLACE_RESOURCE = contributions.Contribution(
         "marketplace_resource_state": _text(lambda r: r.get_state_display()),
         "is_usage_based": _flag(lambda r: r.is_usage_based),
         "is_limit_based": _flag(lambda r: r.is_limit_based),
+    },
+)
+
+
+def load_project_non_terminated_resource_counts(projects, ctx) -> dict[int, int]:
+    """Non-terminated marketplace resource count per project, in one query."""
+    project_ids = [project.pk for project in projects]
+    if not project_ids:
+        return {}
+    return dict(
+        resources_models.Resource.objects.filter(project_id__in=project_ids)
+        .exclude(state=ResourceStates.TERMINATED)
+        .order_by()
+        .values_list("project_id")
+        .annotate(count=Count("id"))
+    )
+
+
+PERMISSION_PROJECT_RESOURCE_COUNT = contributions.Contribution(
+    key="marketplace.project_resource_count",
+    load=load_project_non_terminated_resource_counts,
+    fields={
+        "resource_count": contributions.Projection(
+            serializers.IntegerField(read_only=True),
+            default=0,
+        )
+    },
+)
+
+
+class ScopedOfferingSerializer(serializers.Serializer):
+    """An offering an access subnet applies to, with enough to label it."""
+
+    uuid = serializers.CharField()
+    name = serializers.CharField()
+    # False once the organization has terminated its last resource of the
+    # offering. The scope is kept so re-provisioning restores protection, but
+    # the portal has to show it as stale — it can be removed, not re-added, and
+    # is no longer exported.
+    has_live_resources = serializers.BooleanField()
+
+
+def load_access_subnet_scoped_offerings(subnets, ctx) -> dict[int, list[dict]]:
+    """Scoped offerings of every access subnet on the page, in two queries."""
+    subnets = list(subnets)
+    if not subnets:
+        return {}
+    subnet_ids = [subnet.pk for subnet in subnets]
+    scopes_by_subnet: dict[int, list] = defaultdict(list)
+    customer_by_subnet = {subnet.pk: subnet.customer_id for subnet in subnets}
+    pair_filter = Q()
+    has_pairs = False
+    for scope in catalog_models.AccessSubnetOfferingScope.objects.filter(
+        access_subnet_id__in=subnet_ids
+    ).select_related("offering"):
+        scopes_by_subnet[scope.access_subnet_id].append(scope)
+        pair_filter |= Q(
+            project__customer_id=customer_by_subnet[scope.access_subnet_id],
+            offering_id=scope.offering_id,
+        )
+        has_pairs = True
+
+    live_pairs: set[tuple[int, int]] = set()
+    if has_pairs:
+        live_pairs = set(
+            resources_models.Resource.objects.filter(pair_filter)
+            .exclude(state=ResourceStates.TERMINATED)
+            .values_list("project__customer_id", "offering_id")
+            .distinct()
+        )
+
+    return {
+        subnet.pk: [
+            {
+                "uuid": scope.offering.uuid.hex,
+                "name": scope.offering.name,
+                "has_live_resources": (subnet.customer_id, scope.offering_id)
+                in live_pairs,
+            }
+            for scope in scopes_by_subnet.get(subnet.pk, ())
+        ]
+        for subnet in subnets
+    }
+
+
+ACCESS_SUBNET_SCOPED_OFFERINGS = contributions.Contribution(
+    key="marketplace.access_subnet_scoped_offerings",
+    load=load_access_subnet_scoped_offerings,
+    fields={
+        "scoped_offerings": contributions.Projection(
+            contributions.ValueField(schema=ScopedOfferingSerializer(many=True)),
+            default=(),
+        )
     },
 )
 

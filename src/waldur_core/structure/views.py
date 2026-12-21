@@ -716,7 +716,7 @@ READS_RESOURCE_IMPACT = access.any_of(
     ),
 )
 class AccessSubnetViewSet(core_views.ActionsViewSet):
-    queryset = models.AccessSubnet.objects.all()
+    queryset = models.AccessSubnet.objects.select_related("customer")
     serializer_class = serializers.AccessSubnetSerializer
     lookup_field = "uuid"
     filterset_class = filters.AccessSubnetFilter

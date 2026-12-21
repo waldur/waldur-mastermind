@@ -110,14 +110,6 @@ def _get_components_usage_data_from_resources(
     return usage_utils.get_components_usage_data(resources, for_current_month)
 
 
-def _count_project_non_terminated_resources(project) -> int:
-    return (
-        models.Resource.objects.filter(project=project)
-        .exclude(state=enums.ResourceStates.TERMINATED)
-        .count()
-    )
-
-
 def _active_resource_counts(project_ids) -> dict[int, int]:
     return dict(
         models.Resource.objects.filter(
@@ -220,27 +212,6 @@ PROJECT_RESOURCE_COUNT_BY_CATEGORY = contributions.Contribution(
         )
     },
 )
-
-
-def _get_access_subnet_offering_representation(access_subnet):
-    scopes = models.AccessSubnetOfferingScope.objects.filter(
-        access_subnet=access_subnet
-    ).select_related("offering")
-    offering_uuids = [scope.offering.uuid.hex for scope in scopes]
-    scoped_offerings = [
-        {
-            "uuid": scope.offering.uuid.hex,
-            "name": scope.offering.name,
-            "has_live_resources": models.Resource.objects.filter(
-                project__customer_id=access_subnet.customer_id,
-                offering_id=scope.offering_id,
-            )
-            .exclude(state=models.Resource.States.TERMINATED)
-            .exists(),
-        }
-        for scope in scopes
-    ]
-    return offering_uuids, scoped_offerings
 
 
 def _resolve_access_subnet_offerings(access_subnet, customer, uuids):
@@ -495,8 +466,6 @@ MARKETPLACE_STRUCTURE_PROVIDER = structure_hooks.MarketplaceProvider(
     project_has_active_resources=_project_has_active_resources,
     has_shared_offering_for_service_settings=_has_shared_offering_for_service_settings,
     get_components_usage_data_from_resources=_get_components_usage_data_from_resources,
-    count_project_non_terminated_resources=_count_project_non_terminated_resources,
-    get_access_subnet_offering_representation=_get_access_subnet_offering_representation,
     resolve_access_subnet_offerings=_resolve_access_subnet_offerings,
     sync_access_subnet_offerings=_sync_access_subnet_offerings,
     get_access_subnet_resource_impact=_get_access_subnet_resource_impact,

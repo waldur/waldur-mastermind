@@ -34,7 +34,6 @@ from waldur_core.users.scim import hooks as scim_hooks
 from waldur_core.users.scim import tasks as scim_tasks
 from waldur_freeipa import handlers as freeipa_handlers
 from waldur_freeipa import utils as freeipa_utils
-from waldur_mastermind.invoices import vat as invoice_vat
 from waldur_mastermind.marketplace import core_hooks as marketplace_core_hooks
 from waldur_mastermind.marketplace import models as marketplace_models
 from waldur_mastermind.marketplace import (
@@ -133,35 +132,20 @@ class TenancyExtensionHooksTest(SimpleTestCase):
                 "catalog.service_provider",
                 "invoices.affiliate_links",
                 "invoices.credit",
+                "invoices.customer_vat",
                 "invoices.payment_profiles",
                 "proposal.call_managing_organisation",
                 "support.active_helpdesk",
             },
         )
 
-    def test_billing_and_invoices_register_cost_ordering_and_vat_explainer(self):
+    def test_billing_registers_cost_ordering(self):
         self.assertIn(
             "estimated_cost",
             filter_contributions.registry.bound_orderings(
                 structure_filters.ProjectFilter
             ),
         )
-        self.assertIs(
-            structure_hooks._customer_vat_explainer,
-            invoice_vat.explain_customer_vat,
-        )
-
-    def test_customer_serializer_explain_vat_returns_none_when_unregistered(self):
-        serializer = structure_serializers.CustomerSerializer(context={})
-        with (
-            mock.patch.object(
-                structure_serializers,
-                "config",
-                SimpleNamespace(VAT_TAXATION_ENABLED=True),
-            ),
-            mock.patch.object(structure_hooks, "_customer_vat_explainer", None),
-        ):
-            self.assertIsNone(serializer._explain_vat(SimpleNamespace(pk=1)))
 
     def test_marketplace_remote_registers_named_admin_task_handlers(self):
         self.assertIs(
@@ -372,13 +356,6 @@ class TenancyExtensionHooksTest(SimpleTestCase):
             )
             self.assertEqual(
                 structure_utils.get_components_usage_data_from_resources(fake_qs), []
-            )
-            self.assertEqual(
-                structure_hooks.count_project_non_terminated_resources(fake_project), 0
-            )
-            self.assertEqual(
-                structure_hooks.get_access_subnet_offering_representation(object()),
-                ([], []),
             )
             self.assertEqual(
                 structure_hooks.resolve_access_subnet_offerings(None, object(), []),

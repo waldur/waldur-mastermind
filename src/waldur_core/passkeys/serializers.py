@@ -1,6 +1,9 @@
+from django.db.models import Count
 from rest_framework import serializers
 
+from waldur_core.core import contributions
 from waldur_core.core.enums import ReauthenticationAction
+from waldur_core.passkeys import policy
 from waldur_core.passkeys.models import PasskeyCredential
 
 
@@ -105,3 +108,36 @@ class PasskeyReauthenticationFinishSerializer(serializers.Serializer):
     )
     ceremony = serializers.UUIDField()
     credential = serializers.JSONField()
+
+
+def load_user_passkey_counts(users, ctx) -> dict[int, int]:
+    """Active passkey count per user, in one query."""
+    user_ids = [user.pk for user in users]
+    if not user_ids:
+        return {}
+    return dict(
+        PasskeyCredential.objects.filter(user_id__in=user_ids, is_active=True)
+        .order_by()
+        .values_list("user_id")
+        .annotate(count=Count("id"))
+    )
+
+
+# Reported as False/0 rather than hidden when passkeys are disabled, so the
+# frontend has one shape to render regardless of deployment config.
+USER_PASSKEYS = contributions.Contribution(
+    key="passkeys.user_passkeys",
+    load=load_user_passkey_counts,
+    visible=lambda _ctx: policy.is_enabled(),
+    fields={
+        "has_passkey": contributions.Projection(
+            serializers.BooleanField(read_only=True),
+            get=lambda count: count > 0,
+            default=False,
+        ),
+        "passkey_count": contributions.Projection(
+            serializers.IntegerField(read_only=True),
+            default=0,
+        ),
+    },
+)
