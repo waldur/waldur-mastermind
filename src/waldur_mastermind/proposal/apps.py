@@ -124,6 +124,29 @@ class ProposalConfig(AppConfig):
             dispatch_uid="waldur_mastermind.proposal.end_evaluator_roles_on_chair_change",
         )
 
+        # A panel's chair for one round, on a call whose team is per round.
+        signals.pre_save.connect(
+            handlers.remember_round_chair,
+            sender=models.CallPanelRoundChair,
+            dispatch_uid="waldur_mastermind.proposal.remember_round_chair",
+        )
+
+        signals.post_save.connect(
+            handlers.end_evaluator_roles_on_round_chair_change,
+            sender=models.CallPanelRoundChair,
+            dispatch_uid=(
+                "waldur_mastermind.proposal.end_evaluator_roles_on_round_chair_change"
+            ),
+        )
+
+        signals.post_delete.connect(
+            handlers.end_evaluator_roles_on_round_chair_removed,
+            sender=models.CallPanelRoundChair,
+            dispatch_uid=(
+                "waldur_mastermind.proposal.end_evaluator_roles_on_round_chair_removed"
+            ),
+        )
+
         # One list of a call's reviewers: the pool and the reviewer role
         # are kept in step (see reviewer_membership).
         permission_signals.role_granted.connect(

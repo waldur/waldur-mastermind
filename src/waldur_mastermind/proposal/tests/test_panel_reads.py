@@ -48,8 +48,16 @@ class PanelReadsBase(test.APITestCase):
         # The Earth panel's chair, a Physics member, a Super Panel chair
         # (the round's panel chair seat) and a panel member on no panel.
         self.earth_chair = self.panel_member()
-        self.earth.chair = self.earth_chair
-        self.earth.save()
+        if self.team_scope == TeamScopes.ROUND:
+            # A per-round call names its panels' chairs round by round,
+            # from the panel's members.
+            self.earth.members.add(self.earth_chair)
+            models.CallPanelRoundChair.objects.create(
+                panel=self.earth, round=self.round, chair=self.earth_chair
+            )
+        else:
+            self.earth.chair = self.earth_chair
+            self.earth.save()
         self.physicist = self.panel_member()
         self.physics.members.add(self.physicist)
         self.super_chair = self.panel_member()
@@ -151,10 +159,11 @@ class OwnPanelReadsTest(PanelReadsBase):
         self.assertNotIn(self.round, rankings.readable_rounds(self.earth_chair))
 
     def test_a_domain_chair_without_this_rounds_role_reads_nothing(self):
-        """Sitting on the panel opens nothing: the round must be given."""
+        """Sitting on the panel opens nothing: the round must be given. The
+        round's chair seat goes with the role; the panel seat stays."""
         self.round.remove_user(self.earth_chair, RoundRole.PANEL_MEMBER)
-        self.earth.refresh_from_db()
-        self.assertEqual(self.earth.chair, self.earth_chair)
+        self.assertTrue(self.earth.members.filter(pk=self.earth_chair.pk).exists())
+        self.assertFalse(self.earth.round_chairs.exists())
         self.assertEqual(self.list_uuids(self.earth_chair), set())
 
 

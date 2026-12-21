@@ -2,13 +2,16 @@
 
 A call may define panels (``CallPanel``), each covering some science domains
 and sub-domains, with a chair and members drawn from the call's panel
-members. A proposal is routed to one when its evaluation starts
+members. A call whose team is per round names each panel's chair round by
+round (``CallPanelRoundChair``), as it names its panel members: one person
+chairs a panel in one cut-off, another in the next. A proposal is routed to one when its evaluation starts
 (``route``), and evaluator roles eligible from ``panel:chair`` or
 ``panel:member`` are held by the chair or the members of the proposal's
 panel only.
 
 This module is the one place that reads ``Proposal.panel`` and a panel's
-people: ``panel_of`` and ``chair_of`` answer "which panel, and whose chair"
+people: ``panel_of``, ``chair_of`` and ``chair_id_of_panel`` answer "which
+panel, and whose chair"
 for anything grouping a proposal's work by panel. Panel membership never
 widens access: who sits on a panel is always narrowed to who holds the panel
 member role now, and for a proposal to who holds it for the proposal's round
@@ -24,10 +27,16 @@ from rest_framework import serializers
 
 from waldur_core.core.models import User
 from waldur_core.permissions.enums import RoleEnum
-from waldur_mastermind.proposal import call_team, models, science_fields
+from waldur_mastermind.proposal import (
+    call_team,
+    expert_contracts,
+    models,
+    science_fields,
+)
 from waldur_mastermind.proposal.enums import (
     ProposalRoleEligibility,
     ProposalStates,
+    RoundLifecycleStates,
     StepContributionStatuses,
 )
 
@@ -62,12 +71,50 @@ def members_of(panel, round=None):
     )
 
 
-def chair_of_panel(panel, round=None):
-    """The panel's chair while they still hold the panel member role, for
-    ``round`` when given, else None."""
-    if panel is None or panel.chair_id is None:
+def chair_id_of_panel(panel, round=None):
+    """The id of the user ``panel`` names as its chair for ``round``: the
+    round's seat on a call whose team is per round, the panel's own
+    otherwise. None on a per-round call without a round: no one chairs a
+    panel in every cut-off there. Whether they still hold the panel member
+    role is not checked here (``chair_of_panel``)."""
+    if panel is None:
         return None
-    return call_panel_members(panel.call, round).filter(pk=panel.chair_id).first()
+    if not call_team.is_per_round(panel.call):
+        return panel.chair_id
+    if round is None:
+        return None
+    return (
+        models.CallPanelRoundChair.objects.filter(panel=panel, round=round)
+        .values_list("chair_id", flat=True)
+        .first()
+    )
+
+
+def chair_ids_by_panel(call, round=None) -> dict[int, int]:
+    """``{panel id: chair id}`` of ``call``'s panels that name a chair for
+    ``round`` (``chair_id_of_panel``), in one query."""
+    if not call_team.is_per_round(call):
+        return dict(
+            models.CallPanel.objects.filter(call=call, chair__isnull=False)
+            .order_by()
+            .values_list("pk", "chair_id")
+        )
+    if round is None:
+        return {}
+    return dict(
+        models.CallPanelRoundChair.objects.filter(panel__call=call, round=round)
+        .order_by()
+        .values_list("panel_id", "chair_id")
+    )
+
+
+def chair_of_panel(panel, round=None):
+    """The panel's chair for ``round`` (``chair_id_of_panel``) while they
+    still hold the panel member role for it, else None."""
+    chair_id = chair_id_of_panel(panel, round)
+    if chair_id is None:
+        return None
+    return call_panel_members(panel.call, round).filter(pk=chair_id).first()
 
 
 def panel_of(proposal):
@@ -94,19 +141,59 @@ def eligible_users(role, proposal=None):
         return User.objects.none()
     panel = proposal.panel
     if role.eligible_from == ProposalRoleEligibility.PANEL_CHAIR:
-        if panel.chair_id is None:
+        chair_id = chair_id_of_panel(panel, proposal.round)
+        if chair_id is None:
             return User.objects.none()
-        return call_panel_members(panel.call, proposal.round).filter(pk=panel.chair_id)
+        return call_panel_members(panel.call, proposal.round).filter(pk=chair_id)
     return members_of(panel, proposal.round)
+
+
+def chair_seated_panel_ids(call) -> set[int]:
+    """Ids of the panels of ``call``, a call whose team is per round, with a
+    chair holding the panel member role in every round of it not yet
+    closed. A call with no such round counts a panel as chaired when it
+    names a chair holding the role in any round."""
+    panel_ids = set(
+        models.CallPanel.objects.filter(call=call).values_list("pk", flat=True)
+    )
+    rounds = list(
+        models.Round.objects.filter(call=call).exclude(
+            lifecycle_state=RoundLifecycleStates.CLOSED
+        )
+    )
+    if not rounds:
+        return set(
+            models.CallPanelRoundChair.objects.filter(
+                panel__call=call, chair__in=call_panel_members(call)
+            ).values_list("panel_id", flat=True)
+        )
+    for call_round in rounds:
+        member_ids = set(
+            call_panel_members(call, call_round).values_list("id", flat=True)
+        )
+        chairs = chair_ids_by_panel(call, call_round)
+        panel_ids = {pk for pk in panel_ids if chairs.get(pk) in member_ids}
+    return panel_ids
 
 
 def smallest_panel(call, eligibility):
     """``(panel, count)`` of the call's panel with the fewest people able to
-    hold a role of ``eligibility``; ``(None, 0)`` when the call has none."""
+    hold a role of ``eligibility``; ``(None, 0)`` when the call has none.
+    On a call whose team is per round a panel has its chair only when every
+    round not yet closed names one."""
     smallest, fewest = None, None
     member_ids = set(call_panel_members(call).values_list("id", flat=True))
-    for panel in call.panels.prefetch_related("members"):
-        if eligibility == ProposalRoleEligibility.PANEL_CHAIR:
+    all_panels = list(call.panels.prefetch_related("members"))
+    seated = (
+        chair_seated_panel_ids(call)
+        if eligibility == ProposalRoleEligibility.PANEL_CHAIR
+        and call_team.is_per_round(call)
+        else None
+    )
+    for panel in all_panels:
+        if seated is not None:
+            count = int(panel.pk in seated)
+        elif eligibility == ProposalRoleEligibility.PANEL_CHAIR:
             count = int(panel.chair_id in member_ids)
         else:
             count = len(member_ids & {member.pk for member in panel.members.all()})
@@ -268,9 +355,10 @@ def set_panel(proposal, panel, user):
 
 
 def remove_from_call_panels(call, user):
-    """Take ``user`` off every panel of ``call`` and clear them as chair:
-    they no longer hold the call's panel member role. Under the panels' row
-    locks, so a panel being edited meanwhile cannot put them back unseen."""
+    """Take ``user`` off every panel of ``call`` and clear them as chair,
+    the panel's or a round's: they no longer hold the call's panel member
+    role. Under the panels' row locks, so a panel being edited meanwhile
+    cannot put them back unseen."""
     panels = list(
         models.CallPanel.objects.select_for_update().filter(call=call).order_by("id")
     )
@@ -282,3 +370,93 @@ def remove_from_call_panels(call, user):
     models.CallPanel.objects.filter(
         pk__in=[panel.pk for panel in panels], chair_id=user.pk
     ).update(chair=None)
+    models.CallPanelRoundChair.objects.filter(
+        panel__in=[panel.pk for panel in panels], chair_id=user.pk
+    ).delete()
+
+
+def clear_unheld_round_chairs(call, user):
+    """Clear ``user``'s seats as a panel's chair of ``call`` for the rounds
+    they no longer hold the panel member role for."""
+    # The panels' row locks, as seating a chair takes them: a seat being
+    # made meanwhile is either seen here or refused there.
+    list(
+        models.CallPanel.objects.select_for_update()
+        .filter(call=call)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    seats = models.CallPanelRoundChair.objects.filter(panel__call=call, chair=user)
+    held = set(
+        models.Round.objects.filter(
+            pk__in=call_team.round_ids(user, RoleEnum.CALL_PANEL_MEMBER)
+        ).values_list("pk", flat=True)
+    )
+    seats.exclude(round_id__in=held).delete()
+
+
+def clear_chairs_off_panel(panel, user_ids):
+    """Clear the round seats of ``panel`` held by ``user_ids``, taken off
+    it: a chair is one of the panel's members."""
+    return models.CallPanelRoundChair.objects.filter(
+        panel=panel, chair_id__in=user_ids
+    ).delete()[0]
+
+
+@transaction.atomic
+def set_round_chair(panel, call_round, user):
+    """Name ``user`` the chair of ``panel`` for ``call_round``, on a call
+    whose team is per round; None empties the seat. ``user`` sits on the
+    panel and holds the panel member role for the round -- on a call
+    requiring an expert contract, granted only under one signed for it.
+    Returns the previous chair's id, or None."""
+    # The call, then the panel: in the order switching where the call's
+    # team is named locks them, so a seat is not made after the switch
+    # moved the seats away.
+    call = models.Call.objects.select_for_update().get(pk=panel.call_id)
+    if not call_team.is_per_round(call):
+        raise serializers.ValidationError(
+            {
+                "round": (
+                    "The call names one team for every round: set the panel's "
+                    "chair on the panel."
+                )
+            }
+        )
+    if call_round.call_id != call.pk:
+        raise serializers.ValidationError(
+            {"round": "The round is not one of this call's."}, code="does_not_exist"
+        )
+    # Locked as editing the panel and revoking the panel member role lock
+    # it (``clear_unheld_round_chairs``), so a member taken off, or whose
+    # role is revoked, meanwhile is not seated unseen.
+    panel = models.CallPanel.objects.select_for_update().get(pk=panel.pk)
+    seat = (
+        models.CallPanelRoundChair.objects.select_for_update()
+        .filter(panel=panel, round=call_round)
+        .first()
+    )
+    previous = seat.chair_id if seat else None
+    if user is None:
+        if seat is not None:
+            seat.delete()
+        return previous
+    if not panel.members.filter(pk=user.pk).exists():
+        raise serializers.ValidationError(
+            {"chair": "The chair must be one of the panel's members."}
+        )
+    if not call_panel_members(call, call_round).filter(pk=user.pk).exists():
+        raise serializers.ValidationError(
+            {"chair": ("The chair must hold the panel member role on this round.")}
+        )
+    # A chair is an expert of the round as any other: on a call requiring
+    # one, only under an expert contract signed for it.
+    expert_contracts.check_signed(user, call, call_round, field="chair")
+    if seat is None:
+        models.CallPanelRoundChair.objects.create(
+            panel=panel, round=call_round, chair=user
+        )
+    elif seat.chair_id != user.pk:
+        seat.chair = user
+        seat.save(update_fields=["chair", "modified"])
+    return previous

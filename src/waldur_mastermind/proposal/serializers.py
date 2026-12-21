@@ -2368,6 +2368,13 @@ class CallPanelPersonSerializer(serializers.Serializer):
     full_name = serializers.CharField()
 
 
+class CallPanelRoundChairSerializer(serializers.Serializer):
+    round_uuid = serializers.UUIDField(source="round.uuid", format="hex")
+    round_name = serializers.CharField(source="round.name")
+    chair_uuid = serializers.UUIDField(source="chair.uuid", format="hex")
+    chair_name = serializers.CharField(source="chair.full_name")
+
+
 class CallPanelDomainSerializer(serializers.Serializer):
     uuid = serializers.UUIDField(format="hex")
     code = serializers.CharField()
@@ -2392,6 +2399,9 @@ class CallPanelSerializer(
     """A panel of a call: the domains it covers, its chair and its members.
 
     Members are panel members of the call, and the chair one of the members.
+    On a call whose team is per round the chair is named round by round
+    (``round_chairs``, set through the round's set_domain_panel_chair
+    action), and ``chair`` stays empty.
     Within a call no domain, and no sub-domain, is mapped to two panels; a
     sub-domain mapped to a panel goes there whichever panel its domain maps
     to.
@@ -2412,9 +2422,18 @@ class CallPanelSerializer(
         format="hex",
         allow_null=True,
         required=False,
-        help_text="The panel's chair, one of its members.",
+        help_text=(
+            "The panel's chair for every round, one of its members. Empty on "
+            "a call whose team is per round: see round_chairs."
+        ),
     )
     chair_name = serializers.ReadOnlyField(source="chair.full_name", allow_null=True)
+    round_chairs = serializers.SerializerMethodField(
+        help_text=(
+            "On a call whose team is per round, the panel's chair in each "
+            "round that names one."
+        )
+    )
     members = PanelMembersField(
         child=serializers.UUIDField(format="hex"),
         required=False,
@@ -2457,6 +2476,7 @@ class CallPanelSerializer(
             "order",
             "chair",
             "chair_name",
+            "round_chairs",
             "members",
             "member_details",
             "science_domains",
@@ -2476,6 +2496,12 @@ class CallPanelSerializer(
             {"uuid": user.uuid.hex, "full_name": user.full_name}
             for user in panel.members.order_by("first_name", "last_name", "id")
         ]
+
+    @extend_schema_field(CallPanelRoundChairSerializer(many=True))
+    def get_round_chairs(self, panel):
+        return CallPanelRoundChairSerializer(
+            panel.round_chairs.select_related("round", "chair"), many=True
+        ).data
 
     @extend_schema_field(CallPanelDomainSerializer(many=True))
     def get_science_domain_details(self, panel):
@@ -2541,6 +2567,15 @@ class CallPanelSerializer(
             chair_uuid = (attrs.pop("chair") or {}).get("uuid")
             chair = None
             if chair_uuid is not None:
+                if call_team.is_per_round(call):
+                    raise serializers.ValidationError(
+                        {
+                            "chair": _(
+                                "The call names a team per round: set the "
+                                "panel's chair for each round."
+                            )
+                        }
+                    )
                 chair = self._panel_members(call, [chair_uuid], "chair")[0]
             attrs["chair"] = chair
         else:
@@ -19862,6 +19897,46 @@ class RoundPanelChairsSerializer(serializers.Serializer):
                     )
                 }
             )
+        return attrs
+
+
+class RoundDomainPanelChairSerializer(serializers.Serializer):
+    """The chair of one of the call's domain panels for the round, on a call
+    whose team is per round: one of the panel's members holding the panel
+    member role on the round. Null empties the seat.
+
+    A panel of another call is answered as one that does not exist, and a
+    user who is not on the panel alike whether they exist or not."""
+
+    panel = serializers.SlugRelatedField(
+        slug_field="uuid",
+        queryset=models.CallPanel.objects.none(),
+        help_text="A panel of the round's call.",
+    )
+    chair = serializers.UUIDField(
+        format="hex",
+        allow_null=True,
+        help_text="One of the panel's members; null empties the seat.",
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        call_round = self.context.get("round")
+        if call_round is not None:
+            self.fields["panel"].queryset = models.CallPanel.objects.filter(
+                call_id=call_round.call_id
+            )
+
+    def validate(self, attrs):
+        chair_uuid = attrs.get("chair")
+        if chair_uuid is None:
+            return attrs
+        chair = attrs["panel"].members.filter(uuid=chair_uuid).first()
+        if chair is None:
+            raise serializers.ValidationError(
+                {"chair": _("The chair must be one of the panel's members.")}
+            )
+        attrs["chair"] = chair
         return attrs
 
 

@@ -1583,6 +1583,7 @@ def sits_on_panel(user, panel) -> bool:
         return False
     if panels.chair_of_panel(panel) == user:
         return True
+    # A round's chair is one of the panel's members: counted here.
     return panels.members_of(panel).filter(pk=user.pk).exists()
 
 

@@ -7,7 +7,8 @@ grants a user list could find:
   ``UserRole`` grants on the call, or on one of its rounds when its team is
   named per round;
 - the panel chair and vice-chair are named on the call or on a round, and a
-  domain panel (``CallPanel``) names its chair and members;
+  domain panel (``CallPanel``) names its members and its chair -- for every
+  round, or round by round when the call's team is per round;
 - evaluator roles, such as a lead rapporteur, are held per proposal
   (``ProposalRoleAssignment``), as ``proposal_roles`` counts them held;
 - a pre-assigned expert has an expert contract, and may hold no role until it
@@ -123,6 +124,8 @@ def _panels(call, panel, kinds):
         panels = panels.filter(pk=panel.pk)
     if PersonKind.PANEL_MEMBER in kinds:
         panels = panels.prefetch_related("members")
+    if PersonKind.PANEL_CHAIR in kinds:
+        panels = panels.prefetch_related("round_chairs__chair", "round_chairs__round")
     for call_panel in panels:
         if PersonKind.PANEL_CHAIR in kinds and call_panel.chair:
             yield _row(
@@ -131,6 +134,19 @@ def _panels(call, panel, kinds):
                 PositionScope.PANEL,
                 call_panel,
             )
+        if PersonKind.PANEL_CHAIR in kinds:
+            # A call whose team is per round names the chair round by
+            # round: the round is the position's name.
+            for seat in call_panel.round_chairs.all():
+                yield _row(
+                    seat.chair,
+                    PersonKind.PANEL_CHAIR,
+                    PositionScope.PANEL,
+                    call_panel,
+                    position_name=seat.round.name,
+                    position_uuid=seat.round.uuid,
+                    since=seat.created,
+                )
         if PersonKind.PANEL_MEMBER in kinds:
             for member in call_panel.members.all():
                 yield _row(

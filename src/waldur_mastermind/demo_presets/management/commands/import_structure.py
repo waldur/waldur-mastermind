@@ -188,6 +188,7 @@ from waldur_mastermind.proposal.models import (
     CallOfferingComponent,
     CallOwnedForm,
     CallPanel,
+    CallPanelRoundChair,
     CallProposalRole,
     CallResourcePool,
     CallResourceTemplate,
@@ -13020,11 +13021,71 @@ class Command(infosystem_sections.InfosystemSections, BaseCommand):
             if self.dry_run:
                 stats["updated"] += 1
                 continue
+            per_round = call_team.is_per_round(panel.call)
             with transaction.atomic():
                 panel.members.set(members)
-                panel.chair = chair
+                panel.chair = None if per_round else chair
                 panel.save(update_fields=["chair"])
+                if per_round:
+                    self._seat_round_chairs(panel, members, chair, entry)
             stats["updated"] += 1
+
+    def _seat_round_chairs(self, panel, members, chair, entry):
+        """Seat the panel's chair round by round, on a call whose team is
+        per round: those ``round_chairs`` names, or else ``chair`` in every
+        round they hold the panel member role for, as an upgrade moves a
+        panel's chair. A chair must be one of the panel's members and hold
+        the role for the round; one who does not is skipped with a warning.
+        The seats are replaced on every import."""
+        member_ids = {member.pk for member in members}
+        rounds = {
+            call_round.uuid.hex: call_round
+            for call_round in Round.objects.filter(call=panel.call)
+        }
+        wanted = []
+        if entry.get("round_chairs"):
+            by_uuid = {member.uuid.hex: member for member in members}
+            for seat in entry["round_chairs"]:
+                call_round = rounds.get(
+                    self._normalize_uuid(seat.get("round_uuid") or "")
+                )
+                user = by_uuid.get(self._normalize_uuid(seat.get("chair_uuid") or ""))
+                if call_round is None or user is None:
+                    self.stdout.write(
+                        self.style.WARNING(
+                            f"Skipping a round chair of panel {panel.key}: no "
+                            "such round of the call, or the chair is not one of "
+                            "the panel's members"
+                        )
+                    )
+                    continue
+                wanted.append((call_round, user))
+        elif chair is not None:
+            wanted = [(call_round, chair) for call_round in rounds.values()]
+        # Only the seats that change: deleting one ends the evaluator roles
+        # held as the panel's chair, which an import of the same seats must
+        # not do.
+        kept = set()
+        for call_round, user in wanted:
+            if user.pk not in member_ids or not call_team.holds(
+                user, call_round, RoleEnum.CALL_PANEL_MEMBER
+            ):
+                if entry.get("round_chairs"):
+                    self.stdout.write(
+                        self.style.WARNING(
+                            f"Skipping the chair of panel {panel.key} for round "
+                            f"{call_round.uuid.hex}: they do not hold the panel "
+                            "member role on the round"
+                        )
+                    )
+                continue
+            CallPanelRoundChair.objects.update_or_create(
+                panel=panel, round=call_round, defaults={"chair": user}
+            )
+            kept.add(call_round.pk)
+        CallPanelRoundChair.objects.filter(panel=panel).exclude(
+            round_id__in=kept
+        ).delete()
 
     @staticmethod
     def _define_call_panel(panel, entry):

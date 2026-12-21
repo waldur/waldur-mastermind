@@ -57,6 +57,9 @@ def _lookups(user) -> dict[str, list]:
             models.Call.objects.filter(chair).exclude(state=ARCHIVED),
             models.Round.objects.filter(chair).exclude(call__state=ARCHIVED),
             models.CallPanel.objects.filter(chair=user).exclude(call__state=ARCHIVED),
+            models.CallPanelRoundChair.objects.filter(chair=user).exclude(
+                panel__call__state=ARCHIVED
+            ),
         ],
         CallPosition.EXPERT_CONTRACT: [
             models.ExpertContract.objects.filter(user=user).exclude(

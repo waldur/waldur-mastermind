@@ -2560,8 +2560,14 @@ def _seat_on_panel(run, user, role):
     run.call.add_user(user, RoleEnum.CALL_PANEL_MEMBER)
     panel.members.add(user)
     if role.eligible_from == ProposalRoleEligibility.PANEL_CHAIR:
-        panel.chair = user
-        panel.save(update_fields=["chair"])
+        if call_team.is_per_round(run.call):
+            # The panel's chair for the proposal's round alone.
+            models.CallPanelRoundChair.objects.update_or_create(
+                panel=panel, round=proposal.round, defaults={"chair": user}
+            )
+        else:
+            panel.chair = user
+            panel.save(update_fields=["chair"])
 
 
 def _read(path, user, origin, query=None):

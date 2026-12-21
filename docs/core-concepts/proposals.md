@@ -304,6 +304,27 @@ sit on their panel again once given the next round, and count for no round
 they were not given. On a call whose team is named on the call, revoking the
 panel member role still takes its holder off the call's panels.
 
+A panel's chair follows the same rule. On a call whose team is named on the
+call, the panel names one chair for every round (`CallPanel.chair`). On a
+call whose team is per round, each round names its own
+(`CallPanelRoundChair`, set with
+`/api/call-rounds/{uuid}/set_domain_panel_chair/` and listed as the panel's
+`round_chairs`), and the panel's own chair stays empty: one person may chair
+a panel in one cut-off and another the same panel in the next, and a chair
+of one round chairs nothing in another. A round's chair is one of the
+panel's members holding the panel member role on that round and, on a call
+requiring expert contracts, a contract signed for it. The seat is cleared
+when the round role is revoked or the member leaves the panel, and a chair
+replaced or cleared loses the evaluator roles held as the panel's chair on
+that round's proposals. Switching the team to per round seats each panel's
+chair in the rounds named where they hold the role (and, where required,
+a contract for the round); switching back makes the chair of the panel's
+first round its chair for every round, which widens that person's reach to
+all rounds; copying a round's team copies its chairs where the target names
+none, under the same role and contract rules. Upgrading a call that is
+already per round seats each panel's chair in every round where they hold
+the panel member role, so access does not change.
+
 ### Expert contracts
 
 An office that may give experts access to a round's proposals only once

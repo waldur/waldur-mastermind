@@ -399,6 +399,9 @@ def _panel_seat_q(user, prefix=""):
 
 
 def _own_panel_ids(user):
+    """Panels ``user`` sits on or chairs for every round. A round's chair
+    is one of the panel's members (``panels.set_round_chair``): a seat for
+    one round must not open the panel's proposals of another."""
     return (
         models.CallPanel.objects.filter(Q(members=user) | Q(chair=user))
         .order_by()
@@ -438,7 +441,9 @@ def reads_as_panel(user, proposal) -> bool:
         return True
     panel = proposal.panel
     return panel is not None and (
-        panel.chair_id == user.pk or panel.members.filter(pk=user.pk).exists()
+        panel.chair_id == user.pk
+        or panel.members.filter(pk=user.pk).exists()
+        or panel.round_chairs.filter(round=call_round, chair=user).exists()
     )
 
 
@@ -459,6 +464,11 @@ def panel_readers(users, proposal):
     panel = proposal.panel
     if panel is not None:
         ids |= {panel.chair_id} - {None}
+        ids |= set(
+            panel.round_chairs.filter(round=call_round).values_list(
+                "chair_id", flat=True
+            )
+        )
         ids |= set(panel.members.values_list("pk", flat=True))
     return users.filter(id__in=ids)
 
@@ -785,7 +795,7 @@ def _check_move(moves, acting_user, held_before):
 
 def set_team_scope(call, team_scope, acting_user=None, rounds=None):
     """Name ``call``'s team on the call or on each of its rounds, moving the
-    grants and the panel chair seats there.
+    grants, the panel chair seats and the domain panels' chairs there.
 
     To per round, the call's team moves only to ``rounds`` (rounds of the
     call), and to none when none is given: being on a call's team must not
@@ -848,6 +858,7 @@ def set_team_scope(call, team_scope, acting_user=None, rounds=None):
         models.Call.objects.filter(pk=call.pk).update(
             panel_chair=None, panel_vice_chair=None
         )
+        _move_panel_chairs_to_rounds(call, targets)
         for grant in grants:
             grant.revoke(current_user=acting_user, reason=MOVED_REASON)
     else:
@@ -876,10 +887,75 @@ def set_team_scope(call, team_scope, acting_user=None, rounds=None):
         models.Round.objects.filter(call=call).update(
             panel_chair=None, panel_vice_chair=None
         )
+        _move_panel_chairs_to_call(call)
         for grant in grants:
             grant.revoke(current_user=acting_user, reason=MOVED_REASON)
     call.refresh_from_db()
     return call
+
+
+def _move_panel_chairs_to_rounds(call, targets):
+    """Each panel's chair chairs it in each of ``targets`` they now hold the
+    panel member role for, and no longer for the whole call."""
+    call_panels = list(
+        models.CallPanel.objects.select_for_update(of=("self",))
+        .filter(call=call, chair__isnull=False)
+        .select_related("chair")
+        .order_by("pk")
+    )
+    for panel in call_panels:
+        for call_round in targets:
+            if holds(
+                panel.chair, call_round, RoleEnum.CALL_PANEL_MEMBER
+            ) and expert_contracts.is_in_force(panel.chair, call, call_round):
+                models.CallPanelRoundChair.objects.get_or_create(
+                    panel=panel, round=call_round, defaults={"chair": panel.chair}
+                )
+    models.CallPanel.objects.filter(pk__in=[p.pk for p in call_panels]).update(
+        chair=None
+    )
+
+
+def _move_panel_chairs_to_call(call):
+    """Each panel's chair of its first round that names one chairs it for
+    the whole call; the round seats go."""
+    seats = models.CallPanelRoundChair.objects.filter(panel__call=call)
+    chairs = {}
+    for panel_id, chair_id in seats.order_by(
+        "round__start_time", "round_id"
+    ).values_list("panel_id", "chair_id"):
+        chairs.setdefault(panel_id, chair_id)
+    for panel_id, chair_id in chairs.items():
+        models.CallPanel.objects.filter(pk=panel_id, chair__isnull=True).update(
+            chair_id=chair_id
+        )
+    seats.delete()
+
+
+def _copy_panel_chairs(source, target):
+    """``source``'s domain panel chairs chair the same panels in ``target``
+    where it names none, when they hold the panel member role for it."""
+    taken = set(
+        models.CallPanelRoundChair.objects.filter(round=target).values_list(
+            "panel_id", flat=True
+        )
+    )
+    member_ids = set(
+        holders(target, RoleEnum.CALL_PANEL_MEMBER).values_list("pk", flat=True)
+    )
+    # A chair is an expert of the round: on a call requiring one, only under
+    # an expert contract signed for it.
+    if expert_contracts.required(target.call):
+        member_ids &= expert_contracts.signed_user_ids(target.call, target)
+    copied = 0
+    for seat in models.CallPanelRoundChair.objects.filter(round=source).order_by("pk"):
+        if seat.panel_id in taken or seat.chair_id not in member_ids:
+            continue
+        models.CallPanelRoundChair.objects.create(
+            panel_id=seat.panel_id, round=target, chair_id=seat.chair_id
+        )
+        copied += 1
+    return copied
 
 
 def _copy_refusal(target, grant, acting_user):
@@ -909,8 +985,8 @@ def _grant_refusal(target, user, role, acting_user):
 def copy_team(source, target, acting_user=None):
     """Give ``target`` the team of ``source``, another round of the same
     call: its panel members and reviewers, until when they hold their role
-    there, keeping those ``target`` has, and its panel chair seats where
-    ``target`` names none. A role is copied only where it could be granted:
+    there, keeping those ``target`` has, and its panel chair seats and its
+    domain panels' chairs where ``target`` names none. A role is copied only where it could be granted:
     not to a reviewer refused review work or to a user the round's
     restrictions turn away, or an expert
     without a signed contract for ``target`` on a call requiring one.
@@ -958,6 +1034,7 @@ def copy_team(source, target, acting_user=None):
             target.panel_vice_chair = None
         if changed:
             target.save(update_fields=["panel_chair", "panel_vice_chair"])
+        _copy_panel_chairs(source, target)
     return made, skipped
 
 
