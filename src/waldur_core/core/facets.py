@@ -38,6 +38,7 @@ import uuid
 from collections.abc import Callable, Iterable
 from typing import Any
 
+from django.core.exceptions import EmptyResultSet
 from django.db import connection
 from django.db.models import Count
 from django_filters.rest_framework import DjangoFilterBackend
@@ -396,12 +397,17 @@ class FacetsMixin:
         """Counts the elements of a JSON array, which GROUP BY cannot reach
         through the ORM. The ORM builds the (row, array) pairs, following any
         relations in the path; Postgres unnests them in a lateral join."""
-        pairs, params = (
-            rows.filter(**{f"{facet.field}__isnull": False})
-            .order_by()
-            .values_list("pk", facet.field)
-            .query.sql_with_params()
-        )
+        try:
+            pairs, params = (
+                rows.filter(**{f"{facet.field}__isnull": False})
+                .order_by()
+                .values_list("pk", facet.field)
+                .query.sql_with_params()
+            )
+        except EmptyResultSet:
+            # The rows the user may see are known to be none, e.g. filtered
+            # by an empty list of ids, so Django builds no SQL for them.
+            return {"name": facet.name, "values": [], "truncated": False}
         sql = (
             "SELECT element, COUNT(DISTINCT pairs.row_pk) "
             f"FROM ({pairs}) AS pairs(row_pk, elements) "
