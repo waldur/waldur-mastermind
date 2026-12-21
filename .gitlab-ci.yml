@@ -75,6 +75,7 @@ include:
         - pyproject.toml
         - uv.lock
         - tests/**/* # Include the tests directory in changes
+        - conftest.py # Autouse fixtures here apply to every test
         - .gitlab-ci.yml # A change to the CI file itself should trigger tests
 
 # For jobs that only *analyse the Python source* — pyright, makemigrations
