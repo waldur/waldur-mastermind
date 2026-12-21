@@ -3,7 +3,6 @@ import datetime
 import decimal
 import json
 import logging
-from typing import cast
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -16,13 +15,11 @@ from rest_framework import exceptions, serializers
 from waldur_core.core import access
 from waldur_core.core import serializers as core_serializers
 from waldur_core.logging.enums import ObservableObjectType
-from waldur_core.permissions.enums import PermissionEnum
-from waldur_core.permissions.utils import check_pat_binding, has_permission
 from waldur_core.structure import models as structure_models
 from waldur_core.structure import permissions as structure_permissions
 from waldur_core.structure.managers import filter_queryset_for_user
 from waldur_mastermind.invoices import compensations as invoices_compensations
-from waldur_mastermind.invoices.models import CustomerCredit, PeriodMixin, ProjectCredit
+from waldur_mastermind.invoices.models import PeriodMixin
 from waldur_mastermind.marketplace.catalog import models as catalog_models
 from waldur_mastermind.marketplace.enums import BillingTypes, ResourceStates
 from waldur_mastermind.marketplace.resources import models as resources_models
@@ -537,15 +534,11 @@ class ProjectEstimatedCostPolicySerializer(
             "scope": {"lookup_field": "uuid", "view_name": "project-detail"},
         }
         fields = EstimatedCostPolicySerializer.Meta.fields + (
-            "project_credit",
-            "customer_credit",
             "resource",
             "resource_name",
             "use_credit",
         )
 
-    project_credit = serializers.SerializerMethodField()
-    customer_credit = serializers.SerializerMethodField()
     resource = serializers.SlugRelatedField(
         slug_field="uuid",
         queryset=resources_models.Resource.objects.all(),
@@ -596,49 +589,6 @@ class ProjectEstimatedCostPolicySerializer(
 
         return attrs
 
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
-
-        request = self.context.get("request")
-        user = getattr(request, "user", None)
-        if user is None or user.is_staff or user.is_support:
-            return data
-
-        # Project roles can list project policies, but the organization's
-        # credit describes the whole organization, so it stays with owners and
-        # with roles that may view its accounting, as on ProjectCredit
-        # (invoices.serializers.ProjectCreditSerializer).
-        customer = instance.scope.customer
-        cache = self.context.setdefault("_owner_access_cache", {})
-        if customer.id not in cache:
-            # A token's bindings apply to the owner role too: one bound to a
-            # project does not reach its organization's money.
-            cache[customer.id] = (
-                structure_permissions._has_owner_access(user, customer)
-                and check_pat_binding(request, customer)
-            ) or has_permission(
-                request, PermissionEnum.VIEW_CUSTOMER_ACCOUNTING, customer
-            )
-        if cache[customer.id]:
-            return data
-
-        data.pop("customer_credit", None)
-        return data
-
-    def get_project_credit(self, instance) -> str | None:
-        project = cast(structure_models.Project, instance.scope)
-        try:
-            return ProjectCredit.objects.get(project=project).value
-        except ProjectCredit.DoesNotExist:
-            return None
-
-    def get_customer_credit(self, instance) -> str | None:
-        customer: structure_models.Customer = instance.scope.customer
-        try:
-            return CustomerCredit.objects.get(customer=customer).value
-        except CustomerCredit.DoesNotExist:
-            return None
-
     def validate_scope(self, scope):
         if not scope:
             return
@@ -670,16 +620,7 @@ class CustomerEstimatedCostPolicySerializer(
             },
             "scope": {"lookup_field": "uuid", "view_name": "customer-detail"},
         }
-        fields = EstimatedCostPolicySerializer.Meta.fields + ("customer_credit",)
-
-    customer_credit = serializers.SerializerMethodField()
-
-    def get_customer_credit(self, instance) -> str | None:
-        customer = cast(structure_models.Customer, instance.scope)
-        try:
-            return CustomerCredit.objects.get(customer=customer).value
-        except CustomerCredit.DoesNotExist:
-            return None
+        fields = EstimatedCostPolicySerializer.Meta.fields
 
     def validate_scope(self, scope):
         if not scope:
