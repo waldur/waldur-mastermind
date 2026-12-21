@@ -1,5 +1,6 @@
 from unittest.mock import patch
 
+import requests
 from ddt import data, ddt
 from rest_framework import status, test
 
@@ -317,3 +318,45 @@ class QueueStatsWithoutConsumerCountsTest(test.APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertIsNone(response.json()["dlq_queues"][0]["consumers"])
+
+
+@ddt
+class UnreachableBrokerTest(test.APITestCase):
+    """With the management API unreachable, the listings answer 503 rather
+    than an empty list, which would read as an idle broker."""
+
+    def setUp(self):
+        self.fixture = structure_fixtures.CustomerFixture()
+        self.client.force_authenticate(self.fixture.staff)
+
+    @data(
+        "/api/rabbitmq-stats/",
+        "/api/debug/pubsub/queues/",
+        "/api/debug/pubsub/dead_letter_queue/",
+    )
+    @patch(
+        "waldur_core.logging.backend.requests.get",
+        side_effect=requests.ConnectionError("refused"),
+    )
+    def test_listing_is_unavailable(self, url, _get):
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertIn("error", response.data)
+
+    @patch("waldur_core.logging.backend.RabbitMQManagementBackend.list_queues")
+    @patch(
+        "waldur_core.logging.backend.RabbitMQManagementBackend"
+        ".list_rabbitmq_virtual_hosts"
+    )
+    def test_a_vhost_whose_queues_fail_is_still_skipped(self, vhosts, queues):
+        vhosts.return_value = ["abc123", "def456"]
+        queues.side_effect = [
+            RabbitMQError("down"),
+            [{"name": "consumer_aabb1122", "messages": 1}],
+        ]
+
+        response = self.client.get("/api/rabbitmq-stats/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual([v["name"] for v in response.data["vhosts"]], ["def456"])

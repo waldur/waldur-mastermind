@@ -908,7 +908,7 @@ Requires support user permissions.""",
         rmq_backend = backend.RabbitMQManagementBackend()
 
         try:
-            vhost_stats = rmq_backend.list_all_subscription_queues()
+            vhost_stats = rmq_backend.list_all_subscription_queues(require_vhosts=True)
         except Exception as e:
             logger.exception("Failed to get RabbitMQ stats: %s", e)
             return response.Response(
@@ -1352,7 +1352,7 @@ Requires staff permissions.""",
         rmq_backend = backend.RabbitMQManagementBackend()
 
         try:
-            vhost_stats = rmq_backend.list_all_subscription_queues()
+            vhost_stats = rmq_backend.list_all_subscription_queues(require_vhosts=True)
         except Exception as e:
             logger.exception("Failed to get subscription queues: %s", e)
             return response.Response(
@@ -1409,7 +1409,7 @@ Requires staff permissions.""",
         rmq_backend = backend.RabbitMQManagementBackend()
 
         try:
-            vhosts = rmq_backend.list_rabbitmq_virtual_hosts()
+            vhosts = rmq_backend.list_rabbitmq_virtual_hosts(strict=True)
         except Exception as e:
             logger.exception("Failed to list vhosts: %s", e)
             return response.Response(
