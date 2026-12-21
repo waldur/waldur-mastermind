@@ -76,13 +76,48 @@ def granted_readable_checklists(request):
     )
 
 
+def granted_deletable_checklists(request):
+    """The checklists a request that does not act as staff may delete: those
+    ``utils.CHECKLIST_DELETE_GRANTS`` grant it, of those it may edit."""
+    return _granted(request, utils.CHECKLIST_DELETE_GRANTS) & granted_checklists(
+        request
+    )
+
+
+def may_make_checklists(request) -> bool:
+    """Whether a request that does not act as staff may make some checklist
+    (``utils.CHECKLIST_CREATE_GRANTS``)."""
+    return any(
+        grant(request).organizations.exists() for grant in utils.CHECKLIST_CREATE_GRANTS
+    )
+
+
+def check_may_make_checklist(request, checklist_type, organization):
+    """Refuses a request that does not act as staff to make a checklist of
+    ``checklist_type`` for ``organization`` unless an app grants it."""
+    for grant in utils.CHECKLIST_CREATE_GRANTS:
+        allowed = grant(request)
+        if (
+            checklist_type in allowed.checklist_types
+            and organization is not None
+            and allowed.organizations.filter(pk=organization.pk).exists()
+        ):
+            return
+    raise rf_exceptions.PermissionDenied(
+        "You may not make a checklist of this type for this organization."
+    )
+
+
 EDITOR_ACCESS = access.custom(
     "Someone an app lets edit some checklists, on those alone: whoever may "
-    "update a call (CALL.UPDATE), on the forms the call owns."
+    "update a call (CALL.UPDATE), on the forms the call owns; whoever may "
+    "create calls in an organization (CALL.CREATE), on its form templates."
 )
 READER_ACCESS = access.custom(
     "Someone an app lets read some checklists, on those alone: whoever may "
-    "update a call (CALL.UPDATE), on the forms the call uses or owns."
+    "update a call (CALL.UPDATE), on the forms the call uses or owns; they, "
+    "and whoever may create calls in an organization (CALL.CREATE), on the "
+    "form templates of the organization and the portal."
 )
 
 
@@ -96,7 +131,7 @@ class IsStaffOrChecklistEditor(rf_permissions.BasePermission):
             return True
         if getattr(view, "action", None) not in view.editor_actions:
             return False
-        return view.reachable_checklists().exists()
+        return view.editor_may_act()
 
     @classmethod
     def describe_access(cls, view, method, requires_authentication):
@@ -156,6 +191,11 @@ class ChecklistEditorMixin(viewsets.ModelViewSet):
         if self.request.method in rf_permissions.SAFE_METHODS:
             return self.readable_checklists()
         return self.editable_checklists()
+
+    def editor_may_act(self) -> bool:
+        """Whether a request that does not act as staff may take the view's
+        action at all: it reaches some checklist."""
+        return self.reachable_checklists().exists()
 
     @access.shows(
         "All of it to staff. To anyone else, a read reaches only what belongs "
@@ -365,16 +405,49 @@ class ChecklistAdminView(ChecklistEditorMixin, core_views.ActionsViewSet):
     lookup_field = "uuid"
     filterset_class = filters.ChecklistFilter
     destroy_validators = [validate_checklist_unanswered]
-    # Creating and deleting a checklist stay with staff.
+    # Anyone else makes, copies and deletes only the checklists an app grants
+    # them (``utils.CHECKLIST_CREATE_GRANTS``, ``utils.CHECKLIST_DELETE_GRANTS``).
     editor_actions = (
         "list",
         "retrieve",
         "questions",
         "reorder",
+        "create",
         "update",
         "partial_update",
+        "destroy",
+        "duplicate",
     )
     checklist_lookup = "pk"
+
+    def reachable_checklists(self):
+        if self.editable_checklists() is None:
+            return None
+        if self.action == "destroy":
+            return granted_deletable_checklists(self.request)
+        # A copy is made of what the request reads, as the source of a new
+        # checklist it may make.
+        if self.action == "duplicate":
+            return self.readable_checklists()
+        return super().reachable_checklists()
+
+    def editor_may_act(self) -> bool:
+        if self.action == "create":
+            return may_make_checklists(self.request)
+        return super().editor_may_act()
+
+    def perform_create(self, serializer):
+        if self.editable_checklists() is not None:
+            check_may_make_checklist(
+                self.request,
+                serializer.validated_data.get("checklist_type"),
+                serializer.validated_data.get("organization"),
+            )
+            serializer.validated_data["name"] = copying.free_name(
+                serializer.validated_data["name"],
+                serializer.validated_data.get("organization"),
+            )
+        super().perform_create(serializer)
 
     def annotate_queryset(self, queryset):
         editable = self.editable_checklists()
@@ -406,8 +479,26 @@ class ChecklistAdminView(ChecklistEditorMixin, core_views.ActionsViewSet):
                     raise rf_exceptions.PermissionDenied(
                         "Only staff can change a form's type or organization."
                     )
+            self._check_new_name(checklist, serializer.validated_data.get("name"))
         utils.validate_checklist_editable(checklist)
         super().perform_update(serializer)
+
+    def _check_new_name(self, checklist, name):
+        """Refuse to rename a checklist to a name already in use, if it is one
+        the request keeps, rather than one it only edits for its owner."""
+        if (
+            name not in (None, checklist.name)
+            and granted_deletable_checklists(self.request)
+            .filter(pk=checklist.pk)
+            .exists()
+            and copying.usable_names(checklist.organization_id)
+            .exclude(pk=checklist.pk)
+            .filter(name=name)
+            .exists()
+        ):
+            raise rf_exceptions.ValidationError(
+                {"name": ["Another form has this name. Choose a different one."]}
+            )
 
     def perform_destroy(self, instance):
         utils.validate_checklist_editable(instance)
@@ -475,18 +566,40 @@ class ChecklistAdminView(ChecklistEditorMixin, core_views.ActionsViewSet):
     @extend_schema(
         description=(
             "Copy the checklist, with its questions, their options and their "
-            "conditions, as '<name> (copy)'. Answers are not copied."
+            "conditions, as '<name> (copy)' or the name given, for the same "
+            "organization or the one given. A name already in use gets the "
+            "organization's name or a number added. Answers are not copied. "
+            "Only staff can copy one with a condition on another checklist."
         ),
-        request=None,
+        request=serializers.ChecklistDuplicateSerializer,
         responses={201: serializers.ChecklistSerializer},
     )
     @action(detail=True, methods=["post"])
     def duplicate(self, request, uuid=None):
         checklist = self.get_object()
-        suffix = " (copy)"
-        max_length = models.Checklist._meta.get_field("name").max_length
-        name = checklist.name[: max_length - len(suffix)] + suffix
-        copy = copying.copy_checklist(checklist, name)
+        options = serializers.ChecklistDuplicateSerializer(data=request.data)
+        options.is_valid(raise_exception=True)
+        organization = options.validated_data.get(
+            "organization", checklist.organization
+        )
+        if self.editable_checklists() is not None:
+            check_may_make_checklist(request, checklist.checklist_type, organization)
+            # The copy would keep it, where they can neither see nor change it.
+            if copying.depends_on_another_checklist(checklist):
+                raise rf_exceptions.PermissionDenied(
+                    "A condition of this form depends on another form: only "
+                    "staff can copy it."
+                )
+        name = options.validated_data.get("name")
+        if name:
+            name = copying.free_name(name, organization)
+        else:
+            name = copying.labelled_name(
+                checklist.name, "copy", getattr(organization, "pk", None)
+            )
+        copy = copying.copy_checklist(
+            checklist, name, organization_id=getattr(organization, "pk", None)
+        )
         serializer = serializers.ChecklistSerializer(copy, context={"request": request})
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 

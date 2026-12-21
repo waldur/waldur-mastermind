@@ -4,6 +4,7 @@ import logging
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -891,6 +892,26 @@ def delete_contribution_completions(sender, instance, **kwargs):
     checklist_models.ChecklistCompletion.objects.filter(
         scope_content_type=ContentType.objects.get_for_model(instance),
         scope_object_id=instance.id,
+    ).delete()
+
+
+def remember_call_forms(sender, instance, **kwargs):
+    """The forms ``delete_call_forms`` looks at once the call is gone."""
+    instance._own_form_ids = list(
+        instance.owned_forms.values_list("checklist_id", flat=True)
+    )
+
+
+def delete_call_forms(sender, instance, **kwargs):
+    """Delete a deleted call's own forms with it: left without an owner, they
+    would turn into the organisation's form templates. One another call uses
+    by now, or that holds answers, stays."""
+    form = OuterRef("pk")
+    checklist_models.Checklist.objects.filter(
+        ~Exists(models.Call.objects.filter(compliance_checklist=form)),
+        ~Exists(models.CallWorkflowStep.objects.filter(checklist=form)),
+        ~Exists(checklist_models.Answer.objects.filter(question__checklist=form)),
+        pk__in=getattr(instance, "_own_form_ids", ()),
     ).delete()
 
 

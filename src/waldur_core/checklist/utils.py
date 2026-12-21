@@ -3,7 +3,7 @@ import decimal
 import re
 import uuid
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from django.utils.translation import gettext_lazy as _
 
@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from rest_framework.request import Request
 
     from waldur_core.core.models import User
+    from waldur_core.structure.models import Customer
 
     # models imports this module.
     from .models import Checklist, Question
@@ -107,6 +108,23 @@ CHECKLIST_EDIT_GRANTS: list[Callable[["Request"], "QuerySet[Checklist]"]] = []
 # Likewise, the checklists a request may read without editing them: the
 # checklist administration shows non-staff these and the ones they may edit.
 CHECKLIST_READ_GRANTS: list[Callable[["Request"], "QuerySet[Checklist]"]] = []
+
+
+class ChecklistCreateGrant(NamedTuple):
+    """Checklists of these types, of one of these organisations, may be made."""
+
+    checklist_types: tuple[str, ...]
+    organizations: "QuerySet[Customer]"
+
+
+# Apps that let someone other than staff make checklists register a callable
+# here: given the request, it returns what that request may make, new or as a
+# copy. The checklist administration lets non-staff make those and no other.
+CHECKLIST_CREATE_GRANTS: list[Callable[["Request"], ChecklistCreateGrant]] = []
+
+# Likewise, the checklists a request may delete. Only those it may also edit
+# are deleted.
+CHECKLIST_DELETE_GRANTS: list[Callable[["Request"], "QuerySet[Checklist]"]] = []
 
 # Apps that keep a profile field an autofill source names register a callable
 # here under the source: given the user, it returns the value, or "" when the

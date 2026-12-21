@@ -1921,7 +1921,8 @@ managers, and the call organizers of its organization) edits and copies the
 questions, and edits the options and dependencies, of the call's own forms
 through the checklist administration (`/api/checklists-admin*`). There they also
 read, without changing them, the other forms the call uses as its application
-form or a step's, archived calls included, and see no other form.
+form or a step's, archived calls included, and the form templates its forms
+can start from (see below). They see no other form.
 
 - A form that an imported call document defines is the imported call's own,
   and so are the copies a call duplicated with `copy_forms` gets. On upgrade,
@@ -1939,9 +1940,9 @@ form or a step's, archived calls included, and see no other form.
 - A call's `compliance_checklist_shared` says whether its application form is
   shared: not the call's own, or used by another call too. Only staff edit a
   shared form.
-- The forms of an archived call stay with staff. So do creating, copying and
-  deleting forms, changing a form's type or organization, and moving a
-  question to another form.
+- The forms of an archived call stay with staff. So do changing a form's type
+  or organization, moving a question to another form, and, templates aside
+  (see below), creating, copying and deleting forms.
 - Once someone has answered a form, its editors change it only in ways that
   keep the answers valid. A refusal is a 400 naming the question. Staff are
   not limited, except that nobody deletes an answered question.
@@ -1961,6 +1962,37 @@ form or a step's, archived calls included, and see no other form.
   answers. A required question keeps its conditions because showing it,
   unanswered, would leave forms already sent incomplete. The checklist's `answered_completions_count` and each admin
   question's `has_answers` tell the editor what is locked.
+
+### Form templates
+
+An application or step form that no call owns is a form template: calls start
+their own forms from a copy of it. A template belongs to an organization, whose
+calls it is offered to, or to the whole portal.
+
+Whoever may create calls in an organization (`CALL.CREATE`, such as its call
+organizers) keeps its templates through `/api/checklists-admin/`:
+
+- They create, edit and delete the templates of their organization, and read
+  those of the whole portal, which stay with staff.
+- `duplicate` copies a form they read, a call's own form included, into a
+  template of their organization. It takes an optional `name` and `customer`;
+  without `customer` the copy belongs to the organization of the original. A
+  form with a condition on another form's question is copied by staff only,
+  because the copy would keep depending on that other form.
+- Templates keep different names, because importing a call finds its forms by
+  name. A new template whose name the organization or the portal already uses
+  gets the organization's name added, and renaming one to such a name is
+  refused.
+- A template that a call or a step uses itself, instead of a copy, stays with
+  staff, because changing it would change that call. It can still be copied.
+
+Whoever may update a call (`CALL.UPDATE`), such as its call managers, reads the
+templates of its organization and those of the whole portal, without changing
+or duplicating them.
+
+`?is_form_template=true` lists only templates. Deleting a call deletes its own
+forms too, so they do not turn into templates; one that another call uses or
+that holds answers is kept.
 
 ### Automatic Checklist Assignment
 

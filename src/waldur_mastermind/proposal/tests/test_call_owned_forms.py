@@ -181,11 +181,17 @@ class OwnedFormAccessTest(OwnedFormsMixin, test.APITestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
+        # Forms no call owns are templates, read by every call's managers.
         self.client.force_authenticate(self.other_manager)
-        self.assertEqual(self.names(self.client.get(CHECKLISTS_URL)), {"Other review"})
+        self.assertEqual(
+            self.names(self.client.get(CHECKLISTS_URL)),
+            {"Other review", "Shared review", "Shared application form"},
+        )
 
     def test_other_forms_are_not_found(self):
-        unused = self.step_form("Organisation review", self.customer)
+        other_organisation = self.step_form(
+            "Organisation review", structure_factories.CustomerFactory()
+        )
         # Owned by the call, yet not a call's form.
         metadata = checklist_factories.ChecklistFactory(
             checklist_type=ChecklistTypes.PROJECT_METADATA,
@@ -193,7 +199,7 @@ class OwnedFormAccessTest(OwnedFormsMixin, test.APITestCase):
         )
         models.CallOwnedForm.objects.create(call=self.call, checklist=metadata)
         self.client.force_authenticate(self.call_manager)
-        for form in (unused, self.other_form, metadata):
+        for form in (other_organisation, self.other_form, metadata):
             response = self.client.get(checklist_url(form))
             self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND, form)
             response = self.client.patch(checklist_url(form), {"name": "Changed"})
@@ -538,7 +544,9 @@ class OwnedFormEditTest(OwnedFormsMixin, test.APITestCase):
     def test_a_condition_on_another_forms_question_is_not_shown(self):
         # Staff may make one; it names the other form's question.
         elsewhere = checklist_factories.QuestionFactory(
-            checklist=self.step_form("Shared review")
+            checklist=self.step_form(
+                "Another organisation's review", structure_factories.CustomerFactory()
+            )
         )
         dependency = checklist_models.QuestionDependency.objects.create(
             question=self.question,

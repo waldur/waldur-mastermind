@@ -10,6 +10,7 @@ from rest_framework.generics import GenericAPIView
 
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist import models as checklist_models
+from waldur_core.checklist import utils as checklist_utils
 from waldur_core.core import access
 from waldur_core.core.auth_utils import is_pat_auth
 from waldur_core.core.exceptions import IncorrectStateException
@@ -238,6 +239,86 @@ def forms_visible_to(user, queryset):
     return queryset.filter(
         Q(organization__isnull=True)
         | Q(organization_id__in=form_organization_ids(user))
+    )
+
+
+# The forms a call starts from a template (``start_application_form``,
+# ``start_step_form``).
+FORM_TEMPLATE_TYPES = (
+    checklist_enums.ChecklistTypes.PROPOSAL_COMPLIANCE,
+    checklist_enums.ChecklistTypes.WORKFLOW_STEP,
+)
+
+
+def form_templates(queryset):
+    """The form templates of ``queryset``: application and step forms no call
+    owns. An archived call's own form stays its own, not a template."""
+    return queryset.filter(
+        checklist_type__in=FORM_TEMPLATE_TYPES, call_ownership__isnull=True
+    )
+
+
+def form_template_organizations(request):
+    """The organisations (customers) whose form templates the request
+    maintains: those it may create calls in (CALL.CREATE on the call managing
+    organisation or the customer running it). For a personal access token,
+    only those its scopes and bindings allow CALL.CREATE on."""
+    organisations = _call_creating_organisations(request.user)
+    if is_pat_auth(getattr(request, "auth", None)):
+        organisations = [
+            organisation
+            for organisation in organisations.select_related("customer")
+            if has_permission_on_any_source(
+                request, PermissionEnum.CREATE_CALL, organisation, ["*", "customer"]
+            )
+        ]
+        return structure_models.Customer.objects.filter(
+            pk__in=[organisation.customer.pk for organisation in organisations]
+        )
+    return structure_models.Customer.objects.filter(
+        pk__in=organisations.values("customer_id")
+    )
+
+
+def editable_form_templates(request):
+    """Checklist edit and delete grant: the form templates of the
+    organisations whose templates the request maintains. One a call uses
+    itself, rather than a copy of it, stays with staff: changing it would
+    change that call."""
+    form = OuterRef("pk")
+    return form_templates(
+        checklist_models.Checklist.objects.filter(
+            ~Exists(proposal_models.Call.objects.filter(compliance_checklist=form)),
+            ~Exists(proposal_models.CallWorkflowStep.objects.filter(checklist=form)),
+            organization__in=form_template_organizations(request),
+        )
+    )
+
+
+def readable_form_templates(request):
+    """Checklist read grant: the form templates a call's forms start from. To
+    whoever maintains an organisation's templates, or may update a call it
+    runs, those and the ones the whole portal shares."""
+    calls = configurable_calls(request, proposal_models.Call.objects.all())
+    organizations = structure_models.Customer.objects.filter(
+        Q(pk__in=form_template_organizations(request).values("pk"))
+        | Q(pk__in=calls.values("manager__customer_id"))
+    )
+    if not organizations.exists():
+        return checklist_models.Checklist.objects.none()
+    return form_templates(
+        checklist_models.Checklist.objects.filter(
+            Q(organization__isnull=True) | Q(organization__in=organizations)
+        )
+    )
+
+
+def form_template_create_grant(request):
+    """Checklist create grant: form templates, new or copied, of the
+    organisations whose templates the request maintains."""
+    return checklist_utils.ChecklistCreateGrant(
+        checklist_types=FORM_TEMPLATE_TYPES,
+        organizations=form_template_organizations(request),
     )
 
 

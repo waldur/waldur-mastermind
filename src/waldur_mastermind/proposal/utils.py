@@ -1,5 +1,4 @@
 import datetime
-import itertools
 import logging
 import re
 import uuid
@@ -1304,15 +1303,7 @@ def form_name_without_call(name, call_name):
 def call_form_name(name, call):
     """``name`` followed by the call's name, as the call's own copy of a form
     is named, numbered when a form the call can use has that name already."""
-    max_length = checklist_models.Checklist._meta.get_field("name").max_length
-    usable = checklist_models.Checklist.objects.filter(
-        Q(organization__isnull=True) | Q(organization_id=call.manager.customer_id)
-    )
-    for n in itertools.count(1):
-        suffix = f" ({call.name[:60]}{'' if n == 1 else f', {n}'})"
-        candidate = name[: max_length - len(suffix)] + suffix
-        if not usable.filter(name=candidate).exists():
-            return candidate
+    return checklist_copying.labelled_name(name, call.name, call.manager.customer_id)
 
 
 def _copy_call_forms(form_ids, source, new_call):
@@ -1362,10 +1353,8 @@ def _free_form_name(name, call, freed_id):
     and make an import naming them ambiguous. ``freed_id`` is a form about to
     be deleted, whose name is free."""
     taken = (
-        checklist_models.Checklist.objects.filter(
-            Q(organization__isnull=True) | Q(organization_id=call.manager.customer_id),
-            name=name,
-        )
+        checklist_copying.usable_names(call.manager.customer_id)
+        .filter(name=name)
         .exclude(pk=freed_id)
         .exists()
     )
