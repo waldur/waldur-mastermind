@@ -1,8 +1,9 @@
 """Questions whose answer is the sum of other questions of their checklist.
 
-A NUMBER question with ``sum_of`` set holds the sum of the answers to those
-questions. It is worked out whenever one of them is saved or cleared, and
-stored as an ordinary answer, so everything that reads answers reads it too.
+A NUMBER question of a call's form with ``sum_of`` set holds the sum of the
+answers to those of them that are shown. It is worked out whenever an answer
+of the form is saved or cleared, and stored as an ordinary answer, so
+everything that reads answers reads it too.
 Answers created in bulk (imports, copies) send no signals and keep the sum
 they carry.
 """
@@ -78,47 +79,83 @@ def sum_answer(sum_question, answers) -> decimal.Decimal | None:
 
 
 def recalculate(completion, question_id, user, saved=True):
-    """Work out again, in ``completion``, each sum that takes the question
-    ``question_id`` as an input, after its answer was saved or cleared by
-    ``user``. A sum that is the input of another passes the change on, as
-    saving its answer does.
+    """Work out again, in ``completion``, the sums of its checklist after the
+    answer to the question ``question_id`` was saved or cleared by ``user``.
+
+    Every sum is worked out, not only those that add the question up: the
+    answer may show or hide an input, and a sum adds up only the inputs
+    shown. A sum whose total is unchanged is left as stored, so a sum that is
+    the input of another passes on only a real change.
 
     When ``question_id`` is itself a sum whose answer was saved some other
-    way, such as a form sending back the value it was shown, that sum is
-    worked out again too: its answer always follows its inputs. Not when
-    it was deleted (``saved`` false): a sum is cleared with its inputs."""
+    way, such as a form sending back the value it was shown, it is worked
+    out again too: its answer always follows its inputs. Not when it was
+    deleted (``saved`` false): a sum is cleared with its inputs."""
     in_progress = _in_progress.get()
-    targets = Q(sum_of=question_id)
-    if saved:
-        targets |= Q(pk=question_id, sum_of__isnull=False)
+    # Only an input, a sum, or a question that shows or hides others (an
+    # input, or the section it is in, perhaps through other conditions)
+    # can change a sum. Most answers are none of these.
+    if not (
+        models.QuestionSumInput.objects.filter(
+            Q(input_question_id=question_id) | Q(sum_question_id=question_id)
+        ).exists()
+        or models.QuestionDependency.objects.filter(
+            depends_on_question_id=question_id
+        ).exists()
+    ):
+        return
     sums = (
-        models.Question.objects.filter(targets)
+        models.Question.objects.filter(
+            checklist_id=completion.checklist_id, sum_of__isnull=False
+        )
         .exclude(id__in=in_progress)
         .distinct()
         .prefetch_related("sum_of__question_options")
     )
+    if not saved:
+        sums = sums.exclude(pk=question_id)
+    sums = list(sums)
+    if not sums:
+        return
+    questions = list(completion.checklist.get_visibility_questions())
+    answers = visible_ids = None
     for sum_question in sums:
+        # Read again only after a sum was written: it may be an input of
+        # this one.
+        if answers is None:
+            answers = completion.get_latest_answers()
+            visible_ids = utils.visible_question_ids(questions, answers)
         token = _in_progress.set(in_progress | {sum_question.id})
         try:
-            _store(completion, sum_question, user)
+            if _store(completion, sum_question, user, answers, visible_ids):
+                answers = None
         finally:
             _in_progress.reset(token)
 
 
-def _store(completion, sum_question, user):
-    inputs = [question.id for question in sum_question.sum_of.all()]
-    answers = utils.latest_answers_by_question(
-        completion.answers.filter(question_id__in=inputs)
-    )
-    value = sum_answer(sum_question, answers)
+def _store(completion, sum_question, user, answers, visible_ids) -> bool:
+    """Store the total of ``sum_question``'s inputs that are shown. Whether
+    the stored answer changed."""
+    shown = {
+        question_id: answer
+        for question_id, answer in answers.items()
+        if question_id in visible_ids
+    }
+    value = sum_answer(sum_question, shown)
+    stored = answers.get(sum_question.id)
     if value is None:
+        if stored is None:
+            return False
         models.Answer.objects.filter(
             completion=completion, question=sum_question
         ).delete()
-        return
+        return True
+    if stored is not None and stored.answer_data == as_answer(value):
+        return False
     models.Answer.objects.update_or_create(
         completion=completion,
         question=sum_question,
         user=user,
         defaults={"answer_data": as_answer(value)},
     )
+    return True

@@ -1310,6 +1310,8 @@ class _Run:
             )
             .exclude(id__in=answered)
             .exclude(question_type__in=QuestionTypes.DISPLAY_ONLY_TYPES)
+            # A sum is worked out as its inputs are answered.
+            .exclude(sum_of__isnull=False)
         )
         # A group's rows last, so that which of their cells are shown follows
         # the form's answers, as when the form is checked.

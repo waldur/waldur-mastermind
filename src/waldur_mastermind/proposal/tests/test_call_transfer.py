@@ -1282,6 +1282,29 @@ class CallTransferFormsTest(test.APITestCase):
                     response.status_code, status.HTTP_400_BAD_REQUEST, response.data
                 )
 
+    def test_a_sum_over_an_answer_hidden_from_the_applicant_is_refused(self):
+        self._add_sum()
+        for case in ("required", "hidden input"):
+            with self.subTest(case=case):
+                document = self.export()
+                questions = document["checklists"][0]["questions"]
+                if case == "required":
+                    questions[self._position(document, "Overall score")]["required"] = (
+                        True
+                    )
+                else:
+                    questions[self._position(document, "Impact")][
+                        "hidden_from_applicant"
+                    ] = True
+                response = self.import_(document)
+                self.assertEqual(
+                    response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+                )
+                self.assertIn(
+                    "cannot be required" if case == "required" else "hidden",
+                    str(response.data),
+                )
+
     def test_a_minimum_count_travels_with_the_condition(self):
         group = self._add_repeating_group()
         kind = group.get_children()[1]

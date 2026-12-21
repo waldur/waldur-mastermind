@@ -149,6 +149,17 @@ class ChecklistSerializer(
 
         if (
             self.instance
+            and value not in enums.ChecklistTypes.CALL_FORM_TYPES
+            and self.instance.questions.filter(sum_of__isnull=False).exists()
+        ):
+            raise serializers.ValidationError(
+                "The checklist has questions that hold the sum of others, which "
+                "only the forms of a call can have: clear them before changing "
+                "its type."
+            )
+
+        if (
+            self.instance
             and value != enums.ChecklistTypes.WORKFLOW_STEP
             and self.instance.questions.filter(hidden_from_applicant=True).exists()
         ):
@@ -1355,14 +1366,29 @@ def validate_required_when(attrs, instance=None):
         attrs["required_when_value"] = []
 
 
-def sum_of_error(question, inputs, question_type, parent, checklist) -> str | None:
+def sum_of_error(
+    question, inputs, question_type, parent, checklist, required=False
+) -> str | None:
     """Why ``question`` cannot hold the sum of ``inputs``, or None when it
     can. ``question`` is None for one not created yet; ``question_type``,
-    ``parent`` and ``checklist`` are its own as the write leaves them."""
+    ``parent``, ``checklist`` and ``required`` are its own as the write
+    leaves them."""
     if question_type not in sums.SUM_TYPES:
         return "Only a NUMBER question can hold the sum of other questions."
+    if checklist is not None and (
+        checklist.checklist_type not in enums.ChecklistTypes.CALL_FORM_TYPES
+    ):
+        return (
+            "Only a form of a call (an application, workflow step or resource "
+            "request form) can hold a sum."
+        )
     if parent is not None:
         return "A question of a repeating group cannot hold a sum."
+    if required:
+        return (
+            "A sum is worked out from its inputs, so it cannot be required, "
+            "always or under a condition: make its inputs required instead."
+        )
     for item in inputs:
         if question is not None and item.pk == question.pk:
             return "A question cannot be part of its own sum."
@@ -1416,6 +1442,10 @@ def validate_sum_of(attrs, instance=None):
     question_type = _effective(attrs, instance, "question_type")
     parent = _effective(attrs, instance, "parent")
     checklist = _effective(attrs, instance, "checklist")
+    # Required always or under a condition.
+    required = bool(_effective(attrs, instance, "required")) or (
+        _effective(attrs, instance, "required_when_question") is not None
+    )
     if "sum_of" in attrs:
         inputs = list(attrs["sum_of"])
     elif instance is not None and instance.pk is not None:
@@ -1423,7 +1453,9 @@ def validate_sum_of(attrs, instance=None):
     else:
         inputs = []
     if inputs:
-        error = sum_of_error(instance, inputs, question_type, parent, checklist)
+        error = sum_of_error(
+            instance, inputs, question_type, parent, checklist, required
+        )
         if error:
             raise serializers.ValidationError({"sum_of": error})
     if instance is None or instance.pk is None or not instance.sums.exists():
@@ -1443,6 +1475,15 @@ def validate_sum_of(attrs, instance=None):
                 "parent": (
                     "The question is part of a sum, so it cannot move into a "
                     "repeating group."
+                )
+            }
+        )
+    if checklist is not None and checklist.pk != instance.checklist_id:
+        raise serializers.ValidationError(
+            {
+                "checklist": (
+                    "The question is part of a sum of its form, so it cannot "
+                    "move to another form."
                 )
             }
         )
@@ -2288,6 +2329,14 @@ class AnswerSubmitSerializer(serializers.Serializer):
 
         if question.sum_of.exists():
             self._validate_unchanged_sum(question, completion, answer_data)
+            # The value is the server's own: limits set on the question do
+            # not apply to it, and it is stored as the server stores it.
+            if answer_data is not None:
+                attrs["answer_data"] = sums.as_answer(
+                    sums.answer_number(question, answer_data)
+                )
+            attrs["question"] = question
+            return attrs
 
         # The app that owns the checklist may hold the answer to limits of
         # its own: a call scores a step's rating questions on its scale.

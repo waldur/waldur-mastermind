@@ -1791,6 +1791,9 @@ class _Importer:
                 checklist_serializers.validate_sum_of({"sum_of": inputs}, question)
             except serializers.ValidationError as e:
                 raise serializers.ValidationError({context: e.detail})
+            error = hidden_answers.sum_error(question, inputs)
+            if error:
+                raise serializers.ValidationError({f"{context}.sum_of": error})
             question.sum_of.set(inputs)
 
     def _option_uuids(self, question, value, context):
