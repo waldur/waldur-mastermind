@@ -12,23 +12,40 @@ call, what the chair and the call's managers check the picks against:
 - the panel's proposals still short of a role's required holders or of its
   lead, or with picks waiting for a call manager's approval;
 - the conflicts of interest recorded between the panel's experts and its
-  proposals and not yet reviewed.
+  proposals and not yet reviewed;
+- where each pick stands past the pick: the expert's contract for the round
+  (``contract_state``) and their report on the proposal (``report_state``,
+  ``report_due_at``) -- states only, no contract reference, notes or dates,
+  nor anything of the report itself.
 
 Who may read it, and which panels, is the caller's to decide.
 """
 
 from collections import defaultdict
 
+from django.db.models import Q
+from django.db.models.functions import Coalesce
+
 from waldur_mastermind.proposal import (
     expert_availability,
     models,
     panels,
+    proposal_roles,
 )
 from waldur_mastermind.proposal.enums import (
     COIStatuses,
+    ContractStates,
+    ContributorSources,
     PickApprovalStates,
     ProposalRoleEligibility,
     ProposalStates,
+    ReportStates,
+    StepContributionStatuses,
+)
+
+OPEN_CONTRIBUTION_STATES = (
+    StepContributionStatuses.PENDING,
+    StepContributionStatuses.ACCEPTED,
 )
 
 # The proposals whose evaluators are still being picked.
@@ -56,6 +73,100 @@ def _panel_experts(panel, call_round):
     experts = [(chair, True)] if chair is not None else []
     experts += [(user, False) for user in members if chair is None or user != chair]
     return experts
+
+
+def contract_states(call, call_round, user_ids):
+    """``{user_id: ContractStates}`` for ``user_ids`` in ``call_round``: a
+    contract for the round or for the whole call covers it, signed before
+    sent."""
+    if not call.requires_expert_contract:
+        return {user_id: ContractStates.NOT_REQUIRED for user_id in user_ids}
+    states = {user_id: ContractStates.NONE for user_id in user_ids}
+    for user_id, signed_on in models.ExpertContract.objects.filter(
+        Q(round__isnull=True) | Q(round=call_round),
+        call=call,
+        user_id__in=user_ids,
+    ).values_list("user_id", "signed_on"):
+        if signed_on is not None:
+            states[user_id] = ContractStates.SIGNED
+        elif states[user_id] == ContractStates.NONE:
+            states[user_id] = ContractStates.SENT
+    return states
+
+
+def _role_sources(roles):
+    """``{contributor_source: role_pk}``: each way a step names one of
+    ``roles`` as its contributors -- by pk or by uuid."""
+    prefix = f"{ContributorSources.PROPOSAL_ROLE}:"
+    sources = {}
+    for role in roles:
+        for ref in (str(role.pk), role.uuid.hex, str(role.uuid)):
+            sources[f"{prefix}{ref}"] = role.pk
+    return sources
+
+
+def report_states(assignments, roles):
+    """``{assignment_pk: (ReportStates, due_at)}``: the report each holding
+    owes through its role -- a slot of the holder's own on a step the role
+    contributes to, or the form of a step it completes -- since the role was
+    given to them: a slot of another role, or of an earlier holding they
+    lost, does not count. Due while such a slot is open, at its earliest due
+    date (the step's deadline when the slot has none); else submitted once
+    one is. Absent before a step of the role starts, and for a holder with
+    no slot of their own there (a second on a step for the lead alone)."""
+    if not assignments:
+        return {}
+    sources = _role_sources(roles)
+    role_ids = [role.pk for role in roles]
+    step = "proposal_step__call_step__"
+    contributions = (
+        models.StepContribution.objects.filter(
+            proposal_step__proposal_id__in={a.proposal_id for a in assignments},
+            contributor_id__in={a.user_id for a in assignments},
+            status__in=OPEN_CONTRIBUTION_STATES + (StepContributionStatuses.SUBMITTED,),
+        )
+        .filter(
+            Q(**{f"{step}contributor_source__in": list(sources)})
+            | (
+                proposal_roles.evaluator_form_q()
+                & Q(**{f"{step}completer_proposal_role_id__in": role_ids})
+            )
+        )
+        .annotate(effective_due_at=Coalesce("due_at", "proposal_step__deadline"))
+        .values_list(
+            "proposal_step__proposal_id",
+            "contributor_id",
+            f"{step}contributor_source",
+            f"{step}completer_proposal_role_id",
+            "created",
+            "status",
+            "effective_due_at",
+        )
+    )
+    by_holding = {(a.proposal_id, a.user_id, a.role_id): a for a in assignments}
+    states = {}
+    for (
+        proposal_id,
+        user_id,
+        source,
+        completer_role_id,
+        created,
+        status,
+        due_at,
+    ) in contributions:
+        role_id = sources.get(source, completer_role_id)
+        assignment = by_holding.get((proposal_id, user_id, role_id))
+        if assignment is None or created < assignment.created:
+            continue
+        state, current_due = states.get(assignment.pk, (None, None))
+        if status in OPEN_CONTRIBUTION_STATES:
+            if state != ReportStates.DUE or (
+                due_at is not None and (current_due is None or due_at < current_due)
+            ):
+                states[assignment.pk] = (ReportStates.DUE, due_at)
+        elif state is None:
+            states[assignment.pk] = (ReportStates.SUBMITTED, None)
+    return states
 
 
 def build(call, call_round, call_panels, hidden_proposal_ids=frozenset()):
@@ -98,9 +209,12 @@ def build(call, call_round, call_panels, hidden_proposal_ids=frozenset()):
         .select_related("proposal", "role")
         .order_by("proposal__slug", "proposal_id", "-is_lead", "created")
     )
+    assignments = list(assignments)
+    reports = report_states(assignments, roles)
     holdings = defaultdict(list)
     by_proposal = defaultdict(list)
     for assignment in assignments:
+        report_state, report_due_at = reports.get(assignment.pk, (None, None))
         holdings[(assignment.proposal.panel_id, assignment.user_id)].append(
             {
                 "proposal_uuid": assignment.proposal.uuid,
@@ -110,11 +224,14 @@ def build(call, call_round, call_panels, hidden_proposal_ids=frozenset()):
                 "role_name": assignment.role.name,
                 "is_lead": assignment.is_lead,
                 "approval_state": assignment.approval_state,
+                "report_state": report_state,
+                "report_due_at": report_due_at,
             }
         )
         by_proposal[(assignment.proposal_id, assignment.role_id)].append(assignment)
 
     availability = expert_availability.by_user(call_round, expert_ids)
+    contracts = contract_states(call, call_round, expert_ids)
     expert_rows = []
     for panel, user, is_chair in experts:
         row = availability.get(user.pk)
@@ -129,6 +246,7 @@ def build(call, call_round, call_panels, hidden_proposal_ids=frozenset()):
                 "is_chair": is_chair,
                 "availability": (row.effective_answer or None) if row else None,
                 "availability_set_by_office": bool(row and row.office_decision),
+                "contract_state": contracts[user.pk],
                 "round_count": total,
                 "round_lead_count": counts["lead"],
                 "round_second_count": counts["second"],
@@ -221,6 +339,7 @@ EXPORT_HEADERS = [
     "Expert",
     "Chair",
     "Availability",
+    "Contract",
     "Proposals in round",
     "As lead",
     "As second",
@@ -230,6 +349,8 @@ EXPORT_HEADERS = [
     "Role",
     "Lead or second",
     "Approval",
+    "Report",
+    "Report due",
     "Holders",
     "Required holders",
     "Missing holders",
@@ -249,7 +370,11 @@ def export_rows(data):
     role on (or one for an expert holding none), a row per gap and a row
     per pending conflict, told apart by the first column."""
     yield EXPORT_HEADERS
-    blank = [""] * (len(EXPORT_HEADERS) - 1)
+    width = len(EXPORT_HEADERS)
+
+    def padded(row):
+        return row + [""] * (width - len(row))
+
     for expert in data["experts"]:
         head = [
             "Expert",
@@ -257,15 +382,17 @@ def export_rows(data):
             expert["full_name"],
             _yes(expert["is_chair"]),
             expert["availability"] or "",
+            expert["contract_state"],
             expert["round_count"],
             expert["round_lead_count"],
             expert["round_second_count"],
             _yes(expert["workload_warning"]),
         ]
         if not expert["holdings"]:
-            yield head + [""] * (len(EXPORT_HEADERS) - len(head))
+            yield padded(head)
         for holding in expert["holdings"]:
-            yield (
+            due_at = holding["report_due_at"]
+            yield padded(
                 head
                 + [
                     holding["proposal_name"],
@@ -273,25 +400,25 @@ def export_rows(data):
                     holding["role_name"],
                     "lead" if holding["is_lead"] else "second",
                     holding["approval_state"],
+                    holding["report_state"] or "",
+                    due_at.isoformat() if due_at else "",
                 ]
-                + [""] * (len(EXPORT_HEADERS) - len(head) - 5)
             )
     for gap in data["gaps"]:
-        row = ["Gap", gap["panel_name"]] + blank[:7]
+        row = ["Gap", gap["panel_name"]] + [""] * 8
         row += [gap["proposal_name"], gap["proposal_slug"], gap["role_name"], ""]
         row += [
             f"{gap['proposed']} proposed" if gap["proposed"] else "",
+            "",
+            "",
             gap["holders"],
             gap["min_holders"],
             gap["missing_holders"],
             _yes(gap["missing_lead"]),
-            "",
-            "",
-            "",
         ]
-        yield row
+        yield padded(row)
     for coi in data["pending_conflicts"]:
-        row = ["Pending conflict", "", coi["user_full_name"]] + blank[:6]
-        row += [coi["proposal_name"], "", "", "", "", "", "", "", ""]
+        row = ["Pending conflict", "", coi["user_full_name"]] + [""] * 7
+        row += [coi["proposal_name"]] + [""] * 10
         row += [coi["coi_type"], coi["detection_method"], coi["evidence_description"]]
         yield row

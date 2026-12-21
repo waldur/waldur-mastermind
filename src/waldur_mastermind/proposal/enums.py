@@ -2145,3 +2145,31 @@ PROJECT_DESCRIPTION_TEMPLATE_HELP = (
     "{proposal_description} copies the full proposal text there; use "
     "{proposal_summary} unless that is intended."
 )
+
+
+class ContractStates:
+    """Where an expert's contract for a round stands."""
+
+    NOT_REQUIRED = "not_required"
+    NONE = "none"
+    SENT = "sent"
+    SIGNED = "signed"
+
+    CHOICES = (
+        (NOT_REQUIRED, "The call requires no contract"),
+        (NONE, "No contract recorded"),
+        (SENT, "Recorded, not yet signed"),
+        (SIGNED, "Signed"),
+    )
+
+
+class ReportStates:
+    """Where a rapporteur's report on a proposal stands."""
+
+    DUE = "due"
+    SUBMITTED = "submitted"
+
+    CHOICES = (
+        (DUE, "Due"),
+        (SUBMITTED, "Submitted"),
+    )

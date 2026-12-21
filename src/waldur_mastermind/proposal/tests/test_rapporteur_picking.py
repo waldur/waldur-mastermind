@@ -3,11 +3,13 @@ availability per round, their workload in the picker, the call managers'
 approval of a chair's picks, and the round's assignment summary per panel."""
 
 import csv
+import datetime
 import io
 from unittest import mock
 
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 from rest_framework import status, test
 
 from waldur_core.configuration.testing import override_config
@@ -15,12 +17,17 @@ from waldur_core.permissions.fixtures import CallRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.proposal import models, proposal_roles, views
 from waldur_mastermind.proposal.enums import (
+    ContractStates,
+    ContributorSources,
     ExpertAvailabilityAnswers,
     ExpertiseProficiencyLevels,
     PickApprovalStates,
     ProposalStates,
+    ReportStates,
     ReviewerStandings,
     RoundLifecycleStates,
+    StepContributionStatuses,
+    StepKinds,
 )
 from waldur_mastermind.proposal.tests import factories
 from waldur_mastermind.proposal.tests.test_call_panels import PanelsTestMixin
@@ -563,6 +570,32 @@ class PickApprovalTest(RapporteurStepMixin, test.APITestCase):
         self.assertIn("conflict of interest", str(response.data))
 
 
+class ChairConflictFlagTest(RapporteurStepMixin, test.APITestCase):
+    def setUp(self):
+        super().setUp()
+        factories.ConflictOfInterestFactory(
+            reviewer=factories.ReviewerProfileFactory(user=self.p_1),
+            proposal=self.proposal,
+            call=self.call,
+            evidence_description="Co-authored a paper in 2025",
+        )
+
+    def test_the_chair_sees_which_candidate_a_conflict_rules_out(self):
+        rows = self.candidates()
+        self.assertTrue(rows[self.p_1.uuid.hex]["has_recorded_conflict"])
+        self.assertFalse(rows[self.p_2.uuid.hex]["has_recorded_conflict"])
+        for row in rows.values():
+            self.assertIsNone(row["conflict_type"])
+            self.assertIsNone(row["conflict_reason"])
+        # And the pick it rules out is refused, as before.
+        self.assertEqual(self.pick(self.p_1).status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_the_call_manager_still_reads_the_conflict(self):
+        row = self.candidates(by=self.manager)[self.p_1.uuid.hex]
+        self.assertTrue(row["has_recorded_conflict"])
+        self.assertEqual(row["conflict_reason"], "Co-authored a paper in 2025")
+
+
 class AssignmentSummaryTest(RapporteurStepMixin, test.APITestCase):
     def setUp(self):
         super().setUp()
@@ -674,7 +707,7 @@ class AssignmentSummaryTest(RapporteurStepMixin, test.APITestCase):
         lead = [
             row for row in rows if row[0] == "Expert" and row[2] == self.p_1.full_name
         ]
-        self.assertEqual(lead[0][12], "lead")
+        self.assertEqual(lead[0][13], "lead")
 
         response = self.summary(
             self.p_chair,
@@ -749,3 +782,161 @@ class RoundTeamAvailabilityTest(PanelsTestMixin, test.APITestCase):
             {"round_uuid": call_round.uuid.hex, "available": True},
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class PickProgressTest(RapporteurStepMixin, test.APITestCase):
+    """Where a pick stands past it, in the panel's summary: the expert's
+    contract for the round and their report on the proposal."""
+
+    def setUp(self):
+        super().setUp()
+        self.pick(self.p_1, is_lead=True, by=self.manager)
+
+    def summary(self, user=None):
+        self.client.force_authenticate(user or self.p_chair)
+        response = self.client.get(
+            call_url(self.call, "assignment-summary"),
+            {
+                "round_uuid": self.round.uuid.hex,
+                "panel_uuid": self.physics_panel.uuid.hex,
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return {row["user_uuid"]: row for row in response.data["experts"]}
+
+    def contract(self, user, signed=False, call_round=None):
+        return models.ExpertContract.objects.create(
+            call=self.call,
+            round=call_round,
+            user=user,
+            signed_on=timezone.now().date() if signed else None,
+            reference="JU-REF-123",
+            notes="Rate agreed",
+        )
+
+    def test_without_the_call_requiring_contracts_none_is_needed(self):
+        experts = self.summary()
+        self.assertEqual(
+            experts[self.p_1.uuid.hex]["contract_state"], ContractStates.NOT_REQUIRED
+        )
+
+    def test_the_chair_reads_each_experts_contract_state(self):
+        self.set_call(requires_expert_contract=True)
+        # The chair's own contract keeps the summary open to them.
+        self.contract(self.p_chair, signed=True)
+        self.contract(self.p_2, call_round=self.round)
+        experts = self.summary()
+        self.assertEqual(experts[self.p_1.uuid.hex]["contract_state"], "none")
+        self.assertEqual(experts[self.p_2.uuid.hex]["contract_state"], "sent")
+        self.assertEqual(experts[self.p_chair.uuid.hex]["contract_state"], "signed")
+        # Nothing of the contract but its state.
+        self.assertNotIn("JU-REF-123", str(experts))
+        self.assertNotIn("Rate agreed", str(experts))
+
+    def test_a_contract_for_another_round_does_not_count(self):
+        self.set_call(requires_expert_contract=True)
+        self.contract(self.p_chair, signed=True)
+        other = factories.RoundFactory(call=self.call)
+        self.contract(self.p_1, signed=True, call_round=other)
+        experts = self.summary()
+        self.assertEqual(experts[self.p_1.uuid.hex]["contract_state"], "none")
+
+    def report_step(self, key="individual-report", order=3, role=None):
+        call_step = self.add_step(
+            key,
+            StepKinds.ASSESSMENT,
+            "Individual report",
+            order,
+            contributor_source=(
+                f"{ContributorSources.PROPOSAL_ROLE}:{(role or self.rapporteur).pk}"
+            ),
+        )
+        return factories.ProposalWorkflowStepInstanceFactory(
+            proposal=self.proposal,
+            call_step=call_step,
+            step=call_step.key,
+            order=call_step.order,
+            deadline=timezone.now() + datetime.timedelta(days=14),
+        )
+
+    def holding(self, user):
+        [holding] = self.summary()[user.uuid.hex]["holdings"]
+        return holding
+
+    def test_no_report_state_before_the_report_step(self):
+        holding = self.holding(self.p_1)
+        self.assertIsNone(holding["report_state"])
+        self.assertIsNone(holding["report_due_at"])
+
+    def test_the_report_is_due_at_its_step_deadline_then_submitted(self):
+        instance = self.report_step()
+        contribution = factories.StepContributionFactory(
+            proposal_step=instance, contributor=self.p_1
+        )
+        holding = self.holding(self.p_1)
+        self.assertEqual(holding["report_state"], ReportStates.DUE)
+        self.assertEqual(holding["report_due_at"], instance.deadline)
+        contribution.status = StepContributionStatuses.SUBMITTED
+        contribution.submitted_at = timezone.now()
+        contribution.save()
+        holding = self.holding(self.p_1)
+        self.assertEqual(holding["report_state"], ReportStates.SUBMITTED)
+        self.assertIsNone(holding["report_due_at"])
+
+    def test_the_contributions_own_due_date_counts_first(self):
+        instance = self.report_step()
+        due_at = timezone.now() + datetime.timedelta(days=3)
+        factories.StepContributionFactory(
+            proposal_step=instance, contributor=self.p_1, due_at=due_at
+        )
+        holding = self.holding(self.p_1)
+        self.assertEqual(holding["report_due_at"], due_at)
+
+    def test_a_withdrawn_report_is_not_due(self):
+        instance = self.report_step()
+        factories.StepContributionFactory(
+            proposal_step=instance,
+            contributor=self.p_1,
+            status=StepContributionStatuses.WITHDRAWN,
+        )
+        self.assertIsNone(self.holding(self.p_1)["report_state"])
+
+    def test_a_later_step_of_the_role_makes_the_report_due_again(self):
+        first = self.report_step()
+        factories.StepContributionFactory(
+            proposal_step=first,
+            contributor=self.p_1,
+            status=StepContributionStatuses.SUBMITTED,
+        )
+        self.assertEqual(self.holding(self.p_1)["report_state"], ReportStates.SUBMITTED)
+        second = self.report_step(key="revised-report", order=4)
+        factories.StepContributionFactory(proposal_step=second, contributor=self.p_1)
+        holding = self.holding(self.p_1)
+        self.assertEqual(holding["report_state"], ReportStates.DUE)
+        self.assertEqual(holding["report_due_at"], second.deadline)
+
+    def test_a_slot_of_another_role_does_not_count(self):
+        other = models.CallProposalRole.objects.create(
+            call=self.call,
+            key="observer",
+            name="Observer",
+            eligible_from=self.rapporteur.eligible_from,
+        )
+        instance = self.report_step(role=other)
+        factories.StepContributionFactory(proposal_step=instance, contributor=self.p_1)
+        self.assertIsNone(self.holding(self.p_1)["report_state"])
+
+    def test_a_slot_from_before_the_role_was_given_does_not_count(self):
+        instance = self.report_step()
+        contribution = factories.StepContributionFactory(
+            proposal_step=instance,
+            contributor=self.p_1,
+            status=StepContributionStatuses.SUBMITTED,
+        )
+        assignment = models.ProposalRoleAssignment.objects.get(
+            proposal=self.proposal, user=self.p_1, revoked_at__isnull=True
+        )
+        models.StepContribution.objects.filter(pk=contribution.pk).update(
+            created=assignment.created - datetime.timedelta(days=1)
+        )
+        self.assertIsNone(self.holding(self.p_1)["report_state"])

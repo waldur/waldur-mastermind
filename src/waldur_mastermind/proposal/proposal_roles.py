@@ -903,7 +903,11 @@ def assign(
     Without ``discloses_conflicts`` -- for whoever may not read who is
     conflicted with the proposal -- a recorded conflict is refused as an
     ineligible user is, so the refusal does not tell one from the other;
-    else with the conflict's type and evidence.
+    else with the conflict's type and evidence. For a role filled from the
+    call's people, the candidate list (``role_assignment_candidates``) does
+    tell the assigner which eligible candidates a recorded conflict rules
+    out -- without its type or evidence; for a role any user may hold it
+    does not.
 
     A conflict is refused only once recorded: the caller runs
     ``detect_conflicts`` first, outside this transaction, so that one

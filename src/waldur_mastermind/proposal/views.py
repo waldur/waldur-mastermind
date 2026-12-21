@@ -10627,11 +10627,13 @@ class ProposalViewSet(
             "(expertise_match, from the candidate's reviewer profile and the "
             "proposal), by name among equals, those without a reviewer "
             "profile last; a role any user may hold lists by name, unscored. The "
-            "applicant team is left out. Email, and "
-            "whether a conflict is on record, are shown to staff and those "
-            "overseeing the call only -- email for a role any user may hold "
-            "to staff only; anyone else finds a user by email only by their "
-            "whole address. For whoever may assign the role."
+            "applicant team is left out. Email is shown to staff and those "
+            "overseeing the call only -- for a role any user may hold to staff "
+            "only; anyone else finds a user by email only by their whole "
+            "address. Whether a conflict is on record is shown to whoever may "
+            "assign the role, except for a role any user may hold, where it is "
+            "for staff and those overseeing the call only. For whoever may "
+            "assign the role."
         ),
         filters=False,
     )
@@ -10708,9 +10710,16 @@ class ProposalViewSet(
         )
         # Conflicts of interest are the call team's to know, as on the role
         # assignments: their type and evidence as its conflict list shows them.
+        # Whoever else assigns a role held through the call's people -- a
+        # panel's chair picking rapporteurs -- learns only that a conflict
+        # rules a candidate out: what ``assign`` answers them for an eligible
+        # candidate anyway, told before the pick. Not for a role any user may
+        # hold, where the list is a search over every user of the deployment
+        # and the flag would let them probe anyone's conflicts.
+        flags_conflict = show_detail or not any_user
         conflicts = (
             proposal_roles.standing_conflicts_by_user(proposal, candidate_ids)
-            if show_detail
+            if flags_conflict
             else {}
         )
         with_profiles = set(
@@ -10731,14 +10740,16 @@ class ProposalViewSet(
                 "holds_other_role": user.id in held and user.id not in holders_of_role,
                 "held_role_name": held.get(user.id),
                 "has_recorded_conflict": (
-                    user.id in conflicts if show_detail else None
+                    user.id in conflicts if flags_conflict else None
                 ),
                 "conflict_type": (
-                    conflicts[user.id].coi_type if user.id in conflicts else None
+                    conflicts[user.id].coi_type
+                    if show_detail and user.id in conflicts
+                    else None
                 ),
                 "conflict_reason": (
                     conflicts[user.id].evidence_description
-                    if user.id in conflicts
+                    if show_detail and user.id in conflicts
                     else None
                 ),
                 "has_reviewer_profile": user.id in with_profiles,
