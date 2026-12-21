@@ -600,7 +600,7 @@ class ProtectedFieldsMixin:
         return protect_fields(self, super().get_fields())
 
 
-class AugmentedSerializerMixin:
+class AugmentedSerializerMixin(contributions.BatchFieldsMixin):
     """
     This mixin provides several extensions to stock Serializer class:
 
@@ -685,8 +685,6 @@ class AugmentedSerializerMixin:
 
     def get_fields(self):
         fields = super().get_fields()
-        contributions.registry.extend_fields(self, fields)
-
         return protect_fields(self, fields)
 
     def _get_related_paths(self) -> Mapping[str, Iterable]:

@@ -1,43 +1,45 @@
-"""Fields one app contributes to another app's serializer.
+"""Batch-loaded read-only serializer fields, both same-domain and cross-app.
 
-An app that owns data shown on another app's resource (billing's price
-estimate on an organization, say) registers a ``Contribution`` for that
-resource's serializer from its ``AppConfig.ready()``. The serializer's own app
-names none of them::
+Two layers share one batching engine:
 
-    contributions.register(
-        CustomerSerializer,
-        Contribution(
-            key="billing.price_estimate",
-            load=load_customer_price_estimates,
-            fields={"billing_price_estimate": Projection(PriceEstimateField())},
-        ),
-    )
+1. **Same-domain ``batch_fields``**: a serializer inheriting
+   :class:`BatchFieldsMixin` (or ``AugmentedSerializerMixin``) declares
+   ``batch_fields = (FieldBatch(...), ...)`` directly on the class, keeping
+   field declarations local without ``AppConfig.ready()`` registration or
+   global registry state.
+2. **Cross-app ``contributions.register``**: an app that owns data shown on
+   another app's serializer (billing's price estimate on an organization, say)
+   registers a :class:`Contribution` from its ``AppConfig.ready()`` so the
+   upstream app never imports it::
 
-A contribution loads its data for every object of a response at once.
-``load`` is given the objects the serializer renders (the page of a list, the
-one object of a detail view, every nested object across the page) and returns
-their values by object key. Rendering then only reads that mapping, so what a
-contribution costs does not grow with the page:
+       contributions.register(
+           CustomerSerializer,
+           Contribution(
+               key="billing.price_estimate",
+               load=load_customer_price_estimates,
+               fields={"billing_price_estimate": Projection(PriceEstimateField())},
+           ),
+       )
+
+Both layers load data for every object of a response at once. ``load`` is
+given the objects the serializer renders (the page of a list, the one object
+of a detail view, every nested object across the page) and returns their
+values by object key. Rendering then only reads that mapping, so query count
+does not grow with page size:
 
 - an object missing from the mapping shows the projection's ``default``; there
   is no per-object fallback query;
-- ``load`` runs only when one of the contribution's fields is rendered, so a
+- ``load`` runs only when one of the batch's fields is rendered, so a
   ``?field=`` that leaves them out costs nothing;
-- ``visible`` turns a contribution off for a response (a feature flag, say)
-  without loading anything; its fields then show their defaults;
-- a row of ``OMIT`` leaves the contribution's fields out of that object's
-  representation altogether, for data the user may not see.
+- ``visible`` turns a batch off for a response (a feature flag, say) without
+  loading anything; its fields then show their defaults;
+- a row of ``OMIT`` leaves the batch's fields out of that object's
+  representation altogether, for data the user may not see;
+- ``RenderContext.memo()`` provides response-scoped memoization without
+  mutating model instances, ``request``, ``view``, or serializer classes.
 
 A parent that renders objects one at a time, each with a serializer built in
 a getter, loads them for the whole page with ``preload()`` first.
-
-A contribution registered for a serializer applies to its subclasses. A
-contributed field is read-only, and its name may be neither a field the
-serializer already has nor another contribution's.
-
-This replaced ``pre_serializer_fields`` receivers that added a
-``SerializerMethodField`` and ``setattr``ed its getter onto the sender.
 """
 
 from __future__ import annotations
@@ -151,6 +153,11 @@ class Contribution[T, R]:
                 )
 
 
+# Semantic alias for same-domain ``batch_fields`` declared directly on a
+# serializer class.
+FieldBatch = Contribution
+
+
 class ValueField(serializers.ReadOnlyField):
     """A loaded value rendered as it is, documented in OpenAPI as ``schema``:
     a field or serializer instance, or an OpenAPI schema written out as a
@@ -196,6 +203,52 @@ def _clash(cls: type, name: str) -> str | None:
     return "lists the model field" if model_field.concrete else None
 
 
+def _class_batches(cls: type) -> list[Contribution]:
+    """``batch_fields`` declared directly on ``cls`` and its bases, base-first."""
+    batches: list[Contribution] = []
+    seen_ids: set[int] = set()
+    seen_keys: dict[str, type] = {}
+    for klass in reversed(cls.__mro__):
+        raw = klass.__dict__.get("batch_fields")
+        if not raw:
+            continue
+        for batch in raw:
+            if not isinstance(batch, Contribution):
+                raise ImproperlyConfigured(
+                    f"{klass.__name__}.batch_fields entries must be "
+                    f"FieldBatch/Contribution instances, got {type(batch).__name__}."
+                )
+            if id(batch) in seen_ids:
+                continue
+            if batch.key in seen_keys:
+                raise ImproperlyConfigured(
+                    f"{cls.__name__} defines duplicate batch_fields key "
+                    f"{batch.key!r} (also on {seen_keys[batch.key].__name__})."
+                )
+            seen_ids.add(id(batch))
+            seen_keys[batch.key] = klass
+            batches.append(batch)
+    return batches
+
+
+class BatchFieldsMixin:
+    """Serializer mixin enabling class-level ``batch_fields`` declarations.
+
+    ``AugmentedSerializerMixin`` inherits this mixin, so serializers using
+    ``AugmentedSerializerMixin`` get ``batch_fields`` automatically. Plain
+    ``Serializer`` / ``ModelSerializer`` subclasses can inherit
+    ``BatchFieldsMixin`` directly (place it after ``RestrictedSerializerMixin``
+    in the base list so ``?field=`` filtering sees the batch fields).
+    """
+
+    batch_fields: tuple[Contribution, ...] = ()
+
+    def get_fields(self):
+        fields = super().get_fields()  # type: ignore[misc]
+        registry.extend_fields(cast(serializers.Serializer, self), fields)
+        return fields
+
+
 class Registry:
     def __init__(self):
         # Per target class: each contribution, and whether its subclasses
@@ -236,13 +289,15 @@ class Registry:
     def bound_fields(
         self, cls: type
     ) -> tuple[tuple[str, Contribution, Projection], ...]:
-        """The contributed fields of ``cls``, its bases' included, ordered by
-        contribution key so that the response does not depend on app order."""
+        """The batch-loaded fields of ``cls``: its own ``batch_fields`` (and
+        its bases') in declaration order, followed by registered cross-app
+        contributions ordered by contribution key."""
         try:
             return self._resolved[cls]
         except KeyError:
             pass
-        contributions = sorted(
+        own_batches = _class_batches(cls)
+        registered = sorted(
             (
                 contribution
                 for klass in cls.__mro__
@@ -251,14 +306,33 @@ class Registry:
             ),
             key=attrgetter("key"),
         )
+        seen_keys: dict[str, Contribution] = {}
+        for batch in own_batches:
+            seen_keys[batch.key] = batch
+        for contribution in registered:
+            if (
+                contribution.key in seen_keys
+                and seen_keys[contribution.key] is not contribution
+            ):
+                raise ImproperlyConfigured(
+                    f"{cls.__name__} has both batch_fields and a registered "
+                    f"contribution with key {contribution.key!r}."
+                )
+            seen_keys[contribution.key] = contribution
+
         seen: dict[str, str] = {}
         bound = []
-        for contribution in contributions:
+        for contribution in (*own_batches, *registered):
             for name, projection in contribution.fields.items():
                 if name in seen:
                     raise ImproperlyConfigured(
                         f"{cls.__name__}.{name} is contributed by both "
                         f"{seen[name]} and {contribution.key}."
+                    )
+                if clash := _clash(cls, name):
+                    raise ImproperlyConfigured(
+                        f"{contribution.key} contributes {name}, which "
+                        f"{cls.__name__} {clash}."
                     )
                 seen[name] = contribution.key
                 bound.append((name, contribution, projection))
@@ -342,7 +416,7 @@ def _row(row_serializer, contribution: Contribution, obj):
     # Kept on the serializer that renders the rows: a list renders every row
     # with one child serializer, so the batch is loaded once per response.
     cache = vars(row_serializer).setdefault(_LOADED_ATTR, {})
-    loaded = cache.get(contribution.key)
+    loaded = cache.get(contribution)
     ctx = RenderContext(row_serializer.context)
     if loaded is None:
         if contribution.visible is not None and not contribution.visible(ctx):
@@ -352,7 +426,7 @@ def _row(row_serializer, contribution: Contribution, obj):
             loaded = _Loaded(keys={contribution.obj_key(o) for o in objects})
             if objects:
                 loaded.values.update(contribution.load(objects, ctx))
-        cache[contribution.key] = loaded
+        cache[contribution] = loaded
     key = contribution.obj_key(obj)
     if loaded.keys is not None and key not in loaded.keys:
         # Rendered outside the response it belongs to, by a direct

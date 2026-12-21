@@ -6,9 +6,7 @@ from cryptography.fernet import InvalidToken
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import (
     Count,
-    Exists,
     F,
-    OuterRef,
     Prefetch,
     Q,
     Subquery,
@@ -649,31 +647,17 @@ class OfferingUsersViewSet(
         return page
 
     def _optimize_for_serialization(self, queryset):
-        """Preload what OfferingUserSerializer reads for every row."""
-        completion_exists = checklist_models.ChecklistCompletion.objects.filter(
-            scope_content_type=ContentType.objects.get_for_model(
-                accounts_models.OfferingUser
-            ),
-            scope_object_id=OuterRef("pk"),
-            checklist=OuterRef("offering__compliance_checklist"),
-        )
-        return (
-            queryset.select_related(
-                "offering__compliance_checklist",
-                "offering__user_attribute_config",
-                "user",
-                "offering__customer",
-                "service_provider_account",
-            )
-            .prefetch_related(
-                "offering__user_consents", "offering__terms_of_service_configs"
-            )
-            # Populates the fast path in
-            # OfferingUserSerializer.get_has_compliance_checklist, which
-            # otherwise costs one existence query per row. An offering with no
-            # compliance checklist matches nothing, which is the False the
-            # serializer returns for that case anyway.
-            .annotate(_compliance_completion_exists=Exists(completion_exists))
+        """Preload FK relations OfferingUserSerializer reads for every row.
+
+        Consent, ToS, and compliance checklist fields are batch-loaded lazily
+        by ``OfferingUserSerializer.batch_fields``.
+        """
+        return queryset.select_related(
+            "offering__compliance_checklist",
+            "offering__user_attribute_config",
+            "user",
+            "offering__customer",
+            "service_provider_account",
         )
 
     @extend_schema(

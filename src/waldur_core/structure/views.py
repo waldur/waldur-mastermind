@@ -33,7 +33,7 @@ from rest_framework.response import Response
 
 from waldur_core.checklist import mixins as checklist_mixins
 from waldur_core.checklist import models as checklist_models
-from waldur_core.checklist.models import Answer, ChecklistCompletion, Question
+from waldur_core.checklist.models import ChecklistCompletion, Question
 from waldur_core.checklist.utils import latest_answers_by_question
 from waldur_core.configuration import config as constance_config
 from waldur_core.core import access, auth_hooks, filter_contributions, reauthentication
@@ -3917,54 +3917,17 @@ class CustomerProjectMetadataComplianceProjectsViewSet(
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        checklist = customer.project_metadata_checklist
-
-        # Use database-level pagination by paginating the queryset first
+        # Use database-level pagination by paginating the queryset first;
+        # ProjectAnswerSerializer.batch_fields bulk-loads completions for the page.
         queryset = self.get_queryset()
         page = self.paginate_queryset(queryset)
 
         if page is not None:
-            # Now bulk-load completion data only for projects on this page
-            self._bulk_load_completion_data(page, checklist)
-
             serializer = self.get_serializer(page, many=True)
             return self.get_paginated_response(serializer.data)
 
-        # No pagination - load completion data for all projects
-        projects = list(queryset)
-        self._bulk_load_completion_data(projects, checklist)
-
-        serializer = self.get_serializer(projects, many=True)
+        serializer = self.get_serializer(list(queryset), many=True)
         return Response(serializer.data)
-
-    def _bulk_load_completion_data(self, projects, checklist):
-        """Bulk load completion data for the given projects."""
-        if not projects:
-            return
-
-        # Get ContentType for Project (cached after first call)
-        content_type = ContentType.objects.get_for_model(models.Project)
-
-        # Get project IDs for the current page only
-        project_ids = [project.id for project in projects]
-
-        # Bulk query for completions related to projects on this page
-        completions = (
-            checklist_models.ChecklistCompletion.objects.filter(
-                checklist=checklist,
-                scope_content_type=content_type,
-                scope_object_id__in=project_ids,
-            ).prefetch_related("answers")  # Prefetch answers for counting
-        )
-
-        # Create completion mapping for the serializer
-        completion_map = {}
-        for completion in completions:
-            completion_map[completion.scope_object_id] = completion
-
-        # Attach bulk completion data to serializer class for efficient access
-        serializer_class = self.get_serializer_class()
-        serializer_class._bulk_completion_data = completion_map
 
 
 @extend_schema(
@@ -4035,82 +3998,17 @@ class CustomerProjectMetadataQuestionAnswersViewSet(
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Use database-level pagination by paginating the questions queryset first
+        # Use database-level pagination by paginating the questions queryset first;
+        # QuestionAnswerSerializer.batch_fields bulk-loads answers for the page.
         queryset = self.get_queryset()
         page = self.paginate_queryset(queryset)
 
         if page is not None:
-            # Now bulk-load project and answer data only for questions on this page
-            self._bulk_load_question_data(page, customer)
-
             serializer = self.get_serializer(page, many=True)
             return self.get_paginated_response(serializer.data)
 
-        # No pagination - load data for all questions
-        questions = list(queryset)
-        self._bulk_load_question_data(questions, customer)
-
-        serializer = self.get_serializer(questions, many=True)
+        serializer = self.get_serializer(list(queryset), many=True)
         return Response(serializer.data)
-
-    def _bulk_load_question_data(self, questions, customer):
-        """Bulk load project and answer data for the given questions."""
-        if not questions:
-            return
-
-        # Get all projects for the customer (this is the same for all questions)
-        projects = list(
-            models.Project.objects.filter(customer=customer).order_by("name")
-        )
-        project_ct = ContentType.objects.get_for_model(models.Project)
-        project_ids = [p.id for p in projects]
-
-        # Bulk query for all answers for questions on this page
-        question_ids = [q.id for q in questions]
-        answers = (
-            Answer.objects.filter(
-                question_id__in=question_ids,
-                completion__scope_content_type=project_ct,
-                completion__scope_object_id__in=project_ids,
-            )
-            .select_related("user", "completion")
-            .order_by("modified", "id")
-        )
-
-        # Group answers by question_id. Answers are per-user rows; later rows
-        # overwrite earlier ones, so each project keeps its latest answer.
-        answers_by_question = {}
-        for answer in answers:
-            question_id = answer.question_id
-            if question_id not in answers_by_question:
-                answers_by_question[question_id] = {}
-            answers_by_question[question_id][answer.completion.scope_object_id] = answer
-
-        # Create bulk data mapping for the serializer
-        question_data_map = {}
-        for question in questions:
-            answers_by_project = answers_by_question.get(question.id, {})
-
-            # Pre-build option UUID to label mapping for this question
-            options_map = {}
-            if question.question_type in ["single_select", "multi_select"]:
-                # question_options is already prefetched
-                options_map = {
-                    str(option.uuid): option.label
-                    for option in question.question_options.all()
-                }
-
-            question_data_map[question.id] = {
-                "projects": projects,
-                "answers_by_project": answers_by_project,
-                "total_projects": len(projects),
-                "answered_projects_count": len(answers_by_project),
-                "options_map": options_map,  # Pre-computed for efficiency
-            }
-
-        # Attach bulk data to serializer class for efficient access
-        serializer_class = self.get_serializer_class()
-        serializer_class._bulk_question_data = question_data_map
 
 
 class AvailabilityCheckViewMixin(viewsets.ModelViewSet):

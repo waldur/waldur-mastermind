@@ -277,3 +277,217 @@ class ContributionRegistrationTest(TestCase):
 
         self.assertIn("x", own)
         self.assertNotIn("x", subclass)
+
+
+class BatchFieldsTest(TestCase):
+    def setUp(self):
+        self.customers = [
+            structure_factories.CustomerFactory(name=f"b{i}") for i in range(3)
+        ]
+
+    def test_plain_serializer_with_batch_fields_mixin_loads_in_one_call(self):
+        recorder = Recorder(
+            {self.customers[0].pk: "alpha", self.customers[1].pk: "beta"}
+        )
+
+        class _PlainCustomerSerializer(
+            core_serializers.RestrictedSerializerMixin,
+            contributions.BatchFieldsMixin,
+            serializers.ModelSerializer,
+        ):
+            batch_fields = (
+                contributions.FieldBatch(
+                    key="summary",
+                    load=recorder,
+                    fields={
+                        "summary": contributions.Projection(
+                            serializers.CharField(read_only=True), default="empty"
+                        ),
+                    },
+                ),
+            )
+
+            class Meta:
+                model = structure_models.Customer
+                fields = ("uuid", "name")
+
+        data = _PlainCustomerSerializer(
+            self.customers, many=True, context=make_context()
+        ).data
+
+        self.assertEqual(recorder.calls, [sorted(c.pk for c in self.customers)])
+        self.assertEqual([row["summary"] for row in data], ["alpha", "beta", "empty"])
+
+        # Omitting the batch field via ?field= skips the loader.
+        recorder.calls.clear()
+        slim = _PlainCustomerSerializer(
+            self.customers, many=True, context=make_context("?field=uuid")
+        ).data
+        self.assertEqual(recorder.calls, [])
+        self.assertNotIn("summary", slim[0])
+
+    def test_batch_fields_survive_override_and_compose_with_registered_contributions(
+        self,
+    ):
+        own_recorder = Recorder({self.customers[0].pk: "own"})
+        ext_recorder = Recorder({self.customers[0].pk: "ext"})
+
+        class _BaseBatchSerializer(
+            core_serializers.AugmentedSerializerMixin, serializers.ModelSerializer
+        ):
+            batch_fields = (
+                contributions.FieldBatch(
+                    key="own",
+                    load=own_recorder,
+                    fields={
+                        "own_field": contributions.Projection(
+                            serializers.CharField(read_only=True), default=""
+                        ),
+                    },
+                ),
+            )
+
+            class Meta:
+                model = structure_models.Customer
+                fields = ("uuid", "name")
+
+        class _SubBatchSerializer(_BaseBatchSerializer):
+            batch_fields = (
+                contributions.FieldBatch(
+                    key="sub",
+                    load=lambda objects, ctx: {o.pk: len(o.name) for o in objects},
+                    fields={
+                        "sub_len": contributions.Projection(
+                            serializers.IntegerField(read_only=True), default=0
+                        ),
+                    },
+                ),
+            )
+
+        ext = contributions.Contribution(
+            key="ext.extra",
+            load=ext_recorder,
+            fields={
+                "ext_field": contributions.Projection(
+                    serializers.CharField(read_only=True), default=""
+                ),
+            },
+        )
+
+        with contributions.registry.override():
+            contributions.register(_BaseBatchSerializer, ext)
+            data = _SubBatchSerializer(
+                self.customers, many=True, context=make_context()
+            ).data
+            self.assertEqual(data[0]["own_field"], "own")
+            self.assertEqual(data[0]["sub_len"], 2)
+            self.assertEqual(data[0]["ext_field"], "ext")
+
+        # After override exits, external contribution is gone but own batch_fields stay.
+        after = _SubBatchSerializer(
+            self.customers, many=True, context=make_context()
+        ).data
+        self.assertEqual(after[0]["own_field"], "own")
+        self.assertEqual(after[0]["sub_len"], 2)
+        self.assertNotIn("ext_field", after[0])
+
+    def test_preload_loads_batch_fields(self):
+        recorder = Recorder({c.pk: f"pre-{c.name}" for c in self.customers})
+
+        class _PreloadBatchSerializer(
+            contributions.BatchFieldsMixin, serializers.ModelSerializer
+        ):
+            batch_fields = (
+                contributions.FieldBatch(
+                    key="pre",
+                    load=recorder,
+                    fields={
+                        "tag": contributions.Projection(
+                            serializers.CharField(read_only=True)
+                        )
+                    },
+                ),
+            )
+
+            class Meta:
+                model = structure_models.Customer
+                fields = ("uuid",)
+
+        ctx = make_context()
+        contributions.preload(_PreloadBatchSerializer, self.customers, ctx)
+        tags = [
+            _PreloadBatchSerializer(c, context=ctx).data["tag"] for c in self.customers
+        ]
+
+        self.assertEqual(recorder.calls, [sorted(c.pk for c in self.customers)])
+        self.assertEqual(tags, ["pre-b0", "pre-b1", "pre-b2"])
+
+    def test_batch_fields_clashes_raise_improperly_configured(self):
+        class _DeclaredClashSerializer(
+            contributions.BatchFieldsMixin, serializers.ModelSerializer
+        ):
+            batch_fields = (
+                contributions.FieldBatch(
+                    key="dup",
+                    load=lambda objects, ctx: {},
+                    fields={
+                        "name": contributions.Projection(
+                            serializers.CharField(read_only=True)
+                        )
+                    },
+                ),
+            )
+
+            class Meta:
+                model = structure_models.Customer
+                fields = ("uuid", "name")
+
+        with self.assertRaises(ImproperlyConfigured):
+            _DeclaredClashSerializer(context=make_context()).fields
+
+        class _CrossClashSerializer(
+            core_serializers.AugmentedSerializerMixin, serializers.ModelSerializer
+        ):
+            batch_fields = (
+                contributions.FieldBatch(
+                    key="same_key",
+                    load=lambda objects, ctx: {},
+                    fields={
+                        "same_field": contributions.Projection(
+                            serializers.CharField(read_only=True)
+                        )
+                    },
+                ),
+            )
+
+            class Meta:
+                model = structure_models.Customer
+                fields = ("uuid",)
+
+        with contributions.registry.override():
+            with self.assertRaises(ImproperlyConfigured):
+                contributions.register(
+                    _CrossClashSerializer,
+                    contributions.Contribution(
+                        key="other.key",
+                        load=lambda objects, ctx: {},
+                        fields={
+                            "same_field": contributions.Projection(
+                                serializers.CharField(read_only=True)
+                            )
+                        },
+                    ),
+                )
+            with self.assertRaises(ImproperlyConfigured):
+                contributions.register(
+                    _CrossClashSerializer,
+                    contributions.Contribution(
+                        key="same_key",
+                        load=lambda objects, ctx: {},
+                        fields={
+                            "other_field": contributions.Projection(
+                                serializers.CharField(read_only=True)
+                            )
+                        },
+                    ),
+                )
