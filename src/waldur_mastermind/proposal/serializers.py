@@ -3264,6 +3264,59 @@ class RequestedResourceSerializer(
 ):
     requested_offering_uuid = serializers.UUIDField(write_only=True, required=False)
     call_resource_template_uuid = serializers.UUIDField(write_only=True, required=False)
+    recommended_limits = serializers.SerializerMethodField(
+        help_text=(
+            "What the requested offering's team recommends with its technical "
+            "assessment, per component, {<component type>: amount}, in the "
+            "units of limits; per requested offering, so every request of the "
+            "offering shows the same, for the components the request still "
+            "asks for. Null until it recommends any, and for a reader who may "
+            "not see them: the applicant team reads them only in a report "
+            "released to it. The award's amounts are on the proposal's "
+            "awarded resources."
+        )
+    )
+
+    def _recommendations(self, requested_resource):
+        """The recommendations the reader sees of the proposals of the list
+        being serialized, loaded for all of them at once."""
+        cache = self.context.setdefault("_recommended_limits", {})
+        proposal_id = requested_resource.proposal_id
+        if proposal_id not in cache:
+            request = self.context.get("request")
+            if request is None:
+                return {}
+            proposal_ids = {proposal_id}
+            parent = getattr(self, "parent", None)
+            if isinstance(parent, serializers.ListSerializer) and parent.instance:
+                # The page being listed, already loaded.
+                proposal_ids |= {
+                    item.proposal_id
+                    for item in parent.instance
+                    if isinstance(item, models.RequestedResource)
+                }
+            proposal_ids -= set(cache)
+            cache.update(
+                contributions.recommendations(
+                    contributions.access_for(request), proposal_ids
+                )
+            )
+        return cache[proposal_id]
+
+    @extend_schema_field(
+        serializers.DictField(child=LimitValueField(), allow_null=True)
+    )
+    def get_recommended_limits(self, requested_resource):
+        contribution = self._recommendations(requested_resource).get(
+            requested_resource.requested_offering_id
+        )
+        if contribution is None:
+            return None
+        # Kept as recorded; shown for the components this request still
+        # asks for, should a change of the request have dropped one since.
+        return contributions.still_requested(
+            contribution.recommended_limits, requested_resource.limits or {}
+        )
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -3285,6 +3338,7 @@ class RequestedResourceSerializer(
             "call_resource_template_uuid",
             "order_state",
             "order_rejection_comment",
+            "recommended_limits",
         ]
 
         read_only_fields = (
@@ -8233,6 +8287,17 @@ def answer_display(question, value, hidden=None):
     return _scalar_display(value)
 
 
+class RecommendedAmountField(LimitValueField):
+    """A recommended amount: a component limit, as ``LimitValueField`` takes
+    it, never a boolean, which a float field would read as 1 or 0. A numeric
+    string such as "5" is read as the number, as limits are elsewhere."""
+
+    def to_internal_value(self, data):
+        if isinstance(data, bool):
+            self.fail("invalid")
+        return super().to_internal_value(data)
+
+
 class TechnicalAssessmentAnswerSerializer(serializers.Serializer):
     """One reviewer's answer to a technical-assessment question, with a
     human-readable ``answer_display``: option labels for select questions,
@@ -8283,6 +8348,16 @@ class StepContributionSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=StepContributionStatuses.CHOICES)
     outcome = serializers.CharField(allow_blank=True)
     conditions = serializers.CharField(allow_blank=True)
+    recommended_limits = serializers.SerializerMethodField(
+        help_text=(
+            "Per-offering slot of a step collecting recommended amounts: the "
+            "amounts its offering's team recommends of each component the "
+            "proposal requests, {<component type>: amount}, in the units of "
+            "the request's limits; recorded on submission. Null on any other "
+            "slot, and for a reader who may not see them: the applicant team "
+            "reads them only in a report released to it."
+        )
+    )
     comment = serializers.CharField(allow_blank=True)
     review_uuid = serializers.SerializerMethodField()
     due_at = serializers.DateTimeField(allow_null=True)
@@ -8387,6 +8462,21 @@ class StepContributionSerializer(serializers.Serializer):
         if self._conceals_applicant(obj, "full_name"):
             return str(_("Applicant"))
         return obj.contributor.full_name
+
+    @extend_schema_field(
+        serializers.DictField(child=LimitValueField(), allow_null=True)
+    )
+    def get_recommended_limits(self, obj):
+        # call_step is loaded with the contribution on every list path.
+        if not (
+            obj.is_per_offering
+            and obj.proposal_step.call_step.collects_recommended_amounts
+        ):
+            return None
+        access = self._access()
+        if access is None or not access.reads_recommended_limits(obj):
+            return None
+        return obj.recommended_limits or {}
 
     @extend_schema_field(serializers.UUIDField(allow_null=True, format="hex"))
     def get_review_uuid(self, obj):
@@ -8581,6 +8671,17 @@ class SubmitStepContributionSerializer(serializers.Serializer):
         default="",
         help_text="Conditions of a conditional acceptance.",
     )
+    recommended_limits = serializers.DictField(
+        child=RecommendedAmountField(min_value=0),
+        required=False,
+        default=dict,
+        help_text=(
+            "On a step collecting recommended amounts, a per-offering slot's "
+            "recommended amount of each component the proposal requests of the "
+            "offering, {<component type>: amount}, in the units of the "
+            "request's limits. Optional; fixed once submitted."
+        ),
+    )
     comment = serializers.CharField(required=False, allow_blank=True, default="")
 
 
@@ -8639,8 +8740,29 @@ class OfferingAssessmentSerializer(serializers.Serializer):
         choices=ContributionOutcomes.CHOICES, allow_blank=True
     )
     conditions = serializers.CharField(allow_blank=True)
+    recommended_limits = serializers.SerializerMethodField(
+        help_text=(
+            "The amounts the offering's team recommends of each component the "
+            "proposal requests, {<component type>: amount}, in the units of "
+            "the request's limits; empty when it recommended none. Null on a "
+            "step not collecting recommended amounts, and for a reader who "
+            "may not see them."
+        )
+    )
     comment = serializers.CharField(allow_blank=True)
     submitted_at = serializers.DateTimeField(allow_null=True)
+
+    @extend_schema_field(
+        serializers.DictField(child=LimitValueField(), allow_null=True)
+    )
+    def get_recommended_limits(self, obj):
+        # Decided per reader by contributions.offering_assessments.
+        if not (
+            obj.proposal_step.call_step.collects_recommended_amounts
+            and getattr(obj, "shows_recommended_limits", False)
+        ):
+            return None
+        return obj.recommended_limits or {}
 
 
 # Response serializer is now handled generically by ChecklistResponseSerializer
@@ -13706,6 +13828,7 @@ class CallWorkflowStepSerializer(
             "collects_reviewer_suggestions",
             "allows_change_requests",
             "allows_conditional_acceptance",
+            "collects_recommended_amounts",
             "transition_mode",
             "run_condition",
             "run_condition_step_name",
@@ -14080,6 +14203,9 @@ class CallWorkflowStepSerializer(
         )
         candidate.collects_reviewer_suggestions = self._current(
             attrs, "collects_reviewer_suggestions", False
+        )
+        candidate.collects_recommended_amounts = self._current(
+            attrs, "collects_recommended_amounts", False
         )
         candidate.round_scoped = self._current(attrs, "round_scoped", False)
         candidate.completes_on_contributions = self._current(
@@ -16373,6 +16499,19 @@ class ProposalRankingSerializer(serializers.ModelSerializer):
             "its name and each recommended component's name, unit and amount."
         )
     )
+    recommended_resources = serializers.JSONField(
+        required=False,
+        help_text=(
+            "Recommended amounts per requested offering and component: "
+            '{"<requested offering uuid>": {"<component type>": amount}}. '
+            "Left out when a ranking is created, it starts from the amounts "
+            "the offerings' teams recommended in their technical assessments "
+            "that its author may read. They are then the ranking's, read by "
+            "whoever reads the round's ranking -- the call's panel members "
+            "and results readers included -- though those may not read the "
+            "assessments themselves. Applicants never read rankings."
+        ),
+    )
 
     class Meta:
         model = models.ProposalRanking
@@ -16479,7 +16618,38 @@ class ProposalRankingSerializer(serializers.ModelSerializer):
         return attrs
 
     def create(self, validated_data):
-        validated_data["created_by"] = self.context["request"].user
+        request = self.context["request"]
+        validated_data["created_by"] = request.user
+        if "recommended_resources" not in validated_data:
+            # Left out, the ranking starts from what the offerings' teams
+            # recommended in their assessments, as far as its author reads them.
+            # Copied, they become the ranking's and reach its readers: the
+            # call's panel members and results readers, who may not read the
+            # assessments. Deliberate (#1715): the committee's recommendation
+            # starts from the provider's. Applicants never read rankings.
+            proposal = validated_data["proposal"]
+            recommended = contributions.recommendations(
+                contributions.access_for(request), [proposal.pk]
+            )[proposal.pk]
+            # Only the components the proposal still requests of each
+            # offering, as the requested resources show them.
+            requested = {}
+            for (
+                requested_offering_id,
+                limits,
+            ) in models.RequestedResource.objects.filter(
+                proposal=proposal, requested_offering_id__in=list(recommended)
+            ).values_list("requested_offering_id", "limits"):
+                requested.setdefault(requested_offering_id, set()).update(limits or {})
+            prefill = {}
+            for requested_offering_id, contribution in recommended.items():
+                amounts = contributions.still_requested(
+                    contribution.recommended_limits,
+                    requested.get(requested_offering_id, set()),
+                )
+                if amounts:
+                    prefill[contribution.requested_offering.uuid.hex] = amounts
+            validated_data["recommended_resources"] = prefill
         return super().create(validated_data)
 
 
@@ -17753,6 +17923,12 @@ class WorkflowDescriptionStepSerializer(serializers.Serializer):
     include_award_response = serializers.BooleanField()
     allows_change_requests = serializers.BooleanField()
     allows_conditional_acceptance = serializers.BooleanField()
+    collects_recommended_amounts = serializers.BooleanField(
+        help_text=(
+            "Whether the offering's team records the amounts it recommends "
+            "with its assessment."
+        )
+    )
     completer = serializers.CharField(allow_null=True)
     completer_proposal_role = serializers.CharField(allow_null=True)
     completion_lead_only = serializers.BooleanField()

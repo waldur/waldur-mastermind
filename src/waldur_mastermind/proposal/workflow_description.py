@@ -963,6 +963,9 @@ class _Describer:
                 "allows_conditional_acceptance", True
             )
             is not False,
+            "collects_recommended_amounts": bool(
+                step.get("collects_recommended_amounts")
+            ),
             "completer": step.get("completer"),
             "completer_proposal_role": step.get("completer_proposal_role"),
             "completion_lead_only": self.lead_only_completion(step),

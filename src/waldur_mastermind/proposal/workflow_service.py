@@ -2296,8 +2296,8 @@ def reopen_contribution(proposal, instance, contribution, user, message):
     """Hand a submitted contribution back to its contributor to submit again.
 
     Its answers are kept, so the contributor revises rather than retypes;
-    its outcome and conditions are cleared, and it counts again only once
-    resubmitted. A slot handed to someone who took it over and may still
+    its outcome, conditions and recommended amounts are cleared, and it
+    counts again only once resubmitted. A slot handed to someone who took it over and may still
     hold it goes back to them, already accepted. Allowed while the step is active, or completed with the
     proposal parked on it for a manual advance, in which case the step
     becomes active again. Not for a review, which keeps its own states, nor
@@ -2342,9 +2342,17 @@ def reopen_contribution(proposal, instance, contribution, user, message):
     )
     contribution.outcome = ""
     contribution.conditions = ""
+    contribution.recommended_limits = {}
     contribution.submitted_at = None
     contribution.save(
-        update_fields=["status", "outcome", "conditions", "submitted_at", "modified"]
+        update_fields=[
+            "status",
+            "outcome",
+            "conditions",
+            "recommended_limits",
+            "submitted_at",
+            "modified",
+        ]
     )
     change_request = models.ProposalChangeRequest.objects.create(
         proposal=proposal,

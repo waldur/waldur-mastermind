@@ -12472,6 +12472,7 @@ class ProposalViewSet(
                     outcome=data["outcome"],
                     conditions=data["conditions"],
                     comment=data["comment"],
+                    recommended_limits=data["recommended_limits"],
                 )
             except contributions.ContributionError as e:
                 raise exceptions.ValidationError({"detail": str(e)})
