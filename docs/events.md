@@ -419,6 +419,7 @@
 - proposal_change_request_closed
 - proposal_changes_requested
 - proposal_changes_submitted
+- proposal_contribution_deadline_extended
 - proposal_contribution_reopened
 - proposal_contribution_submitted
 - proposal_created

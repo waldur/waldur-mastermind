@@ -4,6 +4,7 @@ Two rapporteurs hold one role and both write an individual report; the
 lead alone writes the consolidated one.
 """
 
+from django.utils import timezone
 from rest_framework import serializers, status, test
 
 from waldur_mastermind.proposal import (
@@ -179,6 +180,20 @@ class LeadOnlySlotTest(LeadOnlyStepMixin, test.APITestCase):
             self.slots(),
             {self.lead: Statuses.PENDING, self.second: Statuses.EXPIRED},
         )
+
+    def test_a_reopened_slot_no_longer_waits_on_a_later_deadline(self):
+        # Lapsed at its date while the step waited for one given more time
+        # (contribution_deadlines.lapse_past_due), then back with its lead.
+        self.reach_consolidated_step()
+        self.set_lead(self.second)
+        slots = self.instance(self.consolidated).contributions
+        slots.filter(contributor=self.lead).update(lapsed_at=timezone.now())
+
+        self.assertEqual(self.set_lead(self.lead).status_code, status.HTTP_200_OK)
+
+        slot = slots.get(contributor=self.lead)
+        self.assertEqual(slot.status, Statuses.PENDING)
+        self.assertIsNone(slot.lapsed_at)
 
     def test_a_submitted_report_stays_but_only_the_new_lead_counts(self):
         self.reach_consolidated_step()

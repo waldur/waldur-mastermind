@@ -2,7 +2,7 @@ import contextlib
 import dataclasses
 import logging
 from collections import Counter
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -30,6 +30,7 @@ from waldur_mastermind.proposal import (
     bulk_decisions,
     call_team,
     change_requests,
+    contribution_deadlines,
     contributions,
     mail_capture,
     notification_overrides,
@@ -1857,12 +1858,16 @@ def mark_expired_workflow_steps():
     Each transition runs in its own transaction so a single failure does not
     block other expiries.
     """
+    now = timezone.now()
     overdue_ids = list(
         proposal_models.ProposalWorkflowStepInstance.objects.filter(
             status=WorkflowStepInstanceStatuses.ACTIVE,
-            deadline__lt=timezone.now(),
+            deadline__lt=now,
         )
         .exclude(_waits_on_applicant_changes())
+        # A step held to a contribution's later date, with nothing of its
+        # own to lapse yet, is left as it is (asked again under lock).
+        .exclude(contribution_deadlines.waits_without_lapse_q(now))
         # A step run once per round ends for the round, by its reports or
         # its managers; its due date does not move proposals on one by one.
         .exclude(call_step__round_scoped=True)
@@ -1875,8 +1880,11 @@ def mark_expired_workflow_steps():
         .values_list("id", flat=True)
     )
 
-    expired_count = 0
+    expired_count = completed_count = 0
     for instance_id in overdue_ids:
+        # Whether a step held for a contribution given more time completed;
+        # None for one that expired.
+        settled = None
         try:
             with transaction.atomic():
                 # The proposal first, then the step: the order the step
@@ -1913,33 +1921,58 @@ def mark_expired_workflow_steps():
                 )
                 if instance is None:
                     continue
-                workflow_service.expire_step(instance)
-                # A lapse can lead to an allocation decision the system takes
-                # at once; its award is announced like any other. A post-award
-                # run's lapse leaves an accepted proposal as it was.
-                proposal = proposal_models.Proposal.objects.get(pk=proposal_id)
-                if (
-                    locked.state == ProposalStates.IN_REVIEW
-                    and proposal.state == ProposalStates.ACCEPTED
-                    and not proposal.decision_held
-                ):
-                    transaction.on_commit(
-                        lambda proposal_uuid=proposal.uuid: notify_proposal_decision(
-                            proposal_uuid,
-                            ProposalStates.IN_REVIEW,
-                            ProposalStates.ACCEPTED,
-                        )
+                if contribution_deadlines.step_waits_past_deadline(instance, now):
+                    # A contribution was given a date still ahead: the step
+                    # waits until then, its other open ones lapse at theirs,
+                    # and the work all in completes a step it completes.
+                    settled, next_instance = contribution_deadlines.settle_waiting_step(
+                        locked, instance, now
                     )
+                    if settled:
+                        transaction.on_commit(
+                            lambda proposal=locked, after=next_instance: (
+                                notify_contribution_decision(proposal, True, after)
+                            )
+                        )
+                    else:
+                        continue
+                else:
+                    workflow_service.expire_step(instance)
+                    # A lapse can lead to an allocation decision the system
+                    # takes at once; its award is announced like any other. A
+                    # post-award run's lapse leaves an accepted proposal as it
+                    # was.
+                    proposal = proposal_models.Proposal.objects.get(pk=proposal_id)
+                    if (
+                        locked.state == ProposalStates.IN_REVIEW
+                        and proposal.state == ProposalStates.ACCEPTED
+                        and not proposal.decision_held
+                    ):
+                        transaction.on_commit(
+                            lambda proposal_uuid=proposal.uuid: notify_proposal_decision(
+                                proposal_uuid,
+                                ProposalStates.IN_REVIEW,
+                                ProposalStates.ACCEPTED,
+                            )
+                        )
         except Exception:
             logger.exception(
                 "Failed to expire workflow step instance id=%s", instance_id
             )
             continue
 
-        expired_count += 1
+        if settled:
+            completed_count += 1
+        else:
+            expired_count += 1
 
-    if expired_count:
-        logger.info("Expired %d workflow step instance(s)", expired_count)
+    if expired_count or completed_count:
+        logger.info(
+            "Expired %d workflow step instance(s), completed %d whose work "
+            "was in once the contributions due before a later one lapsed",
+            expired_count,
+            completed_count,
+        )
     return expired_count
 
 
@@ -2542,14 +2575,17 @@ def _rule_log_audience(rule):
     return rule.recipient
 
 
-def _send_step_event(instance, trigger, rules, days_before=None):
+def _send_step_event(instance, trigger, rules, days_before=None, **narrowing):
     """One mail per rule audience. Recipients addressed by several rules get one copy.
 
     An applicant audience gets one message with every recipient in To, so the
     proposal team sees who was told; any other audience gets a private copy
     each. Each audience reached is logged with its role and count.
+    ``narrowing`` is passed on to ``step_event_mails``.
     """
-    deliver_all(step_event_mails(instance, trigger, rules, days_before=days_before))
+    deliver_all(
+        step_event_mails(instance, trigger, rules, days_before=days_before, **narrowing)
+    )
 
 
 def _rule_audience(rule):
@@ -2577,8 +2613,23 @@ _STEP_OUTCOME_TRIGGERS = frozenset(
 )
 
 
-def step_event_mails(instance, trigger, rules, days_before=None):
+def step_event_mails(
+    instance,
+    trigger,
+    rules,
+    days_before=None,
+    only_user_ids=None,
+    exclude_contributor_ids=None,
+    deadline=None,
+):
     """The mails ``_send_step_event`` sends for ``rules``.
+
+    ``only_user_ids`` narrows every audience to those users, and
+    ``exclude_contributor_ids`` keeps those out of the audiences addressing
+    the step's contributors (``NotificationRuleRecipients.CONTRIBUTOR_AUDIENCES``):
+    reached as its completer, or overseeing it, they are told as anyone is.
+    ``deadline`` is the date the mail tells, the step's by default -- a
+    contribution's own, when one is reminded of it.
 
     Each address is mailed once across the rules. A rule's extra emails
     (``CallWorkflowStepNotificationRule.extra_emails``) are copied on the
@@ -2600,6 +2651,13 @@ def step_event_mails(instance, trigger, rules, days_before=None):
             # applicant with the results, not before.
             continue
         users = notification_rules.resolve_recipients(rule, instance.proposal)
+        if only_user_ids is not None:
+            users = users.filter(id__in=only_user_ids)
+        if (
+            exclude_contributor_ids
+            and rule.recipient in NotificationRuleRecipients.CONTRIBUTOR_AUDIENCES
+        ):
+            users = users.exclude(id__in=exclude_contributor_ids)
         emails = sorted(
             {
                 email
@@ -2674,6 +2732,8 @@ def step_event_mails(instance, trigger, rules, days_before=None):
             )
             if reads_counts:
                 context["counts"] = contributions.step_counts(instance)
+            if deadline is not None:
+                context["deadline"] = deadline
             audience, detail = _rule_audience(rule)
             mails.append(
                 Mail(
@@ -2917,31 +2977,43 @@ def send_workflow_step_deadline_reminders():
     organization's working calendar, and is recorded in the
     instance ledger so the daily beat cannot repeat it. Steps
     already past their deadline are left to ``mark_expired_workflow_steps``.
+
+    A step one of whose contributions was given a later date is due at the
+    latest such date (``contribution_deadlines.effective_deadline``), and is
+    reminded of against it. Whoever holds an open contribution of it is left
+    out of the rules addressing its contributors, and reminded of their own
+    date instead (``_send_contribution_deadline_reminders``); reached as its
+    completer, or overseeing it, they are told the step's date too.
     """
     now = timezone.now()
-    sent = 0
+    calendars = {}
+    sent = _send_contribution_deadline_reminders(now, calendars)
     # A round step's people are reminded once for the round, not per
     # proposal (send_round_report_reminders).
     instances = (
         proposal_models.ProposalWorkflowStepInstance.objects.filter(
-            status=WorkflowStepInstanceStatuses.ACTIVE, deadline__gt=now
+            status=WorkflowStepInstanceStatuses.ACTIVE
         )
+        .annotate(
+            effective_deadline=contribution_deadlines.effective_deadline_expression()
+        )
+        .filter(effective_deadline__gt=now)
         .exclude(call_step__round_scoped=True)
         # Nothing is due in an archived call.
         .exclude(archive.frozen_steps_q())
         .select_related("proposal__round__call__manager__customer")
     )
-    calendars = {}
     for instance in instances:
-        if instance.deadline is None:
+        # Annotated above, not a field of the model: read as such, so a
+        # dropped annotation fails loudly rather than silence every reminder.
+        due = cast(
+            datetime | None,
+            instance.effective_deadline,  # pyright: ignore[reportAttributeAccessIssue]
+        )
+        if due is None:
             continue
-        call = instance.proposal.round.call
-        if call.pk not in calendars:
-            calendars[call.pk] = working_calendar.WorkingCalendar.for_call(call)
-        calendar = calendars[call.pk]
-        days_left = (
-            calendar.local_date(instance.deadline) - calendar.local_date(now)
-        ).days
+        calendar = _call_calendar(instance.proposal.round.call, calendars)
+        days_left = (calendar.local_date(due) - calendar.local_date(now)).days
         rules = [
             rule
             for rule in notification_rules.enabled_rules(
@@ -2964,12 +3036,17 @@ def send_workflow_step_deadline_reminders():
                 continue
             locked.sent_notifications = [*locked.sent_notifications, key]
             locked.save(update_fields=["sent_notifications"])
+        held = due != instance.deadline
         try:
             _send_step_event(
                 instance,
                 NotificationRuleTriggers.DEADLINE_APPROACHING,
                 rules,
                 days_before=days_left,
+                exclude_contributor_ids=(
+                    contribution_deadlines.open_holder_ids(instance) if held else None
+                ),
+                deadline=due,
             )
         except Exception:
             logger.exception(
@@ -2980,6 +3057,96 @@ def send_workflow_step_deadline_reminders():
         sent += 1
     if sent:
         logger.info("Sent %d workflow step deadline reminder(s)", sent)
+    return sent
+
+
+def _call_calendar(call, calendars):
+    """The call's working calendar, read once per call into ``calendars``."""
+    if call.pk not in calendars:
+        calendars[call.pk] = working_calendar.WorkingCalendar.for_call(call)
+    return calendars[call.pk]
+
+
+def _send_contribution_deadline_reminders(now, calendars):
+    """Remind those holding an open contribution of a step one of whose
+    contributions was given more time of the contribution's own date -- the
+    one it was given, else the step's deadline -- by the step's
+    ``deadline_approaching`` rules: a rule whose lead time falls today
+    reaches those of its audience who hold the contribution
+    (``contribution_deadlines.holder_ids``), and nobody else. The step's own
+    reminders tell its later date, to everyone else. Recorded in the
+    contribution's ledger, which a new date empties. Returns how many
+    contributions were reminded of."""
+    sent = 0
+    held = proposal_models.StepContribution.objects.filter(
+        proposal_step=OuterRef("proposal_step")
+    ).filter(contributions.holds_step_q(now))
+    extended = (
+        proposal_models.StepContribution.objects.filter(
+            status__in=StepContributionStatuses.OPEN,
+            proposal_step__status=WorkflowStepInstanceStatuses.ACTIVE,
+        )
+        .filter(Exists(held))
+        .exclude(proposal_step__call_step__round_scoped=True)
+        .exclude(archive.frozen_steps_q("proposal_step__"))
+        .select_related(
+            "proposal_step__call_step",
+            "proposal_step__proposal__round__call__manager__customer",
+            "requested_offering",
+            "delegate",
+        )
+    )
+    for contribution in extended:
+        instance = contribution.proposal_step
+        due = contribution_deadlines.own_due(contribution)
+        if due is None or due <= now:
+            continue
+        calendar = _call_calendar(instance.proposal.round.call, calendars)
+        days_left = (calendar.local_date(due) - calendar.local_date(now)).days
+        rules = [
+            rule
+            for rule in notification_rules.enabled_rules(
+                instance, NotificationRuleTriggers.DEADLINE_APPROACHING
+            )
+            if rule.days_before == days_left
+        ]
+        if not rules:
+            continue
+        key = notification_rules.ledger_key(
+            NotificationRuleTriggers.DEADLINE_APPROACHING, days_left
+        )
+        with transaction.atomic():
+            # Only while it stands as read: one submitted, or given another
+            # date, meanwhile is left alone.
+            locked = (
+                proposal_models.StepContribution.objects.select_for_update()
+                .filter(
+                    pk=contribution.pk,
+                    status__in=StepContributionStatuses.OPEN,
+                    due_at=contribution.due_at,
+                )
+                .first()
+            )
+            if locked is None or key in locked.sent_notifications:
+                continue
+            locked.sent_notifications = [*locked.sent_notifications, key]
+            locked.save(update_fields=["sent_notifications"])
+        try:
+            _send_step_event(
+                instance,
+                NotificationRuleTriggers.DEADLINE_APPROACHING,
+                rules,
+                days_before=days_left,
+                only_user_ids=contribution_deadlines.holder_ids(contribution),
+                deadline=due,
+            )
+        except Exception:
+            logger.exception(
+                "Failed to send deadline reminder for step contribution %s",
+                contribution.uuid,
+            )
+            continue
+        sent += 1
     return sent
 
 

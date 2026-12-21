@@ -6,23 +6,30 @@ The step's form is answered per contribution, its gates count this step's
 contributions, and a per-offering step derives its outcome from theirs.
 """
 
+from datetime import timedelta
 from unittest import mock
 
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework import status, test
 
 from waldur_core.checklist import enums as checklist_enums
 from waldur_core.checklist.tests import factories as checklist_factories
 from waldur_core.core import models as core_models
 from waldur_core.core.tests.concurrency import capture_row_locks
-from waldur_core.permissions.fixtures import CallRole, OfferingRole
+from waldur_core.logging.enums import EventType
+from waldur_core.logging.models import Event
+from waldur_core.permissions.fixtures import CallRole, OfferingRole, ProposalRole
 from waldur_core.structure.tests import factories as structure_factories
 from waldur_mastermind.marketplace.tests import factories as marketplace_factories
 from waldur_mastermind.proposal import (
+    activity,
+    contribution_deadlines,
     contributions,
     models,
+    tasks,
     utils,
     views,
     workflow_service,
@@ -34,12 +41,16 @@ from waldur_mastermind.proposal.enums import (
     OnNegativeOutcomes,
     OutcomeSets,
     ProposalStates,
+    ResponsibleRoles,
     StepContributionStatuses,
     StepKinds,
     WorkflowStepInstanceStatuses,
     WorkflowStepOutcomes,
 )
 from waldur_mastermind.proposal.tests import factories, fixtures
+from waldur_mastermind.proposal.tests.test_proposal_roles import (
+    EvaluatorRoleTestMixin,
+)
 
 SUBMITTED = StepContributionStatuses.SUBMITTED
 
@@ -1592,3 +1603,493 @@ class AssignedReviewerSlotStandingTest(test.APITestCase):
             call=self.fixture.call,
         )
         self.assertFalse(contributions.may_contribute(self.user, self.instance))
+
+
+def _when(value):
+    """A date of a response, as a datetime: rendered, or not yet."""
+    return value if value is None or hasattr(value, "tzinfo") else parse_datetime(value)
+
+
+class ExtendedContributionMixin(EvaluatorRoleTestMixin):
+    """Two holders of an evaluator role each assess the proposal in a step
+    with a deadline, whose outcome their contributions decide; the call's
+    manager gives the first of them more time."""
+
+    # Whose outcome their contributions decide; with ``done``, the step's
+    # completer decides it.
+    assessment_outcome_set = OutcomeSets.PER_OFFERING
+
+    def setUp(self):
+        super().setUp()
+        self.external = self.any_user_role(min_holders=2, max_holders=2)
+        self.step.assigns_roles.set([self.external])
+        self.assessment = self.add_step(
+            "assessment",
+            StepKinds.ASSESSMENT,
+            "Assessment",
+            2,
+            outcome_set=self.assessment_outcome_set,
+            contributor_source=f"{ContributorSources.PROPOSAL_ROLE}:{self.external.pk}",
+            completer=ResponsibleRoles.CALL_MANAGER,
+            duration_in_days=7,
+        )
+        self.reach_assignment_step()
+        self.first = structure_factories.UserFactory(first_name="First")
+        self.second = structure_factories.UserFactory(first_name="Second")
+        for user in (self.first, self.second):
+            response = self.assign(user, role=self.external)
+            self.assertEqual(
+                response.status_code, status.HTTP_201_CREATED, response.data
+            )
+        self.assertEqual(self.complete("done").status_code, status.HTTP_200_OK)
+        self.instance = self.proposal.workflow_step_instances.get(
+            call_step=self.assessment
+        )
+        self.deadline = self.instance.deadline
+        self.assertIsNotNone(self.deadline)
+        self.later = self.deadline + timedelta(days=5)
+
+    def slot_of(self, user):
+        return self.instance.contributions.get(contributor=user)
+
+    def extend(self, contribution, due_at=None, user=None):
+        self.client.force_authenticate(user or self.manager)
+        return self.client.post(
+            factories.ProposalFactory.get_url(
+                self.proposal, action="extend_contribution"
+            ),
+            {
+                "contribution_uuid": contribution.uuid.hex,
+                "due_at": (due_at or self.later).isoformat(),
+            },
+            format="json",
+        )
+
+    def extend_many(self, uuids, due_at=None, user=None):
+        self.client.force_authenticate(user or self.manager)
+        return self.client.post(
+            factories.CallFactory.get_protected_url(
+                self.call, action="extend_contributions"
+            ),
+            {
+                "contribution_uuids": uuids,
+                "due_at": (due_at or self.later).isoformat(),
+            },
+            format="json",
+        )
+
+    def submit_contribution(self, user, outcome=ContributionOutcomes.ACCEPTED):
+        self.client.force_authenticate(user)
+        data = {"step_uuid": self.assessment.uuid.hex}
+        if self.assessment_outcome_set == OutcomeSets.PER_OFFERING:
+            data["outcome"] = outcome
+        return self.client.post(
+            factories.ProposalFactory.get_url(
+                self.proposal, action="submit_contribution"
+            ),
+            data,
+            format="json",
+        )
+
+    def other_proposal_slot(self, user):
+        """``user``'s contribution to another proposal of the call."""
+        other = factories.ProposalFactory(
+            round=self.fixture.round, state=ProposalStates.IN_REVIEW
+        )
+        instance = factories.ProposalWorkflowStepInstanceFactory(
+            proposal=other,
+            call_step=self.assessment,
+            step="assessment",
+            status=WorkflowStepInstanceStatuses.ACTIVE,
+            deadline=self.deadline,
+        )
+        return models.StepContribution.objects.create(
+            proposal_step=instance, contributor=user, due_at=self.deadline
+        )
+
+
+class ExtendContributionTest(ExtendedContributionMixin, test.APITestCase):
+    def test_call_manager_extends_one_contribution(self):
+        response = self.extend(self.slot_of(self.first))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["status"], StepContributionStatuses.PENDING)
+        self.assertEqual(_when(response.data["due_at"]), self.later, response.data)
+        self.assertEqual(_when(response.data["step_deadline"]), self.deadline)
+        self.assertEqual(self.slot_of(self.first).due_at, self.later)
+        self.assertIsNotNone(self.slot_of(self.first).extended_at)
+        self.assertIsNone(self.slot_of(self.second).extended_at)
+        # Its step keeps its deadline.
+        self.instance.refresh_from_db()
+        self.assertEqual(self.instance.deadline, self.deadline)
+
+    def test_the_other_evaluators_contribution_keeps_its_date(self):
+        self.extend(self.slot_of(self.first))
+
+        self.assertEqual(self.slot_of(self.second).due_at, self.deadline)
+
+    def test_the_persons_other_contributions_keep_their_dates(self):
+        elsewhere = self.other_proposal_slot(self.first)
+
+        self.assertEqual(
+            self.extend(self.slot_of(self.first)).status_code, status.HTTP_200_OK
+        )
+
+        elsewhere.refresh_from_db()
+        self.assertEqual(elsewhere.due_at, self.deadline)
+
+    def test_a_contribution_of_another_proposal_is_not_found(self):
+        response = self.extend(self.other_proposal_slot(self.first))
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_the_applicant_cannot_extend(self):
+        response = self.extend(
+            self.slot_of(self.first), user=self.fixture.proposal_creator
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.slot_of(self.first).due_at, self.deadline)
+
+    def test_evaluators_cannot_extend_their_own_or_the_others(self):
+        for user in (self.first, self.second):
+            response = self.extend(self.slot_of(self.first), user=user)
+            self.assertEqual(
+                response.status_code, status.HTTP_403_FORBIDDEN, response.data
+            )
+        self.assertEqual(self.slot_of(self.first).due_at, self.deadline)
+
+    def test_a_call_manager_on_the_applicant_team_cannot_extend(self):
+        self.proposal.add_user(self.manager, ProposalRole.MEMBER)
+
+        response = self.extend(self.slot_of(self.first))
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_staff_extend(self):
+        response = self.extend(self.slot_of(self.first), user=self.fixture.staff)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_a_closed_contribution_is_refused(self):
+        slot = self.slot_of(self.first)
+        for closed in (
+            StepContributionStatuses.SUBMITTED,
+            StepContributionStatuses.DECLINED,
+            StepContributionStatuses.EXPIRED,
+            StepContributionStatuses.WITHDRAWN,
+        ):
+            models.StepContribution.objects.filter(pk=slot.pk).update(status=closed)
+            response = self.extend(slot)
+            self.assertEqual(
+                response.status_code, status.HTTP_400_BAD_REQUEST, response.data
+            )
+            self.assertIn(closed, str(response.data["due_at"]))
+            self.assertEqual(self.slot_of(self.first).due_at, self.deadline)
+
+    def test_a_step_that_is_not_active_is_refused(self):
+        models.ProposalWorkflowStepInstance.objects.filter(pk=self.instance.pk).update(
+            status=WorkflowStepInstanceStatuses.COMPLETED
+        )
+
+        response = self.extend(self.slot_of(self.first))
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("completed", str(response.data["due_at"]))
+
+    def test_a_date_not_later_than_the_steps_deadline_is_refused(self):
+        response = self.extend(
+            self.slot_of(self.first), due_at=self.deadline - timedelta(hours=1)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("later than the step's deadline", str(response.data["due_at"]))
+        self.assertEqual(self.slot_of(self.first).due_at, self.deadline)
+
+    def test_a_date_in_the_past_is_refused(self):
+        response = self.extend(
+            self.slot_of(self.first), due_at=timezone.now() - timedelta(hours=1)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("due_at", response.data)
+
+    def test_the_extension_is_logged(self):
+        self.extend(self.slot_of(self.first))
+
+        event = Event.objects.get(
+            event_type=EventType.PROPOSAL_CONTRIBUTION_DEADLINE_EXTENDED
+        )
+        context = event.context
+        self.assertEqual(
+            context["contribution_uuid"], self.slot_of(self.first).uuid.hex
+        )
+        self.assertEqual(context["affected_user_uuid"], self.first.uuid.hex)
+        self.assertEqual(context["previous_due_at"], self.deadline.isoformat())
+        self.assertEqual(context["due_at"], self.later.isoformat())
+        self.assertEqual(context["user_uuid"], self.manager.uuid.hex)
+        self.assertIn(self.manager.full_name, event.message)
+        self.assertIn(self.first.full_name, event.message)
+        self.assertIn(self.later.isoformat(), event.message)
+
+    def test_the_applicant_team_does_not_read_the_extension(self):
+        self.extend(self.slot_of(self.first))
+
+        self.assertNotIn(
+            EventType.PROPOSAL_CONTRIBUTION_DEADLINE_EXTENDED,
+            activity.APPLICANT_EVENT_TYPES,
+        )
+
+    def test_a_new_date_sends_its_reminders_again(self):
+        slot = self.slot_of(self.first)
+        models.StepContribution.objects.filter(pk=slot.pk).update(
+            sent_notifications=["deadline_approaching:3"]
+        )
+
+        self.extend(slot)
+
+        self.assertEqual(self.slot_of(self.first).sent_notifications, [])
+
+    def test_the_steps_reminders_move_to_its_later_date(self):
+        # Sent of the step's own date, they are the other evaluator's now:
+        # the step's later date is reminded of afresh.
+        models.ProposalWorkflowStepInstance.objects.filter(pk=self.instance.pk).update(
+            sent_notifications=["step_started", "deadline_approaching:3"]
+        )
+
+        self.extend(self.slot_of(self.first))
+
+        self.instance.refresh_from_db()
+        self.assertEqual(self.instance.sent_notifications, ["step_started"])
+        self.assertEqual(
+            self.slot_of(self.second).sent_notifications, ["deadline_approaching:3"]
+        )
+        self.assertEqual(self.slot_of(self.first).sent_notifications, [])
+
+    def test_an_earlier_date_moves_the_steps_reminders_too(self):
+        # Reminded against the later date, the step is due earlier now:
+        # the reminders of the earlier date are sent afresh.
+        self.extend(self.slot_of(self.first), due_at=self.later + timedelta(days=3))
+        models.ProposalWorkflowStepInstance.objects.filter(pk=self.instance.pk).update(
+            sent_notifications=["step_started", "deadline_approaching:3"]
+        )
+
+        self.extend(self.slot_of(self.first))
+
+        self.instance.refresh_from_db()
+        self.assertEqual(self.instance.sent_notifications, ["step_started"])
+        self.assertEqual(
+            contribution_deadlines.effective_deadline(self.instance), self.later
+        )
+        # Due with the step, the other evaluator keeps its own ledger.
+        self.assertEqual(self.slot_of(self.second).sent_notifications, [])
+
+    def test_a_date_that_moves_no_step_keeps_its_reminders(self):
+        self.extend(self.slot_of(self.second), due_at=self.later + timedelta(days=3))
+        models.ProposalWorkflowStepInstance.objects.filter(pk=self.instance.pk).update(
+            sent_notifications=["deadline_approaching:3"]
+        )
+
+        self.extend(self.slot_of(self.first))
+
+        self.instance.refresh_from_db()
+        self.assertEqual(self.instance.sent_notifications, ["deadline_approaching:3"])
+
+    def test_the_step_is_due_at_the_latest_date_given(self):
+        self.extend(self.slot_of(self.first))
+        self.extend(self.slot_of(self.second), due_at=self.later + timedelta(days=1))
+        self.instance.refresh_from_db()
+
+        self.assertEqual(
+            contribution_deadlines.effective_deadline(self.instance),
+            self.later + timedelta(days=1),
+        )
+        models.StepContribution.objects.filter(pk=self.slot_of(self.second).pk).update(
+            status=StepContributionStatuses.DECLINED
+        )
+        self.assertEqual(
+            contribution_deadlines.effective_deadline(self.instance), self.later
+        )
+
+    def test_locks_the_proposal_the_step_then_the_contribution(self):
+        slot = self.slot_of(self.first)
+        with capture_row_locks() as locks:
+            response = self.extend(slot)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        locks.assert_order(
+            [
+                models.Proposal,
+                models.ProposalWorkflowStepInstance,
+                models.StepContribution,
+            ],
+            prefix=True,
+        )
+
+
+class ExtendContributionsInBulkTest(ExtendedContributionMixin, test.APITestCase):
+    def test_extends_the_selected_and_tells_why_others_are_refused(self):
+        first = self.slot_of(self.first)
+        second = self.slot_of(self.second)
+        models.StepContribution.objects.filter(pk=second.pk).update(
+            status=StepContributionStatuses.SUBMITTED
+        )
+        other_call = factories.CallFactory()
+        foreign = models.StepContribution.objects.create(
+            proposal_step=factories.ProposalWorkflowStepInstanceFactory(
+                proposal=factories.ProposalFactory(
+                    round=factories.RoundFactory(call=other_call)
+                ),
+                step="administrative_check",
+            ),
+            contributor=self.first,
+        )
+
+        response = self.extend_many([first.uuid.hex, second.uuid.hex, foreign.uuid.hex])
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(response.data["extended_count"], 1)
+        self.assertEqual(response.data["refused_count"], 2)
+        extended, submitted, not_found = response.data["results"]
+        self.assertEqual(extended["status"], "extended")
+        self.assertEqual(extended["proposal_name"], self.proposal.name)
+        self.assertEqual(extended["contributor_name"], self.first.full_name)
+        self.assertEqual(_when(extended["previous_due_at"]), self.deadline)
+        self.assertEqual(_when(extended["due_at"]), self.later)
+        self.assertEqual(submitted["status"], "refused")
+        self.assertIn("submitted", submitted["detail"])
+        self.assertEqual(not_found["status"], "refused")
+        self.assertEqual(not_found["proposal_name"], "")
+        self.assertEqual(self.slot_of(self.first).due_at, self.later)
+        self.assertEqual(self.slot_of(self.second).due_at, self.deadline)
+        foreign.refresh_from_db()
+        self.assertIsNone(foreign.due_at)
+
+    def test_one_evaluator_on_several_proposals(self):
+        elsewhere = self.other_proposal_slot(self.first)
+
+        response = self.extend_many(
+            [self.slot_of(self.first).uuid.hex, elsewhere.uuid.hex]
+        )
+
+        self.assertEqual(response.data["extended_count"], 2, response.data)
+        elsewhere.refresh_from_db()
+        self.assertEqual(elsewhere.due_at, self.later)
+        self.assertEqual(self.slot_of(self.second).due_at, self.deadline)
+
+    def test_a_proposal_the_manager_applies_with_is_refused_and_concealed(self):
+        self.proposal.add_user(self.manager, ProposalRole.MEMBER)
+
+        response = self.extend_many([self.slot_of(self.first).uuid.hex])
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        (row,) = response.data["results"]
+        self.assertEqual(row["status"], "refused")
+        self.assertEqual(row["proposal_name"], "")
+        self.assertEqual(row["contributor_name"], "")
+        self.assertEqual(self.slot_of(self.first).due_at, self.deadline)
+
+    def test_evaluators_and_the_applicant_cannot_extend_in_bulk(self):
+        for user in (self.first, self.second, self.fixture.proposal_creator):
+            response = self.extend_many([self.slot_of(self.first).uuid.hex], user=user)
+            self.assertIn(
+                response.status_code,
+                (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND),
+            )
+        self.assertEqual(self.slot_of(self.first).due_at, self.deadline)
+
+    def test_each_extension_is_logged(self):
+        elsewhere = self.other_proposal_slot(self.first)
+
+        self.extend_many([self.slot_of(self.first).uuid.hex, elsewhere.uuid.hex])
+
+        self.assertEqual(
+            Event.objects.filter(
+                event_type=EventType.PROPOSAL_CONTRIBUTION_DEADLINE_EXTENDED
+            ).count(),
+            2,
+        )
+
+
+class ExtendedReviewDeadlineTest(test.APITestCase):
+    """A review whose contribution is given more time is due at its own date."""
+
+    def setUp(self):
+        fixture = fixtures.ProposalFixture()
+        self.review = fixture.review
+        self.instance = factories.ProposalWorkflowStepInstanceFactory(
+            proposal=self.review.proposal,
+            step="administrative_check",
+            status=WorkflowStepInstanceStatuses.ACTIVE,
+            deadline=timezone.now() - timedelta(hours=1),
+        )
+        self.later = timezone.now() + timedelta(days=3)
+        self.contribution = models.StepContribution.objects.create(
+            proposal_step=self.instance,
+            contributor=self.review.reviewer,
+            review=self.review,
+            due_at=self.later,
+            extended_at=timezone.now(),
+            status=StepContributionStatuses.ACCEPTED,
+        )
+        models.Review.objects.filter(pk=self.review.pk).update(
+            state=models.Review.States.IN_REVIEW
+        )
+
+    def test_the_review_is_due_at_its_own_date(self):
+        review = models.Review.objects.get(pk=self.review.pk)
+        self.assertEqual(review.review_end_date, self.later)
+        self.assertTrue(
+            models.Review.objects.with_deadline()
+            .filter(pk=self.review.pk, review_deadline=self.later)
+            .exists()
+        )
+
+    def test_a_date_earlier_than_the_steps_is_the_steps(self):
+        models.StepContribution.objects.filter(pk=self.contribution.pk).update(
+            due_at=self.instance.deadline - timedelta(days=1)
+        )
+        review = models.Review.objects.get(pk=self.review.pk)
+        self.assertEqual(review.review_end_date, self.instance.deadline)
+        self.assertTrue(
+            models.Review.objects.with_deadline()
+            .filter(pk=self.review.pk, review_deadline=self.instance.deadline)
+            .exists()
+        )
+
+    def test_a_later_date_nobody_gave_it_is_the_steps(self):
+        # Left behind by a step whose deadline moved without its slots.
+        models.StepContribution.objects.filter(pk=self.contribution.pk).update(
+            extended_at=None
+        )
+        review = models.Review.objects.get(pk=self.review.pk)
+        self.assertEqual(review.review_end_date, self.instance.deadline)
+        self.assertTrue(
+            models.Review.objects.with_deadline()
+            .filter(pk=self.review.pk, review_deadline=self.instance.deadline)
+            .exists()
+        )
+
+    def test_the_review_is_not_cancelled_at_the_steps_deadline(self):
+        tasks.expired_reviews_should_be_cancelled()
+
+        self.review.refresh_from_db()
+        self.assertEqual(self.review.state, models.Review.States.IN_REVIEW)
+
+
+class PerOfferingReminderHoldersTest(PerOfferingAssessmentBase):
+    """A per-offering slot given more time is reminded to its offering's
+    team, but to nobody of it on the proposal's applicant team."""
+
+    def holders(self):
+        slot = self._slot(self.requested_a)
+        return contribution_deadlines.holder_ids(slot)
+
+    def test_the_offerings_team_holds_it(self):
+        self.assertEqual(self.holders(), {self.manager_a.id})
+
+    def test_a_teammate_on_the_applicant_team_does_not(self):
+        teammate = structure_factories.UserFactory()
+        self.offering_a.add_user(teammate, OfferingRole.MANAGER)
+        self.proposal.add_user(teammate, ProposalRole.MEMBER)
+
+        self.assertEqual(self.holders(), {self.manager_a.id})

@@ -50,6 +50,7 @@ from waldur_mastermind.proposal import (
     call_team,
     change_requests,
     coi_declarations,
+    contribution_deadlines,
     contributions,
     expert_contracts,
     models,
@@ -935,6 +936,7 @@ class StepWork:
             self._task(
                 Needs.ASSIGN,
                 key=f"step:{self.instance.uuid.hex}:assign:{role.uuid.hex}",
+                due_at=self.step_due_at(),
                 section=EVALUATORS_SECTION,
                 detail=role.name,
             )
@@ -1033,6 +1035,7 @@ class StepWork:
                 self._task(
                     Needs.ASSIGN,
                     key=f"step:{self.instance.uuid.hex}:reviewers",
+                    due_at=self.step_due_at(),
                     detail=short,
                 )
             ]
@@ -1061,11 +1064,19 @@ class StepWork:
             self._task(
                 need,
                 key=f"step:{self.instance.uuid.hex}",
+                due_at=self.step_due_at(),
                 section=section,
                 detail=detail,
                 role_id=self.completing_role_id(),
             )
         ]
+
+    def step_due_at(self):
+        """When the step is due for those driving it: its deadline, or the
+        latest date one of its contributions was given past it, read off the
+        slots already loaded (``contribution_deadlines.effective_deadline``).
+        A contribution is due at its own date."""
+        return contribution_deadlines.effective_deadline(self.instance, self.slots)
 
     def _completion_is_due(self) -> bool:
         """A completer whose role is the contributors' own completes once the

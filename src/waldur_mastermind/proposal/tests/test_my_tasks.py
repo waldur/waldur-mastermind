@@ -11,6 +11,7 @@ from unittest import mock
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework import status, test
 
 from waldur_core.checklist import enums as checklist_enums
@@ -41,6 +42,9 @@ from waldur_mastermind.proposal.enums import (
     WorkflowStepInstanceStatuses,
 )
 from waldur_mastermind.proposal.tests import factories, fixtures
+from waldur_mastermind.proposal.tests.test_step_contributions import (
+    ExtendedContributionMixin,
+)
 
 URL = "http://testserver/api/proposal-my-tasks/"
 Needs = my_tasks.Needs
@@ -1626,3 +1630,83 @@ class UpcomingTest(MyTasksBase):
         # report of each eligible one.
         self.assertEqual(sum(row["is_upcoming"] for row in rows), 5)
         self.assertEqual(count(), baseline)
+
+
+class ExtendedStepTest(ExtendedContributionMixin, test.APITestCase):
+    """A step one of whose reports was given more time is due, for its
+    completer, at that later date; each report at its own."""
+
+    assessment_outcome_set = OutcomeSets.DONE
+
+    def rows(self, user):
+        self.client.force_authenticate(user)
+        response = self.client.get(URL, {"page_size": 100})
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return {row["key"]: row for row in response.data}
+
+    def step_row(self):
+        return self.rows(self.manager)[f"step:{self.instance.uuid.hex}"]
+
+    def pass_step_deadline(self):
+        now = timezone.now()
+        models.ProposalWorkflowStepInstance.objects.filter(pk=self.instance.pk).update(
+            deadline=now - timedelta(hours=2)
+        )
+        models.StepContribution.objects.filter(pk=self.slot_of(self.second).pk).update(
+            due_at=now - timedelta(hours=2)
+        )
+
+    def test_without_an_extension_the_step_is_overdue_past_its_deadline(self):
+        self.pass_step_deadline()
+
+        row = self.step_row()
+
+        self.assertTrue(row["is_overdue"])
+
+    def test_held_by_an_extension_it_is_due_at_the_later_date(self):
+        self.extend(self.slot_of(self.first))
+        self.pass_step_deadline()
+
+        row = self.step_row()
+
+        self.assertFalse(row["is_overdue"])
+        due_at = row["due_at"]
+        if isinstance(due_at, str):
+            due_at = parse_datetime(due_at)
+        self.assertEqual(due_at, self.slot_of(self.first).due_at)
+
+    def test_once_the_report_is_in_too(self):
+        self.extend(self.slot_of(self.first))
+        self.pass_step_deadline()
+        models.StepContribution.objects.filter(pk=self.slot_of(self.first).pk).update(
+            status=StepContributionStatuses.SUBMITTED
+        )
+
+        self.assertFalse(self.step_row()["is_overdue"])
+
+    def test_each_report_is_due_at_its_own_date(self):
+        self.extend(self.slot_of(self.first))
+        self.pass_step_deadline()
+
+        first = self.rows(self.first)[
+            f"contribution:{self.slot_of(self.first).uuid.hex}"
+        ]
+        second = self.rows(self.second)[
+            f"contribution:{self.slot_of(self.second).uuid.hex}"
+        ]
+
+        self.assertFalse(first["is_overdue"])
+        self.assertTrue(second["is_overdue"])
+
+    def test_reading_the_later_date_costs_no_query(self):
+        self.pass_step_deadline()
+        self.client.force_authenticate(self.manager)
+        self.client.get(URL, {"page_size": 100})
+        with CaptureQueriesContext(connection) as before:
+            self.client.get(URL, {"page_size": 100})
+        self.extend(self.slot_of(self.first))
+        self.client.force_authenticate(self.manager)
+        with CaptureQueriesContext(connection) as after:
+            self.client.get(URL, {"page_size": 100})
+
+        self.assertEqual(len(after), len(before))

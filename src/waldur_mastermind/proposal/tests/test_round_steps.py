@@ -1206,6 +1206,43 @@ class ReviewDeadlineTest(RoundStepTestBase):
         self.review.refresh_from_db()
         self.assertEqual(self.review.review_end_date, due)
 
+    def extend_review(self, due_at):
+        """Its contribution given ``due_at``, later than the step's deadline."""
+        models.StepContribution.objects.filter(review=self.review).update(
+            due_at=due_at, extended_at=timezone.now()
+        )
+        self.review.refresh_from_db()
+
+    def test_a_round_due_date_leaves_an_extended_review_its_own_date(self):
+        self.link()
+        extended = self.instance.deadline + timedelta(days=10)
+        self.extend_review(extended)
+        round_steps.set_due_date(
+            self.round, self.review_step, timezone.now() + timedelta(days=2)
+        )
+        self.review.refresh_from_db()
+        self.assertEqual(self.review.contribution.due_at, extended)
+        self.assertEqual(self.review.review_end_date, extended)
+
+    def test_a_later_round_due_date_overtakes_an_extension(self):
+        self.link()
+        self.extend_review(self.instance.deadline + timedelta(days=2))
+        due = self.instance.deadline + timedelta(days=10)
+        round_steps.set_due_date(self.round, self.review_step, due)
+        self.review.refresh_from_db()
+        self.assertEqual(self.review.contribution.due_at, due)
+        self.assertEqual(self.review.review_end_date, due)
+
+    def test_an_extended_review_is_not_cancelled_at_its_steps_deadline(self):
+        self.link()
+        self.extend_review(timezone.now() + timedelta(days=3))
+        models.ProposalWorkflowStepInstance.objects.filter(pk=self.instance.pk).update(
+            deadline=timezone.now() - timedelta(minutes=1)
+        )
+        tasks.expired_reviews_should_be_cancelled()
+        self.review.refresh_from_db()
+        self.assertEqual(self.review.state, models.Review.States.IN_REVIEW)
+
     def test_review_expires_at_its_step_deadline_not_the_round_duration(self):
         self.link()
         # Past the round's five days, within the step's twenty.

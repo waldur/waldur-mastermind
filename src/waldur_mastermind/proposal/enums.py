@@ -320,6 +320,17 @@ class NotificationRuleRecipients:
     # The managers of the offerings the proposal involves: requested before
     # the allocation decision, awarded once it is approved.
     OFFERING_TEAMS = "offering_teams"
+    # Recipients addressing those who contribute to a step, rather than those
+    # who complete it, oversee it or applied.
+    CONTRIBUTOR_AUDIENCES = frozenset(
+        {
+            ASSIGNED_REVIEWERS,
+            ALL_POOL_REVIEWERS,
+            PROPOSAL_ROLE,
+            PROPOSAL_ROLE_LEAD,
+            OFFERING_TEAMS,
+        }
+    )
 
     CHOICES = (
         (APPLICANT, "Applicant"),

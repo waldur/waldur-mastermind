@@ -247,6 +247,7 @@ RULE_DRIVEN_TASKS = frozenset(
     {
         "notify_workflow_step_event",
         "send_workflow_step_deadline_reminders",
+        "_send_contribution_deadline_reminders",
         "_send_step_event",
     }
 )

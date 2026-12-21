@@ -328,6 +328,7 @@ class EventType(StrEnum):
     PROPOSAL_CHANGE_REQUEST_CLOSED = "proposal_change_request_closed"
     PROPOSAL_CHANGES_REQUESTED = "proposal_changes_requested"
     PROPOSAL_CHANGES_SUBMITTED = "proposal_changes_submitted"
+    PROPOSAL_CONTRIBUTION_DEADLINE_EXTENDED = "proposal_contribution_deadline_extended"
     PROPOSAL_CONTRIBUTION_REOPENED = "proposal_contribution_reopened"
     PROPOSAL_CONTRIBUTION_SUBMITTED = "proposal_contribution_submitted"
     PROPOSAL_DOCUMENT_ADDED = "proposal_document_added"
@@ -954,6 +955,7 @@ EVENT_GROUP_MAPPING = {
         EventType.PROPOSAL_CHANGE_REQUEST_CLOSED,
         EventType.PROPOSAL_CHANGES_REQUESTED,
         EventType.PROPOSAL_CHANGES_SUBMITTED,
+        EventType.PROPOSAL_CONTRIBUTION_DEADLINE_EXTENDED,
         EventType.PROPOSAL_CONTRIBUTION_REOPENED,
         EventType.PROPOSAL_CONTRIBUTION_SUBMITTED,
         EventType.PROPOSAL_CREATED,

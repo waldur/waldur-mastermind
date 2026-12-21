@@ -25,6 +25,7 @@ import logging
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework import exceptions
@@ -34,6 +35,7 @@ from waldur_core.logging import event_logger
 from waldur_core.logging.enums import EventType
 from waldur_mastermind.proposal import (
     archive,
+    contribution_deadlines,
     models,
     rankings,
     round_lifecycle,
@@ -51,6 +53,7 @@ from waldur_mastermind.proposal.enums import (
     ProposalStates,
     RoundLifecycleStates,
     RoundStatuses,
+    StepContributionStatuses,
     StepKinds,
     WorkflowPhases,
     WorkflowStepInstanceStatuses,
@@ -287,7 +290,24 @@ def _rearm(instance, deadline) -> bool:
         and not (rearmed_overdue and key == workflow_service.OVERDUE_LEDGER_KEY)
     ]
     instance.save(update_fields=[*fields, "sent_notifications"])
-    instance.contributions.filter(due_at=previous).update(due_at=deadline.at)
+    # The slots due with the step move with it. One given a later date of its
+    # own (contribution_deadlines) keeps it while it is later than the
+    # step's: once the step's deadline overtakes it, or the step has none,
+    # it is due with the step again.
+    moved = Q(due_at=previous)
+    extended = Q(status__in=StepContributionStatuses.OPEN, extended_at__isnull=False)
+    if deadline.at is None:
+        moved |= extended
+    else:
+        moved |= extended & Q(due_at__lt=deadline.at)
+    # Their own reminders are sent again against it.
+    instance.contributions.filter(moved).update(
+        due_at=deadline.at, sent_notifications=[]
+    )
+    # A step that waited past its old deadline for a contribution given more
+    # time lapsed its other slots at that deadline; ahead again, it has them
+    # back.
+    contribution_deadlines.reopen_lapsed(instance)
     return True
 
 

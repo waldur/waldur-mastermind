@@ -23,7 +23,7 @@ from uuid import UUID
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.db import IntegrityError, transaction
-from django.db.models import Avg, Q
+from django.db.models import Avg, Exists, F, Max, OuterRef, Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy
 
@@ -1577,9 +1577,89 @@ def sync_lead_slots(proposal, role):
         ).exclude(contributor_id__in=lead_ids).update(status=LAPSED, modified=now)
         for lead in leads:
             slot = _get_or_create_person_slot(instance, lead)
-            if slot.status == LAPSED:
+            if slot.status == LAPSED and _still_due(slot, instance, now):
                 slot.status = Statuses.PENDING
-                slot.save(update_fields=["status", "modified"])
+                # Back, it no longer waits on a later deadline to reopen
+                # (``contribution_deadlines.reopen_lapsed``).
+                slot.lapsed_at = None
+                slot.save(update_fields=["status", "lapsed_at", "modified"])
+
+
+def extended_q(prefix: str = "") -> Q:
+    """Contributions given a date of their own later than their step's
+    deadline (``contribution_deadlines.is_extended``); ``prefix`` leads to
+    one."""
+    return Q(
+        **{
+            f"{prefix}extended_at__isnull": False,
+            f"{prefix}due_at__gt": F(f"{prefix}proposal_step__deadline"),
+        }
+    )
+
+
+# The statuses in which a contribution given more time moves its step's
+# expiry to its own date: still to come in, or in and waiting for the
+# step's completer.
+EXTENDING_STATUSES = frozenset({*Statuses.OPEN, Statuses.SUBMITTED})
+
+
+def extends_step_q() -> Q:
+    """Contributions that move their step's expiry to their own date: given
+    a date later than its deadline, and open or submitted. The step is due
+    at the latest of those dates
+    (``contribution_deadlines.effective_deadline``)."""
+    return Q(status__in=EXTENDING_STATUSES) & extended_q()
+
+
+def holds_step_q(now) -> Q:
+    """Contributions that hold their step past its deadline
+    (``extends_step_q``) with their date still ahead. Such a step expires at
+    the latest of those dates unless completed first
+    (``contribution_deadlines.step_waits_past_deadline``)."""
+    return extends_step_q() & Q(due_at__gt=now)
+
+
+def latest_extended_due(instance):
+    """The latest date one of the step's contributions was given past its
+    deadline while open or submitted (``extends_step_q``), or None: the step
+    is due then (``contribution_deadlines.effective_deadline``)."""
+    return instance.contributions.filter(extends_step_q()).aggregate(
+        latest=Max("due_at")
+    )["latest"]
+
+
+def _still_due_q(now) -> Q:
+    """Slots that may come back with their contributor's standing: all but
+    those past their own date on a step held past its deadline by a
+    contribution given more time: those lapsed at their date while the step
+    waits for the others (``contribution_deadlines.lapse_past_due``), and
+    come back only should its deadline move ahead again (``reopen_lapsed``).
+    A step past its deadline for any other reason -- waiting on the
+    applicant's changes, or not yet swept -- reopens its slots as ever."""
+    holding = models.StepContribution.objects.filter(
+        proposal_step=OuterRef("proposal_step")
+    ).filter(holds_step_q(now))
+    return (
+        Q(proposal_step__deadline__isnull=True)
+        | Q(proposal_step__deadline__gt=now)
+        | Q(extended_at__isnull=False, due_at__gt=now)
+        | ~Exists(holding)
+    )
+
+
+def _still_due(slot, instance, now) -> bool:
+    """``_still_due_q`` for one slot of the step ``instance``."""
+    deadline = instance.deadline
+    return (
+        deadline is None
+        or deadline > now
+        or (
+            slot.extended_at is not None
+            and slot.due_at is not None
+            and slot.due_at > now
+        )
+        or not instance.contributions.filter(holds_step_q(now)).exists()
+    )
 
 
 def sync_role_slots(user, proposal, slots_q=None):
@@ -1642,11 +1722,17 @@ def sync_role_slots(user, proposal, slots_q=None):
             pk__in=withdrawn, status__in=Statuses.OPEN
         ).update(status=LAPSED, modified=now)
     if reopened:
-        changed += models.StepContribution.objects.filter(
-            pk__in=reopened,
-            status=LAPSED,
-            proposal_step__status=WorkflowStepInstanceStatuses.ACTIVE,
-        ).update(status=Statuses.PENDING, modified=now)
+        changed += (
+            models.StepContribution.objects.filter(
+                pk__in=reopened,
+                status=LAPSED,
+                proposal_step__status=WorkflowStepInstanceStatuses.ACTIVE,
+            )
+            .filter(_still_due_q(now))
+            # Back, it no longer waits on a later deadline to reopen
+            # (``contribution_deadlines.reopen_lapsed``).
+            .update(status=Statuses.PENDING, lapsed_at=None, modified=now)
+        )
     return bool(changed)
 
 

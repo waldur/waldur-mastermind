@@ -1177,6 +1177,15 @@ def _last_contributor(instance):
     return contribution.delegate or contribution.contributor or get_system_robot()
 
 
+def complete_once_contributions_close(proposal, instance):
+    """``complete_from_contributions``, once the step's last open
+    contributions closed without anyone submitting them -- lapsed at their
+    date while the step waited for one given more time, say: completed by
+    whoever submitted the last counted one. The caller holds the proposal's
+    and the step's row locks inside a transaction."""
+    return complete_from_contributions(proposal, instance, _last_contributor(instance))
+
+
 def _log_resumed(proposal, instance):
     event_logger.emit(
         activity.worded(
@@ -1821,13 +1830,19 @@ def waits_when_overdue(instance) -> bool:
 
 def is_overdue(instance) -> bool:
     """Whether an active step is past its deadline and still waits for its
-    work (``waits_when_overdue``); the rest lapse."""
-    return bool(
+    work (``waits_when_overdue``); the rest lapse. A step one of whose
+    contributions was given a later date is due then
+    (``contribution_deadlines.effective_deadline``)."""
+    now = timezone.now()
+    if not (
         waits_when_overdue(instance)
         and instance.status == WorkflowStepInstanceStatuses.ACTIVE
         and instance.deadline is not None
-        and instance.deadline < timezone.now()
-    )
+        and instance.deadline < now
+    ):
+        return False
+    latest = contributions.latest_extended_due(instance)
+    return latest is None or latest < now
 
 
 def _mark_overdue(instance):

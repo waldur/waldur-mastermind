@@ -110,6 +110,7 @@ from waldur_mastermind.proposal import (
     call_transfer,
     change_requests,
     coi_detection,
+    contribution_deadlines,
     contributions,
     dry_run,
     expert_availability,
@@ -2183,6 +2184,7 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
             # Running the call: proposals, reviewers and assignments.
             "notify_proposals",
             "decide_workflow_steps",
+            "extend_contributions",
             # Reads, though posted.
             "decidable_workflow_steps",
             "compute_affinities",
@@ -4772,6 +4774,8 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
     # goes on.
     non_atomic_actions = (
         "decide_workflow_steps",
+        # Each contribution is given more time in its own transaction too.
+        "extend_contributions",
         "complete_workflow_step_round",
         "open_workflow_step_round",
         "advance_workflow_step_round",
@@ -7411,6 +7415,57 @@ class ProtectedCallViewSet(UserRoleMixin, ActionsViewSet, ActionMethodMixin):
     decide_workflow_steps_serializer_class = serializers.DecideWorkflowStepsSerializer
     decide_workflow_steps_permissions = [
         proposal_permissions.can_decide_workflow_steps_in_bulk
+    ]
+
+    @extend_schema(
+        description=(
+            "Give several open contributions to the call's proposals one due "
+            "date, later than the deadline of each one's step: one evaluator's "
+            "contributions on selected proposals, say. Each is extended as "
+            "extend_contribution on its proposal extends it, in its own "
+            "transaction, so one refused does not undo the others; each comes "
+            "back extended, with the date it was due before, or refused with "
+            "the reason, in the order named. Of a contribution not of the "
+            "call, or on a proposal the caller may not act on (one on whose "
+            "applicant team they are), only its id and the reason are told. "
+            f"Up to {contribution_deadlines.MAX_CONTRIBUTIONS} contributions "
+            "at once."
+        ),
+        request=serializers.ExtendContributionsSerializer,
+        responses={200: serializers.ExtendContributionsResponseSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def extend_contributions(self, request, uuid=None):
+        call = self.get_object()
+        serializer = serializers.ExtendContributionsSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        results = contribution_deadlines.extend_many(
+            call,
+            request.user,
+            data["contribution_uuids"],
+            data["due_at"],
+            staff=has_staff_access(request),
+        )
+        extended = sum(
+            1
+            for row in results
+            if row["status"] == contribution_deadlines.BulkResults.EXTENDED
+        )
+        return response.Response(
+            serializers.ExtendContributionsResponseSerializer(
+                {
+                    "extended_count": extended,
+                    "refused_count": len(results) - extended,
+                    "results": results,
+                }
+            ).data,
+            status=status.HTTP_200_OK,
+        )
+
+    extend_contributions_serializer_class = serializers.ExtendContributionsSerializer
+    extend_contributions_permissions = [
+        proposal_permissions.can_extend_contributions_in_bulk
     ]
 
     @extend_schema(
@@ -11807,6 +11862,67 @@ class ProposalViewSet(
 
     reopen_contribution_permissions = []
     reopen_contribution_serializer_class = serializers.ReopenContributionSerializer
+
+    @extend_schema(
+        description=(
+            "Give one open contribution to the proposal a due date later than "
+            "its step's deadline. Only that contribution's date moves: the "
+            "contributor's other contributions and the other contributions to "
+            "the step keep theirs. The contribution stays open past the step's "
+            "deadline and the step waits for it; it lapses at its own date if "
+            "still open then. Refused for a contribution submitted, declined, "
+            "withdrawn or expired, on a step that is not active or has no "
+            "deadline, and on an applicant's step. Logged on the proposal's "
+            "feed for the call team."
+        ),
+        request=serializers.ExtendContributionSerializer,
+        responses={200: serializers.StepContributionSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"])
+    def extend_contribution(self, request, uuid=None):
+        proposal = self.get_object()
+        input_serializer = serializers.ExtendContributionSerializer(data=request.data)
+        input_serializer.is_valid(raise_exception=True)
+        data = input_serializer.validated_data
+        contribution_id = (
+            models.StepContribution.objects.filter(
+                proposal_step__proposal=proposal, uuid=data["contribution_uuid"]
+            )
+            .values_list("pk", flat=True)
+            .first()
+        )
+        if contribution_id is None:
+            raise exceptions.NotFound()
+        with transaction.atomic():
+            # Lock order as for the step actions: proposal, step, contribution.
+            try:
+                locked_proposal, _, contribution = contribution_deadlines.lock(
+                    contribution_id
+                )
+                # Asked again of the locked proposal: a role may have changed.
+                if not (
+                    has_staff_access(request)
+                    or proposal_permissions.user_oversees_contributions(
+                        request.user, locked_proposal
+                    )
+                ):
+                    raise exceptions.PermissionDenied(
+                        "Only the call's managers give a contribution more time."
+                    )
+                contribution_deadlines.extend(
+                    locked_proposal, contribution, request.user, data["due_at"]
+                )
+            except models.StepContribution.DoesNotExist:
+                raise exceptions.NotFound()
+            except contribution_deadlines.ExtensionError as e:
+                raise exceptions.ValidationError({"due_at": [str(e)]})
+        serializer = serializers.StepContributionSerializer(
+            contribution, context={"request": request}
+        )
+        return response.Response(serializer.data)
+
+    extend_contribution_permissions = [proposal_permissions.can_extend_contributions]
+    extend_contribution_serializer_class = serializers.ExtendContributionSerializer
 
     @extend_schema(
         request=serializers.ProposalDetachDocumentsSerializer,
