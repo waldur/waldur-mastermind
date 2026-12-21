@@ -96,6 +96,50 @@ class CustomerTotalCostFilterTest(test.APITestCase):
         actual = self.execute_request("-total_cost")
         self.assertEqual([300, 200, 100, 0], actual)
 
+    def test_ordering_by_explicit_period(self):
+        # Create prior-month invoices with reversed amounts relative to current month.
+        customers = list(
+            structure_factories.CustomerFactory._meta.model.objects.order_by("id")
+        )
+        past_year, past_month = 2024, 1
+        for customer, past_price in zip(customers, [50, 400, 150, 500]):
+            project = structure_factories.ProjectFactory(customer=customer)
+            invoice = invoice_factories.InvoiceFactory(
+                customer=customer, year=past_year, month=past_month
+            )
+            invoice_factories.InvoiceItemFactory(
+                invoice=invoice,
+                project=project,
+                unit_price=past_price,
+                quantity=1,
+                unit=Units.QUANTITY,
+            )
+
+        fixture = structure_fixtures.CustomerFixture()
+        self.client.force_login(fixture.staff)
+        response = self.client.get(
+            "/api/financial-reports/",
+            {"o": "-total_cost", "year": past_year, "month": past_month},
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            [row["uuid"] for row in response.data[:4]],
+            [
+                customers[3].uuid.hex,
+                customers[1].uuid.hex,
+                customers[2].uuid.hex,
+                customers[0].uuid.hex,
+            ],
+        )
+
+    def test_ordering_by_customer_name(self):
+        fixture = structure_fixtures.CustomerFixture()
+        self.client.force_login(fixture.staff)
+        response = self.client.get("/api/financial-reports/", {"o": "name"})
+        self.assertEqual(response.status_code, 200, response.data)
+        names = [row["name"] for row in response.data]
+        self.assertEqual(names, sorted(names))
+
     @unittest.skip("Not stable in GitLab CI")
     def test_default_ordering(self):
         actual = self.execute_request()

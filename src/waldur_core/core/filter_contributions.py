@@ -287,6 +287,49 @@ class _ContributedOrderingFilterMixin:
         return qs.order_by(*ordering)
 
 
+class AnnotatedOrderingFilter(
+    _ContributedOrderingFilterMixin, django_filters.OrderingFilter
+):
+    """``OrderingFilter`` supporting lazy annotated :class:`OrderContribution`
+    keys declared directly on a ``FilterSet``.
+
+    Uses the same runtime engine as contributed orderings (lazy annotation,
+    ``null_order``, skipping when ``annotate`` returns ``None``) without
+    requiring global registry registration for a ``FilterSet``'s own keys, and
+    composes seamlessly with additional orderings contributed via
+    :func:`register`.
+    """
+
+    def __init__(
+        self,
+        *args,
+        orderings: Mapping[str, OrderContribution] | None = None,
+        **kwargs,
+    ):
+        self._own_orderings: dict[str, OrderContribution] = dict(orderings or {})
+        self._contributed_orderings = dict(self._own_orderings)
+        self._contributed_prefix_orderings = {}
+        super().__init__(*args, **kwargs)
+        if self._own_orderings:
+            param_map: dict[str, str] = dict(self.param_map or {})
+            extra_choices: list[tuple[str, Any]] = []
+            for key, spec in self._own_orderings.items():
+                if not key or key.startswith("-"):
+                    raise ImproperlyConfigured(
+                        f"Ordering key {key!r} must be a non-empty ascending parameter name."
+                    )
+                if key in param_map:
+                    raise ImproperlyConfigured(
+                        f"Ordering key {key!r} is already declared on {type(self).__name__}."
+                    )
+                param_map[key] = spec.field_name or key
+                label = spec.label if spec.label is not None else pretty_name(key)
+                extra_choices.append((key, label))
+                extra_choices.append((f"-{key}", self.descending_fmt % label))
+            self.param_map = param_map
+            self.extra["choices"] = list(self.extra.get("choices", [])) + extra_choices
+
+
 _ORDERING_SUBCLASSES: dict[type, type] = {}
 
 
@@ -350,7 +393,8 @@ def _extend_ordering_filter(
             extended.field_class, tuple(prefix_orderings.keys())
         )
     extended.__dict__.pop("_field", None)
-    extended._contributed_orderings = dict(orderings)
+    own_orderings = dict(getattr(base_filter, "_own_orderings", {}))
+    extended._contributed_orderings = {**own_orderings, **orderings}
     extended._contributed_prefix_orderings = dict(prefix_orderings)
     return extended
 

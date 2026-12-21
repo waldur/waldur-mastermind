@@ -2,7 +2,6 @@ import uuid
 
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
-from rest_framework import filters as rf_filters
 from rest_framework import generics, response, status
 from rest_framework.permissions import IsAuthenticated
 
@@ -79,23 +78,11 @@ class FinancialReportView(core_views.ReadOnlyActionsViewSet):
     serializer_class = serializers.FinancialReportSerializer
     lookup_field = "uuid"
     filter_backends = (
-        filters.CustomerTotalCostFilter,
-        filters.CustomerEstimatedCostFilter,
         structure_filters.CustomerAccountingStartDateFilter,
         structure_filters.GenericRoleFilter,
-        rf_filters.OrderingFilter,
         DjangoFilterBackend,
     )
-    filterset_class = structure_filters.CustomerFilter
-    ordering_fields = (
-        "abbreviation",
-        "accounting_start_date",
-        "agreement_number",
-        "created",
-        "name",
-        "native_name",
-        "registration_code",
-    )
+    filterset_class = filters.FinancialReportFilter
 
     def get_queryset(self):
         queryset = super().get_queryset()

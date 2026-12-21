@@ -630,7 +630,6 @@ class CustomerUsersViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         filters.GenericRoleFilter,
         DjangoFilterBackend,
         filters.UserRolesFilter,
-        filters.ConcatenatedNameOrderingBackend,
     ]
     filterset_class = filters.BaseUserFilter
     queryset = core_models.User.objects.none()
@@ -1607,7 +1606,6 @@ class ProjectOtherUsersViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
     serializer_class = serializers.BasicUserSerializer
     filter_backends = [
         filters.GenericRoleFilter,
-        filters.ConcatenatedNameOrderingBackend,
         DjangoFilterBackend,
     ]
     filterset_class = filters.BaseUserFilter
