@@ -9,9 +9,11 @@ copied question or option when that was copied too, and leaves it as it is
 otherwise. Answers are never copied.
 """
 
+import itertools
 import uuid
 
 from django.db import transaction
+from django.db.models import Q
 
 from . import models, utils
 
@@ -21,6 +23,55 @@ _OWN_FIELDS = frozenset({"id", "uuid", "created", "modified"})
 # Question fields holding answer values, which name a select question's
 # options by UUID.
 _ANSWER_VALUE_FIELDS = ("review_answer_value", "guidance_answer_value")
+
+
+def usable_names(organization_id):
+    """The checklists a name should be told apart from in the organization
+    ``organization_id``: its own and the portal's. For one the whole portal
+    shares (None), all of them, as every organization sees it. Two of one name
+    look alike in the pickers, and an import naming them is ambiguous."""
+    checklists = models.Checklist.objects.all()
+    if organization_id is None:
+        return checklists
+    return checklists.filter(
+        Q(organization__isnull=True) | Q(organization_id=organization_id)
+    )
+
+
+def labelled_name(name, label, organization_id):
+    """``name`` followed by ``label`` in brackets, numbered when a checklist
+    usable in the organization has that name already."""
+    max_length = models.Checklist._meta.get_field("name").max_length
+    taken = usable_names(organization_id)
+    for n in itertools.count(1):
+        suffix = f" ({label[:60]}{'' if n == 1 else f', {n}'})"
+        candidate = name[: max_length - len(suffix)] + suffix
+        if not taken.filter(name=candidate).exists():
+            return candidate
+
+
+def free_name(name, organization):
+    """``name`` for a new checklist of ``organization`` (None for the whole
+    portal), or, when it is taken, ``name`` with the organization's name."""
+    organization_id = getattr(organization, "pk", None)
+    if not usable_names(organization_id).filter(name=name).exists():
+        return name
+    label = organization.name if organization else "copy"
+    return labelled_name(name, label, organization_id)
+
+
+def depends_on_another_checklist(checklist) -> bool:
+    """Whether a question of ``checklist`` is shown or required by the answer
+    to a question of another one, which only staff set up. A copy keeps that
+    reference."""
+    return (
+        models.QuestionDependency.objects.filter(question__checklist=checklist)
+        .exclude(depends_on_question__checklist=checklist)
+        .exists()
+        or checklist.questions.filter(required_when_question__isnull=False)
+        .exclude(required_when_question__checklist=checklist)
+        .exists()
+    )
 
 
 def _clone(instance, **overrides):
@@ -157,10 +208,12 @@ def _copy_questions(questions, checklist, orders=None):
 
 
 @transaction.atomic
-def copy_checklist(checklist, name):
+def copy_checklist(checklist, name, **overrides):
     """A copy of ``checklist`` named ``name``, with its questions, their
-    options and their conditions, of the same type and organisation."""
-    copy = _clone(checklist, name=name)
+    options and their conditions, of the same type and organisation unless
+    ``overrides`` (keyed by attname, such as ``organization_id``) say
+    otherwise."""
+    copy = _clone(checklist, name=name, **overrides)
     questions = (
         checklist.questions.order_by("order", "id")
         .select_related("required_when_question")

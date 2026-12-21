@@ -10,6 +10,8 @@ class ProposalConfig(AppConfig):
         from waldur_core.checklist.enums import AutofillSources
         from waldur_core.checklist.utils import (
             AUTOFILL_RESOLVERS,
+            CHECKLIST_CREATE_GRANTS,
+            CHECKLIST_DELETE_GRANTS,
             CHECKLIST_EDIT_GRANTS,
             CHECKLIST_READ_GRANTS,
         )
@@ -56,6 +58,13 @@ class ProposalConfig(AppConfig):
         # others it uses.
         CHECKLIST_EDIT_GRANTS.append(permissions.editable_call_forms)
         CHECKLIST_READ_GRANTS.append(permissions.readable_call_forms)
+        # Whoever may create calls in an organisation maintains its form
+        # templates. They, and whoever may update a call of it, read those
+        # and the portal's.
+        CHECKLIST_EDIT_GRANTS.append(permissions.editable_form_templates)
+        CHECKLIST_DELETE_GRANTS.append(permissions.editable_form_templates)
+        CHECKLIST_READ_GRANTS.append(permissions.readable_form_templates)
+        CHECKLIST_CREATE_GRANTS.append(permissions.form_template_create_grant)
         # A form question may suggest the ORCID of the reviewer profile.
         AUTOFILL_RESOLVERS[AutofillSources.ORCID] = utils.reviewer_orcid
 
@@ -250,6 +259,16 @@ class ProposalConfig(AppConfig):
             handlers.delete_contribution_completions,
             sender=models.StepContribution,
             dispatch_uid="waldur_mastermind.proposal.delete_contribution_completions",
+        )
+        signals.pre_delete.connect(
+            handlers.remember_call_forms,
+            sender=models.Call,
+            dispatch_uid="waldur_mastermind.proposal.remember_call_forms",
+        )
+        signals.post_delete.connect(
+            handlers.delete_call_forms,
+            sender=models.Call,
+            dispatch_uid="waldur_mastermind.proposal.delete_call_forms",
         )
         for model in (models.CallOfferingComponent, models.CallResourcePool):
             for signal in (signals.post_save, signals.post_delete):
@@ -486,6 +505,7 @@ class ProposalConfig(AppConfig):
             # Same — no ancestor inheritance for Proposal.
             return ids_q("id", ids.get("proposal"))
 
+        from waldur_core.checklist import filters as checklist_filters
         from waldur_core.structure import filters as structure_filters
         from waldur_mastermind.marketplace.catalog import (
             api_extensions as catalog_api_extensions,
@@ -507,6 +527,10 @@ class ProposalConfig(AppConfig):
         filter_contributions.register(
             structure_filters.CustomerFilter,
             proposal_filters.CUSTOMER_CALL_MANAGING_ORGANISATION,
+        )
+        filter_contributions.register(
+            checklist_filters.ChecklistFilter,
+            proposal_filters.CHECKLIST_FORM_TEMPLATES,
         )
         filter_contributions.register(
             catalog_api_extensions.OfferingFilter,

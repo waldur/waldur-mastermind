@@ -1,11 +1,12 @@
 import django_filters
 
+from waldur_core.core import filter_contributions
 from waldur_core.core import filters as core_filters
 
 from . import enums, models
 
 
-class ChecklistFilter(django_filters.FilterSet):
+class ChecklistFilter(filter_contributions.ContributedFilterSet):
     name = django_filters.CharFilter(lookup_expr="icontains")
     checklist_type = django_filters.ChoiceFilter(
         field_name="checklist_type",

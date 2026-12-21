@@ -2768,6 +2768,29 @@ class QuestionPlacementSerializer(serializers.Serializer):
     )
 
 
+class ChecklistDuplicateSerializer(serializers.Serializer):
+    name = serializers.CharField(
+        max_length=models.Checklist._meta.get_field("name").max_length,
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "Name of the copy; '<name> (copy)' when left out. A name already "
+            "in use gets the organization's name or a number added."
+        ),
+    )
+    customer = serializers.SlugRelatedField(
+        source="organization",
+        slug_field="uuid",
+        queryset=structure_models.Customer.objects.all(),
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Organization the copy belongs to, empty for one the whole portal "
+            "shares; the original's when left out."
+        ),
+    )
+
+
 class ChecklistReorderSerializer(serializers.Serializer):
     questions = QuestionPlacementSerializer(
         many=True,

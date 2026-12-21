@@ -1748,3 +1748,29 @@ ORDER_AWARD_FILTER = filter_contributions.FilterContribution(
         ),
     },
 )
+
+
+def _filter_form_templates(queryset, name, value):
+    if value is None:
+        return queryset
+    templates = proposal_permissions.form_templates(queryset)
+    return (
+        queryset.filter(pk__in=templates.values("pk"))
+        if value
+        else queryset.exclude(pk__in=templates.values("pk"))
+    )
+
+
+CHECKLIST_FORM_TEMPLATES = filter_contributions.FilterContribution(
+    key="proposal.checklist_form_templates",
+    filters={
+        "is_form_template": django_filters.BooleanFilter(
+            widget=BooleanWidget,
+            method=_filter_form_templates,
+            label=(
+                "Application and step forms no call owns: the templates a "
+                "call's forms start from."
+            ),
+        ),
+    },
+)
