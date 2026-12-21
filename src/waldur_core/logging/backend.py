@@ -1162,13 +1162,19 @@ class RabbitMQManagementBackend:
             raise RabbitMQError("Failed to list connections")
         return connections
 
-    def list_all_subscription_queues(self, strict: bool = False) -> list[dict]:
+    def list_all_subscription_queues(
+        self, strict: bool = False, require_vhosts: bool = False
+    ) -> list[dict]:
         """List all subscription queues across all vhosts.
 
         Args:
             strict: Raise RabbitMQError when the vhosts or any vhost's queues
                 cannot be read, instead of skipping them. Use it when a partial
                 listing would give a wrong answer, e.g. "nothing to migrate".
+            require_vhosts: Raise RabbitMQError when the vhost list itself
+                cannot be read, while still skipping a vhost whose queues
+                cannot. Use it where an empty listing would read as an idle
+                broker rather than an unreachable one.
 
         Returns:
             list[dict]: List of vhost information with their queues:
@@ -1177,7 +1183,7 @@ class RabbitMQManagementBackend:
                 - total_messages: Total messages in vhost
         """
         result = []
-        vhosts = self.list_rabbitmq_virtual_hosts(strict=strict)
+        vhosts = self.list_rabbitmq_virtual_hosts(strict=strict or require_vhosts)
 
         for vhost in vhosts:
             # Skip default vhost
