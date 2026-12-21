@@ -278,6 +278,7 @@ CALL_WORKFLOW_STEP_FIELDS = (
     "allocation_time",
     "release_to_applicant",
     "collects_reviewer_suggestions",
+    "collects_recommended_amounts",
     "phase",
     "project_end_offset_days",
 )

@@ -14,8 +14,9 @@ scoped to the contribution, so the answers of one contributor, or of one
 step, never mix with another's.
 """
 
+import math
 from collections import defaultdict
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from uuid import UUID
 
@@ -57,6 +58,7 @@ from waldur_mastermind.proposal.enums import (
     ResponsibleRoles,
     StepContributionStatuses,
     StepKinds,
+    WorkflowPhases,
     WorkflowStepInstanceStatuses,
     WorkflowStepOutcomes,
     parse_contributor_source,
@@ -1019,6 +1021,22 @@ class Access:
         return peers_read_each_other(instance.call_step) and self.may_contribute(
             instance
         )
+
+    def reads_recommended_limits(self, contribution) -> bool:
+        """Whether the user reads the amounts ``contribution`` recommends
+        (``StepContribution.recommended_limits``).
+
+        Whoever reads the contribution (``can_read``) -- the call team, the
+        offering's team, the evaluators of a later step reading it as input
+        -- except the applicant team, which reads them only in a report
+        released to it (``reads_as_released``), never on the strength of
+        the step being shown to applicants.
+        """
+        if not self.can_read(contribution):
+            return False
+        if hides_confidential_answers(self, contribution):
+            return self.reads_as_released(contribution)
+        return True
 
     def conceals_contributor(self, contribution) -> bool:
         """Whether who contributed is hidden from the user.
@@ -2348,6 +2366,128 @@ def _validate_outcome(call_step, outcome, conditions):
         )
 
 
+def requested_component_types(proposal_id, requested_offering_id) -> set[str]:
+    """The component types ``proposal`` requests amounts of from the
+    requested offering: the keys of its requests' limits."""
+    types = set()
+    for limits in models.RequestedResource.objects.filter(
+        proposal_id=proposal_id, requested_offering_id=requested_offering_id
+    ).values_list("limits", flat=True):
+        types.update(limits or {})
+    return types
+
+
+def still_requested(recommended_limits, requested_types) -> dict:
+    """The recommended amounts of the components still requested: a change
+    of the request after the assessment may have dropped one. What was
+    recorded stays as it was; this is what is shown or carried on."""
+    return {
+        component_type: amount
+        for component_type, amount in (recommended_limits or {}).items()
+        if component_type in requested_types
+    }
+
+
+def clean_recommended_limits(contribution, limits) -> dict:
+    """``limits`` as ``contribution`` may record them as its recommended
+    amounts, or a ``ContributionError``.
+
+    Only a per-offering slot of a step collecting recommended amounts
+    records any. Each key is a component the proposal requests of the
+    slot's offering -- one the offering bills by its limit under the call's
+    plan, with an amount in the proposal's request -- and each amount a
+    non-negative number in the units of the request's limits, no finer than
+    the component accepts. Empty when none are given.
+    """
+    if not limits:
+        return {}
+    call_step = contribution.proposal_step.call_step
+    if not (call_step.collects_recommended_amounts and contribution.is_per_offering):
+        raise ContributionError("This step records no recommended amounts.")
+    if not isinstance(limits, dict):
+        raise ContributionError("Recommended amounts are given per component.")
+    requested_offering = contribution.requested_offering
+    components = requested_offering.requestable_components()
+    requested = requested_component_types(
+        contribution.proposal_step.proposal_id, requested_offering.pk
+    )
+    allowed = sorted(set(components) & requested)
+    cleaned = {}
+    for component_type, amount in limits.items():
+        if component_type not in components or component_type not in requested:
+            raise ContributionError(
+                f"'{component_type}' is not a component the proposal requests "
+                f"of {requested_offering.offering.name}; recommend an amount of "
+                f"{', '.join(allowed) if allowed else 'none'}."
+            )
+        if isinstance(amount, bool) or not isinstance(amount, int | float | Decimal):
+            raise ContributionError(
+                f"The recommended amount of {component_type} must be a number."
+            )
+        if not math.isfinite(amount):
+            raise ContributionError(
+                f"The recommended amount of {component_type} must be a finite number."
+            )
+        if amount < 0:
+            raise ContributionError(
+                f"The recommended amount of {component_type} cannot be negative."
+            )
+        # No finer than the component's limits may be, as an order holds
+        # them (the catalog's limit precision rule).
+        places = components[component_type].component.limit_decimal_places or 0
+        try:
+            finer = Decimal(str(amount)) != round(Decimal(str(amount)), places)
+        except InvalidOperation:
+            # More digits than the decimal context holds: no real amount.
+            raise ContributionError(
+                f"The recommended amount of {component_type} is out of range."
+            )
+        if finer:
+            raise ContributionError(
+                f"The recommended amount of {component_type} "
+                + (
+                    "must be a whole number."
+                    if places == 0
+                    else f"cannot have more than {places} decimal places."
+                )
+            )
+        cleaned[component_type] = (
+            int(amount) if amount == int(amount) else float(amount)
+        )
+    return cleaned
+
+
+def recommendations(access, proposal_ids) -> dict:
+    """The submitted recommended amounts of the proposals' evaluation that
+    ``access``'s user reads (``Access.reads_recommended_limits``):
+    proposal id -> requested offering id -> the contribution recommending
+    them. Where several steps recommend amounts of one offering, the latest
+    step's stand. One query for all the proposals."""
+    rows = (
+        models.StepContribution.objects.filter(
+            proposal_step__proposal_id__in=proposal_ids,
+            proposal_step__call_step__collects_recommended_amounts=True,
+            proposal_step__call_step__phase=WorkflowPhases.EVALUATION,
+            requested_offering__isnull=False,
+            status=Statuses.SUBMITTED,
+        )
+        .exclude(recommended_limits={})
+        .select_related(
+            "proposal_step__call_step",
+            "proposal_step__proposal__round__call",
+            "requested_offering",
+        )
+        .order_by("proposal_step__order", "proposal_step_id", "created", "id")
+    )
+    result = {pk: {} for pk in proposal_ids}
+    for contribution in rows:
+        if access.reads_recommended_limits(contribution):
+            result[contribution.proposal_step.proposal_id][
+                contribution.requested_offering_id
+            ] = contribution
+    return result
+
+
 def _announce_submitted(contribution):
     # notification_rules reads the permissions module, which reads this one.
     from waldur_mastermind.proposal import notification_rules
@@ -2361,10 +2501,15 @@ def _announce_declined(contribution):
     notification_rules.dispatch_contribution_declined(contribution)
 
 
-def submit(contribution, user, outcome="", conditions="", comment=""):
+def submit(
+    contribution, user, outcome="", conditions="", comment="", recommended_limits=None
+):
     """Submit a contribution with its outcome; the caller holds its row lock.
 
-    A per-offering slot becomes the submitter's. The step's form must be
+    A per-offering slot becomes the submitter's. On a step collecting
+    recommended amounts, it records them with its outcome
+    (``clean_recommended_limits``); they are fixed with it, until the
+    contribution is reopened. The step's form must be
     answered first when it is required, and a step that takes at most
     ``max_contributions`` refuses one more. A review's contribution is never
     submitted here: its status follows the review (``attach_review``).
@@ -2380,6 +2525,7 @@ def submit(contribution, user, outcome="", conditions="", comment=""):
             "This contribution is a review's: it is submitted from the review itself."
         )
     _validate_outcome(call_step, outcome, conditions)
+    recommended_limits = clean_recommended_limits(contribution, recommended_limits)
     if call_step.checklist_id and call_step.checklist_required:
         completion = contribution.get_checklist_completion(call_step.checklist)
         answers = completion.get_latest_answers() if completion is not None else {}
@@ -2401,6 +2547,7 @@ def submit(contribution, user, outcome="", conditions="", comment=""):
     contribution.status = Statuses.SUBMITTED
     contribution.outcome = outcome or ""
     contribution.conditions = conditions or ""
+    contribution.recommended_limits = recommended_limits
     contribution.comment = comment or ""
     contribution.submitted_at = timezone.now()
     if contribution.contributor_id is None:
@@ -2415,6 +2562,7 @@ def submit(contribution, user, outcome="", conditions="", comment=""):
             "status",
             "outcome",
             "conditions",
+            "recommended_limits",
             "comment",
             "submitted_at",
             "contributor",
@@ -2864,12 +3012,18 @@ def offering_assessments(user, proposal, access=None):
         )
         .order_by("proposal_step__order", "proposal_step_id", "created", "id")
     )
-    return [
+    readable = [
         contribution
         for contribution in rows
         if contribution.proposal_step.call_step.derives_outcome
         and (decides or access.can_read(contribution))
     ]
+    for contribution in readable:
+        # Read by OfferingAssessmentSerializer.
+        contribution.shows_recommended_limits = (
+            decides or access.reads_recommended_limits(contribution)
+        )
+    return readable
 
 
 # -- why a step waits ----------------------------------------------------------

@@ -2209,6 +2209,14 @@ class CallWorkflowStep(
             "offering under conditions. Off, it accepts or rejects it."
         ),
     )
+    collects_recommended_amounts = models.BooleanField(
+        default=False,
+        help_text=(
+            "Per-offering assessment: the offering's team may record, with "
+            "its outcome, the amount it recommends of each component the "
+            "proposal requests of the offering, in the units of the request."
+        ),
+    )
     allows_change_requests = models.BooleanField(
         default=False,
         help_text=(
@@ -3706,6 +3714,15 @@ class CallWorkflowStep(
                         "A contribution per requested offering is filled by the "
                         "offering's team: set the contributor source to "
                         "requested_offering_team."
+                    )
+                }
+            )
+        if self.collects_recommended_amounts and not self.per_requested_offering:
+            raise DjangoValidationError(
+                {
+                    "collects_recommended_amounts": (
+                        "Recommended amounts are recorded per requested "
+                        "offering, by its team: set per_requested_offering."
                     )
                 }
             )
@@ -9244,6 +9261,16 @@ class StepContribution(
     conditions = models.TextField(
         blank=True,
         help_text="Conditions of a conditional acceptance.",
+    )
+    recommended_limits = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=(
+            "Per-offering slot of a step collecting recommended amounts: what "
+            "the offering's team recommends of each component the proposal "
+            "requests of the offering, {<component type>: amount}, in the "
+            "units of the request's limits."
+        ),
     )
     comment = models.TextField(blank=True)
     # A review's place in the step's work: it goes with the review, as an

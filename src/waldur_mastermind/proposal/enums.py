@@ -888,6 +888,7 @@ STEP_KINDS = [
             "contributor_source",
             "per_requested_offering",
             "allows_conditional_acceptance",
+            "collects_recommended_amounts",
             "contributors_lead_only",
             "delegable_to",
             "min_contributions",
